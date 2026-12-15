@@ -1,5 +1,6 @@
 /**
- * Packages TeXforge for macOS (Apple silicon), following the owner's recipe in Clew
+ * Packages TeXforge for macOS (Apple silicon; with TEXFORGE_PACKAGE_ARCH=x64 for Intel, in
+ * `dist-app/mac/` and `TeXforge-<version>-x64.dmg`), following the owner's recipe in Clew
  * (~/Source/Clew/Clew-app/scripts/package.js), whose header records what was learnt about
  * electron-builder, signing and notarising on this machine:
  *
@@ -31,11 +32,12 @@
  * TEXFORGE_PACKAGE_VERSION=<semver> stamps a build that is not the release (identity.ts).
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-import { DMG_FORMAT, builderConfig } from './config.ts';
+import { DMG_FORMAT, builderConfig, electronDist, electronVersion } from './config.ts';
 import { ARCH, appBundle, appDir, buildResourcesDir, distDir, packageVersion } from './identity.ts';
 import { developerIdIdentity, run, runSecret } from './macos.ts';
 import { noticesFile, updateNotices } from './notices.ts';
@@ -93,6 +95,24 @@ export function takeAppleCredentials(env: NodeJS.ProcessEnv, notarize: boolean):
   return { APPLE_ID: saved.APPLE_ID!, APPLE_APP_SPECIFIC_PASSWORD: saved.APPLE_APP_SPECIFIC_PASSWORD!, APPLE_TEAM_ID: saved.APPLE_TEAM_ID! };
 }
 
+/**
+ * A build for another architecture than this machine's needs that architecture's Electron: the
+ * same version as the development install, downloaded from Electron's releases by @electron/get
+ * (which verifies it against the release's SHASUMS256.txt) and unpacked with ditto, which keeps
+ * the frameworks' symbolic links.
+ */
+async function ensureElectronDist(): Promise<void> {
+  const dist = electronDist();
+  if (existsSync(path.join(dist, 'Electron.app'))) return;
+  const { downloadArtifact } = await import('@electron/get');
+  const zip = await downloadArtifact({ version: electronVersion(), platform: 'darwin', arch: ARCH, artifactName: 'electron' });
+  await rm(dist, { recursive: true, force: true });
+  await mkdir(dist, { recursive: true });
+  execFileSync('ditto', ['-x', '-k', zip, dist], { stdio: 'pipe' });
+  if (!existsSync(path.join(dist, 'Electron.app'))) throw new Error(`no Electron.app in ${zip}`);
+  console.log(`  • Electron ${electronVersion()} for ${ARCH} unpacked from ${path.basename(zip)}`);
+}
+
 export async function packageApp(o: PackageOptions): Promise<{ app: string; dmg: string | null }> {
   const creds = takeAppleCredentials(process.env, o.notarize);
   if (!o.sign) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
@@ -109,6 +129,7 @@ export async function packageApp(o: PackageOptions): Promise<{ app: string; dmg:
     makeIcon();
   }
 
+  await ensureElectronDist();
   await rm(distDir, { recursive: true, force: true });
   const staged = await stage(version);
   console.log(`  • staged ${staged.appFiles.length} files for app.asar, ${staged.resources.length} for Resources`);

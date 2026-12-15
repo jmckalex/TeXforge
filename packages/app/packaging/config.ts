@@ -21,7 +21,7 @@
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
-import { APP_ID, ARCH, CATEGORY, COPYRIGHT, PRODUCT_NAME, distDir, electronPackageDir, stagedAppDir, stagedResourcesDir } from './identity.ts';
+import { APP_ID, ARCH, CATEGORY, COPYRIGHT, PRODUCT_NAME, distDir, electronPackageDir, repoRoot, stagedAppDir, stagedResourcesDir } from './identity.ts';
 
 /**
  * The format of the dmg that ships: lzma, measured 102 MB against 135 MB for electron-builder's
@@ -131,6 +131,16 @@ export function removeDefaultApp(context: { appOutDir: string }): void {
   }
 }
 
+/**
+ * Electron's unpacked distribution for the build's architecture: the development install when
+ * the build is for this machine's architecture, otherwise a download of the same version, which
+ * package.ts fetches (checksum verified) and unpacks here.
+ */
+export function electronDist(): string {
+  if (ARCH === process.arch) return path.join(electronPackageDir, 'dist');
+  return path.join(repoRoot, 'node_modules', '.cache', 'texforge-electron', `electron-v${electronVersion()}-darwin-${ARCH}`);
+}
+
 /** The configuration for one build. `Configuration` is electron-builder's type, kept loose here. */
 export function builderConfig(o: ConfigOptions): Record<string, unknown> {
   return {
@@ -138,7 +148,7 @@ export function builderConfig(o: ConfigOptions): Record<string, unknown> {
     productName: PRODUCT_NAME,
     copyright: COPYRIGHT,
     electronVersion: electronVersion(),
-    electronDist: path.join(electronPackageDir, 'dist'),
+    electronDist: electronDist(),
     // Bundled JavaScript only: nothing to rebuild, no node_modules to collect.
     npmRebuild: false,
     nodeGypRebuild: false,
@@ -174,6 +184,8 @@ export function builderConfig(o: ConfigOptions): Record<string, unknown> {
     },
     dmg: {
       title: PRODUCT_NAME,
+      // Named so for every architecture (electron-builder's default leaves `x64` out).
+      artifactName: '${productName}-${version}-${arch}.dmg',
       // electron-builder's schema stops at ULFO (lzfse); package.ts converts the image to
       // DMG_FORMAT before signing it.
       format: 'ULFO',

@@ -27,8 +27,23 @@ export function packageVersion(env: NodeJS.ProcessEnv = process.env): string {
   return v;
 }
 
-/** Apple silicon only, as Clew builds. electron-builder names the folder after the arch. */
-export const ARCH = 'arm64';
+/**
+ * The architecture of a build: Apple silicon unless TEXFORGE_PACKAGE_ARCH=x64 asks for Intel. The
+ * application has no native code of its own (the engines and the renderer are WebAssembly), so
+ * the two builds differ only in Electron.
+ */
+export type PackageArch = 'arm64' | 'x64';
+export function packageArch(env: NodeJS.ProcessEnv = process.env): PackageArch {
+  const a = env.TEXFORGE_PACKAGE_ARCH;
+  if (a === undefined || a === '' || a === 'arm64') return 'arm64';
+  if (a === 'x64') return 'x64';
+  throw new Error(`TEXFORGE_PACKAGE_ARCH=${a} is neither arm64 nor x64`);
+}
+export const ARCH: PackageArch = packageArch();
+/** The same, as `lipo -archs` names it. */
+export const MACHO_ARCH = ARCH === 'x64' ? 'x86_64' : 'arm64';
+/** electron-builder names the folder after the arch, and leaves the name off for x64. */
+export const BUILD_FOLDER = ARCH === 'x64' ? 'mac' : `mac-${ARCH}`;
 
 export const packagingDir = path.dirname(fileURLToPath(import.meta.url));
 export const appDir = path.resolve(packagingDir, '..');
@@ -50,7 +65,7 @@ export const stagedAppDir = path.join(stageDir, 'app');
 export const stagedResourcesDir = path.join(stageDir, 'resources');
 
 export const appBundle = (version = packageVersion()): { app: string; dmg: string } => ({
-  app: path.join(distDir, `mac-${ARCH}`, `${PRODUCT_NAME}.app`),
+  app: path.join(distDir, BUILD_FOLDER, `${PRODUCT_NAME}.app`),
   dmg: path.join(distDir, `${PRODUCT_NAME}-${version}-${ARCH}.dmg`),
 });
 

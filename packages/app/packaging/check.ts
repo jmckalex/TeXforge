@@ -38,7 +38,7 @@ import { createHash } from 'node:crypto';
 import { listAsar, readAsarHeaderText } from './asar.ts';
 import { makeInspectable, readFuses } from './fuses.ts';
 import { ENGINE_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, licenceFiles } from './resources.ts';
-import { APP_ID, CATEGORY, PRODUCT_NAME, appBundle, packageVersion, repoRoot } from './identity.ts';
+import { APP_ID, ARCH, CATEGORY, MACHO_ARCH, PRODUCT_NAME, appBundle, packageVersion, repoRoot } from './identity.ts';
 import { capture } from './macos.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
 import { DMG_FORMAT, FUSES, TEX_UTI } from './config.ts';
@@ -246,6 +246,14 @@ function checkContents(app: string): void {
   record('INFO', 'development lookups compiled into the bundles (unused when packaged: main sets TEXFORGE_RESOURCES_DIR, removes the overrides)', lookups.join(', ') || 'none');
 }
 
+/** The program and Electron's framework are built for the build's architecture, and only for it. */
+function checkArchitecture(app: string): void {
+  for (const rel of [`Contents/MacOS/${PRODUCT_NAME}`, 'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework']) {
+    const r = spawnSync('lipo', ['-archs', path.join(app, rel)], { encoding: 'utf8' });
+    check(r.status === 0 && r.stdout.trim() === MACHO_ARCH, `${path.basename(rel)} is built for ${MACHO_ARCH}`, (r.stdout || r.stderr).trim());
+  }
+}
+
 /** Electron's fuses as config.ts FUSES intends, read back from Electron Framework. */
 function checkFuses(app: string): void {
   let wire = '';
@@ -298,6 +306,9 @@ function stopUnder(dir: string): void {
  * (TEXFORGE_HEADLESS), with their user data in a temporary directory.
  */
 function checkDebuggingSwitches(app: string): void {
+  // A build for the other architecture runs translated here (an Intel build under Rosetta), and
+  // each fresh copy takes about half a minute to start: measured, 28 s against 2 s.
+  const slow = ARCH !== process.arch ? 6 : 1;
   const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'texforge-check-debug-')));
   const env = { HOME: os.homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8', TEXFORGE_HEADLESS: '1', TEXFORGE_USER_DATA: path.join(tmp, 'user-data') };
   const run = (bundle: string, args: string[], ms: number): { out: string; status: number | null; signal: string | null; ms: number } => {
@@ -312,7 +323,7 @@ function checkDebuggingSwitches(app: string): void {
     capture('mkdir', ['-p', path.dirname(copy)]);
     capture('ditto', [app, copy]);
     for (const args of [['--remote-debugging-port=0'], ['--remote-debugging-pipe']]) {
-      const r = run(copy, args, 15_000);
+      const r = run(copy, args, 15_000 * slow);
       const exited = r.signal === null && r.status !== null;
       check(exited && r.status !== 0 && !/DevTools listening/.test(r.out), `the release build refuses ${args[0]}: exits at once, no debugging endpoint`, `exit ${r.status ?? r.signal} after ${r.ms} ms${r.out.trim() ? `; output: ${r.out.trim().slice(0, 300)}` : ''}`);
     }
@@ -320,7 +331,7 @@ function checkDebuggingSwitches(app: string): void {
     capture('mkdir', ['-p', path.dirname(control)]);
     capture('ditto', [app, control]);
     makeInspectable(control, app);
-    const c = run(control, ['--remote-debugging-port=0'], 10_000);
+    const c = run(control, ['--remote-debugging-port=0'], 10_000 * slow);
     check(/DevTools listening on ws:\/\/127\.0\.0\.1:\d+/.test(c.out), 'control: the smoke test copy (inspect fuse on) does listen on --remote-debugging-port', /DevTools listening on \S+/.exec(c.out)?.[0].replace(/\/devtools\/.*/, '/devtools/…') ?? c.out.slice(-300));
   } finally {
     stopUnder(tmp);
@@ -438,6 +449,7 @@ export function runChecks(o: { app: string; dmg: string | null; notarized: boole
     checkEntitlements(o.app);
   }
   checkInfoPlist(o.app, o.version);
+  checkArchitecture(o.app);
   checkFuses(o.app);
   checkDebuggingSwitches(o.app);
   checkContents(o.app);

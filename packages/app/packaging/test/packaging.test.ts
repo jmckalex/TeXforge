@@ -17,7 +17,7 @@ import { describe, test } from 'node:test';
 
 import { INTENDED_ENTITLEMENTS } from '../check.ts';
 import { TEX_UTI, builderConfig, extendInfo } from '../config.ts';
-import { APP_ID, PRODUCT_NAME, RELEASE_VERSION, appDir, buildResourcesDir, packageVersion, repoRoot } from '../identity.ts';
+import { APP_ID, PRODUCT_NAME, RELEASE_VERSION, appDir, buildResourcesDir, packageArch, packageVersion, repoRoot } from '../identity.ts';
 import { RESOURCE_OVERRIDES, lockResources } from '../../src/main/packaged-resources.ts';
 import { fuseBinary, fuseIsOn, refuseDebugging } from '../../src/main/release-guard.ts';
 import { runSecret } from '../macos.ts';
@@ -81,6 +81,13 @@ describe('arguments and credentials', () => {
     assert.equal(RELEASE_VERSION, '0.5.0');
     assert.equal(packageVersion({ TEXFORGE_PACKAGE_VERSION: '0.1.1-dev.3' }), '0.1.1-dev.3');
     assert.throws(() => packageVersion({ TEXFORGE_PACKAGE_VERSION: 'latest' }), /not a semantic version/);
+  });
+
+  test('TEXFORGE_PACKAGE_ARCH chooses Apple silicon (the default) or Intel, and nothing else', () => {
+    assert.equal(packageArch({}), 'arm64');
+    assert.equal(packageArch({ TEXFORGE_PACKAGE_ARCH: 'arm64' }), 'arm64');
+    assert.equal(packageArch({ TEXFORGE_PACKAGE_ARCH: 'x64' }), 'x64');
+    assert.throws(() => packageArch({ TEXFORGE_PACKAGE_ARCH: 'universal' }), /neither arm64 nor x64/);
   });
 });
 
