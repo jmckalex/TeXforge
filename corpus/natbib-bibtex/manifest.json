@@ -1,0 +1,17 @@
+{
+  "name": "natbib-bibtex",
+  "title": "natbib author-year citations through BibTeX",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 4,
+  "features": ["natbib", "bibtex", "plainnat", "citet", "citep", "citeauthor", "citealt", "optional-citation-notes", "multiple-keys", "nocite", "bibtex-accents", "multi-word-surname", "T1", "lmodern"],
+  "tools": { "bibliography": "bibtex", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\bibliographystyle{plainnat}", "\\bibliographystyle{abbrvnat}", "\\bibliographystyle{unsrtnat}"] },
+    { "file": "main.tex", "options": ["\\usepackage[round,sort]{natbib}", "\\usepackage[square,numbers]{natbib}"] }
+  ],
+  "notes": "BibTeX runs between passes when the \\citation, \\bibdata or \\bibstyle lines of main.aux change, or refs.bib does; refs.bib is read only by BibTeX, never by the engine (docs/05 §7). The .bbl is read at \\bibliography, at the end, so a bibliography pass restarts late."
+}

@@ -1,0 +1,239 @@
+// User settings (JSON, per-project trust) and project settings (.texforge.toml).
+
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { effectiveBuild, parseProjectToml } from '../src/main/project-settings.ts';
+import { applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, UserSettingsStore } from '../src/main/settings.ts';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'tf-settings-'));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('user settings', () => {
+  it('start from defaults when there is no file', async () => {
+    const s = await UserSettingsStore.load(dir);
+    expect(s.get()).toEqual(defaultUserSettings());
+    expect(s.loadProblems).toEqual([]);
+  });
+
+  it('are written atomically and read back', async () => {
+    const s = await UserSettingsStore.load(dir);
+    await s.update((x) => {
+      x.editor.fontSize = 15;
+      x.ui.split = 0.4;
+    });
+    await s.addRecent('/work/thesis');
+    const again = await UserSettingsStore.load(dir);
+    expect(again.get().editor.fontSize).toBe(15);
+    expect(again.get().ui.split).toBe(0.4);
+    expect(again.get().recentProjects).toEqual(['/work/thesis']);
+    expect((await readdir(dir)).filter((f) => f.endsWith('.tf-save'))).toEqual([]);
+  });
+
+  it('serialise concurrent updates', async () => {
+    const s = await UserSettingsStore.load(dir);
+    await Promise.all(Array.from({ length: 20 }, (_, i) => s.addRecent(`/p/${i}`)));
+    const again = await UserSettingsStore.load(dir);
+    expect(again.get().recentProjects[0]).toBe('/p/19');
+    expect(again.get().recentProjects).toHaveLength(12);
+  });
+
+  it('ignore invalid fields, keeping the valid ones', () => {
+    const { settings, problems } = sanitizeUserSettings({
+      editor: { fontSize: 'big', keymap: 'vim' },
+      ui: { split: 3, swapped: true },
+      recentProjects: ['relative/path', '/abs/path', 7],
+      trust: { 'not-absolute': { shellEscapeFull: true }, '/ok': { shellEscapeFull: 'yes', absolutePaths: true } },
+    });
+    expect(settings.editor).toEqual({ ...defaultUserSettings().editor, keymap: 'vim' });
+    expect(settings.ui.split).toBe(0.5);
+    expect(settings.ui.swapped).toBe(true);
+    expect(settings.recentProjects).toEqual(['/abs/path']);
+    // rights are no longer kept here: an old absolute-paths grant is dropped (asked again, path by path)
+    expect(settings.trust).toEqual({});
+    expect(problems).toEqual(expect.arrayContaining(['editor.fontSize', 'ui.split']));
+  });
+
+  it('set a corrupt file aside instead of overwriting it', async () => {
+    await writeFile(path.join(dir, 'settings.json'), '{ not json');
+    const s = await UserSettingsStore.load(dir);
+    expect(s.get()).toEqual(defaultUserSettings());
+    expect(s.loadProblems[0]).toMatch(/not valid JSON/);
+    const files = await readdir(dir);
+    const aside = files.find((f) => f.startsWith('settings.json.corrupt-'));
+    expect(aside).toBeDefined();
+    expect(await readFile(path.join(dir, aside!), 'utf8')).toBe('{ not json');
+  });
+
+  // The owner asked for a way, under Settings, to turn off the marks for lines changed since the
+  // last commit. The switch was there (View ▸ Show Changes from Git, `ui.gitMarks`), but the file
+  // that Settings… opens never listed it.
+  it('list ui.gitMarks, on by default, so that settings.json shows it; false turns the marks off', async () => {
+    expect(defaultUserSettings().ui.gitMarks).toBe(true);
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).ui.gitMarks).toBe(true);
+    await writeFile(s.file, JSON.stringify({ version: 1, ui: { gitMarks: false } }));
+    expect((await UserSettingsStore.load(dir)).get().ui.gitMarks).toBe(false);
+    expect(rendererView((await UserSettingsStore.load(dir)).get()).ui.gitMarks).toBe(false);
+  });
+
+  it('complete an older file with the settings added since, keeping what it holds; a file with a mistake is left alone', async () => {
+    // a file as 0.1.0-beta.5 wrote it: no ui.gitMarks
+    const old = defaultUserSettings() as unknown as { ui: Record<string, unknown>; editor: Record<string, unknown> };
+    delete old.ui.gitMarks;
+    old.editor.fontSize = 17;
+    old.ui.theme = 'dark';
+    const file = path.join(dir, 'settings.json');
+    await writeFile(file, JSON.stringify(old, null, 2) + '\n');
+    const s = await UserSettingsStore.load(dir);
+    expect(await s.complete()).toBe(true);
+    const now = JSON.parse(await readFile(file, 'utf8'));
+    expect(now.ui.gitMarks).toBe(true);
+    expect(now.editor.fontSize).toBe(17);
+    expect(now.ui.theme).toBe('dark');
+    // complete already: not written again
+    expect(await s.complete()).toBe(false);
+    // a mistake by hand stays for its writer to mend
+    const wrong = JSON.stringify({ version: 1, ui: { theme: 'purple' } });
+    await writeFile(file, wrong);
+    const t = await UserSettingsStore.load(dir);
+    expect(t.loadProblems).toEqual(['invalid setting ignored: ui.theme']);
+    expect(await t.complete()).toBe(false);
+    expect(await readFile(file, 'utf8')).toBe(wrong);
+  });
+
+  it('let the renderer change only its own part', () => {
+    const s = defaultUserSettings();
+    const patch = { ui: { split: 0.3 }, trust: { '/x': { shellEscapeFull: true } }, recentProjects: ['/evil'] };
+    applyRendererPatch(s, patch as never);
+    expect(s.ui.split).toBe(0.3);
+    expect(s.trust).toEqual({});
+    expect(s.recentProjects).toEqual([]);
+    // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits
+    expect(Object.keys(rendererView(s)).sort()).toEqual(['editor', 'keys', 'ui']);
+  });
+});
+
+describe('.texforge.toml', () => {
+  it('reads the settings of docs/01 §4', () => {
+    const { settings, warnings } = parseProjectToml(`
+[project]
+main   = "book.tex"
+engine = "lualatex"          # pdflatex | lualatex | pdftex | luatex
+
+[wrap]
+mode   = "sentence"          # fill | sentence | off
+column = 80
+indent = 2
+
+[build]
+shell-escape = "restricted"  # off | restricted | full (asked once per project)
+bibliography = "auto"        # auto | bibtex | biber | none
+`);
+    expect(warnings).toEqual([]);
+    expect(settings).toEqual({
+      main: 'book.tex',
+      engine: 'lualatex',
+      wrap: { mode: 'sentence', column: 80, table: { mode: 'sentence', column: 80, indent: 2 } },
+      build: { shellEscape: 'restricted', bibliography: 'auto' },
+    });
+  });
+
+  it('warns about invalid values and unknown keys, and uses the defaults', () => {
+    const { settings, warnings } = parseProjectToml(`
+[project]
+engine = "xelatex"
+colour = "blue"
+[wrap]
+mode = "justify"
+[build]
+bibliography = "endnote"
+[trust]
+shell-escape = "full"
+`);
+    expect(settings.engine).toBeUndefined();
+    expect(settings.wrap.mode).toBe('fill');
+    expect(settings.build.bibliography).toBe('auto');
+    expect(warnings).toHaveLength(5);
+    expect(warnings.join('\n')).toMatch(/project\.engine.*xelatex/);
+    expect(warnings.join('\n')).toMatch(/unknown table \[trust\]/);
+  });
+
+  it('reports a syntax error with its line, and carries on with defaults', () => {
+    const { settings, warnings } = parseProjectToml('[project]\nmain = "a.tex"\nengine = \n');
+    expect(warnings[0]).toMatch(/could not be read \(line 3\)/);
+    expect(settings.main).toBeUndefined();
+  });
+});
+
+describe('trust', () => {
+  const full = parseProjectToml('[build]\nshell-escape = "full"\n').settings;
+
+  it('a project asking for full shell escape gets restricted unless it may run programs', () => {
+    const denied = effectiveBuild(full, false);
+    expect(denied.build.shellEscape).toBe('restricted');
+    expect(denied.build.nativePrograms).toBe(false);
+    expect(denied.warnings[0]).toMatch(/allowed to run programs/);
+    const allowed = effectiveBuild(full, true);
+    expect(allowed.build.shellEscape).toBe('full');
+    expect(allowed.build.nativePrograms).toBe(true);
+  });
+
+  it('a grant does not raise what the project asks for', () => {
+    const off = parseProjectToml('[build]\nshell-escape = "off"\n').settings;
+    expect(effectiveBuild(off, true).build.shellEscape).toBe('off');
+  });
+
+  it('nothing in .texforge.toml can allow programs', () => {
+    const { settings, warnings } = parseProjectToml(`
+[project]
+native-programs = true
+[build]
+native-programs = true
+nativePrograms = true
+trusted = true
+shell-escape = "full"
+[trust]
+programs = true
+`);
+    const { build } = effectiveBuild(settings, false);
+    expect(build.nativePrograms).toBe(false);
+    expect(build.shellEscape).toBe('restricted');
+    expect(warnings.filter((w) => /cannot allow itself/.test(w))).toHaveLength(3);
+    expect(warnings.join('\n')).toMatch(/unknown table \[trust\]/);
+  });
+
+  it('an older shellEscapeFull or absolutePaths entry in settings.json grants nothing', () => {
+    const { settings } = sanitizeUserSettings({ trust: { '/p': { shellEscapeFull: true, absolutePaths: true } } });
+    expect(settings.trust).toEqual({});
+  });
+
+  it('nothing in .texforge.toml can allow reading files outside the project', () => {
+    const { settings, warnings } = parseProjectToml(`
+[project]
+outside = ["/Users/someone/refs"]
+[build]
+outside = ["/Users/someone/refs/all.bib"]
+read-paths = ["/etc"]
+allow-outside = true
+[outside]
+files = ["/"]
+`);
+    const { build } = effectiveBuild(settings, false);
+    expect(build.outside).toBeUndefined();
+    expect(warnings.join('\n')).toMatch(/build\.outside ignored; a project cannot allow itself to read files outside its folder/);
+    expect(warnings.join('\n')).toMatch(/unknown key project\.outside ignored/);
+    expect(warnings.join('\n')).toMatch(/unknown table \[outside\] ignored/);
+    // only main's store fills it
+    expect(effectiveBuild(settings, false, ['/Users/someone/refs/all.bib']).build.outside).toEqual(['/Users/someone/refs/all.bib']);
+  });
+});

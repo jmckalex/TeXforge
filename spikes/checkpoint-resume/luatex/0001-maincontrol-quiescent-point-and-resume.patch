@@ -1,0 +1,92 @@
+--- a/luatexdir/tex/maincontrol.c
++++ b/luatexdir/tex/maincontrol.c
+@@ -1017,24 +1017,48 @@
+ 
+ */
+ 
+-void main_control(void)
++/* ---- TeXforge spike: quiescent-point hook and resume entry (glue in tf_glue.c) ---- */
++extern int tf_countdown, tf_qp_count, tf_pages, tf_blocked;
++extern unsigned tf_sp_base;
++extern void tf_qp_js(void);
++extern unsigned long emscripten_stack_get_current(void);
++
++/* A pause is allowed only at the top-level loop: no nested local_control, and no Lua
++   (or C-from-Lua) function active on the main Lua state, i.e. nothing of Lua's on the C stack. */
++static int tf_ok_to_yield(void)
+ {
+-    main_control_state = goto_next;
+-    init_main_control() ;
+-    if (equiv(every_job_loc) != null) {
+-        begin_token_list(equiv(every_job_loc), every_job_text);
++    lua_Debug ar;
++    return local_level == 0 && lua_getstack(Luas, 0, &ar) == 0;
++}
++
++static void main_control_inner(int resuming)
++{
++    if (!resuming) {
++        main_control_state = goto_next;
++        init_main_control() ;
++        if (equiv(every_job_loc) != null) {
++            begin_token_list(equiv(every_job_loc), every_job_text);
++        }
+     }
+     while (1) {
++        if (resuming) {
++            resuming = 0;
++        } else {
++            tf_qp_count++;
++            if (--tf_countdown <= 0) {
++                if (tf_ok_to_yield()) {
++                    tf_qp_js();
++                } else {
++                    tf_blocked++;
++                    tf_countdown = 1;
++                }
++            }
++        }
+         if (main_control_state == goto_skip_token) {
+             main_control_state = goto_next;
+         } else {
+             get_x_token();
+         }
+-        /*tex
+-            Give diagnostic information, if requested When a new token has just
+-            been fetched at |big_switch|, we have an ideal place to monitor
+-            \TeX's activity.
+-        */
+         if (interrupt != 0 && OK_to_interrupt) {
+             back_input();
+             check_interrupt();
+@@ -1051,8 +1075,30 @@
+     }
+     /*tex not reached */
+     return;
++}
++
++void main_control(void)
++{
++    if (tf_ok_to_yield())
++        tf_sp_base = (unsigned) emscripten_stack_get_current();
++    main_control_inner(0);
+ }
+ 
++__attribute__((used)) void tf_set_countdown(int n) { tf_countdown = n; }
++__attribute__((used)) int tf_get_qp(void) { return tf_qp_count; }
++__attribute__((used)) int tf_get_blocked(void) { return tf_blocked; }
++__attribute__((used)) unsigned tf_get_sp_base(void) { return tf_sp_base; }
++
++/* What main_body does from main_control on, entered at the top of the loop. */
++__attribute__((used)) void tf_resume(void)
++{
++    main_control_inner(1);
++    flush_node(text_dir_ptr);
++    final_cleanup();
++    close_files_and_terminate();
++    do_final_end();
++}
++
+ /*tex
+ 
+ We assume a trailing relax: |{...}\relax|, so we don't need a |back_input()| here.

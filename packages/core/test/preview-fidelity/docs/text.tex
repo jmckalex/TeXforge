@@ -1,0 +1,56 @@
+% Preview fidelity (docs/12-testing.md §3), M5: text in several font
+% families, hyperref with internal links and a table of contents.
+% Latin Modern (T1, encoded through lm-ec.enc) and Computer Modern (OT1,
+% built-in encodings) on pages 1-4; Times and Helvetica (virtual fonts over
+% 8r-encoded Type 1 fonts) appear for the first time on page 5 (index 4).
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{hyperref}
+\newcommand\para{The quick brown fox jumps over the lazy dog, while the
+philosopher considers whether a paragraph, once broken into lines, can ever
+truly be said to be the same paragraph again. Efficient typesetting, it
+turns out, is a matter of difficult office affairs and fjords. }
+\newcommand\filler[1]{\count255=0 \loop\para\advance\count255 1
+  \ifnum\count255<#1\repeat\par}
+\newcommand\cm{\fontencoding{OT1}\fontfamily{cmr}\selectfont}
+\begin{document}
+\tableofcontents
+\section{Latin Modern}\label{s:lm}
+\filler{3}
+Shapes: \textit{italic text}, \textbf{bold text}, \textsl{slanted text},
+\textsc{Small Capitals}, \textsf{sans serif}, \texttt{typewriter}, and
+accents: na\"ive caf\'e, \AE sop, \ss, \o. See Section~\ref{s:times} on
+page~\pageref{s:times}, Section~\ref{s:cm}, and the
+\hyperlink{target}{hyper target}.
+\clearpage
+\section{Computer Modern}\label{s:cm}
+{\cm \filler{4}
+Computer Modern shapes: \textit{italic}, \textbf{bold}, \textsl{slanted},
+\textsc{Small Caps}, \textsf{sans}, \texttt{typewriter}. Back to
+Section~\ref{s:lm}.\par}
+\clearpage
+\section{More Latin Modern}\label{s:more}
+\filler{8}
+\begin{enumerate}
+\item First item, with a footnote.\footnote{A footnote in Latin Modern.}
+\item Second item, linking to \autoref{s:times}.
+\end{enumerate}
+\clearpage
+\section{Links}\label{s:links}
+\hypertarget{target}{This is the hyper target.} Links back to
+Section~\ref{s:lm} (page~\pageref{s:lm}), forward to Section~\ref{s:times},
+and an external one: \url{https://example.org/texforge}.
+\filler{2}
+\clearpage
+\section{Times and Helvetica}\label{s:times}
+{\fontfamily{ptm}\selectfont \filler{2}
+Times shapes: \textit{italic}, \textbf{bold}.\par}
+{\fontfamily{phv}\selectfont \filler{2}
+Helvetica shapes: \textit{oblique}, \textbf{bold}.\par}
+\clearpage
+\section{Afterwards}\label{s:after}
+\filler{12}
+{\fontfamily{ptm}\selectfont Times again, on a later page.\par}
+\filler{12}
+\end{document}

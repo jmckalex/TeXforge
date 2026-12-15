@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of the nested Electron helpers, signed with the hardened
+  runtime (electron-builder's entitlementsInherit):
+
+    TeXforge Helper (Renderer).app   the window's renderer and its workers:
+                                     JavaScript, and MuPDF's WebAssembly in
+                                     the preview's raster workers
+    TeXforge Helper.app              utility processes: the core (Node, and
+                                     the WebAssembly TeX engines in stage 2)
+    TeXforge Helper (GPU).app        compositing; runs no JavaScript
+    TeXforge Helper (Plugin).app     unused (no plugins), signed like the rest
+
+  com.apple.security.cs.allow-jit
+    V8 in the renderer and the core compiles JavaScript and WebAssembly into
+    MAP_JIT memory; without this the helper is killed when it first does.
+    (The GPU helper gets the same file: electron-builder gives every helper
+    the one inherit file, and the entitlement grants nothing to a process
+    that does not map JIT memory.)
+
+  Nothing else, for the reasons given in entitlements.mac.plist.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

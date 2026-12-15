@@ -1,0 +1,74 @@
+\input{tf-setup}
+% Figures: a pgfplots page (line plots and a shaded surface), a TikZ page with
+% shadings and transparency, and a page of included images (PNG, JPEG, and a
+% PDF, which becomes a form XObject with resources of its own). The keystroke
+% edit is in the first figure.
+\documentclass[11pt,a4paper]{article}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,shadings,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{graphicx}
+% Stock pdfTeX cannot embed a builtin-encoding Type 1 font (CM, AMS) whole while
+% \pdfgentounicode=1, which LaTeX 2025 sets ("builtin glyph names is empty").
+% ToUnicode does not change what is drawn, so it is off in this document.
+\AtBeginDocument{\pdfgentounicode=0 }
+\begin{document}
+\section{A pgfplots figure}
+\begin{center}
+\begin{tikzpicture}
+  \begin{axis}[width=14cm,height=9cm,grid=major,
+      xlabel={$x$},ylabel={$f(x)$},legend pos=north west,
+      title={Some functions\edit{ some}}]
+    \addplot[blue,thick,domain=-3:3,samples=120] {x^3-3*x};
+    \addlegendentry{$x^3-3x$}
+    \addplot[red,dashed,domain=-3:3,samples=120] {3*sin(deg(2*x))};
+    \addlegendentry{$3\sin 2x$}
+    \addplot[only marks,mark=*,mark size=1.2pt,green!50!black,
+      domain=-3:3,samples=40] {0.5*x^2-2};
+    \addlegendentry{$\frac12x^2-2$}
+  \end{axis}
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \begin{axis}[width=12cm,height=9cm,view={60}{30},colormap/viridis,
+      xlabel=$x$,ylabel=$y$]
+    \addplot3[surf,shader=interp,domain=-2:2,domain y=-2:2,samples=25]
+      {exp(-x^2-y^2)*cos(deg(2*x*y))};
+  \end{axis}
+\end{tikzpicture}
+\end{center}
+
+\newpage
+\section{A TikZ figure}
+\begin{center}
+\begin{tikzpicture}[scale=1.4,>=Stealth,
+    box/.style={draw,rounded corners,fill=blue!10,minimum width=2.6cm,
+      minimum height=1cm,font=\sffamily}]
+  \shade[ball color=orange] (0,0) circle (1.2);
+  \shade[left color=red,right color=blue,opacity=0.6] (2,-1) rectangle (6,1);
+  \fill[green!60!black,opacity=0.4] (3,0) circle (1.5);
+  \foreach \i in {0,15,...,345}
+    \draw[gray,very thin] (8,0) -- ++(\i:1.5);
+  \node[box] (a) at (0,-3) {Engine};
+  \node[box,right=1.5cm of a] (b) {Object store};
+  \node[box,right=1.5cm of b] (c) {Renderer};
+  \draw[->,thick] (a) -- node[above,font=\small]{objects} (b);
+  \draw[->,thick] (b) -- node[above,font=\small]{bundles} (c);
+  \draw[->,thick,dashed] (c.south) to[bend left=30]
+    node[below,font=\small]{bitmaps} (a.south);
+  \draw[very thick,red!70!black,dash pattern=on 6pt off 2pt on 1pt off 2pt]
+    plot[smooth,domain=0:9.5,samples=80] (\x,{-6+0.8*sin(deg(\x*1.7))});
+  \node[draw,circle,inner sep=1pt,fill=yellow,text width=2cm,align=center]
+    at (4,-8) {\scriptsize text in a circle, $\int x\,dx$};
+\end{tikzpicture}
+\end{center}
+
+\newpage
+\section{Images}
+\includegraphics[width=0.45\textwidth]{example-image-a.png}\hfill
+\includegraphics[width=0.45\textwidth]{example-image.jpg}
+
+\bigskip
+\includegraphics[width=0.6\textwidth]{example-image-a.pdf}
+\end{document}

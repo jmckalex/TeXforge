@@ -1,0 +1,16 @@
+{
+  "name": "line-endings",
+  "title": "LF, CR LF, bare CR, and a last line with no line ending",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 2,
+  "features": ["line-endings", "crlf", "bare-cr", "no-final-newline", "input"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "expect": {
+    "text": ["Teleprinters kept both", "Early Apple computers", "lengthens its last line rather than starting a new one", "this section follows as usual"]
+  },
+  "schedule": "commit",
+  "notes": "Added to the corpus table for docs/05 §4.3: a line ended by LF or CR LF depends on the bytes up to its end; a bare CR, and a last line with no ending, depend on one byte more. main.tex uses LF; crlf.tex CR LF; cr.tex bare CR; noeol.tex has no ending on its last line. Each included file starts with a comment, so a reader that missed its line endings would lose the whole section (checked by verify through the page count and by the text being present). The .gitattributes here stops git from converting them; the repository's .editorconfig asks for LF, so do not let an editor normalise these files. The fuzzer's line-ending edits (edit-script.ts) turn LF into CR LF or CR and add or strip final newlines in every document."
+}

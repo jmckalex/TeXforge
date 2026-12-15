@@ -1,0 +1,100 @@
+% A plain TeX document: no LaTeX anywhere. Run with pdftex.
+\parindent=1.5em
+\parskip=0pt plus 1pt
+\hsize=5.5in
+\vsize=8.5in
+\hoffset=0.25in
+
+\font\titlefont=cmbx12 scaled \magstep2
+\font\smallcaps=cmcsc10
+
+\def\section#1\par{\vskip 0pt plus .2\vsize\penalty-250
+  \vskip 0pt plus -.2\vsize\bigskip\vskip\parskip
+  \message{#1}\leftline{\bf #1}\nobreak\smallskip\noindent}
+
+\centerline{\titlefont Machines that Predicted the Sea}
+\medskip
+\centerline{\smallcaps a short history of tide prediction}
+\bigskip
+
+Anyone who has waited on a harbour wall for the water to come back knows that
+the tide keeps an odd sort of time. It is late by nearly an hour each day, it
+runs higher at some seasons than at others, and twice a month it swings from
+a timid rise of a metre to a surge that floods the quay. Sailors learned the
+rhythm by heart long before anyone could explain it, and the almanacs of the
+seventeenth century already gave the hour of high water at London Bridge for
+every day of the year. What they could not give was the height, nor the time
+at a port whose pattern had not been watched for decades.
+
+\section The harmonic idea
+
+The explanation came from Newton, who saw that the Moon and the Sun each raise
+a pair of bulges in the oceans, and that the tide at any place is the sum of
+their effects as the Earth turns beneath them. Laplace turned this into a
+programme: the tide should be expressible as a sum of simple oscillations,
+each with a period fixed by astronomy and an amplitude and phase fixed by the
+shape of the coast. In modern notation the height of the water at time $t$ is
+$$h(t) = h_0 + \sum_{k=1}^{n} A_k \cos(\omega_k t - \phi_k),\eqno(1)$$
+where the angular speeds $\omega_k$ are known in advance and only the pairs
+$(A_k,\phi_k)$ must be measured for each port. The principal lunar term,
+called $M_2$, has a period of about $12.42$ hours; the principal solar term
+$S_2$ has exactly twelve. Their beating gives the fortnightly cycle of spring
+and neap tides, since
+$$\cos\omega_1 t + \cos\omega_2 t
+  = 2\cos\Bigl({\omega_1-\omega_2\over2}t\Bigr)
+     \cos\Bigl({\omega_1+\omega_2\over2}t\Bigr),\eqno(2)$$
+and the slow factor on the right completes a cycle in roughly fourteen and
+three quarter days.
+
+\section Kelvin's machine
+
+Measuring the constants was a matter of patience: a year of hourly readings
+from a tide gauge, and a great deal of arithmetic. Summing the series for
+every hour of the coming year was worse. In 1872 William Thomson, later Lord
+Kelvin, proposed to let a machine do it. Each term of equation~(1) became a
+pulley mounted on a crank whose speed was set by gears to the right
+period;\footnote*{The gear ratios had to approximate irrational ratios of
+periods with whole numbers of teeth, and a good deal of ingenuity went into
+finding fractions that stayed accurate for a year of turning.} a single wire
+passed over all the pulleys, and its free end, carrying a pen, traced the sum
+on a moving roll of paper. A year of tides for one port could be drawn in an
+afternoon.
+
+Later machines grew to forty terms and stood taller than the people who ran
+them. The German navy built one; the United States Coast and Geodetic Survey
+built ``Old Brass Brains,'' which worked from 1912 until 1965. During the
+Second World War a pair of machines in Liverpool, run by Arthur Doodson,
+computed in secret the tides for the beaches of Normandy, and the date of the
+landings was chosen partly by what they drew.
+
+\section Constituents in practice
+
+The table below lists a few of the constituents that every such machine
+carried. The periods are fixed by the motions of the Earth, the Moon and the
+Sun; the amplitudes vary from port to port, and the figures given are only
+typical of an open coast.
+
+\input table
+
+A machine with seven pulleys reproduces most of what an observer on the shore
+would notice. The others correct the details: the shallow-water terms, for
+example, account for the lopsided tides of estuaries, where the water rises
+quickly and drains away slowly, and they have periods that are sums and
+differences of the principal ones.
+
+\section What replaced them
+
+Electronic computers made the brass machines obsolete within a few years of
+their arrival, but the method survived unchanged. The constants of equation~(1)
+are still found by least squares from a long record, and the series is still
+summed term by term, now by a program that runs in a fraction of a second.
+What has changed is the number of terms, which can run to more than a
+hundred, and the attention paid to what the series cannot know: the weather.
+A strong onshore wind and low pressure can raise the sea by a metre above its
+predicted height, and it is that surge, not the tide, that floods the towns.
+Prediction by harmonics tells us what the Moon and the Sun will do; it says
+nothing about the storm.
+
+\bigskip
+\line{\hfil\smallcaps the end\hfil}
+\bye

@@ -1,0 +1,20 @@
+# The P1 cases (interleave.sh): a, b, c, d warm (steady at 50%), a jump with the key at once
+# and 150 ms after the view, keys typed during a rerun pass. PAPER_ROOT/PAPER_MAIN: case d, read only.
+art50s|--root $DOCS/article-long --at 0.5 --mode steady --keys 60
+artjump0|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 0
+artjump150|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 150
+artb900|--root $DOCS/article-long --at 0.5 --mode burst --burst 10,30,1170 --keys 60
+artb1100|--root $DOCS/article-long --at 0.5 --mode burst --burst 10,30,1370 --keys 60
+rr-art|rerun --root $DOCS/article-long --at 0.5 --lines 12 --type 4
+book50s|--root $DOCS/book --main book.tex --file chapters/ch07.tex --at 0.16 --mode steady --keys 60
+bookjump0|--root $DOCS/book --main book.tex --file chapters/ch07.tex --mode jump --keys 20 --jumpgap 0
+bookjump150|--root $DOCS/book --main book.tex --file chapters/ch07.tex --mode jump --keys 20 --jumpgap 150
+rr-book|rerun --root $DOCS/book --main book.tex --file chapters/ch04.tex --at 0.5 --lines 12 --type 4
+flo50s|--root $DOCS/floats --at 0.5 --mode steady --keys 60
+flojump0|--root $DOCS/floats --mode jump --keys 20 --jumpgap 0
+flojump150|--root $DOCS/floats --mode jump --keys 20 --jumpgap 150
+rr-flo|rerun --root $DOCS/floats --at 0.5 --lines 12 --type 4
+pap50s|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --at 0.5 --mode steady --keys 60
+papjump0|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --mode jump --keys 20 --jumpgap 0
+papjump150|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --mode jump --keys 20 --jumpgap 150
+rr-pap|rerun --root "$PAPER_ROOT" --main "$PAPER_MAIN" --at 0.5 --lines 12 --type 4

@@ -1,0 +1,15 @@
+# A key 0, 50 and 100 ms after a click told as the application tells it (interleave.sh): a
+# `forward` request at once, the `view` 150 ms later unless the key came first. PAPER_ROOT/PAPER_MAIN:
+# case d, read only.
+artfwd0|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 0 --forward
+artfwd50|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 50 --forward
+artfwd100|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 100 --forward
+bookfwd0|--root $DOCS/book --main book.tex --file chapters/ch07.tex --mode jump --keys 20 --jumpgap 0 --forward
+bookfwd50|--root $DOCS/book --main book.tex --file chapters/ch07.tex --mode jump --keys 20 --jumpgap 50 --forward
+bookfwd100|--root $DOCS/book --main book.tex --file chapters/ch07.tex --mode jump --keys 20 --jumpgap 100 --forward
+flofwd0|--root $DOCS/floats --mode jump --keys 20 --jumpgap 0 --forward
+flofwd50|--root $DOCS/floats --mode jump --keys 20 --jumpgap 50 --forward
+flofwd100|--root $DOCS/floats --mode jump --keys 20 --jumpgap 100 --forward
+papfwd0|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --mode jump --keys 20 --jumpgap 0 --forward
+papfwd50|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --mode jump --keys 20 --jumpgap 50 --forward
+papfwd100|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --mode jump --keys 20 --jumpgap 100 --forward

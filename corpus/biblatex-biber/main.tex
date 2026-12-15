@@ -1,0 +1,90 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{csquotes}
+\usepackage[backend=biber,style=authoryear,maxcitenames=2,
+  sorting=nyt]{biblatex}
+\addbibresource{refs.bib}
+
+% A ragged bibliography: long institution names do not break well.
+\renewcommand*{\bibfont}{\raggedright}
+
+% T1 has no precomposed e with circumflex and acute; build it from accents.
+\DeclareUnicodeCharacter{1EBF}{\'{\^e}}
+
+\title{Forty Years of Research on Line and Page Breaking}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Lines}
+
+The modern study of automatic line breaking begins with
+\textcite{knuth-plass1981}, whose algorithm considers every feasible way of
+breaking a paragraph and chooses the one that minimises a sum of penalties.
+The paper is long, and much of it is about the cases that make the problem
+hard: hanging punctuation, paragraphs that must fit a given number of
+lines, and text that flows around an illustration. Its central idea, that
+the best way to reach a breakpoint does not depend on what follows it, is
+what makes the method fast enough to use on every paragraph of a book
+\autocite[see especially][]{knuth-plass1981}.
+
+Hyphenation was a separate problem. \Textcite{liang1983} showed that a few
+thousand short patterns, learned from a hyphenated dictionary, could find
+nearly all permissible break points in English words while taking very
+little memory, and the same method has since been used for dozens of
+languages. Both results were built into \TeX{} and described for its users
+in \citetitle{knuth1984} \parencite{knuth1984}; the history of how they
+came about is told in \citeauthor{knuth1999}'s collected papers
+\parencite{knuth1999}.
+
+\section{Letters}
+
+The next improvement came from changing the material rather than the
+algorithm. Hermann Zapf had argued that a line could be justified better if
+the letters themselves were allowed to vary a little in width, too little
+for a reader to notice, so that the spaces between words need not vary so
+much \parencite{zapf1993}. \Textcite{thanh2000} implemented this
+\enquote{font expansion} in pdf\TeX, together with character protrusion,
+in which punctuation and some letters hang slightly into the margin. Both
+are now used through the \textsf{microtype} package
+\autocite{ctan-microtype}, and are among the reasons documents produced by
+pdf\TeX{} look noticeably better than those of the original
+\TeX.\footcite[See][for the measurements]{thanh2000}
+
+\section{Pages}
+
+Breaking pages is harder than breaking lines, because the objects on a page
+interact in more ways: footnotes must appear on the page that cites them,
+figures should be near their first mention, and a heading must not be left
+alone at the foot of a column. \Textcite{plass1981} showed that some natural
+formulations of the problem are NP-complete, which is one reason \TeX{}
+fills pages one at a time instead of optimising the whole document.
+\Textcite{bruggemann2003} returned to the problem for documents with
+several streams of floating material, and more recently
+\textcite{mittelbach2019} has shown that global optimisation of pagination
+is feasible with Lua\TeX{} for real documents, at a cost in time that is
+still too high for interactive use.
+
+\section{Practice}
+
+For the working author these results arrive through \LaTeX, first
+described by \textcite{lamport1986} and now documented in great detail in
+the third edition of \citetitle{companion2023} \parencite{companion2023}.
+The bibliography of this note is itself produced by one of the tools of
+that ecosystem, Biber \autocite{ctan-biber}, which reads the database in
+UTF-8, sorts it according to the rules of the document's language, and
+writes the list that \textsf{biblatex} typesets below. Works are cited
+here by \citeauthor{knuth-plass1981}, by \citeauthor{bruggemann2003}, and
+by \citeauthor{thanh2000}, whose name shows why a bibliography processor
+must understand characters and not only bytes.
+
+\printbibliography[nottype=online, title={References}]
+\printbibliography[type=online, heading=subbibliography, title={Software}]
+
+\end{document}

@@ -1,0 +1,23 @@
+\documentclass[11pt]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+
+\title{Notes on Keeping Bees}
+\author{A Test Document for TeXforge}
+\date{}
+
+% Only the second chapter is typeset. The others keep their pages, counters
+% and labels from their .aux files, if a previous run left them.
+\includeonly{chapters/hive}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+
+\include{chapters/colony}
+\include{chapters/hive}
+\include{chapters/year}
+
+\end{document}

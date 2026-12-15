@@ -1,0 +1,58 @@
+{
+ "name": "tracingmacros-size-of-input",
+ "project": {
+  "main.tex": "\\documentclass{article}\n\\begin{document}\nBefore the part.\n\n\\tracingmacros=1\n\\IfFileExists{part}{}{}\n\\tracingmacros=0\n\n\\input{part}\n\nAfter the part.\n\\end{document}\n",
+  "part.tex": "zeta gamma eta alpha beta iota beta zeta kappa alpha iota delta\n\neta eta beta delta beta iota eta alpha kappa beta delta kappa\nkappa kappa eta alpha delta alpha iota gamma epsilon eta gamma iota\n\nepsilon iota gamma beta kappa kappa delta zeta beta iota beta kappa\n\ndelta theta iota eta zeta theta kappa theta zeta epsilon delta gamma\ndelta beta kappa epsilon iota theta zeta theta epsilon kappa beta beta\ngamma zeta gamma theta eta alpha beta iota kappa zeta zeta zeta\nkappa theta beta beta epsilon theta beta alpha epsilon kappa theta epsilon\nzeta alpha theta zeta gamma kappa beta theta alpha delta epsilon gamma\neta eta theta beta gamma theta eta iota epsilon gamma eta iota\neta zeta eta delta gamma beta gamma gamma delta delta alpha theta\ngamma epsilon epsilon alpha gamma eta iota zeta kappa kappa zeta gamma\niota kappa alpha theta iota eta eta eta eta beta theta eta\n\nbeta delta theta gamma beta zeta kappa alpha beta alpha kappa gamma\nzeta kappa alpha beta delta kappa eta gamma epsilon zeta kappa zeta\nbeta theta theta theta theta epsilon beta gamma beta zeta epsilon theta\ngamma iota alpha delta iota zeta gamma iota alpha iota epsilon beta\nepsilon iota zeta gamma zeta delta iota iota iota zeta delta kappa\ndelta delta eta delta delta iota theta zeta alpha alpha epsilon theta\nkappa zeta theta zeta zeta beta delta beta delta theta delta zeta\nkappa kappa alpha theta zeta beta beta eta delta theta gamma eta\nzeta beta eta theta eta beta gamma gamma gamma alpha gamma kappa\ngamma kappa kappa theta zeta gamma iota iota gamma alpha alpha beta\ngamma eta delta delta alpha epsilon delta epsilon iota delta kappa zeta\neta gamma alpha zeta theta kappa iota eta iota gamma iota gamma\nalpha theta gamma kappa alpha gamma gamma gamma theta kappa beta iota\n\niota iota iota theta beta iota alpha delta delta epsilon alpha beta\niota alpha beta theta zeta kappa iota kappa iota delta epsilon theta\ntheta iota delta iota epsilon iota delta theta gamma eta beta eta\nbeta delta eta beta delta epsilon beta gamma zeta gamma epsilon gamma\ndelta beta eta theta gamma delta gamma eta iota eta zeta eta\nzeta beta zeta alpha zeta iota theta theta alpha eta zeta iota\niota beta beta delta beta beta epsilon epsilon alpha gamma epsilon gamma\nepsilon eta gamma iota iota kappa theta zeta beta epsilon alpha gamma\nbeta epsilon alpha beta epsilon beta kappa delta beta epsilon beta theta\n\niota eta epsilon kappa gamma alpha iota delta beta gamma epsilon alpha\nepsilon epsilon iota delta epsilon theta iota gamma epsilon zeta alpha epsilon\n\nalpha iota iota delta iota theta delta theta beta eta theta iota\neta iota epsilon delta delta zeta delta gamma eta zeta alpha gamma\n\nepsilon eta gamma alpha beta eta iota epsilon kappa delta epsilon alpha\ngamma epsilon theta alpha epsilon zeta zeta iota zeta delta alpha epsilon\ngamma alpha zeta eta beta theta epsilon iota delta delta iota alpha\n\nbeta gamma eta kappa alpha eta alpha epsilon epsilon delta beta kappa\ngamma kappa eta zeta theta gamma epsilon kappa gamma alpha iota eta\niota gamma iota iota kappa alpha kappa delta beta alpha alpha gamma\nbeta eta theta iota alpha alpha iota delta theta epsilon alpha theta\niota iota beta iota beta theta epsilon beta epsilon delta delta delta\ntheta theta eta beta theta epsilon alpha kappa delta beta kappa gamma\nepsilon kappa kappa gamma alpha theta alpha theta epsilon beta delta theta\niota epsilon theta theta theta beta iota delta epsilon beta theta alpha\nbeta iota theta epsilon eta delta delta beta kappa beta gamma iota\nzeta gamma kappa iota epsilon beta zeta delta theta theta eta alpha\ntheta theta eta epsilon gamma eta zeta eta zeta beta zeta alpha\nzeta eta beta delta alpha epsilon epsilon zeta beta eta eta kappa\n\neta epsilon alpha epsilon beta alpha epsilon gamma delta epsilon eta iota\nzeta eta alpha eta iota iota delta beta alpha eta theta kappa\nepsilon theta alpha iota gamma gamma theta eta zeta epsilon epsilon epsilon\nepsilon eta delta epsilon theta iota eta beta gamma gamma beta delta\ntheta iota delta theta zeta theta eta gamma iota delta delta beta\niota beta zeta delta zeta epsilon kappa delta alpha eta eta eta\ndelta eta epsilon zeta alpha theta epsilon kappa zeta gamma iota iota\ndelta beta epsilon delta eta eta theta eta epsilon alpha gamma alpha\ntheta kappa theta alpha beta eta iota theta theta delta beta delta\niota beta theta beta iota alpha alpha gamma delta kappa alpha epsilon\nepsilon iota eta beta beta beta epsilon iota kappa delta eta epsilon\nkappa alpha alpha iota epsilon theta epsilon zeta delta theta iota delta\nalpha eta epsilon alpha alpha delta theta eta beta epsilon delta eta\ndelta theta alpha zeta eta zeta eta delta alpha epsilon iota beta\ndelta epsilon delta delta theta delta epsilon epsilon beta kappa theta kappa\ndelta theta eta alpha kappa gamma eta alpha delta alpha kappa gamma\nalpha gamma eta theta zeta beta beta gamma zeta delta gamma iota\nalpha epsilon eta zeta zeta theta gamma beta alpha beta epsilon beta\nbeta iota delta eta zeta epsilon eta beta alpha theta delta zeta\ntheta delta zeta zeta theta alpha eta delta eta alpha eta alpha\nalpha epsilon delta beta kappa zeta zeta epsilon zeta kappa alpha epsilon\nzeta epsilon epsilon alpha kappa beta alpha delta beta theta theta eta\neta theta gamma theta gamma alpha epsilon gamma kappa delta zeta zeta\nkappa beta iota delta eta gamma delta eta beta alpha theta iota\ngamma eta beta beta epsilon kappa beta delta beta eta theta theta\ngamma eta theta kappa delta iota beta epsilon epsilon epsilon kappa epsilon\nepsilon delta theta delta gamma delta delta gamma epsilon kappa delta zeta\n\nepsilon delta iota iota delta beta theta alpha beta alpha theta delta\nzeta alpha epsilon delta beta alpha delta kappa kappa delta beta zeta\ngamma theta kappa epsilon alpha beta kappa kappa zeta delta alpha zeta\nalpha delta epsilon alpha kappa delta alpha zeta eta zeta gamma kappa\ndelta alpha theta iota theta beta eta beta eta iota gamma iota\n\ngamma eta epsilon eta epsilon epsilon eta alpha epsilon kappa zeta eta\nzeta delta eta eta delta alpha eta gamma eta beta beta eta\n"
+ },
+ "main": "main.tex",
+ "seed": 1,
+ "events": [
+  {
+   "type": "settle"
+  },
+  {
+   "wait": 400,
+   "type": "edit",
+   "file": "part.tex",
+   "from": 3960,
+   "to": 3960,
+   "insert": "x"
+  },
+  {
+   "type": "settle"
+  },
+  {
+   "wait": 400,
+   "type": "edit",
+   "file": "part.tex",
+   "from": 4380,
+   "to": 4380,
+   "insert": "x"
+  },
+  {
+   "type": "settle"
+  },
+  {
+   "wait": 400,
+   "type": "edit",
+   "file": "part.tex",
+   "from": 4800,
+   "to": 4800,
+   "insert": "x"
+  },
+  {
+   "type": "settle"
+  },
+  {
+   "wait": 400,
+   "type": "edit",
+   "file": "part.tex",
+   "from": 5220,
+   "to": 5220,
+   "insert": "x"
+  },
+  {
+   "type": "settle"
+  }
+ ]
+}

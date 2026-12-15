@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// tf-fmt: hard-wrap and indent TeX files (docs/09-editor.md §6).
+//
+//   node packages/wrap/bin/tf-fmt.ts [--check] [--mode fill|sentence|off] [--column N]
+//                                    [--indent N] [--quiet] files…
+//
+// A file name `-` reads standard input and writes standard output. Settings come from the
+// nearest `.texforge.toml` (`[wrap]`) and `.editorconfig`, flags on top. Every result is
+// checked against the token oracle before it is written; a file the scanner refuses
+// (catcode changes, ConTeXt, plain TeX…) is left alone and reported.
+//
+// Exit status: 0 nothing to do or all written; 1 with --check, some file would change;
+// 2 an error (unreadable file, bad flag, an oracle failure).
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { formatText, scan, tokenDifference, type WrapSettings } from '../src/index.ts';
+import { loadSettings } from '../src/node/settings.ts';
+
+const USAGE = `usage: tf-fmt [--check] [--mode fill|sentence|off] [--column N] [--indent N] [--quiet] files…
+  --check     report files that would change, change nothing; exit 1 if any
+  --mode      fill (greedy, to the column), sentence (one sentence per line), off
+  --column N  the fill column (display cells, counting indentation)
+  --indent N  spaces per nesting level; 0 keeps the existing indentation
+  --quiet     print nothing but errors
+  -           read standard input, write standard output`;
+
+interface Options {
+  check: boolean;
+  quiet: boolean;
+  overrides: Partial<WrapSettings>;
+  files: string[];
+}
+
+function parseArgs(argv: readonly string[]): Options | string {
+  const o: Options = { check: false, quiet: false, overrides: {}, files: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    const eq = a.indexOf('=');
+    const flag = a.startsWith('--') && eq > 0 ? a.slice(0, eq) : a;
+    const value = (): string | undefined => (a.startsWith('--') && eq > 0 ? a.slice(eq + 1) : argv[++i]);
+    switch (flag) {
+      case '--check': o.check = true; break;
+      case '--quiet': case '-q': o.quiet = true; break;
+      case '--help': case '-h': return '';
+      case '--mode': {
+        const v = value();
+        if (v !== 'fill' && v !== 'sentence' && v !== 'off') return `--mode must be fill, sentence or off, not ${v}`;
+        o.overrides.mode = v;
+        break;
+      }
+      case '--column': case '--indent': {
+        const v = value();
+        const n = v !== undefined && /^\d+$/.test(v) ? parseInt(v, 10) : NaN;
+        if (!Number.isFinite(n) || (flag === '--column' && n < 1)) return `${flag} needs a number, not ${v}`;
+        if (flag === '--column') o.overrides.column = n;
+        else o.overrides.indent = n;
+        break;
+      }
+      default:
+        if (a.startsWith('-') && a !== '-') return `unknown option ${a}`;
+        o.files.push(a);
+    }
+  }
+  return o;
+}
+
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
+type Outcome = 'unchanged' | 'changed' | 'skipped' | 'error';
+
+function formatOne(name: string, bytes: Uint8Array, opts: Options, settingsFile: string): { outcome: Outcome; out?: string; message?: string } {
+  let text: string;
+  try {
+    text = decoder.decode(bytes);
+  } catch {
+    return { outcome: 'error', message: 'not UTF-8' };
+  }
+  const bom = text.charCodeAt(0) === 0xfeff ? '﻿' : '';
+  if (bom) text = text.slice(1);
+  const crlf = text.includes('\r\n');
+  if (crlf) text = text.replace(/\r\n/g, '\n');
+  const loaded = loadSettings(settingsFile, opts.overrides);
+  for (const w of loaded.warnings) process.stderr.write(`tf-fmt: warning: ${w}\n`);
+  const settings = loaded.settings;
+  if (settings.mode === 'off') return { outcome: 'unchanged' };
+  const sc = scan(text, settings);
+  if (!sc.accepted) return { outcome: 'skipped', message: sc.reason ?? 'refused' };
+  const formatted = formatText(text, settings);
+  if (formatted === text) return { outcome: 'unchanged' };
+  const d = tokenDifference(text, formatted, settings);
+  if (d) {
+    return { outcome: 'error', message: `internal error, the result would change the document; nothing written\n${d.context}` };
+  }
+  const out = bom + (crlf ? formatted.replace(/\n/g, '\r\n') : formatted);
+  return { outcome: 'changed', out };
+}
+
+function main(): number {
+  const parsed = parseArgs(process.argv.slice(2));
+  if (typeof parsed === 'string') {
+    if (parsed !== '') process.stderr.write(`tf-fmt: ${parsed}\n`);
+    process.stderr.write(USAGE + '\n');
+    return parsed === '' ? 0 : 2;
+  }
+  if (parsed.files.length === 0) {
+    process.stderr.write(USAGE + '\n');
+    return 2;
+  }
+  let status = 0;
+  for (const file of parsed.files) {
+    const stdin = file === '-';
+    let bytes: Uint8Array;
+    try {
+      bytes = readFileSync(stdin ? 0 : file);
+    } catch (e) {
+      process.stderr.write(`tf-fmt: ${file}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}\n`);
+      status = 2;
+      continue;
+    }
+    const r = formatOne(file, bytes, parsed, stdin ? 'stdin.tex' : file);
+    const label = stdin ? '<stdin>' : file;
+    switch (r.outcome) {
+      case 'error':
+        process.stderr.write(`tf-fmt: ${label}: ${r.message}\n`);
+        status = 2;
+        if (stdin && !parsed.check) process.stdout.write(bytes);
+        break;
+      case 'skipped':
+        if (!parsed.quiet) process.stderr.write(`tf-fmt: ${label}: left alone (${r.message})\n`);
+        if (stdin && !parsed.check) process.stdout.write(bytes);
+        break;
+      case 'unchanged':
+        if (stdin && !parsed.check) process.stdout.write(bytes);
+        break;
+      case 'changed':
+        if (parsed.check) {
+          if (!parsed.quiet) process.stdout.write(`${label}\n`);
+          if (status === 0) status = 1;
+        } else if (stdin) process.stdout.write(r.out!);
+        else {
+          writeFileSync(file, r.out!);
+          if (!parsed.quiet) process.stderr.write(`tf-fmt: formatted ${label}\n`);
+        }
+        break;
+    }
+  }
+  return status;
+}
+
+process.exitCode = main();

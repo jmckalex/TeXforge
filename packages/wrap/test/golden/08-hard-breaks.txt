@@ -1,0 +1,23 @@
+# Author's line breaks: `\\` at a line end keeps its break, a mid-line `\\` is never
+# followed by one; a line ending in a backslash or control space keeps its break and blanks.
+settings: column=40
+=== input
+First line of a verse\\
+second line of the verse\\[2pt]
+third line \\ and more text on the same line goes on for a while.
+A line that ends in a control space\ 
+continues here.
+=== fill
+First line of a verse\\
+second line of the verse\\[2pt]
+third line \\ and more text on the same
+line goes on for a while. A line that
+ends in a control space\ 
+continues here.
+=== sentence
+First line of a verse\\
+second line of the verse\\[2pt]
+third line \\ and more text on the same
+  line goes on for a while.
+A line that ends in a control space\ 
+  continues here.

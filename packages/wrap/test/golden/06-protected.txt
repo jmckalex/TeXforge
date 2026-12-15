@@ -1,0 +1,64 @@
+# Protected regions are copied byte for byte: verbatim-like environments, layout
+# environments (tabular, align), `% texforge: off` … `on`, and the preamble.
+settings: column=40
+=== input
+\documentclass{article}
+\usepackage{amsmath}   % the preamble is not touched at all
+\begin{document}
+Text before the verbatim block, long enough to be filled here.
+\begin{verbatim}
+  keep    this   exactly
+\end{verbatim}
+\begin{tabular}{ll}
+  a  &  b \\
+  c  &  d
+\end{tabular}
+% texforge: off
+This   paragraph is   hand-formatted
+   and stays so.
+% texforge: on
+After the region, text is filled again as usual.
+\end{document}
+After  the  end  nothing  is  touched.
+=== fill
+\documentclass{article}
+\usepackage{amsmath}   % the preamble is not touched at all
+\begin{document}
+Text before the verbatim block, long
+enough to be filled here.
+\begin{verbatim}
+  keep    this   exactly
+\end{verbatim}
+\begin{tabular}{ll}
+  a  &  b \\
+  c  &  d
+\end{tabular}
+% texforge: off
+This   paragraph is   hand-formatted
+   and stays so.
+% texforge: on
+After the region, text is filled again
+as usual.
+\end{document}
+After  the  end  nothing  is  touched.
+=== sentence
+\documentclass{article}
+\usepackage{amsmath}   % the preamble is not touched at all
+\begin{document}
+Text before the verbatim block, long
+  enough to be filled here.
+\begin{verbatim}
+  keep    this   exactly
+\end{verbatim}
+\begin{tabular}{ll}
+  a  &  b \\
+  c  &  d
+\end{tabular}
+% texforge: off
+This   paragraph is   hand-formatted
+   and stays so.
+% texforge: on
+After the region, text is filled again
+  as usual.
+\end{document}
+After  the  end  nothing  is  touched.

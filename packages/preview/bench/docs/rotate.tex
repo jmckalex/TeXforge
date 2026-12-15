@@ -1,0 +1,26 @@
+\input{tf-setup}
+% Inherited page attributes: \pdfpagesattr puts /Rotate on pdfTeX's page-tree
+% root, so each page inherits it. Eight pages, so the tree has two levels.
+% Also a link to another page by explicit destination (\pdfstartlink with
+% goto page), and the same images as tikz.tex on two pages, so that an image
+% is shared between pages.
+\documentclass[a5paper]{article}
+\usepackage{graphicx}
+\pdfpagesattr{/Rotate 90}
+\newcount\n
+% Stock pdfTeX cannot embed a builtin-encoding Type 1 font (CM, AMS) whole while
+% \pdfgentounicode=1, which LaTeX 2025 sets ("builtin glyph names is empty").
+% ToUnicode does not change what is drawn, so it is off in this document.
+\AtBeginDocument{\pdfgentounicode=0 }
+\begin{document}
+\n=1
+\loop
+  \section{Page \the\n}
+  Text on page \the\n. \pdfstartlink attr{/Border [0 0 1]} goto page 1
+  {/XYZ 0 0 null}Back to page one.\pdfendlink
+  \ifnum\n=3 \par\includegraphics[width=3cm]{example-image-a.png}\fi
+  \ifnum\n=6 \par\includegraphics[width=3cm]{example-image-a.png}\fi
+  \newpage
+  \advance\n by 1
+\ifnum\n<9 \repeat
+\end{document}

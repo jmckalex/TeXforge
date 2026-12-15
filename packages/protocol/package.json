@@ -1,0 +1,9 @@
+{
+  "name": "@texforge/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Types of every message that crosses a process or package boundary",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {}
+}

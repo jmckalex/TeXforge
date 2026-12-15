@@ -1,0 +1,17 @@
+{
+  "name": "@texforge/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "tf: the core without a window",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@texforge/protocol": "*",
+    "@texforge/core": "*"
+  },
+  "bin": {
+    "tf": "./src/main.ts"
+  }
+}

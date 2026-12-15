@@ -1,0 +1,65 @@
+\input{tf-setup}
+% Heavy mathematics: Computer Modern (Type 1), amsmath and amssymb displays,
+% many fonts and sizes per page. The keystroke edit is in the display of the
+% second section, on page 1.
+\documentclass[11pt,a4paper]{article}
+\usepackage{amsmath,amssymb,amsfonts}
+\newcommand\R{\mathbb{R}}
+\newcommand\block{%
+\begin{align}
+  \int_{-\infty}^{\infty} e^{-x^2}\,dx &= \sqrt{\pi}, &
+  \sum_{n=1}^{\infty} \frac{1}{n^2} &= \frac{\pi^2}{6}, \\
+  \oint_{\partial\Omega} \omega &= \int_{\Omega} d\omega, &
+  \prod_{p\ \mathrm{prime}} \Bigl(1-\frac{1}{p^s}\Bigr)^{-1} &= \zeta(s), \\
+  \nabla\times\mathbf{B} - \frac{1}{c}\frac{\partial\mathbf{E}}{\partial t}
+    &= \frac{4\pi}{c}\mathbf{j}, &
+  \mathcal{F}\{f\}(\xi) &= \int_{\R^n} f(x)\, e^{-2\pi i x\cdot\xi}\,dx .
+\end{align}
+For every $\varepsilon>0$ there is $\delta>0$ with
+$|f(x)-f(y)|<\varepsilon$ whenever $\|x-y\|_{\mathfrak{g}}<\delta$, and
+$\boldsymbol{\alpha}\in\mathfrak{A}$, $\mathcal{L}\neq\emptyset$ fails
+only when $\aleph_0 \leqq 2^{\aleph_0} \lesssim \beth_1$.
+\[
+  \begin{pmatrix} a_{11} & a_{12} & \cdots & a_{1n}\\
+                  a_{21} & a_{22} & \cdots & a_{2n}\\
+                  \vdots & \vdots & \ddots & \vdots\\
+                  a_{m1} & a_{m2} & \cdots & a_{mn} \end{pmatrix}
+  \begin{pmatrix} x_1\\ x_2\\ \vdots\\ x_n \end{pmatrix}
+  = \left\{ \begin{array}{ll}
+      \displaystyle\lim_{k\to\infty}\sum_{j=1}^{k} \binom{k}{j} b_j^{(k)}
+        & \text{if } k \equiv 0 \pmod 2,\\[2ex]
+      \displaystyle\frac{\Gamma\bigl(\tfrac{s+1}{2}\bigr)}
+        {\sqrt[3]{\pi}\,\Gamma\bigl(\tfrac{s}{2}\bigr)}
+        & \text{otherwise.}
+    \end{array}\right.
+\]
+\begin{gather}
+  \hat{f}(\omega)=\frac{1}{2\pi}\iint_{\mathbb{R}^2}
+     f(x,y)\,\overline{g(x,y)}\;e^{-i(\omega_1x+\omega_2y)}\,dx\,dy,
+  \qquad \left\lfloor \frac{n}{2} \right\rfloor
+     + \left\lceil \frac{n}{2} \right\rceil = n, \\
+  \Pr\Bigl[\,\bigl|\tfrac1n\textstyle\sum_{i} X_i - \mu\bigr| \ge t\Bigr]
+    \le 2\exp\!\Bigl(-\frac{2n^2t^2}{\sum_i (b_i-a_i)^2}\Bigr).
+\end{gather}}
+% Stock pdfTeX cannot embed a builtin-encoding Type 1 font (CM, AMS) whole while
+% \pdfgentounicode=1, which LaTeX 2025 sets ("builtin glyph names is empty").
+% ToUnicode does not change what is drawn, so it is off in this document.
+\AtBeginDocument{\pdfgentounicode=0 }
+\begin{document}
+\section{Identities}
+\block
+\section{The keystroke display}
+Consider
+\begin{equation}
+  \sum_{k=0}^{n} \binom{n}{k} x^k y^{n-k} = (x+y)^{n}\edit{ + 0}
+  \quad\text{and}\quad
+  \int_0^1 \!\! \int_0^1 \frac{dx\,dy}{1-xy} = \zeta(2).
+\end{equation}
+\block
+\section{More}
+\block
+\block
+\section{Even more}
+\block
+\block
+\end{document}

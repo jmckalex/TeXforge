@@ -1,0 +1,17 @@
+{
+  "name": "beamer",
+  "title": "Beamer overlays: many pages per source frame",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 31,
+  "features": ["beamer", "overlays", "pause", "only", "uncover", "alt", "visible", "columns", "fragile-frame", "vrb", "nav", "snm", "toc", "mini-frames"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\usetheme{Frankfurt}", "\\usetheme{default}", "\\usetheme{Madrid}"] },
+    { "file": "main.tex", "options": ["\\item<+-> Within a few tens of milliseconds of the keystroke.", "\\item Within a few tens of milliseconds of the keystroke."] }
+  ],
+  "notes": "One source frame ships several pages, so one line of source maps to several pages and an edit inside a frame invalidates all of them. The fragile frame writes main.vrb and reads it back in the same run. The Frankfurt theme draws mini-frames from main.nav, read at the start: a new frame changes the headline of every page on the next pass."
+}

@@ -1,0 +1,16 @@
+% Common setup for M7a's test documents (packages/preview/bench/build-docs.ts).
+%
+% An ordinary pdfTeX PDF that the splitter can read as a stand-in for the
+% engine's preview mode (docs/04-engine-abi.md section 7): no compression, no
+% object streams, every font embedded whole (tf-full.map is the installed
+% pdftex.map with "<" turned into "<<" before each font file), and nothing
+% that changes from run to run.
+\pdfcompresslevel=0
+\pdfobjcompresslevel=0
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\pdfsuppressptexinfo=-1
+\pdfmapfile{=tf-full.map}
+% \edit{text} typesets its argument only in the variant build (job name
+% <doc>-v), which stands for one keystroke's worth of change on one page.
+\def\edit#1{\ifdefined\tfvariant #1\fi}

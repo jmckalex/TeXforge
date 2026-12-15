@@ -1,0 +1,117 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{longtable}
+\usepackage{multicol}
+\usepackage{booktabs}
+\usepackage{array}
+
+\setlength{\columnsep}{1.5em}
+\renewcommand{\arraystretch}{1.25}
+
+\title{The Elements, Tabulated}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{multicols}{2}
+\section{A table that predicted}
+
+In 1869 Dmitri Mendeleev, writing a chemistry textbook in St Petersburg,
+arranged the sixty-three elements then known in order of their atomic
+weights and noticed that their properties recurred at regular intervals.
+Lithium, sodium and potassium, soft metals that burn in water, fell into
+one column; fluorine, chlorine and bromine, pungent and corrosive, into
+another. Others had seen fragments of the pattern. What Mendeleev did that
+they had not was to trust it more than the data. Where an element did not
+fit, he moved it, and said that its weight must have been measured wrongly.
+Where the pattern called for an element that nobody had found, he left a
+gap.
+
+He went further and described the missing elements. Below aluminium there
+should be a metal, which he called eka-aluminium, with an atomic weight
+near 68, a low melting point and a density of about six. In 1875 a French
+chemist, Paul-\'Emile Lecoq de Boisbaudran, found a new metal in zinc ore
+by its spectrum and named it gallium. Its density, he reported, was 4.7.
+Mendeleev wrote to tell him he was wrong; Lecoq purified his sample further
+and measured 5.9. Scandium in 1879 and germanium in 1886 matched
+Mendeleev's eka-boron and eka-silicon in the same way, and after that the
+periodic table was no longer a curiosity but a law.
+
+\section{Weights and numbers}
+
+The table was arranged by weight, but a few pairs of elements had to be
+placed out of order to keep their families together. Tellurium is heavier
+than iodine, yet iodine clearly belongs with chlorine and bromine, and
+tellurium with selenium. Mendeleev assumed the weights were wrong. They
+were not. The explanation came in 1913, when Henry Moseley measured the
+X-rays given off by each element and found that their frequencies rose in
+a perfectly regular sequence, one step per element. The step was the
+charge on the nucleus, the \emph{atomic number}, and in order of atomic
+number tellurium and iodine, cobalt and nickel, argon and potassium all
+fall into place. The weights depend on the mix of isotopes, which is an
+accident of how the element was made in stars; the number is what makes an
+element what it is.
+\end{multicols}
+
+\section{The first five periods}
+
+The table below lists the fifty-four elements of the first five periods,
+from hydrogen to xenon, with their standard atomic weights rounded to five
+significant figures. It is long enough to run across pages, so its heading
+is repeated at the top of each, and the pairs whose weights are out of
+order can be seen at atomic numbers 18 and 19, 27 and 28, and 52 and 53.
+
+\begin{longtable}{@{}r l l r r r >{\raggedright\arraybackslash}p{9em}@{}}
+  \caption{The elements of periods one to five.}
+  \label{tab:elements} \\
+  \toprule
+  $Z$ & & Name & Weight & Group & Period & Note \\
+  \midrule
+  \endfirsthead
+  \multicolumn{7}{@{}l}{\small\itshape Table~\ref{tab:elements},
+    continued} \\
+  \toprule
+  $Z$ & & Name & Weight & Group & Period & Note \\
+  \midrule
+  \endhead
+  \midrule
+  \multicolumn{7}{r@{}}{\small\itshape continued on the next page} \\
+  \endfoot
+  \bottomrule
+  \endlastfoot
+  \input{elements}
+\end{longtable}
+
+\begin{multicols}{3}
+\raggedright
+\section{Names}
+
+Elements have been named after gods, planets, places, people, colours and
+properties. Helium is named after the Sun, in whose spectrum it was seen in
+1868, decades before it was found on Earth. Iridium and rubidium take their
+names from the colours of their salts and their spectral lines; chlorine from
+the Greek for pale green; bromine from the Greek for stench.
+
+The village of Ytterby in Sweden, whose quarry supplied an unusual black
+mineral, has given its name to four elements: yttrium, ytterbium, terbium and
+erbium. Others honour countries, as germanium, gallium and polonium do, or
+scientists, though only after their deaths, with two exceptions: seaborgium
+was named for Glenn Seaborg while he was alive, and oganesson for Yuri
+Oganessian.
+
+Since 1947 the right to name an element has belonged to its discoverers,
+subject to approval, and the rules now allow a mythological concept, a
+mineral, a place, a property or a scientist. The newest names, given in 2016,
+are nihonium, moscovium, tennessine and oganesson. All four were made a few
+atoms at a time, in particle accelerators, and none lasts longer than a
+fraction of a second; no gap in Table~\ref{tab:elements} was ever filled that
+way, but the table on the inside cover of every chemistry book now has none
+left.
+\end{multicols}
+
+\end{document}

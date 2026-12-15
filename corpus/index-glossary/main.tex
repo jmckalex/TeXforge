@@ -1,0 +1,137 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+% noautomatic: the indexes are made by makeindex between passes, not by
+% shell escape during the run.
+\usepackage[noautomatic]{imakeidx}
+\usepackage[toc]{glossaries}
+
+\makeindex[intoc, title={Index of Subjects}]
+\makeindex[name=names, intoc, title={Index of Names}, columns=3]
+\makeglossaries
+
+\newglossaryentry{punch}{name={punch},
+  description={a steel bar with a letter cut in relief on its end, struck
+    into copper to make a matrix}}
+\newglossaryentry{matrix}{name={matrix},
+  description={the copper bar bearing the impression of a punch, from which
+    type is cast}, plural={matrices}}
+\newglossaryentry{forme}{name={forme},
+  description={pages of type locked up in a chase, ready for the press}}
+\newglossaryentry{chase}{name={chase},
+  description={the iron frame in which a forme is locked}}
+\newglossaryentry{quoin}{name={quoin},
+  description={a wedge, later an expanding device, used to lock type in the
+    chase}}
+\newglossaryentry{galley}{name={galley},
+  description={a tray on which set lines of type are stored before they are
+    made up into pages}}
+\newglossaryentry{imposition}{name={imposition},
+  description={the arrangement of pages in a forme so that they come out in
+    order when the printed sheet is folded}}
+\newglossaryentry{leading}{name={leading},
+  description={strips of lead between lines of type; hence the space between
+    lines}}
+\newglossaryentry{em}{name={em},
+  description={a unit of width equal to the body size of the type}}
+
+% \name{Given}{Family}: print the name, index it by family name.
+\newcommand{\name}[2]{#1~#2\index[names]{#2, #1}}
+
+\title{Notes on the Printing Office}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+
+\section{From punch to page}
+
+Every piece of metal type began as a \gls{punch}\index{punch}, cut by hand
+in steel by a punchcutter\index{punchcutter} who worked the letter in
+reverse, checking it against smoke proofs. The punch was struck into
+copper to make a \gls{matrix}\index{matrix}, and the \glspl{matrix} were
+the foundry's real capital: a set of them could cast type for generations.
+\name{Claude}{Garamond} in Paris and \name{Robert}{Granjon} in Lyon cut
+punches that were copied and recast for two centuries after their
+deaths\index{type!longevity of}, and the matrices of the
+\name{Christophe}{Plantin} printing office in Antwerp survive to this day.
+
+Casting\index{type!casting|(} was done in a hand mould, adjustable for the
+width of each letter. The caster poured a spoonful of molten alloy into the
+mould and jerked it upwards, a motion that forced the metal into the fine
+detail of the matrix. A skilled caster could make several thousand pieces
+of type a day. Each piece then had its jet broken off and its feet dressed
+so that every letter would stand at exactly the same height to
+paper\index{type-high}. Uneven height meant uneven printing, and the
+standard was enforced within each foundry long before there was any
+agreement between them.\index{type!casting|)}
+
+\section{Composition}
+
+The compositor\index{compositor} stood at a pair of cases, the capitals in
+the upper and the small letters in the lower, which is why we still speak
+of upper and lower case\index{case!upper and lower}. Letters were picked
+one at a time into a composing stick\index{composing stick} set to the
+measure in \glspl{em}, and the line was justified by changing the spaces
+between words. Lines were transferred from the stick to a
+\gls{galley}\index{galley}, and when enough had accumulated the compositor
+made them up into pages, adding headlines, page numbers and
+\gls{leading}\index{leading} between the lines where the text was to be
+set open.
+
+\name{William}{Caxton}, who brought printing to England in 1476, worked with
+a small stock of type and a few assistants; a century later the office of
+\name{Christophe}{Plantin} employed dozens of compositors and kept many
+presses running at once. The scale changed, but the tools did not: a
+compositor of the eighteenth century would have recognised every object in
+a printing office of the fifteenth, and \name{Joseph}{Moxon}'s description
+of the trade, written in 1683, served as a practical manual until the
+nineteenth century.\index{manuals of printing}
+
+\section{Imposition and the press}
+
+Pages were not printed one at a time. Several were placed together in an
+iron \gls{chase}\index{chase} and locked tight with
+\glspl{quoin}\index{quoin}, making a \gls{forme}\index{forme} that printed
+one side of a sheet. The order of the pages in the forme, its
+\gls{imposition}\index{imposition|textbf}, had to be worked out so that
+when the printed sheet was folded the pages came out in sequence. A sheet
+folded once gives four pages, folio; twice, eight pages, quarto; three
+times, sixteen, octavo\index{format!octavo}. Errors in imposition produce
+books whose pages run out of order, and they are one of the things a
+bibliographer looks for when dating an edition.\index{bibliography,
+analytical|see{imposition}}
+
+The hand press\index{press!hand|(} of the period was a wooden frame with a
+screw. Two pressmen worked it, one inking the forme with leather balls and
+the other laying the sheet, running the bed under the platen and pulling
+the bar. A good team printed about two hundred and fifty sheets an hour on
+one side. Iron presses, of which the first was built for
+\name{Charles}{Stanhope} around 1800, made the work less exhausting but not
+much faster; it was the steam-driven cylinder press of
+\name{Friedrich}{Koenig}, first used to print \emph{The Times} in 1814,
+that broke the old limit.\index{press!hand|)}\index{press!cylinder}
+
+\section{The end of hand setting}
+
+Hand composition lasted longer than hand printing. Machines that set and
+justified type were tried throughout the nineteenth century, and the one
+that succeeded was the Linotype\index{Linotype} of
+\name{Ottmar}{Mergenthaler}, introduced in 1886, which cast a whole line as
+a single slug. The Monotype\index{Monotype} of
+\name{Tolbert}{Lanston} cast separate letters and was preferred for books.
+Both kept the vocabulary of the hand compositor: a slug was still set to a
+measure in \glspl{em}, still stored in a \gls{galley}, still locked up in
+a \gls{chase}. When photocomposition and then the computer replaced them,
+the same words moved again, and a reader of this document will find most
+of them in the \TeX{} manual.\index{TeX@\TeX}
+
+\printglossaries
+\printindex
+\printindex[names]
+
+\end{document}

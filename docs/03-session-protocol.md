@@ -1,0 +1,429 @@
+# 03 — The session protocol
+
+The interface between the application and whatever typesets. It is
+engine-neutral: it speaks of files, pages and source positions, never of
+memory images or WebAssembly. The first implementation is `core` driving the
+WebAssembly engines. The owner's TeX+ could be a second (§6).
+
+The types below are the specification of the `protocol` package. They are
+written as TypeScript; on the wire they are structured-clone messages over a
+`MessagePort`. Byte arrays are transferred where the channel allows it.
+Electron's utility-process ports can transfer only other ports, so between
+the core and the renderer they are copied (found in M6; a page's objects are
+tens of kilobytes, and fonts are sent once).
+
+## 1. The model
+
+A **session** typesets one document: a main file, an engine, a world of files.
+The client tells it how the world changes and what it is looking at. The
+session keeps the typeset document as close to the world as it can and reports
+pages as they become current.
+
+Three guarantees define a conforming session:
+
+1. **Exact.** A page delivered with epoch *e* is the page a clean build would
+   produce from the world at the moment epoch *e* began, given the generated
+   files (`.aux` and so on) of the generation in force. When the session
+   reports `settled`, every page is what a complete, converged clean build of
+   the current world produces.
+2. **Monotone.** Within an epoch, pages are delivered in increasing index,
+   each at most once, with one exception: a page sent `provisional` is sent
+   again, in the same epoch, when the objects it waits for arrive (§5). After
+   `Invalidated { from }`, the client holds pages `from…` as stale until
+   replaced or dropped.
+3. **Responsive.** A change or a new view is acted on within a bounded time
+   (for the wasm back end, one slice), whatever the session was doing.
+
+## 2. Client to session
+
+```ts
+type FileId = string;                 // project-relative path, '/' separators
+type Version = number;                // per file, strictly increasing
+
+interface OpenProject {
+  type: 'open';
+  root: string;                       // absolute path of the project folder
+  main: FileId;
+  engine: 'pdflatex' | 'lualatex' | 'pdftex' | 'luatex';
+  settings: BuildSettings;            // shell escape, bibliography tool, date policy
+}
+
+/** The world changed. Ranges are in the old version's offsets, in ascending order. */
+interface FilesChanged {
+  type: 'files';
+  changes: Array<{
+    file: FileId;
+    version: Version;
+    /** absent: the whole text is in `text` (file created, or changed on disk) */
+    edits?: Array<{ from: number; to: number; insert: Uint8Array }>;
+    text?: Uint8Array;                // UTF-8, as it will be on disk
+    deleted?: true;
+  }>;
+}
+
+/** What the user is looking at. Drives priority only; never correctness. */
+interface View {
+  type: 'view';
+  pages: { first: number; last: number } | null;   // visible pages, 0-based
+  cursor: { file: FileId; offset: number } | null;
+  follow: boolean;                    // the preview follows the cursor
+}
+
+type Request =
+  | { type: 'settle' }                                        // run to a fixpoint now
+  | { type: 'forward'; file: FileId; offset: number; id: number }
+  | { type: 'inverse'; page: number; x: number; y: number; id: number }
+  | { type: 'export'; to: string; engine: 'wasm' | 'native'; id: number }
+  | { type: 'resource'; objects: number[] }                   // the renderer lacks these
+  | { type: 'clear-cache' };
+```
+
+Offsets are bytes of the file as it is, or will be, on disk, because that is
+what the engine reads: UTF-8 for nearly every file, the file's own encoding
+otherwise. The editor converts.
+
+Only files the client edits are sent. Files on disk that the client has not
+opened are read and watched by the session itself; a change on disk to an open
+file is the client's to resolve and then report.
+
+## 3. Session to client
+
+```ts
+type Epoch = number;                  // bumped at every rollback
+
+interface Page {
+  type: 'page';
+  index: number;                      // 0-based position in the document
+  epoch: Epoch;
+  label: string;                      // the printed page number: 'iv', '12'
+  box: [number, number, number, number];   // media box, PDF points
+  output: PageOutput;
+  /** worlds this page is exact for: the file versions it was typeset from */
+  versions: Record<FileId, Version>;
+  /** refers to objects not written yet; shown as stale, and sent again when they arrive */
+  provisional?: true;
+}
+
+type PageOutput =
+  | { kind: 'pdf-objects';
+      page: number;                   // object number of the Page dictionary
+      parent: number;                 // the number it names as /Parent (docs/08 §2)
+      own: PdfObject[];               // objects that belong to this page only
+      needs: number[];                // shared resources, by object number
+      inherited: string }             // attributes of the page-tree root, or ''
+  | { kind: 'pdf-file'; bytes: Uint8Array; pageInFile: number }   // a whole PDF; used until M5
+  | { kind: 'svg'; svg: Uint8Array }; // reserved for other back ends
+
+interface PdfObject { num: number; bytes: Uint8Array }   // "N 0 obj … endobj"
+
+interface Resources { type: 'resources'; epoch: Epoch; objects: PdfObject[] }
+
+/** Pages from `from` on are stale. `total` is the new page count once known. */
+interface Invalidated { type: 'invalidated'; epoch: Epoch; from: number; total?: number }
+
+interface Sync {
+  type: 'sync';
+  index: number; epoch: Epoch;
+  /** boxes of typeset material with the source position that produced them */
+  records: Float32Array;              // x, y, width, height, depth, fileRef, line, column
+  files: FileId[];                    // fileRef indexes this
+}
+
+interface Diagnostics {
+  type: 'diagnostics';
+  epoch: Epoch;
+  /** replaces every diagnostic at or after this source position in run order */
+  from: number;                       // journal index; 0 replaces all
+  items: Diagnostic[];
+}
+interface Diagnostic {
+  severity: 'error' | 'warning' | 'info';
+  kind: 'tex' | 'latex' | 'package' | 'box' | 'font' | 'file' | 'tool' | 'internal';
+  message: string; help?: string;
+  file?: FileId; line?: number; lineTo?: number; version?: Version;
+  page?: number;
+  order?: number;                     // position in run order; what `Diagnostics.from` compares with
+  fatal?: true;                       // the run stopped here
+}
+
+interface Status {
+  type: 'status';
+  phase: 'booting' | 'typesetting' | 'settling' | 'settled' | 'failed' | 'installing';
+  epoch: Epoch;
+  current: number;                    // pages current in this epoch
+  total?: number;
+  detail?: string;                    // 'bibtex', 'pass 2', a package name
+  ms?: { keystrokeToPage?: number; pass?: number };
+}
+
+interface Structure {
+  type: 'structure';
+  outline: Array<{ level: number; title: string; page: number; file?: FileId; line?: number }>;
+  labels: Array<{ key: string; text: string; page: string; kind?: string }>;
+  citations: Array<{ key: string; label?: string }>;
+  inputs: FileId[];                   // every project file the document reads
+}
+
+type Reply =
+  | { type: 'forward'; id: number; hits: Array<{ page: number; rect: [number, number, number, number] }> }
+  | { type: 'inverse'; id: number; file: FileId; line: number; column?: number; version: Version }
+  | { type: 'export'; id: number; ok: boolean; path?: string; diagnostics: Diagnostic[] };
+```
+
+Notes on particular fields:
+
+- **`Page.versions`** lets the client map a position on a page that was typeset
+  from an older text to the current text, through the editor's own change
+  history. It is what makes click-to-source right on a stale page.
+- **`Diagnostic.version`** does the same for the line number.
+- **`needs` and `Resources`.** A font is megabytes and every page of a chapter
+  uses the same dozen. The session sends each shared object once per epoch in
+  which it is new; the client keeps them by object number and asks with
+  `resource` for any it lacks (after a reload, say). Shared objects are
+  immutable for the life of a timeline: a rollback to before a font was first
+  used simply makes its number unused until the engine assigns it again.
+- **`Sync.records`** is a flat array because there are thousands per page and
+  they are only ever searched.
+- **`Status.phase`** after a change: `typesetting`, then `settled` a few
+  milliseconds after the run reaches the end if the rerun loop wants no pass.
+  If it wants one, `settling` with no `detail` at the end, and the pass
+  starts only once no change has arrived for 1 s (`05-vfs-and-journal.md`
+  §6): its `Invalidated`, `settling` with `detail` `pass 2` (and its
+  diagnostics) come then; a change before it drops the pass. (As built, P1.)
+
+**Programs outside the sandbox.** The engines, BibTeX and makeindex run as
+WebAssembly and can touch nothing but what the session hands them. biber, a
+native export and `full` shell escape are programs on the user's computer,
+steered by the project's files, and a project that can steer a program can
+run anything. So none of them is ever started unless
+`BuildSettings.nativePrograms` is true, which the application sets only from
+a grant the user gave for that project, stored outside the project
+(`10-tex-distribution.md` §6). Without it the session reports what was
+needed as a diagnostic with `needs: 'native-programs'`, and the client
+offers the grant. A granted project is trusted completely; there is no
+half-way.
+
+**Files outside the project.** Real documents name files that are not in
+the project folder: a bibliography kept in one place for every paper and
+named by its full path, a symbolic link to a shared folder of macros or
+figures, the user's own `TEXMFHOME`. By the owner's decision (2026-12-13)
+these simply work: unless the user has chosen otherwise, the application
+sends `BuildSettings.outside: 'any'`, and the engine and its tools may read
+any file the user can read, by absolute path or through symbolic links, as
+TeX Live does by default (`openin_any = a`). Ease of use comes before
+confinement here; a project the user opens can read what the user can.
+
+For those who want it, the application can confine projects instead
+(a user setting, never a project's): it then sends a list of allowed
+absolute paths, kept outside the project from grants the user gave; a path
+not on it is "not found" to the engine, and the session sends a diagnostic
+with `needs: 'outside-file'` and the `path` so that the client can offer to
+allow it.
+
+In both modes reading is all that is allowed: the engine never writes
+outside the project. And in both the outside files that were read are part
+of the world: their reads are journalled, and the session watches them and
+treats a change as an edit.
+
+**Destinations.** After a run in which they changed, the session sends the
+document's named destinations, the targets of internal links:
+
+```ts
+interface Destinations {
+  type: 'destinations';
+  epoch: Epoch;
+  /** PDF points from the top left of the page */
+  names: Record<string, { page: number; x: number; y: number }>;
+}
+```
+
+A name can be missing while its page is not yet typeset in this epoch; the
+client keeps the older position until it arrives. (As built: the message
+follows the `Page` messages that placed or moved a name, and carries every
+name placed so far in the epoch; the client merges it into what it has.)
+
+**Following the cursor.** A `forward` reply with `id: 0` answers no request.
+The session sends one when `View.follow` is set and the page that holds the
+cursor's line has just been delivered. Request ids start at 1; what a client
+means by them is its own. (As built: the page is the first one forward search
+finds the line on, the reply is what a `forward` request for the cursor would
+get, a cursor move alone sends nothing, and the same page and rectangle are
+never sent twice in a row.)
+
+A client may ask `forward` for the cursor whenever the cursor moves, ahead
+of the `View` that reports the move. The session answers it from the pages it
+has delivered, and takes the place asked about as where the user is: a place
+far from the last edit is prepared for typing as a `View` that moved there
+would have it (`07-conductor.md` §3), so a key typed straight after a click
+does not wait for the replay from a distant checkpoint. The request changes
+nothing else: what the session follows, and what it sends, stay the
+`View`'s.
+
+**When the engine stops.** A run that the engine ends before
+`\end{document}` (a fatal TeX error, a `pdftex_fail`, LuaTeX's fatal errors,
+`os.exit` from Lua, any non-zero exit) gives exactly one diagnostic, with
+`fatal: true`:
+
+- `severity: 'error'`; `kind: 'tex'` when the engine stopped the run itself,
+  `'internal'` when the engine crashed (a WebAssembly trap, out of memory) or
+  TeXforge stopped it (an endless loop);
+- `message`: the engine's own words, without its program path: TeX's error
+  line (`TeX capacity exceeded, sorry [input stack size=10000]`), or the text
+  after `!pdfTeX error:` / LuaTeX's `error:`, led by the file it names when the
+  text does not already name it (`./fig.jpg: reading JPEG image failed (no
+  marker found)`); when the terminal shows no reason, it says so
+  (`pdfTeX stopped (exit status 1) without saying why; …`); a crash says which
+  (`the engine crashed (WebAssembly trap: memory access out of bounds)`, `the
+  engine ran out of memory`);
+- `file`, `line`, `version`: the project file and line the engine was reading
+  when it stopped (the innermost project file on TeX's input stack, so an
+  error inside a package points at the document line that led there);
+- `help`: TeX's help text if it has one, then `Last lines of the terminal:`
+  and up to 15 lines;
+- `page`, `order` as for any diagnostic.
+
+The `status` that follows is `phase: 'failed'` with `detail` in words, at
+most 120 characters: `pdfTeX stopped: ./fig.jpg: reading JPEG image failed
+(no marker found)`, `LuaTeX stopped: …`, `the engine crashed: …`, `the engine
+ran out of memory`, `stopped: the document seems to be in an endless loop`.
+The session recovers from a stop at the next change, without a restart.
+
+**Logs.** The engine's log, its terminal transcript and the tools' logs are
+read with the existing `resource` request, through object numbers below
+zero, which no PDF object has. Number `-1` is the index:
+
+```ts
+{ type: 'resource', objects: [-1] }
+// → { type: 'resources', epoch, objects: [{ num: -1, bytes: <UTF-8 JSON> }] }
+interface LogIndex {
+  logs: Array<{
+    num: number;             // ask for it with { type: 'resource', objects: [num] }
+    name: string;            // 'main.log', 'terminal', 'failed: main.log', 'main.blg'
+    kind: 'engine' | 'terminal' | 'tool';
+    tool?: 'bibtex' | 'biber' | 'makeindex';
+    failed?: true;           // of the last run that stopped (kept until another does)
+    epoch: number;           // the current epoch; for `failed`, the one it stopped in
+    stamp: string;           // changes whenever its text changes
+    size: number;            // bytes before any cut
+    cut: boolean;            // the text served was cut (below)
+  }>;
+  /** Where diagnostics are in the logs: the 1-based line of the served text. */
+  places: Array<{ order: number; message: string; log: string; line: number }>;
+}
+```
+
+`{ type: 'resource', objects: [num, …] }` with numbers from the index
+answers `{ num, bytes }` for each: the text as written (TeX's own bytes;
+decode as UTF-8, replacing what is not). Fixed numbers: `-2` the terminal
+transcript and `-3` the engine log (`<job>.log`) of the current timeline's
+run, as far as it has gone; `-4` and `-5` the same two of the last run that
+stopped. Tool logs (`.blg` of BibTeX or biber, `.ilg` of makeindex, by file
+name) get numbers from `-16` down, fixed for the session. A number not in
+the index is left out of the reply, as an unknown object is. A stopped run's
+engine log lacks what the engine had not yet written; its served text ends
+with a `[TeXforge: …]` line saying so, and the terminal transcript has the
+end. Any text over 1 MiB is served as its first 256 KiB, a line `[TeXforge:
+<n> bytes left out]`, and its last 768 KiB, with `cut: true`.
+
+Logs change only while a run goes on. The client asks for the index again
+when a `status` with `phase` `settled` or `failed` arrives, and fetches the
+logs whose `stamp` changed. `places` pairs each engine diagnostic it could
+find (TeX errors as `! …` lines, box warnings, a stop) with a line in the
+engine log, or in the terminal transcript for a stop the log never reached;
+a diagnostic not found has no place.
+
+## 4. Ordering
+
+- `Invalidated` precedes any `Page` of its epoch.
+- A `Page` of epoch *e* is never followed by a `Page` of an epoch less than
+  *e*.
+- `Resources` naming an object precede the first `Page` that needs it.
+- `Status: settled` is sent only when no `FilesChanged` is unprocessed. A
+  client that has sent changes since must not believe a `settled` whose epoch
+  is older than its last change; the epoch is echoed for this.
+- `Sync` and `Diagnostics` may trail their page. (As built, each `Sync`
+  follows its `Page` immediately and carries the page's epoch; a re-sent page
+  is followed by its `Sync` again.)
+- At a new epoch the `Diagnostics` list is the one at the checkpoint the run
+  restarts from, so the diagnostics after the edit are missing until the run
+  reaches them again. A client keeps the earlier diagnostics it shows until
+  that epoch's run ends (`Status` settled or failed), or until the list has
+  them again; then it shows the list (as built: the application's
+  `held-diagnostics.ts`, docs/08 §4).
+- A page re-sent because its late objects arrived (§5) has the current epoch
+  and may come after pages of higher index; it is the one exception to
+  increasing index within an epoch. The client accepts a `Page` of the epoch
+  it already holds for that index only if the one held is `provisional`.
+
+## 5. What the client does with staleness
+
+A page marked `provisional` is treated as stale whatever its epoch. Its
+output refers to PDF objects the engine has not yet been given the content
+of: pgf, for one, writes its transparency and pattern dictionaries at the
+end of the document. The session sends the page again when they arrive:
+`Resources` with the late objects, then the page, final, in the epoch then
+current.
+
+A rollback can make a page provisional again although the client holds it
+final. Pages before `Invalidated.from` are not invalidated, but the late
+objects they refer to are written at the end of the document, which the new
+epoch has not reached: in the new epoch those objects are not yet written
+(the integration found this with a fuzzed TikZ document: the client held page
+0 final while a clean run at that point had it provisional). So at a new
+epoch the session re-sends, as `provisional` in the new epoch, every page
+before `from` that waits for late objects and that the client holds final;
+it sends it final again when they arrive. `Resources` already given stay
+given (objects are immutable for the life of a timeline, §3), but each re-send
+is the whole page: its own objects and its `Sync` again, measured at 10 to 13
+KB of page and 42 to 50 KB of `Sync` per page on a 63-page paper, 5 to 34
+pages per keystroke (handover/perf-mid-document.md). The bytes are those the
+client holds; it skips drawing them again, so the cost is traffic, not
+latency. A document that loads TikZ has every page waiting so (pgf names its
+page resources, written at the end, on every page), so every keystroke sends
+every page twice: provisional, then final at the end.
+
+For each page index the client keeps the newest `Page` it has. A page whose
+epoch is less than the current epoch and whose index is at or after the last
+`Invalidated.from` is stale. Stale pages are drawn as they are, with a marker.
+When `Invalidated.total` or a `settled` status shows the document now has
+fewer pages, the surplus is dropped.
+
+A stale page is not wrong, only unconfirmed: most edits leave most pages
+unchanged, and the page shown is usually the page that will be confirmed.
+
+## 6. TeX+ as a back end
+
+TeX+ (`~/Source/TeX+`) is a Rust implementation of TeX, e-TeX and pdfTeX,
+byte-identical to pdfTeX on its corpus, with a LuaTeX port in progress. Its
+incremental design (its `docs/design/11-incremental-and-convergence.md`, and
+the work packages IN-1 to IN-4 and WT-1) covers the same ground as this
+protocol's wasm implementation, natively:
+
+| Here | In TeX+ |
+| --- | --- |
+| Checkpoint at a quiescent point | INC-6: VM checkpoint at outer `\par` and at shipout, resuming at `big_switch` |
+| Journal and validity | INC-7: "the last checkpoint whose consumed input prefix is unchanged" |
+| Overlay | VM-45: the `\openout` overlay |
+| Generations and the rerun loop | INC-11: the `latexmk` emulation |
+| Early cut-off (a later stage here) | INC-7: structural state hash, tail replay; implemented for pdfTeX |
+| Sync records | Provenance, to the glyph |
+| `Page`, `Diagnostics`, `Status`, forward and inverse search | TOOL-12: the preview protocol's `pages`, `diagnostics`, `status`, `goto`, `click` |
+
+A TeX+ back end would be a native `texplus` process speaking this protocol
+over its standard streams, in place of the actor. What it needs to supply is
+listed here so that the protocol does not grow assumptions that exclude it:
+
+- pages as `pdf-objects` (its PDF writer keeps an object log) or as another
+  `PageOutput` kind;
+- epochs and `Invalidated`, which follow from its restore;
+- `settled`, from its rerun loop.
+
+And what the protocol deliberately does not say, so that TeX+ is free to do
+better: how checkpoints are stored, when they are taken, whether a re-run
+stops early. A back end with early cut-off simply delivers fewer pages and
+reports `settled` sooner.
+
+Nothing in the first release depends on TeX+. The one use made of it now is as
+a reference: its classification of pdfTeX's 638 state variables and its
+structural hash are the starting point for early cut-off on the wasm pdfTeX
+(`16-later-stages.md` §1).

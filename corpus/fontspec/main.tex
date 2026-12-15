@@ -1,0 +1,122 @@
+% !TeX program = lualatex
+\documentclass[11pt]{article}
+
+\usepackage{fontspec}
+\usepackage{unicode-math}
+
+% Fonts by file name, all from TeX Live: no system fonts are needed.
+\setmainfont{EBGaramond}[
+  Extension      = .otf,
+  UprightFont    = *-Regular,
+  ItalicFont     = *-Italic,
+  BoldFont       = *-SemiBold,
+  BoldItalicFont = *-SemiBoldItalic,
+  Numbers        = {OldStyle, Proportional},
+]
+\setsansfont{texgyreheros}[
+  Extension      = .otf,
+  UprightFont    = *-regular,
+  ItalicFont     = *-italic,
+  BoldFont       = *-bold,
+  BoldItalicFont = *-bolditalic,
+  Scale          = MatchLowercase,
+]
+\setmonofont{lmmono10-regular.otf}[Scale = MatchLowercase]
+\setmathfont{Garamond-Math.otf}[StylisticSet = {7, 9}]
+
+\newfontfamily\initials{EBGaramond-Initials.otf}
+
+\title{The Texture of a Page}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Figures that sit in the line}
+
+{\initials T}he figures in most modern typefaces are all the height of capitals,
+  which suits a table but looks loud in running text: in 1492, 1530 and 1776 the
+  numbers stand up like fence posts among the lower-case letters.
+Old-style figures, which this document uses by default, rise and fall like the
+  letters around them, so that a date such as 1650 or a page reference such as
+  217 sits quietly in the line.
+Both kinds are in the font, and an OpenType feature chooses between them.
+
+\begin{center}
+  \addfontfeatures{Numbers = {Lining, Monospaced}}
+  \begin{tabular}{lrr}
+    \textsf{Year} & \textsf{Copies} & \textsf{Price} \\
+    1455 & 180 & 30.00 \\
+    1501 & 1,000 & 4.50 \\
+    1611 & 20,000 & 0.75 \\
+  \end{tabular}
+\end{center}
+
+In the table the figures are lining and tabular, all the same width, so the
+  columns align; in the paragraph above they are old-style and proportional,
+  each as wide as its shape needs.
+The choice is made in the source by \texttt{Numbers=\{Lining, Monospaced\}}, a
+  fontspec option that switches on the \texttt{lnum} and \texttt{tnum} features
+  of the font.
+
+\section{Small capitals and ligatures}
+
+Abbreviations set in full capitals, such as \textsc{unesco} or \textsc{ascii},
+  look shouted; real small capitals, drawn by the designer to match the weight
+  of the lower case, do not.
+EB Garamond has them, as it has the common ligatures fi, fl and ffi that every
+  text font needs.
+It also has rarer ones, which a fontspec option enables:
+  {\addfontfeatures{Ligatures = Rare}the strict architect acted on instinct},
+  where \emph{ct} and \emph{st} join with a flourish, and historical forms such
+  as {\addfontfeatures{Style = Historic}the long s in ``Congress assembled''}.
+Fractions are built by a feature too: {\addfontfeatures{Fractions = On}1/2, 3/4
+  and 5/8} are typed with a slash and drawn as single glyphs.
+
+\section{Other alphabets}
+
+A font that covers more than Latin lets a document quote its sources without
+  changing typeface.
+The opening of the \emph{Odyssey},
+
+\begin{quote}
+  ἄνδρα μοι ἔννεπε, μοῦσα, πολύτροπον, ὃς μάλα πολλὰ\\
+  πλάγχθη, ἐπεὶ Τροίης ἱερὸν πτολίεθρον ἔπερσεν·
+\end{quote}
+
+\noindent and the first line of a poem by Pushkin,
+
+\begin{quote}
+  Я помню чудное мгновенье:\\
+  Передо мной явилась ты,
+\end{quote}
+
+\noindent are set in the same EB Garamond as the English around them, with
+  polytonic accents composed by the font.
+None of this needs anything from the engine but the bytes of UTF-8 and a font
+  with the glyphs, which is why the input file can mix scripts freely.
+
+\section{Mathematics in the same voice}
+
+Text and mathematics should look as if they belong together, and
+  \texttt{unicode-math} with Garamond-Math gives formulas the same stroke and
+  colour as the text.
+Unicode can be typed directly: the identity
+\begin{equation}
+  ∑_{n=1}^{∞} \frac{1}{n^2} = \frac{π^2}{6}
+\end{equation}
+is entered with the characters ∑, ∞ and π, and the inequality $α ≤ β ≤ γ$ with
+  ≤, but the same formulas can be written with \verb|\sum|, \verb|\infty| and
+  \verb|\pi|, and give the same glyphs:
+\begin{equation}
+  \int_0^{\infty} e^{-x^2}\, dx = \frac{\sqrt{\pi}}{2},
+  \qquad
+  \mathbb{R}^n \supset \mathcal{B}_r(x) = \{\, y : \lVert y - x \rVert < r \,\}.
+\end{equation}
+The stylistic sets chosen in the preamble change the shapes of a few letters to
+  match the text better, and the sans serif, \textsf{TeX Gyre Heros}, is scaled
+  so that its lower case is as tall as EB Garamond's.
+
+\end{document}

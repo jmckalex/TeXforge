@@ -1,0 +1,32 @@
+# Structural lines (sectioning, \label alone, \begin/\end, \noindent alone) are never
+# joined to text; a \label inside a line stays where it is.
+settings: column=50
+=== input
+\section{Introduction}
+\label{sec:intro}
+Text of the introduction, which follows the label and is long enough to fill.
+\noindent
+More text after noindent. And a label \label{x} in the middle of a sentence that runs on.
+\subsection*{A starred subsection with a rather long title that is not broken}
+Final text.
+=== fill
+\section{Introduction}
+\label{sec:intro}
+Text of the introduction, which follows the label
+and is long enough to fill.
+\noindent
+More text after noindent. And a label \label{x} in
+the middle of a sentence that runs on.
+\subsection*{A starred subsection with a rather long title that is not broken}
+Final text.
+=== sentence
+\section{Introduction}
+\label{sec:intro}
+Text of the introduction, which follows the label
+  and is long enough to fill.
+\noindent
+More text after noindent.
+And a label \label{x} in the middle of a sentence
+  that runs on.
+\subsection*{A starred subsection with a rather long title that is not broken}
+Final text.

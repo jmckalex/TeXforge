@@ -1,0 +1,90 @@
+/**
+ * The project tools' side of `window.texforge` (handover/project-tools.md): Find in Project,
+ * Replace in files not open, the HEAD copy of a file for the change marks, and the preview's view
+ * state remembered per project. Channels are handled in main/project-tools/index.ts, which checks
+ * every argument; nothing here lets the page run a program or write outside the project.
+ */
+
+import type { ReplaceRequest, SearchRequest, SearchResponse } from './project-search.ts';
+
+export const PROJECT_TOOLS_INVOKE = {
+  search: 'project-tools:search',
+  cancelSearch: 'project-tools:cancel-search',
+  replace: 'project-tools:replace',
+  undoReplace: 'project-tools:undo-replace',
+  gitHead: 'project-tools:git-head',
+  viewState: 'project-tools:view-state',
+  setViewState: 'project-tools:set-view-state',
+  readInput: 'project-tools:read-input',
+} as const;
+
+/** The largest file `readInput` reads (a TeX input, for the word count). */
+export const READ_INPUT_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A file named by `\input` or `\include`, for the word count, read under the outside rule
+ * (docs/11 §3): `refused` when it is outside the project and the user's `outsideFiles: ask`
+ * has no grant for it (never a question: the word count says what it did not count).
+ */
+export type ReadInputReply = { kind: 'text'; text: string } | { kind: 'missing' } | { kind: 'refused'; reason: 'outside' | 'not-text' | 'too-large' };
+
+export interface FileStampLike {
+  mtimeMs: number;
+  size: number;
+}
+
+/** A file not open, changed on disk by main: the new bytes go to the session as its text. */
+export type ReplaceReply =
+  | { path: string; ok: true; count: number; missed: number; stamp: FileStampLike; bytes: Uint8Array }
+  | { path: string; ok: false; reason: 'refused' | 'outside' | 'changed' | 'unencodable' | 'mixed-eol' | 'io' | 'nothing'; message: string };
+
+export type UndoReplaceReply = { path: string; ok: true; stamp: FileStampLike; bytes: Uint8Array } | { path: string; ok: false; message: string };
+
+/** Why there are no change marks for a file (none of these is an error to show). */
+export type GitNoneReason = 'no-repo' | 'outside' | 'untracked' | 'unborn' | 'filtered' | 'binary' | 'symlink' | 'submodule' | 'too-large' | 'unsupported' | 'error' | 'off';
+
+export type GitHeadReply = (
+  | { kind: 'text'; blob: string; commit: string; text: string; path: string }
+  | { kind: 'same'; blob: string; commit: string }
+  | { kind: 'none'; reason: GitNoneReason; detail?: string }
+) & {
+  /** The worker thread that read it (main/project-tools/git-host.ts): never main's (thread 0). */
+  thread?: number;
+};
+
+export type PreviewZoom = { mode: 'fit-width' } | { mode: 'fit-page' } | { mode: 'scale'; scale: number };
+export type PreviewSpread = 'single' | 'pairs' | 'book';
+
+/** What the preview shows, remembered per project. */
+export interface ProjectViewState {
+  zoom?: PreviewZoom;
+  spread?: PreviewSpread;
+  thumbnails?: boolean;
+  /** In a spread, the first page alone on the right (odd pages on the right): kept while the spread is off. */
+  firstAlone?: boolean;
+}
+
+export interface ToolsViewState {
+  project: ProjectViewState;
+}
+
+export interface ProjectToolsApi {
+  /** Find in Project: the files on disk (in a worker thread of main) and the open buffers given. */
+  search(request: SearchRequest): Promise<SearchResponse>;
+  /** Stop the search running, if any (its promise resolves with what it found, `ok: false`). */
+  cancelSearch(): Promise<void>;
+  /** Replace in a file that is not open: main reads, replaces and writes it (inside the project only). */
+  replace(request: ReplaceRequest): Promise<ReplaceReply>;
+  /** Put back what the last `replace` of this file changed, if the file is as that replace left it. */
+  undoReplace(path: string): Promise<UndoReplaceReply>;
+  /** HEAD's copy of a project file ('\n' line ends), `same` if its blob is still `known`, or why there is none. */
+  gitHead(path: string, known?: string): Promise<GitHeadReply>;
+  viewState(): Promise<ToolsViewState>;
+  setViewState(patch: { project?: ProjectViewState }): Promise<void>;
+  /**
+   * A TeX input for the word count: `name` relative to the project folder (it may leave it, or
+   * lead out through a link) or a full path. Read only; outside the project only as the user's
+   * setting `outsideFiles` allows (by default, or under the project's grants).
+   */
+  readInput(name: string): Promise<ReadInputReply>;
+}

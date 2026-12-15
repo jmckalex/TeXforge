@@ -1,0 +1,17 @@
+{
+  "name": "biblatex-biber",
+  "title": "biblatex author-year citations through biber, UTF-8 database",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 3,
+  "features": ["biblatex", "biber", "authoryear", "textcite", "parencite", "autocite", "footcite", "citetitle", "split-bibliography", "utf8-bib", "DeclareUnicodeCharacter", "babel", "csquotes", "bcf", "run-xml"],
+  "tools": { "bibliography": "biber", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["style=authoryear,maxcitenames=2,", "style=numeric,maxcitenames=2,", "style=authoryear-comp,maxcitenames=1,"] },
+    { "file": "refs.bib", "options": ["date         = {1981},", "date         = {1982},"] }
+  ],
+  "notes": "biber runs natively (docs/10 §6) when main.bcf or refs.bib changes. The database has multi-byte UTF-8 names (Hàn Thế Thành, Brüggemann-Klein, Charette), so edits to refs.bib exercise byte offsets; U+1EBF is declared in the preamble because T1 lacks it. Footnote citations put bibliography-dependent text in footnotes."
+}

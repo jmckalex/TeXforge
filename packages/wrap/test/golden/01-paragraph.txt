@@ -1,0 +1,20 @@
+# A plain paragraph with ragged lines: fill makes it greedy, sentence mode gives one
+# sentence per line with continuation lines one level in.
+settings: column=60
+=== input
+Hard wrap keeps the source readable in any editor. It also keeps
+diffs small,
+because a change to one sentence touches only the lines that sentence occupies. The wrapper must never change what TeX
+reads, so every result is checked against a model of TeX's reader.
+=== fill
+Hard wrap keeps the source readable in any editor. It also
+keeps diffs small, because a change to one sentence touches
+only the lines that sentence occupies. The wrapper must
+never change what TeX reads, so every result is checked
+against a model of TeX's reader.
+=== sentence
+Hard wrap keeps the source readable in any editor.
+It also keeps diffs small, because a change to one sentence
+  touches only the lines that sentence occupies.
+The wrapper must never change what TeX reads, so every
+  result is checked against a model of TeX's reader.

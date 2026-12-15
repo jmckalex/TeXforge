@@ -1,0 +1,43 @@
+# Inline mathematics is never broken unless the formula alone is wider than the
+# column; display math and equation environments are left as they are.
+settings: column=50
+=== input
+The function $f(x) = x^2$ grows quickly, and \(g\) slower. A long formula
+$f(x) = \sum_{i=1}^{n} a_i x^i + \int_0^1 g(t)\,dt + \frac{p}{q}$ may be broken at its spaces. Here is a display:
+\[
+  a^2 + b^2 = c^2
+\]
+and the text goes on after it. An equation:
+\begin{equation}
+  E   =   mc^2
+\end{equation}
+Text $\text{with a text group} = 1$ inside.
+=== fill
+The function $f(x) = x^2$ grows quickly, and \(g\)
+slower. A long formula $f(x) = \sum_{i=1}^{n} a_i
+x^i + \int_0^1 g(t)\,dt + \frac{p}{q}$ may be
+broken at its spaces. Here is a display:
+\[
+  a^2 + b^2 = c^2
+\]
+and the text goes on after it. An equation:
+\begin{equation}
+  E   =   mc^2
+\end{equation}
+Text $\text{with a text group} = 1$ inside.
+=== sentence
+The function $f(x) = x^2$ grows quickly, and \(g\)
+  slower.
+A long formula $f(x) = \sum_{i=1}^{n} a_i x^i +
+  \int_0^1 g(t)\,dt + \frac{p}{q}$ may be broken
+  at its spaces.
+Here is a display:
+\[
+  a^2 + b^2 = c^2
+\]
+and the text goes on after it.
+An equation:
+\begin{equation}
+  E   =   mc^2
+\end{equation}
+Text $\text{with a text group} = 1$ inside.

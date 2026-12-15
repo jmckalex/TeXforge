@@ -1,0 +1,47 @@
+# Items: an item's continuation lines are one level deeper than the \item; nested
+# lists indent by `indent` per environment; \end aligns with \begin.
+settings: column=50
+=== input
+\begin{itemize}
+\item First item with enough words to need a second line, and a third one too.
+\item Second item.
+  \begin{enumerate}
+  \item Nested item whose text is long enough to wrap onto another line.
+  \item[(b)] An item with a label. It has two sentences.
+  \end{enumerate}
+\item Third item.
+
+  A second paragraph inside the third item, also long enough to be broken.
+\end{itemize}
+=== fill
+\begin{itemize}
+  \item First item with enough words to need a
+    second line, and a third one too.
+  \item Second item.
+    \begin{enumerate}
+      \item Nested item whose text is long enough
+        to wrap onto another line.
+      \item[(b)] An item with a label. It has two
+        sentences.
+    \end{enumerate}
+  \item Third item.
+
+    A second paragraph inside the third item, also
+    long enough to be broken.
+\end{itemize}
+=== sentence
+\begin{itemize}
+  \item First item with enough words to need a
+      second line, and a third one too.
+  \item Second item.
+    \begin{enumerate}
+      \item Nested item whose text is long enough
+          to wrap onto another line.
+      \item[(b)] An item with a label.
+        It has two sentences.
+    \end{enumerate}
+  \item Third item.
+
+    A second paragraph inside the third item, also
+      long enough to be broken.
+\end{itemize}

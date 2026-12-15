@@ -1,0 +1,17 @@
+{
+  "name": "microtype",
+  "title": "microtype protrusion, expansion and tracking under pdfTeX",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 3,
+  "features": ["microtype", "protrusion", "font-expansion", "tracking", "letterspacing", "T1", "lmodern", "geometry", "narrow-measure"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\usepackage[protrusion=true, expansion=true, tracking=true,", "\\usepackage[protrusion=false, expansion=true, tracking=true,", "\\usepackage[protrusion=true, expansion=false, tracking=true,"] },
+    { "file": "main.tex", "options": ["textwidth=22pc", "textwidth=20pc", "textwidth=26pc"] }
+  ],
+  "notes": "Expansion makes pdfTeX create expanded font instances (\\pdffontexpand) and embed them; protrusion changes line widths at the margins. Both change line breaks, so the alternatives above move text across pages. The preview must embed the expanded instances exactly as the export does (docs/04 §7)."
+}

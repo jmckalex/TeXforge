@@ -1,0 +1,33 @@
+{
+  "name": "includeonly",
+  "title": "\\include and \\includeonly switching",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": false,
+  "pages": 4,
+  "features": ["include", "includeonly", "include-subdirectory", "per-chapter-aux", "cross-chapter-references", "pageref", "toc", "report", "tex-root-magic-comment"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "expect": {
+    "warnings": [
+      "Reference `sec:workers' on page 2 undefined on input line 38.",
+      "Reference `sec:queen' on page 2 undefined on input line 40.",
+      "Reference `ch:year' on page 3 undefined on input line 58.",
+      "There were undefined references."
+    ]
+  },
+  "jobs": [
+    {
+      "main": "full.tex",
+      "engine": "pdflatex",
+      "pages": 8,
+      "convergent": true,
+      "description": "The whole book: main.tex read with \\includeonly made a no-op."
+    }
+  ],
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\includeonly{chapters/hive}", "\\includeonly{chapters/colony,chapters/year}", "%\\includeonly{chapters/hive}", "\\includeonly{}"] }
+  ],
+  "notes": "With \\includeonly, an excluded chapter's pages, counters and labels come from its chapters/<name>.aux as a previous run left it. So after the include list changes, a session that settled with every chapter keeps their page numbers and labels, while a clean build from nothing has none: the output depends on the history of generated files, as it does under latexmk. That is why main.tex is not marked convergent (docs/12 §2, settled check from nothing), though it settles. As shipped, a clean build typesets only chapters/hive.tex, from page 1, and its references into the other chapters are undefined. full.tex is the whole book. Chapter files carry % !TeX root lines (docs/01 §4)."
+}

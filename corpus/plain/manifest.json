@@ -1,0 +1,26 @@
+{
+  "name": "plain",
+  "title": "Plain TeX, no LaTeX at all, ended by \\bye",
+  "engine": "pdftex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 2,
+  "features": ["plain-tex", "input-without-braces", "halign", "footnote", "eqno", "font-loading"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "jobs": [
+    {
+      "main": "lua.tex",
+      "engine": "luatex",
+      "pages": 1,
+      "convergent": true,
+      "description": "Plain LuaTeX in PDF mode; a table computed by \\directlua while the page is made."
+    }
+  ],
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\hsize=5.5in", "\\hsize=4.5in", "\\hsize=6in"] },
+    { "file": "lua.tex", "options": ["for hour = 0, 24, 2 do", "for hour = 0, 24, 3 do"] }
+  ],
+  "notes": "main.tex reads table.tex with plain's \\input (no braces, no \\pdffilesize probe). One pass: plain TeX writes no auxiliary files."
+}

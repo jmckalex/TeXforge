@@ -1,0 +1,17 @@
+{
+  "name": "fontspec",
+  "title": "LuaLaTeX with OpenType text and mathematics fonts and their features",
+  "engine": "lualatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 2,
+  "features": ["lualatex", "fontspec", "unicode-math", "opentype-features", "oldstyle-figures", "tabular-figures", "small-caps", "rare-ligatures", "historic-forms", "fractions", "greek", "cyrillic", "unicode-math-input", "font-by-file-name", "sentence-per-line", "texforge-toml", "magic-comment"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["Numbers        = {OldStyle, Proportional},", "Numbers        = {Lining, Proportional},"] },
+    { "file": "main.tex", "options": ["\\setmathfont{Garamond-Math.otf}[StylisticSet = {7, 9}]", "\\setmathfont{latinmodern-math.otf}", "\\setmathfont{texgyrepagella-math.otf}"] }
+  ],
+  "notes": "Fonts: EB Garamond (text, initials), TeX Gyre Heros (sans), Latin Modern Mono, Garamond-Math; all loaded by file name from TeX Live, so no system fonts are involved (docs/10 §5). The first run on a machine builds luaotfload's cache for them (PLAN §5: 4.7 s uncached). The source is one sentence per line, as its .texforge.toml says, and has multi-byte UTF-8 in text and mathematics (Greek, Cyrillic, ∑ ∞ π ≤). The engine is chosen by .texforge.toml and by the % !TeX program line."
+}

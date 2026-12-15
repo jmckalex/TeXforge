@@ -1,0 +1,194 @@
+/* The math symbol palette (docs/11 §5b), after Folio's LaTeX symbol window. Light and dark. */
+
+:root {
+  --bg: #f5f5f4;
+  --bg-cell: #ffffff;
+  --fg: #1c1c1e;
+  --muted: #6b6b70;
+  --line: #d4d4d1;
+  --accent: #2f6fde;
+  --warning: #b26a00;
+  --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --math: 'Latin Modern Math', 'STIX Two Math', 'Cambria Math', 'STIXGeneral', serif;
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --bg: #1e1f22;
+  --bg-cell: #2a2b30;
+  --fg: #e6e6e6;
+  --muted: #9a9aa0;
+  --line: #3a3b40;
+  --accent: #6ea0ff;
+  --warning: #f0b44c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--ui);
+  -webkit-user-select: none;
+  user-select: none;
+  overflow: hidden;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.top {
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: default;
+}
+.tab:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.tab[aria-selected='true'] {
+  color: var(--fg);
+  background: var(--bg-cell);
+  border-color: var(--line);
+}
+.search {
+  width: 100%;
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-cell);
+  color: var(--fg);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.search:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -1px;
+}
+.recent {
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.body {
+  flex: 1 1 0;
+  overflow-y: auto;
+  padding: 4px 10px 10px;
+}
+h2 {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 10px 0 5px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
+  padding-bottom: 6px;
+}
+.sym {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 4px 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-cell);
+  color: var(--fg);
+  cursor: default;
+  font: inherit;
+}
+.sym.wide {
+  grid-column: span 2;
+}
+.sym:hover {
+  border-color: var(--accent);
+}
+.sym:active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-cell));
+}
+.glyph {
+  font-family: var(--math);
+  font-size: 21px;
+  line-height: 1.1;
+}
+.label {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 3px;
+}
+.sym.wide:not(:has(.glyph)) .label {
+  font-size: 11.5px;
+  color: var(--fg);
+}
+/* the document does not load the package this needs: a small mark, and the hint says more */
+.sym.needs::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--warning);
+}
+.none {
+  color: var(--muted);
+  padding: 12px 2px;
+}
+.hint {
+  min-height: 30px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.hint.shown {
+  opacity: 1;
+}
+.add {
+  font: inherit;
+  padding: 1px 8px;
+  margin-left: 4px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  cursor: default;
+}

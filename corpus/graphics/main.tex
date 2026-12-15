@@ -1,0 +1,95 @@
+\documentclass[11pt]{article}
+
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+\title{Three Kinds of Picture}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Pixels without loss}
+
+A PNG file stores a grid of pixels, compressed without losing anything:
+decompress it and every pixel comes back exactly. It is the right format
+for screenshots, diagrams drawn as bitmaps and anything with sharp edges or
+flat colour, which lossy compression smears. Figure~\ref{fig:png} is such
+an image, a smooth field of colour crossed by two dark rings, stored in a
+few kilobytes because each row is recorded as the difference from the
+pixel before it, and differences in a smooth gradient are nearly all the
+same.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.6\textwidth]{field.png}
+  \caption{A PNG image, scaled to six tenths of the text width.}
+  \label{fig:png}
+\end{figure}
+
+When pdf\TeX{} includes a PNG it can often copy the compressed data into
+the PDF unchanged, since PDF uses the same deflate compression and the same
+row filters; otherwise it decodes the image and compresses it again. Either
+way the picture becomes an \emph{image XObject}, an object that a page
+refers to by name and that any number of pages may share.
+
+\section{Photographs and loss}
+
+A photograph has no sharp edges and a great deal of fine noise, and it
+compresses far better if the compression is allowed to throw away detail
+the eye does not notice. JPEG divides the image into blocks of eight by
+eight pixels, describes each block by its spatial frequencies, and keeps
+the low frequencies precisely and the high ones roughly. The image in
+Figure~\ref{fig:jpeg} is the same field as before, saved as a JPEG and set
+smaller and turned; look closely at the rings and their edges are faintly
+blotched.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.35\textwidth, angle=8]{photo.jpg}
+  \hspace{2em}
+  \includegraphics[width=0.35\textwidth]{field}
+  \caption{Left, the image as a JPEG, rotated by eight degrees. Right, the
+    PNG of Figure~\ref{fig:png} again, found without its extension.}
+  \label{fig:jpeg}
+\end{figure}
+
+PDF can hold JPEG data directly, so pdf\TeX{} copies the file into the
+output byte for byte and marks it to be decoded by the viewer. The right
+half of the figure uses the PNG again, and the PDF refers to the same
+image object it used on the previous page instead of storing a second
+copy.
+
+\section{Drawings as drawings}
+
+A chart or a diagram is better stored as what it is: lines, curves and
+fills, which can be drawn at any size without pixels appearing. A PDF page
+of vector graphics can be included in another PDF as a \emph{form
+XObject}, and the tide curve of Figure~\ref{fig:pdf} is such a page,
+written by hand as a few dozen drawing commands. It is shown twice, once
+whole and once cropped to its first day.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.48\textwidth]{tide.pdf}
+  \hfill
+  \includegraphics[width=0.48\textwidth, trim=0 0 160 0, clip]{tide.pdf}
+  \caption{A vector PDF, whole and with its right half trimmed away.}
+  \label{fig:pdf}
+\end{figure}
+
+Images need not come from the project at all. The test images of the
+\textsf{mwe} package are part of every \TeX{} distribution, and
+Figure~\ref{fig:tree} includes one of them from the \TeX{} tree, which a
+live preview must find exactly as a command-line build does.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.4\textwidth]{example-image-a}
+  \caption{An image from the \TeX{} tree, not from the project.}
+  \label{fig:tree}
+\end{figure}
+
+\end{document}

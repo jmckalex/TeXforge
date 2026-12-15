@@ -1,0 +1,10 @@
+# This project is written one sentence per line (docs/09-editor.md §4.3).
+[project]
+main   = "main.tex"
+engine = "lualatex"
+
+[wrap]
+mode     = "sentence"
+column   = 80
+indent   = 2
+overflow = "break"

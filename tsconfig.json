@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "packages/*/bench/**/*.ts", "packages/*/bin/**/*.ts", "vitest.config.ts", "corpus/lib/**/*.ts", "corpus/test/**/*.ts"],
+  "exclude": ["**/node_modules", "**/build", "**/dist"]
+}

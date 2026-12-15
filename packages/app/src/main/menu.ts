@@ -1,0 +1,351 @@
+/**
+ * Native menus (docs/11 §5), with the platform's usual shortcuts. Commands that act on a
+ * window's content (save, export, find, zoom, rewrap, forward search) are sent to its renderer;
+ * opening folders and files, settings and trust are handled here, in main.
+ *
+ * The menu shows state (the theme, autosave, the focused project's wrap mode, recent projects),
+ * so it is built again whenever that changes (`installMenu`).
+ *
+ * Shortcuts (Cmd on macOS, Ctrl elsewhere):
+ *   Open Folder ⌘O · Open File ⇧⌘O · Save ⌘S · Save All ⌥⌘S · Export PDF ⌥⌘E
+ *   Close Window ⇧⌘W (Close Tab ⌘W, Next and Previous Tab ⇧⌘] ⇧⌘[ and Ctrl+Tab: the registry's)
+ *   Find in Source ⌘F · Find in Preview ⌥⌘F · Rewrap Paragraph ⌥Q · Rewrap File ⇧⌥Q
+ *   Show Cursor in Preview ⇧⌘J · Follow Cursor ⇧⌘Y · Typeset from Scratch ⇧⌘R
+ *   Preview zoom ⌘= ⌘- ⌘0 (actual size) ⌘9 (fit width) ⌘8 (fit page) · Editor text ⌥⌘= ⌥⌘-
+ *   Side bar ⌥⌘B · Files ⇧⌘E · Outline ⇧⌘L · Problems ⇧⌘M · Focus editor ⌘1, preview ⌘2
+ *   Settings ⌘, (opens settings.json, which applies when saved)
+ */
+
+import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
+
+import type { AutosaveMode, MenuCommand, ThemeChoice, WrapMode } from '../shared/api.ts';
+import type { CoreHost } from './core-host.ts';
+import { onRegistryMenuChanged, registryMenu } from './registry-menu.ts';
+import type { UserSettingsStore } from './settings.ts';
+import type { WindowManager, WindowRecord } from './windows.ts';
+
+export interface MenuContext {
+  windows: WindowManager;
+  core: CoreHost;
+  dev: boolean;
+  requestTrust: (record: WindowRecord, kind: 'programs') => Promise<boolean>;
+  /** The user settings: the menu shows and changes some of them. Absent: those items are left out. */
+  settings?: UserSettingsStore;
+}
+
+/** Build the menu, set it, and build it again whenever what it shows changes. */
+export function installMenu(ctx: MenuContext): void {
+  let queued = false;
+  const set = (): void => {
+    queued = false;
+    Menu.setApplicationMenu(buildMenu(ctx));
+  };
+  const queue = (): void => {
+    if (queued) return;
+    queued = true;
+    setTimeout(set, 0);
+  };
+  ctx.windows.onChanged(queue);
+  onRegistryMenuChanged(queue);
+  set();
+}
+
+export function buildMenu(ctx: MenuContext): Menu {
+  const mac = process.platform === 'darwin';
+  const settings = ctx.settings;
+  const s = settings?.get();
+  /** The window a menu item was chosen in (else the focused one, else the first). */
+  const recordOf = (win: Electron.BaseWindow | undefined): WindowRecord | null => {
+    if (win instanceof BrowserWindow) return ctx.windows.all().find((r) => r.win === win) ?? null;
+    return ctx.windows.focused();
+  };
+  const focused = ctx.windows.focused();
+  const command = (id: MenuCommand, label: string, accelerator?: string, enabled = true): MenuItemConstructorOptions => ({
+    id,
+    label,
+    enabled,
+    ...(accelerator ? { accelerator } : {}),
+    click: (_item, win) => {
+      const r = recordOf(win);
+      if (r) ctx.windows.send(r, 'command', id);
+    },
+  });
+  const hasProject = focused?.project != null;
+  // the command registry's items (registry-menu.ts): the Insert menu, and the end of the others
+  const reg = registryMenu(ctx);
+
+  const radio = <T extends string>(id: string, label: string, value: T, current: T | undefined, apply: (v: T, win: Electron.BaseWindow | undefined) => void): MenuItemConstructorOptions => ({
+    id,
+    label,
+    type: 'radio',
+    checked: current === value,
+    click: (_item, win) => apply(value, win),
+  });
+  const setTheme = (theme: ThemeChoice) => void settings?.update((x) => (x.ui.theme = theme));
+  const setAutosave = (mode: AutosaveMode) => void settings?.update((x) => (x.editor.autosave = mode));
+  const setWrap = (mode: WrapMode, win: Electron.BaseWindow | undefined) => {
+    const r = recordOf(win);
+    if (r?.project) void ctx.windows.setWrapMode(r, mode);
+  };
+  const fontBy = (step: number) =>
+    void settings?.update((x) => {
+      x.editor.fontSize = Math.min(32, Math.max(8, x.editor.fontSize + step));
+    });
+
+  const recent = s?.recentProjects ?? [];
+  const template: MenuItemConstructorOptions[] = [];
+  if (mac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        ...(settings
+          ? [
+              {
+                id: 'open-settings',
+                label: 'Settings…',
+                accelerator: 'Cmd+,',
+                click: () => void openSettingsFile(settings),
+              } satisfies MenuItemConstructorOptions,
+              { type: 'separator' as const },
+            ]
+          : []),
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    });
+  }
+  template.push(
+    {
+      label: 'File',
+      submenu: [
+        { id: 'new-window', label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => ctx.windows.create() },
+        {
+          id: 'open-folder',
+          label: 'Open Folder…',
+          accelerator: 'CmdOrCtrl+O',
+          click: (_item, win) => void ctx.windows.pickFolder(recordOf(win)),
+        },
+        {
+          id: 'open-file',
+          label: 'Open File…',
+          accelerator: 'CmdOrCtrl+Shift+O',
+          click: (_item, win) => void ctx.windows.pickFile(recordOf(win)),
+        },
+        {
+          id: 'open-recent',
+          label: 'Open Recent',
+          submenu: [
+            ...recent.map((root, i) => ({
+              id: `open-recent-${i}`,
+              label: root.replace(app.getPath('home'), '~'),
+              click: (_item: Electron.MenuItem, win: Electron.BaseWindow | undefined) => void ctx.windows.openFolder(root, recordOf(win)),
+            })),
+            ...(recent.length > 0 ? [{ type: 'separator' as const }] : []),
+            {
+              id: 'clear-recent',
+              label: 'Clear Menu',
+              enabled: recent.length > 0,
+              click: () => void settings?.update((x) => (x.recentProjects = [])),
+            },
+          ],
+        },
+        { type: 'separator' },
+        command('save', 'Save', 'CmdOrCtrl+S', hasProject),
+        command('save-all', 'Save All', 'CmdOrCtrl+Alt+S', hasProject),
+        {
+          id: 'autosave',
+          label: 'Save Automatically',
+          submenu: [
+            radio('autosave-off', 'Never', 'off', s?.editor.autosave, setAutosave),
+            radio('autosave-delay', 'After a Pause in Typing', 'delay', s?.editor.autosave, setAutosave),
+            radio('autosave-focus', 'When the Window Loses Focus', 'focus', s?.editor.autosave, setAutosave),
+          ],
+        },
+        { type: 'separator' },
+        command('export-pdf', 'Export PDF…', 'CmdOrCtrl+Alt+E', hasProject),
+        ...reg.items('File'),
+        { type: 'separator' },
+        // ⌘W is File → Close Tab (the command registry's), which closes the window itself when one
+        // tab or none is open; Close Window keeps a key of its own
+        { id: 'close-window', role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
+        ...(mac ? [] : [{ role: 'quit' } as const]),
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+        { type: 'separator' },
+        command('find-editor', 'Find in Source…', 'CmdOrCtrl+F', hasProject),
+        command('find-preview', 'Find in Preview…', 'CmdOrCtrl+Alt+F', hasProject),
+        { type: 'separator' },
+        command('rewrap-paragraph', 'Rewrap Paragraph', 'Alt+Q', hasProject),
+        command('rewrap-file', 'Rewrap File', 'Shift+Alt+Q', hasProject),
+        ...reg.items('Edit'),
+      ],
+    },
+    reg.insert,
+    {
+      label: 'View',
+      submenu: [
+        {
+          id: 'appearance',
+          label: 'Appearance',
+          submenu: [
+            radio('theme-system', 'Follow the System', 'system', s?.ui.theme, setTheme),
+            radio('theme-light', 'Light', 'light', s?.ui.theme, setTheme),
+            radio('theme-dark', 'Dark', 'dark', s?.ui.theme, setTheme),
+          ],
+        },
+        {
+          id: 'preview-night',
+          label: 'Night Preview',
+          type: 'checkbox',
+          checked: s?.ui.previewTheme === 'night',
+          click: () => void settings?.update((x) => (x.ui.previewTheme = x.ui.previewTheme === 'night' ? 'paper' : 'night')),
+        },
+        { type: 'separator' },
+        command('toggle-sidebar', 'Toggle Side Bar', 'CmdOrCtrl+Alt+B'),
+        command('show-files', 'Files', 'CmdOrCtrl+Shift+E'),
+        command('show-outline', 'Outline', 'CmdOrCtrl+Shift+L'),
+        command('show-problems', 'Problems', 'CmdOrCtrl+Shift+M'),
+        { type: 'separator' },
+        command('focus-editor', 'Focus Editor', 'CmdOrCtrl+1'),
+        command('focus-preview', 'Focus Preview', 'CmdOrCtrl+2'),
+        command('swap-panes', 'Swap Editor and Preview'),
+        { type: 'separator' },
+        command('zoom-in', 'Zoom In', 'CmdOrCtrl+='),
+        command('zoom-out', 'Zoom Out', 'CmdOrCtrl+-'),
+        command('zoom-actual', 'Actual Size', 'CmdOrCtrl+0'),
+        command('zoom-fit-width', 'Fit Width', 'CmdOrCtrl+9'),
+        command('zoom-fit-page', 'Fit Page', 'CmdOrCtrl+8'),
+        { type: 'separator' },
+        { id: 'font-bigger', label: 'Bigger Source Text', accelerator: 'CmdOrCtrl+Alt+=', click: () => fontBy(1) },
+        { id: 'font-smaller', label: 'Smaller Source Text', accelerator: 'CmdOrCtrl+Alt+-', click: () => fontBy(-1) },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        ...reg.items('View'),
+      ],
+    },
+    {
+      label: 'Typeset',
+      submenu: [
+        command('forward-search', 'Show Cursor in Preview', 'CmdOrCtrl+Shift+J', hasProject),
+        command('toggle-follow', 'Follow Cursor', 'CmdOrCtrl+Shift+Y', hasProject),
+        { type: 'separator' },
+        command('typeset-from-scratch', 'Typeset from Scratch', 'CmdOrCtrl+Shift+R', hasProject),
+        ...reg.items('Typeset'),
+      ],
+    },
+    {
+      label: 'Project',
+      submenu: [
+        {
+          id: 'wrap-mode',
+          label: 'Hard Wrap',
+          enabled: hasProject,
+          submenu: [
+            radio('wrap-fill', 'Fill to the Column', 'fill', focused?.project?.wrap.mode, setWrap),
+            radio('wrap-sentence', 'One Sentence per Line', 'sentence', focused?.project?.wrap.mode, setWrap),
+            radio('wrap-off', 'Off', 'off', focused?.project?.wrap.mode, setWrap),
+          ],
+        },
+        { type: 'separator' },
+        // Programs outside the sandbox (biber, full shell escape): the project's state, and the
+        // one switch (programs.ts). Allowing asks in main's own dialog; stopping does not ask.
+        {
+          id: 'programs-state',
+          label: !hasProject ? 'Programs: no project' : focused?.project?.build.nativePrograms ? 'This project may run programs' : 'This project may not run programs',
+          enabled: false,
+        },
+        {
+          id: 'programs-allow',
+          label: 'Allow Programs for This Project…',
+          enabled: hasProject && !focused?.project?.build.nativePrograms,
+          click: (_item, win) => {
+            const r = recordOf(win);
+            if (r) void ctx.requestTrust(r, 'programs');
+          },
+        },
+        {
+          id: 'programs-stop',
+          label: 'Stop Allowing Programs for This Project',
+          enabled: hasProject && focused?.project?.build.nativePrograms === true,
+          click: (_item, win) => {
+            const r = recordOf(win);
+            if (r?.project?.build.nativePrograms) void ctx.windows.stopPrograms(r);
+          },
+        },
+        { type: 'separator' },
+        // Files outside the project it may read (outside.ts): the window lists them, each with Remove.
+        command('outside-files', 'Files Outside the Project…', undefined, hasProject),
+        ...reg.items('Project'),
+      ],
+    },
+    { role: 'windowMenu' },
+  );
+  // macOS: a Help menu (with the system's search over every menu item) for the registry's Help items
+  if (mac) template.push({ role: 'help', label: 'Help', submenu: reg.items('Help').slice(1) });
+  if (ctx.dev) {
+    template.push({
+      label: 'Developer',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        {
+          id: 'kill-core',
+          label: 'Kill Core Process',
+          click: () => {
+            const pid = ctx.core.pid;
+            if (pid) process.kill(pid, 'SIGKILL');
+          },
+        },
+      ],
+    });
+  }
+  if (!mac) {
+    template.push({
+      label: 'Help',
+      submenu: [
+        ...(settings ? [{ id: 'open-settings', label: 'Settings…', accelerator: 'Ctrl+,', click: () => void openSettingsFile(settings) }] : []),
+        { role: 'about' as const },
+        { label: `TeXforge ${app.getVersion()}`, enabled: false },
+        ...reg.items('Help'),
+      ],
+    });
+  }
+  return Menu.buildFromTemplate(reg.place(template));
+}
+
+/**
+ * There is no settings window: the settings are a documented JSON file (docs/11 §4), applied as
+ * soon as it is saved. This opens it in the system's editor for JSON, writing it first if the
+ * defaults have never been saved.
+ */
+async function openSettingsFile(settings: UserSettingsStore): Promise<void> {
+  const { access } = await import('node:fs/promises');
+  const exists = await access(settings.file).then(
+    () => true,
+    () => false,
+  );
+  // The file shows every setting: made if there is none, completed if a later version added one.
+  if (!exists) await settings.update(() => undefined);
+  else await settings.complete();
+  const error = await shell.openPath(settings.file);
+  if (error) shell.showItemInFolder(settings.file);
+}

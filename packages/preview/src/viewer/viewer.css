@@ -1,0 +1,282 @@
+/* The preview pane (packages/preview). Uses the shell's colour variables where they exist. */
+
+.tfv-root {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+  background: var(--bg-side, #ececea);
+}
+
+.tfv-toolbar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line, #d4d4d1);
+  background: var(--bg-pane, #fff);
+  font: 12px/1.4 var(--ui, system-ui, sans-serif);
+  color: var(--fg, #1c1c1e);
+  user-select: none;
+  /* a narrow pane: the buttons go on to a second row rather than squeeze into each other */
+  flex-wrap: wrap;
+  row-gap: 2px;
+  anchor-name: --tfv-toolbar;
+}
+
+.tfv-toolbar button {
+  font: inherit;
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-width: 24px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+
+.tfv-toolbar button:hover {
+  border-color: var(--line, #d4d4d1);
+}
+
+.tfv-toolbar button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent, #2f6fde) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #2f6fde) 40%, transparent);
+}
+
+.tfv-toolbar .tfv-zoom {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tfv-toolbar .tfv-spacer {
+  flex: 1;
+}
+
+.tfv-toolbar .tfv-where {
+  color: var(--muted, #6b6b70);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  /*
+   * It takes the free space and is cut short in it, so that it never decides where the toolbar
+   * wraps: "1 of 4" becoming "1–2 of 4" must not add a row, which would shorten the pages' view,
+   * change what is visible and so the label again (a loop that blinks; e2e:blink).
+   */
+  flex: 1000 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.tfv-scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  outline: none;
+  overscroll-behavior: contain;
+}
+
+.tfv-content {
+  position: relative;
+  min-width: 100%;
+}
+
+.tfv-page {
+  position: absolute;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 4px rgb(0 0 0 / 0.12);
+}
+
+.tfv-layers,
+.tfv-text,
+.tfv-links,
+.tfv-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.tfv-layer,
+.tfv-svg {
+  position: absolute;
+  display: block;
+}
+
+.tfv-svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tfv-page.empty .tfv-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b0b0b0;
+  font: 12px var(--ui, system-ui, sans-serif);
+}
+
+/* A page not yet confirmed by the current text is drawn as it is, with no mark of its own
+   (docs/08 §4): the application says in its status bar whether the document is up to date. Until
+   2026-12-15 a thin bar stood in the gutter beside such a page; it was removed, because a state
+   belongs in the status bar. The page's state is still in `data-state`. */
+
+.tfv-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--error, #c62828);
+  color: #fff;
+  font: bold 12px/18px var(--ui, system-ui, sans-serif);
+  text-align: center;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+/* The text layer: transparent, selectable text over the bitmap. */
+.tfv-text {
+  font-family: sans-serif;
+  line-height: 1;
+  color: transparent;
+  user-select: text;
+  cursor: text;
+}
+
+.tfv-text span {
+  position: absolute;
+  white-space: pre;
+  transform-origin: 0 0;
+}
+
+.tfv-text ::selection {
+  background: rgb(47 111 222 / 0.3);
+  color: transparent;
+}
+
+.tfv-links {
+  pointer-events: none;
+}
+
+.tfv-link {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.tfv-link:hover {
+  background: rgb(47 111 222 / 0.08);
+  outline: 1px solid rgb(47 111 222 / 0.25);
+}
+
+.tfv-marks {
+  pointer-events: none;
+}
+
+.tfv-mark {
+  position: absolute;
+  border-radius: 2px;
+  transition: opacity 0.4s;
+}
+
+.tfv-mark-cursor {
+  background: rgb(255 196 0 / 0.28);
+  outline: 1px solid rgb(230 160 0 / 0.5);
+}
+
+.tfv-mark-find {
+  background: rgb(255 214 0 / 0.35);
+}
+
+.tfv-mark-find-current {
+  background: rgb(255 140 0 / 0.45);
+  outline: 1px solid rgb(220 110 0 / 0.8);
+}
+
+.tfv-mark.fading {
+  opacity: 0;
+}
+
+.tfv-findbar,
+.tfv-confirm {
+  position: absolute;
+  top: 34px;
+  /* below the toolbar however many rows it has (it wraps in a narrow pane) */
+  position-anchor: --tfv-toolbar;
+  top: calc(anchor(bottom, 30px) + 4px);
+  right: 14px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--line, #d4d4d1);
+  border-radius: 6px;
+  background: var(--bg-pane, #fff);
+  color: var(--fg, #1c1c1e);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+  font: 12px var(--ui, system-ui, sans-serif);
+}
+
+.tfv-findbar input {
+  font: inherit;
+  width: 180px;
+}
+
+.tfv-confirm {
+  max-width: 70%;
+  flex-wrap: wrap;
+}
+
+.tfv-confirm code {
+  word-break: break-all;
+}
+
+.tfv-inspector {
+  flex: 0 0 38%;
+  overflow: auto;
+  border-top: 1px solid var(--line, #d4d4d1);
+  background: var(--bg-pane, #fff);
+  padding: 0 10px 10px;
+  font: 11px/1.45 var(--mono, monospace);
+  color: var(--muted, #6b6b70);
+}
+
+.tfv-inspector h3 {
+  font: 600 11px var(--ui, system-ui, sans-serif);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 10px 0 4px;
+}
+
+.tfv-inspector ol,
+.tfv-inspector ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tfv-inspector li.stale {
+  color: var(--stale, #c98a00);
+}
+
+.tfv-inspector b {
+  color: var(--fg, #1c1c1e);
+}
+
+.night .tfv-layers,
+.night .tfv-svg {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+
+.night .tfv-page {
+  background: #1a1a1a;
+}

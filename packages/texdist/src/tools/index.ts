@@ -1,0 +1,70 @@
+/**
+ * The rerun-loop tools for a session (docs/05 §7): which bibliography tool, makeindex, in the
+ * order the rerun loop runs them. Pass the result as `createHost({ tools })`.
+ */
+import type { generation } from '@texforge/core';
+import { findProgramIn } from '../discover.ts';
+import { Kpse } from '../kpse.ts';
+import type { TreeSet } from '../trees.ts';
+import { biberTool } from './biber.ts';
+import { bibtexTool } from './bibtex.ts';
+import { makeindexTool } from './makeindex.ts';
+import type { NativeGrant } from './native.ts';
+import { WasmTools } from './wasm.ts';
+
+export interface SessionToolsOptions {
+  trees: TreeSet;
+  /** BuildSettings.bibliography (docs/03): which bibliography tool. Default 'auto'. */
+  bibliography?: 'auto' | 'bibtex' | 'biber' | 'none';
+  /** BibTeX and makeindex in wasm. Default: mp-tikz-wasm's, located through MPTIKZ_DIR (development only: a session passes its resources' tool directory). */
+  wasm?: WasmTools | null;
+  /**
+   * The project's grant to run native programs (`nativeProgramsGrant(settings)`). Absent or null:
+   * biber is never started; a document that needs it gets one `needs: 'native-programs'`
+   * diagnostic and the loop settles without it.
+   */
+  grant?: NativeGrant | null;
+  indexStyle?: string;
+  biberTimeoutMs?: number;
+}
+
+export interface SessionTools {
+  tools: generation.Tool[];
+  /** Why a tool is missing (no wasm build, no biber), for `doctor` and the status line. */
+  notes: string[];
+}
+
+/** The biber executable of the trees' TeX Live, if any. */
+export function biberProgram(trees: TreeSet): string | null {
+  const bin = trees.texlive?.binDir;
+  return bin ? findProgramIn(trees.host, bin, 'biber') : null;
+}
+
+export function sessionTools(options: SessionToolsOptions): SessionTools {
+  const mode = options.bibliography ?? 'auto';
+  const wasm = options.wasm === undefined ? WasmTools.locate({ env: options.trees.env }) : options.wasm;
+  const notes: string[] = [];
+  const tools: generation.Tool[] = [];
+  if (mode === 'auto' || mode === 'biber') {
+    const program = biberProgram(options.trees);
+    if (!program) notes.push('biber: not available (it comes with a TeX Live installation)');
+    else if (!options.grant) notes.push('biber: not run: this project has not been allowed to run programs installed on the computer');
+    tools.push(
+      biberTool({
+        program,
+        grant: options.grant ?? null,
+        binDir: options.trees.texlive?.binDir ?? null,
+        mode: mode === 'biber' ? 'force' : 'auto',
+        kpse: (ctx) => new Kpse(ctx, options.trees.engineCnf('biber')),
+        ...(options.biberTimeoutMs ? { timeoutMs: options.biberTimeoutMs } : {}),
+      }),
+    );
+  }
+  if (wasm?.has('bibtex') && (mode === 'auto' || mode === 'bibtex')) tools.push(bibtexTool({ wasm, mode: mode === 'bibtex' ? 'force' : 'auto' }));
+  else if (mode === 'auto' || mode === 'bibtex') notes.push('bibtex: bibtex.wasm not found (MPTIKZ_DIR)');
+  if (wasm?.has('makeindex')) tools.push(makeindexTool({ wasm, ...(options.indexStyle ? { indexStyle: options.indexStyle } : {}) }));
+  else notes.push('makeindex: makeindex.wasm not found (MPTIKZ_DIR)');
+  return { tools, notes };
+}
+
+export { biberTool, bibtexTool, makeindexTool, WasmTools };

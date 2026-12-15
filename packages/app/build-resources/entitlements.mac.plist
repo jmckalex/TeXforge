@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of TeXforge.app's main executable, signed with the hardened
+  runtime. One exception, and only the one that was shown to be needed
+  (handover/packaging.md, "Entitlements"):
+
+  com.apple.security.cs.allow-jit
+    V8 compiles JavaScript and WebAssembly to machine code at run time, in
+    MAP_JIT memory. Under the hardened runtime that mapping is refused
+    without this entitlement and Electron dies at launch. TeXforge's own
+    WebAssembly (MuPDF in the renderer's raster workers; the TeX engines in
+    the core in stage 2) is compiled by the same V8 into the same kind of
+    memory, so it needs nothing more.
+
+  Deliberately NOT granted, though Clew has them:
+    allow-unsigned-executable-memory   V8 on Apple silicon writes code only
+                                       through MAP_JIT; the packaged smoke
+                                       test compiles and runs WebAssembly in
+                                       every kind of process without it.
+    allow-dyld-environment-variables   nothing is started with DYLD_* or as
+                                       ELECTRON_RUN_AS_NODE; the core is an
+                                       Electron utility process.
+    disable-library-validation         every library loaded is inside the
+                                       bundle and signed by the same team;
+                                       there are no native modules.
+  No App Sandbox, no camera, microphone, location or network entitlements:
+  the app is not sandboxed (a TeX tree and projects anywhere on disk), and
+  a non-sandboxed app needs no entitlement to open files or sockets.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,18 @@
+% PDF 1.5 with object streams and a cross-reference stream; transparency and a shading.
+\pdfminorversion=5 \pdfobjcompresslevel=2
+\documentclass[border=4pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+\renewcommand{\familydefault}{\sfdefault}
+\begin{document}
+\begin{tikzpicture}[box/.style={draw,rounded corners,fill=orange!40,fill opacity=0.6,
+    text opacity=1,minimum width=2.2cm,minimum height=8mm}]
+\shade[left color=blue!20,right color=green!25] (-1.6,-2.4) rectangle (5.4,0.7);
+\node[box] (a) {Measure};
+\node[box,right=1.2cm of a] (b) {Predict};
+\node[box,below=7mm of b] (c) {Compare};
+\draw[->,thick] (a) -- (b);
+\draw[->,thick] (b) -- (c);
+\draw[->,thick] (c) -| (a);
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,130 @@
+\documentclass{beamer}
+
+\usetheme{Frankfurt}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+
+\title{Rewind, Do Not Predict}
+\subtitle{How a live preview of \TeX{} can be exact}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+\section{The problem}
+
+\begin{frame}{What the preview must show}
+  \begin{itemize}
+    \item<+-> The page as a clean build would typeset it.
+    \item<+-> Including a half-typed word, and the errors it causes.
+    \item<+-> Within a few tens of milliseconds of the keystroke.
+    \item<+-> Never an approximation shown as if it were current.
+  \end{itemize}
+  \uncover<5->{%
+    \begin{block}{The difficulty}
+      A keystroke can move a line break, a page break, a float, a
+      footnote and every cross-reference after it.
+    \end{block}}
+\end{frame}
+
+\begin{frame}{Two ways to be fast}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf<2>{Predict}
+      \begin{itemize}
+        \item work out what the keystroke could affect
+        \item retypeset only that
+        \item<3-> needs a model of \TeX's semantics
+        \item<4-> \alert<4>{wrong for some macro package}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf<5>{Rewind}
+      \begin{itemize}
+        \item restore the engine to just before the changed line
+        \item run forward on the new text
+        \item<6-> needs only a copy of memory
+        \item<7-> \alert<7>{exact by construction}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\section{The mechanism}
+
+\begin{frame}{Checkpoints}
+  \only<1>{At the top of its main loop the engine holds no state on the
+    machine stack. Everything is in one block of memory.}
+  \only<2>{A copy of that memory, taken there, is a complete checkpoint.
+    Restoring it into a fresh instance resumes the run.}
+  \only<3>{Measured: pause, roll back and restore, hundreds of times, and
+    the output is byte for byte what an uninterrupted run gives.}
+  \vspace{1em}
+  \begin{enumerate}
+    \item<1-> quiescent point
+    \item<2-> snapshot
+    \item<3-> identical output
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Which checkpoint is still good?}
+  \begin{definition}
+    A checkpoint is \emph{valid} if every question the engine asked of
+    the world before it would be answered the same way now.
+  \end{definition}
+  \pause
+  \begin{itemize}
+    \item The journal records every file opened and every line read.
+    \pause
+    \item An edit is described by its first differing byte.
+    \pause
+    \item Roll back to the latest checkpoint before the first read that
+      would now come out differently.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{What the engine is told}
+  A line read is recorded with where it started and where the next one
+  begins:
+\begin{verbatim}
+line  handle 3  [1284, 1351)  LF  frontier 1352
+line  handle 3  [1352, 1352)  LF  frontier 1353
+open  chapter2.tex  -> project, version 17
+\end{verbatim}
+  \pause
+  An edit beyond every frontier changes nothing the engine has seen.
+\end{frame}
+
+\section{Cross-references}
+
+\begin{frame}{The rerun loop}
+  \begin{enumerate}
+    \item<1-> Run to the end of the document.
+    \item<2-> Compare the \texttt{.aux} it wrote with the one it read.
+    \item<3-> If they differ, the new one becomes input: a change to the
+      world like any other.
+    \item<4-> Roll back to the first read it invalidates, run again.
+    \item<5-> Stop when nothing changes, or after five passes.
+  \end{enumerate}
+  \visible<6>{\alert{Some documents never stop: a reference whose width
+    moves the page break that it reports.}}
+\end{frame}
+
+\begin{frame}
+  \frametitle<1>{Questions?}
+  \frametitle<2>{Thank you}
+  \centering
+  \alt<1>{\Large What should happen when the source is wrong?}
+         {\Large The preview shows what \TeX{} shows after its own
+          recovery.}
+\end{frame}
+
+\end{document}

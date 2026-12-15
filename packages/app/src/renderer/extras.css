@@ -1,0 +1,701 @@
+/* The toolbar, its popovers, the Log panel, the command palette, the Keyboard Shortcuts page and
+   the Problems rows' explanations (extras.ts). Every colour is one of styles.css's variables, so
+   light and dark follow View → Appearance. Laid out as Clew's toolbar (styles/toolbar.css). */
+
+/* ---------------------------------------------------------------- toolbar */
+
+.tb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 6px;
+  gap: 0;
+  background: var(--bg-side);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  user-select: none;
+}
+
+.tb-side {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tb-right {
+  margin-left: auto;
+}
+
+.tb-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tb-btn .tb-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.tb-btn.tb-drop .tb-icon + .tb-icon {
+  width: 9px;
+  height: 9px;
+  opacity: 0.7;
+}
+
+.tb-btn:hover:not([disabled]) {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--fg);
+}
+
+.tb-btn[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--fg);
+}
+
+.tb-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tb-btn[disabled] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* a separator before the first shown control of each group (toolbar.ts marks it) */
+.tb-btn.tb-sep {
+  margin-left: 9px;
+}
+
+.tb-btn.tb-sep::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 5px;
+  bottom: 5px;
+  width: 1px;
+  background: var(--line);
+}
+
+.tb-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--error);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+
+.tb-more {
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- popovers */
+
+.tb-popover {
+  position: fixed;
+  z-index: 1000;
+  min-width: 200px;
+  max-width: 360px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-pane);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  color: var(--fg);
+}
+
+.tb-menu {
+  display: flex;
+  flex-direction: column;
+}
+
+.tb-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tb-menu-row:hover,
+.tb-menu-row:focus {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: none;
+}
+
+.tb-menu-row[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tb-menu-label {
+  flex: 1;
+}
+
+.tb-menu-key {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.tb-grid-wrap {
+  padding: 4px;
+}
+
+.tb-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 18px);
+  gap: 3px;
+}
+
+.tb-grid-cell {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.tb-grid-cell.on {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  border-color: var(--accent);
+}
+
+.tb-grid-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tb-grid-caption {
+  margin-top: 4px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- the Log panel */
+
+.log-panel {
+  flex: 0 0 34%;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  background: var(--bg-pane);
+}
+
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-side);
+  font-size: 12px;
+  /* a narrow window: the filters and actions go on to a second row; nothing is squeezed out */
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.log-tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.log-tab,
+.log-filter,
+.log-action {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.log-tab:hover,
+.log-filter:hover,
+.log-action:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.log-tab[aria-selected='true'],
+.log-filter[aria-checked='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.log-filters {
+  display: flex;
+  gap: 1px;
+}
+
+.log-search {
+  width: 160px;
+  min-width: 90px;
+  flex: 0 1 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  font: inherit;
+}
+
+.log-close {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 5px;
+}
+
+.log-close .tb-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.log-notice {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  font-size: 12px;
+}
+
+.log-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0;
+  font: 12px/1.45 var(--mono);
+  user-select: text;
+}
+
+.log-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.log-line {
+  padding: 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-line.error {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+}
+
+.log-line.warning {
+  color: var(--warning);
+}
+
+.log-line.box {
+  color: color-mix(in srgb, var(--warning) 60%, var(--muted));
+}
+
+.log-line.note {
+  color: var(--muted);
+}
+
+.log-line mark {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
+.log-line.flash {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.log-link {
+  margin-left: 10px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font: 11px var(--ui);
+  cursor: pointer;
+}
+
+.log-link:hover {
+  text-decoration: underline;
+}
+
+.log-empty {
+  margin: 10px;
+  color: var(--muted);
+  font-family: var(--ui);
+}
+
+/* ---------------------------------------------------------------- overlays */
+
+.cp-overlay,
+.ks-overlay,
+.np-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgb(0 0 0 / 12%);
+}
+
+.cp-box,
+.ks-box,
+.np-box {
+  background: var(--bg-pane);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 28%);
+  color: var(--fg);
+}
+
+/* the command palette */
+
+.cp-box {
+  width: min(640px, 90vw);
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cp-input {
+  margin: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px var(--ui);
+}
+
+.cp-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.cp-list {
+  margin: 0;
+  padding: 0 6px 6px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.cp-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.cp-row.active {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.cp-row.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cp-title {
+  flex: none;
+}
+
+.cp-path {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cp-key,
+.ks-key {
+  font: 12px var(--ui);
+  color: var(--muted);
+}
+
+.cp-none {
+  padding: 8px;
+  color: var(--muted);
+}
+
+/* the Keyboard Shortcuts page */
+
+.ks-overlay {
+  padding-top: 6vh;
+}
+
+.ks-box {
+  width: min(720px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 4px;
+}
+
+.ks-head h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+}
+
+.ks-filter {
+  width: 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.ks-button,
+.ks-reset,
+.np-ok,
+.np-cancel {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.ks-reset[disabled] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ks-help {
+  margin: 2px 14px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ks-problems {
+  margin: 0 14px 8px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  font-size: 12px;
+}
+
+.ks-problems p {
+  margin: 2px 0;
+}
+
+.ks-list {
+  overflow-y: auto;
+  padding: 0 14px 12px;
+}
+
+.ks-section {
+  padding: 10px 0 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ks-row {
+  display: grid;
+  grid-template-columns: 1fr 160px 64px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+}
+
+.ks-changed {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.ks-key {
+  width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ks-key.none {
+  color: var(--muted);
+}
+
+.ks-key.recording {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+}
+
+.ks-key[disabled] {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.ks-fixed {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ks-message {
+  grid-column: 1 / -1;
+  padding: 0 0 4px;
+  color: var(--error);
+  font-size: 12px;
+}
+
+/* the name prompt (Insert → Environment…) */
+
+.np-box {
+  width: min(380px, 90vw);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.np-title {
+  margin: 0;
+  font-size: 14px;
+}
+
+.np-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.np-input {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--mono);
+}
+
+.np-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.np-ok {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ---------------------------------------------------------------- Problems rows */
+
+.problem .problem-more {
+  display: block;
+  text-indent: 0;
+  cursor: default;
+}
+
+.problem-buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.problem-toggle,
+.problem-log {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.problem-toggle:hover,
+.problem-log:hover {
+  color: var(--fg);
+  border-color: var(--muted);
+}
+
+.problem-details {
+  margin-top: 4px;
+  user-select: text;
+}
+
+.problem-meaning,
+.problem-try {
+  margin: 0 0 4px;
+}
+
+.problem-try {
+  color: var(--muted);
+}
+
+.problem-context,
+.problem-help {
+  margin: 0 0 4px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--bg);
+  font: 11px/1.4 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.offscreen {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+}

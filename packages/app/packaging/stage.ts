@@ -1,0 +1,130 @@
+/**
+ * Stage the application for electron-builder:
+ *
+ *   dist-app/stage/build/      a mirror in which the app's own bin/build.ts runs unchanged: a copy
+ *                              of bin/, and links to src/, vendor/ and tsconfig.json. build.ts
+ *                              writes its out/ next to itself, so the bundles are exactly what
+ *                              `npm run build` makes, and the development out/ (which other
+ *                              people's smoke tests may be running from) is never touched.
+ *   dist-app/stage/app/        what goes into app.asar: a generated package.json with no
+ *                              dependencies, and out/ without source maps.
+ *   dist-app/stage/resources/  what goes to Contents/Resources beside the archive (resources.ts).
+ *
+ *   node packages/app/packaging/stage.ts      (package.ts calls stage())
+ */
+
+import { execFileSync } from 'node:child_process';
+import { cp, mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { AUTHOR, DESCRIPTION, LICENCE, PRODUCT_NAME, appDir, mirrorDir, packageVersion, stageDir, stagedAppDir, stagedResourcesDir } from './identity.ts';
+import { TEX_DIR, licenceReadme, stageOneResources, texResources } from './resources.ts';
+
+/** Files the packaged app cannot run without (relative to the staged app directory). */
+export const REQUIRED_APP_FILES = [
+  'package.json',
+  'out/main.cjs',
+  'out/preload.cjs',
+  'out/core.cjs',
+  // the symbol palette's window (main/palette.ts)
+  'out/palette-preload.cjs',
+  'out/renderer/palette.html',
+  'out/renderer/palette.js',
+  'out/renderer/palette.css',
+  // workers: without them main would parse a bibliography, search a project or read git on its
+  // own thread, and the window would diff and count words on its
+  'out/bib-worker.cjs',
+  'out/project-search-worker.cjs',
+  'out/project-git-worker.cjs',
+  'out/renderer/tools-worker.js',
+  'out/renderer/index.html',
+  'out/renderer/renderer.js',
+  'out/renderer/renderer.css',
+  'out/renderer/raster-worker.js',
+  'out/renderer/mupdf-wasm.wasm',
+  'out/renderer/file-icons/LICENSE',
+];
+
+/** What must never be in the app: sources, maps, tests, dependencies, development files. */
+export const FORBIDDEN_IN_APP: Array<{ test: RegExp; why: string }> = [
+  { test: /\.map$/, why: 'source map (carries the sources)' },
+  { test: /\.(ts|tsx|mts|cts)$/, why: 'TypeScript source' },
+  { test: /(^|\/)node_modules(\/|$)/, why: 'node_modules' },
+  { test: /(^|\/)(src|test|tests|bench|spikes|corpus)(\/|$)/, why: 'source, test or benchmark tree' },
+  { test: /\.(test|e2e|spec)\.[cm]?js$/, why: 'test file' },
+  { test: /(^|\/)\.DS_Store$/, why: 'Finder litter' },
+];
+
+export function stagedPackageJson(version: string): Record<string, unknown> {
+  return {
+    name: 'texforge',
+    productName: PRODUCT_NAME,
+    version,
+    description: DESCRIPTION,
+    author: AUTHOR,
+    license: LICENCE,
+    private: true,
+    main: 'out/main.cjs',
+  };
+}
+
+/** Every file under `dir`, relative, sorted, with '/' separators. */
+export async function listFiles(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(rel: string): Promise<void> {
+    for (const e of await readdir(path.join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) await walk(r);
+      else out.push(r);
+    }
+  }
+  await walk('');
+  return out.sort();
+}
+
+export function forbidden(files: readonly string[]): string[] {
+  return files.flatMap((f) => FORBIDDEN_IN_APP.filter((rule) => rule.test.test(f)).map((rule) => `${f}: ${rule.why}`));
+}
+
+async function mirrorBuild(): Promise<void> {
+  await mkdir(mirrorDir, { recursive: true });
+  await cp(path.join(appDir, 'bin'), path.join(mirrorDir, 'bin'), { recursive: true });
+  for (const name of ['src', 'vendor', 'tsconfig.json']) {
+    await symlink(path.join(appDir, name), path.join(mirrorDir, name));
+  }
+  // Node strips the types of bin/build.ts as it does in development; out/ lands in the mirror.
+  execFileSync(process.execPath, ['--no-warnings', path.join(mirrorDir, 'bin', 'build.ts')], { cwd: mirrorDir, stdio: 'inherit' });
+}
+
+export async function stage(version: string = packageVersion()): Promise<{ appFiles: string[]; resources: string[] }> {
+  await rm(stageDir, { recursive: true, force: true });
+  await mirrorBuild();
+
+  await mkdir(stagedAppDir, { recursive: true });
+  await cp(path.join(mirrorDir, 'out'), path.join(stagedAppDir, 'out'), {
+    recursive: true,
+    filter: (src) => !src.endsWith('.map') && path.basename(src) !== '.DS_Store',
+  });
+  await writeFile(path.join(stagedAppDir, 'package.json'), `${JSON.stringify(stagedPackageJson(version), null, 2)}\n`);
+
+  await mkdir(stagedResourcesDir, { recursive: true });
+  for (const r of [...stageOneResources(), ...texResources()]) {
+    await stat(r.from).catch(() => {
+      throw new Error(`stage: ${r.from} is missing (${r.why})`);
+    });
+    await cp(r.from, path.join(stagedResourcesDir, r.to), { recursive: true });
+  }
+  await writeFile(path.join(stagedResourcesDir, TEX_DIR, 'licenses', 'README.txt'), licenceReadme());
+
+  const appFiles = await listFiles(stagedAppDir);
+  const missing = REQUIRED_APP_FILES.filter((f) => !appFiles.includes(f));
+  if (missing.length > 0) throw new Error(`stage: the build did not produce ${missing.join(', ')}`);
+  const bad = forbidden(appFiles);
+  if (bad.length > 0) throw new Error(`stage: these must not ship:\n  ${bad.join('\n  ')}`);
+  return { appFiles, resources: await listFiles(stagedResourcesDir) };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { appFiles, resources } = await stage();
+  console.log(`staged ${appFiles.length} app files and ${resources.length} resources in ${path.relative(process.cwd(), stageDir)}`);
+}

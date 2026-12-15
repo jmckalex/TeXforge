@@ -1,0 +1,36 @@
+% Preview fidelity for LuaTeX (docs/12-testing.md §3, M9 stage B): fontspec
+% with EB Garamond and unicode-math with Garamond-Math, OpenType fonts with
+% CFF outlines and large glyph sets, all Type 0 (CIDFontType0); the italic
+% and bold italic first appear on page 2 (index 1); hyperref and a table of
+% contents.
+\documentclass{article}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmainfont{EB Garamond}
+\setmathfont{Garamond-Math.otf}
+\usepackage{hyperref}
+\newcommand\para{Some text in EB Garamond, with ligatures (ff, fi, fl, ffi)
+and old-style figures 1234567890, “quotes” — and dashes. Efficient
+typesetting is a matter of difficult office affairs. }
+\newcommand\filler[1]{\count255=0 \loop\para\advance\count255 1
+  \ifnum\count255<#1\repeat\par}
+\begin{document}
+\tableofcontents
+\section{Upright}\label{s:up}
+\filler{4}
+\[ \sum_{k=0}^{n} \binom{n}{k} x^k = (1+x)^n, \qquad α + β = γ \]
+See Section~\ref{s:it}.
+\clearpage
+\section{Italic and bold}\label{s:it}
+\filler{2}
+\emph{Italic text in EB Garamond}, \textbf{bold text}, \textbf{\emph{both}}.
+\[ \int_0^1 \symbf{v}\cdot\nabla f\,\mathrm{d}x = \oint_{\partial Ω} f\,\symbf{v}\cdot\symbf{n}\,\mathrm{d}s,
+   \qquad ∀ε>0\ ∃δ>0 \]
+\filler{3}
+\clearpage
+\section{More}\label{s:more}
+\filler{6}
+\[ \mathcal{F}\{f\}(ξ) = \int_{ℝ^n} f(x)\,e^{-2πi x\cdot ξ}\,\mathrm{d}x \]
+Back to Section~\ref{s:up}.
+\filler{24}
+\end{document}

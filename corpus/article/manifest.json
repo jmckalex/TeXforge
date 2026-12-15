@@ -1,0 +1,17 @@
+{
+  "name": "article",
+  "title": "Sections, cross-references, contents, footnotes and floats",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 6,
+  "features": ["sections", "ref", "pageref", "forward-references", "toc", "footnotes", "floats", "maketitle", "today", "verb", "utf8-input"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\documentclass[11pt]{article}", "\\documentclass[10pt]{article}", "\\documentclass[12pt]{article}"] },
+    { "file": "main.tex", "options": ["\\begin{table}[tbp]", "\\begin{table}[h]", "\\begin{table}[p]"] }
+  ],
+  "notes": "Reads the clock through \\maketitle (\\today). Floats move across pages when text above them changes; \\pageref to a float and to a section. Changing the class option moves every page break and every page reference."
+}

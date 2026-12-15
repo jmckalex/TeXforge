@@ -1,0 +1,25 @@
+# Full stops that do not end a sentence: abbreviations, initials, `et al.`, a stop
+# before a lower-case word; and `\@.` which does end one after a capital.
+settings: column=72
+=== input
+See Fig.~3 and Eq. 4 for details, e.g. the case with $n = 2$. Dr. Smith and
+Prof. Jones agree. The work of D. E. Knuth is cited, as is Lamport et al. (1994). We
+use vs. rather than versus, cf. the guide. Results are in the USA\@. Then more text
+follows. It ends with a question? Yes! And the last one ``is quoted.'' The end.
+=== fill
+See Fig.~3 and Eq. 4 for details, e.g. the case with $n = 2$. Dr. Smith
+and Prof. Jones agree. The work of D. E. Knuth is cited, as is Lamport
+et al. (1994). We use vs. rather than versus, cf. the guide. Results are
+in the USA\@. Then more text follows. It ends with a question? Yes! And
+the last one ``is quoted.'' The end.
+=== sentence
+See Fig.~3 and Eq. 4 for details, e.g. the case with $n = 2$.
+Dr. Smith and Prof. Jones agree.
+The work of D. E. Knuth is cited, as is Lamport et al. (1994).
+We use vs. rather than versus, cf. the guide.
+Results are in the USA\@.
+Then more text follows.
+It ends with a question?
+Yes!
+And the last one ``is quoted.''
+The end.

@@ -1,0 +1,76 @@
+{
+ "name": "tikz-reference-past-end",
+ "project": "../../../../../corpus/tikz",
+ "main": "main.tex",
+ "seed": 5,
+ "events": [
+  {
+   "wait": 275,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 5060,
+   "to": 5060,
+   "insert": "\\end{figure}"
+  },
+  {
+   "wait": 538,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 5345,
+   "to": 5345,
+   "insert": "\\subsection{Fuzz}\n"
+  },
+  {
+   "wait": 0,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 578,
+   "to": 578,
+   "insert": "\\section{Fuzzed section}\n"
+  },
+  {
+   "wait": 143,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 5595,
+   "to": 5595,
+   "insert": "p"
+  },
+  {
+   "wait": 29,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 5598,
+   "to": 5598,
+   "insert": "i"
+  },
+  {
+   "wait": 60,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 5598,
+   "to": 5599,
+   "insert": ""
+  },
+  {
+   "wait": 60,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 5601,
+   "to": 5601,
+   "insert": "c"
+  },
+  {
+   "wait": 129,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 2821,
+   "to": 2821,
+   "insert": "\n\n"
+  },
+  {
+   "type": "settle"
+  }
+ ],
+ "convergent": false
+}

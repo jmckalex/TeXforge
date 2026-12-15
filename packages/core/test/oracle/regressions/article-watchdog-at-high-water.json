@@ -1,0 +1,43 @@
+{
+ "name": "article-watchdog-at-high-water",
+ "project": "../../../../../corpus/article",
+ "main": "main.tex",
+ "events": [
+  {
+   "type": "settle"
+  },
+  {
+   "type": "view",
+   "file": "main.tex",
+   "cursor": 725
+  },
+  {
+   "wait": 5,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 9352,
+   "to": 9352,
+   "insert": "\\def\\fzloop{\\fzloop}\\fzloop "
+  },
+  {
+   "wait": 10,
+   "type": "view",
+   "file": "main.tex",
+   "cursor": 725
+  },
+  {
+   "type": "rest"
+  },
+  {
+   "wait": 3,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 725,
+   "to": 725,
+   "insert": "x"
+  },
+  {
+   "type": "settle"
+  }
+ ]
+}

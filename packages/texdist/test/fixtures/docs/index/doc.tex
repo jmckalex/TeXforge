@@ -1,0 +1,18 @@
+\documentclass{article}
+\usepackage{makeidx}
+\usepackage[makeindex]{glossaries}
+\makeindex
+\makeglossaries
+\newglossaryentry{tex}{name={TeX},description={a typesetting system}}
+\newglossaryentry{wasm}{name={WebAssembly},description={a portable binary format}}
+\begin{document}
+Alpha\index{alpha} and beta\index{beta!gamma}, with \gls{tex}.
+Delta\index{delta|textbf} and epsilon\index{epsilon@\emph{epsilon}}.
+Zeta starts here\index{zeta|(}.
+\newpage
+Zeta continues\index{beta!gamma} and \gls{wasm}.
+\newpage
+Zeta ends\index{zeta|)}. Alpha again\index{alpha}, and \gls{tex}.
+\printglossaries
+\printindex
+\end{document}

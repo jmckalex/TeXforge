@@ -1,0 +1,88 @@
+/**
+ * BibTeX as a rerun-loop tool (docs/05 §7): `bibtex.wasm` reads the `.aux` files, the `.bst`
+ * and the `.bib` files through the world and writes `<job>.bbl` and `<job>.blg` into the
+ * generation.
+ *
+ * Its fingerprint is latexmk's: only the `\citation`, `\bibdata` and `\bibstyle` lines of the aux
+ * files (following `\@input`), and the `.bib` and `.bst` files they name as found in the project.
+ * A moved page number does not rerun it. A file found in a tree is fingerprinted by name: a tree
+ * cannot change while its fingerprint stands, and a new tree fingerprint restarts the session.
+ */
+import type { generation } from '@texforge/core';
+import { fingerprintOf } from '../hash.ts';
+import { bibtexAuxLines, toolPath } from './aux.ts';
+import { formatMessage, parseBibtexLog } from './logs.ts';
+import type { ToolWorld, WasmRunResult, WasmTools } from './wasm.ts';
+
+type Tool = generation.Tool;
+type ToolContext = generation.ToolContext;
+type ToolResult = generation.ToolResult;
+
+export interface BibtexToolOptions {
+  wasm: WasmTools;
+  /**
+   * 'auto' (default): not when the run wrote a `.bcf` (biblatex with biber, docs/05 §7).
+   * 'force': whenever the aux has `\bibdata`.
+   */
+  mode?: 'auto' | 'force';
+  /** Extra arguments (e.g. `-min-crossrefs=3`). */
+  args?: string[];
+}
+
+/**
+ * The file a name in `\bibdata` / `\bibstyle` refers to, with the default suffix (kpathsea adds it
+ * only to a name without it: `refs.bib` is not looked for as `refs.bib.bib`, as native BibTeX
+ * does): in the project, or outside it (aux.ts `toolPath`), as the world allows.
+ */
+function inProject(world: ToolWorld, name: string, suffix: string): { path: string | null; bytes: Uint8Array | null } {
+  const withSuffix = name.endsWith(suffix) ? name : name + suffix;
+  const path = toolPath(withSuffix);
+  return { path, bytes: path ? world.read(path) : null };
+}
+
+/** The inputs BibTeX depends on, as a fingerprint; null when it does not apply. */
+export function bibtexFingerprint(ctx: ToolContext, options: Pick<BibtexToolOptions, 'mode' | 'args'> = {}): string | null {
+  const job = ctx.jobname;
+  if ((options.mode ?? 'auto') === 'auto' && ctx.read(`/p/${job}.bcf`) !== null) return null;
+  const aux = bibtexAuxLines(ctx, `/p/${job}.aux`);
+  if (!aux || aux.bibdata.length === 0) return null;
+  const parts: Array<string | Uint8Array | null> = ['bibtex/1', (options.args ?? []).join(' '), aux.lines.join('\n')];
+  for (const b of aux.bibdata) {
+    const f = inProject(ctx, b, '.bib');
+    parts.push(`bib:${b}`, f.bytes);
+  }
+  if (aux.bibstyle) {
+    const f = inProject(ctx, aux.bibstyle, '.bst');
+    parts.push(`bst:${aux.bibstyle}`, f.bytes);
+  }
+  return fingerprintOf(...parts);
+}
+
+/** Files outside the project a run asked for and could not read (confined mode), as diagnostics. */
+export function deniedDiagnostics(r: Pick<WasmRunResult, 'denied'>): generation.ToolDiagnostic[] {
+  return r.denied.map((path) => ({ severity: 'warning', message: `${path} is outside the project folder`, needs: 'outside-file', path }));
+}
+
+/** Diagnostics from a BibTeX run: the `.blg`'s warnings and errors, and a failure to start. */
+export function bibtexDiagnostics(r: WasmRunResult, job: string): Array<string | generation.ToolDiagnostic> {
+  const blg = r.outputs.get(`/p/${job}.blg`);
+  const msgs = parseBibtexLog(blg ? new TextDecoder().decode(blg) : r.log).map(formatMessage);
+  // BibTeX's exit status: 0 after warnings, 1 if it could not start, 2 after errors, 3 fatal.
+  if (r.exitCode !== 0 && !msgs.some((m) => m.startsWith('error'))) {
+    const said = r.log.split('\n').filter((l) => l.trim() && !/^This is /.test(l)).slice(-3).join(' ');
+    msgs.push(`error: ${said || `bibtex failed (exit ${r.exitCode})`}`);
+  }
+  return [...deniedDiagnostics(r), ...msgs];
+}
+
+export function bibtexTool(options: BibtexToolOptions): Tool {
+  return {
+    name: 'bibtex',
+    fingerprint: (ctx) => bibtexFingerprint(ctx, options),
+    async run(ctx): Promise<ToolResult> {
+      const job = ctx.jobname;
+      const r = await options.wasm.run('bibtex', { args: [...(options.args ?? []), job], world: ctx, cwd: '/p' });
+      return { outputs: r.outputs, diagnostics: bibtexDiagnostics(r, job) };
+    },
+  };
+}

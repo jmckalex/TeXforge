@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The same policy is sent as a response header by main (app-protocol.ts); this copy keeps
+         the page safe if it is ever loaded some other way. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>TeXforge</title>
+    <link rel="stylesheet" href="renderer.css" />
+    <script type="module" src="renderer.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

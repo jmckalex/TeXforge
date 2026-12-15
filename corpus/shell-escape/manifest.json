@@ -1,0 +1,27 @@
+{
+  "name": "shell-escape",
+  "title": "Restricted and unrestricted shell escape",
+  "engine": "pdflatex",
+  "main": "restricted.tex",
+  "convergent": true,
+  "pages": 2,
+  "features": ["shell-escape", "restricted-shell-escape", "imakeidx-automatic", "makeindex-in-run", "write18", "pdfshellescape"],
+  "tools": { "bibliography": "none", "index": [{ "input": "restricted.idx", "output": "restricted.ind" }] },
+  "shellEscape": "restricted",
+  "schedule": "commit",
+  "expect": {
+    "text": ["shell-escape mode 2 while typesetting"]
+  },
+  "jobs": [
+    {
+      "main": "full.tex",
+      "engine": "pdflatex",
+      "pages": 1,
+      "convergent": true,
+      "shellEscape": "full",
+      "description": "Runs echo through \\write18, which needs unrestricted shell escape; without it, the document says the request was refused.",
+      "expect": { "text": ["The shell wrote this sentence.", "shell-escape mode 1"] }
+    }
+  ],
+  "notes": "Added to the corpus table for docs/10 §6, docs/05 §7 (a shell-escape tool whose outputs the engine reads in the same run is journalled as a 'tool' entry) and the M10 gate (a 'full' request is refused until granted). restricted.tex has imakeidx run makeindex through \\write18 at \\printindex and read the index back in the same run. full.tex runs echo, which is not on TeX Live's restricted list: built with shellEscape 'full' it reads back the shell's sentence; under 'restricted' or 'off' it prints that the request was refused, and the log says the command was disabled. Both outcomes are deterministic."
+}

@@ -1,0 +1,17 @@
+{
+  "name": "tikz",
+  "title": "TikZ pictures and pgfplots axes, externalisation off",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 4,
+  "features": ["tikz", "pgfplots", "quiver", "tikz-libraries", "floats", "no-externalisation"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["samples=15, domain=-3.4:3.4", "samples=9, domain=-3.4:3.4", "samples=21, domain=-3.4:3.4"] },
+    { "file": "main.tex", "options": ["width=0.85\\textwidth, height=6cm", "width=0.6\\textwidth, height=5cm"] }
+  ],
+  "notes": "Heavy on the engine's arithmetic (pgfmath, pgfplots) and on PDF content streams; the TikZ page of the rasterisation benchmark (docs/12 §5). Loading pgfplots takes most of the run."
+}

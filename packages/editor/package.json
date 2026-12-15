@@ -1,0 +1,26 @@
+{
+  "name": "@texforge/editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CodeMirror 6 configuration, LaTeX language support, the wrap extension",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bib": "./src/assist/bib.ts"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "@replit/codemirror-emacs": "^6.1.0",
+    "@replit/codemirror-vim": "^6.4.0",
+    "@texforge/protocol": "*",
+    "@texforge/wrap": "*"
+  }
+}

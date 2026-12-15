@@ -1,0 +1,20 @@
+--- a/luatexdir/pdf/pdfshipout.c
++++ b/luatexdir/pdf/pdfshipout.c
+@@ -30,6 +30,9 @@
+     if it is set to |SHIPPING_PAGE| it will be a |Page| object.
+ 
+ */
++
++extern int tf_pages;
++extern void tf_shipout_js(int n);
+ 
+ void ship_out(PDF pdf, halfword p, shipping_mode_e shipping_mode)
+ {
+@@ -43,6 +46,7 @@
+     scaledpos cur = { 0, 0 };
+     refpoint.pos.h = 0;
+     refpoint.pos.v = 0;
++    if (shipping_mode == SHIPPING_PAGE) { tf_pages++; tf_shipout_js(tf_pages); }
+     ensure_output_state(pdf, ST_HEADER_WRITTEN);
+     /*tex This is only for complaining if \.{\\outputmode} has changed: */
+     fix_o_mode();

@@ -1,0 +1,191 @@
+/**
+ * Main's side of the project tools (handover/project-tools.md; shared/project-tools-api.ts):
+ * Find in Project (a worker thread reads and matches the files), Replace in files not open
+ * (written by main, inside the project only), the HEAD copy of a file for the change marks (read
+ * from the repository by main itself, git/), the preview's view state per project, and a TeX
+ * input outside the project for the word count (read-input.ts, under the outside rule).
+ *
+ * Every handler identifies its window by the sender (our own page only) and checks every
+ * argument. Nothing here runs a program: in particular git is never run (docs/11 §3, "Git").
+ */
+
+import path from 'node:path';
+
+import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+
+import { SEARCH_LIMITS, type ExpectedMatch, type ReplaceRequest, type SearchOptions, type SearchRequest, type SearchResponse } from '../../shared/project-search.ts';
+import { PROJECT_TOOLS_INVOKE, type GitHeadReply, type ReplaceReply, type UndoReplaceReply } from '../../shared/project-tools-api.ts';
+import { listProjectFiles, normalizeFileId } from '../files.ts';
+import { checkRelative, isWithin } from '../paths.ts';
+import { realPathOf } from '../outside.ts';
+import type { UserSettingsStore } from '../settings.ts';
+import type { WindowManager, WindowRecord } from '../windows.ts';
+import { GitHost } from './git-host.ts';
+import { readInput } from './read-input.ts';
+import { replaceInFile, undoReplace, type ReplaceDone } from './replace.ts';
+import { emptyResponse, SearchHost } from './search-host.ts';
+import { ViewStateStore } from './view-state.ts';
+
+export interface ProjectToolsContext {
+  windows: WindowManager;
+  settings: UserSettingsStore;
+  /** Where `project-view.json` is kept (the user settings folder). */
+  dir: string;
+  /** out/project-search-worker.cjs */
+  workerFile: string;
+  /** out/project-git-worker.cjs (default: beside `workerFile`). */
+  gitWorkerFile?: string;
+}
+
+const MAX_BUFFER_CHARS = 64 * 1024 * 1024;
+const MAX_REPLACE = 10_000;
+
+// ---------------------------------------------------------------- checking what the page sends
+
+function relPath(raw: unknown): string {
+  if (typeof raw !== 'string') throw new Error('refused: not a path');
+  checkRelative(raw);
+  return normalizeFileId(raw);
+}
+
+function searchOptions(raw: unknown): SearchOptions {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  if (typeof o['query'] !== 'string' || o['query'].length > SEARCH_LIMITS.maxQuery) throw new Error('refused: bad query');
+  return { query: o['query'], regex: o['regex'] === true, matchCase: o['matchCase'] === true, wholeWord: o['wholeWord'] === true };
+}
+
+function searchRequest(raw: unknown): SearchRequest {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const buffers = Array.isArray(r['buffers']) ? r['buffers'] : [];
+  if (buffers.length > 2_000) throw new Error('refused: too many buffers');
+  let total = 0;
+  const out: SearchRequest = {
+    options: searchOptions(r['options']),
+    buffers: buffers.map((b: unknown) => {
+      const bb = (b ?? {}) as Record<string, unknown>;
+      if (typeof bb['text'] !== 'string') throw new Error('refused: bad buffer');
+      total += bb['text'].length;
+      if (total > MAX_BUFFER_CHARS) throw new Error('refused: buffers too large');
+      return { path: relPath(bb['path']), text: bb['text'] };
+    }),
+  };
+  if (r['replace'] !== undefined) {
+    if (typeof r['replace'] !== 'string' || r['replace'].length > MAX_REPLACE) throw new Error('refused: bad replacement');
+    out.replace = r['replace'];
+  }
+  return out;
+}
+
+function replaceRequest(raw: unknown): ReplaceRequest {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  if (typeof r['replace'] !== 'string' || r['replace'].length > MAX_REPLACE) throw new Error('refused: bad replacement');
+  const req: ReplaceRequest = { path: relPath(r['path']), options: searchOptions(r['options']), replace: r['replace'] };
+  if (r['only'] !== undefined) {
+    if (!Array.isArray(r['only']) || r['only'].length > SEARCH_LIMITS.maxMatches) throw new Error('refused: bad match list');
+    req.only = r['only'].map((m: unknown): ExpectedMatch => {
+      const mm = (m ?? {}) as Record<string, unknown>;
+      if (!Number.isInteger(mm['from']) || !Number.isInteger(mm['to']) || typeof mm['text'] !== 'string') throw new Error('refused: bad match');
+      return { from: mm['from'] as number, to: mm['to'] as number, text: mm['text'] };
+    });
+  }
+  return req;
+}
+
+// ---------------------------------------------------------------- the handlers
+
+export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): void } {
+  const { windows, settings } = ctx;
+  const searches = new SearchHost(ctx.workerFile);
+  const views = new ViewStateStore(ctx.dir);
+  /** Undo for replaces in closed files: window id → path → what was there. */
+  const undo = new Map<number, Map<string, ReplaceDone>>();
+  /** The git reader, in its worker thread (git-host.ts, git-worker.ts). */
+  const gits = new GitHost(ctx.gitWorkerFile ?? path.join(path.dirname(ctx.workerFile), 'project-git-worker.cjs'));
+
+  const sender = (event: IpcMainInvokeEvent): WindowRecord => {
+    const record = windows.fromSender(event.sender, event.senderFrame?.url);
+    if (!record) throw new Error('refused: the request did not come from a TeXforge window');
+    return record;
+  };
+  const rootOf = (record: WindowRecord): string => {
+    if (!record.project) throw new Error('this window has no project');
+    return record.project.root;
+  };
+  const handle = (channel: string, fn: (record: WindowRecord, ...args: unknown[]) => unknown): void => {
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => fn(sender(event), ...args));
+  };
+  const readsOutside = (): boolean => settings.get().outsideFiles !== 'ask';
+
+  handle(PROJECT_TOOLS_INVOKE.search, async (record, raw): Promise<SearchResponse> => {
+    const root = rootOf(record);
+    const req = searchRequest(raw);
+    if (req.options.query === '') return emptyResponse(true);
+    const listing = await listProjectFiles(root, SEARCH_LIMITS.maxFiles);
+    const files = listing.map((f) => {
+      // a file through a link, or in a linked folder: is its real path outside the project?
+      const outside = (f.link === true || f.via !== undefined) && !isWithin(root, realPathOf(path.join(root, ...f.path.split('/'))));
+      return { path: f.path, size: f.size, outside };
+    });
+    const response = await searches.search(record.id, { root, files, options: req.options, ...(req.replace !== undefined ? { replace: req.replace } : {}), buffers: req.buffers, readsOutside: readsOutside() });
+    return { ...response, readsOutside: readsOutside() };
+  });
+
+  handle(PROJECT_TOOLS_INVOKE.cancelSearch, (record) => searches.cancel(record.id));
+
+  handle(PROJECT_TOOLS_INVOKE.replace, async (record, raw): Promise<ReplaceReply> => {
+    const root = rootOf(record);
+    const req = replaceRequest(raw);
+    const reply = await replaceInFile(root, req, (d) => {
+      const m = undo.get(record.id) ?? new Map<string, ReplaceDone>();
+      m.set(`${root}\0${d.path}`, d);
+      undo.set(record.id, m);
+    });
+    if (reply.ok) record.watcher?.ownWrite(reply.path, reply.stamp);
+    return reply;
+  });
+
+  handle(PROJECT_TOOLS_INVOKE.undoReplace, async (record, raw): Promise<UndoReplaceReply> => {
+    const root = rootOf(record);
+    const rel = relPath(raw);
+    const d = undo.get(record.id)?.get(`${root}\0${rel}`);
+    if (!d) return { path: rel, ok: false, message: `nothing to undo in ${rel}` };
+    const reply = await undoReplace(root, d);
+    if (reply.ok) {
+      undo.get(record.id)?.delete(`${root}\0${rel}`);
+      record.watcher?.ownWrite(rel, reply.stamp);
+    }
+    return reply;
+  });
+
+  handle(PROJECT_TOOLS_INVOKE.gitHead, async (record, rawPath, rawKnown): Promise<GitHeadReply> => {
+    const root = rootOf(record);
+    const rel = relPath(rawPath);
+    const known = typeof rawKnown === 'string' && /^[0-9a-f]{40}$/.test(rawKnown) ? rawKnown : undefined;
+    // View → Show Changes from Git off: nothing is read at all.
+    if (settings.get().ui.gitMarks === false) return { kind: 'none', reason: 'off' };
+    // The outside-read rule (docs/11 §3): by default the repository may be read wherever it is;
+    // in "ask" mode only inside the project or under the project's grants, and then a repository
+    // above the project shows no marks rather than a question. The worker gets the rule as data.
+    const roots = readsOutside() ? null : [root, ...windows.outside.paths(root)];
+    return gits.head({ root, roots, file: path.join(root, ...rel.split('/')), ...(known ? { known } : {}) });
+  });
+
+  handle(PROJECT_TOOLS_INVOKE.viewState, (record) => views.get(record.project?.root ?? null));
+  handle(PROJECT_TOOLS_INVOKE.setViewState, (record, raw) => {
+    const p = (raw ?? {}) as { project?: unknown };
+    if (p.project !== undefined) views.set(record.project?.root ?? null, { project: p.project });
+  });
+
+  // A TeX input for the word count, outside the project only as the outside rule allows (read-input.ts).
+  handle(PROJECT_TOOLS_INVOKE.readInput, async (record, raw) => {
+    const root = rootOf(record);
+    return readInput({ root: realPathOf(root), readsOutside: readsOutside(), covers: (p) => windows.outside.covers(root, p) }, raw);
+  });
+
+  return {
+    dispose: () => {
+      searches.dispose();
+      gits.dispose();
+    },
+  };
+}

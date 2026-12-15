@@ -1,0 +1,23 @@
+% Read by main.tex with \input: an alignment in plain TeX.
+$$\vbox{\tabskip=0pt\offinterlineskip
+  \def\tablerule{\noalign{\hrule}}
+  \halign{\strut#\hfil\tabskip=1em&
+      \hfil#\hfil&
+      \hfil#&
+      #\hfil\tabskip=0pt\cr
+    \tablerule
+    \noalign{\smallskip}
+    \bf Name&\bf Symbol&\bf Period (h)&\bf Origin\cr
+    \noalign{\smallskip}
+    \tablerule
+    \noalign{\smallskip}
+    Principal lunar&$M_2$&12.42&the Moon, twice daily\cr
+    Principal solar&$S_2$&12.00&the Sun, twice daily\cr
+    Larger lunar elliptic&$N_2$&12.66&the Moon's changing distance\cr
+    Luni-solar diurnal&$K_1$&23.93&declination of Moon and Sun\cr
+    Principal lunar diurnal&$O_1$&25.82&declination of the Moon\cr
+    Shallow water&$M_4$&6.21&overtide of $M_2$\cr
+    Lunar fortnightly&$M_f$&327.86&slow variation in declination\cr
+    \noalign{\smallskip}
+    \tablerule
+  }}$$

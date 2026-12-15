@@ -1,0 +1,26 @@
+% Plain LuaTeX: the luatex format, PDF output, a little Lua. Run with luatex.
+\parindent=1.5em
+\hsize=5in
+\vsize=8in
+
+\font\titlefont=cmbx12 scaled \magstep1
+
+\centerline{\titlefont A Tide Table Computed in Lua}
+\bigskip
+
+The previous document described machines of brass and wire that summed a
+series of cosines. Here the same sum is done by the typesetting engine
+itself: the table below is not typed but computed, while the page is being
+made, by a few lines of Lua that evaluate two constituents, $M_2$ and $S_2$,
+at every second hour of one day. Change a constant in the source and the
+numbers change with it, which makes the document a small test of whether a
+preview recomputes what the engine computes.
+
+\directlua{dofile(kpse.find_file("tides.lua", "lua"))}
+
+The heights are relative to mean sea level. Over a day the two terms drift
+in and out of step, so the second high water is a little lower than the
+first; a fortnight later, at neaps, the difference between high and low
+water is less than half what it is today.
+
+\bye

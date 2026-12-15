@@ -1,0 +1,80 @@
+# What the TeXforge engines are built from (docs/04-engine-abi.md §11).
+#
+# The sources and the compiled objects that are not patched come from a built
+# mp-tikz-wasm checkout ($MPTIKZ_DIR, default ../mp-tikz-wasm beside this
+# repository), which is never modified.  engines/scripts/build-pdftex.sh
+# checks every `file` line below before it builds, and stops on a mismatch
+# (TF_IGNORE_LOCK=1 overrides, for trying a newer checkout).
+#
+# Upstream, as pinned by mp-tikz-wasm's vendor/SOURCES.lock:
+#   texlive-20250308-source.tar.xz
+#     sha256 fffdb1a3d143c177a4398a2229a40d6a88f18098e5f6dcfd57648c9f2417490f
+#   pdfTeX 1.40.27, kpathsea 6.4.1 (TeX Live 2025)
+#
+# mp-tikz-wasm 0.5.1, commit e407f44acc022ca100d09d4de64ac61395e97735
+# Emscripten 6.0.9 (revision 4e4223852a0835923411059a3929907d7df1232e),
+# as in mp-tikz-wasm's .emsdk-version
+#
+# kind  sha256                                                            path under $MPTIKZ_DIR
+emsdk   6.0.9
+file    92919fc0c2644898e7434af19b1fe1c7095b93678f5c328ca06298a77cbcf85c  vendor/native-build/texk/web2c/pdftex0.c
+file    8fdeceb05e487876511c0eccc018ab469a8385aa5e221b53b467b9295e299e95  vendor/native-build/texk/web2c/pdftexini.c
+file    4585717f52beb0933385e406bdb2be5c225f788e4d9a5440b46273554a94071f  vendor/native-build/texk/web2c/pdftex.pool
+file    35618a0c29d9f912ad3031e106386a1f258e328fda98d66c8efa960b97d25280  vendor/texlive-source/texk/web2c/lib/texmfmp.c
+file    91a02b7b7ea088c5333737318644538c0d7fce79239dec71c76f168f6c43cf50  vendor/texlive-source/texk/web2c/lib/openclose.c
+file    2af3d0dffe45d45d87698d6508427b81d63f2a90d5d6bd2c47050e57f39aac59  vendor/texlive-source/texk/web2c/pdftexdir/pdftexextra.c
+file    12ed0bf2c5f7637e5a93ea33aaa6e2ee55c8de647777a2b903185555f1103445  vendor/texlive-source/texk/web2c/pdftexdir/writefont.c
+file    fb8b203b2431eee2eafec0c6bb814b40fc207d4bdcdd3ae5b4c80ceee805d0c2  vendor/texlive-source/texk/web2c/pdftexdir/writeenc.c
+file    cb571e8a79c84988c0e6974c0fb8b92e035bf8c4cefe6c6c58cdb16f7999feb0  vendor/texlive-source/texk/web2c/pdftexdir/writet1.c
+#
+# PDF image inclusion (patch 0014, docs/04-engine-abi.md §9): pdfTeX's pdftoepdf.cc (patched),
+# the native build's xpdf configuration headers, and the whole xpdf source tree TeX Live
+# ships (libs/xpdf/xpdf-src, xpdf 4.04).  A `tree` line is the sha256 of `shasum -a 256` over every
+# file below the directory in sorted relative-path order (build-pdftex.sh, tree_sum).
+file    f5f88cfbaa8ac00a505a1421d538350f62b4857c5842ac38351dd22a23aaee25  vendor/texlive-source/texk/web2c/pdftexdir/pdftoepdf.cc
+file    eddd6ff64433a7a0de0113244a5f484f50cf4e3d947a655a44e0c260d56d8eba  vendor/native-build/libs/xpdf/aconf.h
+file    e72a5204dee52e3aa0510df364c12e20a3aa83875d8f9c1252c57d68e6f389b5  vendor/native-build/libs/xpdf/aconf2.h
+tree    312c76c35e3113143e2f54a08214097de2e51918aea9daa868d5b063cc4088dc  vendor/texlive-source/libs/xpdf/xpdf-src
+#
+# The parity reference (docs/12-testing.md §1) and the TeX tree the tests use.
+file    5379c58ecb5de6d93b61784eea61723e0296ae1c58ab1edbdeea2af4f3aa9dc5  dist/tex.wasm
+file    dde416a588a97d83f298c1220e730572b02687157715098ae4f7e592a2810e1c  build/texmf/web2c/latex.fmt
+file    607b9305a9ad1632062313742abe65252465c3edfeb9ee6c208490e9d97238a7  build/texmf/web2c/texmf.cnf
+#
+# LuaTeX 1.21.0 (TeX Live 2025), for engines/scripts/build-luatex.sh: the
+# sources its patches touch, the per-file compile flags mp-tikz-wasm recorded,
+# Lua's lstate.c and lstate.h (tf_lua_gc.c reads global_State), the parity
+# reference luatex.{wasm,mjs}, and the inputs of
+# lualatex.fmt.  (Added by M9; build-pdftex.sh checks these lines too.)
+file    e9ee4adb2783a7573d1dbd2d3af9f32e9a25c6882272fd6e0e91c870d7e40036  vendor/texlive-source/texk/web2c/luatexdir/tex/maincontrol.c
+file    1d56b3ce6d92b61c996757151b887eaf2442ce10f7f55bfb15a932ce6cc08901  vendor/texlive-source/texk/web2c/luatexdir/tex/mainbody.c
+file    296e1d202b21e9c1eb8825fff099188c6cfe738f8b7fe479ccd18dad7f83d12e  vendor/texlive-source/texk/web2c/luatexdir/tex/expand.c
+file    4c54789f4341987b73858f79d67c7d2a97816cc6dae8344aea80dbd3c3624128  vendor/texlive-source/texk/web2c/luatexdir/tex/errors.c
+file    ac95c13ba943fd06bed0ade8be2a30960b2e5a68df114b6b376ca703df89c0f5  vendor/texlive-source/texk/web2c/luatexdir/tex/printing.c
+file    4781b9e04d03fe73ae33227f6b0688993fb79cd90ed7348c8037fefa31967e74  vendor/texlive-source/texk/web2c/luatexdir/tex/packaging.c
+file    e2f717308e740195d94f4f738122fcaac40ab3f0434f284b5033412386f40bd0  vendor/texlive-source/texk/web2c/luatexdir/tex/scanning.c
+file    49ae7b8112bf42f648b34cfb139b1f8d61afd3321071acad4cb9c8691fbec072  vendor/texlive-source/texk/web2c/luatexdir/tex/texfileio.c
+file    e648b80cd62e5c3ec17d1194a01e9cb8b8406c6a6b1b826ce75cf850a98a3641  vendor/texlive-source/texk/web2c/luatexdir/luatex.c
+file    e83981f66334ff85d61dab3f3d875a454b095ab59a4eefa7ea67c7a20ea1752b  vendor/texlive-source/texk/web2c/luatexdir/lua/luastuff.c
+file    2a636040dc42f3c3a00f377bd421e7702010969e2143da066ab8d8e35f66d243  vendor/texlive-source/texk/web2c/luatexdir/lua/loslibext.c
+file    6942129145848be9ccb5baeed8f74897b42fff26996e01a1c0be8544207f4423  vendor/texlive-source/texk/web2c/luatexdir/luafilesystem/src/lfs.c
+file    242412ff306d781b03d5e20e8c06c497ac4fb88914c77ea46c34d68ede654d3f  vendor/texlive-source/texk/web2c/luatexdir/pdf/pdfgen.c
+file    95e70da3d50dd9149ac7d8f7031a0fa961d63cc6efd36b0df4813e7ae6eb8e87  vendor/texlive-source/texk/web2c/luatexdir/pdf/pdfshipout.c
+file    959aa6eb871638d596e7e4eafa2c222d54d44cf8f165e3a460ccc19021828b8a  vendor/texlive-source/texk/web2c/luatexdir/pdf/pdfdest.c
+file    d26dbe6bd5d493ceadb5e7dc0b7e83a37f55eafbc5da839639f9757a68c25c05  vendor/texlive-source/texk/web2c/luatexdir/font/writefont.c
+file    2d5a3a0656ff84f6c9bf959e52a4aaf080dd481bdd5edb14b612cb6754d5c692  vendor/texlive-source/texk/web2c/luatexdir/font/writetype0.c
+file    bf891ab71fe2021cf23668390d4525e3290abd32a6b5c627e575446138efabc5  vendor/texlive-source/texk/web2c/luatexdir/font/writettf.c
+file    46ddb0681124f2090d60546be4a7c7d617ef9c38ec27435d240623941796aee4  vendor/texlive-source/texk/web2c/luatexdir/font/writeenc.c
+file    db579c1eaffe822a7faa86b47e2d2330772ccf161816b7cd191d09eb96744465  vendor/texlive-source/texk/web2c/luatexdir/font/writet1.c
+file    7b277f95dc7c4164cd483cfcaa86b9757234f444b53dec086e728bf6c0b0d98d  vendor/texlive-source/texk/web2c/luatexdir/lua/lpdflib.c
+# Patch 0015 (tex/inputstack.c), 0019 (the uses record: tex/conditional.c, tex/primitive.c).
+file    24b85bd431a72018b33a66d8c93f90bbde88b42feecd2f786f264bf323814ea0  vendor/texlive-source/texk/web2c/luatexdir/tex/inputstack.c
+file    03f24b0a44b627810cc413aae8a96853f5580fa401fe461223811de246c1911f  vendor/texlive-source/texk/web2c/luatexdir/tex/conditional.c
+file    a5f2bd4c817a8cd31dbf55005ff8599411827bbfe15f94e486b6bf8dd244abe4  vendor/texlive-source/texk/web2c/luatexdir/tex/primitive.c
+file    65d3410a7881118a7a54184b857c88ae9142d5df8f8321ede300e1ad449d491f  vendor/texlive-source/libs/lua53/lua53-src/src/lstate.c
+file    cd2b5dbed9a56b1fb2008e5cc59908ad2a0cf1d74316deb6aef347bc856b6ae8  vendor/texlive-source/libs/lua53/lua53-src/src/lstate.h
+file    c7018cc32d13382617715d7c3c0363d72c3c928c1d3aa964727024c3e2595fb8  build/luatex/compile-list.tsv
+file    13e322ac7a0b1b8f2822d85e73f518b0ba04626e0f4a42d00dd21e5b033841a1  dist/luatex.wasm
+file    bd25add8fde0af85c805defd045ef4164013a35142cbc2e9a64cdd3a02daa04d  dist/luatex.mjs
+file    cee2a38c011ff99c9cae1218548ccd20d67df0e5a121f3a70b682d02c272778f  build/texmf/web2c/format-config/language.dat
+file    7da6bdc9d9411937b1ca738b394a1bea5ab26af39482fb46fc1490bfffc1e8bb  build/texmf/tex/latex/tex-ini-files/lualatex.ini

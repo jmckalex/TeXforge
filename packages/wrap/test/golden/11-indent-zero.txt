@@ -1,0 +1,26 @@
+# indent = 0: existing indentation is kept, and continuation lines copy the
+# indentation of their block's first line.
+settings: column=40 indent=0
+=== input
+\begin{quote}
+     Indented by five spaces, this paragraph is long enough to need several lines.
+\end{quote}
+	A tab-indented paragraph that also needs to be wrapped onto more lines.
+=== fill
+\begin{quote}
+     Indented by five spaces, this
+     paragraph is long enough to need
+     several lines.
+\end{quote}
+	A tab-indented paragraph that
+	also needs to be wrapped onto
+	more lines.
+=== sentence
+\begin{quote}
+     Indented by five spaces, this
+     paragraph is long enough to need
+     several lines.
+\end{quote}
+	A tab-indented paragraph that
+	also needs to be wrapped onto
+	more lines.

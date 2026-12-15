@@ -1,0 +1,92 @@
+\documentclass[11pt]{article}
+
+\usepackage{xcolor}
+
+% A short command (\newcommand*): its argument may not contain \par.
+\newcommand*{\term}[1]{\emph{#1}}
+
+\title{A Catalogue of Mistakes}
+\author{A Test Document for TeXforge}
+\date{}
+
+% The preamble is correct. In the body, each line marked "% ERROR" causes
+% the error it names, and nothing else does. TeX recovers from all of them
+% and finishes the document, as it would at a terminal in \scrollmode.
+% corpus/errors/manifest.json lists every error with its line.
+
+\begin{document}
+
+\maketitle
+
+\section{Typing mistakes}
+
+Half-typed \TeX{} is usually wrong \TeX, and most of the mistakes are
+small. A misspelt command is the commonest: here is one,
+\frobnicate{}, in the middle of a sentence, and \TeX{} carries on. % ERROR 1
+The same happens in mathematics, where $\alpah + \beta = \gamma$ has a % ERROR 2
+Greek letter with its letters swapped.
+
+Forgetting to open mathematics is the next most common: the area of the
+circle is \pi r^2$, and \TeX{} adds the missing dollar before the pi. % ERROR 3
+A superscript on a superscript, as in $x^2^3$, is refused outright, % ERROR 4
+and so is an ampersand outside a table, as in fish & chips. % ERROR 5
+
+Braces must balance. A closing brace with no opening one } is reported % ERROR 6
+and ignored. A short command's argument that runs into the end of a
+paragraph, such as \term{a term that is never closed\par % ERROR 7
+is cut short where the paragraph ends. (A long command, such as
+\verb|\textbf|, would instead read on to the end of the file.)
+
+\section{Structural mistakes}
+
+Environments must be spelt as they are defined, and British spelling is not
+accepted by default:
+\begin{centre} % ERROR 8
+  This text was meant to be centred.
+\end{centre} % ERROR 9
+They must also be closed in the order they were opened:
+\begin{itemize}
+  \item an item in a list closed with the wrong name
+\end{enumerate} % ERROR 10
+An item needs a list to belong to.
+\item This one has none. % ERROR 11
+A list needs items:
+\begin{enumerate}
+  This list has text but no item.
+\end{enumerate} % ERROR 12
+
+\\ A line break before anything is set has no line to end. % ERROR 13
+
+\section{Mistakes with commands}
+
+Packages are loaded in the preamble, and loading one here is an error:
+\usepackage{amsmath} % ERROR 14
+Defining a command that already exists is refused, so
+\newcommand{\section}{redefined} % ERROR 15
+leaves sectioning as it was. A colour must be defined before it is used:
+\textcolor{blau}{this text is not blue}, and a length needs a unit, % ERROR 16
+as in a gap of \hspace{3} three points. A counter needs a number, so % ERROR 17
+\setcounter{section}{two} % ERROR 18
+sets it to zero. A delimiter opened with \verb|\left| must be closed:
+$\left( x + y$ gets a \verb|\right.| inserted. % ERROR 19
+A character the font cannot set is reported: ☃. % ERROR 20
+And \verb|\verb| must end on the line it starts, which the next one does not.
+% ERROR 21 is on the next line, which a \verb runs off the end of:
+\verb|this one never ends
+
+\section{Mistakes in another file}
+
+An error in a file read with \verb|\input| is reported against that file
+and its own line number:
+
+\input{included}
+
+\section{Warnings, which are not errors}
+
+A reference to a label that does not exist, Section~\ref{sec:nowhere}, and a
+citation of a work that is not in any bibliography, \cite{nobody1999}, are
+warnings: they print as question marks. A label defined twice\label{twice}
+is a warning too\label{twice}. So is a word too long for its line:
+\parbox{4em}{incomprehensibilities}.
+
+\end{document}

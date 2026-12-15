@@ -1,0 +1,39 @@
+# A comment at the end of a line keeps the line break after it; the text before the
+# comment can still be filled. Prose comment blocks are filled with their `%` prefix.
+settings: column=50
+=== input
+Some text % a remark
+that continues here and goes on for a while longer than the column allows.
+Text before a bare percent%
+glued to this word.
+% This is a prose comment that runs on for far too long and needs filling to the column.
+% A second line of it.
+%
+% TODO: a tag line starts its own block.
+%%% A different prefix is a different block that is also filled when long enough.
+=== fill
+Some text % a remark
+that continues here and goes on for a while longer
+than the column allows. Text before a bare
+percent%
+glued to this word.
+% This is a prose comment that runs on for far too
+% long and needs filling to the column. A second
+% line of it.
+%
+% TODO: a tag line starts its own block.
+%%% A different prefix is a different block that
+%%% is also filled when long enough.
+=== sentence
+Some text % a remark
+  that continues here and goes on for a while
+  longer than the column allows.
+Text before a bare percent%
+  glued to this word.
+% This is a prose comment that runs on for far too
+% long and needs filling to the column.
+% A second line of it.
+%
+% TODO: a tag line starts its own block.
+%%% A different prefix is a different block that
+%%% is also filled when long enough.

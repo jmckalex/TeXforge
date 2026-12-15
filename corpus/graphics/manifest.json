@@ -1,0 +1,16 @@
+{
+  "name": "graphics",
+  "title": "PNG, JPEG and PDF images, from the project and from the TeX tree",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 3,
+  "features": ["graphicx", "png", "jpeg", "pdf-inclusion", "graphicspath", "image-reuse", "trim-clip", "rotation", "image-from-tex-tree", "binary-files"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\includegraphics[width=0.6\\textwidth]{field.png}", "\\includegraphics[width=0.9\\textwidth]{field.png}"] }
+  ],
+  "notes": "Added to the corpus table because docs/01 §7 puts PNG, JPEG and PDF images in scope and docs/14 (open question 4) notes that PDF inclusion under pdfTeX needs the real pdftoepdf in the wasm build. Images are binary reads (journal entry kind 'whole', docs/05 §4); field.png is used on two pages, so its image XObject is a shared resource of both page bundles (docs/03 'needs'). figures/ was generated once: field.png and tide.pdf by a deterministic script (described in handover/corpus.md), photo.jpg from field.png by macOS sips at quality 80. Edit scripts never edit binary files."
+}

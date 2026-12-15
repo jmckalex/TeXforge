@@ -1,0 +1,20 @@
+{
+  "name": "nonconvergent",
+  "title": "A document whose cross-references never settle",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": false,
+  "pages": 2,
+  "features": ["pageref", "roman-page-numbers", "oscillation", "rerun-limit"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "expect": {
+    "nonconvergent": true,
+    "warnings": ["Label(s) may have changed. Rerun to get cross-references right."]
+  },
+  "alternatives": [
+    { "file": "main.tex", "options": ["on page~\\pageref{here},", "on page~\\pageref{here} (an arabic page would be no wider),"] }
+  ],
+  "notes": "The paragraph that ends with \\label{here} says on which page it ends. Pages are numbered in roman from viii, and viii is much wider than ix: when the reference reads viii the paragraph needs one more line, which falls on page ix; when it reads ix the paragraph fits on page viii. Every pass flips the .aux, so the rerun loop must stop after five passes and report the files that still differ (docs/05 §6). Tuned against TeX Live 2025 pdfLaTeX with Computer Modern at 11pt: any edit to the text before the paragraph, or to the paragraph itself, usually makes the document converge, which a fuzzer will discover. The alternative above typically ends the oscillation."
+}

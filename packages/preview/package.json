@@ -1,0 +1,17 @@
+{
+  "name": "@texforge/preview",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Page-bundle assembly, rasterising, the viewer",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pane": "./src/pane.ts",
+    "./worker": "./src/worker/raster-worker.ts",
+    "./assets": "./src/assets.ts"
+  },
+  "dependencies": {
+    "@texforge/protocol": "*",
+    "mupdf": "^1.26.0"
+  }
+}

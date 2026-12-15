@@ -1,0 +1,49 @@
+\documentclass[11pt]{article}
+
+% imakeidx without noautomatic: the index is made by running makeindex
+% through \write18 during the run, which TeX Live's restricted shell escape
+% allows, and is read back in the same run.
+\usepackage{imakeidx}
+\makeindex[intoc]
+
+\title{Programs a Document May Run}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Restricted shell escape}
+
+A \TeX{} engine can ask the operating system to run a program, a feature
+called shell escape\index{shell escape}. It is how a document makes its
+own index\index{index!made during the run} or converts an image as it
+goes, and it is also how a document could delete files or send them
+somewhere, so it is never simply on. \TeX~Live's default is a
+\emph{restricted} mode\index{shell escape!restricted}: a short list of
+programs known to be safe, among them \texttt{makeindex}\index{makeindex},
+\texttt{bibtex}\index{BibTeX@\textsc{Bib}\TeX} and
+\texttt{kpsewhich}\index{kpsewhich}, may run, with their arguments checked,
+and nothing else.
+
+This document uses that mode. Its index is not made between runs by a
+tool that watches the files, but by the document itself: at
+\verb|\printindex| the package closes the index file, runs
+\texttt{makeindex} on it through the shell, and reads what it wrote, all
+in one run. The engine reported shell-escape mode
+\the\pdfshellescape{} while typesetting this page, where $0$ is off, $1$
+is unrestricted and $2$ is restricted\index{shell escape!modes}.
+
+\section{What a preview must do}
+
+A live preview runs the engine many times, and some of those runs are
+abandoned halfway or rolled back. A program that the document ran must
+not be run again just because the engine went back over the same
+lines\index{rollback}: its outputs are recorded with the request and
+replayed, and it runs again only when one of its inputs has
+changed\index{shell escape!replayed}.
+
+\printindex
+
+\end{document}

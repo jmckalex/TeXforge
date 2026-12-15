@@ -1,0 +1,20 @@
+# Sentences inside paragraph-like arguments (\footnote, \caption) end there too in
+# sentence mode; citations and references are never broken inside.
+settings: column=60
+=== input
+Text with a note.\footnote{The note has two sentences. This is the second one.} Then the
+paragraph continues, citing \cite{knuth1984, lamport1994} and \citep[see][p.~5]{key} as
+well as \ref{sec:a} and \eqref{eq:1}. The figure has a caption.
+=== fill
+Text with a note.\footnote{The note has two sentences. This
+is the second one.} Then the paragraph continues, citing
+\cite{knuth1984, lamport1994} and \citep[see][p.~5]{key} as
+well as \ref{sec:a} and \eqref{eq:1}. The figure has a
+caption.
+=== sentence
+Text with a note.\footnote{The note has two sentences.
+This is the second one.}
+Then the paragraph continues, citing
+  \cite{knuth1984, lamport1994} and \citep[see][p.~5]{key}
+  as well as \ref{sec:a} and \eqref{eq:1}.
+The figure has a caption.

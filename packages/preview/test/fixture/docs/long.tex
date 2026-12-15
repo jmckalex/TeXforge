@@ -1,0 +1,126 @@
+\input{tf-setup}
+% The viewer's fixture document (packages/preview/test/fixture/build.ts): about
+% sixty pages of text with mathematics, a TikZ figure, footnotes, internal links
+% (table of contents, \ref, \pageref) and an external link, so that scrolling,
+% links, the text layer and source synchronisation have something to work on.
+%
+% Variants, each a build of this file with one macro defined:
+%   \tfvariant  one phrase more in a paragraph of section 2 (same page count);
+%   \tfgrow     two paragraphs more in section 1: every later page moves, the
+%               document gains a page, and object numbers after the insertion
+%               shift (fonts included), as after a rollback in the real engine;
+%   \tfmath     a term more in the first equation of section 3 (a math page),
+%               made of glyphs the document already uses;
+%   \tfmathfont the same with a new glyph (alpha): the font subsets change;
+%   \tftikz     a rectangle more in the TikZ figure (the figure's page).
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{lipsum}
+\usepackage{tikz}
+\usepackage{hyperref}
+% CM and AMS fonts have a built-in encoding; stock pdfTeX cannot embed them
+% whole while \pdfgentounicode=1 (handover/preview.md). ToUnicode does not
+% change what is drawn.
+\AtBeginDocument{\pdfgentounicode=0 }
+\newcommand\maths[1]{%
+\begin{equation}\label{eq:#1}
+  \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}, \qquad
+  \sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}\mathsextra, \qquad
+  \nabla\times\mathbf{B} = \mu_0\mathbf{j} + \frac{1}{c^2}\frac{\partial\mathbf{E}}{\partial t}.
+\end{equation}
+For every $\varepsilon>0$ there is $\delta>0$ with $|f(x)-f(y)|<\varepsilon$
+whenever $\|x-y\|<\delta$; see equation~\eqref{eq:#1}.}
+\newcommand\chunk[2]{\lipsum[#1-#2]}
+\newcommand\mathsextra{}
+\begin{document}
+\title{A Long Document for the Viewer}
+\author{TeXforge M7}
+\date{13 December 2026}
+\maketitle
+\tableofcontents
+
+\section{Beginning}\label{sec:begin}
+\chunk{1}{4}
+\ifdefined\tfgrow \lipsum[60-66]\fi
+\chunk{5}{9}
+
+\section{The edited paragraph}\label{sec:edit}
+\lipsum[10][1-4] \ifdefined\tfvariant lorem ipsum dolor sit amet\fi\ \lipsum[10][5-10]
+\chunk{11}{14}\footnote{A footnote, see \url{https://example.org/texforge}.}
+\maths{two}
+\chunk{15}{20}
+
+\section{Mathematics}\label{sec:maths}
+\ifdefined\tfmath \renewcommand\mathsextra{+x^2}\fi
+\ifdefined\tfmathfont \renewcommand\mathsextra{+\alpha^2}\fi
+\maths{three}
+\renewcommand\mathsextra{}
+\chunk{21}{24}
+\maths{threeb}
+\chunk{25}{30}
+
+\section{A figure}\label{sec:figure}
+\chunk{31}{33}
+\begin{center}
+\begin{tikzpicture}[scale=1.4]
+  \draw[step=0.5,gray!40,very thin] (-3,-2) grid (3,2);
+  \draw[->,thick] (-3.2,0) -- (3.2,0) node[right] {$x$};
+  \draw[->,thick] (0,-2.2) -- (0,2.2) node[above] {$y$};
+  \draw[blue,thick,domain=-3:3,samples=80] plot (\x,{sin(deg(2*\x))});
+  \draw[red,dashed,domain=-1.4:1.4,samples=40] plot (\x,{\x*\x-1});
+  \fill[green!50!black,opacity=0.4] (1,1) circle (0.5);
+  \ifdefined\tftikz \draw[orange,thick] (-2,-1.5) rectangle (2,1.5);\fi
+\end{tikzpicture}
+\end{center}
+\chunk{34}{40}
+
+\section{Cross-references}\label{sec:refs}
+Section~\ref{sec:begin} begins on page~\pageref{sec:begin}; the edited
+paragraph is in Section~\ref{sec:edit}, mathematics in
+Section~\ref{sec:maths}, and the figure in Section~\ref{sec:figure}.
+\chunk{41}{50}
+
+\section{Middle}\label{sec:middle}
+\chunk{51}{59}
+\maths{six}
+\chunk{62}{70}
+
+\section{More}\label{sec:more}
+\chunk{71}{80}
+\maths{seven}
+\chunk{81}{90}
+
+\section{Further}\label{sec:further}
+\chunk{91}{100}
+\chunk{101}{110}
+
+\section{Later}\label{sec:later}
+\chunk{111}{120}
+\maths{nine}
+\chunk{121}{130}
+
+\section{Penultimate}\label{sec:penultimate}
+\chunk{131}{140}
+\chunk{141}{150}
+
+\section{Repeats}\label{sec:repeats}
+\chunk{1}{12}
+\maths{eleven}
+\chunk{13}{25}
+
+\section{Appendix A}\label{sec:appa}
+\chunk{56}{75}
+\maths{twelve}
+\chunk{76}{95}
+
+\section{Appendix B}\label{sec:appb}
+\chunk{96}{115}
+\chunk{116}{135}
+
+\section{Last}\label{sec:last}
+\chunk{26}{40}
+Back to Section~\ref{sec:begin} on page~\pageref{sec:begin}.
+\chunk{41}{55}
+\end{document}

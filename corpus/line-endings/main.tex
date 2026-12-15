@@ -1,0 +1,32 @@
+\documentclass[11pt]{article}
+
+\title{Four Ways to End a Line}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+This file ends its lines with a line feed, as Unix has always done. The
+three sections below are read from files that end them differently, and
+each begins with a comment: if a line ending were not recognised, the
+comment would swallow the rest of its file and the section would be
+empty.
+
+\section{Carriage return and line feed}
+\input{crlf}
+
+\section{Carriage return alone}
+\input{cr}
+
+\section{No ending on the last line}
+\input{noeol}
+
+\section{Afterwards}
+
+The paragraph above ends without a line ending of any kind, so its last
+word and the end of the file arrive together. \TeX{} supplies the end of
+the line itself, and this section follows as usual.
+
+\end{document}

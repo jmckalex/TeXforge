@@ -1,0 +1,68 @@
+/* The thumbnails strip (layout/thumbnails.ts). */
+
+.tfv-body {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tfv-thumbs {
+  flex: 0 0 auto;
+  width: 132px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  border-right: 1px solid var(--line, #d4d4d1);
+  background: var(--bg-side, #ececea);
+}
+
+.tfv-thumbs[hidden] {
+  display: none;
+}
+
+.tfv-thumbs-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+}
+
+.tfv-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font: 11px/1.2 var(--ui, system-ui, sans-serif);
+  color: var(--muted, #6b6b70);
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+
+.tfv-thumb.current {
+  border-color: var(--accent, #2f6fde);
+  color: var(--fg, #1c1c1e);
+}
+
+.tfv-thumb-frame {
+  position: relative;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 1px 3px rgb(0 0 0 / 0.12);
+  overflow: hidden;
+}
+
+.tfv-thumb-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tfv-thumb.stale .tfv-thumb-frame {
+  opacity: 0.6;
+}

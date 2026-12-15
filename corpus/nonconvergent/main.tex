@@ -1,0 +1,64 @@
+\documentclass[11pt]{article}
+
+% Roman page numbers: viii is much wider than ix, which is the whole trick.
+\pagenumbering{roman}
+\setcounter{page}{8}
+
+\begin{document}
+
+\section*{A Sentence That Cannot Find Its Page}
+
+Some documents never settle. \LaTeX{} learns where each label falls only
+after a page has been made, writes it to the auxiliary file, and uses it on
+the next run; that is why a reference can be wrong on the first run and
+right on the second. Usually the second run puts every label exactly where
+the first one did, and the document has reached a \emph{fixed point}: a
+run whose input and output agree. A few documents have no fixed point, and
+this is one of them.
+
+The idea of a fixed point is older than typesetting. Brouwer proved in
+1911 that every continuous map of a disc to itself leaves some point where
+it was; stir a cup of coffee as you like, and when it comes to rest some
+particle of it is where it started. Banach showed in 1922 that a map which
+draws every pair of points closer together has exactly one fixed point,
+and that repeating the map from anywhere converges to it. Running \LaTeX{}
+again and again is such a repetition, and for most documents it behaves
+like a contraction: each run changes less than the last, and after two or
+three nothing changes at all.
+
+But nothing guarantees that a document is a contraction. A reference to a
+page changes the text that contains it, the text decides where the lines
+break, the lines decide where the page breaks, and the page break decides
+what the reference should say. If the loop has a fixed point, repetition
+may find it; if not, the runs cycle forever, and a tool such as
+\texttt{latexmk} gives up after a set number of attempts and reports that
+the auxiliary files never stopped changing. The liar's sentence, which is
+true if and only if it is false, has the same shape. So does the
+instruction to print a program that prints itself, though that one, unlike
+the liar, has a solution.
+
+Typesetting has its own versions of the problem. A table of contents that
+grows by a line can push the first chapter onto a new page and change every
+number in the table. An index that cites its own pages can do the same.
+These usually settle in a run or two, because the change they cause is
+smaller than the change that caused it. The case below does not, because the
+change it causes is exactly the one that undoes it. It needs only one
+reference and one paragraph. Nothing about it is unusual except its luck.
+The page numbers are roman, as in the front matter of a book, and the
+reference is to the page on which the paragraph itself ends. Roman numerals
+have the property that matters here: the larger number is not always the
+wider one. The numeral viii takes far more room than ix, though it comes
+first. It is not alone.
+
+This paragraph ends, according to the previous run, on page~\pageref{here},
+which is where the label at its end was put when the page was made, or so it
+claims.\label{here}
+
+Whatever page you find this paragraph on, the paragraph before it is wrong
+about where it ends: when it says one page it is pushed onto the other,
+and on the next run it says the other and moves back. A careful author
+would rephrase it. A test suite keeps it, because a live preview must stop
+trying after a few passes and say that the document does not converge,
+rather than typeset it forever.
+
+\end{document}

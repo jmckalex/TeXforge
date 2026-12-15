@@ -1,0 +1,24 @@
+{
+  "name": "index-glossary",
+  "title": "makeindex with two indexes and a glossary",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 5,
+  "features": ["makeindex", "imakeidx", "two-indexes", "glossaries", "index-subentries", "index-page-ranges", "index-see", "index-encap", "index-sort-key", "intoc", "toc"],
+  "tools": {
+    "bibliography": "none",
+    "index": [
+      { "input": "main.idx", "output": "main.ind" },
+      { "input": "names.idx", "output": "names.ind" },
+      { "input": "main.glo", "output": "main.gls", "style": "main.ist", "log": "main.glg" }
+    ]
+  },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\makeindex[name=names, intoc, title={Index of Names}, columns=3]", "\\makeindex[name=names, intoc, title={Index of Names}, columns=2]"] },
+    { "file": "main.tex", "options": ["\\usepackage[toc]{glossaries}", "\\usepackage[toc,nonumberlist]{glossaries}"] }
+  ],
+  "notes": "imakeidx with noautomatic, so the indexes come from makeindex as a rerun-loop tool, not from shell escape. The glossary style main.ist is written by the document itself (\\makeglossaries) on every run. The indexes and glossary are listed in the table of contents, so a new index page moves the contents: three kinds of generated file feed back into one another."
+}

@@ -1,0 +1,17 @@
+{
+  "name": "verbatim-write",
+  "title": "filecontents, \\write then \\input, listings, one file on two streams",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 4,
+  "features": ["filecontents", "write-then-input", "deferred-write", "immediate-write", "listings", "lstinputlisting", "lstinline", "verbatim", "verbatiminput", "two-streams-one-file", "read-after-write"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\newcommand{\\meanlevel}{3.1}", "\\newcommand{\\meanlevel}{2.8}"] },
+    { "file": "main.tex", "options": ["\\immediate\\closeout\\streamA\n\\immediate\\closeout\\streamB", "\\immediate\\closeout\\streamB\n\\immediate\\closeout\\streamA"] }
+  ],
+  "notes": "Every file this document reads back it writes itself in the same run, so it settles in one pass: constants.tex (filecontents with [overwrite]; without it, LaTeX keeps an existing file and the output would depend on the history of generated files), main.ans (deferred \\write at shipout, so each answer records its page; closed after \\clearpage and \\input), and main-shared.tmp, opened on two \\write streams (docs/05 §3: copy on write below a mark). The shared file's content depends on libc buffering only for writes over 1 KiB, and these are far smaller. harmonics.py is read by listings, line by line, as a project file."
+}

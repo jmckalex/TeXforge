@@ -1,0 +1,21 @@
+# Display width: East Asian wide characters take two cells, combining marks none;
+# tabs advance to the next multiple of 8.
+settings: column=30
+=== input
+日本語の文章は幅が二倍です。 漢字 かな カナ 中文。
+Café naïve résumé déjà vu over the column width.
+	A tab-indented line of text that is long enough.
+=== fill
+日本語の文章は幅が二倍です。
+漢字 かな カナ 中文。 Café
+naïve résumé déjà vu over the
+column width. A tab-indented
+line of text that is long
+enough.
+=== sentence
+日本語の文章は幅が二倍です。
+  漢字 かな カナ 中文。 Café
+  naïve résumé déjà vu over
+  the column width.
+A tab-indented line of text
+  that is long enough.

@@ -1,0 +1,198 @@
+\documentclass[11pt]{article}
+
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,
+  decorations.pathmorphing,patterns}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+% Externalisation stays off: every picture is drawn by the engine on every
+% run, which is what the preview must reproduce.
+
+\title{Pictures of a Pendulum}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+A pendulum is the first non-linear system most of us meet, and the first
+one whose behaviour is easier to see than to calculate. This note draws it
+four ways: as a mechanism, as a graph of its period, as a flow in the plane
+of its states, and as the loop of a program that simulates it.
+
+\section{The mechanism}
+
+A bob of mass $m$ hangs from a light rod of length $\ell$ and swings in a
+vertical plane. Its position is given by the angle $\theta$ between the rod
+and the downward vertical, and the only force with a component along its
+path is the tangential part of gravity, $-mg\sin\theta$. Newton's second
+law then gives
+\begin{equation}
+  \ddot\theta + \frac{g}{\ell}\sin\theta = 0,
+  \label{eq:pendulum}
+\end{equation}
+which is the equation every picture below illustrates.
+Figure~\ref{fig:mechanism} shows the geometry.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.1, >=Stealth]
+    \fill[pattern=north east lines] (-1.6,0) rectangle (1.6,0.25);
+    \draw[thick] (-1.6,0) -- (1.6,0);
+    \coordinate (pivot) at (0,0);
+    \coordinate (bob) at ({3.2*sin(35)},{-3.2*cos(35)});
+    \draw[dashed, gray] (pivot) -- (0,-3.6);
+    \draw[very thick] (pivot) -- (bob)
+      node[midway, above right] {$\ell$};
+    \draw[->] (0,-1.1) arc[start angle=-90, end angle=-55, radius=1.1];
+    \node at (0.32,-1.38) {$\theta$};
+    \fill[blue!60!black] (bob) circle (0.18);
+    \node[right=3pt] at (bob) {$m$};
+    \draw[->, thick, red!70!black] (bob) -- ++(0,-1.2)
+      node[below] {$mg$};
+    \draw[->, thick, orange!80!black] (bob)
+      -- ++({-1.2*sin(35)*cos(35)},{-1.2*sin(35)*sin(35)})
+      node[left] {$mg\sin\theta$};
+    \draw[gray, dotted] (bob) arc[start angle=-55, end angle=-125,
+      radius=3.2];
+  \end{tikzpicture}
+  \caption{The simple pendulum. Only the tangential component of gravity
+    accelerates the bob along its arc.}
+  \label{fig:mechanism}
+\end{figure}
+
+\section{The period}
+
+For small swings $\sin\theta \approx \theta$, equation~(\ref{eq:pendulum})
+becomes linear, and the period is $T_0 = 2\pi\sqrt{\ell/g}$, independent of
+the amplitude: Galileo's observation, and the reason pendulums keep time.
+For larger swings the period grows. With $\theta_0$ the amplitude, the
+exact period is an elliptic integral whose series begins
+\begin{equation}
+  \frac{T}{T_0} = 1 + \frac{1}{16}\theta_0^2
+    + \frac{11}{3072}\theta_0^4 + \cdots,
+  \label{eq:period}
+\end{equation}
+and Figure~\ref{fig:period} plots this approximation against the amplitude,
+together with its first term alone. At thirty degrees the period is less
+than two per cent longer than $T_0$; near the top of the circle it grows
+without bound, since a pendulum balanced exactly upside down never falls.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.85\textwidth, height=6cm,
+        xlabel={amplitude $\theta_0$ (degrees)},
+        ylabel={$T/T_0$},
+        xmin=0, xmax=150, ymin=0.98, ymax=1.6,
+        grid=major, grid style={gray!25},
+        legend pos=north west, legend cell align=left,
+      ]
+      \addplot[thick, blue, domain=0:150, samples=61]
+        {1 + (rad(x))^2/16 + 11*(rad(x))^4/3072};
+      \addlegendentry{series to $\theta_0^4$}
+      \addplot[thick, dashed, red, domain=0:150, samples=31]
+        {1 + (rad(x))^2/16};
+      \addlegendentry{first correction only}
+      \addplot[only marks, mark=*, mark size=1.5pt, black] coordinates {
+        (30,1.0174) (60,1.0732) (90,1.1803) (120,1.3729)
+      };
+      \addlegendentry{exact values}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The period of a pendulum as a fraction of its small-swing
+    period. The marks are exact values of the elliptic integral.}
+  \label{fig:period}
+\end{figure}
+
+\section{The phase plane}
+
+A state of the pendulum is a pair: where it is, $\theta$, and how fast it
+is moving, $\omega = \dot\theta$. Equation~(\ref{eq:pendulum}) says how
+each state moves, and Figure~\ref{fig:phase} draws that motion as arrows,
+in units where $g/\ell = 1$. Closed loops around the origin are ordinary
+swings; the wavy curves at the top and bottom are a pendulum going right
+over the top, again and again. Between them lies the \emph{separatrix},
+the motion that creeps up towards the inverted position and takes forever
+to arrive.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.85\textwidth, height=7cm,
+        xlabel={$\theta$}, ylabel={$\omega$},
+        xmin=-3.6, xmax=3.6, ymin=-3, ymax=3,
+        xtick={-3.1416,0,3.1416}, xticklabels={$-\pi$,$0$,$\pi$},
+        axis lines=middle, enlargelimits=false, view={0}{90}, zmin=0, zmax=1,
+      ]
+      \addplot3[
+          quiver={u=y, v=-sin(deg(x)), scale arrows=0.18},
+          -{Stealth[length=3pt]}, gray, samples=15, domain=-3.4:3.4,
+          y domain=-2.8:2.8,
+        ] (x,y,0);
+      \addplot[very thick, red!70!black, domain=-3.1416:3.1416,
+          samples=80] {2*cos(deg(x)/2)};
+      \addplot[very thick, red!70!black, domain=-3.1416:3.1416,
+          samples=80] {-2*cos(deg(x)/2)};
+      \addplot[thick, blue, domain=0:360, samples=80]
+        ({1.2*cos(x)}, {1.2*sin(x)});
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The flow of the pendulum in the plane of its states. The red
+    curve is the separatrix, $\omega = \pm 2\cos(\theta/2)$; the blue loop
+    is a small swing.}
+  \label{fig:phase}
+\end{figure}
+
+\section{A simulation}
+
+A computer follows the flow of Figure~\ref{fig:phase} in small steps. The
+simplest scheme that keeps the energy from drifting is the
+\emph{symplectic Euler} method: update the velocity from the current
+position, then the position from the new velocity. Figure~\ref{fig:loop}
+shows the loop.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      node distance=8mm and 14mm,
+      box/.style={draw, rounded corners, fill=blue!6, minimum width=34mm,
+        minimum height=8mm, align=center},
+      decision/.style={draw, diamond, aspect=2.2, fill=orange!10,
+        align=center, inner sep=1pt},
+      >=Stealth,
+    ]
+    \node[box] (init) {set $\theta$, $\omega$, $t = 0$};
+    \node[box, below=of init] (vel)
+      {$\omega \gets \omega - h \sin\theta$};
+    \node[box, below=of vel] (pos) {$\theta \gets \theta + h\,\omega$};
+    \node[box, below=of pos] (time) {$t \gets t + h$; record state};
+    \node[decision, below=of time] (done) {$t < t_{\text{end}}$?};
+    \node[box, right=of done, fill=green!8] (stop) {plot the record};
+    \draw[->] (init) -- (vel);
+    \draw[->] (vel) -- (pos);
+    \draw[->] (pos) -- (time);
+    \draw[->] (time) -- (done);
+    \draw[->] (done) -- node[above] {no} (stop);
+    \draw[->] (done.west) -- ++(-1.2,0) |- node[pos=0.25, left] {yes}
+      (vel.west);
+    \draw[decorate, decoration={snake, amplitude=0.6mm, segment length=3mm},
+      gray] ($(vel.east)+(0.3,0)$) -- ($(pos.east)+(0.3,0)$)
+      node[midway, right=2pt, black, font=\small] {one step};
+  \end{tikzpicture}
+  \caption{Symplectic Euler for the pendulum, with step $h$.}
+  \label{fig:loop}
+\end{figure}
+
+With a step of a twentieth of the small-swing period the simulated
+pendulum keeps its amplitude for thousands of swings, while the ordinary
+Euler method, which updates both quantities from the old state, spirals
+outwards and soon goes over the top. The difference is invisible in a
+table of numbers and obvious in a picture, which is the case for drawing
+pictures at all.
+
+\end{document}

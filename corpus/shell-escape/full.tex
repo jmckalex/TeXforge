@@ -1,0 +1,30 @@
+\documentclass[11pt]{article}
+
+\title{A Program Nobody Approved}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Unrestricted shell escape}
+
+A command that is not on the restricted list runs only when shell escape
+is fully enabled, which a user grants for one project and which a project
+file can never grant itself. This document asks the shell to write a line
+of text into a file and then reads the file back.
+
+% Not on the restricted list: refused unless shell escape is unrestricted.
+\immediate\write18{echo The shell wrote this sentence. > fromshell.tex}
+
+\begin{quote}
+  \InputIfFileExists{fromshell}{}{\emph{The shell escape was refused, so
+    there is nothing to read.}}
+\end{quote}
+
+The engine reported shell-escape mode \the\pdfshellescape: $1$ when the
+command was allowed to run, $2$ when only the restricted list was, and
+$0$ when shell escape was off.
+
+\end{document}

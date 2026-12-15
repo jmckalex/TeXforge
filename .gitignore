@@ -1,0 +1,11 @@
+node_modules/
+build/
+dist/
+out/
+.locks/
+*.wasm
+*.o
+*.log
+.DS_Store
+/corpus/.cache/
+/packages/app/dist-app/

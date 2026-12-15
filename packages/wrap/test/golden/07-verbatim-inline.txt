@@ -1,0 +1,21 @@
+# Inline verbatim and URLs are single words: never broken inside, blanks inside them
+# kept; a \verb whose delimiter is a space is never followed by a line break.
+settings: column=40
+=== input
+Use \verb|a  b| or \verb+%x+ in running text, and \url{http://example.com/a%20b} for links,
+and \href{http://x.org/%7E}{the link text} too. Run \verb mp  \verb -tex=latex  on the file.
+=== fill
+Use \verb|a  b| or \verb+%x+ in running
+text, and \url{http://example.com/a%20b}
+for links, and
+\href{http://x.org/%7E}{the link text}
+too. Run \verb mp  \verb -tex=latex  on
+the file.
+=== sentence
+Use \verb|a  b| or \verb+%x+ in running
+  text, and
+  \url{http://example.com/a%20b} for
+  links, and \href{http://x.org/%7E}{the
+  link text} too.
+Run \verb mp  \verb -tex=latex  on the
+  file.

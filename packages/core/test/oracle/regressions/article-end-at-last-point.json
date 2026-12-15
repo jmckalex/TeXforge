@@ -1,0 +1,27 @@
+{
+ "name": "article-end-at-last-point",
+ "project": "../../../../../corpus/article",
+ "main": "main.tex",
+ "seed": 1,
+ "events": [
+  {
+   "wait": 60,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 12116,
+   "to": 12116,
+   "insert": "x"
+  },
+  {
+   "wait": 21,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 12117,
+   "to": 12117,
+   "insert": " "
+  },
+  {
+   "type": "settle"
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@texforge/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VFS, journal, checkpoint store, conductor, session",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@texforge/engine-wasm": "*",
+    "@texforge/protocol": "*",
+    "@texforge/texdist": "^0.0.0"
+  }
+}

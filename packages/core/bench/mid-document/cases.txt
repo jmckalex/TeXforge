@@ -1,0 +1,27 @@
+# The cases of handover/perf-mid-document.md, for run.sh. DOCS is gen.py's output directory;
+# PAPER_ROOT and PAPER_MAIN name a private document (case d), which is only read.
+# label|arguments (keys.ts), or label|rerun arguments (rerun.ts)
+art25s|--root $DOCS/article-long --at 0.25 --mode steady --keys 60
+art50s|--root $DOCS/article-long --at 0.5 --mode steady --keys 60
+art90s|--root $DOCS/article-long --at 0.9 --mode steady --keys 60
+art50b|--root $DOCS/article-long --at 0.5 --mode burst --keys 60
+artjump|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 300
+artjump0|--root $DOCS/article-long --mode jump --keys 20 --jumpgap 0
+book25s|--root $DOCS/book --main book.tex --file chapters/ch04.tex --at 0.42 --mode steady --keys 60
+book50s|--root $DOCS/book --main book.tex --file chapters/ch07.tex --at 0.16 --mode steady --keys 60
+book90s|--root $DOCS/book --main book.tex --file chapters/ch11.tex --at 0.92 --mode steady --keys 60
+book90b|--root $DOCS/book --main book.tex --file chapters/ch11.tex --at 0.92 --mode burst --keys 60
+bookjump0|--root $DOCS/book --main book.tex --file chapters/ch07.tex --mode jump --keys 20 --jumpgap 0
+flo25s|--root $DOCS/floats --at 0.25 --mode steady --keys 60
+flo50s|--root $DOCS/floats --at 0.5 --mode steady --keys 60
+flo90s|--root $DOCS/floats --at 0.9 --mode steady --keys 60
+flo50b|--root $DOCS/floats --at 0.5 --mode burst --keys 60
+flojump0|--root $DOCS/floats --mode jump --keys 20 --jumpgap 0
+pap25s|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --at 0.25 --mode steady --keys 60
+pap50s|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --at 0.5 --mode steady --keys 60
+pap90s|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --at 0.9 --mode steady --keys 60
+papjump0|--root "$PAPER_ROOT" --main "$PAPER_MAIN" --mode jump --keys 20 --jumpgap 0
+lua50s|--root $DOCS/article-long --at 0.5 --mode steady --keys 60 --engine lualatex
+rr-art|rerun --root $DOCS/article-long --at 0.5 --lines 12 --type 4
+rr-book|rerun --root $DOCS/book --main book.tex --file chapters/ch04.tex --at 0.5 --lines 12 --type 4
+rr-pap|rerun --root "$PAPER_ROOT" --main "$PAPER_MAIN" --at 0.5 --lines 12 --type 4

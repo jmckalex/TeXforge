@@ -1,0 +1,135 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{listings}
+\usepackage{verbatim}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize, breaklines=true,
+  numbers=left, numberstyle=\tiny, numbersep=6pt,
+  frame=lines, columns=fullflexible, keepspaces=true,
+  showstringspaces=false,
+}
+
+% A file written by the document itself, every run, and read back below.
+\begin{filecontents*}[overwrite]{constants.tex}
+\newcommand{\portname}{Avonmouth}
+\newcommand{\meanlevel}{3.1}
+\newcommand{\Mtwo}{1.20}
+\newcommand{\Stwo}{0.45}
+\end{filecontents*}
+
+% Answers to the exercises are written to a file as the pages ship out, so
+% that each records the page it was set on, and read back at the end.
+\newcounter{exercise}
+\newwrite\answerfile
+\immediate\openout\answerfile=\jobname.ans
+\newcommand{\exercise}[2]{%
+  \refstepcounter{exercise}%
+  \par\medskip\noindent\textbf{Exercise~\theexercise.}\enspace #1%
+  \edef\next{\noexpand\write\noexpand\answerfile{%
+      \string\answer{\theexercise}{\noexpand\thepage}%
+      {\unexpanded{\unexpanded{#2}}}}}%
+  \next\par\medskip}
+\newcommand{\answer}[3]{\par\noindent\textbf{#1} (from page~#2).\enspace #3}
+
+\title{Reading a Small Program}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\input{constants}
+
+\section{The program}
+
+The program below predicts the tide at a port from a handful of harmonic
+constants. It is short enough to read in a few minutes, and it is included
+here directly from its source file, so that the listing is always the
+program as it stands. The constants for \portname{} used in its main block
+are a mean level of \meanlevel~m and amplitudes of \Mtwo~m and \Stwo~m for
+the two largest constituents; they were themselves written into a file by
+this document a moment ago and read back in.
+
+\lstinputlisting[language=Python, caption={\texttt{harmonics.py}}]{harmonics.py}
+
+\exercise{The function \lstinline|height| converts the argument of the
+  cosine to radians on every call. Rewrite the loop so that each
+  constituent's speed is converted once.}{Store
+  \lstinline|math.radians(c.speed)| and \lstinline|math.radians(c.phase)| in
+  the dataclass, or precompute them in a list before the loop.}
+
+\exercise{Why does \lstinline|high_waters| keep the variable
+  \lstinline|rising| instead of comparing three consecutive heights?}{It
+  needs only the previous height, so it keeps one value rather than two;
+  a flat top spanning two samples is still reported once.}
+
+\section{The same idea in C}
+
+A version for a small microcontroller has no floating-point library to
+spare, so it tabulates the cosine and works in fixed point. Its inner loop
+is set here as an inline listing rather than read from a file:
+
+\begin{lstlisting}[language=C]
+/* height in millimetres; t in tenths of an hour */
+int32_t height(int32_t t, const struct term *terms, int n)
+{
+    int32_t h = MEAN_MM;
+    for (int i = 0; i < n; i++) {
+        uint32_t arg = (terms[i].speed * t - terms[i].phase) & 0xFFFF;
+        h += (terms[i].amp * cos_table[arg >> 6]) >> 15;
+    }
+    return h;
+}
+\end{lstlisting}
+
+Characters that \TeX{} would otherwise interpret, such as \verb|&|,
+\verb|%|, \verb|#| and \verb|{}|, appear in listings and in \verb|\verb|
+exactly as typed. A short verbatim block does the same without listings:
+
+\begin{verbatim}
+$ python3 harmonics.py | head -2
+   1.5 h   4.70 m
+  13.7 h   4.74 m
+\end{verbatim}
+
+\exercise{The C version masks the argument with \lstinline|0xFFFF|. What
+  angle does a full turn correspond to, and how large is the
+  table?}{A full turn is $2^{16}$ units; shifting right by six leaves
+  $2^{10}$, so the table has 1024 entries.}
+
+\section{One file, two streams}
+
+Some packages open the same file on two output streams; the \LaTeX{}
+kernel's own documentation does so with its change log. On a real file
+system each stream writes from its own position, so the bytes that end up
+in the file depend on the order in which the streams are flushed. The
+lines below are written to one file through two streams, which are then
+closed, first one and then the other, and the result is shown verbatim.
+
+\newwrite\streamA
+\newwrite\streamB
+\immediate\openout\streamA=\jobname-shared.tmp
+\immediate\openout\streamB=\jobname-shared.tmp
+\immediate\write\streamA{first stream, line one}
+\immediate\write\streamB{SECOND}
+\immediate\write\streamA{first stream, line two}
+\immediate\closeout\streamA
+\immediate\closeout\streamB
+
+\verbatiminput{\jobname-shared.tmp}
+
+\noindent Each stream's output was held in a buffer until it was closed,
+so the second stream's six letters and its line end overwrote the start of
+the first stream's text.
+
+\clearpage
+\immediate\closeout\answerfile
+\section*{Answers}
+
+\input{\jobname.ans}
+
+\end{document}

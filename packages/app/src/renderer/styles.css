@@ -1,0 +1,766 @@
+/* The window's chrome. The editor and the preview are the application; this is the rest. */
+
+:root {
+  --bg: #f5f5f4;
+  --bg-pane: #ffffff;
+  --bg-side: #ececea;
+  --fg: #1c1c1e;
+  --muted: #6b6b70;
+  --line: #d4d4d1;
+  --accent: #2f6fde;
+  --error: #c62828;
+  --warning: #b26a00;
+  --stale: #c98a00;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: light dark;
+}
+
+/* Dark: the system's choice unless View → Appearance says otherwise (ui.theme, set on the root
+   element by the shell; main also sets nativeTheme, for menus, dialogs and scroll bars). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #1e1f22;
+    --bg-pane: #26272b;
+    --bg-side: #1b1c1f;
+    --fg: #e6e6e6;
+    --muted: #9a9aa0;
+    --line: #3a3b40;
+    --accent: #6ea0ff;
+    --error: #ff6b6b;
+    --warning: #f0b44c;
+    --stale: #e0b040;
+  }
+}
+
+:root[data-theme='dark'] {
+  --bg: #1e1f22;
+  --bg-pane: #26272b;
+  --bg-side: #1b1c1f;
+  --fg: #e6e6e6;
+  --muted: #9a9aa0;
+  --line: #3a3b40;
+  --accent: #6ea0ff;
+  --error: #ff6b6b;
+  --warning: #f0b44c;
+  --stale: #e0b040;
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font: 13px/1.4 var(--ui);
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* ---------------------------------------------------------------- layout */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.workspace {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.panes {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- notices */
+
+.notices {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+}
+
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--bg-side);
+  border-left: 4px solid var(--accent);
+}
+
+.notice + .notice {
+  border-top: 1px solid var(--line);
+}
+
+.notice.warning {
+  border-left-color: var(--warning);
+}
+
+.notice.error {
+  border-left-color: var(--error);
+}
+
+.notice-text {
+  font-weight: 600;
+}
+
+.notice-detail {
+  overflow-wrap: anywhere;
+}
+
+.notice-action {
+  flex: none;
+  padding: 1px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-pane);
+  cursor: default;
+}
+
+.notice-close {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: default;
+}
+
+.panes.swapped {
+  flex-direction: row-reverse;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+  background: var(--bg-pane);
+}
+
+.editor-pane {
+  flex: 0 0 50%;
+}
+
+.preview-pane {
+  flex: 1 1 0;
+}
+
+.splitter {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: var(--line);
+  outline: none;
+}
+
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--accent);
+}
+
+.pane-header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* ---------------------------------------------------------------- side bar */
+
+.sidebar {
+  flex: 0 0 230px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-side);
+  border-right: 1px solid var(--line);
+  min-width: 0;
+}
+
+.sb-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+
+.sb-tab {
+  flex: 1;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+
+.sb-tab[aria-selected='true'] {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+
+.sb-body {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.sb-panel > p {
+  padding: 0 12px;
+}
+
+.sb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sb-link {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 2px 12px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.sb-link:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.sb-item.active > .sb-link {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+/* The outline's current section: the cursor is in it. */
+.sb-item.current > .sb-link {
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 600;
+}
+
+.sb-item[data-level='1'] > .sb-link { padding-left: 24px; }
+.sb-item[data-level='2'] > .sb-link { padding-left: 36px; }
+.sb-item[data-level='3'] > .sb-link { padding-left: 48px; }
+.sb-item[data-level='4'] > .sb-link { padding-left: 60px; }
+
+/* The file tree, with Clew's icons (Material Icon Theme, file-icons.ts) sized and spaced as
+   Clew's file explorer draws them, so that the two look like siblings: every row has a 12px
+   chevron slot (a file's empty), then the 16px icon and 2px, 4px gaps, and stands 16px further
+   in than its folder, with a 1px guide under each ancestor's chevron. The row is a flex line
+   whose height is the text's own line, the icon centred on it, so the icon moves neither the
+   text's baseline nor the row's height. */
+.sb-tree .sb-entry {
+  --tree-pad: 12px;
+  --tree-indent: 16px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: calc(var(--tree-pad) + var(--tree-depth, 0) * var(--tree-indent));
+}
+
+.sb-tree .sb-entry::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--tree-pad) + 5px);
+  width: calc(var(--tree-depth, 0) * var(--tree-indent));
+  background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--tree-indent));
+  pointer-events: none;
+}
+
+.sb-chevron {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  color: var(--muted);
+}
+
+.sb-entry.folder .sb-chevron::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateX(-1px) rotate(-45deg);
+}
+
+.sb-entry.folder[aria-expanded='true'] .sb-chevron::before {
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.sb-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 2px;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+/* What a run writes (.aux, .log, .synctex.gz, …) is quieter than what is written by hand. */
+.sb-icon.quiet {
+  opacity: 0.5;
+}
+
+.sb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-entry.folder {
+  font-weight: 600;
+}
+
+.sb-tree .badge {
+  flex: none;
+}
+
+.badge {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.problem .sev {
+  display: inline-block;
+  width: 1em;
+  font-weight: bold;
+}
+
+.problem.error .sev {
+  color: var(--error);
+}
+
+.problem.warning .sev {
+  color: var(--warning);
+}
+
+.problem {
+  display: block;
+  padding: 3px 12px 3px 28px;
+  text-indent: -16px;
+  cursor: pointer;
+  /* the whole message, wrapped: a long path breaks anywhere rather than being cut off */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.problem:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.problem .problem-message,
+.problem .problem-path {
+  user-select: text;
+  cursor: text;
+}
+
+.problem .problem-path {
+  display: block;
+  text-indent: 0;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+}
+
+.problem .problem-where {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-indent: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sb-link-mark {
+  flex: none;
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.notice.has-rows {
+  flex-wrap: wrap;
+}
+
+.notice-rows {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notice-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 0;
+}
+
+.notice-row-text {
+  flex: 1;
+  user-select: text;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+}
+
+/* ---------------------------------------------------------------- editor pane header */
+
+.ed-root {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ed-header {
+  gap: 10px;
+  padding: 3px 10px 3px 6px;
+}
+
+.ed-version,
+.ed-format {
+  flex: none;
+  color: var(--muted);
+}
+
+.ed-problem {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--warning);
+}
+
+.ed-problem:empty {
+  display: none;
+}
+
+/* The tabs: one per open file, in the space the header has to spare; they scroll sideways. */
+.ed-tabs {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ed-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* a fade at an end with tabs scrolled out of view past it */
+.ed-tabs[data-more-left='true'] {
+  mask-image: linear-gradient(to right, transparent, #000 18px);
+}
+
+.ed-tabs[data-more-right='true'] {
+  mask-image: linear-gradient(to left, transparent, #000 18px);
+}
+
+.ed-tabs[data-more-left='true'][data-more-right='true'] {
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+}
+
+.ed-tabs-empty {
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+.ed-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 3px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: default;
+  user-select: none;
+  outline: none;
+}
+
+.ed-tab:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.ed-tab[aria-selected='true'] {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.ed-tab:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.ed-tab-dir {
+  color: var(--muted);
+}
+
+.ed-tab-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  color: var(--muted);
+  visibility: hidden;
+}
+
+.ed-tab-close::before {
+  content: '×';
+  font-size: 14px;
+  line-height: 1;
+}
+
+.ed-tab:hover .ed-tab-close,
+.ed-tab[aria-selected='true'] .ed-tab-close,
+.ed-tab[data-dirty='true'] .ed-tab-close {
+  visibility: visible;
+}
+
+.ed-tab-close:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+/* unsaved changes: a dot where the close button is, until the pointer is on the tab */
+.ed-tab[data-dirty='true'] .ed-tab-close::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ed-tab[data-dirty='true'][aria-selected='true'] .ed-tab-close {
+  color: var(--fg);
+}
+
+.ed-tab[data-dirty='true']:hover .ed-tab-close::before {
+  content: '×';
+  width: auto;
+  height: auto;
+  background: none;
+}
+
+/* The wrap mode: a real <select>, drawn as the header's other text, with a chevron of its own. */
+.ed-wrap-select {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ed-wrap-mode {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  height: 18px;
+  padding: 0 17px 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+  outline: none;
+  /* as wide as the mode shown, so the chevron stays beside it */
+  field-sizing: content;
+}
+
+.ed-wrap-select::after {
+  content: '';
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-top: -3px;
+  border-right: 1.25px solid var(--muted);
+  border-bottom: 1.25px solid var(--muted);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.ed-wrap-mode:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+.ed-wrap-select:hover::after {
+  border-color: var(--fg);
+}
+
+.ed-wrap-mode:focus-visible {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.ed-wrap-mode option {
+  color: var(--fg);
+  background: var(--bg-pane);
+}
+
+/* ---------------------------------------------------------------- welcome */
+
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.welcome h1 {
+  font-weight: 500;
+  margin: 0;
+}
+
+.welcome .recent {
+  margin-top: 24px;
+  min-width: 360px;
+  max-width: 80%;
+}
+
+.welcome .recent h2 {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.welcome ul {
+  list-style: none;
+  padding: 0;
+}
+
+button.primary {
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+
+/* ---------------------------------------------------------------- status bar */
+
+.statusbar {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 2px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sf-phase {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.sf-phase[data-tone='error'] {
+  color: var(--error);
+}
+
+.sf-phase[data-tone='warning'] {
+  color: var(--warning);
+}
+
+.sf-phase[data-tone='busy'] {
+  font-weight: 400;
+}
+
+.sf-pages {
+  font-variant-numeric: tabular-nums;
+}
+
+.sf-core[data-state='down'] {
+  color: var(--warning);
+}

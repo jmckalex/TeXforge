@@ -1,0 +1,17 @@
+{
+  "name": "pdf-figures",
+  "title": "PDF figures of every kind a paper borrows: versions 1.3 to 2.0, pages, boxes, trims, in TikZ nodes",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 4,
+  "features": ["graphicx", "pdf-inclusion", "pdf-1.3", "pdf-1.5-object-streams", "pdf-1.7", "pdf-2.0", "pdf-page", "pagebox", "trim-clip", "viewport", "graphbox", "tikz", "subcaption", "graphicspath", "image-reuse", "png", "jpeg", "font-replacement", "type1c", "type3", "binary-files", "figure-variants"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "expect": {
+    "warnings": ["(file ./figures/sub/inner20.pdf): PDF inclusion: found"],
+    "text": ["Figures from Elsewhere", "Tide at the harbour mouth", "Measure", "Second", "Four basins"]
+  },
+  "notes": "Real PDF inclusion in the wasm pdfTeX (handover/engine-pdf-inclusion.md). figures/ is made by corpus/lib/pdf-figures/make.sh with native tools: plot13.pdf (pdfLaTeX, PDF 1.3, no object streams, Computer Modern text that pdfTeX replaces by its own fonts), flow15.pdf (PDF 1.5 with object streams and a cross-reference stream, transparency, a shading, Computer Modern Sans), bars17.pdf (redistilled by Ghostscript as PDF 1.7: Type 1C fonts), curve.pdf (matplotlib: Type 3 fonts, indirect stream lengths), pages.pdf (three pages, page 2 with a crop box smaller than its media box), sub/inner20.pdf (PDF 2.0, newer than the document allows: a pdfTeX warning, placed all the same), field.png and photo.jpg. plot13.pdf is placed on two pages; curve.pdf sits in a TikZ node with graphbox's align=c in a scaled tikzpicture in a subfigure. fuzz-variants/<path>/ holds regenerated versions of three figures, which the oracle's fuzzer swaps in as changes on disk (script.ts projectVariants); it is not part of the document."
+}

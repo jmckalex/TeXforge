@@ -1,0 +1,17 @@
+{
+  "name": "@texforge/texdist",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TeX trees, formats, packages on demand, external tools",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@texforge/protocol": "*",
+    "xz-decompress": "^0.2.3"
+  },
+  "devDependencies": {
+    "@texforge/core": "^0.0.0"
+  }
+}

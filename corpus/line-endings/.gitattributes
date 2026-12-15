@@ -1,0 +1,2 @@
+# The line endings of these files are what this document tests: never convert them.
+*.tex -text

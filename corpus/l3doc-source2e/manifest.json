@@ -1,0 +1,21 @@
+{
+  "name": "l3doc-source2e",
+  "title": "The LaTeX2e kernel sources (source2e), built from the TeX Live tree",
+  "engine": "pdflatex",
+  "main": "source2e.tex",
+  "convergent": true,
+  "pages": 1531,
+  "features": ["l3doc", "doc", "dtx", "expl3", "large", "very-many-input-files", "makeindex", "glossary-changes", "custom-index-style", "filecontents", "hyperref"],
+  "tools": {
+    "bibliography": "none",
+    "index": [
+      { "input": "source2e.idx", "output": "source2e.ind", "style": "source2e.ist", "log": "source2e.ilg" },
+      { "input": "source2e.glo", "output": "source2e.gls", "style": "gglo.ist", "log": "source2e.glg" }
+    ]
+  },
+  "shellEscape": "off",
+  "schedule": "nightly",
+  "source": { "kind": "texlive", "root": "/usr/local/texlive/2025/texmf-dist/doc/latex/base" },
+  "build": { "timeoutSeconds": 1800, "env": { "TEXINPUTS": "/usr/local/texlive/2025/texmf-dist/source/latex/base:" } },
+  "notes": "Not copied: source2e.tex is read from the TeX Live tree and pulls in 57 .dtx files from texmf-dist/source/latex/base, which is not on pdflatex's default search path, so build.env adds it to TEXINPUTS; the build writes only into its own scratch directory (verify.ts puts the tree directory first in TEXINPUTS). The class is source2edoc, which loads l3doc. source2e.tex writes the makeindex style source2e.ist with filecontents on the first pass; the index uses it (makeindex -s source2e.ist source2e.idx) and the change history uses gglo.ist (makeindex -s gglo.ist -o source2e.gls source2e.glo), exactly as the build notes inside source2e.tex say. To build by hand: in an empty directory, TEXINPUTS=<root>//:/usr/local/texlive/2025/texmf-dist/source/latex/base: latexmk -pdf /usr/local/texlive/2025/texmf-dist/doc/latex/base/source2e.tex, with the two makeindex rules above. The page count is for TeX Live 2025 as installed here and changes with every kernel release; the PDF shipped in the tree may differ by a few pages."
+}

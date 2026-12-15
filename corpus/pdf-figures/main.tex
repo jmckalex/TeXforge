@@ -1,0 +1,122 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{graphbox}
+\usepackage{subcaption}
+\usepackage{tikz}
+\graphicspath{{figures/}{figures/sub/}}
+\title{Figures from Elsewhere}
+\author{A Test of Included Pages}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Why a paper borrows its pictures}
+
+A paper rarely draws its own figures. The plot comes from a script, the
+diagram from a drawing program, the photograph from a camera, and each
+arrives as a file that the typesetter places on the page without looking
+inside. This document collects the kinds of file such a paper is made of,
+so that every one of them is placed the way the paper's author expects.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.62\textwidth]{plot13}
+  \caption{A curve drawn by a TeX picture and kept as a version 1.3 file.}
+  \label{fig:plot}
+\end{figure}
+
+The first figure, on this page, is a small picture with its own text in the
+same fonts as these words. Its letters are not copied from the figure:
+the typesetter recognises the fonts and uses the copies it already has.
+
+Beside it come two pictures that are not drawings at all: a colour field
+saved as a PNG file, and the same field saved as a JPEG photograph, each
+scaled to the same width.
+
+\begin{figure}[ht]
+  \centering
+  \begin{minipage}{0.4\textwidth}
+    \centering\includegraphics[width=\linewidth]{field.png}
+    \caption{PNG.}
+  \end{minipage}\hfil
+  \begin{minipage}{0.4\textwidth}
+    \centering\includegraphics[width=\linewidth]{photo.jpg}
+    \caption{JPEG.}
+  \end{minipage}
+\end{figure}
+
+\section{Pictures inside pictures}
+
+A plot made by a script is often placed inside a drawing of the
+typesetter's own, scaled with it, and aligned on its centre. The left
+half of Figure~\ref{fig:inside} is such a drawing; the right half shows
+only part of a flow chart, trimmed and clipped to its first box.
+
+\begin{figure}[ht]
+  \centering
+  \begin{subfigure}{0.55\textwidth}
+    \centering
+    \begin{tikzpicture}[scale=0.8,transform shape]
+      \draw (0,0) node {\includegraphics[align=c,width=7cm]{curve}};
+      \draw[red,thick] (-3.2,-1.6) rectangle (3.2,1.6);
+    \end{tikzpicture}
+    \caption{A script's plot in a node.}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.4\textwidth}
+    \centering
+    \includegraphics[trim=0 1.4cm 3.9cm 0,clip,width=0.9\linewidth]{flow15}
+    \caption{Trimmed and clipped.}
+  \end{subfigure}
+  \caption{Two ways to show part of another file.}
+  \label{fig:inside}
+\end{figure}
+
+The flow chart was saved with its objects packed into streams, and its
+cross-reference table is itself a stream, as files written since version
+1.5 often are. The whole chart follows, at a smaller size.
+
+\begin{center}
+  \includegraphics[width=0.5\textwidth]{flow15}
+\end{center}
+
+\section{One page of many}
+
+A file of several pages can give any one of them. The second page of a
+three-page file has a crop box smaller than its paper, and the box is
+what is placed unless the paper is asked for; the third page is placed
+with its whole paper.
+
+\begin{center}
+  \includegraphics[page=2,width=0.3\textwidth]{pages}\quad
+  \includegraphics[page=3,pagebox=mediabox,width=0.3\textwidth]{pages}
+\end{center}
+
+A file redistilled by another program, in version 1.7, keeps its fonts in
+a compact form; part of it can be cut out by a viewport.
+
+\begin{center}
+  \includegraphics[width=0.45\textwidth]{bars17}\quad
+  \includegraphics[viewport=0 20 70 110,clip,width=0.2\textwidth]{bars17}
+\end{center}
+
+\newpage
+\section{The same file again}
+
+Figure~\ref{fig:plot} appears once more here, on another page, from the
+same file. Nothing about it is written twice that need not be.
+
+\begin{center}
+  \includegraphics[width=0.4\textwidth]{plot13}
+\end{center}
+
+A last file sits in a folder of its own and is found through the search
+path. It was written as version 2.0, newer than this document's own, and
+the typesetter says so in its log but places it all the same.
+
+\begin{center}
+  \includegraphics[width=0.25\textwidth]{inner20}
+\end{center}
+
+That is every kind of picture a paper of this sort is likely to borrow.
+
+\end{document}

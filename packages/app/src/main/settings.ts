@@ -1,0 +1,370 @@
+/**
+ * User settings: JSON in the platform's configuration directory (Electron's `userData`:
+ * `~/Library/Application Support/TeXforge`, `%APPDATA%\TeXforge`, `~/.config/TeXforge`).
+ * Editor preferences, interface state, tree choice, recent projects, window state, and
+ * per-project trust. Trust lives here and never in the project's own `.texforge.toml`: a cloned
+ * repository must not be able to grant itself the right to run programs (docs/10 §6).
+ */
+
+import { watch, type FSWatcher } from 'node:fs';
+import { mkdir, readFile, rename } from 'node:fs/promises';
+import path from 'node:path';
+
+import type { FileId } from '@texforge/protocol';
+import type { DeepPartial, RendererSettings, SidebarTab } from '../shared/api.ts';
+import { atomicWrite } from './files.ts';
+
+/**
+ * Rights once kept in the user settings; none is now. Running programs is kept by main's grant
+ * store (programs.ts), reading files outside the project by outside.ts, path by path. Older
+ * `shellEscapeFull` and `absolutePaths` entries are dropped when read, so the user is asked again.
+ */
+export interface ProjectTrust {
+  /** ISO date of the last grant. */
+  grantedAt?: string;
+}
+
+export interface UserSettings extends RendererSettings {
+  version: 1;
+  tree: { choice: 'auto' | 'texlive' | 'builtin' };
+  window: { width: number; height: number; x?: number; y?: number; maximized: boolean };
+  /** Project roots, most recent first. */
+  recentProjects: string[];
+  /**
+   * Files outside a project's folder (docs/03 "Files outside the project"; the owner's decision
+   * of 2026-12-13). `allow` (the default): a document reads any file by its full path or through a
+   * symbolic link, as TeX does at the command line, and the app reads and saves files through
+   * links in the project. `ask`: a project reads outside its folder only what the user allowed it,
+   * path by path (outside.ts), and links that lead out are not followed. A user setting only:
+   * nothing in a project can change it, and the renderer cannot either.
+   */
+  outsideFiles: 'allow' | 'ask';
+  /** By project root (symbolic links resolved). */
+  trust: Record<string, ProjectTrust>;
+  /**
+   * The main file the user chose when a project had several candidates, by project root: asked
+   * once, then remembered (docs/01 §4). `.texforge.toml` and `% !TeX root` still come first.
+   */
+  projectMain: Record<string, FileId>;
+  /** The symbol palette window (main/palette.ts): where it was, its tab, the symbols used last. */
+  palette?: { x?: number; y?: number; width?: number; height?: number; tab?: string; recent?: string[] };
+}
+
+export const SETTINGS_FILE = 'settings.json';
+const MAX_RECENT = 12;
+
+export function defaultUserSettings(): UserSettings {
+  return {
+    version: 1,
+    editor: {
+      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80 },
+      // spelling: the system's checker on a Mac; elsewhere off until turned on (it downloads dictionaries)
+      spellcheck: process.platform === 'darwin', typewriter: false,
+    },
+    // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
+    // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
+    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, swapped: false, previewTheme: 'paper', theme: 'system', toolbar: true, gitMarks: true },
+    keys: {},
+    tree: { choice: 'auto' },
+    window: { width: 1280, height: 820, maximized: false },
+    recentProjects: [],
+    outsideFiles: 'allow',
+    trust: {},
+    projectMain: {},
+  };
+}
+
+// ---------------------------------------------------------------- validation
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const oneOf = <T extends string>(v: unknown, values: readonly T[]): v is T => typeof v === 'string' && (values as readonly string[]).includes(v);
+const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+
+const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search'];
+
+/** Copy the valid fields of `src` onto `dst` (renderer-visible part). */
+function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]): void {
+  if (!isObj(src)) return;
+  const e = src.editor;
+  if (isObj(e)) {
+    if (e.fontSize !== undefined) num(e.fontSize, 6, 72) ? (dst.editor.fontSize = e.fontSize) : problems.push('editor.fontSize');
+    if (e.fontFamily !== undefined) fontFamily(e.fontFamily) ? (dst.editor.fontFamily = e.fontFamily.trim()) : problems.push('editor.fontFamily');
+    if (e.keymap !== undefined) oneOf(e.keymap, ['default', 'emacs', 'vim'] as const) ? (dst.editor.keymap = e.keymap) : problems.push('editor.keymap');
+    if (e.autosave !== undefined) {
+      // Before the beta the setting was a boolean: true meant "after a delay".
+      if (typeof e.autosave === 'boolean') dst.editor.autosave = e.autosave ? 'delay' : 'off';
+      else oneOf(e.autosave, ['off', 'delay', 'focus'] as const) ? (dst.editor.autosave = e.autosave) : problems.push('editor.autosave');
+    }
+    if (e.autosaveDelayMs !== undefined) num(e.autosaveDelayMs, 100, 600_000) ? (dst.editor.autosaveDelayMs = Math.round(e.autosaveDelayMs)) : problems.push('editor.autosaveDelayMs');
+    const w = e.wrap;
+    if (w !== undefined && !isObj(w)) problems.push('editor.wrap');
+    if (isObj(w)) {
+      if (w.mode !== undefined) oneOf(w.mode, ['fill', 'sentence', 'off'] as const) ? (dst.editor.wrap = { ...dst.editor.wrap, mode: w.mode }) : problems.push('editor.wrap.mode');
+      if (w.column !== undefined) num(w.column, 10, 1000) && Number.isInteger(w.column) ? (dst.editor.wrap = { ...dst.editor.wrap, column: w.column }) : problems.push('editor.wrap.column');
+    }
+    if (e.spellcheck !== undefined) typeof e.spellcheck === 'boolean' ? (dst.editor.spellcheck = e.spellcheck) : problems.push('editor.spellcheck');
+    if (e.typewriter !== undefined) typeof e.typewriter === 'boolean' ? (dst.editor.typewriter = e.typewriter) : problems.push('editor.typewriter');
+  }
+  const u = src.ui;
+  if (isObj(u)) {
+    if (u.sidebar !== undefined) typeof u.sidebar === 'boolean' ? (dst.ui.sidebar = u.sidebar) : problems.push('ui.sidebar');
+    if (u.sidebarTab !== undefined) oneOf(u.sidebarTab, SIDEBAR_TABS) ? (dst.ui.sidebarTab = u.sidebarTab) : problems.push('ui.sidebarTab');
+    if (u.split !== undefined) num(u.split, 0.15, 0.85) ? (dst.ui.split = u.split) : problems.push('ui.split');
+    if (u.swapped !== undefined) typeof u.swapped === 'boolean' ? (dst.ui.swapped = u.swapped) : problems.push('ui.swapped');
+    if (u.previewTheme !== undefined) oneOf(u.previewTheme, ['paper', 'night'] as const) ? (dst.ui.previewTheme = u.previewTheme) : problems.push('ui.previewTheme');
+    if (u.theme !== undefined) oneOf(u.theme, ['system', 'light', 'dark'] as const) ? (dst.ui.theme = u.theme) : problems.push('ui.theme');
+    if (u.toolbar !== undefined) typeof u.toolbar === 'boolean' ? (dst.ui.toolbar = u.toolbar) : problems.push('ui.toolbar');
+    if (u.gitMarks !== undefined) typeof u.gitMarks === 'boolean' ? (dst.ui.gitMarks = u.gitMarks) : problems.push('ui.gitMarks');
+  }
+  // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
+  // the app says itself (shared/commands resolveKeys), naming the command.
+  if (src.keys !== undefined) {
+    if (!isObj(src.keys)) problems.push('keys');
+    else {
+      const keys: Record<string, string | null> = {};
+      for (const [id, k] of Object.entries(src.keys)) {
+        if (id.length <= 80 && (k === null || (typeof k === 'string' && k.length <= 60))) keys[id] = k;
+        else problems.push(`keys[${JSON.stringify(id.slice(0, 80))}]`);
+      }
+      dst.keys = keys;
+    }
+  }
+}
+
+/** A CSS font-family list, without anything that could end the declaration it goes into. */
+function fontFamily(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= 200 && !/[;{}<>\\]/.test(v);
+}
+
+/** Defaults overlaid with every valid field of `raw`; invalid fields are named in `problems`. */
+export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; problems: string[] } {
+  const s = defaultUserSettings();
+  const problems: string[] = [];
+  if (!isObj(raw)) return { settings: s, problems: raw === undefined ? [] : ['not an object'] };
+  mergeRenderer(s, raw, problems);
+  if (isObj(raw.tree) && raw.tree.choice !== undefined) {
+    oneOf(raw.tree.choice, ['auto', 'texlive', 'builtin'] as const) ? (s.tree.choice = raw.tree.choice) : problems.push('tree.choice');
+  }
+  const w = raw.window;
+  if (isObj(w)) {
+    if (num(w.width, 400, 20000)) s.window.width = Math.round(w.width);
+    if (num(w.height, 300, 20000)) s.window.height = Math.round(w.height);
+    if (num(w.x, -20000, 20000)) s.window.x = Math.round(w.x);
+    if (num(w.y, -20000, 20000)) s.window.y = Math.round(w.y);
+    if (typeof w.maximized === 'boolean') s.window.maximized = w.maximized;
+  }
+  if (raw.outsideFiles !== undefined) {
+    if (raw.outsideFiles === 'allow' || raw.outsideFiles === 'ask') s.outsideFiles = raw.outsideFiles;
+    else problems.push('outsideFiles');
+  }
+  if (Array.isArray(raw.recentProjects)) {
+    s.recentProjects = raw.recentProjects.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)).slice(0, MAX_RECENT);
+  }
+  if (isObj(raw.trust)) {
+    for (const [root, t] of Object.entries(raw.trust)) {
+      if (!path.isAbsolute(root) || !isObj(t)) {
+        problems.push(`trust[${JSON.stringify(root)}]`);
+        continue;
+      }
+      const entry: ProjectTrust = {};
+      if (typeof t.grantedAt === 'string') entry.grantedAt = t.grantedAt;
+      if (Object.keys(entry).length > 0) s.trust[root] = entry;
+    }
+  }
+  if (isObj(raw.projectMain)) {
+    for (const [root, main] of Object.entries(raw.projectMain)) {
+      if (path.isAbsolute(root) && typeof main === 'string' && main.length > 0 && !path.isAbsolute(main) && !main.split('/').includes('..')) s.projectMain[root] = main;
+      else problems.push(`projectMain[${JSON.stringify(root)}]`);
+    }
+  }
+  const pal = raw.palette;
+  if (isObj(pal)) {
+    const p: NonNullable<UserSettings['palette']> = {};
+    for (const k of ['x', 'y', 'width', 'height'] as const) if (num(pal[k], -20000, 20000)) p[k] = Math.round(pal[k] as number);
+    if (typeof pal.tab === 'string' && /^[a-z]{1,20}$/.test(pal.tab)) p.tab = pal.tab;
+    if (Array.isArray(pal.recent)) p.recent = pal.recent.filter((r): r is string => typeof r === 'string' && /^[a-z]+\.[A-Za-z0-9-]{1,80}$/.test(r)).slice(0, 24);
+    s.palette = p;
+  }
+  return { settings: s, problems };
+}
+
+/** Apply a patch from the renderer: only the renderer-visible fields, only valid values. */
+export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererSettings>): string[] {
+  const problems: string[] = [];
+  mergeRenderer(s, patch, problems);
+  return problems;
+}
+
+export function rendererView(s: UserSettings): RendererSettings {
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) } };
+}
+
+// ---------------------------------------------------------------- the store
+
+export class UserSettingsStore {
+  readonly file: string;
+  #settings: UserSettings;
+  #writing: Promise<void> = Promise.resolve();
+  /** What this store last wrote, so that its own writes are not taken for edits by hand. */
+  #written = '';
+  #watcher: FSWatcher | null = null;
+  #listeners = new Set<(s: Readonly<UserSettings>) => void>();
+  /** Problems found when loading (invalid fields, a corrupt file set aside). */
+  readonly loadProblems: string[];
+
+  private constructor(file: string, settings: UserSettings, problems: string[]) {
+    this.file = file;
+    this.#settings = settings;
+    this.loadProblems = problems;
+  }
+
+  /** Load from `dir/settings.json`. A file that is not JSON is set aside, not overwritten. */
+  static async load(dir: string): Promise<UserSettingsStore> {
+    const file = path.join(dir, SETTINGS_FILE);
+    let text: string | null = null;
+    try {
+      text = await readFile(file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    if (text === null) return new UserSettingsStore(file, defaultUserSettings(), []);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      await rename(file, aside).catch(() => undefined);
+      return new UserSettingsStore(file, defaultUserSettings(), [`${SETTINGS_FILE} was not valid JSON; moved to ${path.basename(aside)}`]);
+    }
+    const { settings, problems } = sanitizeUserSettings(raw);
+    return new UserSettingsStore(file, settings, problems.map((p) => `invalid setting ignored: ${p}`));
+  }
+
+  get(): Readonly<UserSettings> {
+    return this.#settings;
+  }
+
+  /** Change the settings and write them (atomically; writes are serialised). */
+  update(change: (s: UserSettings) => void): Promise<void> {
+    change(this.#settings);
+    const snapshot = JSON.stringify(this.#settings, null, 2) + '\n';
+    this.#written = snapshot;
+    this.#writing = this.#writing.then(async () => {
+      await mkdir(path.dirname(this.file), { recursive: true });
+      await atomicWrite(this.file, new TextEncoder().encode(snapshot));
+    });
+    this.#notify();
+    return this.#writing;
+  }
+
+  /**
+   * Write the file again if it lacks a setting this version has (one a later version added, such
+   * as `ui.gitMarks`), so that Settings… shows every setting with its value. A file that holds
+   * something the application could not read is left as it is, for its writer to mend; so is one
+   * that cannot be read at all.
+   */
+  async complete(): Promise<boolean> {
+    await this.#writing;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await readFile(this.file, 'utf8'));
+    } catch {
+      return false;
+    }
+    if (!isObj(raw) || sanitizeUserSettings(raw).problems.length > 0) return false;
+    const now = this.#settings as unknown as Record<string, unknown>;
+    const lacks = (have: Record<string, unknown>, want: Record<string, unknown>, deep: boolean): boolean =>
+      Object.keys(want).some((k) => !(k in have) || (deep && (k === 'editor' || k === 'ui') && isObj(have[k]) && isObj(want[k]) && lacks(have[k], want[k] as Record<string, unknown>, false)));
+    if (!lacks(raw, now, true)) return false;
+    await this.update(() => undefined);
+    return true;
+  }
+
+  /** Called after every change: by this store, or by hand in the file (see `watch`). */
+  onChange(listener: (s: Readonly<UserSettings>) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #notify(): void {
+    for (const l of this.#listeners) {
+      try {
+        l(this.#settings);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  }
+
+  /**
+   * Follow edits made to the file by hand (docs/11 §4: the settings are a documented file, and a
+   * change applies at once). The directory is watched, because a save by rename replaces the file.
+   * Invalid fields are ignored as at load; a file that is not JSON is left alone (it may be half
+   * written) and the settings stay as they were.
+   */
+  watch(): void {
+    if (this.#watcher) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const dir = path.dirname(this.file);
+    try {
+      this.#watcher = watch(dir, { persistent: false }, (_event, name) => {
+        if (name !== null && name !== SETTINGS_FILE) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => void this.reload(), 80);
+      });
+      this.#watcher.on('error', () => undefined);
+    } catch {
+      // No such directory yet: nothing to follow until the first write.
+    }
+  }
+
+  /** Read the file again; true if the settings changed. */
+  async reload(): Promise<boolean> {
+    await this.#writing.catch(() => undefined);
+    let text: string;
+    try {
+      text = await readFile(this.file, 'utf8');
+    } catch {
+      return false;
+    }
+    if (text === this.#written) return false;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return false;
+    }
+    const { settings, problems } = sanitizeUserSettings(raw);
+    for (const p of problems) console.warn(`texforge settings: invalid setting ignored: ${p}`);
+    if (JSON.stringify(settings) === JSON.stringify(this.#settings)) {
+      this.#written = text;
+      return false;
+    }
+    this.#settings = settings;
+    this.#written = text;
+    this.#notify();
+    return true;
+  }
+
+  close(): void {
+    this.#watcher?.close();
+    this.#watcher = null;
+  }
+
+  mainFor(root: string): FileId | undefined {
+    return this.#settings.projectMain[root];
+  }
+
+  rememberMain(root: string, main: FileId): Promise<void> {
+    return this.update((s) => {
+      s.projectMain[root] = main;
+    });
+  }
+
+  addRecent(root: string): Promise<void> {
+    return this.update((s) => {
+      s.recentProjects = [root, ...s.recentProjects.filter((r) => r !== root)].slice(0, MAX_RECENT);
+    });
+  }
+}

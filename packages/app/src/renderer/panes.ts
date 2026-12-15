@@ -1,0 +1,161 @@
+/**
+ * The two panes of the window (docs/11 §5) behind small interfaces, so that the real editor
+ * (`@texforge/editor`, CodeMirror 6, M8b) and the real viewer (`@texforge/preview`, M7) replace
+ * the placeholders by changing `panes-config.ts` and nothing else in the shell.
+ *
+ * The shell owns the session's life (open, reopen after a core restart, the port), the side bar,
+ * the status bar and saving. It passes every `SessionMessage` to both panes; each takes what it
+ * needs. Epochs the panes see only ever increase, across restarts of the core too (the shell
+ * renumbers them; see session-link.ts), so a pane needs no notion of a restart.
+ *
+ * These interfaces are written so that `@texforge/editor` and `@texforge/preview` can satisfy
+ * them structurally, without importing `@texforge/app` (they depend on `protocol` only).
+ */
+
+import type { FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
+import type { FileRead, FileStamp } from '../shared/api.ts';
+import type { TextFormat } from '../shared/text-format.ts';
+
+// ---------------------------------------------------------------- editor
+
+export interface EditorHost {
+  /**
+   * Send to the session. `files`: offsets and text are bytes of the file *as it will be on
+   * disk*, i.e. in the buffer's `TextFormat` (encoding, line ending; offsets count a BOM), which
+   * is what the engine reads (see edits.ts). Dropped while the core restarts; the shell then
+   * re-sends every buffer whole, so nothing is lost.
+   *
+   * A file whose text does not survive decoding (`FileRead.roundTrips` false: mixed line
+   * endings) must be sent whole, with a new version, when it is opened: the session read the
+   * disk bytes, and the buffer will save different ones.
+   *
+   * `view`: the editor fills `cursor`; the shell merges it with the preview's `pages` and
+   * `follow` and sends the whole View.
+   */
+  send(message: FilesChanged | View): void;
+  /** A buffer was opened, shown, changed or saved: the shell updates its title, status bar and dirty flag. */
+  changed(): void;
+  /** The cursor rests at this 1-based line of this file (the outline follows it). */
+  cursor?(file: FileId, line: number): void;
+  /** The cursor moved with no edit (a click, a key, Go to Line, a reveal), at once: the preview follows it (shell.ts #followCursor). */
+  moved?(file: FileId, line: number): void;
+  /** The user closed a file's tab (its close button, a middle click, Delete): save it if need be, then `close` it. */
+  closeTab?(file: FileId): void;
+  /** A notice in the window's strip (editing assistance: a pasted image saved, why Tidy Table left a table alone). */
+  notice?(n: { id: string; tone: 'info' | 'warning' | 'error'; text: string; detail?: string; actions?: Array<{ label: string; run(): void; testId?: string }>; timeoutMs?: number }): void;
+}
+
+export type EditorCommand = 'find' | 'rewrap-paragraph' | 'rewrap-file';
+
+export interface BufferState {
+  file: FileId;
+  /** Editor text, '\n' line ends. */
+  text: string;
+  /** The version last sent to the session (0: as read from disk). */
+  version: Version;
+  format: TextFormat;
+  /** The disk stamp the buffer was read or last saved with; null for a file not yet on disk. */
+  stamp: FileStamp | null;
+  /** The text differs from what was last read or saved. */
+  dirty: boolean;
+}
+
+export interface EditorPane {
+  /** Build the editor inside `element`. Called once, before anything else. */
+  mount(element: HTMLElement): void;
+  /** Open a file read from disk (or switch to it if it is already open). */
+  open(file: FileRead): void;
+  /** Switch to an open buffer. False if it is not open. */
+  show(file: FileId): boolean;
+  /** The buffer on screen. */
+  readonly active: FileId | null;
+  /** The open files, in the order of their tabs. */
+  tabs(): FileId[];
+  /** Show the tab `step` places along from the active one, wrapping round. False with fewer than two tabs. */
+  cycle(step: number): boolean;
+  /**
+   * Close a file's tab (unsaved changes are lost: save first). The session is told nothing; the
+   * neighbouring tab is shown, or with none left the empty state.
+   */
+  close(file: FileId): boolean;
+  /** The version the session has of a file (open or not) as far as the pane knows; 0: none sent. */
+  baseVersion(file: FileId): number;
+  /** The session has `version` of a file that is not open: a later open continues from there. */
+  setBaseVersion(file: FileId, version: number): void;
+  buffers(): BufferState[];
+  /** `text` (which may be older than the buffer) is now on disk with `stamp`. */
+  markSaved(file: FileId, text: string, stamp: FileStamp): void;
+  /** Every session message (diagnostics, structure, …). Inverse-search replies are the shell's: it calls `reveal`. */
+  receive(message: SessionMessage): void;
+  /**
+   * Show a source position (outline, problems list, inverse search). 1-based line, of `version`
+   * of the file if given (mapped through the edits since). The shell opens the file first if it
+   * is not open.
+   */
+  reveal(file: FileId, line: number, column?: number, version?: Version): void;
+  focus(): void;
+  dispose(): void;
+
+  /**
+   * The file changed on disk and the buffer follows it: one undoable change, sent to the session
+   * as an edit; the buffer is clean afterwards with the disk's stamp.
+   */
+  reload(file: FileRead): void;
+  /** The user keeps the buffer although the disk changed: adopt the disk's stamp, send the session the whole text. */
+  keep(file: FileId, stamp: FileStamp): void;
+  /** The text last read or saved, or null if the file is not open. */
+  savedText(file: FileId): string | null;
+  /** Carry a line between versions of a file, through the editor's change history (docs/03 §3). */
+  mapLine(file: FileId, line: number, from: Version | undefined, to: Version | undefined): number;
+  /** The line now of line `line` of `version`. */
+  lineNow(file: FileId, line: number, version: Version | undefined): number;
+  /** The cursor: its file, byte offset in what the session has, and line now. */
+  cursorPosition(): { file: FileId; offset: number; line: number } | null;
+  command(name: EditorCommand): boolean;
+  // settings that apply at once (docs/11 §4)
+  setFontSize(px: number): void;
+  setFontFamily(family: string): void;
+  setKeymap(name: 'default' | 'emacs' | 'vim'): void;
+  setUserWrap(wrap: { mode: 'fill' | 'sentence' | 'off'; column: number }): void;
+}
+
+export type EditorPaneFactory = (host: EditorHost) => EditorPane;
+
+// ---------------------------------------------------------------- preview
+
+export interface PreviewHost {
+  /**
+   * Send to the session: forward and inverse search, resources, and `view` with the visible
+   * `pages` and `follow` (the shell adds the editor's cursor).
+   */
+  send(message: View | Request): void;
+  /** Put the editor at a source position. */
+  reveal(file: FileId, line: number, column?: number): void;
+  /** Open a link in the system browser; main asks the user first (http, https, mailto only). */
+  openExternal?(url: string): void;
+  /** Carry a source line between file versions (scroll anchoring on stale pages). */
+  mapLine?(file: FileId, line: number, from: Version | undefined, to: Version | undefined): number;
+}
+
+export type PreviewCommand = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit-width' | 'zoom-fit-page' | 'find' | 'toggle-follow';
+
+export interface PreviewPane {
+  /** Build the viewer inside `element`. Called once, before anything else. */
+  mount(element: HTMLElement): void;
+  /** Every session message: pages, resources, invalidations, sync, status, replies. */
+  receive(message: SessionMessage): void;
+  focus(): void;
+  dispose(): void;
+  command(name: PreviewCommand): boolean;
+  /** The preview follows the cursor. */
+  readonly follow: boolean;
+  goToPage(index: number): void;
+  /** Find `text` on a page and ask the session for its source; false if it is not there. */
+  locate(index: number, text: string): Promise<boolean>;
+  /** The top of each heading on its page (display points), found by its text; null where not found. */
+  headingTops(entries: ReadonlyArray<{ page: number; titles: readonly string[] }>): Promise<Array<number | null>>;
+  /** The top of a forward-search hit in display points. */
+  hitTop(page: number, rect: readonly [number, number, number, number]): number | null;
+}
+
+export type PreviewPaneFactory = (host: PreviewHost) => PreviewPane;

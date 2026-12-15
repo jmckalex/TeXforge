@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  TeXforge application icon, simplified for 16 and 32 px (see icon.svg for the master): the same
+  anvil as a flat shape and the same capital Sigma over it, drawn heavier and opaque, with no
+  starburst, shading or shadows, which only muddy a 16 px image. Same 1024 x 1024 grid as the
+  master, so both line up in the .icns.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="#f8eedb"/>
+  <rect x="112" y="112" width="800" height="800" rx="174" ry="174" fill="none" stroke="#2c2418" stroke-opacity="0.3" stroke-width="24"/>
+  <!-- the anvil, flat -->
+  <g transform="translate(0 -46)" fill="#3a4048" stroke="#3a4048" stroke-width="14" stroke-linejoin="round">
+    <path d="M166 458 C238 418 336 392 426 388 L404 422 L404 476 C326 478 236 472 166 458Z"/>
+    <path d="M404 422 L428 422 L428 408 L826 408 L826 464L716.0 464.0C690.0 466.0 686.0 502.0 684.0 548.0L684.0 590.0C688.0 644.0 742.0 672.0 786.0 692.0L792.0 704.0L792 752 L640 752 C618 728 522 728 500 752L340 752 L340 704 L346 692 C390 672 444 644 448 590 L448 548 C446 510 432 486 404 476Z"/>
+    <path d="M428 408 L826 408 L848 374 L450 374Z"/>
+  </g>
+  <!-- the Sigma, heavier -->
+  <path d="M766 260H719C698 87 598 66 458 66H189L480 324C486 329 492 334 492 343C492 349 488 354 485 358L257 639H461C609 639 697 612 719 445H766L735 686H96C76 686 64 686 64 662C64 652 64 650 74 639L359 288L76 37C70 32 64 27 64 18C64 0 81 0 96 0H735Z" transform="translate(113.21 841.60) scale(0.96093 -0.96093)" fill="#d9660f" stroke="#d9660f" stroke-width="22.9" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,46 @@
+% Preview fidelity (docs/12-testing.md §3), M5: a TikZ picture with
+% shadings and transparency (shading functions, an ExtGState, patterns of
+% \pdfobj and \pdfxform objects), and an included PNG and JPEG (image
+% XObjects written at the end of the shipout that first uses them; the PNG
+% is used again on a later page).
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,shadings,positioning}
+\usepackage{graphicx}
+\begin{document}
+\section{A TikZ figure}
+\begin{center}
+\begin{tikzpicture}[scale=1.2,>=Stealth,
+    box/.style={draw,rounded corners,fill=blue!10,minimum width=2.6cm,
+      minimum height=1cm,font=\sffamily}]
+  \shade[ball color=orange] (0,0) circle (1.2);
+  \shade[left color=red,right color=blue,opacity=0.6] (2,-1) rectangle (6,1);
+  \shade[inner color=yellow,outer color=green!50!black] (8,0) circle (1);
+  \fill[green!60!black,opacity=0.4] (3,0) circle (1.5);
+  \node[box] (a) at (0,-3) {Engine};
+  \node[box,right=1.5cm of a] (b) {Object store};
+  \node[box,right=1.5cm of b] (c) {Renderer};
+  \draw[->,thick] (a) -- node[above,font=\small]{objects} (b);
+  \draw[->,thick] (b) -- node[above,font=\small]{bundles} (c);
+  \draw[->,thick,dashed] (c.south) to[bend left=30]
+    node[below,font=\small]{bitmaps} (a.south);
+  \draw[very thick,red!70!black,dash pattern=on 6pt off 2pt on 1pt off 2pt]
+    plot[smooth,domain=0:9.5,samples=60] (\x,{-6+0.8*sin(deg(\x*1.7))});
+  \node[draw,circle,inner sep=1pt,fill=yellow,text width=2cm,align=center]
+    at (4,-8) {\scriptsize text in a circle, $\int x\,dx$};
+\end{tikzpicture}
+\end{center}
+\newpage
+\section{Images}
+A PNG: \includegraphics[width=4cm]{goldshade.png}\quad
+and a JPEG: \includegraphics[width=4cm]{photo.jpg}
+
+\bigskip
+\begin{tikzpicture}
+  \shade[top color=white,bottom color=blue!40] (0,0) rectangle (10,2);
+  \node at (5,1) {A second shading, on the images page};
+\end{tikzpicture}
+\newpage
+\section{The PNG again}
+\includegraphics[width=6cm]{goldshade.png}
+\end{document}

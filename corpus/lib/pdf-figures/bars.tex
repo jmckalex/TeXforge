@@ -1,0 +1,12 @@
+% Redistilled by Ghostscript as PDF 1.7: its fonts become Type 1C (CFF), which pdfTeX replaces too.
+\documentclass[border=4pt]{standalone}
+\usepackage{tikz}
+\providecommand{\tfbars}{1.2/red,2.4/orange,1.8/teal,3.0/violet}
+\begin{document}
+\begin{tikzpicture}
+\foreach \h/\c [count=\i] in \tfbars
+  \fill[\c!70] (\i*0.9,0) rectangle +(0.6,\h) node[above,black,font=\bfseries] {\h};
+\draw (0.6,0) -- (4.5,0);
+\node[font=\itshape] at (2.55,-0.4) {Four basins, mean range in metres};
+\end{tikzpicture}
+\end{document}

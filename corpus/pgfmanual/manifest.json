@@ -1,0 +1,15 @@
+{
+  "name": "pgfmanual",
+  "title": "The TikZ and PGF manual, built from the TeX Live tree",
+  "engine": "lualatex",
+  "main": "pgfmanual.tex",
+  "convergent": true,
+  "pages": 1323,
+  "features": ["tikz", "pgf", "ltxdoc", "include", "very-many-included-files", "imakeidx-automatic", "makeindex-in-run", "hyperref", "graphics", "precomputed-gnuplot-tables", "very-large"],
+  "tools": { "bibliography": "none", "index": [{ "input": "pgfmanual.idx", "output": "pgfmanual.ind" }] },
+  "shellEscape": "restricted",
+  "schedule": "weekly",
+  "source": { "kind": "texlive", "root": "/usr/local/texlive/2025/texmf-dist/doc/generic/pgf" },
+  "build": { "timeoutSeconds": 3600 },
+  "notes": "Not copied: pgfmanual.tex and its 124 \\include'd chapter files and images/ are read from the TeX Live tree (verify.ts puts the tree directory first in TEXINPUTS, so \\graphicspath-relative images and plots/*.table are found by kpathsea); the build writes only into its own scratch directory. The manual says to compile it with LuaLaTeX. imakeidx runs makeindex itself through restricted shell escape at \\printindex, so the restricted policy is needed for the index to appear in the same run. The gnuplot plots use the precomputed plots/*.table files; with unrestricted shell escape pgf would try to run gnuplot, which is not wanted. Weekly only: a full build takes minutes. The page count is for TeX Live 2025 as installed here."
+}

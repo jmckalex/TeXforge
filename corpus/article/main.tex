@@ -1,0 +1,242 @@
+\documentclass[11pt]{article}
+
+\title{Breaking Paragraphs into Lines}
+\author{A Test Document for TeXforge}
+
+\newcommand{\word}[1]{\textsf{#1}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  Every justified paragraph is the answer to a small optimisation problem:
+  where to end each line so that the spaces between words look even. This
+  note describes how compositors solved it by eye, how \TeX{} solves it by
+  arithmetic, and why the second method gives better results. It is also a
+  test document, so it refers forwards and backwards, carries footnotes and
+  floats, and has a table of contents that must be right before it is
+  finished.
+\end{abstract}
+
+\tableofcontents
+
+\section{Introduction}
+\label{sec:intro}
+
+Look at a page of a well-made book and the lines seem to have fallen into
+place by themselves. The left and right edges are straight, the gaps between
+words are about the same width from one line to the next, and few lines end
+with a hyphen. None of this is an accident. Each line ending is a decision,
+and the decisions interact: moving one word down to the next line changes the
+spacing of that line and of every line after it in the paragraph.
+
+For most of the history of printing the decisions were made one line at a
+time, by a compositor who set type until the line was nearly full and then
+judged whether to squeeze in another word, hyphenate it, or spread out what
+was already there. Section~\ref{sec:history} describes that practice. The
+method used by \TeX, which considers the whole paragraph at once, is the
+subject of Section~\ref{sec:algorithm}, which begins on
+page~\pageref{sec:algorithm}; it rests on a model of the page as boxes, glue
+and penalties, introduced in Section~\ref{sec:boxes}. Hyphenation, without
+which no method works well in narrow columns, is treated in
+Section~\ref{sec:hyphenation}, and Section~\ref{sec:beyond} looks at what has
+been added since.
+
+\section{Setting by hand}
+\label{sec:history}
+
+A compositor working at the case held a composing stick, a small adjustable
+tray set to the width of the line. Letters went in one by one, each word
+followed by a space, a blank piece of metal shorter than the letters so that
+it would not print. When the next word would not fit, the compositor had
+three choices. The line could be finished as it stood, with the remaining
+gap shared out among the spaces by swapping thin spaces for thick ones. The
+next word could be divided, if it allowed a division and the line had room
+for the first part and a hyphen. Or, in a pinch, the spaces already in the
+line could be replaced by thinner ones so that one more short word would
+squeeze in.
+
+Good compositors looked ahead. A line that came out loose would often be
+reset so that the next line, which had a long word to deal with, could start
+with a shorter one. But looking ahead was expensive, because resetting meant
+taking type out of the stick and putting it back, and the habit of the trade
+was to settle each line and move on.\footnote{Printers' manuals of the
+nineteenth century are full of advice on spacing, most of it about avoiding
+the faults that line-by-line setting produces: rivers of white running down
+the page, a word of two letters left alone on the last line, and ladders of
+hyphens at the right margin.} The faults this produces are familiar. A run of
+tight lines is followed by a single line so loose that its words seem to
+float apart, and the eye notices that line first.
+
+Machine composition changed the speed but not the method. The Linotype
+operator typed a line on a keyboard, the machine assembled the matrices, and
+when the line was full a bell rang. Spacebands, wedges that could be pushed
+upwards to widen every space in the line at once, justified it
+automatically. The operator still decided, in the moment before the bell,
+where the line would end.
+
+\section{Boxes, glue and penalties}
+\label{sec:boxes}
+
+\TeX{} begins from an abstract description of the material in a paragraph.
+Every character, and every group of characters that must stay together, is a
+\emph{box}: a rectangle with a width, a height and a depth. Between the boxes
+come pieces of \emph{glue}, each with a natural width, an amount it may
+stretch and an amount it may shrink. An interword space in a ten-point roman
+font might have a natural width of $3.33$ points, stretch of $1.67$ and
+shrink of $1.11$.\footnote{The figures are those of Computer Modern Roman at
+ten points. A font designer chooses them, and they differ considerably
+between typefaces: a condensed face wants small spaces that stretch little.}
+Finally there are \emph{penalties}, markers that say how undesirable it
+would be to break the line at a given place. A penalty of $10000$ forbids a
+break; a negative penalty encourages one.
+
+A line break may happen only at glue (when it is preceded by a box) or at a
+penalty, and the material from one break to the next becomes a line. If the
+natural widths of the boxes and glue in a line add up to less than the line
+width, the glue must stretch; if more, it must shrink. The ratio of the
+required stretch to the available stretch is the line's \emph{adjustment
+ratio} $r$, and from it \TeX{} computes the line's \emph{badness}, roughly
+$100r^3$. Table~\ref{tab:badness}, on page~\pageref{tab:badness}, shows how
+quickly the badness grows.
+
+\begin{table}[tbp]
+  \centering
+  \begin{tabular}{rrl}
+    \hline
+    Ratio $r$ & Badness & How the line looks \\
+    \hline
+    $0.00$ & $0$ & spaces at their natural width \\
+    $0.25$ & $2$ & indistinguishable from natural \\
+    $0.50$ & $13$ & slightly open \\
+    $0.75$ & $42$ & noticeably open \\
+    $1.00$ & $100$ & all the stretch used \\
+    $1.26$ & $200$ & loose; \TeX's default tolerance \\
+    $2.15$ & $1000$ & very loose \\
+    $\ge 4.64$ & $10000$ & infinitely bad \\
+    \hline
+  \end{tabular}
+  \caption{Badness as a function of the adjustment ratio, for a line that
+    must stretch. A line that must shrink cannot shrink by more than its
+    glue allows, so its ratio never exceeds one.}
+  \label{tab:badness}
+\end{table}
+
+The cubic is chosen so that small adjustments cost almost nothing and large
+ones cost a great deal. A line stretched to half its capacity is barely worse
+than a perfect one, but a line stretched to twice its capacity is eight times
+worse than one at full capacity. This shape is what lets the algorithm trade
+a little looseness in several lines for the removal of one very loose line,
+which is exactly the trade a careful compositor would make.
+
+\section{The paragraph as a whole}
+\label{sec:algorithm}
+
+Given badness for every possible line, the problem is to choose the sequence
+of breaks that makes the paragraph as good as possible. \TeX{} measures the
+quality of each line by its \emph{demerits},
+\begin{equation}
+  d = (l + b)^2 + p^2,
+  \label{eq:demerits}
+\end{equation}
+where $b$ is the badness, $p$ the penalty at the break, and $l$ a constant,
+the \emph{line penalty}, that makes every extra line cost something. The sum
+of the demerits over all lines is minimised.\footnote{For a negative penalty
+the formula subtracts $p^2$ instead, and a forced break (penalty $-10000$)
+contributes nothing. Further demerits are added when two consecutive lines
+end with hyphens, and when a very loose line follows a very tight one.}
+
+Done naively this would mean trying every combination of breaks, and the
+number of combinations grows exponentially with the length of the paragraph.
+The insight of Donald Knuth and Michael Plass, published in 1981, was that
+the best way of reaching any given break does not depend on what comes after
+it. So the algorithm moves through the paragraph once, keeping a list of
+\emph{active} breakpoints, those from which a line could still reach the
+current position without exceeding the tolerance. At each new legal break it
+asks, for every active breakpoint, what a line from there to here would
+cost, and remembers the cheapest way to arrive. Breakpoints that have fallen
+too far behind to begin a line reaching the current position are dropped
+from the list. At the end of the paragraph the cheapest route is traced back.
+
+In practice the list of active breakpoints stays short, because a line can
+only be so long, and the work is close to linear in the length of the
+paragraph. The method has a striking consequence for anyone who edits a
+\TeX{} document: a change near the end of a paragraph can move the line
+breaks near its beginning. The example of Figure~\ref{fig:widths} shows the
+same text set at two widths; the words that end the first lines differ even
+though the change is the width alone.
+
+\begin{figure}[tbp]
+  \centering
+  \fbox{\parbox{0.42\textwidth}{\small
+    The compositor settled each line in turn, adjusting the spaces until it
+    filled the measure, and never went back to an earlier line unless the
+    result was so poor that it could not be allowed to stand.}}
+  \hfill
+  \fbox{\parbox{0.50\textwidth}{\small
+    The compositor settled each line in turn, adjusting the spaces until it
+    filled the measure, and never went back to an earlier line unless the
+    result was so poor that it could not be allowed to stand.}}
+  \caption{One sentence set at two widths. The breaks are chosen for the
+    paragraph as a whole, so no line of the left setting corresponds to a
+    line of the right one.}
+  \label{fig:widths}
+\end{figure}
+
+This is also why a live preview of a \TeX{} document cannot simply redraw
+the line that was typed in: the whole paragraph must be broken again, and if
+its number of lines changes, so does the position of everything below it on
+the page and, possibly, on every page that follows.
+
+\section{Hyphenation}
+\label{sec:hyphenation}
+
+Even the best breaking algorithm cannot make a narrow column look good if it
+may break only between words. With a measure of thirty characters, a single
+long word such as \word{incomprehensibilities} can force a line to be either
+very loose or very tight. Hyphenation adds legal breakpoints inside words,
+at a penalty, and lets the algorithm use them when they help.
+
+\TeX{} finds the places where a word may be divided with a method due to
+Frank Liang. Instead of a dictionary, it uses a set of \emph{patterns},
+short strings of letters with numbers between them. Odd numbers permit a
+division at that point and even numbers forbid it, and when several patterns
+match the same word the highest number at each position wins. The English
+patterns, a few thousand of them, were derived automatically from a
+hyphenated word list, and they find nearly ninety per cent of the permitted
+divisions while making very few mistakes. Words that the patterns get wrong
+can be listed in an exception dictionary with
+\verb|\hyphenation{ta-ble}|.
+
+Hyphenation has a cost in the algorithm too. Each hyphen carries a penalty,
+\verb|\hyphenpenalty|, normally fifty, and two hyphenated lines in a row
+earn extra demerits, so the algorithm prefers to hyphenate only where it
+removes a really bad line. Looking back at Section~\ref{sec:boxes}, this is
+the penalty mechanism at work: a hyphen is just a discretionary break with a
+price on it.
+
+\section{Since then}
+\label{sec:beyond}
+
+The Knuth--Plass algorithm has been reimplemented many times, in desktop
+publishing programs, in typesetting systems for the web and in at least one
+word processor. Its most interesting extension is Hermann Zapf’s idea, worked
+out in the 1990s, that the letters themselves might stretch a little. If
+every glyph in a line can be widened or narrowed by a percent or two,
+imperceptibly, the spaces need to change much less. \TeX{} engines now
+support this \emph{font expansion}, along with \emph{protrusion}, which lets
+punctuation hang slightly into the margin so that the edge looks straighter
+to the eye.\footnote{Both are available in pdf\TeX{} through the
+\textsf{microtype} package. The corpus document of that name exercises
+them.}
+
+What has not changed is the basic bargain described in
+Section~\ref{sec:algorithm}: consider the whole paragraph, measure the
+quality of every line with a number, and choose the breaks that make the
+total as small as possible. Table~\ref{tab:badness} and
+equation~(\ref{eq:demerits}) are, between them, nearly the whole of the idea.
+The rest is engineering, and the engineering is what makes a page look as if
+nobody had made any decisions at all.
+
+\end{document}

@@ -1,0 +1,33 @@
+\input{tf-setup}
+% Plain text: Latin Modern (Type 1, T1 encoding), sections, a footnote, a
+% table of contents and hyperref links. About ten pages, so that pdfTeX's page
+% tree has more than one level. The keystroke edit is on page 2.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{lipsum}
+\usepackage{hyperref}
+\begin{document}
+\title{A Text Page for the Renderer}
+\author{TeXforge M7a}
+\date{13 December 2026}
+\maketitle
+\tableofcontents
+
+\section{Introduction}\label{sec:intro}
+\lipsum[1-2]
+
+\section{The keystroke paragraph}\label{sec:key}
+\lipsum[3][1-4] \edit{lorem ipsum dolor sit amet} \lipsum[3][5-10]
+\lipsum[4-6]\footnote{A footnote, to have a second size of type on the page.}
+
+\section{Further text}
+See Section~\ref{sec:intro} and Section~\ref{sec:key} on
+page~\pageref{sec:key}. \lipsum[7-14]
+
+\section{More text}
+\textit{\lipsum[15]} \textbf{\lipsum[16]} \lipsum[17-26]
+
+\section{Last text}
+\lipsum[27-40]
+\end{document}

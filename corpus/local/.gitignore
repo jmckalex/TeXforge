@@ -1,0 +1,3 @@
+# The owner's own documents: manifests pointing outside the repository (see corpus/README.md).
+*
+!.gitignore

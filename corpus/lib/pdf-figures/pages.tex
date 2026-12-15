@@ -1,0 +1,15 @@
+% Three pages; page 2 has a crop box smaller than its media box.
+\pdfminorversion=4
+\documentclass{article}
+\usepackage[paperwidth=6cm,paperheight=4cm,margin=5mm]{geometry}
+\usepackage{xcolor}
+\pagestyle{empty}
+\begin{document}
+\centering\color{red}\Huge First\par\normalsize\color{black}page one of three
+\newpage
+\pdfpageattr{/CropBox [20 15 150 100]}
+\centering\color{blue}\Huge Second\par\normalsize\color{black}page two of three
+\newpage
+\pdfpageattr{}
+\centering\color{teal}\Huge Third\par\normalsize\color{black}page three of three
+\end{document}

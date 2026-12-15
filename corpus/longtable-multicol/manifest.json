@@ -1,0 +1,17 @@
+{
+  "name": "longtable-multicol",
+  "title": "Output-routine-heavy packages: longtable and multicol",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 5,
+  "features": ["longtable", "multicol", "column-balancing", "repeated-table-heads", "table-footnote", "booktabs", "array", "input-inside-alignment", "longtable-widths-in-aux"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\begin{multicols}{3}", "\\begin{multicols}{2}", "\\begin{multicols}{4}"] },
+    { "file": "main.tex", "options": ["\\renewcommand{\\arraystretch}{1.25}", "\\renewcommand{\\arraystretch}{1.0}", "\\renewcommand{\\arraystretch}{1.6}"] }
+  ],
+  "notes": "Both packages replace LaTeX's output routine while they are active: multicol to build and balance columns, longtable to break the table across pages with its head and foot repeated. longtable also writes its column widths to the .aux and needs a further pass when they change, so the rerun loop sees it. The table body is read with \\input from elements.tex inside the alignment."
+}

@@ -1,0 +1,79 @@
+% Preview fidelity for LuaTeX (docs/12-testing.md §3, M9 stage B): LuaLaTeX's
+% own fonts and every kind of font its back end writes.
+%  - Latin Modern OpenType (luaotfload, CFF outlines): Type 0, CIDFontType0;
+%  - Computer Modern math (OML, OMS, OMX through pdftex.map): Type 1 fonts
+%    with built-in encodings, with ToUnicode maps (gentounicode=1 and the
+%    glyph names of glyphtounicode.tex: without them LuaTeX makes none);
+%  - Latin Modern in T1 (ec-lmr10 through lm-ec.enc): Type 1, re-encoded,
+%    first used on page 3 (index 2);
+%  - URW Classico (TrueType outlines): Type 0, CIDFontType2, and Times
+%    (virtual fonts over 8r-encoded Type 1 fonts), first used on page 4;
+% hyperref links, a table of contents, footnotes, a nested main loop run
+% from Lua (tex.runtoks) in every section, as in the spike document, and a box
+% resource (a form XObject with Classico in it) saved in the preamble without
+% \immediate, so that page 4 ships it (and SyncTeX nests its sheet in the
+% page's).
+\documentclass{article}
+\usepackage[T1,TU]{fontenc}
+\usepackage{fontspec}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\ifdefined\pdfglyphtounicode\else\protected\def\pdfglyphtounicode{\pdfextension glyphtounicode}\fi
+\input glyphtounicode
+\pdfvariable gentounicode=1
+\newfontfamily\classico{URWClassico-Regular.ttf}
+\newcommand\para{The quick brown fox jumps over the lazy dog, while the
+philosopher considers whether a paragraph, once broken into lines, can ever
+truly be said to be the same paragraph again. Efficient typesetting, it
+turns out, is a matter of difficult office affairs and fjords. }
+\newcommand\filler[1]{\count255=0 \loop\para\advance\count255 1
+  \ifnum\count255<#1\repeat\par}
+\newtoks\mytoks \newcount\nest
+\mytoks={\setbox0\hbox{nested \the\nest}\global\advance\nest by 1 }
+\newcommand\nested{Nested: \directlua{tex.runtoks("mytoks")
+  tex.sprint("lua says " .. tostring(tex.count.nest))}, width \the\wd0.\par}
+\setbox0\hbox{\classico A form: Classico in a box resource.}
+\saveboxresource 0 \edef\formindex{\the\lastsavedboxresourceindex}
+\begin{document}
+\tableofcontents
+\section{Latin Modern OpenType}\label{s:lm}
+\filler{3}
+Shapes: \textit{italic text}, \textbf{bold text}, \textsl{slanted text},
+\textsc{Small Capitals}, \textsf{sans serif}, \texttt{typewriter}, and
+accents: naïve café, Æsop, ß, ø — “quoted”. See Section~\ref{s:ttf} on
+page~\pageref{s:ttf}, and the \hyperlink{target}{hyper target}.
+\nested
+\clearpage
+\section{Mathematics}\label{s:math}
+\filler{1}
+\begin{equation}
+  \alpha+\beta=\gamma, \qquad \int_0^1 x^2\,dx = \frac13, \qquad
+  \sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}, \qquad \sqrt{\pi}
+\end{equation}
+For every $\varepsilon>0$ there is $\delta>0$ with $|f(x)-f(y)|<\varepsilon$
+whenever $\|x-y\|<\delta$; $\nabla\times\mathbf{B} = \mu_0\mathbf{j}$ and
+$\zeta(s)=\prod_p (1-p^{-s})^{-1}$.\footnote{A footnote with $x^2$.}
+\nested
+\clearpage
+\section{Type 1 in T1}\label{s:t1}
+{\fontencoding{T1}\selectfont \filler{2}
+Latin Modern in T1: \textit{italic}, \textbf{bold}, naïve café.\par}
+\filler{2}
+\nested
+\clearpage
+\section{TrueType and Times}\label{s:ttf}
+\hypertarget{target}{This is the hyper target.}
+{\classico \filler{2} Classico, a TrueType font.\par}
+\noindent\useboxresource\formindex\par
+{\fontencoding{T1}\fontfamily{ptm}\selectfont \filler{1}
+Times shapes: \textit{italic}, \textbf{bold}.\par}
+Back to Section~\ref{s:lm} and Section~\ref{s:math}.
+\nested
+\clearpage
+\section{Afterwards}\label{s:after}
+\filler{6}
+{\classico Classico again, on a later page.\par}
+\filler{12}
+\nested
+\filler{12}
+\end{document}

@@ -1,0 +1,18 @@
+# Sentence mode with overflow = keep: a long sentence stays on one line; with break
+# (the default) it is filled with continuation lines one level in.
+settings: column=40
+=== input
+This is a short one. This sentence, however, is very much longer than the column of forty cells. Short again.
+=== fill
+This is a short one. This sentence,
+however, is very much longer than the
+column of forty cells. Short again.
+=== sentence
+This is a short one.
+This sentence, however, is very much
+  longer than the column of forty cells.
+Short again.
+=== sentence overflow=keep
+This is a short one.
+This sentence, however, is very much longer than the column of forty cells.
+Short again.

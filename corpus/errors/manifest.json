@@ -1,0 +1,71 @@
+{
+  "name": "errors",
+  "title": "Recoverable errors of each common kind, one per marked line; and one fatal error",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 2,
+  "features": ["errors", "error-recovery", "diagnostics", "file-line-error", "error-in-input-file", "undefined-reference", "undefined-citation", "multiply-defined-label", "overfull-hbox", "utf8-in-diagnostic"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "expect": {
+    "errors": [
+      { "file": "main.tex", "line": 25, "message": "Undefined control sequence." },
+      { "file": "main.tex", "line": 26, "message": "Undefined control sequence." },
+      { "file": "main.tex", "line": 30, "message": "Missing $ inserted." },
+      { "file": "main.tex", "line": 31, "message": "Double superscript." },
+      { "file": "main.tex", "line": 32, "message": "Misplaced alignment tab character &." },
+      { "file": "main.tex", "line": 34, "message": "Too many }'s." },
+      { "file": "main.tex", "line": 36, "message": "Paragraph ended before \\term was complete." },
+      { "file": "main.tex", "line": 44, "message": "LaTeX Error: Environment centre undefined." },
+      { "file": "main.tex", "line": 46, "message": "LaTeX Error: \\begin{document} ended by \\end{centre}." },
+      { "file": "main.tex", "line": 50, "message": "LaTeX Error: \\begin{itemize} on input line 48 ended by \\end{enumerate}." },
+      { "file": "main.tex", "line": 52, "message": "LaTeX Error: Lonely \\item--perhaps a missing list environment." },
+      { "file": "main.tex", "line": 56, "message": "LaTeX Error: Something's wrong--perhaps a missing \\item." },
+      { "file": "main.tex", "line": 58, "message": "LaTeX Error: There's no line here to end." },
+      { "file": "main.tex", "line": 63, "message": "LaTeX Error: Can be used only in preamble." },
+      { "file": "main.tex", "line": 65, "message": "LaTeX Error: Command \\section already defined." },
+      { "file": "main.tex", "line": 67, "message": "Package xcolor Error: Undefined color `blau'." },
+      { "file": "main.tex", "line": 68, "message": "Illegal unit of measure (pt inserted)." },
+      { "file": "main.tex", "line": 69, "message": "Missing number, treated as zero." },
+      { "file": "main.tex", "line": 71, "message": "Missing \\right. inserted." },
+      { "file": "main.tex", "line": 72, "message": "LaTeX Error: Unicode character ☃ (U+2603)" },
+      { "file": "main.tex", "line": 75, "message": "LaTeX Error: \\verb ended by end of line." },
+      { "file": "included.tex", "line": 3, "message": "Undefined control sequence." }
+    ],
+    "warnings": [
+      "LaTeX Warning: Label `twice' multiply defined.",
+      "LaTeX Warning: Reference `sec:nowhere' on page 2 undefined",
+      "LaTeX Warning: Citation `nobody1999' on page 2 undefined",
+      "Overfull \\hbox (56.11877pt too wide) in paragraph at lines 90--90",
+      "LaTeX Warning: There were multiply-defined labels."
+    ]
+  },
+  "jobs": [
+    {
+      "main": "fatal.tex",
+      "engine": "pdflatex",
+      "pages": 0,
+      "convergent": false,
+      "description": "A fatal error after two pages have shipped: \\input of a file that does not exist.",
+      "expect": {
+        "fatal": {
+          "file": "fatal.tex",
+          "line": 100,
+          "message": "Emergency stop.",
+          "alsoInLog": [
+            "! LaTeX Error: File `chapter-that-does-not-exist.tex' not found.",
+            "End of file on the terminal!",
+            "[2]"
+          ]
+        }
+      }
+    }
+  ],
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\frobnicate{}", "\\TeX{}"] },
+    { "file": "fatal.tex", "options": ["\\input{chapter-that-does-not-exist}", "% \\input{chapter-that-does-not-exist}"] }
+  ],
+  "notes": "Each line marked % ERROR in main.tex causes exactly the error listed for it (two for the misspelt environment, at its \\begin and \\end), plus one in included.tex, which must be attributed to that file (docs/01 §3, docs/03 Diagnostic.file). Interaction is \\scrollmode with no terminal, as in TeXforge (docs/04 §11). fatal.tex ships two pages and then stops at a missing \\input: the file-name prompt meets end of file on the terminal. Native pdfTeX then writes no PDF at all (hence pages: 0), but TeXforge has already delivered the two shipped pages and must keep showing them, with the pages after marked stale (docs/01 §3). Commenting out the \\input (an alternative) lets the run finish, with 3 pages."
+}

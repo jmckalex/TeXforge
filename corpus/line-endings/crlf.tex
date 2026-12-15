@@ -1,0 +1,11 @@
+% This file ends every line with CR LF, as Windows does.
+Typewriters had two separate motions at the end of a line: the carriage
+returned to the left margin, and the platen turned to feed the paper up by
+a line. Teleprinters kept both as separate control characters, carriage
+return and line feed, and sent them as a pair. MS-DOS inherited the pair
+from them, and Windows still writes it.
+
+A line read from this file must not include its carriage return, or every
+line would end with a stray character; and a change that turns one of
+these line ends into a bare line feed shortens the line by one byte
+without changing a word of it.

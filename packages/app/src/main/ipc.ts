@@ -1,0 +1,219 @@
+/**
+ * The privileged side of `window.texforge` (shared/api.ts). Every handler first identifies the
+ * window by its sender, which must be our own page at texforge://app; every path is resolved
+ * inside that window's project; nothing the renderer sends is trusted for its shape.
+ */
+
+import path from 'node:path';
+
+import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+
+import { INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
+import type { TextFormat } from '../shared/text-format.ts';
+import type { CoreHost } from './core-host.ts';
+import { displayUrl, externalUrl } from './external.ts';
+import { listProjectFiles, normalizeFileId, readProjectFile, writeProjectFile } from './files.ts';
+import { absolutePath, outsideOptions } from './outside.ts';
+import { PROJECT_FILE } from './project-settings.ts';
+import { ask, pickSave } from './prompt.ts';
+import { applyRendererPatch, rendererView, type UserSettingsStore } from './settings.ts';
+import type { WindowManager, WindowRecord } from './windows.ts';
+
+export interface IpcContext {
+  windows: WindowManager;
+  settings: UserSettingsStore;
+  core: CoreHost;
+  requestTrust: (record: WindowRecord, kind: TrustKind) => Promise<boolean>;
+}
+
+function isTextFormat(v: unknown): v is TextFormat {
+  if (typeof v !== 'object' || v === null) return false;
+  const f = v as Record<string, unknown>;
+  return (
+    ['utf-8', 'utf-16le', 'utf-16be', 'latin1'].includes(f.encoding as string) &&
+    typeof f.bom === 'boolean' &&
+    ['\n', '\r\n', '\r'].includes(f.eol as string) &&
+    typeof f.mixedEol === 'boolean'
+  );
+}
+
+function isStamp(v: unknown): v is FileStamp {
+  if (typeof v !== 'object' || v === null) return false;
+  const s = v as Record<string, unknown>;
+  return typeof s.mtimeMs === 'number' && typeof s.size === 'number';
+}
+
+export function registerIpc(ctx: IpcContext): void {
+  const { windows, settings, core } = ctx;
+
+  const sender = (event: IpcMainInvokeEvent | IpcMainEvent): WindowRecord => {
+    const record = windows.fromSender(event.sender, event.senderFrame?.url);
+    if (!record) throw new Error('refused: the request did not come from a TeXforge window');
+    return record;
+  };
+  const projectRoot = (record: WindowRecord): string => {
+    if (!record.project) throw new Error('this window has no project');
+    return record.project.root;
+  };
+  const handle = (channel: string, fn: (record: WindowRecord, ...args: unknown[]) => unknown): void => {
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => fn(sender(event), ...args));
+  };
+  const on = (channel: string, fn: (record: WindowRecord, event: IpcMainEvent, ...args: unknown[]) => void): void => {
+    ipcMain.on(channel, (event, ...args: unknown[]) => {
+      let record: WindowRecord;
+      try {
+        record = sender(event);
+      } catch {
+        return;
+      }
+      fn(record, event, ...args);
+    });
+  };
+
+  handle(INVOKE.projectCurrent, (r) => r.project);
+  handle(INVOKE.projectOpenDialog, (r) => windows.pickFolder(r));
+  handle(INVOKE.projectOpenRecent, async (r, root) => {
+    if (typeof root !== 'string' || !settings.get().recentProjects.includes(root)) {
+      throw new Error('refused: not a recent project');
+    }
+    await windows.openFolder(root, r);
+  });
+  handle(INVOKE.projectRecent, () => [...settings.get().recentProjects]);
+  handle(INVOKE.projectFiles, (r) => listProjectFiles(projectRoot(r)));
+  // The renderer may ask for the question to be put to the user; only the user's answer, in
+  // main's own dialog, gives the right, and main keeps it (programs.ts, settings.ts).
+  handle(INVOKE.projectRequestTrust, (r, kind) => {
+    if (kind !== 'programs') throw new Error('refused: unknown permission');
+    return ctx.requestTrust(r, kind);
+  });
+  // Files outside the project (outside.ts): the renderer may ask what can be offered and ask for
+  // the question; only the user's answer in main's dialog adds a grant. Removing needs no question.
+  handle(INVOKE.projectOutsideOptions, (r, raw) => {
+    projectRoot(r);
+    const p = absolutePath(raw);
+    if (!p) throw new Error('refused: not an absolute path');
+    return outsideOptions(p);
+  });
+  handle(INVOKE.projectAllowOutside, (r, raw, scope) => {
+    projectRoot(r);
+    const p = absolutePath(raw);
+    if (!p) throw new Error('refused: not an absolute path');
+    if (scope !== 'file' && scope !== 'folder') throw new Error('refused: unknown scope');
+    return windows.allowOutside(r, p, scope);
+  });
+  handle(INVOKE.projectOutsideList, (r) => windows.outside.list(projectRoot(r)));
+  handle(INVOKE.projectRemoveOutside, (r, raw) => {
+    projectRoot(r);
+    const p = absolutePath(raw);
+    if (!p) throw new Error('refused: not an absolute path');
+    return windows.removeOutside(r, p);
+  });
+
+  handle(INVOKE.projectSetWrapMode, async (r, mode) => {
+    if (mode !== 'fill' && mode !== 'sentence' && mode !== 'off') throw new Error('refused: unknown wrap mode');
+    projectRoot(r);
+    await windows.setWrapMode(r, mode);
+  });
+  handle(INVOKE.projectExportDialog, async (r) => {
+    const root = projectRoot(r);
+    const stem = path.posix.basename(r.project?.main ?? 'document.tex').replace(/\.[^.]*$/, '');
+    const options = {
+      title: 'Export PDF',
+      buttonLabel: 'Export',
+      defaultPath: path.join(root, `${stem}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      properties: ['createDirectory' as const, 'showOverwriteConfirmation' as const],
+    };
+    const chosen = await pickSave(windows.headless, 'export', r.win, options);
+    if (!chosen || !path.isAbsolute(chosen)) return null;
+    const to = path.extname(chosen).toLowerCase() === '.pdf' ? chosen : `${chosen}.pdf`;
+    r.exports.add(to);
+    return to;
+  });
+  handle(INVOKE.shellOpenExternal, async (r, raw) => {
+    const url = externalUrl(raw);
+    if (!url) return 'refused';
+    if (!windows.prompts || r.win.isDestroyed()) {
+      console.warn(`texforge: link not opened (no prompts in this mode): ${url.href}`);
+      return 'refused';
+    }
+    const mail = url.protocol === 'mailto:';
+    const response = await ask(windows.headless, 'link', r.win, {
+      type: 'question',
+      message: mail ? 'Write an email to this address?' : 'Open this link in your browser?',
+      detail: displayUrl(url),
+      buttons: [mail ? 'Open Mail' : 'Open', 'Copy Address', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    if (response === 0) {
+      await shell.openExternal(url.href);
+      return 'opened';
+    }
+    if (response === 1) {
+      clipboard.writeText(mail ? url.href.replace(/^mailto:/, '') : url.href);
+      return 'copied';
+    }
+    return 'cancelled';
+  });
+  handle(INVOKE.shellReveal, (r, p) => {
+    if (typeof p !== 'string' || !r.exports.has(p)) return false;
+    shell.showItemInFolder(p);
+    return true;
+  });
+
+  handle(INVOKE.fsRead, (r, rel) => {
+    if (typeof rel !== 'string') throw new Error('refused: path must be a string');
+    return readProjectFile(projectRoot(r), rel);
+  });
+  handle(INVOKE.fsWrite, (r, rel, text, format, expect) => {
+    if (typeof rel !== 'string' || typeof text !== 'string') throw new Error('refused: bad arguments');
+    if (format !== null && !isTextFormat(format)) throw new Error('refused: bad format');
+    if (expect !== null && !isStamp(expect)) throw new Error('refused: bad stamp');
+    return writeProjectFile(projectRoot(r), rel, text, format, expect).then(async (result) => {
+      // The watcher must not report this save back as a change made by another program.
+      if (result.ok) r.watcher?.ownWrite(normalizeFileId(rel), result.stamp);
+      // The project's settings were edited in the editor: they apply at once.
+      if (result.ok && normalizeFileId(rel) === PROJECT_FILE) await windows.refreshProject(r).catch((err) => console.error(err));
+      return result;
+    });
+  });
+
+  handle(INVOKE.settingsGet, () => rendererView(settings.get()));
+  handle(INVOKE.settingsSet, async (_r, patch) => {
+    await settings.update((s) => {
+      applyRendererPatch(s, (patch ?? {}) as Parameters<typeof applyRendererPatch>[1]);
+    });
+    return rendererView(settings.get());
+  });
+
+  on(SEND.coreConnect, (r, event) => {
+    if (r.project) core.connect(r.id, r.project.root, event.sender);
+  });
+  on(SEND.windowSetDirty, (r, _event, dirty) => {
+    r.dirty = dirty === true;
+    if (process.platform === 'darwin' && !r.win.isDestroyed()) r.win.setDocumentEdited(r.dirty);
+  });
+  on(SEND.windowCloseAfterSave, (r) => windows.closeAfterSave(r));
+  // File → Close Tab with one tab or none: the window closes by the ordinary path (the prompt about unsaved changes included)
+  on(SEND.windowClose, (r) => {
+    if (!r.win.isDestroyed()) r.win.close();
+  });
+}
+
+/**
+ * Ask the user, in main's own dialog, to give a project a right, and keep it: running programs in
+ * main's grant store (programs.ts). Then the window gets the new build settings. (Reading files
+ * outside the project is asked path by path: `WindowManager.allowOutside`.)
+ */
+export async function requestTrust(
+  windows: WindowManager,
+  settings: UserSettingsStore,
+  record: WindowRecord,
+  kind: TrustKind,
+): Promise<boolean> {
+  void settings;
+  if (!record.project || !windows.prompts || record.win.isDestroyed()) return false;
+  if (kind === 'programs') return windows.allowPrograms(record);
+  return false;
+}

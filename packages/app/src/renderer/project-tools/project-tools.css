@@ -1,0 +1,376 @@
+/* The project tools (renderer/project-tools/): Find in Project, the word count. */
+
+/* ---------------------------------------------------------------- Find in Project */
+
+.tf-find {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 8px 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.tf-find-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tf-find-input {
+  font: inherit;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-pane);
+  color: var(--fg);
+}
+
+.tf-find-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  outline-offset: -1px;
+}
+
+.tf-find-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.tf-find-spacer {
+  flex: 1;
+}
+
+.tf-find-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tf-find-opt input {
+  margin: 0;
+}
+
+.tf-find-button {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tf-find-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.tf-find-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.tf-find-button.small {
+  font-size: 10.5px;
+  padding: 0 5px;
+}
+
+.tf-find-summary,
+.tf-find-limits,
+.tf-find-more {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 0;
+}
+
+.tf-find-summary[data-state='error'] {
+  color: var(--error);
+}
+
+.tf-find-note,
+.tf-find-confirm,
+.tf-find-undo {
+  padding: 5px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tf-find-note {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+
+.tf-find-confirm,
+.tf-find-undo {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.tf-find-note[hidden],
+.tf-find-confirm[hidden],
+.tf-find-undo[hidden] {
+  display: none;
+}
+
+.tf-find-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tf-find-file-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.tf-find-toggle {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.tf-find-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.tf-find-count {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-find-tag {
+  font-weight: 400;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+  color: var(--muted);
+}
+
+.tf-find-matches[hidden] {
+  display: none;
+}
+
+.tf-find-match {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 1px 4px 1px 16px;
+  cursor: pointer;
+  border-radius: 3px;
+  min-width: 0;
+}
+
+.tf-find-match:hover,
+.tf-find-match:focus {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: none;
+}
+
+.tf-find-line {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 2.5em;
+  text-align: right;
+  font-size: 11px;
+}
+
+.tf-find-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.tf-find-hit {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
+del.tf-find-hit {
+  background: color-mix(in srgb, var(--error) 22%, transparent);
+}
+
+.tf-find-ins {
+  text-decoration: none;
+  background: color-mix(in srgb, #2e9e44 26%, transparent);
+  border-radius: 2px;
+}
+
+.tf-find-one {
+  visibility: hidden;
+  font: inherit;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.tf-find-match:hover .tf-find-one,
+.tf-find-match:focus-within .tf-find-one {
+  visibility: visible;
+}
+
+/* ---------------------------------------------------------------- the word count */
+
+.tf-wc-status {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-wc-status:hover {
+  color: var(--fg);
+}
+
+.tf-wc-popup {
+  position: fixed;
+  z-index: 50;
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-pane);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  font-size: 12px;
+}
+
+.tf-wc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tf-wc-close {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.tf-wc-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+
+.tf-wc-popup table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tf-wc-popup th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-pane);
+  text-align: right;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tf-wc-popup th:first-child {
+  text-align: left;
+}
+
+.tf-wc-popup td {
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.tf-wc-popup td:first-child {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tf-wc-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-wc-link {
+  cursor: pointer;
+}
+
+.tf-wc-link:hover {
+  text-decoration: underline;
+}
+
+.tf-wc-popup tr.current td {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  font-weight: 600;
+}
+
+.tf-wc-popup tr.current td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.tf-wc-popup tfoot td {
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+  padding-top: 4px;
+}
+
+.tf-wc-note {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 11px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------------------------------------------------------------- change marks (packages/editor project-tools/changes.ts) */
+
+:root {
+  --tf-git-added: #2e9e44;
+  --tf-git-changed: #2f6fde;
+  --tf-git-deleted: #c62828;
+}
+
+:root[data-theme='dark'] {
+  --tf-git-added: #4cc263;
+  --tf-git-changed: #6ea0ff;
+  --tf-git-deleted: #ff6b6b;
+}

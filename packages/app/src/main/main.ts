@@ -1,0 +1,144 @@
+/**
+ * Electron main process (docs/02 §1, docs/11 §2–3): windows, menus, dialogs; starts the core;
+ * owns nothing live. Bundled to out/main.cjs.
+ */
+
+import { statSync } from 'node:fs';
+import path from 'node:path';
+
+import { app, session, type Session } from 'electron';
+
+import { APP_ORIGIN } from '../shared/api.ts';
+import { handleAppScheme, registerAppScheme } from './app-protocol.ts';
+import { CoreHost } from './core-host.ts';
+import { registerIpc, requestTrust } from './ipc.ts';
+import { foldersFromArgv, readLaunch } from './launch.ts';
+import { installMenu } from './menu.ts';
+import { registerCommandIpc } from './commands-ipc.ts';
+import { registerProjectTools } from './project-tools/index.ts';
+import { registerAssist, spellDownloadAllowed } from './assist/index.ts';
+import { PaletteManager } from './palette.ts';
+import { setMainCommandContext } from './registry-menu.ts';
+import { lockResources } from './packaged-resources.ts';
+import { refuseDebugging } from './release-guard.ts';
+import { UserSettingsStore } from './settings.ts';
+import { WindowManager } from './windows.ts';
+
+// A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
+if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
+// Packaged: the core's engine, tools and data come from Contents/Resources/tex only (no override).
+if (app.isPackaged) lockResources(process.env, process.resourcesPath);
+const launch = readLaunch(process.argv, process.env, app.isPackaged);
+if (launch.userData) app.setPath('userData', launch.userData);
+// Headless: no Dock icon and no activation, from the first moment.
+if (launch.headless && process.platform === 'darwin') app.setActivationPolicy('accessory');
+registerAppScheme();
+
+let windows: WindowManager | null = null;
+let core: CoreHost | null = null;
+
+/** The renderer may load nothing from the network or the disk: everything comes from texforge://. */
+function lockDown(ses: Session): void {
+  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'ftp://*/*', 'file://*/*'] },
+    // the one exception: off the Mac, with spelling on, Chromium's Hunspell dictionaries (main/assist/spelling.ts)
+    (details, callback) => callback({ cancel: !spellDownloadAllowed(details.url) }),
+  );
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-navigate', (e) => e.preventDefault());
+  contents.on('will-redirect', (e) => e.preventDefault());
+  contents.on('will-attach-webview', (e) => e.preventDefault());
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+});
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv, cwd) => {
+    if (!windows) return;
+    const folders = foldersFromArgv(argv, app.isPackaged, cwd);
+    if (folders.length === 0) {
+      const w = windows.all()[0];
+      if (w && !launch.headless) w.win.show();
+      return;
+    }
+    for (const f of folders) void windows.openFolder(f, null);
+  });
+
+  app.on('before-quit', () => windows?.setQuitting(true));
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' || launch.headless) app.quit();
+  });
+  app.on('will-quit', () => core?.stop());
+  // macOS: a .tex file or a folder opened with TeXforge (Finder, the Dock, `open -a`) opens its
+  // project, the folder itself or the one holding the file; queued until the windows exist.
+  const opened: string[] = [];
+  app.on('open-file', (event, file) => {
+    event.preventDefault();
+    const folder = statSync(file, { throwIfNoEntry: false })?.isDirectory() ? file : path.dirname(file);
+    if (windows) void windows.openFolder(folder, null);
+    else opened.push(folder);
+  });
+
+  void app.whenReady().then(async () => {
+    lockDown(session.defaultSession);
+    handleAppScheme(path.join(__dirname, 'renderer'));
+
+    const userData = app.getPath('userData');
+    const settings = await UserSettingsStore.load(userData);
+    for (const p of settings.loadProblems) console.warn(`texforge settings: ${p}`);
+
+    const coreHost = new CoreHost({
+      modulePath: path.join(__dirname, 'core.cjs'),
+      dataDir: userData,
+      broadcast: (state) => windows?.broadcast('core-state', state),
+      log: (line) => console.log(`texforge: ${line}`),
+    });
+    core = coreHost;
+    const wm = new WindowManager({
+      preload: path.join(__dirname, 'preload.cjs'),
+      headless: launch.headless,
+      settings,
+      core: coreHost,
+      devTools: !app.isPackaged,
+    });
+    windows = wm;
+    wm.onQuitRequest(() => app.quit());
+
+    const trust = (record: Parameters<typeof requestTrust>[2], kind: Parameters<typeof requestTrust>[3]) =>
+      requestTrust(wm, settings, record, kind);
+    registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust });
+    // the command registry's main side: the symbol palette, main's commands, their IPC (docs/11 §5a–b)
+    const palette = new PaletteManager({ windows: wm, settings, preload: path.join(__dirname, 'palette-preload.cjs'), devTools: !app.isPackaged });
+    setMainCommandContext({ windows: wm, settings, palette });
+    registerCommandIpc({ windows: wm, palette });
+    // Find in Project, change marks from git, the preview's view per project (handover/project-tools.md)
+    registerProjectTools({ windows: wm, settings, dir: path.dirname(settings.file), workerFile: path.join(__dirname, 'project-search-worker.cjs') });
+    // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
+    registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs') });
+    // About TeXforge (the app menu): version, licence, and where the notices are (docs/11 §6).
+    const notices = app.isPackaged ? process.resourcesPath : 'the repository';
+    app.setAboutPanelOptions({
+      applicationName: 'TeXforge',
+      applicationVersion: app.getVersion(),
+      credits: `Free software under the GNU AGPL, version 3 or later (LICENSE). Third-party components and their licences: NOTICES and LICENSES.chromium.html, in ${notices}.`,
+    });
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings });
+
+    coreHost.start();
+    if (launch.folders.length > 0) {
+      for (const f of launch.folders) await wm.openFolder(f, null);
+    }
+    for (const f of opened.splice(0)) await wm.openFolder(f, null);
+    if (wm.all().length === 0) wm.create();
+
+    app.on('activate', () => {
+      if (wm.all().length === 0) wm.create();
+    });
+    console.log(`texforge: ready (${APP_ORIGIN}, user data ${userData}${launch.headless ? ', headless' : ''})`);
+  });
+}

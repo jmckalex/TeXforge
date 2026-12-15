@@ -1,0 +1,13 @@
+{
+  "name": "hello",
+  "title": "The smallest LaTeX document",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 1,
+  "features": ["latex", "single-file"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "notes": "Four lines. The first document every package runs: M1 parity, sliced equals whole with a countdown of 1."
+}

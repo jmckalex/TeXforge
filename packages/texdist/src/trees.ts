@@ -1,0 +1,407 @@
+/**
+ * The tree service (docs/10 §1–2): which trees the engines see, in which order, their
+ * fingerprints, and the generated texmf.cnf that names them.
+ *
+ * The engines see the trees as /t/0, /t/1, …. /t/0 is a small in-memory tree holding only
+ * `web2c/texmf.cnf` (the engine's TEXMFCNF is /t/0/web2c); /t/1 is the per-user tree; then the
+ * machine's TeX Live trees in TEXMF order, or the built-in tree. The generated texmf.cnf puts
+ * TeXforge's settings first and the base configuration after them: kpathsea takes the first
+ * definition of a name, so ours win and every search path not named comes from TeX Live's own
+ * file, unchanged.
+ */
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as nodePath from 'node:path';
+import type { vfs } from '@texforge/core';
+import { FilesDisk } from './hash.ts';
+import { Cnf, shellEscapeCommands } from './cnf.ts';
+import { ConfinedDisk } from './confined-disk.ts';
+import { findTexLive } from './discover.ts';
+import type { Discovery, FoundTree, TexLiveInstall, TreeRole } from './discover.ts';
+import { parseLsR } from './lsr.ts';
+import type { LsRIndex } from './lsr.ts';
+import { builtinTreeDir } from './mptikz.ts';
+import { texdistDir } from './locate.ts';
+import { dataLayout, nodeHost } from './platform.ts';
+import type { HostEnv } from './platform.ts';
+import { ensureUserTree, readUserTreeState, userTreeFingerprint } from './usertree.ts';
+
+type DiskSource = vfs.DiskSource;
+
+export type ShellEscapeLevel = 'off' | 'restricted' | 'full';
+
+/** The engine path of the generated texmf.cnf's directory (the engines' TEXMFCNF). */
+export const CNF_DIR = '/t/0/web2c';
+/** The engines' writable cache tree (docs/04 §4.2). */
+export const CACHE_ROOT = '/v';
+
+/** Found when first needed, not while loading: inside a CommonJS bundle there is no import.meta.url. */
+const baseCnfFile = (): string => nodePath.join(texdistDir(), 'data', 'texmf-tl2025.cnf');
+
+export interface TreeEntry {
+  /** n in /t/n. */
+  index: number;
+  enginePath: string;
+  role: TreeRole;
+  /** Where it is on disk; null for the in-memory config tree. */
+  hostPath: string | null;
+  source: DiskSource;
+  fingerprint: string;
+  /** Searched only through its ls-R (`!!`). */
+  dbOnly: boolean;
+  hasLsR: boolean;
+}
+
+export interface CnfSettings {
+  /** The effective policy (a `full` request not granted is `restricted`). Default 'restricted'. */
+  shellEscape?: ShellEscapeLevel;
+  /**
+   * For the engines only, by program name (ENGINE_PROGRAMS): default 10000, so that log lines are
+   * not broken for parsing (docs/10 §1). Not for every program: BibTeX wraps the `.bbl` at
+   * max_print_line, and its output must stay byte-identical to TeX Live's.
+   */
+  maxPrintLine?: number;
+  /** Memory parameters the formats were built with (main_memory, …). Default: the base file's. */
+  memory?: Record<string, string | number>;
+  /** Further definitions, placed before the base (TEXFORMATS for the format cache, OSFONTDIR, …). */
+  extra?: Record<string, string>;
+}
+
+/** The program names the engines run under (kpathsea's progname), for engine-only settings. */
+export const ENGINE_PROGRAMS = ['tex', 'etex', 'pdftex', 'pdfetex', 'latex', 'pdflatex', 'luatex', 'dviluatex', 'lualatex', 'dvilualatex', 'luahbtex', 'luahblatex'];
+
+export interface CnfBase {
+  /** Where it came from, for the comment in the generated file. */
+  label: string;
+  text: string;
+}
+
+/** sha256 of the parts, hex, prefixed. */
+function hashParts(prefix: string, ...parts: Array<string | Uint8Array>): string {
+  const h = createHash('sha256');
+  for (const p of parts) {
+    const b = typeof p === 'string' ? Buffer.from(p, 'utf8') : p;
+    h.update(`${b.length}:`);
+    h.update(b);
+  }
+  return `${prefix}:${h.digest('hex').slice(0, 32)}`;
+}
+
+/**
+ * A tree's fingerprint from its contents (docs/10 §2): the hash of its ls-R, or for a tree
+ * without one (a TEXMFHOME, usually small) the hash of a listing of names, sizes and times.
+ */
+export function treeContentFingerprint(host: HostEnv, dir: string, limit = 50_000): string {
+  const lsr = host.fs.readFile(host.path.join(dir, 'ls-R'));
+  if (lsr) return hashParts('lsr', lsr);
+  const lines: string[] = [];
+  const walk = (rel: string) => {
+    if (lines.length >= limit) return;
+    const abs = rel ? host.path.join(dir, rel) : dir;
+    for (const n of host.fs.readdir(abs) ?? []) {
+      if (lines.length >= limit) return;
+      const r = rel ? `${rel}/${n}` : n;
+      const st = host.fs.stat(host.path.join(abs, n));
+      if (!st) continue;
+      lines.push(`${r}\t${st.kind}\t${st.size}\t${Math.floor(st.mtimeMs)}`);
+      if (st.kind === 'dir' && !n.startsWith('.')) walk(r);
+    }
+  };
+  walk('');
+  return hashParts('walk', lines.join('\n'), lines.length >= limit ? 'truncated' : '');
+}
+
+/** The TeX Live part of every tree's fingerprint: tlpkg/texlive.tlpdb's time and size (docs/10 §2). */
+export function tlpdbStamp(host: HostEnv, tl: TexLiveInstall): string {
+  if (!tl.tlpdb) return 'no-tlpdb';
+  const st = host.fs.stat(tl.tlpdb);
+  return st ? `${Math.floor(st.mtimeMs)}:${st.size}` : 'no-tlpdb';
+}
+
+/**
+ * The texmf.cnf the engines are given (docs/10 §1): TeXforge's definitions (the trees, the
+ * writable cache, no mktex, openout_any = p, the shell-escape level, max_print_line, memory),
+ * then the base configuration.
+ */
+export function generateTexmfCnf(trees: readonly TreeEntry[], bases: readonly CnfBase[], settings: CnfSettings = {}): string {
+  const real = trees.filter((t) => t.index > 0);
+  const absent = '/t/0/absent';
+  const first = (...roles: TreeRole[]) => roles.map((r) => real.find((t) => t.role === r)).find(Boolean)?.enginePath;
+  const dist = first('dist', 'builtin', 'settings', 'main') ?? absent;
+  const main = first('main') ?? dist;
+  const user = first('user') ?? absent;
+  const local = first('local') ?? user;
+  const lines: string[] = [
+    '% texmf.cnf generated by TeXforge (docs/10-tex-distribution.md §1). Do not edit.',
+    '% The definitions before the base file win: kpathsea takes the first definition of a name.',
+    '% Trees:',
+    ...real.map((t) => `%   ${t.enginePath}  ${t.role.padEnd(9)} ${t.hasLsR ? 'ls-R' : 'no ls-R'}  ${t.fingerprint}`),
+    `TEXMFCNF = ${CNF_DIR}`,
+    'TEXMFROOT = /t',
+    `TEXMFDIST = ${dist}`,
+    `TEXMFMAIN = ${main}`,
+    `TEXMFLOCAL = ${local}`,
+    `TEXMFHOME = ${user}`,
+    `TEXMFSYSCONFIG = ${first('sysconfig') ?? absent}`,
+    `TEXMFSYSVAR = ${first('sysvar') ?? absent}`,
+    `TEXMFVAR = ${CACHE_ROOT}/texmf-var`,
+    `TEXMFCONFIG = ${CACHE_ROOT}/texmf-config`,
+    `TEXMFCACHE = ${CACHE_ROOT}/texmf-var`,
+    `VARTEXFONTS = ${CACHE_ROOT}/texmf-var/fonts`,
+    'TEXMFAUXTREES = {}',
+    `TEXMF = {${real.map((t) => (t.dbOnly ? '!!' : '') + t.enginePath).join(',')}}`,
+    `TEXMFDBS = {${real.filter((t) => t.hasLsR).map((t) => '!!' + t.enginePath).join(',')}}`,
+    `SYSTEXMF = ${real.filter((t) => t.role !== 'user' && t.role !== 'home').map((t) => t.enginePath).join(';') || absent}`,
+    'TEXMFDOTDIR = .',
+    '% Nothing may write into a tree, and nothing may start a program to make a file.',
+    'MKTEXTEX = 0',
+    'MKTEXPK = 0',
+    'MKTEXTFM = 0',
+    'MKTEXMF = 0',
+    'MKTEXFMT = 0',
+    'MKOCP = 0',
+    'MKOFM = 0',
+    'openin_any = a',
+    'openout_any = p',
+    // kpathsea's case-insensitive fallback lists the directory after every miss: with `.` first in
+    // every path, a listing of the project folder for each file a document looks for and lacks.
+    // The VFS must journal a listing (a file created later could match), so any new name in the
+    // project folder, the first .aux included, would invalidate the run back to the first miss,
+    // during the preamble. Off, as it is in effect on macOS's and Windows's case-insensitive file
+    // systems (docs/05 §4).
+    'texmf_casefold_search = 0',
+    `shell_escape = ${{ off: 'f', restricted: 'p', full: 't' }[settings.shellEscape ?? 'restricted']}`,
+    ...ENGINE_PROGRAMS.map((p) => `max_print_line.${p} = ${settings.maxPrintLine ?? 10000}`),
+  ];
+  for (const [k, v] of Object.entries(settings.memory ?? {})) lines.push(`${k} = ${v}`);
+  for (const [k, v] of Object.entries(settings.extra ?? {})) lines.push(`${k} = ${v}`);
+  let out = lines.join('\n') + '\n';
+  for (const b of bases) out += `\n% ---------------------------------------------------------------- base: ${b.label}\n${b.text}\n`;
+  return out;
+}
+
+export interface OpenTreesOptions {
+  host?: HostEnv;
+  /** A tree or TeX Live root named in settings; default `TEXFORGE_TEXMF`. */
+  settingsPath?: string | null;
+  /** The per-user tree. Default: under the data directory (docs/10 §8). null: none. */
+  userTree?: string | null;
+  /** Create the per-user tree if missing. Default true. */
+  createUserTree?: boolean;
+  /** The built-in tree. Default: mp-tikz-wasm's build/texmf, via MPTIKZ_DIR (development only). */
+  builtinTree?: string | null;
+  /**
+   * The bundled TeX Live texmf.cnf, the base for trees that bring none. Default
+   * `<texdist>/data/texmf-tl2025.cnf` (development only: a session passes its resources').
+   */
+  baseCnfFile?: string;
+  /** 'builtin': ignore any TeX Live (as if hidden). Default 'auto'. */
+  prefer?: 'auto' | 'builtin';
+  /** Do not look for kpsewhich on the PATH. */
+  ignorePath?: boolean;
+  /** A discovery already made (skips findTexLive). */
+  discovery?: Discovery;
+  cnf?: CnfSettings;
+}
+
+/** The trees one session uses, with their fingerprints and generated texmf.cnf. */
+export class TreeSet {
+  readonly kind: 'texlive' | 'builtin' | 'settings' | 'none';
+  readonly trees: readonly TreeEntry[];
+  readonly texlive: TexLiveInstall | null;
+  readonly discovery: Discovery;
+  readonly bases: readonly CnfBase[];
+  readonly settings: CnfSettings;
+  readonly texmfCnf: string;
+  readonly host: HostEnv;
+
+  constructor(init: { kind: TreeSet['kind']; trees: TreeEntry[]; texlive: TexLiveInstall | null; discovery: Discovery; bases: CnfBase[]; settings: CnfSettings; host: HostEnv }) {
+    this.kind = init.kind;
+    this.texlive = init.texlive;
+    this.discovery = init.discovery;
+    this.bases = init.bases;
+    this.settings = init.settings;
+    this.host = init.host;
+    const real = init.trees.filter((t) => t.index > 0);
+    this.texmfCnf = generateTexmfCnf(real, init.bases, init.settings);
+    const cnfBytes = new TextEncoder().encode(this.texmfCnf);
+    const config: TreeEntry = {
+      index: 0,
+      enginePath: '/t/0',
+      role: 'config',
+      hostPath: null,
+      source: new FilesDisk({ 'web2c/texmf.cnf': cnfBytes }),
+      fingerprint: hashParts('cnf', cnfBytes),
+      dbOnly: false,
+      hasLsR: false,
+    };
+    this.trees = [config, ...real];
+  }
+
+  /** For `createHost({ trees, treeFingerprints })`. */
+  get sources(): DiskSource[] {
+    return this.trees.map((t) => t.source);
+  }
+
+  get fingerprints(): string[] {
+    return this.trees.map((t) => t.fingerprint);
+  }
+
+  /** One fingerprint for the whole set: everything cached against the trees is keyed by it. */
+  get fingerprint(): string {
+    return hashParts('trees', ...this.fingerprints);
+  }
+
+  /** The environment the engines and wasm tools need. */
+  get env(): Record<string, string> {
+    return { TEXMFCNF: CNF_DIR };
+  }
+
+  get userTree(): TreeEntry | null {
+    return this.trees.find((t) => t.role === 'user') ?? null;
+  }
+
+  /** The base configuration, merged (host side), e.g. for `shell_escape_commands`. */
+  baseCnf(): Cnf {
+    const c = new Cnf();
+    for (const b of this.bases) c.add(b.text, b.label);
+    return c;
+  }
+
+  /** TeX Live's restricted list, read from the tree's texmf.cnf (docs/10 §6). */
+  get shellEscapeCommands(): string[] {
+    return shellEscapeCommands(this.engineCnf('pdftex'));
+  }
+
+  /** The configuration as the engines read it (engine paths), for a program name. */
+  engineCnf(progname = 'kpsewhich', engine = ''): Cnf {
+    return new Cnf({ progname, engine, separator: ':', home: '/home' }).add(this.texmfCnf, `${CNF_DIR}/texmf.cnf`);
+  }
+
+  /** The same trees with another shell-escape level (only /t/0 changes). */
+  withSettings(settings: CnfSettings): TreeSet {
+    return new TreeSet({ kind: this.kind, trees: [...this.trees], texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: { ...this.settings, ...settings }, host: this.host });
+  }
+
+  /**
+   * The same trees with the per-user tree's fingerprint read again: after the installer changed
+   * it (docs/10 §4, step 4: the session restarts with the new fingerprint).
+   */
+  reopened(): TreeSet {
+    const trees = this.trees.filter((t) => t.index > 0).map((t) => {
+      if (t.role !== 'user' || !t.hostPath) return t;
+      const state = readUserTreeState(t.hostPath);
+      const hasLsR = this.host.fs.stat(this.host.path.join(t.hostPath, 'ls-R'))?.kind === 'file';
+      return { ...t, fingerprint: state ? userTreeFingerprint(state) : t.fingerprint, hasLsR, dbOnly: hasLsR };
+    });
+    return new TreeSet({ kind: this.kind, trees, texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: this.settings, host: this.host });
+  }
+
+  #lsr = new Map<number, LsRIndex | null>();
+
+  /** A tree's parsed ls-R (host side), or null. */
+  lsR(index: number): LsRIndex | null {
+    if (this.#lsr.has(index)) return this.#lsr.get(index)!;
+    const t = this.trees[index];
+    const b = t?.source.read('ls-R') ?? null;
+    const ix = b ? parseLsR(new TextDecoder().decode(b)) : null;
+    this.#lsr.set(index, ix);
+    return ix;
+  }
+
+  /** Whether a file of this name is in any tree but the per-user one (ls-R), for the installer. */
+  hasBasename(name: string): boolean {
+    return this.trees.some((t) => t.index > 0 && t.role !== 'user' && !!this.lsR(t.index)?.has(name));
+  }
+
+  /** The first file of a name in the trees after the per-user one, by ls-R: [host path, bytes]. */
+  findInBaseTrees(name: string, preferDir?: (dir: string) => boolean): { path: string; bytes: Uint8Array } | null {
+    for (const t of this.trees) {
+      if (t.index === 0 || t.role === 'user') continue;
+      const dirs = this.lsR(t.index)?.get(name);
+      if (!dirs?.length) continue;
+      const dir = dirs.find((d) => preferDir?.(d)) ?? dirs[0]!;
+      const rel = dir ? `${dir}/${name}` : name;
+      const bytes = t.source.read(rel);
+      if (bytes) return { path: t.hostPath ? this.host.path.join(t.hostPath, ...rel.split('/')) : `${t.enginePath}/${rel}`, bytes };
+    }
+    return null;
+  }
+
+  /** The host path of an engine path under a tree, or null (config tree, or not a tree path). */
+  hostPathOf(enginePath: string): string | null {
+    const m = /^\/t\/(\d+)(?:\/(.*))?$/.exec(enginePath);
+    if (!m) return null;
+    const t = this.trees[Number(m[1])];
+    if (!t?.hostPath) return null;
+    return m[2] ? this.host.path.join(t.hostPath, ...m[2].split('/')) : t.hostPath;
+  }
+}
+
+function readText(host: HostEnv, p: string): string | null {
+  const b = host.fs.readFile(p);
+  return b ? new TextDecoder().decode(b) : null;
+}
+
+/** The bundled TeX Live 2025 texmf.cnf: the base for trees that bring none. */
+export function bundledBaseCnf(file: string = baseCnfFile()): CnfBase {
+  return { label: 'TeX Live 2025 texmf.cnf (bundled)', text: fs.readFileSync(file, 'utf8') };
+}
+
+/**
+ * Open the trees for a session (docs/10 §1): settings, else TeX Live, else the built-in tree;
+ * the per-user tree on top of each.
+ */
+export function openTrees(options: OpenTreesOptions = {}): TreeSet {
+  const host = options.host ?? nodeHost();
+  const discovery: Discovery =
+    options.prefer === 'builtin'
+      ? { kind: 'none', searched: ['TeX Live ignored: built-in tree preferred'] }
+      : options.discovery ?? findTexLive(host, { ...(options.settingsPath !== undefined ? { settingsPath: options.settingsPath } : {}), ...(options.ignorePath ? { ignorePath: true } : {}) });
+
+  const entries: TreeEntry[] = [];
+  const add = (role: TreeRole, hostPath: string, fingerprint: string, hasLsR: boolean, dbOnly: boolean, alsoAllow: string[] = []) => {
+    const index = entries.length + 1;
+    entries.push({ index, enginePath: `/t/${index}`, role, hostPath, source: new ConfinedDisk(hostPath, { alsoAllow }), fingerprint, dbOnly: dbOnly && hasLsR, hasLsR });
+  };
+
+  // The per-user tree.
+  const userDir = options.userTree === undefined ? dataLayout(host).userTree : options.userTree;
+  if (userDir) {
+    let state = readUserTreeState(userDir);
+    if (!state && options.createUserTree !== false) state = ensureUserTree(userDir);
+    if (state) add('user', userDir, userTreeFingerprint(state), host.fs.stat(host.path.join(userDir, 'ls-R'))?.kind === 'file', true);
+  }
+
+  let kind: TreeSet['kind'] = 'none';
+  let texlive: TexLiveInstall | null = null;
+  const bases: CnfBase[] = [];
+  if (discovery.kind === 'texlive') {
+    kind = 'texlive';
+    texlive = discovery.texlive;
+    const stamp = tlpdbStamp(host, texlive);
+    for (const t of texlive.trees as FoundTree[]) {
+      add(t.role, t.path, hashParts('tl', treeContentFingerprint(host, t.path), stamp), t.hasLsR, t.dbOnly, [texlive.root]);
+    }
+    for (const f of texlive.cnfFiles) {
+      const text = readText(host, f);
+      if (text !== null) bases.push({ label: f, text });
+    }
+  } else if (discovery.kind === 'settings-tree') {
+    kind = 'settings';
+    const p = discovery.path;
+    const lsr = host.fs.stat(host.path.join(p, 'ls-R'))?.kind === 'file';
+    add('settings', p, treeContentFingerprint(host, p), lsr, true);
+    const own = readText(host, host.path.join(p, 'web2c', 'texmf.cnf'));
+    bases.push(own !== null && /^\s*TEXINPUTS/m.test(own) ? { label: host.path.join(p, 'web2c', 'texmf.cnf'), text: own } : bundledBaseCnf(options.baseCnfFile));
+  } else {
+    const b = options.builtinTree === undefined ? builtinTreeDir(host.env) : options.builtinTree;
+    if (b && host.fs.stat(b)?.kind === 'dir') {
+      kind = 'builtin';
+      add('builtin', b, treeContentFingerprint(host, b), host.fs.stat(host.path.join(b, 'ls-R'))?.kind === 'file', true);
+    }
+    // mp-tikz-wasm's own texmf.cnf is written for its single-tree layout; TeX Live's is the base.
+    bases.push(bundledBaseCnf(options.baseCnfFile));
+  }
+  return new TreeSet({ kind, trees: entries, texlive, discovery, bases, settings: options.cnf ?? {}, host });
+}

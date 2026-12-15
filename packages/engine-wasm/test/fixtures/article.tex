@@ -1,0 +1,103 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{An Article for the Engine Tests}
+\author{TeXforge}
+\date{\today}
+
+\newcommand{\filler}{%
+  Typesetting is the composition of text by means of arranging physical
+  types or their digital equivalents. Stored letters and other symbols are
+  retrieved and ordered according to a language's orthography for visual
+  display. The paragraph builder of \TeX\ considers every way of breaking
+  the paragraph into lines and chooses the one with the least total
+  badness, which is why a change at the end of a paragraph can move a word
+  at its beginning.}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Introduction}\label{sec:intro}
+This article exercises the parts of \LaTeX\ that the engine tests care
+about: a table of contents, cross-references to sections, equations,
+figures and tables, page references, footnotes,\footnote{Like this one,
+which is long enough to need a second line in the footnote area at the
+bottom of the page.} and floats that move away from where they are
+defined. Section~\ref{sec:method} on page~\pageref{sec:method} describes
+the method; the results are in Table~\ref{tab:results} and
+Figure~\ref{fig:box}.
+
+\filler
+
+\filler
+
+\section{Method}\label{sec:method}
+The method is described by Equation~\eqref{eq:main}, which is numbered,
+and by an unnumbered display.
+\begin{equation}\label{eq:main}
+  \int_0^1 x^n \, dx = \frac{1}{n+1}, \qquad n \ge 0.
+\end{equation}
+\[
+  \sum_{k=1}^{\infty} \frac{1}{k^2} = \frac{\pi^2}{6}.
+\]
+\filler\footnote{A second footnote, in the method section.}
+
+\begin{figure}[tbp]
+  \centering
+  \fbox{\rule{0pt}{4cm}\rule{6cm}{0pt}}
+  \caption{An empty box, standing in for a figure.}\label{fig:box}
+\end{figure}
+
+\filler
+
+\subsection{Details}\label{sec:details}
+The details refer back to Section~\ref{sec:intro} and forward to
+Section~\ref{sec:conclusion} on page~\pageref{sec:conclusion}.
+
+\filler
+
+\begin{table}[tbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Case & Pages & Time (ms) \\
+    \midrule
+    Small & 1 & 2 \\
+    Medium & 10 & 19 \\
+    Large & 300 & 610 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Results, invented for the test.}\label{tab:results}
+\end{table}
+
+\filler
+
+\filler
+
+\section{Results}\label{sec:results}
+\begin{itemize}
+  \item The first result, with a footnote.\footnote{A third footnote.}
+  \item The second result refers to Equation~\eqref{eq:main}.
+  \item The third result refers to page~\pageref{fig:box}.
+\end{itemize}
+
+\filler
+
+\filler
+
+\filler
+
+\section{Conclusion}\label{sec:conclusion}
+Everything in Section~\ref{sec:results} follows from
+Section~\ref{sec:method}.
+
+\filler
+
+\filler
+
+\end{document}

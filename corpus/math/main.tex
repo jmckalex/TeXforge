@@ -1,0 +1,251 @@
+\documentclass[11pt]{article}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[colorlinks=true,linkcolor=blue]{hyperref}
+\usepackage{cleveref}
+
+\numberwithin{equation}{section}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\abs}[1]{\left\lvert #1 \right\rvert}
+\DeclareMathOperator{\sinc}{sinc}
+
+\title{The Sum of the Reciprocal Squares}
+\author{A Test Document for TeXforge}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{The problem}
+\label{sec:problem}
+
+In 1650 Pietro Mengoli asked for the value of the infinite sum
+\begin{equation}
+  \sum_{n=1}^{\infty} \frac{1}{n^2}
+  = 1 + \frac14 + \frac19 + \frac1{16} + \cdots,
+  \label{eq:basel}
+\end{equation}
+and for almost a century nobody could say what it was. That the series
+converges is easy: for $n \ge 2$ we have $1/n^2 < 1/(n(n-1))$, and the
+right-hand side telescopes,
+\begin{equation}
+  \sum_{n=2}^{N} \frac{1}{n(n-1)}
+  = \sum_{n=2}^{N} \left( \frac{1}{n-1} - \frac{1}{n} \right)
+  = 1 - \frac{1}{N},
+  \label{eq:telescope}
+\end{equation}
+so the sum in \eqref{eq:basel} lies between $1$ and $2$. Jakob Bernoulli
+proved as much and challenged the mathematicians of Europe to do better.
+The problem took its name from Basel, his city, and it was another citizen
+of Basel, Leonhard Euler, who solved it in 1734. The value is $\pi^2/6$,
+and this note gives two arguments for it: Euler's own, in
+\cref{sec:euler}, and a rigorous one by way of a double integral, in
+\cref{sec:integral}.
+
+\section{Euler's argument}
+\label{sec:euler}
+
+Euler reasoned by analogy with polynomials. A polynomial $p$ of degree $n$
+with $p(0) = 1$ and non-zero roots $r_1, \dots, r_n$ factors as
+\begin{equation}
+  p(x) = \left(1 - \frac{x}{r_1}\right) \left(1 - \frac{x}{r_2}\right)
+         \cdots \left(1 - \frac{x}{r_n}\right),
+  \label{eq:poly}
+\end{equation}
+and the coefficient of $x$ is $-\sum_k 1/r_k$. The function
+$\sinc x = \sin x / x$ has the value $1$ at the origin and vanishes exactly
+at $x = \pm\pi, \pm 2\pi, \dots$, so by analogy with \eqref{eq:poly} Euler
+wrote
+\begin{equation}
+  \frac{\sin x}{x}
+  = \prod_{n=1}^{\infty} \left(1 - \frac{x^2}{n^2 \pi^2}\right),
+  \label{eq:product}
+\end{equation}
+pairing each root with its negative. Now compare coefficients of $x^2$ on
+the two sides. On the left, the Taylor series gives
+\begin{equation*}
+  \frac{\sin x}{x} = 1 - \frac{x^2}{6} + \frac{x^4}{120} - \cdots,
+\end{equation*}
+and on the right, multiplying out, the $x^2$ terms come one from each
+factor:
+\begin{multline}
+  \prod_{n=1}^{\infty} \left(1 - \frac{x^2}{n^2 \pi^2}\right)
+  = 1 - \left( \frac{1}{\pi^2} + \frac{1}{4\pi^2} + \frac{1}{9\pi^2}
+    + \cdots \right) x^2 \\
+  + \bigl(\text{terms in } x^4, x^6, \dots\bigr).
+  \label{eq:expand}
+\end{multline}
+Equating the two coefficients gives $\sum 1/(n^2\pi^2) = 1/6$, which is the
+answer.
+
+\begin{remark}
+  The step from \eqref{eq:poly} to \eqref{eq:product} is the weak point: a
+  function is not determined by its zeros, since $e^x \sin x / x$ has the
+  same ones. Weierstrass showed more than a century later that
+  \eqref{eq:product} is true, but Euler had no proof of it in 1734. He had
+  computed the sum numerically a few years before, to six decimal places,
+  and the agreement convinced him and everyone else long before it was
+  proved.
+\end{remark}
+
+The same comparison applied to the coefficient of $x^4$ gives the sum of
+the reciprocal fourth powers. Writing $s_k = \sum_n n^{-k}$, the identities
+that come out are collected below; the second follows from the first and
+the square of the sum of the $1/n^2$:
+\begin{gather}
+  s_2 = \frac{\pi^2}{6}, \label{eq:s2} \\
+  \frac{1}{2}\left( s_2^2 - s_4 \right) = \frac{\pi^4}{120}, \notag \\
+  s_4 = \frac{\pi^4}{90}. \label{eq:s4}
+\end{gather}
+Euler went on to find $s_{2k}$ for every $k$, in terms of the Bernoulli
+numbers; the odd sums $s_3, s_5, \dots$ are still mysterious, and it was
+only in 1979 that Ap\'ery proved $s_3$ irrational.
+
+\section{A proof by integration}
+\label{sec:integral}
+
+\begin{definition}
+  \label{def:zeta}
+  For a real number $s > 1$ the \emph{zeta function} is
+  $\zeta(s) = \sum_{n \in \N} n^{-s}$, where $\N = \{1, 2, 3, \dots\}$.
+\end{definition}
+
+The proof rests on evaluating one integral in two ways.
+
+\begin{lemma}
+  \label{lem:series}
+  The double integral over the unit square satisfies
+  \begin{equation}
+    I = \int_0^1 \!\! \int_0^1 \frac{1}{1 - xy} \, dx \, dy = \zeta(2).
+    \label{eq:double}
+  \end{equation}
+\end{lemma}
+
+\begin{proof}
+  For $0 \le x, y < 1$ expand the integrand as a geometric series and
+  integrate term by term, which is allowed because every term is
+  non-negative:
+  \begin{align}
+    I &= \int_0^1 \!\! \int_0^1 \sum_{k=0}^{\infty} (xy)^k \, dx \, dy
+       \notag \\
+      &= \sum_{k=0}^{\infty} \left( \int_0^1 x^k \, dx \right)
+         \left( \int_0^1 y^k \, dy \right) \label{eq:termwise} \\
+      &= \sum_{k=0}^{\infty} \frac{1}{(k+1)^2} = \zeta(2). \notag
+  \end{align}
+  The interchange in \eqref{eq:termwise} is justified by the monotone
+  convergence theorem.
+\end{proof}
+
+\begin{lemma}
+  \label{lem:rotate}
+  The same integral equals $\pi^2/6$.
+\end{lemma}
+
+\begin{proof}
+  Rotate the square by $45$ degrees with the substitution
+  \begin{equation}
+    u = \frac{x + y}{2}, \qquad v = \frac{y - x}{2},
+    \label{eq:rotation}
+  \end{equation}
+  whose Jacobian is $2$. Then $xy = u^2 - v^2$, the square becomes a
+  diamond with vertices $(0,0)$, $(\tfrac12, \pm\tfrac12)$ and $(1, 0)$,
+  and by symmetry in $v$,
+  \begin{equation}
+    I = 4 \int_0^{1/2} \!\! \int_0^{u}
+          \frac{dv \, du}{1 - u^2 + v^2}
+      + 4 \int_{1/2}^{1} \!\! \int_0^{1-u}
+          \frac{dv \, du}{1 - u^2 + v^2}.
+    \label{eq:halves}
+  \end{equation}
+  The inner integrals are arctangents:
+  \begin{equation}
+    \int_0^{a} \frac{dv}{c^2 + v^2} = \frac{1}{c} \arctan \frac{a}{c},
+    \qquad c = \sqrt{1 - u^2}.
+  \end{equation}
+  With the substitutions $u = \sin\theta$ in the first half and
+  $u = \cos 2\theta$ in the second, the two integrals become
+  \begin{equation}
+    \begin{split}
+      I &= 4 \int_0^{\pi/6} \theta \, d\theta
+         + 8 \int_0^{\pi/6} \theta \, d\theta \\
+        &= 12 \cdot \frac{1}{2} \left( \frac{\pi}{6} \right)^2
+         = \frac{\pi^2}{6},
+    \end{split}
+    \label{eq:arctan}
+  \end{equation}
+  as claimed.
+\end{proof}
+
+\begin{theorem}[Euler, 1734]
+  \label{thm:basel}
+  $\displaystyle \sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}$.
+\end{theorem}
+
+\begin{proof}
+  Combine \cref{lem:series,lem:rotate}.
+\end{proof}
+
+\begin{corollary}
+  \label{cor:odd}
+  The sum over odd $n$ alone is $\pi^2/8$.
+\end{corollary}
+
+\begin{proof}
+  The even terms contribute $\sum (2n)^{-2} = \frac14 \zeta(2)$, so the
+  odd terms contribute
+  \begin{equation}
+    \sum_{n \text{ odd}} \frac{1}{n^2}
+    = \left( 1 - \frac14 \right) \zeta(2)
+    = \frac34 \cdot \frac{\pi^2}{6} = \frac{\pi^2}{8}. \qedhere
+  \end{equation}
+\end{proof}
+
+\section{Closing remarks}
+
+\Cref{thm:basel} is among the most proved results in mathematics; there
+are proofs by Fourier series, by complex analysis, by elementary
+trigonometry and by probability. A probabilist's restatement is
+particularly pleasing: two integers chosen at random are coprime with
+probability
+\begin{equation}
+  P = \prod_{p \text{ prime}} \left( 1 - \frac{1}{p^2} \right)
+    = \frac{1}{\zeta(2)} = \frac{6}{\pi^2} \approx 0.6079,
+  \label{eq:coprime}
+\end{equation}
+where the product formula follows from unique factorisation, as Euler also
+saw. The piecewise definition
+\begin{equation}
+  f(n) =
+  \begin{cases}
+    1 & \text{if } \gcd(n, m) = 1 \text{ for the chosen } m, \\
+    0 & \text{otherwise},
+  \end{cases}
+\end{equation}
+makes \eqref{eq:coprime} a statement about the average of $f$, and the
+matrix
+\begin{equation}
+  M = \begin{pmatrix}
+        1 & 1 & 1 & 1 \\
+        1 & 0 & 1 & 0 \\
+        1 & 1 & 0 & 1 \\
+        1 & 0 & 1 & 0
+      \end{pmatrix}
+\end{equation}
+of values of $\gcd(i, j) = 1$ for $1 \le i, j \le 4$ has eleven ones among
+its sixteen entries, already not far from $6/\pi^2$ of them. See
+\cref{eq:basel,eq:s2,eq:double} for where the constant came from, and
+\cref{def:zeta} for the function whose value at $2$ it is.
+
+\end{document}

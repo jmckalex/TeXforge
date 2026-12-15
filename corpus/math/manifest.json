@@ -1,0 +1,17 @@
+{
+  "name": "math",
+  "title": "amsmath displays, numbered equations, \\eqref, cleveref, theorems",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 5,
+  "features": ["amsmath", "equation-numbering", "eqref", "cleveref", "amsthm", "hyperref", "align", "gather", "multline", "split", "cases", "matrices", "qedhere", "numberwithin"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\numberwithin{equation}{section}", "% \\numberwithin{equation}{section}"] },
+    { "file": "main.tex", "options": ["\\usepackage[colorlinks=true,linkcolor=blue]{hyperref}", "\\usepackage{hyperref}"] }
+  ],
+  "notes": "Equation numbers are per section, so inserting an equation renumbers everything after it in that section and every \\eqref and \\cref to them. cleveref loads after hyperref."
+}
