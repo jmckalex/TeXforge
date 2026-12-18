@@ -7,9 +7,10 @@
  * a command does is a handler found by its id in the process that runs it (`run`).
  */
 
+import type { EngineMenuChoice } from '../engine-menu.ts';
 import type { KeySpec } from '../keys.ts';
 
-export type MenuName = 'File' | 'Edit' | 'View' | 'Insert' | 'Typeset' | 'Project' | 'Help';
+export type MenuName = 'File' | 'Edit' | 'View' | 'Insert' | 'Typeset' | 'Project' | 'Scripts' | 'Help';
 
 export interface MenuPlace {
   menu: MenuName;
@@ -97,6 +98,12 @@ export interface Command {
   showsWith?: string;
   /** A boolean in the renderer settings (`ui.toolbar`): the menu item is a checkbox showing it. */
   checked?: string;
+  /**
+   * A flag of the focused window's preview, which main hears of (main/registry-menu.ts,
+   * `setMenuView`): the menu item is a checkbox showing it. For state kept per project, not in
+   * the settings.
+   */
+  checkedView?: 'horizontalLock' | 'spread' | 'firstAlone' | 'thumbnails';
   /** With `checked`: the label is the first while the setting is true, the second while false (no checkbox). */
   toggleTitles?: [string, string];
   /**
@@ -105,6 +112,12 @@ export interface Command {
    * For toolbar buttons and palette rows that do what an existing menu item does.
    */
   menuItem?: string;
+  /**
+   * Typeset → Engine (shared/engine-menu.ts): the engine this item gives the window's document
+   * (`'automatic'`: no entry of its own). The menu item is a radio item showing the document's, and
+   * *Automatic*'s label says what it gives (main/registry-menu.ts `setMenuEngine`).
+   */
+  engine?: EngineMenuChoice;
   /** Left out of the command palette (default: listed). */
   palette?: false;
 }

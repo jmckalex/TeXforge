@@ -3,7 +3,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { MemoryDisk, NodeDisk } from '../../src/vfs/disk.ts';
+import { MemoryDisk, NOT_LOCAL, NodeDisk, readFailureCode, unreadableReason } from '../../src/vfs/disk.ts';
+import { MemoDisk } from '../../src/host/tree.ts';
 import type { WritableDisk } from '../../src/vfs/disk.ts';
 import { Vfs } from '../../src/vfs/vfs.ts';
 import { bin, enc, flags } from './support.ts';
@@ -95,5 +96,73 @@ describe('disk sources', () => {
     v.close(w);
     expect(fs.readFileSync(path.join(root, 'doc.aux'), 'utf8')).toBe('external build\n');
     expect(fs.readdirSync(root).sort()).toEqual(['doc.aux', 'main.tex']);
+  });
+});
+
+/** A normal user is refused a file with no permissions; root is not. */
+const asRoot = process.getuid?.() === 0;
+
+describe('a file that is there and cannot be read (DiskSource.failure)', () => {
+  it.skipIf(asRoot)('NodeDisk: no bytes and the reason; once readable, read and no reason', () => {
+    const root = tempDir();
+    const f = path.join(root, 'secret.tex');
+    fs.writeFileSync(f, 'secret\n');
+    fs.chmodSync(f, 0o000);
+    const d = new NodeDisk(root);
+    expect(d.stat('secret.tex')).toMatchObject({ kind: 'file', size: 7 });
+    expect(d.read('secret.tex')).toBeNull();
+    expect(d.failure('secret.tex')).toBe('EACCES');
+    // A file that is not there, or a folder, is no failure.
+    expect(d.read('nope.tex')).toBeNull();
+    expect(d.failure('nope.tex')).toBeNull();
+    fs.chmodSync(f, 0o644);
+    expect(bin(d.read('secret.tex')!)).toBe('secret\n');
+    expect(d.failure('secret.tex')).toBeNull();
+  });
+
+  it("a cloud provider's file not on this computer (bytes, no blocks): not read now, fetched in the background, then read", async () => {
+    const root = tempDir();
+    const f = path.join(root, 'chapter.tex');
+    fs.writeFileSync(f, '');
+    fs.truncateSync(f, 4096);
+    if (fs.statSync(f).blocks !== 0) return; // a file system without holes cannot stand in for one
+    const fetched: string[] = [];
+    let done!: () => void;
+    const came = new Promise<void>((res) => (done = res));
+    const d = new NodeDisk(root, { onFetched: (rel) => (fetched.push(rel), done()) });
+    expect(d.read('chapter.tex')).toBeNull();
+    expect(d.failure('chapter.tex')).toBe(NOT_LOCAL);
+    // Asked again before it has come: still not read, and not fetched twice.
+    expect(d.read('chapter.tex')).toBeNull();
+    await came;
+    expect(fetched).toEqual(['chapter.tex']);
+    // It has come; a file system that counts no blocks at all is read as usual from then on.
+    expect(d.read('chapter.tex')?.length).toBe(4096);
+    expect(d.failure('chapter.tex')).toBeNull();
+    // Without the callback such a file is read at once, as any other.
+    expect(new NodeDisk(root).read('chapter.tex')?.length).toBe(4096);
+  });
+
+  it('MemoDisk keeps no failed read; MemoryDisk stands in for an unreadable file', () => {
+    const m = new MemoryDisk({ 'a.sty': 'A', 'b.sty': 'B' });
+    m.unreadable.set('a.sty', 'EPERM');
+    const memo = new MemoDisk(m);
+    expect(memo.read('a.sty')).toBeNull();
+    expect(memo.failure('a.sty')).toBe('EPERM');
+    expect(memo.failure('b.sty')).toBeNull();
+    m.unreadable.delete('a.sty');
+    expect(bin(memo.read('a.sty')!)).toBe('A');
+    expect(memo.failure('a.sty')).toBeNull();
+    expect(m.failure('nope.sty')).toBeNull();
+  });
+
+  it('the reasons in plain words', () => {
+    expect(unreadableReason('EACCES')).toMatch(/^permission denied/);
+    expect(unreadableReason('EPERM')).toMatch(/^macOS did not allow TeXforge to read it/);
+    expect(unreadableReason(NOT_LOCAL)).toBe('it is kept online by a cloud service and is not on this computer yet');
+    expect(unreadableReason('ETIMEDOUT')).toMatch(/could not be fetched \(ETIMEDOUT\)/);
+    expect(unreadableReason('EXYZ')).toBe('the system refused to read it (EXYZ)');
+    expect(readFailureCode({ code: 'ENOENT' })).toBeNull();
+    expect(readFailureCode({ code: 'EACCES' })).toBe('EACCES');
   });
 });

@@ -106,6 +106,20 @@ disappears.
 **Mitigation.** It is stage 2. One instance with a restore on the path is
 already inside the pdfLaTeX budget on the reference machine.
 
+### R10a. Writing into the project folder
+
+**What.** TikZ's figures are the one write into a project folder TeXforge
+makes (`19-tikz-externalisation.md` §6), and the project's own TeX code
+chooses the names: a document could try to have TeXforge overwrite a file
+it did not make, or write through a link out of the folder.
+**Mitigation.** Only bytes TeXforge's own figure jobs made, at a settled
+state; never over a file whose content is not in TeXforge's ledger as one it
+wrote under that name; never through a link, into a hidden folder or out of
+the project; the folder never created; `O_EXCL` temporary files renamed into
+place, `.md5` last. A user setting turns it off. What remains is another
+process of the user's swapping the folder between the last check and the
+rename.
+
 ### R11. The licence
 
 **What.** MuPDF makes the application AGPL.

@@ -17,6 +17,7 @@ import type { FromWorker, RenderRequest } from '../../worker/messages.ts';
 import type { ViewerController } from '../controller.ts';
 import { deviceSize } from '../geometry.ts';
 import type { RasterPool } from '../pool.ts';
+import { layer2d } from '../view.ts';
 
 /** Job numbers of thumbnail drawings (the controller's own count up from 1). */
 export const THUMB_JOB_BASE = 1_000_000_000;
@@ -242,7 +243,7 @@ export class ThumbnailStrip {
     }
     if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
     if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+    layer2d(canvas).drawImage(bitmap, 0, 0);
     bitmap.close();
     if (fresh) {
       t.frame.append(canvas);

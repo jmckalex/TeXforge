@@ -1,4 +1,4 @@
-/* tf_inject.h -- patch 0018's tokeniser, shared by pdfTeX and LuaTeX (docs/04-engine-abi.md §2.5).
+/* tf_inject.h -- patch 0018's tokeniser, shared by pdfTeX, LuaTeX and XeTeX (docs/04-engine-abi.md §2.5).
  *
  * Turns bytes of TeX source into tokens under one fixed regime, whatever catcodes are in force
  * where the engine is paused (it may be paused inside verbatim):
@@ -7,7 +7,7 @@
  *   #  parameter         ^  superscript                _  subscript      ~  active
  *   %  comment           space and tab  space          A-Z a-z @  letter
  *   bytes 0x80 and up    pdfTeX: active characters, as pdfLaTeX has them when it reads the .aux;
- *                        LuaTeX: UTF-8, a letter if iswalpha() says so, else other
+ *                        LuaTeX, XeTeX: UTF-8, a letter if iswalpha() says so, else other
  *   everything else      other (including ^^@ and DEL)
  *
  * Lines end at LF, CR LF or CR.  As TeX's input_line does, blanks at the end of a line are
@@ -18,13 +18,13 @@
  * skipped).  A space is a space token after a character and nothing otherwise.  After a control
  * word, or a control symbol whose character is a space, spaces are skipped.  ^^ forms are
  * reduced as TeX reduces them (^^ followed by two lowercase hex digits, or by one character below
- * 128; LuaTeX also ^^^^ with four and ^^^^^^ with six hex digits).  A \ at the very end of the text
+ * 128; LuaTeX and XeTeX also ^^^^ with four and ^^^^^^ with six hex digits).  A \ at the very end of the text
  * is \csname\endcsname, a \ at the end of a terminated line is \^^M, as in TeX.
  *
  * Braces must balance: a } that closes nothing, or a { left open, makes the text malformed.
  *
  * The includer defines, before including this file:
- *   TF_INJ_UTF8              1 to decode UTF-8 (LuaTeX), 0 to take bytes as characters (pdfTeX)
+ *   TF_INJ_UTF8              1 to decode UTF-8 (LuaTeX, XeTeX), 0 to take bytes as characters (pdfTeX)
  *   TF_INJ_HIGH_CAT(c)       the category of a character >= 0x80
  *   int tf_inj_char(int cat, int c)                  a character token (category 1-4, 6-8, 10-12)
  *   int tf_inj_active(int c)                         an active character

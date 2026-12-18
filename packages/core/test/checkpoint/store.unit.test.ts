@@ -251,6 +251,71 @@ describe('checkpoint store: cap and eviction (docs/06 §6)', () => {
   });
 });
 
+describe('checkpoint store: slab compaction (docs/06 §2)', () => {
+  it('released checkpoints leave sparse slabs; compaction empties them, gives them back and changes no checkpoint', () => {
+    const SLAB = 1 << 17;                        // 32 slots
+    const s = new PagedCheckpointStore({ slabBytes: SLAB });
+    const m = dense(64, 31);
+    const ids: number[] = [];
+    const snaps: Uint8Array[] = [];
+    let base: number | null = null;
+    for (let i = 0; i < 40; i++) {
+      // the same pages each time, so that each checkpoint's changed pages are its own
+      for (let k = 0; k < 8; k++) xor(m, k * 8 * PAGE + i, 0x5a);
+      base = s.take(m, base);
+      ids.push(base);
+      snaps.push(m.slice());
+    }
+    const full = s.stats();
+    // Every other one goes: their private pages are scattered over every slab.
+    s.releaseMany(ids.filter((_, i) => i % 2 === 1 && i < 39));
+    const sparse = s.stats();
+    expect(sparse.slabs).toBe(full.slabs);
+    expect(sparse.pagesLive).toBeLessThan(full.pagesLive);
+    const given = s.compact();
+    const after = s.stats();
+    expect(given).toBeGreaterThan(0);
+    expect(after.slabs).toBe(sparse.slabs - given);
+    expect(after.bytesReserved).toBe(sparse.bytesReserved - given * SLAB);
+    expect(after.pagesLive).toBe(sparse.pagesLive);
+    // The slabs left hold the live pages with less than a slab's worth of free slots besides the zero page.
+    expect(after.bytesReserved - after.pagesLive * PAGE).toBeLessThan(2 * SLAB);
+    s.audit();
+    for (const [i, id] of ids.entries()) {
+      if (!s.has(id)) continue;
+      const r = new Uint8Array(m.length);
+      s.restore(id, r, null);
+      expect(Buffer.compare(r, snaps[i]!), `checkpoint ${i}`).toBe(0);
+    }
+    // Takes against a compacted base still share its pages.
+    const last = ids[ids.length - 1]!;
+    const again = s.take(snaps[snaps.length - 1]!, last);
+    expect(s.lastTake!.changedPages).toBe(0);
+    s.release(again);
+    expect(s.compact()).toBe(0);                 // nothing more to give back
+  });
+
+  it('a budget of 0 empties one slab per call; an empty spare goes as it is', () => {
+    const SLAB = 1 << 17;
+    const s = new PagedCheckpointStore({ slabBytes: SLAB });
+    const m = dense(96, 32);
+    const ids: number[] = [];
+    let base: number | null = null;
+    for (let i = 0; i < 30; i++) { for (let k = 0; k < 8; k++) xor(m, k * 12 * PAGE + i, 0x33); base = s.take(m, base); ids.push(base); }
+    s.releaseMany(ids.filter((_, i) => i % 3 !== 0 && i < 29));
+    const before = s.stats().slabs;
+    expect(s.compact({ budgetMs: 0 })).toBe(1);
+    expect(s.stats().slabs).toBe(before - 1);
+    while (s.compact({ budgetMs: 0 }) > 0);
+    s.audit();
+    // Releasing everything leaves a spare, which compaction drops: only slab 0 (the zero page) stays.
+    s.releaseMany(s.ids());
+    s.compact();
+    expect(s.stats()).toMatchObject({ slabs: 1, pagesLive: 0 });
+    s.audit();
+  });
+});
+
 describe('checkpoint store: rollback', () => {
   it('releaseMany discards a cold tail without rebasing, and what remains restores', () => {
     const s = new PagedCheckpointStore({ slabBytes: 1 << 17 });
@@ -267,6 +332,152 @@ describe('checkpoint store: rollback', () => {
       const r = new Uint8Array(m.length);
       s.restore(ids[i]!, r, null);
       expect(Buffer.compare(r, snaps[i]!)).toBe(0);
+    }
+  });
+});
+
+describe('checkpoint store: adaptive compression (docs/06 §6)', () => {
+  /** A chain of `n` checkpoints of a dense memory, each rewriting a few pages; their contents. */
+  function chain(s: PagedCheckpointStore, n: number, seed = 3): { ids: number[]; snaps: Uint8Array[]; m: Uint8Array } {
+    const m = dense(64, seed);
+    const ids: number[] = [];
+    const snaps: Uint8Array[] = [];
+    let base: number | null = null;
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 4; k++) xor(m, ((i * 7 + k * 13) % 64) * PAGE + i, 0x5a);
+      base = s.take(m, base);
+      ids.push(base);
+      snaps.push(m.slice());
+    }
+    return { ids, snaps, m };
+  }
+  function restoresExactly(s: PagedCheckpointStore, ids: number[], snaps: Uint8Array[]): void {
+    ids.forEach((id, i) => {
+      if (!s.has(id)) return;
+      const r = new Uint8Array(snaps[i]!.length);
+      s.restore(id, r, null);
+      expect(Buffer.compare(r, snaps[i]!)).toBe(0);
+    });
+  }
+
+  it('does nothing under compressAbove of the cap; above it, makes cold forms ahead for the first four of the order, which freezeReady makes cold at once', () => {
+    const roomy = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity });
+    const r = chain(roomy, 12);
+    expect(roomy.compress({ order: r.ids.slice(1, 11) })).toBe(0);
+    expect(roomy.stats()).toMatchObject({ bytesReady: 0, compressing: false, jobs: 0 });
+    expect(roomy.freezeReady(r.ids[3]!)).toBe(false);
+
+    const s = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity, capBytes: 32 * PAGE });
+    const { ids, snaps } = chain(s, 12);
+    const order = ids.slice(1, 11).reverse();                  // least wanted first
+    expect(s.compress({ order, keep: [order[1]!] })).toBe(0);  // nothing made cold here
+    const ready = order.filter((id) => s.thawPagesIfFrozen(id) >= 0);
+    expect(ready).toEqual([order[0], order[2], order[3], order[4]]);
+    expect(s.stats().bytesReady).toBeGreaterThan(0);
+    for (const id of ready) {
+      expect(s.freezeReady(id)).toBe(true);
+      expect(s.info(id).cold).toBe(true);
+      expect(s.thawPages(id)).toBeGreaterThan(0);
+    }
+    expect(s.thawPages(ids[11]!)).toBe(0);
+    s.audit();
+    restoresExactly(s, ids, snaps);
+    s.audit();
+  });
+
+  it('makes spare checkpoints cold at once, a keyframe too; never the one last taken', () => {
+    const s = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity, capBytes: 32 * PAGE });
+    const { ids, snaps, m } = chain(s, 6);
+    for (let p = 0; p < 64; p++) xor(m, p * PAGE + 100, 0x77);
+    const g = s.take(m, ids[5]!);
+    const gs = m.slice();
+    expect(s.info(g).keyframe).toBe(true);
+    xor(m, 5 * PAGE + 7, 0x11);
+    const h = s.take(m, g);
+    expect(s.compress({ order: [], spare: [g, ids[2]!, h] })).toBe(2);
+    expect(s.info(g)).toMatchObject({ cold: true, keyframe: false });
+    expect(s.info(ids[2]!).cold).toBe(true);
+    expect(s.info(h).cold).toBe(false);
+    s.audit();
+    restoresExactly(s, [...ids, g, h], [...snaps, gs, m.slice()]);
+  });
+
+  it('a cold form against a cold parent folds in its chain; too large a fold moves a giant checkpoint under its raw ancestor', () => {
+    // Fold: the two newest stay raw, the newer's parent is cold and has no cold form made ahead.
+    const s = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity, capBytes: 32 * PAGE });
+    const { ids, snaps } = chain(s, 8);
+    s.freezeIdle({ keepRecent: 2 });
+    expect(s.info(ids[5]!).cold).toBe(true);
+    expect(s.info(ids[6]!).cold).toBe(false);
+    s.compress({ order: [ids[6]!] });
+    expect(s.thawPagesIfFrozen(ids[6]!)).toBeGreaterThan(s.thawPages(ids[5]!));
+    expect(s.freezeReady(ids[6]!)).toBe(true);
+    expect(s.info(ids[6]!).parent).toBe(ids[5]);
+    s.audit();
+    restoresExactly(s, ids, snaps);
+
+    // No fold allowed: a keyframe whose parent is cold goes under the root, raw.
+    const t = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity, capBytes: 32 * PAGE, maxFoldPages: 0 });
+    const c = chain(t, 6);
+    for (let p = 0; p < 64; p++) xor(c.m, p * PAGE + 200, 0x2d);
+    const g = t.take(c.m, c.ids[5]!);
+    const gs = c.m.slice();
+    xor(c.m, 9 * PAGE + 3, 0x44);
+    const h = t.take(c.m, g);
+    t.freezeIdle({ keepRecent: 0 });
+    expect(t.info(g)).toMatchObject({ cold: false, keyframe: true });
+    expect(t.info(h).cold).toBe(true);
+    t.compress({ order: [], spare: [g] });
+    expect(t.info(g)).toMatchObject({ cold: true, parent: c.ids[0] });
+    t.audit();
+    restoresExactly(t, [...c.ids, g, h], [...c.snaps, gs, c.m.slice()]);
+    t.audit();
+  });
+
+  it('a thread that holds a slab the store has dropped is stopped once it has no job; the next job starts another', async () => {
+    const s = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity, capBytes: 8 * PAGE, compressor: 'worker' });
+    try {
+      const { ids } = chain(s, 12);
+      s.compress({ order: ids.slice(1, 11).reverse() });
+      await s.compressed();
+      const c = (s as unknown as { compressor: { recycled: number } }).compressor;
+      expect(c.recycled).toBe(0);
+      // Slabs that empty are dropped (all but one spare): the thread is told, and stopped.
+      s.releaseMany(ids);
+      expect(c.recycled).toBe(1);
+      const more = chain(s, 12, 5);
+      s.compress({ order: more.ids.slice(1, 11).reverse() });
+      expect(s.stats().jobs).toBeGreaterThan(0);
+      await s.compressed();
+      for (const id of more.ids) if (s.thawPagesIfFrozen(id) >= 0) s.freezeReady(id);
+      expect(s.stats().coldCheckpoints).toBeGreaterThan(0);
+      s.audit();
+      restoresExactly(s, more.ids, more.snaps);
+    } finally {
+      s.close();
+    }
+  });
+
+  it('in a worker thread: the same contents, and a job whose checkpoint goes meanwhile lets its pins go', async () => {
+    const s = new PagedCheckpointStore({ slabBytes: 1 << 17, maxColdRun: Infinity, capBytes: 32 * PAGE, compressor: 'worker' });
+    try {
+      const { ids, snaps } = chain(s, 12);
+      const order = ids.slice(1, 11).reverse();
+      s.compress({ order });
+      expect(s.stats().jobs).toBeGreaterThan(0);
+      s.release(order[0]!);                      // its job is out
+      s.audit();                                 // pins accounted for
+      await s.compressed();
+      for (const id of order.slice(1)) if (s.thawPagesIfFrozen(id) >= 0) expect(s.freezeReady(id)).toBe(true);
+      expect(s.stats().coldCheckpoints).toBeGreaterThan(0);
+      s.audit();
+      restoresExactly(s, ids, snaps);
+      s.releaseMany(s.ids());
+      await s.compressed();
+      expect(s.stats()).toMatchObject({ checkpoints: 0, pagesLive: 0, bytesCold: 0, bytesReady: 0, leaves: 0, jobs: 0 });
+      s.audit();
+    } finally {
+      s.close();
     }
   });
 });

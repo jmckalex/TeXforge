@@ -3,11 +3,9 @@
  *
  * Kept apart from tf_glue.c so that tfpdftex.wasm is not changed by it.
  *
- * It replaces, at link time, libc's two ways of starting a process -- system()
- * and popen() -- with versions that ask the host (patch 0013; os.spawn and
- * os.exec are patched in loslibext.c to call tf_system_argv).  It is linked
- * instead of mp-tikz-wasm's stub-nosystem, which refused system() without
- * asking anyone.
+ * tf_system_argv, for os.spawn and os.exec (patched in loslibext.c, patch
+ * 0013).  system() and popen(), which ask the host, are engines/src/tf_system.c,
+ * linked into both engines.
  */
 #include <emscripten.h>
 #include <errno.h>
@@ -15,36 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tf_luatex.h"
-
-EM_JS(int, tf_system, (const char *cmd, int len, int how), {
-    return Module['tfHost'].system(cmd, len, how);
-});
-
-int system(const char *command)
-{
-    int r;
-    if (!command) return 0;   /* "is there a command processor?": not one we can reach */
-    r = tf_system(command, (int) strlen(command), TF_SYS_SYSTEM);
-    if (r == -1) errno = EPERM;
-    return r;
-}
-
-/* There is no pipe to give back even when the host runs the command, so a popen() always fails;
- * the host is still asked, so that it sees (and refuses) the request. */
-FILE *popen(const char *command, const char *mode)
-{
-    int r = command ? tf_system(command, (int) strlen(command),
-                                mode && mode[0] == 'w' ? TF_SYS_POPEN_WRITE : TF_SYS_POPEN_READ) : -1;
-    errno = r == -1 ? EPERM : ENOSYS;
-    return NULL;
-}
-
-int pclose(FILE *f)
-{
-    (void) f;
-    errno = ECHILD;
-    return -1;
-}
 
 int tf_system_argv(char *const *av, int how)
 {

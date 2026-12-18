@@ -5,20 +5,23 @@
  * the re-wrap commands.
  */
 
-import { CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
+import { CompletionContext, insertBracket, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
 import { history, redo, undo } from '@codemirror/commands';
-import { StringStream } from '@codemirror/language';
+import { ensureSyntaxTree, StringStream } from '@codemirror/language';
 import { ChangeSet, EditorSelection, EditorState, Text, Transaction, type StateCommand } from '@codemirror/state';
-import { environmentPredicates, formatChanges, formatParagraph, resolveSettings, applyChanges } from '@texforge/wrap';
+import { environmentPredicates, formatChanges, formatParagraph, resolveSettings, applyChanges, type WrapSettings } from '@texforge/wrap';
 import { describe, expect, it } from 'vitest';
 import { FileBuffer } from '../src/buffer.ts';
 import {
   citationSource, commandSource, environmentSource, fileSource, referenceSource, type CompletionData,
 } from '../src/completion.ts';
 import { DiagnosticStore, rangeOf } from '../src/diagnostics.ts';
-import { envTagAt, matchingEnvTag, texFoldRange, texParser } from '../src/latex.ts';
-import { environmentRename } from '../src/pairs.ts';
-import { editKind, hardWrap, newlineSpec, repairSelection, rewrapFile, rewrapParagraph, wrapSettings, wrapStatus } from '../src/wrap.ts';
+import { dollarFields, envTagAt, latex, matchingEnvTag, texFoldRange, texParser, texStateAt } from '../src/latex.ts';
+import { environmentRename, pairs, quoteSpec } from '../src/pairs.ts';
+import { contextFactsAt } from '../src/snippets/tex-context.ts';
+import {
+  editKind, hardWrap, isOptionQ, newlineSpec, repairSelection, rewrapFile, rewrapParagraph, toggleKeptBreak, wrapSettings, wrapStatus,
+} from '../src/wrap.ts';
 
 /** The token type of every character of every line, by the stream tokeniser. */
 function tokens(text: string): Array<Array<string | null>> {
@@ -76,6 +79,91 @@ describe('the tokeniser', () => {
       }
     }
   });
+
+  it('ends `$`, `$$`, `\\(` and `\\[` mathematics at a blank line, as TeX does (no \\par in mathematics)', () => {
+    for (const open of ['$', '$$', '\\(', '\\[']) {
+      const t = tokens(`A stray ${open} here\nstill maths\n\nNot maths.`);
+      expect(t[1]![0], open).toBe('math');
+      expect(t[3]![0], open).toBe(null);
+    }
+    // a line of spaces is a blank line to TeX too
+    expect(tokens('A stray $$ here\n  \t\nNot maths.')[2]![0]).toBe(null);
+    // within the paragraph a display goes on, and ends at its `$$`
+    const d = tokens('$$\nx = y\n$$ after');
+    expect(d[1]![0]).toBe('math');
+    expect(d[2]![3]).toBe(null);
+    // an environment ends at its \end, and verbatim keeps its blank lines
+    expect(tokens('\\begin{align}\na\n\nb\n\\end{align}')[3]![0]).toBe('math');
+    expect(tokens('\\begin{verbatim}\n$a\n  \nb\n\\end{verbatim}')[3]![0]).toBe('verbatim');
+  });
+});
+
+describe('a `$` pair just typed (`$|$`)', () => {
+  const at = (doc: string): EditorState => {
+    const cursors = [...doc.matchAll(/\|/g)].map((m, i) => m.index! - i);
+    return EditorState.create({
+      doc: doc.replace(/\|/g, ''),
+      selection: EditorSelection.create(cursors.map((c) => EditorSelection.cursor(c))),
+      extensions: [latex(), pairs(), EditorState.allowMultipleSelections.of(true)],
+    });
+  };
+  /** Type `ch` as the editor does: the pairing first, else the character. */
+  const key = (s: EditorState, ch: string): EditorState => (insertBracket(s, ch) ?? s.update(s.replaceSelection(ch), { userEvent: 'input.type' })).state;
+  const shown = (s: EditorState): string => {
+    let out = s.doc.toString();
+    for (const r of [...s.selection.ranges].reverse()) out = out.slice(0, r.head) + '|' + out.slice(r.head);
+    return out;
+  };
+  const colour = (s: EditorState, word: string): string => ensureSyntaxTree(s, s.doc.length, 5000)!.resolveInner(s.doc.toString().indexOf(word) + 1, 1).name;
+
+  it('is an empty inline formula while the cursor is between, not `$$`', () => {
+    let s = key(at('Let |, then x.\nMore of it.\n\nAfter.'), '$');
+    expect(shown(s)).toBe('Let $|$, then x.\nMore of it.\n\nAfter.');
+    expect(colour(s, 'then')).not.toBe('math');
+    expect(colour(s, 'More')).not.toBe('math');
+    expect(texStateAt(s, s.doc.toString().indexOf('More')).math).toBe('');
+    // snippets see inline mathematics between the dollars
+    expect(contextFactsAt(s, s.selection.main.head).math).toBe('inline');
+    // something typed inside, and taken out again: still inline
+    s = key(s, 'x');
+    expect(shown(s)).toBe('Let $x|$, then x.\nMore of it.\n\nAfter.');
+    expect(colour(s, 'then')).not.toBe('math');
+    const h = s.selection.main.head;
+    s = s.update({ changes: { from: h - 1, to: h }, userEvent: 'delete.backward' }).state;
+    expect(s.facet(dollarFields)).toHaveLength(1);
+    expect(colour(s, 'More')).not.toBe('math');
+  });
+
+  it('is display mathematics when `$$` is typed on purpose, or once the cursor has left', () => {
+    // `$` twice: the second steps over the closing one, and what follows is display mathematics
+    let s = key(key(at('Let |, then x.\nMore of it.\n\nAfter.'), '$'), '$');
+    expect(shown(s)).toBe('Let $$|, then x.\nMore of it.\n\nAfter.');
+    expect(s.facet(dollarFields)).toEqual([]);
+    s = key(s, ' ');
+    expect(colour(s, 'then')).toBe('math');
+    expect(colour(s, 'After')).not.toBe('math');
+    // typed, then left: the next edit there reads `$$`
+    s = key(at('Let |, then x.\nMore.'), '$');
+    s = s.update({ selection: EditorSelection.cursor(s.doc.length) }).state;
+    expect(s.facet(dollarFields)).toEqual([]);
+    s = s.update({ changes: { from: 0, insert: 'So ' }, userEvent: 'input.type' }).state;
+    expect(colour(s, 'More')).toBe('math');
+    // pasted, or a `$` typed before one already there: `$$`
+    s = at('Let |, then x.');
+    s = s.update(s.replaceSelection('$$'), { userEvent: 'input.paste' }).state;
+    expect(colour(s, 'then')).toBe('math');
+    s = key(at('Let |$, then x.'), '$');
+    expect(shown(s)).toBe('Let $|$, then x.');
+    expect(colour(s, 'then')).toBe('math');
+  });
+
+  it('works at every cursor', () => {
+    let s = key(at('One |, a.\nTwo |, b.\nThree c.'), '$');
+    expect(shown(s)).toBe('One $|$, a.\nTwo $|$, b.\nThree c.');
+    expect(s.facet(dollarFields)).toHaveLength(2);
+    for (const w of ['a.', 'b.', 'Three']) expect(colour(s, w), w).not.toBe('math');
+    for (const r of s.selection.ranges) expect(contextFactsAt(s, r.head).math).toBe('inline');
+  });
 });
 
 describe('environments and folding', () => {
@@ -103,6 +191,34 @@ describe('environments and folding', () => {
 });
 
 describe('pairs', () => {
+  /** Type `ch` at the cursor (`|`) as the editor's input does; the text and cursor after. */
+  const typed = (doc: string, ch: string): string => {
+    const i = doc.indexOf('|');
+    let s = EditorState.create({ doc: doc.replace('|', ''), selection: EditorSelection.cursor(i), extensions: [latex()] });
+    const spec = quoteSpec(s, i, i, ch);
+    s = spec ? s.update(spec).state : s.update(s.replaceSelection(ch)).state;
+    const h = s.selection.main.head;
+    return s.doc.sliceString(0, h) + '|' + s.doc.sliceString(h);
+  };
+
+  it('types TeX’s quotes in text, and a lone backtick in mathematics', () => {
+    expect(typed('Say |.', '`')).toBe("Say `|'.");
+    expect(typed("Say `|'.", '`')).toBe("Say ``|''.");
+    expect(typed("Say `a|'.", "'")).toBe("Say `a'|.");
+    expect(typed("Say ``a|''.", "'")).toBe("Say ``a'|'.");
+    // after a backslash it is an accent; before a word, a lone backtick
+    expect(typed('\\|e', '`')).toBe('\\`|e');
+    expect(typed('Say |word', '`')).toBe('Say `|word');
+    // in mathematics: itself, for AUCTeX's keys (`a is \alpha)
+    expect(typed('$x |$', '`')).toBe('$x `|$');
+    expect(typed('$|$', '`')).toBe('$`|$');
+    expect(typed('\\[ x |\n\\]', '`')).toBe('\\[ x `|\n\\]');
+    expect(typed('\\begin{align}\n  a |\n\\end{align}', '`')).toBe('\\begin{align}\n  a `|\n\\end{align}');
+    // but text inside mathematics has quotes, and after the formula it is text again
+    expect(typed('$a \\text{say |} b$', '`')).toBe("$a \\text{say `|'} b$");
+    expect(typed('$x$ and |', '`')).toBe("$x$ and `|'");
+  });
+
   it('renames the partner of a renamed environment, in one undo step', () => {
     const doc = '\\begin{itemize}\n  \\item a\n\\end{itemize}\n';
     let state = EditorState.create({ doc, extensions: [history(), environmentRename] });
@@ -246,5 +362,67 @@ describe('the wrapper acts on user edits only', () => {
     const refused = EditorState.create({ doc: 'a\x01b\n', extensions: [wrapSettings.of(settings), hardWrap()] });
     expect(wrapStatus(refused).active).toBe(false);
     expect(wrapStatus(refused).reason).toMatch(/control/);
+  });
+});
+
+describe('kept breaks (docs/09 §4.2): Return inside a paragraph ends the line with a tab, which rewrapping keeps', () => {
+  const on = { mode: 'fill' as const, column: 20, keepMarkedBreaks: true };
+  const make = (doc: string, at: number, settings: Partial<WrapSettings> = on): EditorState =>
+    EditorState.create({ doc, selection: EditorSelection.cursor(at), extensions: [history(), wrapSettings.of(settings), hardWrap()] });
+  const enter = (s: EditorState): EditorState => s.update(newlineSpec(s)).state;
+
+  it('marks a break typed inside a paragraph; a second Return on the empty line takes the mark away', () => {
+    const doc = 'Some text, more.\n';
+    const s = enter(make(doc, doc.indexOf(' more')));
+    expect(s.doc.toString()).toBe('Some text,\t\nmore.\n');
+    expect(s.selection.main.head).toBe(s.doc.toString().indexOf('more'));
+    const end = 'A paragraph.\n\nNext.\n';
+    const once = enter(make(end, end.indexOf('\n')));
+    expect(once.doc.toString()).toBe('A paragraph.\t\n\n\nNext.\n');
+    const twice = enter(once);
+    expect(twice.doc.toString()).toBe('A paragraph.\n\n\n\nNext.\n');
+    expect(twice.selection.main.head).toBe('A paragraph.\n\n'.length);
+  });
+
+  it('marks nothing on a structural line, a blank one, in a comment, or with the setting off', () => {
+    for (const [doc, at] of [['\\section{Intro}\nText.\n', 15], ['Text % note\nmore\n', 11], ['  \nText.\n', 2]] as const) {
+      expect(enter(make(doc, at)).doc.toString(), doc).not.toContain('\t');
+    }
+    expect(enter(make('Some text, more.\n', 10, { ...on, keepMarkedBreaks: false })).doc.toString()).toBe('Some text,\nmore.\n');
+  });
+
+  it('Rewrap Paragraph keeps the marked break and fills the rest', () => {
+    const doc = 'aaaa bbbb\ncccc\t\ndddd eeee ffff gggg hhhh\n';
+    expect(run(rewrapParagraph, make(doc, 2)).doc.toString()).toBe('aaaa bbbb cccc\t\ndddd eeee ffff gggg\nhhhh\n');
+  });
+
+  it('a deletion of the line break after a mark takes the mark too', () => {
+    const s = make('aaaa,\t\nbbbb\n', 7);
+    const back = s.update({ changes: { from: 6, to: 7 }, selection: EditorSelection.cursor(6), userEvent: 'delete.backward' }).state;
+    expect(back.doc.toString()).toBe('aaaa,bbbb\n');
+    expect(back.selection.main.head).toBe(5);
+    const fwd = make('aaaa,\t\nbbbb\n', 6).update({ changes: { from: 6, to: 7 }, userEvent: 'delete.forward' }).state;
+    expect(fwd.doc.toString()).toBe('aaaa,bbbb\n');
+    // deleting the mark itself leaves an ordinary break, which hard wrap fills as after any deletion
+    expect(make('aaaa,\t\nbbbb\n', 6).update({ changes: { from: 5, to: 6 }, userEvent: 'delete.backward' }).state.doc.toString()).toBe('aaaa, bbbb\n');
+  });
+
+  it('Keep Line Break marks and unmarks the break at the end of the cursor’s line', () => {
+    const marked = run(toggleKeptBreak, make('aaaa\nbbbb\n', 2));
+    expect(marked.doc.toString()).toBe('aaaa\t\nbbbb\n');
+    expect(run(toggleKeptBreak, marked).doc.toString()).toBe('aaaa\nbbbb\n');
+    let did = true;
+    toggleKeptBreak({ state: make('aaaa\nbbbb', 7), dispatch: () => undefined }) || (did = false);
+    expect(did, 'not on the last line').toBe(false);
+    expect(toggleKeptBreak({ state: make('aaaa\n\nbbbb\n', 2), dispatch: () => undefined }), 'not before a blank line').toBe(false);
+    expect(toggleKeptBreak({ state: make('aaaa\nbbbb\n', 2, { ...on, keepMarkedBreaks: false }), dispatch: () => undefined })).toBe(false);
+  });
+
+  it('Option-Q on a Mac is the rewrap key, not the character it types', () => {
+    const e = { altKey: true, metaKey: false, ctrlKey: false, keyCode: 81, isComposing: false };
+    expect(isOptionQ(e, true)).toBe(true);
+    expect(isOptionQ({ ...e, metaKey: true }, true)).toBe(false);
+    expect(isOptionQ({ ...e, keyCode: 87 }, true)).toBe(false);
+    expect(isOptionQ(e, false)).toBe(false);
   });
 });

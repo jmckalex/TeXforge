@@ -188,7 +188,8 @@ try {
     await sleep(40);
     if ((await text()) === before) {
       via[id] = 'menu';
-      await m.menu(id);
+      // the registry's commands are in the menu as cmd:<id>
+      await m.menu(`cmd:${id}`);
     } else via[id] = 'key';
     await sleep(gapAfter('x'));
   };
@@ -248,7 +249,8 @@ try {
     await key('ArrowRight');
   };
   await type('i\\hbar\\partial_t\\psi');
-  await key('End');
+  // to the end of the line, after "&= " (End scrolls, as on a Mac)
+  await key('Meta+ArrowRight');
   await type('\\sum_{k=1}^{N} ');
   await frac('1', '2m_k');
   await breakBefore('(');

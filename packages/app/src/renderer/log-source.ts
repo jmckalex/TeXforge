@@ -63,6 +63,13 @@ export class LogSource {
     return this.#texts.get(num)?.text ?? null;
   }
 
+  /** The text of a log as the index now lists it (its stamp): null until that text has come. */
+  current(num: number): string | null {
+    const e = this.entry(num);
+    const t = this.#texts.get(num);
+    return e && t && t.stamp === e.stamp ? t.text : null;
+  }
+
   entry(num: number): LogEntry | null {
     return this.#index?.logs.find((l) => l.num === num) ?? null;
   }

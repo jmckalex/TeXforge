@@ -12,9 +12,12 @@ import { INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 import type { CoreHost } from './core-host.ts';
 import { displayUrl, externalUrl } from './external.ts';
-import { listProjectFiles, normalizeFileId, readProjectFile, writeProjectFile } from './files.ts';
+import { fileMenu } from './file-menu.ts';
+import { listProject, listProjectFiles, normalizeFileId, readProjectBytes, readProjectFile, writeProjectFile } from './files.ts';
+import { engineScanner } from './engine-scan.ts';
 import { absolutePath, outsideOptions } from './outside.ts';
 import { PROJECT_FILE } from './project-settings.ts';
+import { runFileOf, runSwitchOf } from './run-engines.ts';
 import { ask, pickSave } from './prompt.ts';
 import { applyRendererPatch, rendererView, type UserSettingsStore } from './settings.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
@@ -80,6 +83,17 @@ export function registerIpc(ctx: IpcContext): void {
   });
   handle(INVOKE.projectRecent, () => [...settings.get().recentProjects]);
   handle(INVOKE.projectFiles, (r) => listProjectFiles(projectRoot(r)));
+  handle(INVOKE.projectListing, (r) => listProject(projectRoot(r)));
+  // The file list's menu and operations (file-menu.ts, file-ops.ts): every path is checked by main
+  // against the project; a question about unsaved changes is main's own dialog.
+  handle(INVOKE.projectFileMenu, (r, target) => {
+    projectRoot(r);
+    return fileMenu(r.win, windows.headless, target);
+  });
+  handle(INVOKE.projectRename, (r, rel, name) => windows.renameEntry(r, rel, name));
+  handle(INVOKE.projectTrash, (r, rel, unsaved) => windows.trashEntry(r, rel, unsaved));
+  handle(INVOKE.projectNewFolder, (r, parent) => windows.newFolder(r, parent));
+  handle(INVOKE.projectNewFile, (r, folder) => windows.newFileIn(r, folder));
   // The renderer may ask for the question to be put to the user; only the user's answer, in
   // main's own dialog, gives the right, and main keeps it (programs.ts, settings.ts).
   handle(INVOKE.projectRequestTrust, (r, kind) => {
@@ -113,6 +127,28 @@ export function registerIpc(ctx: IpcContext): void {
     if (mode !== 'fill' && mode !== 'sentence' && mode !== 'off') throw new Error('refused: unknown wrap mode');
     projectRoot(r);
     await windows.setWrapMode(r, mode);
+  });
+  // The window typesets another document of its project: main follows it and remembers it.
+  handle(INVOKE.projectShowDocument, async (r, raw) => {
+    projectRoot(r);
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) throw new Error('refused: not a file of the project');
+    await windows.showDocument(r, normalizeFileId(raw));
+  });
+  // What a document's class and packages need of the engine: names only, read from the project and the trees.
+  handle(INVOKE.projectEngineNeeds, async (r, rawFile, rawLoads) => {
+    const root = projectRoot(r);
+    if (typeof rawFile !== 'string' || rawFile.length === 0 || rawFile.length > 4096) throw new Error('refused: not a file of the project');
+    if (!Array.isArray(rawLoads) || rawLoads.length > 200 || !rawLoads.every((l) => typeof l === 'string' && /^[A-Za-z0-9@_+-][A-Za-z0-9@._+-]{0,79}\.(?:sty|cls)$/.test(l))) throw new Error('refused: not class or package files');
+    return engineScanner.needs(root, normalizeFileId(rawFile), rawLoads as string[]);
+  });
+  // The engine a run of a document asked for, remembered for the next window, or forgotten: kept by main, outside the project.
+  handle(INVOKE.projectRunEngine, async (r, rawFile, rawRun) => {
+    projectRoot(r);
+    const file = runFileOf(typeof rawFile === 'string' ? normalizeFileId(rawFile) : rawFile);
+    if (file === null) throw new Error('refused: not a document of the project');
+    const run = rawRun === null ? null : runSwitchOf(rawRun);
+    if (rawRun !== null && run === null) throw new Error('refused: not an engine a run asked for');
+    windows.setRunEngine(r, file, run);
   });
   handle(INVOKE.projectExportDialog, async (r) => {
     const root = projectRoot(r);
@@ -166,6 +202,10 @@ export function registerIpc(ctx: IpcContext): void {
     if (typeof rel !== 'string') throw new Error('refused: path must be a string');
     return readProjectFile(projectRoot(r), rel);
   });
+  handle(INVOKE.fsReadBytes, (r, rel) => {
+    if (typeof rel !== 'string') throw new Error('refused: path must be a string');
+    return readProjectBytes(projectRoot(r), rel);
+  });
   handle(INVOKE.fsWrite, (r, rel, text, format, expect) => {
     if (typeof rel !== 'string' || typeof text !== 'string') throw new Error('refused: bad arguments');
     if (format !== null && !isTextFormat(format)) throw new Error('refused: bad format');
@@ -187,8 +227,19 @@ export function registerIpc(ctx: IpcContext): void {
     return rendererView(settings.get());
   });
 
-  on(SEND.coreConnect, (r, event) => {
-    if (r.project) core.connect(r.id, r.project.root, event.sender);
+  // A slot is one of the window's sessions (one per document it keeps); a bounded number.
+  const slotOf = (raw: unknown): number | null => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < 1 << 20 ? raw : null);
+  on(SEND.coreConnect, (r, event, raw) => {
+    const slot = raw === undefined ? 0 : slotOf(raw);
+    if (r.project && slot !== null) core.connect(r.id, r.project.root, event.sender, slot);
+  });
+  on(SEND.coreDisconnect, (r, _event, raw) => {
+    const slot = slotOf(raw);
+    if (slot !== null) core.disconnectSlot(r.id, slot);
+  });
+  on(SEND.coreShow, (r, _event, raw) => {
+    const slot = slotOf(raw);
+    if (slot !== null) core.show(r.id, slot);
   });
   on(SEND.windowSetDirty, (r, _event, dirty) => {
     r.dirty = dirty === true;

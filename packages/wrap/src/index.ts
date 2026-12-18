@@ -5,7 +5,7 @@ export type { Change } from './changes.ts';
 export { applyChanges, minimalChange } from './changes.ts';
 export type { WrapSettings, WrapMode, TomlResult, EditorconfigResult } from './settings.ts';
 export {
-  DEFAULT_SETTINGS, resolveSettings, parseWrapToml, settingsFromWrapTable, parseEditorconfig, settingsFromEditorconfig,
+  DEFAULT_SETTINGS, KEPT_BREAK, resolveSettings, parseWrapToml, settingsFromWrapTable, parseEditorconfig, settingsFromEditorconfig,
 } from './settings.ts';
 export { formatText, formatChanges, formatRange, formatParagraph, indentationFor, Wrapper } from './format.ts';
 export type { EditInfo } from './incremental.ts';

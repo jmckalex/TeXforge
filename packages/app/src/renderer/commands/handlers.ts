@@ -8,10 +8,12 @@
 
 import type { InsertSpec } from '@texforge/editor';
 import { environmentsUsed } from '@texforge/editor';
+import { languageForFile } from '@texforge/codehl';
 
 import type { TexforgeApi, ProjectInfo } from '../../shared/api.ts';
 import type { PickPurpose } from '../../shared/commands-api.ts';
 import { PROJECT_TOOLS_WINDOW_COMMANDS } from '../project-tools/commands.ts';
+import { SCRIPTS_WINDOW_COMMANDS } from '../scripts/commands.ts';
 import type { RegistryEditor, Source } from './runner.ts';
 
 export interface CommandContext {
@@ -123,6 +125,7 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'file.export-pdf': (c) => c.ui.menuItem('export-pdf'),
   // Find in Project, the preview's layout, change marks, the word count (project-tools/commands.ts)
   ...PROJECT_TOOLS_WINDOW_COMMANDS,
+  ...SCRIPTS_WINDOW_COMMANDS,
 
   'insert.environment': async (c) => {
     const main = c.project()?.main;
@@ -188,5 +191,20 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
     const p = await pick(c, 'include');
     c.editor.focus();
     if (p) c.insert({ template: `\\include{${literal(withoutTex(p))}}`, line: true });
+  },
+
+  // A file of code (docs/17): its language guessed from its name, in the first field.
+  'insert.inputminted': async (c) => {
+    const p = await pick(c, 'code');
+    c.editor.focus();
+    const lang = p ? (languageForFile(p)?.pygments[0] ?? 'text') : '';
+    if (p) c.insert({ template: `\\inputminted{\${1:${lang}}}{${literal(p)}}`, line: true, package: 'minted' });
+  },
+
+  'insert.lstinputlisting': async (c) => {
+    const p = await pick(c, 'code');
+    c.editor.focus();
+    const lang = p ? languageForFile(p)?.listings[0] : undefined;
+    if (p) c.insert({ template: lang ? `\\lstinputlisting[language=\${1:${lang}}]{${literal(p)}}` : `\\lstinputlisting{${literal(p)}}`, line: true, package: 'listings' });
   },
 };

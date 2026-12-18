@@ -161,6 +161,18 @@ A line that **ends with `\\`** (optionally followed by `*` or `[…]`) is hard
 at its end. So is a line that ends with a backslash (TeX reads `\^^M`), a
 control space `\ ` or a control tab; their trailing blanks are kept too.
 
+A **kept break** (setting `keepMarkedBreaks`, the editor's
+`editor.wrap.keepBreaks`; off in `tf fmt`): a line of a block, text or
+comment, that ends with a tab is hard at its end, and the tab and the blanks
+before it are kept. It is the mark of a line break the user made and wants
+kept (§4.2). A tab at the end of a line changes nothing in the output: TeX
+drops trailing blanks from the lines it reads, and a tab it kept would be a
+space before the end of the line (pdfTeX, LuaTeX and XeTeX typeset the same
+lists with and without it). No other invisible character does as well:
+U+200B and U+2060 stop pdfLaTeX (*not set up for use with LaTeX*), U+FEFF
+forbids a line break at the space after it there, and XeTeX warns of a
+missing character for each of them.
+
 ### 3.3 Where a line may be broken
 
 Only at a run of spaces or tabs that already exists, between two
@@ -253,7 +265,13 @@ Further rules while typing:
   are kept, and that line is not joined to the next (the user is about to
   type the next word). A run of blanks holding the cursor is never squeezed.
 - Typing a line break re-breaks nothing; the editor indents the new line
-  (`indentationFor`).
+  (`indentationFor`). With kept breaks on, a line break typed after text in a
+  line of a paragraph or an `\item` (not in a comment) ends that line with a
+  tab, so that the break is kept (§3.2); Return on the empty line that
+  follows takes the tab away again (the paragraph ended there). The editor
+  draws the tab as ↵; text typed just after it goes before it, and a
+  deletion of the line break after it takes it too. *Edit → Keep Line
+  Break* marks or unmarks the break at the end of the cursor's line.
 - A paste is wrapped as a whole: every line it covers is re-broken, from the
   line before it to the first coinciding break after it.
 - Only blocks are re-broken. A structural line the edit touched is
@@ -373,7 +391,11 @@ blanks breakable) the two re-fills are identical.
   of a line it also inserts `\end{x}` below, unless the environment is closed
   already.
 - Commands: re-wrap the paragraph (`Alt-Q`; with a selection, the lines it
-  touches), the selection (`Mod-Alt-Q`), the file (`Shift-Alt-Q`).
+  touches), the selection (`Mod-Alt-Q`), the file (`Shift-Alt-Q`). On a Mac,
+  CodeMirror reads Option with a letter as the character it types (Option-Q
+  types œ) and never looks up `Alt-q`, so the editor takes Option-Q and
+  Shift-Option-Q itself, by the letter's key code, and types nothing; the
+  menu item would otherwise re-wrap after the page had typed œ.
 - A dashed ruler at `column` in fill mode.
 - CodeMirror's history makes the selection of a redo by mapping the
   selection before the event through its changes, and maps a range by moving
@@ -431,6 +453,23 @@ alone, and reads standard input for the file name `-`. Exit status: 0 done,
 
 ## 7. Everything else
 
+**Light and dark.** The editor draws in the window's appearance (2026-12-18):
+`editor/src/appearance.ts` `followAppearance()` puts `EditorView.darkTheme` in
+a compartment of every state, from the page's appearance when the state is
+made (the root's `data-theme`, `light` or `dark`, else the system's
+`prefers-color-scheme`, as the stylesheet reads it), and a view plugin
+reconfigures it when either changes (a `MutationObserver` on the root, the
+media query) and when a state made earlier is shown (`setState` makes the
+plugin again; it checks in a microtask, before the next paint). The dark state
+brings the TeX colours for dark (`texHighlightStyleDark`, `latex.ts`;
+`HighlightStyle` with `themeType`), CodeMirror's own dark cursor, and the
+app's dark selection and search matches (a `baseTheme` with `&dark` rules,
+since CodeMirror's are darker than the pane or cyan and magenta). The
+Snippets page's editor has it too, with dark colours for snippet files
+(`snippets/file-editor.ts`). Minted colours are separate (`light-dark()`,
+docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4, Appearance: a
+keyword's colour follows View → Appearance).
+
 **Language support.** A stream tokeniser (CodeMirror's `StreamLanguage`) for
 now; a Lezer grammar can replace it. It reads commands, environments,
 mathematics, comments and verbatim, and drives highlighting and bracket
@@ -439,7 +478,18 @@ blocks) read the text. The scanner of `@texforge/wrap` decides what is
 protected, for wrapping; the tokeniser uses the scanner's tables (verbatim
 environments, the name pattern, inline verbatim commands) and its harvest of
 environments a file declares, so that the two agree on what is verbatim (a
-test checks this).
+test checks this). A blank line (or one of spaces) ends `$`, `$$`, `\(` and
+`\[` mathematics, as TeX ends them (it allows no `\par` there), so a stray
+dollar colours one paragraph at most. A live empty field directly between two
+`$` (what `mk` leaves), or a `$|$` the pairing has just typed with the cursor
+still between, makes them an empty inline formula rather than `$$`: their
+positions reach the tokeniser through a facet (`dollarFields`, provided by
+`insert.ts` from the fields and by `pairs.ts` `typedDollars`), read from
+CodeMirror's parse context or from `texStateAt`. A `$$` typed on purpose (the
+second `$` steps over the closing one), pasted, or left by the cursor is `$$`.
+When such a field or pair ends with nothing typed, the document still holds
+`$$`; the colours stay as they were until the next edit on that line or above
+it, which reads it as display mathematics to the end of the paragraph.
 
 **Completion** (`src/assist/completion.ts`; handover/editor-assist.md). The list
 opens by itself only where it helps, and Return on any other line is a new line:
@@ -535,8 +585,11 @@ formatting a whole file nor typing in a row moves anything, in either mode;
 the formatter does re-indent an indented `\begin{tabular}` and `\end{tabular}`
 between paragraphs, but not the rows.
 
-**Pairs.** `{`, `[`, `$` close themselves; a backtick closes with a straight
-quote (TeX's quotes: `` `…' ``, ` ``…'' `); `\begin{x}` gets its `\end{x}`
+**Pairs.** `{`, `[`, `$` close themselves; in text a backtick closes with a
+straight quote (TeX's quotes: `` `…' ``, ` ``…'' `), while in mathematics (as
+snippets' `context math` reads it) it is a lone backtick, so that the shipped
+Greek letters, AUCTeX's keys (`` `a `` for `\alpha`), can follow it
+(`pairs.ts` `quoteSpec`); `\begin{x}` gets its `\end{x}`
 from Enter (§6); renaming one of a matched pair renames the other, in the same
 transaction.
 
@@ -565,7 +618,10 @@ panes, autosave and reloading files changed on disk are the shell's, and not
 yet done.
 
 **Keys.** The default CodeMirror keymap, with Emacs and Vim as options
-through the existing extensions.
+through the existing extensions. On a Mac, Home and End scroll to the top
+and the bottom of the file and leave the cursor where it is, as in TextEdit;
+with Shift they extend the selection to the start or the end. Elsewhere they
+keep CodeMirror's meaning (the start and the end of the line).
 
 **Styles.** CodeMirror styles itself with style sheets made at run time. In a
 document it adds a `<style>` element, which the app's CSP (`style-src 'self'`)

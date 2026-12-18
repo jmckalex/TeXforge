@@ -25,6 +25,10 @@ export interface RegistryEditor {
   setCommandKeys(bindings: readonly KeyBinding[], released?: readonly string[]): void;
   textOf(file: string): string | null;
   insertInto(file: string, from: number, insert: string): boolean;
+  /** Keys from the bibliography panel, at the cursor (editor/src/cite.ts). */
+  cite(keys: readonly string[], command: string): boolean;
+  /** Ask main for the document's bibliographies again (the bibliography panel's file list). */
+  refreshBibliographies(): Promise<void>;
   focus(): void;
   readonly active: string | null;
 }
@@ -54,7 +58,13 @@ export class CommandRunner {
   readonly #host: RunnerHost;
   readonly platform = platformOf(/Mac/i.test(navigator.platform) ? 'darwin' : navigator.platform);
   #keys: ResolvedKeys = resolveKeys(undefined, this.platform);
+  #overrides: Record<string, unknown> | undefined = undefined;
+  /** Commands of snippet files (docs/18 §7): not in the registry, run by the window's scripts. */
+  #extra = new Map<string, Command>();
+  #runExtra: ((id: string, source: Source) => Promise<boolean>) | null = null;
   #recording = false;
+  /** Told of every command run (a macro being recorded keeps those not run by a key). */
+  onRun: ((id: string, source: Source) => void) | null = null;
   /** The last command run from a key, and when (a menu accelerator for it right after is the same keystroke). */
   #lastKey: { id: string; at: number } | null = null;
   readonly #listeners = new Set<() => void>();
@@ -70,10 +80,11 @@ export class CommandRunner {
 
   /** The keys changed: from settings.json's `keys` (problems are returned for the caller to show). */
   applyKeys(overrides: Record<string, unknown> | undefined): ResolvedKeys {
-    this.#keys = resolveKeys(overrides, this.platform);
+    this.#overrides = overrides;
+    this.#keys = resolveKeys(overrides, this.platform, this.commands);
     const bindings: KeyBinding[] = [];
     for (const [id, k] of this.#keys.byId) {
-      const c = commandById(id);
+      const c = this.command(id);
       if (!c || k.from === 'menu' || scopeOf(c) !== 'editor') continue;
       bindings.push({ key: k.key, preventDefault: true, run: () => this.#fromKey(id) });
     }
@@ -81,6 +92,22 @@ export class CommandRunner {
     this.#host.editor?.setCommandKeys(bindings, releasedKeys(this.platform, this.#keys.byChord));
     for (const fn of this.#listeners) fn();
     return this.#keys;
+  }
+
+  /** The registry's commands and those of snippet files. */
+  get commands(): readonly Command[] {
+    return this.#extra.size ? [...COMMANDS, ...this.#extra.values()] : COMMANDS;
+  }
+
+  command(id: string): Command | undefined {
+    return commandById(id) ?? this.#extra.get(id);
+  }
+
+  /** The commands of the snippet files now (their keys are applied with the user's). */
+  setExtraCommands(cs: readonly Command[], run: (id: string, source: Source) => Promise<boolean>): ResolvedKeys {
+    this.#extra = new Map(cs.map((c) => [c.id, c]));
+    this.#runExtra = run;
+    return this.applyKeys(this.#overrides);
   }
 
   onKeysChanged(fn: () => void): void {
@@ -106,7 +133,7 @@ export class CommandRunner {
 
   /** Run a command. True if it did something. */
   async run(id: string, source: Source): Promise<boolean> {
-    const c = commandById(id);
+    const c = this.command(id);
     if (!c) return false;
     if (this.#recording && (source === 'key' || source === 'menu-key')) return false;
     if (source === 'menu-key' && this.#lastKey?.id === id && performance.now() - this.#lastKey.at < 400) return false;
@@ -116,6 +143,8 @@ export class CommandRunner {
       if ((source === 'key' || source === 'menu-key') && !editor?.hasFocus()) return false;
       if (source !== 'key' && source !== 'menu-key') editor?.focus();
     }
+    this.onRun?.(id, source);
+    if (this.#extra.has(id)) return this.#runExtra?.(id, source) ?? false;
     if (c.run === 'insert') {
       if (!c.insert) return false;
       this.#host.insert(c, c.insert);
@@ -147,7 +176,7 @@ export class CommandRunner {
       // Ctrl+Tab and Ctrl+Shift+Tab: the tabs' fixed second keys
       FIXED_KEYS.find((f) => canonical(f.key, this.platform) === ch)?.command;
     if (!id) return;
-    const c = commandById(id);
+    const c = this.command(id);
     if (!c || scopeOf(c) !== 'window') return;
     e.preventDefault();
     this.#lastKey = { id, at: performance.now() };

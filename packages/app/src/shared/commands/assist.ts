@@ -21,6 +21,13 @@ export const ASSIST_COMMANDS: Command[] = [
     detail: 'Line up the & and \\\\ of the table, alignment, matrix or cases at the cursor (spaces only)',
   },
   {
+    id: 'edit.keep-line-break',
+    title: 'Keep Line Break',
+    run: 'editor',
+    menu: { menu: 'Edit', after: 'rewrap-file' },
+    detail: 'Keep the line break at the end of the cursor’s line when rewrapping (it is marked ↵), or let it go again',
+  },
+  {
     id: 'edit.recenter',
     title: 'Centre Cursor Line',
     run: 'editor',

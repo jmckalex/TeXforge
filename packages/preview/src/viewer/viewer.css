@@ -81,6 +81,11 @@
   overscroll-behavior: contain;
 }
 
+/* the horizontal lock: only up and down for the user (the viewer may still move across) */
+.tfv-scroll.tfv-hlock {
+  overflow-x: hidden;
+}
+
 .tfv-content {
   position: relative;
   min-width: 100%;

@@ -1,0 +1,17 @@
+{
+  "name": "article-xelatex",
+  "title": "The article document in XeLaTeX, with OpenType fonts found by name",
+  "engine": "xelatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 6,
+  "features": ["xelatex", "fontspec", "fonts-by-name", "sections", "ref", "pageref", "forward-references", "toc", "footnotes", "floats", "maketitle", "today", "verb", "utf8-input", "magic-comment"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "schedule": "weekly",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\documentclass[11pt]{article}", "\\documentclass[10pt]{article}", "\\documentclass[12pt]{article}"] },
+    { "file": "main.tex", "options": ["\\setmainfont{TeX Gyre Pagella}[Numbers = OldStyle]", "\\setmainfont{TeX Gyre Termes}", "\\setmainfont{Latin Modern Roman}"] }
+  ],
+  "notes": "corpus/article's text under XeLaTeX, its fonts named by family (TeX Gyre Pagella, TeX Gyre Heros, Latin Modern Mono), so that XeTeX finds them through fontconfig and its cache (docs/10 §5a). The fuzz case for XeLaTeX: tf fuzz corpus/article-xelatex main.tex --engine xelatex. Not built by verify.ts on macOS: TeX Live's xelatex there finds fonts by name through CoreText, which does not see TeX Live's fonts, so the native build stops at the first \\setmainfont; pages is from TeXforge's own run. Weekly, so that the default verify.ts leaves it out."
+}

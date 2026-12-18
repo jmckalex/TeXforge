@@ -135,4 +135,13 @@ describe('scroll anchoring', () => {
     model.apply(fakeSync(4, 1, [[499, 72, 15], [500, 117, 20], [500, 713, 20], [501, 737, 15], [502, 754, 15]]));
     expect(restoreAnchor(anchor, layout, model)!.y).toBeCloseTo(layout.box(4).y + 717 * layout.zoom, 4);
   });
+
+  it('records without a source line (a running head, line 0) are not an anchor: the text below is', () => {
+    const model = new DocumentModel();
+    load(model, 10, 1, (i) => 1 + i * LINES_PER_PAGE);
+    model.apply(fakeSync(4, 1, [[0, 40, 12], ...linesFrom(161)]));
+    const layout = layoutOf(model);
+    const anchor = captureAnchor(layout, model, layout.box(4).y + 45 * layout.zoom)!;
+    expect(anchor.source).toMatchObject({ line: 161 });
+  });
 });

@@ -14,9 +14,9 @@ import { resolveInside } from './paths.ts';
 
 /**
  * No remote anything; scripts and styles from the bundle only; no inline script or eval.
- * WebAssembly runs only in the preview's raster workers (MuPDF, M7): a dedicated worker runs
- * under its own response's policy, so `'wasm-unsafe-eval'` is in that response's policy only
- * (`RASTER_WORKER_POLICY`), and the page's stays as it is.
+ * WebAssembly runs only in dedicated workers, the preview's raster workers (MuPDF, M7) and the
+ * script worker (QuickJS, docs/18): a dedicated worker runs under its own response's policy, so
+ * `'wasm-unsafe-eval'` is in those responses' policy only, and the page's stays as it is.
  */
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
@@ -36,6 +36,16 @@ export const CONTENT_SECURITY_POLICY = [
 /** The preview's raster worker script (packages/preview, `RASTER_WORKER_FILE`) and its policy. */
 export const RASTER_WORKER_PATH = 'raster-worker.js';
 export const RASTER_WORKER_POLICY = CONTENT_SECURITY_POLICY.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'");
+/**
+ * The window's script worker (renderer/scripts/worker.ts, docs/18 §2.2): QuickJS, which is
+ * WebAssembly, so the same allowance; the scripts it runs are inside QuickJS and see none of it.
+ */
+export const SCRIPT_WORKER_PATH = 'script-worker.js';
+export const SCRIPT_WORKER_POLICY = RASTER_WORKER_POLICY;
+const WASM_WORKERS: ReadonlyMap<string, string> = new Map([
+  [RASTER_WORKER_PATH, RASTER_WORKER_POLICY],
+  [SCRIPT_WORKER_PATH, SCRIPT_WORKER_POLICY],
+]);
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -70,7 +80,7 @@ export function handleAppScheme(rendererDir: string): void {
         status: 200,
         headers: {
           'Content-Type': TYPES[path.extname(abs).toLowerCase()] ?? 'application/octet-stream',
-          'Content-Security-Policy': rel === RASTER_WORKER_PATH ? RASTER_WORKER_POLICY : CONTENT_SECURITY_POLICY,
+          'Content-Security-Policy': WASM_WORKERS.get(rel) ?? CONTENT_SECURITY_POLICY,
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-cache',
         },

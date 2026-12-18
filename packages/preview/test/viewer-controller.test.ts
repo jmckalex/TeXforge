@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Page, Request, View } from '@texforge/protocol';
 import { ResourceStore } from '../src/raster/store.ts';
 import type { Tile } from '../src/raster/types.ts';
+import { screenCacheCap } from '../src/viewer/cache.ts';
 import { scaleRect, ViewerController, type Layer, type PageView, type Surface, type Viewport } from '../src/viewer/controller.ts';
 import { covers, intersect, type PlanOptions } from '../src/viewer/plan.ts';
 import type { RasterPool } from '../src/viewer/pool.ts';
@@ -73,6 +74,10 @@ class FakeSurface implements Surface {
   }
   afterFrame(cb: () => void): void {
     queueMicrotask(cb);
+  }
+  hlock = false;
+  lockHorizontal(locked: boolean): void {
+    this.hlock = locked;
   }
 }
 
@@ -169,6 +174,15 @@ function checkVisible(viewer: ViewerController, surface: FakeSurface, index: num
   const top = layers.filter((l) => l.version === newest).map((l) => scaleRect(l.rect, scale / l.scale));
   if (!covers(top, visible)) return `page ${index}: versions mixed on screen`;
   return null;
+}
+
+/** The bytes of the layers of pages within a screen of the viewport, either way: what the cache keeps whatever its cap. */
+function nearBytes(viewer: ViewerController, surface: FakeSurface): number {
+  const vp = surface.vp;
+  const near = viewer.layout.range(Math.max(0, vp.top - vp.height), vp.top + 2 * vp.height);
+  let bytes = 0;
+  if (near) for (let i = near.first; i <= near.last; i++) for (const l of viewer.layers(i)) bytes += l.bytes;
+  return bytes;
 }
 
 describe('the viewer controller', () => {
@@ -342,7 +356,7 @@ describe('the viewer controller', () => {
     expect(pool.queue.length).toBeGreaterThan(0);
   });
 
-  it('keeps the cache under its cap, never evicting what is on screen', async () => {
+  it('keeps the cache under its cap, never evicting what is on screen or within a screen of it', async () => {
     const pageBytes = 1300 * 1840 * 4; // about one page at this zoom
     const cap = pageBytes * 4;
     const { surface, pool, viewer } = setup({ cacheBytes: cap });
@@ -354,15 +368,21 @@ describe('the viewer controller', () => {
       pool.answer(viewer);
       await flush();
       const vis = viewer.visibleRange()!;
-      let pinned = 0;
-      for (let p = vis.first; p <= vis.last; p++) {
-        expect(checkVisible(viewer, surface, p)).toBeNull();
-        for (const l of surface.layers.get(p) ?? []) pinned += l.bytes;
-      }
-      expect(viewer.cache.bytes).toBeLessThanOrEqual(Math.max(cap, pinned));
+      for (let p = vis.first; p <= vis.last; p++) expect(checkVisible(viewer, surface, p)).toBeNull();
+      expect(viewer.cache.bytes).toBeLessThanOrEqual(Math.max(cap, nearBytes(viewer, surface)));
     }
     expect(surface.released.length).toBeGreaterThan(10);
     expect(viewer.cache.evicted).toBeGreaterThan(0);
+  });
+
+  it('without a cap given, caps the cache by the size of the viewport, and follows it', async () => {
+    const { surface, pool, viewer } = setup();
+    expect(viewer.cache.cap).toBe(screenCacheCap(900, 700, 2));
+    await open(viewer, pool, 10);
+    surface.vp = { ...surface.vp, width: 1400, height: 1200 };
+    viewer.scrolled();
+    await flush();
+    expect(viewer.cache.cap).toBe(screenCacheCap(1400, 1200, 2));
   });
 
   it('follows the page count: grows and shrinks the scroll extent, removes surplus pages', async () => {
@@ -384,6 +404,26 @@ describe('the viewer controller', () => {
     expect(surface.placed.has(9)).toBe(false);
     expect(pool.posts.some((p) => p.m.type === 'drop' && p.m.index === 9)).toBe(true);
     expect(surface.content.height).toBeLessThan(h10);
+  });
+
+  it('pages of another size than A4 arriving after the page count get boxes of their own size (a kept document shown again)', async () => {
+    const { surface, pool, viewer } = setup();
+    // The replay of a kept document: the total first, then the pages (US Letter).
+    viewer.receive(invalidated(1, 0, 12));
+    for (let i = 0; i < 12; i++) viewer.receive(fakePage(i, 1, { width: 612, height: 792 }));
+    await flush();
+    for (let k = 0; k < 20 && pool.queue.length > 0; k++) {
+      pool.answer(viewer);
+      await flush();
+    }
+    const scale = viewer.layout.scale;
+    for (let i = 0; i < 12; i++) {
+      const box = viewer.layout.box(i);
+      expect([Math.round(box.width * 2), Math.round(box.height * 2)]).toEqual([Math.ceil(612 * scale), Math.ceil(792 * scale)]);
+    }
+    const vis = viewer.visibleRange()!;
+    for (let i = vis.first; i <= vis.last; i++) expect(checkVisible(viewer, surface, i)).toBeNull();
+    for (let i = vis.first; i <= vis.last; i++) expect(viewer.visibleCoverage(i)!.covered).toBe(true);
   });
 
   it('marks stale pages, and provisional ones until they come again complete', async () => {
@@ -462,6 +502,35 @@ describe('the viewer controller', () => {
     expect(surface.scrolls.at(-1)).toMatchObject({ smooth: false });
     viewer.receive({ type: 'forward', id: 4, hits: [{ page: 7, rect: [72, 600, 500, 612] }] });
     expect(surface.scrolls.at(-1)).toMatchObject({ smooth: true });
+  });
+
+  it('the horizontal lock: a link, Back and a jump move only down; a zoom still keeps the point under the pointer', async () => {
+    const { surface, pool, viewer } = setup();
+    await open(viewer, pool, 8);
+    viewer.setZoom(3);
+    expect(surface.content.width).toBeGreaterThan(surface.vp.width + 500);
+    // unlocked: a place to the right of the view is brought into view across
+    surface.vp.left = 100;
+    viewer.goTo(2, 500, 100, false);
+    expect(surface.vp.left).toBeGreaterThan(100);
+    surface.vp.left = 100;
+    viewer.setHorizontalLock(true);
+    expect(surface.hlock).toBe(true);
+    expect(viewer.horizontalLock).toBe(true);
+    const top = surface.vp.top;
+    viewer.followLink(5, 500, 100);
+    expect(surface.vp.top).toBeGreaterThan(top);
+    expect(surface.vp.left).toBe(100);
+    expect(viewer.back()).toBe(true);
+    expect(surface.vp.top).toBe(top);
+    expect(surface.vp.left).toBe(100);
+    expect(viewer.forward()).toBe(true);
+    expect(surface.vp.left).toBe(100);
+    // a zoom keeps the point under the pointer still, across too
+    viewer.setZoom(4, { x: 600, y: 300 });
+    expect(surface.vp.left).not.toBe(100);
+    viewer.setHorizontalLock(false);
+    expect(surface.hlock).toBe(false);
   });
 
   it('a modifier-click asks for inverse search in page coordinates', async () => {
@@ -684,3 +753,99 @@ describe('links', () => {
 
 // Keep the type import used.
 export type { Tile };
+
+describe('the bitmap cache: no page on screen is blank, at any cap', () => {
+  /** Landscape pages: at fit width a page (631 px) is shorter than the screen (700 px), as in a wide preview. */
+  async function openLandscape(viewer: ViewerController, pool: FakePool, pages: number): Promise<void> {
+    viewer.receive(status('booting', 0, 0));
+    viewer.receive(invalidated(1, 0, pages));
+    for (let i = 0; i < pages; i++) viewer.receive(fakePage(i, 1, { width: 842, height: 595 }));
+    viewer.receive(status('settled', 1, pages, pages));
+    await flush();
+    for (let k = 0; k < 20 && pool.queue.length > 0; k++) {
+      pool.answer(viewer);
+      await flush();
+    }
+  }
+
+  /**
+   * Scrolls to `to` in steps of `step` px, the drawing always keeping up (every request answered
+   * after each step), and returns what was wrong on screen right after a step, before anything
+   * was drawn for it: a page there without its pixels was drawn while it was ahead, or shown a
+   * moment before, and evicted before it came on screen. Also checks the cache's size each step.
+   */
+  async function scroll(viewer: ViewerController, surface: FakeSurface, pool: FakePool, to: number, step: number): Promise<string[]> {
+    const out: string[] = [];
+    const dir = Math.sign(to - surface.vp.top);
+    for (let k = 0; k < 10_000; k++) {
+      const max = Math.max(0, surface.content.height - surface.vp.height);
+      const next = Math.max(0, Math.min(max, surface.vp.top + dir * step));
+      if (next === surface.vp.top) break;
+      surface.vp.top = next;
+      viewer.scrolled();
+      await flush();
+      const vis = viewer.visibleRange()!;
+      for (let i = vis.first; i <= vis.last; i++) {
+        const e = checkVisible(viewer, surface, i);
+        if (e) out.push(`at ${Math.round(next)}: ${e}`);
+      }
+      pool.answer(viewer);
+      await flush();
+      const bound = Math.max(viewer.cache.cap, nearBytes(viewer, surface));
+      if (viewer.cache.bytes > bound) out.push(`at ${Math.round(next)}: cache ${viewer.cache.bytes} over ${bound}`);
+      if (dir > 0 ? next >= to : next <= to) break;
+    }
+    return out;
+  }
+
+  it('a cached page about to come on screen is not evicted when the next one arrives (the cache holds a few pages)', async () => {
+    const { surface, pool, viewer } = setup({ cacheBytes: 1 });
+    await openLandscape(viewer, pool, 40);
+    const page = viewer.layers(0)[0]!.bytes;
+    viewer.cache.cap = page * 6;
+    const end = surface.content.height - surface.vp.height;
+    // Steps under 69 px (the screen, 700, less a page and its gap, 631): there is always a moment
+    // when the next page is ahead and the one before it is not yet on screen. Going back up, the
+    // pages ahead are the cache's oldest (the release gate's page 51 of 60, 2026-12-18).
+    expect(await scroll(viewer, surface, pool, end, 40)).toEqual([]);
+    expect(await scroll(viewer, surface, pool, 0, 40)).toEqual([]);
+    expect(await scroll(viewer, surface, pool, end, 40)).toEqual([]);
+    expect(viewer.cache.evicted).toBeGreaterThan(0);
+    expect(viewer.cache.bytes).toBeLessThanOrEqual(page * 6);
+  });
+
+  it('a cap too small for the pages on screen gives way to them, and to the screen either side', async () => {
+    const { surface, pool, viewer } = setup({ cacheBytes: 1 });
+    await openLandscape(viewer, pool, 40);
+    const end = surface.content.height - surface.vp.height;
+    expect(await scroll(viewer, surface, pool, end, 140)).toEqual([]);
+    expect(await scroll(viewer, surface, pool, 0, 140)).toEqual([]);
+    // A turn half way: what was just passed is on screen again at once.
+    expect(await scroll(viewer, surface, pool, end / 2, 140)).toEqual([]);
+    expect(await scroll(viewer, surface, pool, 0, 140)).toEqual([]);
+    expect(viewer.cache.evicted).toBeGreaterThan(0);
+  });
+
+  it('a jump back to a cached place keeps its pages, though a bitmap for the place left arrives before the next update', async () => {
+    const { surface, pool, viewer } = setup({ cacheBytes: 2 ** 40 });
+    await openLandscape(viewer, pool, 40);
+    // Pages 0–2 drawn and cached; down to page 20, its neighbour's drawing left unanswered.
+    surface.vp.top = viewer.layout.box(20).y;
+    viewer.scrolled();
+    await flush();
+    pool.answer(viewer, (r) => r.index !== 21);
+    await flush();
+    expect([0, 1, 2].every((i) => viewer.layers(i).length > 0)).toBe(true);
+    // The cache full: the next bitmap evicts something.
+    viewer.cache.cap = viewer.cache.bytes;
+    // Back at the top, and page 21's bitmap arrives before the scroll event; then the scroll
+    // event's update places the pages again (in the same frame), before anything is drawn.
+    surface.vp.top = 0;
+    pool.answer(viewer);
+    viewer.scrolled();
+    await flush();
+    const vis = viewer.visibleRange()!;
+    for (let i = vis.first; i <= vis.last; i++) expect(checkVisible(viewer, surface, i)).toBeNull();
+    expect(viewer.cache.evicted).toBeGreaterThan(0);
+  });
+});

@@ -73,7 +73,14 @@ describe.skipIf(!tree)('session with the real engine', () => {
     expect(client.follows).toHaveLength(1);
     expect(client.diagnostics.every((d) => typeof d.order === 'number')).toBe(true);
     expect(client.bundles.get(5)!.versions).toEqual({ 'main.tex': 1 });
+    // What it holds, for the app's memory limit (docs/11 §2, "Memory"): the engine's memory, in
+    // whole WebAssembly pages, and the checkpoint store's slabs.
+    const m = host.memory();
+    expect(m.engine).toBeGreaterThanOrEqual(16 * 2 ** 20);
+    expect(m.engine % 65536).toBe(0);
+    expect(m.checkpoints).toBeGreaterThan(0);
     await host.dispose();
+    expect(host.memory()).toEqual({ engine: 0, checkpoints: 0 });
   });
 
   it('clear-cache ("Typeset from scratch"): nothing typeset is kept, the format is; epochs go on', { timeout: 120_000 }, async () => {

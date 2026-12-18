@@ -17,6 +17,10 @@
  *   leads elsewhere is not followed.
  *
  * In both modes nothing outside the project is ever written (the VFS refuses: EROFS).
+ *
+ * TeX Live's own folders the engines are told of by host path (its variable font caches, texdist
+ * font-caches.ts) are TeX Live's, not the document's: they may be read in both modes
+ * (`texLive`), and are never reported.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -66,15 +70,19 @@ export class OutsideAccess {
   /** The user's home: the engine's HOME, for kpathsea's `~`. */
   readonly home: string;
   readonly #grants: Array<{ lexical: string; real: string }>;
+  /** TeX Live's folders, readable in either mode (not grants: never listed as the user's). */
+  readonly #texLive: Array<{ lexical: string; real: string }>;
   #reals = new Map<string, string>();
 
-  constructor(root: string, setting: OutsideSetting, disk: DiskSource = new NodeDisk('/'), home: string = os.homedir()) {
+  constructor(root: string, setting: OutsideSetting, disk: DiskSource = new NodeDisk('/'), home: string = os.homedir(), texLive: readonly string[] = []) {
     this.root = nodePath.resolve(root);
     this.home = home;
     this.realRoot = realNearest(this.root);
     this.disk = disk;
     this.mode = setting === 'any' ? 'any' : 'confined';
-    this.#grants = setting === 'any' ? [] : setting.filter((g) => nodePath.isAbsolute(g)).map((g) => ({ lexical: nodePath.resolve(g), real: realNearest(g) }));
+    const absolute = (list: readonly string[]) => list.filter((g) => nodePath.isAbsolute(g)).map((g) => ({ lexical: nodePath.resolve(g), real: realNearest(g) }));
+    this.#grants = setting === 'any' ? [] : absolute(setting);
+    this.#texLive = setting === 'any' ? [] : absolute(texLive);
   }
 
   /** The allowed paths, as given (resolved), for reports. */
@@ -100,50 +108,47 @@ export class OutsideAccess {
   /**
    * Where the engine runs, so that names resolve as natively (docs/04 §4.2): its working
    * directory is the project folder at its host path, not /p, so that a relative name climbing out
-   * of it (`../shared/macros`) reaches the folder beside it (the engine's file system resolves
-   * `..` against the working directory before the VFS hears of the name). The VFS's file system
-   * (TFFS) is mounted at the project folder, at every host directory entry beside the way down to
-   * it, and at every top-level entry: every host path reaches the VFS, which maps the project
-   * folder's own paths to /p. Entries made later in a directory on the way are not reached.
+   * of it (`../shared/macros`, `../preamble`) reaches what lies beside it (the engine's file
+   * system resolves `..` against the working directory before the VFS hears of the name). The
+   * VFS's file system (TFFS) is mounted at every top-level entry of the host, so every host path
+   * reaches the VFS, which maps the project folder's own paths to /p.
+   *
+   * `way` lists the folders from the top down to the project folder, the project folder last. TFFS
+   * takes them for directories without asking (tffs.ts "The way down"): the VFS hears nothing of
+   * them, in either mode, and whatever else lies in them is looked up when it is named: a file
+   * beside the way down is a file, and one made while the engine runs is found.
    *
    * Names the engine's own file system keeps (/p, /t, /v, /tmp, /dev, /proc, /bin) hide host
    * entries of that name at the top. If the project folder's path starts with one, the real path
    * is tried; failing that, the engine stays in /p (a climbing name then does not leave /p).
    */
-  engineLayout(): { mounts: string[]; cwd: string } {
+  engineLayout(): { mounts: string[]; cwd: string; way: string[] } {
     const reserved = new Set(['p', 't', 'v', 'tmp', 'dev', 'proc', 'bin']);
     const mounts = ['/p', '/t', '/v', '/tmp'];
-    const list = (dir: string) => {
-      try {
-        return fs.readdirSync(dir).sort();
-      } catch {
-        return [];
-      }
-    };
+    let top: string[] = [];
+    try {
+      top = fs.readdirSync('/').sort();
+    } catch {
+      // nothing listed: only the way down is mounted
+    }
+    for (const n of top) if (!reserved.has(n)) mounts.push('/' + n);
     const free = (p: string) => {
       const s = p.split('/').filter(Boolean);
       return s.length > 0 && !reserved.has(s[0]!);
     };
     const cwd = free(this.root) ? this.root : free(this.realRoot) ? this.realRoot : null;
-    if (cwd === null) {
-      for (const n of list('/')) if (!reserved.has(n)) mounts.push('/' + n);
-      return { mounts, cwd: '/p' };
-    }
+    if (cwd === null) return { mounts, cwd: '/p', way: [] };
     const segs = cwd.split('/').filter(Boolean);
-    let dir = '/';
-    segs.forEach((seg, i) => {
-      for (const n of list(dir)) if (n !== seg && !(i === 0 && reserved.has(n))) mounts.push(nodePath.posix.join(dir, n));
-      dir = nodePath.posix.join(dir, seg);
-    });
-    mounts.push(cwd);
-    return { mounts, cwd };
+    const way = segs.map((_, i) => '/' + segs.slice(0, i + 1).join('/'));
+    if (!mounts.includes(way[0]!)) mounts.push(way[0]!);
+    return { mounts, cwd, way };
   }
 
   /** Whether host path `abs` may be read (it may still not exist). */
   allowed(abs: string): boolean {
     if (this.mode === 'any') return true;
     const r = this.real(abs);
-    return this.#grants.some((g) => within(r, g.real));
+    return this.#grants.some((g) => within(r, g.real)) || this.#texLive.some((g) => within(r, g.real));
   }
 
   /** Whether `abs`'s real path is in the project folder. */
@@ -159,7 +164,7 @@ export class OutsideAccess {
   leadsTo(abs: string): string[] | null {
     if (this.mode === 'any') return null;
     const names = new Set<string>();
-    for (const g of [...this.#grants, { lexical: this.root, real: this.realRoot }]) {
+    for (const g of [...this.#grants, ...this.#texLive, { lexical: this.root, real: this.realRoot }]) {
       for (const p of [g.lexical, g.real]) {
         if (p === abs || !within(p, abs)) continue;
         const rest = abs === '/' ? p.slice(1) : p.slice(abs.length + 1);
@@ -174,11 +179,11 @@ export class OutsideAccess {
    * confined mode, a path whose real path leaves the project and is not allowed is absent; the VFS
    * asks `denied` for the path to report.
    */
-  project(source: DiskSource): DiskSource & { denied(rel: string): string | null } {
+  project(source: DiskSource): DiskSource & { denied(rel: string): string | null; failure(rel: string): string | null } {
     // A name with '..', '.' or an empty part is not the VFS's (it normalises): absent, as texdist's
     // ConfinedDisk has it, never a path outside the folder.
     const odd = (rel: string) => rel.startsWith('/') || rel.includes('\0') || rel.includes('//') || rel.endsWith('/') || rel.split('/').some((s) => s === '..' || s === '.');
-    if (this.mode === 'any') return { stat: (r) => (odd(r) ? null : source.stat(r)), read: (r) => (odd(r) ? null : source.read(r)), list: (r) => (odd(r) ? null : source.list(r)), denied: () => null };
+    if (this.mode === 'any') return { stat: (r) => (odd(r) ? null : source.stat(r)), read: (r) => (odd(r) ? null : source.read(r)), list: (r) => (odd(r) ? null : source.list(r)), failure: (r) => (odd(r) ? null : (source.failure?.(r) ?? null)), denied: () => null };
     const root = this.root;
     const check = (rel: string): string | null => {
       if (odd(rel)) return '';
@@ -196,6 +201,7 @@ export class OutsideAccess {
         return st?.kind === 'dir' ? st : null;
       },
       read: (rel: string) => (check(rel) === null ? source.read(rel) : null),
+      failure: (rel: string) => (check(rel) === null ? (source.failure?.(rel) ?? null) : null),
       list: (rel: string) => {
         const r = check(rel);
         if (r === null) return source.list(rel);

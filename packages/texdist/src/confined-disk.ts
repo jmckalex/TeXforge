@@ -14,6 +14,9 @@ import type { vfs } from '@texforge/core';
 type DiskSource = vfs.DiskSource;
 type DiskStat = vfs.DiskStat;
 
+/** Read errors that mean there is no file to read (as core's `readFailureCode`). */
+const NO_FILE = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'ENAMETOOLONG']);
+
 export class ConfinedDisk implements DiskSource {
   readonly root: string;
   /** Canonical roots a resolved path must lie in: the root's own, plus any given. */
@@ -21,8 +24,13 @@ export class ConfinedDisk implements DiskSource {
   /** Paths refused because they resolved outside (for diagnostics and tests). */
   readonly refused = new Set<string>();
 
-  constructor(root: string, options: { alsoAllow?: readonly string[] } = {}) {
+  /** Symbolic links are followed wherever they lead (the system's font folders, trees.ts). */
+  readonly followLinks: boolean;
+  readonly #failures = new Map<string, string>();
+
+  constructor(root: string, options: { alsoAllow?: readonly string[]; followLinks?: boolean } = {}) {
     this.root = nodePath.resolve(root);
+    this.followLinks = options.followLinks === true;
     const real = (p: string) => {
       try {
         return fs.realpathSync.native(p);
@@ -44,7 +52,7 @@ export class ConfinedDisk implements DiskSource {
     } catch {
       return null;
     }
-    const inside = this.allowed.some((a) => real === a || real.startsWith(a.endsWith(nodePath.sep) ? a : a + nodePath.sep));
+    const inside = this.followLinks || this.allowed.some((a) => real === a || real.startsWith(a.endsWith(nodePath.sep) ? a : a + nodePath.sep));
     if (!inside) {
       this.refused.add(rel);
       return null;
@@ -67,15 +75,25 @@ export class ConfinedDisk implements DiskSource {
   }
 
   read(rel: string): Uint8Array | null {
+    this.#failures.delete(rel);
     const abs = this.resolve(rel);
     if (abs === null) return null;
     try {
       if (!fs.statSync(abs).isFile()) return null;
       const b = fs.readFileSync(abs);
       return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-    } catch {
+    } catch (e) {
+      // A file that is there and could not be read (permissions, a protected folder, a cloud
+      // provider's file): its error code, which core words (vfs/disk.ts `unreadableReason`).
+      const code = (e as { code?: unknown }).code;
+      if (typeof code === 'string' && !NO_FILE.has(code)) this.#failures.set(rel, code);
       return null;
     }
+  }
+
+  /** `DiskSource.failure`: why the last read of `rel`, a file that is there, gave nothing. */
+  failure(rel: string): string | null {
+    return this.#failures.get(rel) ?? null;
   }
 
   list(rel: string): string[] | null {

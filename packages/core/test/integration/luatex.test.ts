@@ -254,7 +254,12 @@ describe('a font family not yet cached', () => {
 // ---------------------------------------------------------------- gate 6
 
 describe('gate 6: rollback across a font load; an endless Lua loop', () => {
-  it('the oracle: edits before, inside and after a cold font load, each delivered message compared with a clean run', { timeout: 900_000 }, async () => {
+  /**
+   * The oracle over edits before, inside and after a cold font load. With `renewBytes` 0 every run
+   * taken again from before a face's cache was built is restored into a new instance (#rerunWarm,
+   * EngineHost.renew), as a large font's build makes it.
+   */
+  async function fontRollback(renewBytes?: number) {
     const { replay } = await import('../../src/conductor/oracle/replay.ts');
     const luaVar = await coldPagella();
     // The family is declared, then used, by edits to a settled document: each is one pass (the
@@ -288,10 +293,22 @@ describe('gate 6: rollback across a font load; an endless Lua loop', () => {
     edit('{\\pagella ', 'Inside the new family. ');
     edit('\\section{After}\n\n', 'Inserted after the font. ');
     edit('\\section{Before}\n\n', 'Before again, the font now cached. ');
-    const r = await replay(script, '.', { luaVar, log: (l) => console.log(l) });
-    console.log(`font rollback oracle: checks ${JSON.stringify(r.checks)}, reference boots ${r.referenceBoots}, ${(r.wallMs / 1000).toFixed(1)} s`);
+    const r = await replay(script, '.', { luaVar, log: (l) => console.log(l), ...(renewBytes !== undefined ? { conductor: { renewBytes } } : {}) });
+    console.log(`font rollback oracle: checks ${JSON.stringify(r.checks)}, reference boots ${r.referenceBoots}, renewals ${r.totals.renewals}, ${(r.wallMs / 1000).toFixed(1)} s`);
     expect(r.failures).toEqual([]);
     expect(r.checks.settled).toBeGreaterThanOrEqual(5);
+    return r;
+  }
+
+  it('the oracle: edits before, inside and after a cold font load, each delivered message compared with a clean run', { timeout: 900_000 }, async () => {
+    // Pagella's faces grow the instance by less than RENEW_BYTES: no new instance.
+    expect((await fontRollback()).totals.renewals).toBe(0);
+  });
+
+  it('the same, each run taken again from before a cache was built restored into a new instance', { timeout: 900_000 }, async () => {
+    const r = await fontRollback(0);
+    expect(r.totals.renewals).toBeGreaterThanOrEqual(1);
+    expect(r.totals.renewals).toBe(r.counts.cacheReruns);
   });
 
   it('regression: an edit on corpus/fontspec with EB Garamond not yet cached (oracle/regressions-luatex)', { timeout: 600_000 }, async () => {

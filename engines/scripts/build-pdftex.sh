@@ -86,7 +86,10 @@ python3 "$ENG/scripts/apply-patches.py" --patches "$ENG/patches/pdftex" --out "$
 # $B/src comes first so that pdftexextra.c's `#include <lib/texmfmp.c>` finds the patched copy.
 INC="-I$ENG/src -I$B/src -I$OUT/include -I$TL/libs/xpdf/xpdf-src -I$OUT/include/w2c -I$NB/texk/web2c -I$W2C -I$TL/texk -I$W2C/libmd5 -I$W2C/pdftexdir -I$W2C/synctexdir -I$NB/texk"
 DEFS=(-DHAVE_CONFIG_H -DPDF_PARSER_ONLY -D__SyncTeX__ '-DSYNCTEX_ENGINE_H="synctex-pdftex.h"')
-CFLAGS="-O2 -w -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -fno-strict-aliasing"
+# The compiled sources' paths (__FILE__, in assertions' messages) are mapped to fixed ones, so
+# that the build id does not depend on where the build is made.
+PMAP="-ffile-prefix-map=$B=/tf/build/pdftex -ffile-prefix-map=$ENG=/tf/engines"
+CFLAGS="-O2 -w -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -fno-strict-aliasing $PMAP"
 compile() {   # output, source, extra flags...
   local o="$1" s="$2"; shift 2
   emcc $CFLAGS "${DEFS[@]}" "$@" $INC -c -o "$o" "$s"
@@ -95,7 +98,7 @@ compile() {   # output, source, extra flags...
 # for wasm32 and is used by nothing but xpdf), then xpdf's own directories, as libs/xpdf/Makefile.am
 # has them (its AM_CPPFLAGS name build-tree copies of the same headers first).
 XINC="-I$XNB -I$XS/goo -I$XS/fofi -I$XS/splash -I$XS/xpdf"
-CXXFLAGS="-O2 -w -fno-strict-aliasing"
+CXXFLAGS="-O2 -w -fno-strict-aliasing $PMAP"
 compile_cxx() {   # output, source, extra flags...
   local o="$1" s="$2"; shift 2
   em++ $CXXFLAGS -DHAVE_CONFIG_H -DPDF_PARSER_ONLY "$@" $XINC -c -o "$o" "$s"
@@ -125,6 +128,7 @@ run_jobs compile \
 # pdftoepdf.cc, with the C includes of pdfTeX and xpdf's after them (native: pdftex_cppflags).
 em++ $CXXFLAGS "${DEFS[@]}" $INC $XINC -c -o "$B/obj/pdftexdir-pdftoepdf.o" "$B/src/pdftexdir/pdftoepdf.cc"
 emcc -O2 -I"$ENG/src" -c -o "$B/obj/tf_glue.o" "$ENG/src/tf_glue.c"
+emcc -O2 -I"$ENG/src" -c -o "$B/obj/tf_system.o" "$ENG/src/tf_system.c"
 
 # libxpdf.a: goo, fofi and xpdf, the list of libs/xpdf/Makefile.am (nodist_libxpdf_a_SOURCES).
 XPDF_GOO="FixedPoint GHash GList GString Trace gfile gmem gmempp"
@@ -141,10 +145,11 @@ emar rcsD "$B/libxpdf.a" "$B"/xpdf/*.o
 
 # ---- 3. link with mp-tikz-wasm's other objects ---------------------------------------------------
 # tex-pdftoepdf-stub.o is mp-tikz-wasm's stand-in for pdftoepdf.cc (DVI mode only); it goes, and
-# the real one comes in with libxpdf.a.
-REPLACED='/(web2c-pdftex0|web2c-pdftexini|pdftexdir-pdftexextra|lib-openclose|pdftexdir-writefont|pdftexdir-writeenc|pdftexdir-writet1|tex-pdftoepdf-stub)\.o$'
+# the real one comes in with libxpdf.a. c-nosystem.o goes too: tf_system.c defines system() (and
+# popen()) to ask the host, so that \write18 reaches TeXforge's shell-escape policy (docs/10 §6).
+REPLACED='/(web2c-pdftex0|web2c-pdftexini|pdftexdir-pdftexextra|lib-openclose|pdftexdir-writefont|pdftexdir-writeenc|pdftexdir-writet1|tex-pdftoepdf-stub|c-nosystem)\.o$'
 OBJS=$(ls "$OUT"/obj/*.o | grep -Ev "$REPLACED")
-[ "$(echo "$OBJS" | wc -l)" -eq "$(( $(ls "$OUT"/obj/*.o | wc -l) - 8 ))" ] || { echo "error: expected to replace 8 objects" >&2; exit 1; }
+[ "$(echo "$OBJS" | wc -l)" -eq "$(( $(ls "$OUT"/obj/*.o | wc -l) - 9 ))" ] || { echo "error: expected to replace 9 objects" >&2; exit 1; }
 echo "==> linking $DIST/tfpdftex.mjs"
 em++ -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfpdftex.mjs" $OBJS "$B"/obj/*.o "$B/libxpdf.a" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createTfPdftex -sENVIRONMENT=node \

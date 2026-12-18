@@ -1,0 +1,19 @@
+{
+  "name": "pstricks",
+  "title": "An article with PSTricks figures, typeset to DVI and made into PDF by dvips and Ghostscript",
+  "engine": "latex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 3,
+  "features": ["latex", "dvi", "dvips", "pstricks", "pst-plot", "pst-node", "xcolor", "ref", "pageref", "forward-references", "floats", "maketitle", "today", "verb", "magic-comment"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "off",
+  "expect": {
+    "text": ["Drawing with PostScript", "Two functions drawn by the PostScript interpreter", "A directed graph with four nodes", "hatched triangle"]
+  },
+  "schedule": "commit",
+  "alternatives": [
+    { "file": "main.tex", "options": ["\\documentclass[11pt]{article}", "\\documentclass[10pt]{article}", "\\documentclass[12pt]{article}"] }
+  ],
+  "notes": "The fuzz case for the latex route (docs/08 §9): tf fuzz corpus/pstricks main.tex --engine latex. Figures on three pages: functions plotted by the PostScript interpreter (pst-plot), nodes and connections, among them two inline nodes joined across a line of text (pst-node), and filled and hatched shapes, with colour from xcolor and from PSTricks's own parameters. Cross-references go forward and back (\\ref, \\pageref), so the document needs a second pass. The engine is chosen by the % !TeX program line and, without it, by the PSTricks packages in the preamble."
+}

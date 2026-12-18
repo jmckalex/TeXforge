@@ -80,6 +80,8 @@ export interface EmModule {
   _tf_inject?(text: number, len: number): number;
   /** Patch 0019 (absent from older builds): the address of tf_uses_block. */
   _tf_uses?(): number;
+  /** tfxetex only (engines/src/tf_xdv.h): `xdvipdfmx -q -E -o pdf xdv`; 0, or 1 on a fatal error. */
+  _tf_xdv_convert?(xdv: number, pdf: number): number;
   stackSave(): number;
   stackRestore(sp: number): void;
 }

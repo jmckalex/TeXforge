@@ -24,6 +24,31 @@
  * from main's worker thread; `\cite{` completes from a .bib parsed in main's worker thread; the
  * word count shows, from the tools web worker; the Log panel shows the run's log.
  *
+ * Then the three routes the article does not take, each a corpus copy opened (File > Open Folder…)
+ * in a window of its own, the engine named by the document's program line:
+ *
+ *   LuaLaTeX   corpus/fontspec: the status bar says LuaLaTeX; the data folder has no LuaLaTeX font
+ *              cache before, so the open builds the format and seeds the cache (luaotfload's font
+ *              name database of the TeX distribution and the computer's fonts, Latin Modern's
+ *              caches), then the document's run builds its own fonts' caches; real pdf-objects
+ *              pages arrive, the session settles with two pages, page 1 is drawn with the title;
+ *              Export PDF writes two pages. Reported: the times to the first page and to settled,
+ *              the session's own times for the format and the seeding, the fonts cached, and the
+ *              core process's footprint (/usr/bin/footprint) before the open and at settled, with
+ *              its peak; LuaLaTeX goes first so that XeTeX's font list, which also peaks high,
+ *              has not set that peak before it.
+ *   XeLaTeX    corpus/article-xelatex: the status bar says XeLaTeX; the first open makes XeTeX's
+ *              font list (fontconfig's cache, in the core's worker out/xetex-seed-worker.cjs; under
+ *              TEXFORGE_HEADLESS the background scan at launch is off, so the open does it) and
+ *              builds the format; real pdf-objects pages arrive, the session settles with six
+ *              pages, page 1 is drawn with the title; Export PDF writes six pages (xdvipdfmx inside
+ *              the engine's module). The session's time for the font list is reported; on a
+ *              computer with many fonts it can take minutes and GBs, so the open may take ten.
+ *   dvips      corpus/pstricks: the status bar says LaTeX (dvips); pdfTeX writes DVI, and each page
+ *              is made a one-page PDF by dvips and Ghostscript (Resources/tex/ghostscript/) in the
+ *              core's worker out/dvips-worker.cjs: pdf-file pages, settled with three, page 1 drawn
+ *              with the title; Export PDF writes three pages.
+ *
  * They run twice:
  *
  *   normal     as a user would run it: Chromium's sandbox on. Also: WebAssembly in the main
@@ -43,6 +68,14 @@
  * effect: ELECTRON_RUN_AS_NODE does not run a script, NODE_OPTIONS=--require loads nothing,
  * --inspect opens no debugger (each with a control showing the probe works where the fuse is on),
  * and a copy whose app.asar differs in one byte refuses to start.
+ *
+ * 49 steps: 21 normal, 22 denied, 6 release build. node:test's --test-timeout limits the whole
+ * file, not only each step, and the LuaLaTeX and XeLaTeX first opens may take minutes: the script
+ * gives it 30.
+ *
+ * A signed build is tested as it was built. An unsigned one (npm run package) has only the
+ * linker's signatures on its executables, which codesign --verify --deep --strict refuses, so each
+ * copy of it is first sealed ad hoc (`copyBuild`): no identity, no timestamp, nothing sent.
  *
  *   npm run smoke:packaged -w @texforge/app          (after npm run package[:dmg] -w @texforge/app)
  *   TEXFORGE_PACKAGED_APP=/path/to/TeXforge.app      to test another build
@@ -64,8 +97,44 @@ import { appBundle, electronPackageDir, packageVersion, repoRoot } from '../iden
 
 const sourceApp = process.env.TEXFORGE_PACKAGED_APP ?? appBundle().app;
 const corpusArticle = path.join(repoRoot, 'corpus', 'article');
-/** The places the packaged app must never read. Real paths, as the kernel and lsof report them. */
-const FORBIDDEN = [repoRoot, path.resolve(repoRoot, '../mp-tikz-wasm')].map((p) => (existsSync(p) ? realpathSync(p) : p));
+
+/** Whether the build under test is signed by a team (Developer ID), not only by the linker. */
+const SIGNED = /^TeamIdentifier=(?!not set)\S+/m.test(spawnSync('codesign', ['-dv', '--verbose=4', sourceApp], { encoding: 'utf8' }).stderr ?? '');
+
+/**
+ * Copies the build under test to `dest`. A signed build's copy is left as it was built. An
+ * unsigned build's executables carry only the linker's ad hoc signatures, with no sealed resources,
+ * which codesign --verify --deep --strict refuses ("code has no resources but signature indicates
+ * they must be present"), so every step that verifies or re-seals a copy (fuses.ts) would fail on
+ * it; its copy is sealed ad hoc, deep, first: no identity and no timestamp, so no certificate is
+ * used and nothing leaves the machine. The fuses, the archive and Info.plist are untouched.
+ */
+function copyBuild(dest: string): void {
+  execFileSync('ditto', [sourceApp, dest]);
+  if (!SIGNED) execFileSync('codesign', ['--force', '--deep', '--sign', '-', '--timestamp=none', dest], { stdio: 'pipe' });
+}
+/**
+ * The places the packaged app must never read. Real paths, as the kernel and lsof report them: this
+ * checkout; the repository's main checkout when this one is a worktree of it (git's common
+ * directory); mp-tikz-wasm beside each, and MPTIKZ_DIR. Without the second and third, a run from an
+ * agent's worktree (.claude/worktrees/<name>) or a scratch export named an mp-tikz-wasm that does
+ * not exist and left the real one, and the main checkout, unwatched.
+ */
+function forbiddenRoots(): string[] {
+  const roots = [repoRoot];
+  try {
+    const git = (...args: string[]): string => execFileSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (realpathSync(git('rev-parse', '--show-toplevel')) === realpathSync(repoRoot)) {
+      const common = git('rev-parse', '--path-format=absolute', '--git-common-dir');
+      if (path.basename(common) === '.git') roots.push(path.dirname(common));
+    }
+  } catch {
+    // not a git checkout (a scratch export)
+  }
+  const all = [...roots, ...roots.map((r) => path.resolve(r, '../mp-tikz-wasm')), ...(process.env.MPTIKZ_DIR ? [process.env.MPTIKZ_DIR] : [])];
+  return [...new Set(all.map((p) => (existsSync(p) ? realpathSync(p) : path.resolve(p))))];
+}
+const FORBIDDEN = forbiddenRoots();
 const under = (p: string): boolean => FORBIDDEN.some((root) => p === root || p.startsWith(`${root}/`));
 
 /** A tiny module exporting add(a, b), compiled by every probe below. */
@@ -112,6 +181,7 @@ const HOOK = `
       if (typeof m.index === 'number') s.index = m.index;
       if (m.type === 'page') s.kind = m.output && m.output.kind;
       if (m.type === 'status') s.phase = m.phase;
+      if (m.type === 'status' && typeof m.detail === 'string') s.detail = m.detail.slice(0, 200);
       if (m.type === 'diagnostics' || m.type === 'problems') s.text = JSON.stringify(m).slice(0, 400);
       window.__tf.msgs.push(s);
     });
@@ -134,6 +204,8 @@ interface Seen {
   index?: number;
   kind?: string;
   phase?: string;
+  /** A status message's detail ("XeLaTeX: font list ready in 41.2 s"). */
+  detail?: string;
   text?: string;
 }
 
@@ -198,7 +270,7 @@ async function launch(mode: Run['mode']): Promise<Run> {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), `texforge-packaged-${mode}-`)));
   assert.ok(!under(tmp), 'the temporary directory is outside the repository');
   const bundle = path.join(tmp, 'TeXforge.app');
-  execFileSync('ditto', [sourceApp, bundle]);
+  copyBuild(bundle);
   const fuses = makeInspectable(bundle, sourceApp);
   const decoy = await makeDecoy(path.join(tmp, 'decoy'));
   const project = path.join(tmp, 'projects', 'article');
@@ -307,52 +379,240 @@ async function openArticle(run: Run): Promise<Record<string, unknown>> {
 
 /**
  * Waits until the preview has drawn page 1 (a bitmap swapped into the view, the viewer's metric)
- * and page 1's text passes `test`; returns the text.
+ * and page 1's text passes `test`; returns the text. In the first window, or in `page`.
+ *
+ * The metric times a page from its arrival, so it exists only for a page that arrives where the
+ * view has a place for it. A page that arrives whole before its window has laid out any page (a
+ * dvips route's PDF file, the first open: no shared objects follow it to draw it again) is drawn by
+ * the ordinary update, untimed. Without `since` (a first open), page 1's bitmap on screen counts too.
  */
-async function waitForPage1(run: Run, test: (text: string) => boolean, what: string, since = 0): Promise<string> {
-  type V = { metrics: Array<{ index: number; swappedAt?: number; arrivedAt: number }>; controller: { textOf(i: number): Promise<Array<{ text: string }> | null> } };
-  let state = { drawn: false, text: '' };
+async function waitForPage1(run: Run, test: (text: string) => boolean, what: string, since = 0, page: Page = run.page): Promise<string> {
+  type V = { metrics: Array<{ index: number; swappedAt?: number; arrivedAt: number }>; controller: { textOf(i: number): Promise<Array<{ text: string }> | null>; layers(i: number): readonly unknown[]; pageState(i: number): unknown } };
+  let state: { drawn: boolean; text: string; diag?: unknown } = { drawn: false, text: '' };
   await waitUntil(what, async () => {
-    state = await run.page.evaluate(async (after) => {
+    state = await page.evaluate(async (after) => {
       const v = [...document.querySelectorAll('*')].map((e) => (e as unknown as { texforgeViewer?: V }).texforgeViewer).find(Boolean);
       if (!v) return { drawn: false, text: '' };
-      const drawn = v.metrics.some((m) => m.index === 0 && m.swappedAt !== undefined && m.arrivedAt >= after);
+      const timed = v.metrics.some((m) => m.index === 0 && m.swappedAt !== undefined && m.arrivedAt >= after);
+      const onScreen = v.controller.layers(0).length > 0 && document.querySelectorAll('[data-testid="viewer-page"][data-index="0"] canvas').length > 0;
       const words = (await v.controller.textOf(0)) ?? [];
-      return { drawn, text: words.map((w) => w.text).join(' ') };
+      const diag = { layers: v.controller.layers(0).length, metrics: v.metrics.filter((m) => m.index === 0).length, state: v.controller.pageState(0) };
+      return { drawn: timed || (after === 0 && onScreen), text: words.map((w) => w.text).join(' '), diag };
     }, since);
-    return state.drawn && test(state.text) && (await run.page.locator('[data-testid="viewer-page"][data-index="0"]').count()) === 1;
+    return state.drawn && test(state.text) && (await page.locator('[data-testid="viewer-page"][data-index="0"]').count()) === 1;
   }, 60_000).catch((e: Error) => {
-    throw new Error(`${e.message}: drawn ${state.drawn}, text ${JSON.stringify(state.text.slice(0, 200))}`);
+    throw new Error(`${e.message}: drawn ${state.drawn}, text ${JSON.stringify(state.text.slice(0, 200))}, page 1 ${JSON.stringify(state.diag)}`);
   });
   return state.text;
 }
 
-/** File > Export PDF… (the menu command), the path given through the headless path seam. */
-async function exportPdf(run: Run): Promise<Record<string, unknown>> {
-  const pdf = path.join(run.tmp, 'exported.pdf');
+/**
+ * File > Export PDF… (the menu command), the path given through the headless path seam. For the
+ * first window (the article), or for `o.window` (the window whose title starts with it).
+ */
+async function exportPdf(run: Run, o: { window?: string; file?: string; pages?: number; timeout?: number } = {}): Promise<Record<string, unknown>> {
+  let page = run.page;
+  if (o.window) {
+    const titled = await Promise.all(run.app!.windows().map(async (w) => ({ w, title: await w.title() })));
+    const found = titled.find((t) => t.title.startsWith(o.window!));
+    assert.ok(found, `a window ${o.window}: ${titled.map((t) => t.title).join(' | ')}`);
+    page = found.w;
+  }
+  const name = o.file ?? 'exported.pdf';
+  const pdf = path.join(run.tmp, name);
   await run.app!.evaluate((_electron, file) => {
     (globalThis as { texforgePathSeam?: unknown }).texforgePathSeam = (purpose: string) => (purpose === 'export' ? file : null);
   }, pdf);
   const t0 = Date.now();
-  await run.app!.evaluate(({ Menu, BrowserWindow }) => {
+  await run.app!.evaluate(({ Menu, BrowserWindow }, title) => {
     const item = Menu.getApplicationMenu()?.getMenuItemById('export-pdf');
     if (!item) throw new Error('no menu item export-pdf');
-    item.click(undefined, BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id)[0], undefined);
-  });
-  await waitUntil('the exported PDF written', () => existsSync(pdf), 120_000);
+    const all = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id);
+    const win = title === null ? all[0] : all.find((w) => w.getTitle().startsWith(title));
+    if (!win) throw new Error(`no window ${title}`);
+    item.click(undefined, win, undefined);
+  }, o.window ?? null);
+  await waitUntil('the exported PDF written', () => existsSync(pdf), o.timeout ?? 120_000);
   const ms = Date.now() - t0;
   const bytes = readFileSync(pdf);
   assert.equal(bytes.subarray(0, 5).toString('latin1'), '%PDF-', 'a PDF header');
   assert.ok(bytes.subarray(-1024).toString('latin1').includes('%%EOF'), 'a PDF trailer');
   const mupdf = (await import('mupdf')) as unknown as { Document: { openDocument(b: Uint8Array, mime: string): { countPages(): number } } };
   const pages = mupdf.Document.openDocument(new Uint8Array(bytes), 'application/pdf').countPages();
-  assert.equal(pages, 6, 'the exported PDF has the article\'s six pages');
+  assert.equal(pages, o.pages ?? 6, `the exported PDF has the document's ${o.pages ?? 6} pages`);
   let notice = '';
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const said = new RegExp(`Exported ${escaped}`);
   await waitUntil('the export result shown', async () => {
-    notice = await run.page.locator('[data-testid="notice"][data-id="export"]').innerText().catch(() => '');
-    return /Exported exported\.pdf/.test(notice);
-  }, 10_000);
+    notice = await page.locator('[data-testid="notice"][data-id="export"]').innerText().catch(() => '');
+    return said.test(notice);
+  }, 10_000).catch((e: Error) => {
+    throw new Error(`${e.message}: the notice says ${JSON.stringify(notice)}`);
+  });
   return { bytes: bytes.length, pages, ms, notice };
+}
+
+/** Seconds in a status message's detail ("… ready in 12.3 s"), as ms. */
+const secondsIn = (detail: string | undefined, re: RegExp): number => Math.round(Number(re.exec(detail ?? '')?.[1]) * 1000);
+
+/** LuaLaTeX's font caches in the run's data folder: the manifest each seeded cache tree has (core's luatex-var.ts). */
+async function luaCaches(run: Run): Promise<string[]> {
+  return (await filesUnder(path.join(run.userData, 'texmf-var', 'luatex'))).filter((f) => path.basename(f) === 'texforge-luatex-var.json');
+}
+
+/** The core process: the utility process every session runs in (main's core-host.ts). */
+async function corePid(run: Run): Promise<number> {
+  const pid = await run.app!.evaluate(({ app }) => app.getAppMetrics().find((m) => m.type === 'Utility' && (m.name === 'TeXforge Core' || m.serviceName === 'TeXforge Core'))?.pid ?? 0);
+  assert.ok(pid > 0, 'the core process found among the app metrics');
+  run.seenPids.add(pid);
+  return pid;
+}
+
+/** A process's memory as macOS counts it, in MiB: now, and its peak since it started. */
+interface Footprint {
+  mib: number;
+  peakMib: number;
+}
+
+/**
+ * `/usr/bin/footprint`'s phys_footprint and phys_footprint_peak for `pid`, the figures the memory
+ * work measured (handover/app-memory.md: footprint, not RSS). Null if it cannot be read; the test
+ * reports memory, it does not judge it.
+ */
+function footprintOf(pid: number): Footprint | null {
+  const r = spawnSync('/usr/bin/footprint', ['-p', String(pid), '--noCategories', '-f', 'bytes'], { encoding: 'utf8', timeout: 30_000 });
+  const field = (name: string): number | null => {
+    const m = new RegExp(`^\\s*${name}:\\s*(\\d+) B\\s*$`, 'm').exec(r.stdout ?? '');
+    return m ? Math.round(Number(m[1]) / 2 ** 20) : null;
+  };
+  const mib = field('phys_footprint');
+  const peakMib = field('phys_footprint_peak');
+  return mib === null || peakMib === null ? null : { mib, peakMib };
+}
+
+/** A route the article does not take: a corpus document that names its engine, opened in a window of its own. */
+interface Route {
+  /** The folder in corpus/, and the copy's name. */
+  corpus: string;
+  engine: 'lualatex' | 'xelatex' | 'latex';
+  /** The status bar's name for it. */
+  label: string;
+  /** The preview's pages: PDF objects from the engine, or a PDF file each (the dvips route). */
+  kind: 'pdf-objects' | 'pdf-file';
+  pages: number;
+  /** In page 1's text. */
+  page1: string;
+  /** How long the first open may take (it builds the format, and LuaLaTeX's font cache or XeLaTeX's font list). */
+  settleMs: number;
+}
+
+const LUALATEX: Route = { corpus: 'fontspec', engine: 'lualatex', label: 'LuaLaTeX', kind: 'pdf-objects', pages: 2, page1: 'The Texture of a Page', settleMs: 600_000 };
+const XELATEX: Route = { corpus: 'article-xelatex', engine: 'xelatex', label: 'XeLaTeX', kind: 'pdf-objects', pages: 6, page1: 'Breaking Paragraphs into Lines', settleMs: 600_000 };
+const DVIPS: Route = { corpus: 'pstricks', engine: 'latex', label: 'LaTeX (dvips)', kind: 'pdf-file', pages: 3, page1: 'Drawing with PostScript', settleMs: 300_000 };
+
+/**
+ * File > Open Folder… from the first window, with a copy of `route.corpus`: it opens in a new
+ * window. The engine chosen, real pages of the route's kind from the session and settled, page 1
+ * drawn with the document's text. Returns what was seen.
+ */
+async function openRoute(run: Run, route: Route): Promise<Record<string, unknown>> {
+  const dir = path.join(run.tmp, 'projects', route.corpus);
+  await cp(path.join(repoRoot, 'corpus', route.corpus), dir, { recursive: true });
+  await run.app!.evaluate((_electron, d) => {
+    (globalThis as { texforgePathSeam?: unknown }).texforgePathSeam = () => d;
+  }, dir);
+  // LuaLaTeX: its first open in this data folder (no font cache yet), and the core's memory before it.
+  const lua = route.engine === 'lualatex';
+  let core: { pid: number; before: Footprint | null } | null = null;
+  if (lua) {
+    assert.deepEqual(await luaCaches(run), [], 'no LuaLaTeX font cache in the data folder before its first open');
+    const pid = await corePid(run);
+    core = { pid, before: footprintOf(pid) };
+  }
+  const t0 = Date.now();
+  // Its window is found by its title: the window of an earlier step can reach Playwright late
+  // (under Rosetta), and would otherwise be taken for this one.
+  const earlier = new Set(run.app!.windows());
+  await clickMenu(run, 'open-folder');
+  const found: { page?: Page } = {};
+  await waitUntil(`${route.corpus} open in its window`, async () => {
+    for (const w of run.app!.windows()) {
+      if (earlier.has(w)) continue;
+      if ((await w.title().catch(() => '')).startsWith(`${route.corpus} — `)) found.page = w;
+    }
+    return found.page !== undefined;
+  }, 60_000);
+  const page = found.page!;
+
+  // The engine chosen for it, as the status bar says.
+  const engine = page.getByTestId('status-engine');
+  await waitUntil(`the engine ${route.engine}`, async () => (await engine.getAttribute('data-engine').catch(() => null)) === route.engine, 30_000);
+  const shown = await engine.innerText();
+  assert.ok(shown.includes(route.label), `the status bar names the engine: ${JSON.stringify(shown)}`);
+
+  // Real pages from the session, then settled; the preview draws page 1, whose text is the document's.
+  const seen = (): Promise<Seen[]> => page.evaluate(() => (window as unknown as { __tf: { msgs: Seen[] } }).__tf.msgs.slice());
+  let settled: Seen | undefined;
+  await waitUntil(`the ${route.label} session settled with pages (the first open builds the format)`, async () => {
+    const msgs = await seen();
+    settled = msgs.find((m) => m.type === 'status' && m.phase === 'settled' && msgs.some((p) => isPage(p) && p.epoch === m.epoch));
+    return settled !== undefined || msgs.some((m) => m.type === 'status' && m.phase === 'failed');
+  }, route.settleMs).catch(() => undefined);
+  const atSettled = core ? footprintOf(core.pid) : null;
+  const msgs = await seen();
+  const problems = await page.evaluate(() => [...document.querySelectorAll('[data-testid="problem"]')].map((e) => (e as HTMLElement).innerText));
+  assert.ok(settled, `the session settled with pages; messages: ${JSON.stringify(msgs.slice(-12))}; problems: ${JSON.stringify(problems)}`);
+  const pages = msgs.filter((m) => m.type === 'page');
+  assert.ok(pages.length > 0 && pages.every((p) => p.kind === route.kind), `page kinds: ${[...new Set(pages.map((p) => p.kind))].join(', ')}`);
+  const current = [...new Set(msgs.filter((p) => isPage(p) && p.epoch === settled!.epoch).map((p) => p.index))].sort((a, b) => a! - b!);
+  assert.deepEqual(current, [...Array(route.pages).keys()], `${route.pages} pages current at settled`);
+  const page1 = await waitForPage1(run, (t) => t.includes(route.page1), `page 1 drawn, with “${route.page1}”`, 0, page);
+
+  const out: Record<string, unknown> = {
+    engine: shown,
+    pages: pages.length,
+    currentAtSettled: current.length,
+    openToFirstPageMs: msgs.find(isPage)!.at - t0,
+    openToSettledMs: settled!.at - t0,
+    page1Text: page1.slice(0, 80),
+  };
+  // The session's own time for the format it built, if it built one (the article's is pdfLaTeX's).
+  const built = msgs.find((m) => m.type === 'status' && /^built \S+\.fmt in [\d.]+ s/.test(m.detail ?? ''));
+  if (built) out.format = { said: built.detail, ms: secondsIn(built.detail, /in ([\d.]+) s/) };
+  if (lua) {
+    // The first LuaLaTeX open of a data folder seeds the font cache before the first run: luaotfload's
+    // names database of the TeX distribution and of the computer's fonts (OSFONTDIR), and Latin
+    // Modern's caches. The session says so, and when it is ready. A failure would be a warning, and
+    // the document's own run would build what it needs: that must not happen here.
+    const preparing = msgs.find((m) => m.type === 'status' && /LuaLaTeX: preparing the font cache/.test(m.detail ?? ''));
+    const ready = msgs.find((m) => m.type === 'status' && /LuaLaTeX: font cache ready in/.test(m.detail ?? ''));
+    const failed = msgs.filter((m) => m.type === 'diagnostics' && /first run builds what it needs/.test(m.text ?? ''));
+    assert.deepEqual(failed.map((m) => m.text), [], 'the font cache was seeded');
+    assert.ok(preparing && ready, `the font cache seeded at the first open: ${JSON.stringify(msgs.filter((m) => m.detail).map((m) => m.detail))}`);
+    assert.match(preparing.detail!, /the computer's fonts/, "the computer's fonts are in the seeding");
+    assert.equal((await luaCaches(run)).length, 1, 'the font cache recorded in the data folder, seeded');
+    out.fontCache = { said: ready.detail, ms: secondsIn(ready.detail, /ready in ([\d.]+) s/) };
+    // The font faces cached during the open (luatex-var.ts CacheWatch): Latin Modern's by the
+    // seeding, then the document's own by its first run.
+    out.fontsCached = [...new Set(msgs.map((m) => /building the font cache for (\S+)/.exec(m.detail ?? '')?.[1]).filter(Boolean))];
+    // The core's memory: footprint now and its peak so far. The peak is the process's since it
+    // started, so it is the open's own only if the open raised it.
+    const raised = core!.before && atSettled ? atSettled.peakMib > core!.before.peakMib : null;
+    out.coreFootprint = { pid: core!.pid, before: core!.before, atSettled, openPeakMib: raised ? atSettled!.peakMib : null, openRaisedPeak: raised };
+  }
+  if (route.engine === 'xelatex') {
+    // The first XeLaTeX open of a data directory makes the font list (in a worker of the core) before
+    // the first run; the session says so, and when it is ready. A failure would be a warning, and the
+    // run would go on, reading fonts as it needs them: that must not happen here.
+    const preparing = msgs.find((m) => m.type === 'status' && /preparing the font list/.test(m.detail ?? ''));
+    const ready = msgs.find((m) => m.type === 'status' && /font list ready in/.test(m.detail ?? ''));
+    const failed = msgs.filter((m) => m.type === 'diagnostics' && /font list/.test(m.text ?? ''));
+    assert.deepEqual(failed.map((m) => m.text), [], 'the font list was made');
+    assert.ok(preparing && ready, `the font list made at the first open: ${JSON.stringify(msgs.filter((m) => m.detail).map((m) => m.detail))}`);
+    // Its time is the session's own: the two messages can reach the window together.
+    out.fontList = { said: ready.detail, ms: Math.round(Number(/ready in ([\d.]+) s/.exec(ready.detail ?? '')?.[1]) * 1000) };
+  }
+  return out;
 }
 
 /** A keystroke in the editor: an updated page 1, with the typed text, and settled again. */
@@ -692,6 +952,33 @@ for (const mode of ['normal', 'denied'] as const) {
       report[`${mode}.openFile`] = titles;
     });
 
+    // The LuaLaTeX, XeLaTeX and dvips routes, each in a window of its own; before the scan of open
+    // files below, so that it covers their workers and modules too. LuaLaTeX first: the core's
+    // footprint peak is read around its open, and XeTeX's font list could have set it before.
+    test('LuaLaTeX: a copy of corpus/fontspec opens in a new window; the engine, the font cache seeded (the computer’s fonts too), real pages, page 1 drawn', async () => {
+      report[`${mode}.lualatex.open`] = await openRoute(run, LUALATEX);
+    });
+
+    test('LuaLaTeX: File > Export PDF… writes the PDF', async () => {
+      report[`${mode}.lualatex.export`] = await exportPdf(run, { window: `${LUALATEX.corpus} — `, file: 'exported-lualatex.pdf', pages: LUALATEX.pages, timeout: 300_000 });
+    });
+
+    test('XeLaTeX: a copy of corpus/article-xelatex opens in a new window; the engine, the font list made, real pages, page 1 drawn', async () => {
+      report[`${mode}.xelatex.open`] = await openRoute(run, XELATEX);
+    });
+
+    test('XeLaTeX: File > Export PDF… writes the PDF (xdvipdfmx in the engine’s module)', async () => {
+      report[`${mode}.xelatex.export`] = await exportPdf(run, { window: `${XELATEX.corpus} — `, file: 'exported-xelatex.pdf', pages: XELATEX.pages, timeout: 300_000 });
+    });
+
+    test('LaTeX (dvips): a copy of corpus/pstricks opens in a new window; the engine, pages made by dvips and Ghostscript, page 1 drawn', async () => {
+      report[`${mode}.dvips.open`] = await openRoute(run, DVIPS);
+    });
+
+    test('LaTeX (dvips): File > Export PDF… writes the PDF (dvips and Ghostscript over the whole document)', async () => {
+      report[`${mode}.dvips.export`] = await exportPdf(run, { window: `${DVIPS.corpus} — `, file: 'exported-dvips.pdf', pages: DVIPS.pages, timeout: 300_000 });
+    });
+
     test('nothing under the repository, mp-tikz-wasm or the decoy is open or loaded; the decoy ran nothing', async () => {
       const { lsof, modules, pids } = await openedPaths(run);
       const bad = [...lsof, ...modules].filter((p) => under(p) || p.startsWith(`${run.decoy.dir}/`));
@@ -771,7 +1058,7 @@ describe('release build (fuses as shipped), no debugger', { concurrency: false }
     assert.ok(existsSync(sourceApp), `no packaged app at ${sourceApp}`);
     tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-release-')));
     bundle = path.join(tmp, 'TeXforge.app');
-    execFileSync('ditto', [sourceApp, bundle]);
+    copyBuild(bundle);
     bundles.push(bundle);
     exe = path.join(bundle, 'Contents', 'MacOS', 'TeXforge');
     execFileSync('codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'pipe' });
@@ -855,7 +1142,7 @@ describe('release build (fuses as shipped), no debugger', { concurrency: false }
     await stopAll(bundle);
     const copy = path.join(tmp, 'inspectable', 'TeXforge.app');
     await mkdir(path.dirname(copy));
-    execFileSync('ditto', [sourceApp, copy]);
+    copyBuild(copy);
     bundles.push(copy);
     makeInspectable(copy, sourceApp);
     const c = start(path.join(copy, 'Contents', 'MacOS', 'TeXforge'), ['--inspect=0'], env(path.join(tmp, 'ud-inspect-control')), tmp);
@@ -877,7 +1164,7 @@ describe('release build (fuses as shipped), no debugger', { concurrency: false }
   test('asar integrity on: a copy whose app.asar differs in one byte (inside out/main.cjs) fails macOS’s seal, and sealed again is stopped by Electron', async () => {
     const copy = path.join(tmp, 'tampered', 'TeXforge.app');
     await mkdir(path.dirname(copy));
-    execFileSync('ditto', [sourceApp, copy]);
+    copyBuild(copy);
     bundles.push(copy);
     const asar = path.join(copy, 'Contents', 'Resources', 'app.asar');
     const buf = readFileSync(asar);

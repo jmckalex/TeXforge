@@ -78,7 +78,7 @@ describe('arguments and credentials', () => {
 
   test('TEXFORGE_PACKAGE_VERSION overrides the release version and must be a semantic version', () => {
     assert.equal(packageVersion({}), RELEASE_VERSION);
-    assert.equal(RELEASE_VERSION, '0.5.0');
+    assert.equal(RELEASE_VERSION, '0.7.0');
     assert.equal(packageVersion({ TEXFORGE_PACKAGE_VERSION: '0.1.1-dev.3' }), '0.1.1-dev.3');
     assert.throws(() => packageVersion({ TEXFORGE_PACKAGE_VERSION: 'latest' }), /not a semantic version/);
   });
@@ -233,7 +233,7 @@ describe('licences', () => {
   test('NOTICES is up to date and names every component that ships or will ship', async () => {
     const text = await generateNotices();
     assert.equal(readFileSync(noticesFile, 'utf8'), text, 'NOTICES is out of date: npm run notices -w @texforge/app');
-    for (const name of ['Electron 44', 'LICENSES.chromium.html', 'MuPDF', '@codemirror/view', '@lezer/common', 'smol-toml', 'Material Icon Theme', 'pdfTeX', 'LuaTeX', 'kpathsea', 'BibTeX', 'makeindex', 'MakeIndex Distribution Notice', 'GNU GENERAL PUBLIC LICENSE\n                       Version 2', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1']) {
+    for (const name of ['Electron 44', 'LICENSES.chromium.html', 'MuPDF', '@codemirror/view', '@lezer/common', 'smol-toml', 'Material Icon Theme', 'pdfTeX', 'LuaTeX', 'kpathsea', 'BibTeX', 'makeindex', 'MakeIndex Distribution Notice', 'dvips(k) 2025.1', 'the Dvips copyright', 'Metafont 2.71828182', 'GFtoPK 2.4', 'modes.mf', 'Ghostscript 10.08.0', 'Artifex Software', 'GNU GENERAL PUBLIC LICENSE\n                       Version 2', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1']) {
       assert.ok(text.includes(name), `NOTICES names ${JSON.stringify(name)}`);
     }
   });

@@ -1,10 +1,19 @@
 /** The viewer's small parts: the byte-capped cache, tile planning and coverage, the layout, find. */
 import { describe, expect, it } from 'vitest';
 import type { TextLine } from '../src/raster/types.ts';
-import { ByteCache } from '../src/viewer/cache.ts';
+import { ByteCache, CACHE_MAX_BYTES, CACHE_MIN_BYTES, CACHE_SCREENS, screenCacheCap } from '../src/viewer/cache.ts';
 import { findInPages } from '../src/viewer/find.ts';
 import { computeLayout, stepZoom, zoomFor } from '../src/viewer/layout.ts';
 import { covers, planPieces, subtract } from '../src/viewer/plan.ts';
+
+describe('screenCacheCap', () => {
+  it('is CACHE_SCREENS screens of device pixels, within its bounds', () => {
+    expect(screenCacheCap(800, 1000, 2)).toBe(CACHE_SCREENS * 1600 * 2000 * 4);
+    expect(screenCacheCap(300, 200, 1)).toBe(CACHE_MIN_BYTES);
+    expect(screenCacheCap(0, 0, 2)).toBe(CACHE_MIN_BYTES);
+    expect(screenCacheCap(3000, 1800, 2)).toBe(CACHE_MAX_BYTES);
+  });
+});
 
 describe('ByteCache', () => {
   it('evicts the least recently used unpinned entries down to its cap, and reports them', () => {
@@ -20,7 +29,9 @@ describe('ByteCache', () => {
     c.set('d', 'D', 70, true); // a is pinned: c goes, and the cache stays over its cap while a and d are needed
     expect(evicted).toEqual(['b', 'c']);
     expect(c.bytes).toBe(110);
-    c.pin('a', false); // unpinning trims: a goes, d is pinned
+    c.pin('a', false); // unpinning does not trim by itself (the owner sets every pin first)
+    expect(evicted).toEqual(['b', 'c']);
+    c.trim(); // a goes, d is pinned
     expect(evicted).toEqual(['b', 'c', 'a']);
     expect(c.bytes).toBe(70);
     expect(c.evicted).toBe(120);

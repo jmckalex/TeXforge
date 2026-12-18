@@ -1,0 +1,79 @@
+% !TeX root = ../main.tex
+\section{The ring and its equation}
+\label{sec:model}
+
+Consider a ring of mean radius $R$ whose cross-section, of area $A$
+and perimeter $p$, is small compared with $R$. The ring is thin enough
+that its temperature may be taken as uniform over each cross-section,
+so that it depends only on the angle $\theta$ and the time $t$; we
+write it $u(\theta, t)$, measured from the temperature of the
+surrounding air. The metal has conductivity $k$, specific heat $c$ and
+density $\rho$, and its surface gives up heat to the air at a rate $h$
+per unit area and per degree of excess temperature.
+
+\subsection{The balance of heat}
+
+Take the element of the ring between $\theta$ and $\theta +
+\diff\theta$, of length $R \diff\theta$. The heat flowing along the
+ring through a cross-section is $-kA\,R^{-1}\,\partial u/\partial
+\theta$, the heat lost through the surface of the element is $h p R \,
+u \diff\theta$, and the heat stored is $c \rho A R \, \partial u /
+\partial t \diff\theta$. The balance of the three gives
+\begin{equation}
+  \label{eq:heat}
+  \frac{\partial u}{\partial t}
+    = \frac{\kappa}{R^2} \frac{\partial^2 u}{\partial \theta^2}
+      - \lambda u,
+  \qquad
+  \kappa = \frac{k}{c\rho},
+  \quad
+  \lambda = \frac{h p}{c \rho A},
+\end{equation}
+where $\kappa$ is the diffusivity of the metal and $\lambda$ the rate
+of loss through the surface. Since the ring closes on itself, the
+solution must satisfy $u(\theta + 2\pi, t) = u(\theta, t)$ for all
+$t$, and at $t = 0$ it takes a given initial state $u(\theta, 0) =
+f(\theta)$.
+
+The loss through the surface is removed by a change of variable. With
+$u = e^{-\lambda t} v$, the function $v$ satisfies the equation of
+conduction without loss,
+\begin{equation}
+  \label{eq:noloss}
+  \frac{\partial v}{\partial t} = \frac{\kappa}{R^2}
+    \frac{\partial^2 v}{\partial \theta^2},
+\end{equation}
+with the same initial state. The surface therefore lowers the
+temperature everywhere by the same factor, and changes nothing in the
+way heat is spread along the ring.
+
+\subsection{Separation of the variables}
+
+A solution of \eqref{eq:noloss} of the form $v = \Theta(\theta)\,T(t)$
+must have $T'/T = (\kappa/R^2)\,\Theta''/\Theta$, a constant, which the
+periodicity forces to be $-n^2 \kappa / R^2$ for a whole number $n$.
+Each $n$ gives the two modes $\cos n\theta$ and $\sin n\theta$, and the
+general solution is their sum,
+\begin{align}
+  u(\theta, t) &= e^{-\lambda t} \Bigl[ \frac{a_0}{2}
+    + \sum_{n=1}^{\infty} \bigl( a_n \cos n\theta + b_n \sin n\theta \bigr)
+      e^{-n^2 t / \tau} \Bigr],
+  \label{eq:series} \\
+  \tau &= \frac{R^2}{\kappa},
+  \label{eq:tau}
+\end{align}
+where the coefficients are those of the initial state,
+\begin{equation}
+  \label{eq:coefficients}
+  a_n = \frac{1}{\pi} \int_{-\pi}^{\pi} f(\theta) \cos n\theta \diff\theta,
+  \qquad
+  b_n = \frac{1}{\pi} \int_{-\pi}^{\pi} f(\theta) \sin n\theta \diff\theta .
+\end{equation}
+The mean temperature $a_0/2$ decays only through the surface. Every
+other harmonic decays faster by the factor $e^{-n^2 t/\tau}$, and the
+time $\tau$ of \eqref{eq:tau}, which depends only on the size of the
+ring and on its metal, sets the scale of the whole process. That the
+series \eqref{eq:series} converges, and converges to $f$ as $t \to 0$,
+is the result of \citet{dirichlet1829} for an initial state with
+finitely many jumps; for $t > 0$ the factors $e^{-n^2 t/\tau}$ make it
+converge faster than any power of $n$.

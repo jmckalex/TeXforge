@@ -21,6 +21,8 @@ export const actualSize = withTools((t) => t.previewCommand('zoom-actual'));
 export const toggleSpread = withTools((t) => t.toggleSpread());
 export const toggleFirstAlone = withTools((t) => t.toggleFirstAlone());
 export const toggleThumbnails = withTools((t) => t.toggleThumbnails());
+export const toggleHorizontalLock = withTools((t) => t.toggleHorizontalLock());
+export const toggleInspector = withTools((t) => t.toggleInspector());
 export const toggleGitMarks = withTools((t) => t.toggleGitMarks());
 export const wordCount = withTools((t) => t.showWordCount());
 
@@ -32,6 +34,8 @@ export const PROJECT_TOOLS_WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'view.spread': toggleSpread,
   'view.spread-first-alone': toggleFirstAlone,
   'view.thumbnails': toggleThumbnails,
+  'view.horizontal-lock': toggleHorizontalLock,
+  'view.session-inspector': toggleInspector,
   'view.git-marks': toggleGitMarks,
   'tools.word-count': wordCount,
 };

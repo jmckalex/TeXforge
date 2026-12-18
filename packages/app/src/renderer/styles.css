@@ -11,6 +11,12 @@
   --error: #c62828;
   --warning: #b26a00;
   --stale: #c98a00;
+  /* the fields of an insertion (editor/src/insert.ts): olive pills, xcolor's yellow!60!black
+     (#999900) as a translucent fill and yellow!40!black (#666600) as the border */
+  --field-fill: rgba(153, 153, 0, 0.3);
+  --field-fill-active: rgba(153, 153, 0, 0.52);
+  --field-border: #666600;
+  --field-border-active: #4d4d00;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light dark;
@@ -30,6 +36,10 @@
     --error: #ff6b6b;
     --warning: #f0b44c;
     --stale: #e0b040;
+    --field-fill: rgba(153, 153, 0, 0.38);
+    --field-fill-active: rgba(153, 153, 0, 0.58);
+    --field-border: #999900;
+    --field-border-active: #cccc33;
   }
 }
 
@@ -44,6 +54,10 @@
   --error: #ff6b6b;
   --warning: #f0b44c;
   --stale: #e0b040;
+  --field-fill: rgba(153, 153, 0, 0.38);
+  --field-fill-active: rgba(153, 153, 0, 0.58);
+  --field-border: #999900;
+  --field-border-active: #cccc33;
   color-scheme: dark;
 }
 
@@ -221,12 +235,29 @@ button {
 /* ---------------------------------------------------------------- side bar */
 
 .sidebar {
+  /* the width is ui.sidebarWidth (shell.ts #applyLayout); never more than half the window */
   flex: 0 0 230px;
+  max-width: 50%;
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
   border-right: 1px solid var(--line);
   min-width: 0;
+}
+
+/* the side bar's right edge, to drag: over the border, taking no room of its own */
+.sidebar-edge {
+  flex: 0 0 6px;
+  margin: 0 -3px;
+  position: relative;
+  z-index: 2;
+  cursor: col-resize;
+  outline: none;
+}
+
+.sidebar-edge:hover,
+.sidebar-edge:focus-visible {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .sb-tabs {
@@ -280,13 +311,48 @@ button {
   text-overflow: ellipsis;
 }
 
-.sb-link:hover:not(:disabled) {
+.sb-link:hover:not(:disabled, [aria-disabled='true'], .renaming) {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-.sb-link:disabled {
+.sb-link:disabled,
+.sb-link[aria-disabled='true'] {
   color: var(--muted);
   cursor: default;
+}
+
+/* The file list's context menu is open on this entry (Finder rings the item). */
+.sb-link.menu-target {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: 4px;
+}
+
+/* A name being typed in the file list (Rename, a new folder). */
+.sb-link.renaming {
+  cursor: default;
+}
+
+.sb-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0 3px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-pane);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  outline: none;
+}
+
+.sb-rename-error {
+  margin: 2px 8px 4px calc(12px + var(--tree-depth, 0) * 16px + 34px);
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--bg-pane);
+  background: var(--error);
+  border-radius: 3px;
+  white-space: normal;
 }
 
 .sb-item.active > .sb-link {
@@ -685,6 +751,12 @@ button {
 }
 
 /* ---------------------------------------------------------------- welcome */
+
+/* The welcome screen takes the panes' place in the column, under the notices (an update offered
+   while it is the only window); nothing else of the column shows. */
+.column.welcoming > :not(.notices, .welcome) {
+  display: none !important;
+}
 
 .welcome {
   flex: 1;

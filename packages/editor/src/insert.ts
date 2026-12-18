@@ -17,11 +17,14 @@
  * cursor at once), Escape or moving out of the current field ends them.
  */
 
-import { startCompletion } from '@codemirror/autocomplete';
+import { startCompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
-import { EditorSelection, Prec, StateEffect, StateField, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state';
+import { ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type TransactionSpec } from '@codemirror/state';
 import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view';
+import { dollarFields, type DollarField } from './latex.ts';
+import type { Transform } from './snippets/body.ts';
+import { applyTransform } from './snippets/format.ts';
 
 /** Mirrors `InsertSpec` of the app's command registry (packages/app/src/shared/commands/types.ts). */
 export interface InsertSpec {
@@ -216,21 +219,85 @@ export function insertTransaction(state: EditorState, spec: InsertSpec): Transac
 
 // ------------------------------------------------------------------------- live fields
 
-interface Fields {
-  /** stops[i][c]: stop i of cursor c. */
+/**
+ * Live fields (docs/09 §6a, docs/18 §4). `stops[i]` holds stop i's ranges: one per cursor for an
+ * Insert construct, and a snippet's mirrors beside its primary (first): reaching a stop selects
+ * all of them, so typing edits them together. A range a change swallows whole (typing over a
+ * field that held other fields) is dropped, and a stop left with none is skipped.
+ *
+ * A snippet also has transformed mirrors (recomputed in the transaction that changed their
+ * stop), choices (a completion list when the stop is reached), live code (computed elsewhere,
+ * snippets/editor.ts) and, when it was expanded inside another snippet's field, that snippet's
+ * fields (`outer`), which go on when its own end.
+ */
+export interface Fields {
+  /** stops[i]: stop i's ranges (cursors, or a primary and its mirrors). */
   stops: Array<Array<[number, number]>>;
   active: number;
+  /** Transformed mirrors of stop `stop` (an index into `stops`): its first range, transformed. */
+  transforms?: Array<{ stop: number; range: [number, number]; transform: Transform }>;
+  /** Per stop index: the values of a choice. */
+  choices?: Array<readonly string[] | null>;
+  /** Live code: text computed from the fields (snippets/editor.ts fills it), with its file's globals. */
+  live?: Array<{ range: [number, number]; source: string; line: number; key: string; globals?: ReadonlyArray<{ source: string; line: number }>; file?: string }>;
+  /** Per stop index: the snippet's field number (`t[n]` in live code). */
+  numbers?: number[];
+  /** The fields this snippet was expanded inside. */
+  outer?: Fields | null;
 }
 
-const setFields = StateEffect.define<Fields | null>();
+export const setFields = StateEffect.define<Fields | null>();
 
+/** Is `[a, b]` swallowed by one of the changes (replaced together with text around it)? */
+function swallowed(changes: ChangeSet, a: number, b: number): boolean {
+  let hit = false;
+  changes.iterChangedRanges((fromA, toA) => {
+    if (!hit && fromA <= a && b <= toA && (fromA < a || b < toA)) hit = true;
+  });
+  return hit;
+}
+
+/** Fields mapped through changes: stops grow with typing at their edges; mirrors that compute shrink. */
+export function mapFields(v: Fields, changes: ChangeSet): Fields {
+  const stops = v.stops.map((s) => s.filter(([a, b]) => !swallowed(changes, a, b)).map(([a, b]) => [changes.mapPos(a, -1), changes.mapPos(b, 1)] as [number, number]));
+  const inward = ([a, b]: [number, number]): [number, number] => {
+    const x = changes.mapPos(a, 1);
+    return [x, Math.max(x, changes.mapPos(b, -1))];
+  };
+  return {
+    ...v,
+    stops,
+    ...(v.transforms ? { transforms: v.transforms.filter((t) => !swallowed(changes, t.range[0], t.range[1])).map((t) => ({ ...t, range: inward(t.range) })) } : {}),
+    ...(v.live ? { live: v.live.filter((l) => !swallowed(changes, l.range[0], l.range[1])).map((l) => ({ ...l, range: inward(l.range) })) } : {}),
+    ...(v.outer ? { outer: mapFields(v.outer, changes) } : {}),
+  };
+}
+
+/** Is every selection range inside the current stop? */
+function inside(v: Fields, sel: EditorSelection): boolean {
+  const current = v.stops[v.active] ?? [];
+  return sel.ranges.every((r) => current.some(([a, b]) => r.from >= a && r.to <= b));
+}
+
+/**
+ * An empty field: a pill with nothing in it at the position the field holds. The current one is
+ * drawn as two halves, one before the position and one after it, so the caret, which stands at
+ * the position, is inside the pill and not at its left edge.
+ */
 class EmptyField extends WidgetType {
-  override eq(): boolean {
-    return true;
+  readonly active: boolean;
+  readonly part: 'whole' | 'left' | 'right';
+  constructor(active: boolean, part: 'whole' | 'left' | 'right') {
+    super();
+    this.active = active;
+    this.part = part;
+  }
+  override eq(other: EmptyField): boolean {
+    return other.active === this.active && other.part === this.part;
   }
   toDOM(): HTMLElement {
     const s = document.createElement('span');
-    s.className = 'cm-tf-field-empty';
+    s.className = ['cm-tf-field', 'cm-tf-field-empty', ...(this.active ? ['cm-tf-field-active'] : []), ...(this.part === 'whole' ? [] : [`cm-tf-field-empty-${this.part}`])].join(' ');
     s.setAttribute('aria-hidden', 'true');
     return s;
   }
@@ -241,63 +308,124 @@ class EmptyField extends WidgetType {
 
 const fieldMark = Decoration.mark({ class: 'cm-tf-field' });
 const activeMark = Decoration.mark({ class: 'cm-tf-field cm-tf-field-active' });
-const emptyWidget = Decoration.widget({ widget: new EmptyField(), side: 1 });
+const emptyWidget = Decoration.widget({ widget: new EmptyField(false, 'whole'), side: 1 });
+const activeEmptyLeft = Decoration.widget({ widget: new EmptyField(true, 'left'), side: -1 });
+const activeEmptyRight = Decoration.widget({ widget: new EmptyField(true, 'right'), side: 1 });
 
 export const insertFields = StateField.define<Fields | null>({
   create: () => null,
   update(value, tr) {
-    for (const e of tr.effects) if (e.is(setFields)) return e.value;
-    if (value === null) return null;
-    let v = value;
-    if (tr.docChanged) {
-      v = {
-        active: v.active,
-        stops: v.stops.map((s) => s.map(([a, b]) => [tr.changes.mapPos(a, -1), tr.changes.mapPos(b, 1)] as [number, number])),
-      };
-    }
+    let v: Fields | null = value;
+    let set = false;
+    for (const e of tr.effects)
+      if (e.is(setFields)) {
+        v = e.value;
+        set = true;
+      }
+    if (v === null) return null;
+    if (!set && tr.docChanged) v = mapFields(v, tr.changes);
     if (tr.selection || tr.docChanged) {
-      // the fields end when the cursor leaves the current one
-      const current = v.stops[v.active] ?? [];
-      const inside = tr.newSelection.ranges.every((r) => current.some(([a, b]) => r.from >= a && r.to <= b));
-      if (!inside) return null;
+      // the fields end when the cursor leaves the current one; a snippet's outer fields go on
+      // if the cursor is inside theirs
+      let f: Fields | null = v;
+      while (f && !inside(f, tr.newSelection)) f = f.outer ?? null;
+      return f;
     }
     return v;
   },
+  // Lowest precedence: a mark of lower precedence is the outer element, so a field's pill is
+  // one element around the highlighted tokens inside it, split only at line ends.
   provide: (f) =>
-    EditorView.decorations.from(f, (v): DecorationSet => {
-      if (v === null) return Decoration.none;
-      const decos = [];
-      for (let i = v.active; i < v.stops.length - 1; i++) {
-        for (const [a, b] of v.stops[i]!) {
-          if (a < b) decos.push((i === v.active ? activeMark : fieldMark).range(a, b));
-          else decos.push(emptyWidget.range(a));
+    Prec.lowest(
+      EditorView.decorations.from(f, (v): DecorationSet => {
+        if (v === null) return Decoration.none;
+        const decos = [];
+        for (let session: Fields | null | undefined = v, depth = 0; session; session = session.outer, depth++) {
+          const from = depth === 0 ? session.active : session.active + 1;
+          for (let i = from; i < session.stops.length - 1; i++) {
+            const active = depth === 0 && i === session.active;
+            for (const [a, b] of session.stops[i]!) {
+              if (a < b) decos.push((active ? activeMark : fieldMark).range(a, b));
+              else if (active) decos.push(activeEmptyLeft.range(a), activeEmptyRight.range(a));
+              else decos.push(emptyWidget.range(a));
+            }
+          }
         }
-      }
-      return Decoration.set(decos, true);
-    }),
+        return Decoration.set(decos, true);
+      }),
+    ),
+});
+
+/**
+ * Transformed mirrors follow their stop in the same transaction (one undo step): after a change,
+ * each is recomputed from its stop's first range and replaced where it differs.
+ */
+const transformFollower = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged) return tr;
+  const before = tr.startState.field(insertFields, false);
+  if (!before?.transforms?.length || tr.effects.some((e) => e.is(setFields))) return tr;
+  const mapped = mapFields(before, tr.changes);
+  const doc = tr.newDoc;
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+  for (const t of mapped.transforms ?? []) {
+    const src = mapped.stops[t.stop]?.[0];
+    if (!src) continue;
+    const want = applyTransform(doc.sliceString(src[0], src[1]), t.transform);
+    if (doc.sliceString(t.range[0], t.range[1]) !== want) changes.push({ from: t.range[0], to: t.range[1], insert: want });
+  }
+  if (changes.length === 0) return tr;
+  const cs = ChangeSet.of(changes, doc.length);
+  const after = mapFields({ ...mapped, transforms: undefined }, cs);
+  // the transformed ranges are exactly what was written
+  const transforms = (mapped.transforms ?? []).map((t) => {
+    const c = changes.find((x) => x.from === t.range[0] && x.to === t.range[1]);
+    const from = cs.mapPos(t.range[0], c ? -1 : 1);
+    return { ...t, range: [from, c ? from + c.insert.length : Math.max(from, cs.mapPos(t.range[1], -1))] as [number, number] };
+  });
+  return [tr, { changes: cs, effects: setFields.of({ ...after, transforms }), sequential: true }];
 });
 
 /** The transaction moving to the next (1) or previous (-1) field, or null when no fields are live. */
 export function fieldMove(state: EditorState, dir: 1 | -1): TransactionSpec | null {
   const v = state.field(insertFields, false);
   if (!v) return null;
-  const next = v.active + dir;
+  let next = v.active + dir;
+  // stops whose ranges were all swallowed are skipped (the last, where the cursor ends, never is)
+  while (next >= 0 && next < v.stops.length - 1 && v.stops[next]!.length === 0) next += dir;
   if (next < 0) return {};
-  if (next >= v.stops.length) return { effects: setFields.of(null) };
+  if (next >= v.stops.length) return { effects: setFields.of(v.outer ?? null) };
   const ranges = v.stops[next]!.map(([a, b]) => EditorSelection.range(a, b));
+  if (ranges.length === 0) return { effects: setFields.of(v.outer ?? null) };
   const last = next === v.stops.length - 1;
   return {
     selection: EditorSelection.create(ranges),
-    effects: setFields.of(last ? null : { stops: v.stops, active: next }),
+    effects: setFields.of(last ? (v.outer ?? null) : { ...v, active: next }),
     scrollIntoView: true,
     userEvent: 'select',
   };
+}
+
+/** The values of the current stop's choice, with its range, or null. */
+export function activeChoice(state: EditorState): { from: number; to: number; options: readonly string[] } | null {
+  const v = state.field(insertFields, false);
+  const options = v?.choices?.[v.active];
+  const r = v?.stops[v.active]?.[0];
+  if (!v || !options || !r) return null;
+  return { from: r[0], to: r[1], options };
+}
+
+/** Completion of a choice's values while its stop is current (texCompletion's sources). */
+export function choiceCompletionSource(ctx: CompletionContext): CompletionResult | null {
+  const c = activeChoice(ctx.state);
+  if (!c || ctx.pos < c.from || ctx.pos > c.to) return null;
+  return { from: c.from, to: c.to, options: c.options.map((label, i) => ({ label, type: 'text', boost: -i })), filter: ctx.explicit ? false : true };
 }
 
 function moveField(view: EditorView, dir: 1 | -1): boolean {
   const spec = fieldMove(view.state, dir);
   if (!spec) return false;
   view.dispatch(spec);
+  if (activeChoice(view.state)) startCompletion(view);
   return true;
 }
 
@@ -307,17 +435,94 @@ export function hasInsertFields(state: EditorState): boolean {
   return state.field(insertFields, false) != null;
 }
 
+/**
+ * Fields are olive pills, long and low, with a hairline border; the current one is darker, its
+ * border doubled by a hairline shadow. An empty field is an empty pill. The fill is translucent,
+ * so the selection of the current field's text shows through it. Colours are the window's
+ * `--field-*` variables (light and dark in the app's styles.css; custom properties reach into
+ * the editor's shadow root), with the light ones as fall-backs.
+ */
 const fieldTheme = EditorView.baseTheme({
-  '.cm-tf-field': { backgroundColor: 'rgba(80, 140, 230, 0.10)', borderRadius: '2px' },
-  '.cm-tf-field-active': { backgroundColor: 'rgba(80, 140, 230, 0.18)', outline: '1px solid rgba(80, 140, 230, 0.45)' },
-  '.cm-tf-field-empty': { display: 'inline-block', width: '0.45em', height: '1em', verticalAlign: 'text-bottom', borderBottom: '1px solid rgba(80, 140, 230, 0.7)' },
+  '.cm-tf-field': {
+    backgroundColor: 'var(--field-fill, rgba(153, 153, 0, 0.3))',
+    border: '0.5px solid var(--field-border, #666600)',
+    borderRadius: '999px',
+    padding: '0 0.6em',
+    margin: '0 2px',
+    boxDecorationBreak: 'clone',
+    WebkitBoxDecorationBreak: 'clone',
+  },
+  '.cm-tf-field-active': {
+    backgroundColor: 'var(--field-fill-active, rgba(153, 153, 0, 0.52))',
+    borderColor: 'var(--field-border-active, #4d4d00)',
+    boxShadow: '0 0 0 0.5px var(--field-border-active, #4d4d00)',
+  },
+  // a suggestion is read as one thing, in the text's colour, not highlighted as TeX
+  '.cm-tf-field, .cm-tf-field *': { color: 'var(--fg, #1c1c1e)' },
+  '&.cm-tf-fields-live .cm-selectionMatch': { backgroundColor: 'transparent' },
+  '.cm-tf-field-empty': {
+    display: 'inline-block',
+    minWidth: '2.2em',
+    height: '1.05em',
+    padding: '0',
+    verticalAlign: 'text-bottom',
+    boxSizing: 'border-box',
+  },
+  // the current empty field's two halves, the caret between them: one pill, no seam (a 1px
+  // border stands for the hairline border and its shadow, which would draw a line at the join)
+  '.cm-tf-field-empty-left, .cm-tf-field-empty-right': {
+    minWidth: '1.1em',
+    borderWidth: '1px',
+    boxShadow: 'none',
+  },
+  '.cm-tf-field-empty-left': {
+    borderRightWidth: '0',
+    borderRadius: '999px 0 0 999px',
+    marginRight: '0',
+  },
+  '.cm-tf-field-empty-right': {
+    borderLeftWidth: '0',
+    borderRadius: '0 999px 999px 0',
+    marginLeft: '0',
+  },
+});
+
+/**
+ * While fields are live the editor carries `cm-tf-fields-live`, and the other occurrences of
+ * the selected text are not marked: the current field is selected, and a one-letter
+ * suggestion (an integral's `a`) would otherwise light up every `a` in the view.
+ */
+const fieldsLive = EditorView.editorAttributes.compute([insertFields], (state) =>
+  state.field(insertFields, false) ? { class: 'cm-tf-fields-live' } : ({} as Record<string, string>),
+);
+
+/**
+ * The live empty fields directly between two `$`, for the tokeniser (latex.ts `dollarFields`):
+ * `mk` leaves `$|$`, which it then reads as an empty inline formula rather than as `$$`. Every
+ * stop of every snippet still live counts, the current one or not.
+ */
+const emptyDollarFields = dollarFields.compute([insertFields], (state): readonly DollarField[] => {
+  const out: DollarField[] = [];
+  for (let f = state.field(insertFields, false) ?? null; f; f = f.outer ?? null) {
+    for (const ranges of f.stops) {
+      for (const [a, b] of ranges) {
+        if (a !== b || a === 0 || state.doc.sliceString(a - 1, a + 1) !== '$$') continue;
+        const line = state.doc.lineAt(a);
+        if (!out.some((x) => x.line === line.number && x.column === a - line.from)) out.push({ line: line.number, text: line.text, column: a - line.from });
+      }
+    }
+  }
+  return out;
 });
 
 /** The fields' state, decorations and keys (Tab, Shift-Tab, Escape while fields are live). */
 export function insertSupport(): Extension {
   return [
     insertFields,
+    emptyDollarFields,
+    transformFollower,
     fieldTheme,
+    fieldsLive,
     Prec.highest(
       keymap.of([
         { key: 'Tab', run: nextInsertField },

@@ -150,6 +150,23 @@ describe('hidden files (docs/05 §1)', () => {
     expect(v.handles().find((x) => x.handle === h2)?.binding).toBe('gen');
   });
 
+  it('<jobname>.ind and .gls, like .bbl, are project files until a generation holds one', () => {
+    const v = mk({ 'doc.ind': 'shipped index\n', 'doc.gls': 'shipped glossary\n', 'doc.idx': 'old entries\n', 'doc.glo': 'old\n' });
+    for (const p of ['/p/doc.ind', '/p/doc.gls']) {
+      const h = v.open(p, TEX);
+      expect(v.handles().find((x) => x.handle === h)?.binding, p).toBe('proj');
+    }
+    // What LaTeX writes for makeindex stays hidden.
+    expect(v.open('/p/doc.idx', TEX)).toBe(-44);
+    expect(v.open('/p/doc.glo', TEX)).toBe(-44);
+    // makeindex produced an index: generated from now on, and the read is invalid.
+    const inv = v.promote(v.generation.withChanges([['/p/doc.ind', enc('tool index\n')]]));
+    expect(inv?.journalIndex).toBe(0);
+    v.rollback(v.initial);
+    const h2 = v.open('/p/doc.ind', TEX);
+    expect(v.handles().find((x) => x.handle === h2)?.binding).toBe('gen');
+  });
+
   it('a path a generation once held stays generated after a later one drops it', () => {
     const v = mk({ 'x.dat': 'project' }, { gen: { '/p/x.dat': 'gen' } });
     v.promote(v.generation.withChanges([['/p/x.dat', null]]));

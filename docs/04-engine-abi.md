@@ -59,7 +59,7 @@ alone against the stock program:
 | 2 | `TF_MODE_LINES` | TeX source read through `tf_read_line` (0004) |
 | 4 | `TF_MODE_CLOCK` | every time the engine is told comes from `now` and `clock` (0005) |
 | 8 | `TF_MODE_DIAG` | errors and box warnings reported through `tf_diag` (0006) |
-| 16 | `TF_MODE_PREVIEW` | the preview back end, §7 (0007 to 0011) |
+| 16 | `TF_MODE_PREVIEW` | the preview back end, §7 (0007 to 0011; pdfTeX's DVI pages, 0020) |
 
 `poll` (0003) and the stat hint (0016) are active whenever `mode` is not 0.
 The core runs with the first four bits set.
@@ -381,9 +381,14 @@ resolve as they do natively. Emscripten resolves `..` by name against the
 working directory before TFFS sees the path, so `../refs/all` from `/p`
 would be `/refs/all`. Instead the working directory is the project folder at
 its host path (`/Users/me/paper`), and TFFS is also mounted at every
-top-level entry of the host's root, at every entry beside the path on the way
-down to the project folder, and at the project folder itself (so its parent
-directories stay MEMFS directories holding mounts). The VFS maps the project
+top-level entry of the host's root. TFFS is given the way down (`/Users`,
+`/Users/me`, `/Users/me/paper`) and takes those folders for directories
+without asking the VFS: a lookup of one, and a getattr of one above the
+project folder, leave nothing in the journal. Every other name in them is
+looked up like any name, so what lies directly beside the way down has its
+real kind (`../preamble.tex`, a letterhead's picture two folders up, named
+by its full path) and is found if it was made after the engine started. The
+VFS maps the project
 folder's host path, and its real path, back to `/p`; every other absolute
 path is a host path (`classify` mount `o`), read-only, journalled under
 `out:<path>`. SyncTeX's `Input:` names under the project folder are mapped
@@ -391,9 +396,10 @@ to `/p` likewise. Host top-level names that the layout reserves (`p`, `t`,
 `v`, `tmp`, `dev`, `proc`, `bin`) are the mounts, not the host's directories;
 a project inside one of them falls back to its real path, and failing that
 to the usual `/p` working directory (climbing names then do not resolve).
-Entries created on the way down after the engine was started are not
-mounted until an engine is started again. Without outside access the layout is the one
-in the table.
+A top-level entry of the host made after the engine was started is not
+mounted until an engine is started again, and a top-level entry that is a
+file is not reachable. Without outside access the layout is the one in the
+table.
 
 kpathsea is unmodified and reads real `ls-R` files through TFFS. It does this
 once, before the `boot` checkpoint, so no later run pays for it.
@@ -531,7 +537,8 @@ Streams are matched by VFS handle.
 ## 7. The PDF back end in preview mode
 
 With `TF_MODE_PREVIEW` the engine typesets exactly as otherwise and writes its
-PDF differently, so that a page can be drawn the moment it is shipped.
+PDF differently, so that a page can be drawn the moment it is shipped. A page
+pdfTeX ships as DVI is handed to the host instead (§7.10).
 
 **7.1 No compression, no object streams.** `\pdfcompresslevel` and
 `\pdfobjcompresslevel` (LuaTeX: `\pdfvariable compresslevel`,
@@ -665,8 +672,10 @@ font. In LuaTeX a ToUnicode map for a Type 1 font needs both
 (`\pdfextension glyphtounicode`, which `glyphtounicode.tex` supplies);
 LuaLaTeX loads neither by default, and without them neither back end writes
 one. Tested: Type 0 CFF and TrueType, Type 1 with built-in and `.enc`
-encodings, virtual fonts over Type 1. Not tested: Type 3 (no PK fonts can be
-made in this tree) and LuaTeX's wide Type 1 fonts.
+encodings, virtual fonts over Type 1. Not tested: LuaTeX's wide Type 1
+fonts. Type 3 fonts from PK files (made by a native TeX Live, docs/10 §1a)
+are typeset by pdfTeX, LuaTeX, XeTeX and dvips, and exported by pdfTeX as
+Type 3 (`metafont-fonts.test.ts`).
 
 *A consequence:* the font writers allocate object numbers (descriptor,
 widths, font file, ToUnicode, encoding) when they run, so from the first
@@ -703,6 +712,13 @@ destination is an object of its page and is found through the object store).
 `\mag`: the `/XYZ` left and top; for `/FitH` and `/FitBH` x is 0; for `/FitV`
 and `/FitBV` y is the page height; for `/Fit`, `/FitB` and `/FitR` (0, page
 height). The name is bytes, given to JavaScript one character per byte.
+pdfTeX and LuaTeX give the string as they print it into the PDF
+(`pdf_print_str`: as it is when it has its own `(`…`)` or is a hex string
+`<`…`>`, otherwise as a literal string's body), so in PDF's string syntax:
+hyperref escapes names with `\pdfescapestring` (`cite.key\(1\)`,
+`M\303\274ller`). The host reports the string's value (engine-wasm
+`printedStringValue`), which is what a link's `/D`, printed from the same
+bytes, reads as. xdvipdfmx (§7.9) gives the value itself.
 
 **7.7 SyncTeX** is on, uncompressed, written as usual to its file. The host
 splits it by page. The core must start the engine with `-synctex=-1`; while
@@ -727,6 +743,152 @@ cannot write what the document has not said yet. The object store keeps such
 a page provisional (`08-preview.md` §1). LuaTeX's pgf driver does the same
 (`\pdfextension obj reserveobjnum`), as can Lua (`pdf.reserveobj()` written
 later); M9 found nothing else LuaTeX defers past the page that refers to it.
+
+**7.9 XeTeX: xdvipdfmx in the module.** XeTeX writes no PDF: TeXforge runs
+it with `-no-pdf`, and in preview mode it hands each page's XDV to the
+xdvipdfmx linked into the same module (`engines/src/tf_xdv.h`), which writes
+the preview's PDF and calls the hooks of §7.2, §7.3 and §7.6 as pdfTeX does.
+The library, `libtfxdv.a`, is xdvipdfmx 20250205 (TeX Live 2025, from
+mp-tikz-wasm's `xetex` branch) with `engines/patches/xdvipdfmx` (table at the
+end of §12):
+
+```c
+int tf_xdv_open(const char *pdf_name);                 /* before the first page */
+int tf_xdv_pre(const unsigned char *pre, int len);     /* the XDV preamble: pre .. end of comment */
+int tf_xdv_page(const unsigned char *page, int len);   /* one page, bop .. eop, with the font definitions it contains */
+int tf_xdv_close(void);                                /* end of the document */
+int tf_xdv_convert(const char *xdv, const char *pdf);  /* not preview: a whole XDV file, as the stock program */
+```
+
+*Settings.* Those of `xdvipdfmx -q -E` with `dvipdfmx.cfg` and the map files
+found through kpathsea (paper size, PDF version, map files), except what
+preview mode needs: no compression and no object streams (§7.1), no
+encryption, and named destinations kept as the document wrote them. Stock
+xdvipdfmx ends the document by removing the destinations no link names and
+by pointing each link at an object holding its destination, written at the
+end (`check_gotos` in `pdfdoc.c`); preview mode turns that check off, so a
+link names its destination and the name is reported by `tf_dest`.
+
+*Pages.* `tf_xdv_page` runs the body of xdvipdfmx's page loop on the bytes
+it is given (0001: `dvi.c` reads the page from a memory stream in its linear
+mode, without looking for the postamble; fonts are registered from the
+page's `fnt_def` and `define_native_font`). xdvipdfmx writes an object when
+the last reference to it is released, which for a page's objects is the end
+of the document; preview mode writes them at the end of their page
+(`tf_pdf_write_now`, 0008) and marks them written, so the release writes
+nothing. 0008's hook is in `pdf_flush_obj`, where every indirect object is
+written: dictionaries and streams are `TF_OBJ_DICT`, the rest
+`TF_OBJ_PLAIN`. The page tree is flat (0009): each page dictionary names the
+root `Pages` node as `/Parent` (numbered at the first page, written at the
+end, its `/Kids` every page) and is written at the end of its page; the
+page dictionary stays in memory, so a later link to the page finds the same
+object. `info.box` is the page's media box in scaled points (`\mag` 1000:
+xdvipdfmx applies the DVI magnification itself), `info.counts` the bop's
+`\count0`–`\count9`, `inherited` the root node's entries (`/MediaBox`, and
+what `pdf:put @pages` added). A global `pdf:bop` or `pdf:eop` content stream
+is written at its first use; stock xdvipdfmx also puts one set later on the
+pages before it, preview mode does not.
+
+*Fonts* (0010), at the end of each page, for every font used so far and not
+yet written, written whole: an OpenType CFF or CID-keyed font as Type 0 with
+every glyph and a ToUnicode map over all of them; a TrueType font with
+`Identity` ordering with every glyph (`maxp`'s count); a Type 1 font (TFM and
+a map line) with every character the TFM has (`tfm.c` keeps which exist), its
+encoding with all 256 codes. A TrueType CID font with another ordering stays
+a subset of what was used by then (none of the test documents has one). A
+CJK font is large whole, as with pdfTeX.
+
+*Images, forms, resources* (`pdf:image`, `pdf:bxobj`, the colour and
+transparency resources of `pdfresource.c`) are written by the stock code, at
+the end of the page that defines them; 0010 writes the resource cache's
+objects then. An object made by `pdf:obj @name` and written only at the end
+of the document (pgf's, `pgfsys-xetex.def`) is §7.8's case.
+
+*Destinations* (0011): `pdf_doc_add_names` for the `Dests` category calls
+`tf_dest` with the page found by its page object and the coordinates of
+§7.6, converted from big points to scaled points. A destination given as an
+indirect array is not reported.
+
+*Errors.* A fatal error of xdvipdfmx (`ERROR`, which exits in the stock
+program) jumps back to the entry point, which returns -1; every later call
+returns -1 until the host restores a memory image taken before the error.
+The message is on stderr.
+
+*State.* All in linear memory. The PDF is a stdio stream, flushed at the
+end of every page (`fflush(NULL)`), so nothing is held in a buffer at the
+quiescent point; the host restores its length and the stream's position as
+for pdfTeX. XeTeX and xdvipdfmx share kpathsea: each entry point sets the
+program name to `dvipdfmx` (as the stock program pretends) and swaps
+kpathsea's table of search paths for xdvipdfmx's own, and gives XeTeX's back
+on return, so neither program's paths are recomputed or mixed.
+
+*The saved PDF* comes from a run in ordinary mode, as for pdfTeX (the
+export run): XeTeX writes the XDV file and the host calls
+`tf_xdv_convert(xdv, pdf)` in the same module, which is `xdvipdfmx -q -E -o
+pdf xdv`, byte for byte; once per memory image. With `TF_MODE_CLOCK` the
+PDF's dates and ID come from `tf.now` (0005), otherwise from
+`SOURCE_DATE_EPOCH` and `FORCE_SOURCE_DATE` as in the stock program.
+
+*Building.* `engines/scripts/build-xdvipdfmx.sh` patches 12 sources, compiles
+xdvipdfmx's 72 (less `nosystem.c`: the module's `system()` is
+`tf_system.c`'s) with the flags of mp-tikz-wasm's `build/xetex/objects.mk`,
+and archives them into `engines/build/xdvipdfmx/libtfxdv.a`. Thirteen names
+that XeTeX's objects define too (`main`, `work_buffer`, `get_unsigned_byte`
+…) are renamed by a forced include, `engines/src/tf_xdv_names.h`. The XeTeX
+module links it, with mp-tikz-wasm's `libpaper.a` (`build-xetex.sh`, §11).
+The script also links
+`tfxdvtest.{mjs,wasm}`, the library without XeTeX, which
+`core/test/preview-fidelity/xdvipdfmx-fidelity.test.ts` feeds XDV files one
+page at a time.
+
+**7.10 DVI pages (pdfTeX, patch 0020).** When pdfTeX ships a page as DVI
+(`-output-format=dvi`, or `\pdfoutput` ≤ 0 at the first shipout, when pdfTeX
+fixes the mode), none of §7.1 to §7.6 applies: there is no PDF. In preview
+mode the engine instead hands the host each page's DVI, so that the host can
+run dvips and Ghostscript on it at once (`latex` → DVI → `dvips` → PDF, for
+PSTricks and other PostScript specials):
+
+```c
+void tf_dvi_page(int index, const unsigned char *pre, int pre_len,
+                 const unsigned char *page, int page_len);   /* import */
+```
+
+`index` is the page's 0-based number, as `tf_page`'s. `page` is the page as it
+stands in the DVI file, `bop` to `eop`, with the `fnt_def`s TeX writes inside
+it: a font is defined in the first page that uses it, before its first use,
+and in no later page. With the first page `pre` is the DVI preamble (`pre` to
+the end of the comment); for every other page `pre_len` is 0. The preamble and
+the pages, in order, are the DVI file up to its postamble, byte for byte; the
+postamble is not handed over. The bytes are valid during the call only; the
+host copies them (`EngineEvents.dviPage(index, page, preamble)`, `preamble`
+null after the first page). A consumer such as mp-tikz-wasm's `DviPages` takes
+the preamble and then each page as they come.
+
+The copy is XeTeX's (patch 0009, "XeTeX"), on the same code from `tex.web`.
+`dvi_ship_out` collects the bytes it writes for the page (and, before the
+first page, the preamble), taking them from the half of `dvi_buf` that
+`dvi_swap` is about to write and, after the `eop`, from those not yet
+written. Nothing is flushed early: `dvi_gone` decides which movements TeX can
+optimise, so an early flush would change the DVI. The DVI file is written as
+in the stock program in every mode, but it lags behind the pages by up to
+half of `dvi_buf`, which is why the bytes are handed over rather than read
+from the file. The call is at the very end of `dvi_ship_out`, after SyncTeX's
+end of sheet and a `fflush(NULL)`, so the page's sheet is complete in the file
+system when it is made (§7.7), and before the quiescent point at which 0001
+raises `TF_EV_PAGE`. Several pages can be handed over between two quiescent
+points: with no output routine, `build_page` ships pages itself. A huge page,
+which `dvi_ship_out` abandons before writing anything, preamble included, is
+not handed over. The collection buffer is on the heap and idle outside
+`dvi_ship_out`, so a checkpoint holds no page half made; after a restore to a
+point before the first page, the preamble comes again with page 0.
+
+A host knows the build has it by the module's import of `tf_dvi_page`
+(`Engine.hasDviPages`); `Engine.create` refuses `events.dviPage` for a module
+without it. LuaTeX's and XeTeX's modules never import it.
+`engine-wasm/test/dvi-pages.test.ts` checks the DVI file against the stock
+program in every mode, the pages against the final file cut at its `bop`s,
+the font definitions, the SyncTeX split at each page, and a checkpoint
+restored mid-document.
 
 **What preview mode must not change:** any dimension, any line or page break,
 any character on any page. `12-testing.md` §3 checks pages from preview mode
@@ -782,10 +944,13 @@ int tf_system(const char *cmd, int len, int how);   /* import; how: TF_SYS_SYSTE
 
 The core applies the project's policy and runs the command or refuses
 (`10-tex-distribution.md` §6). The engines contain no way to start a process,
-as in mp-tikz-wasm. In LuaTeX, `system()` and `popen()` are replaced at link
-time (`engines/src/tf_glue_luatex.c`, in place of mp-tikz-wasm's stub) and
-`os.spawn`/`os.exec` are patched (0013); LuaTeX's own shell-escape checks run
-first, so with shell escape off or restricted nothing reaches the host. The
+as in mp-tikz-wasm. In both engines `system()` and `popen()` are replaced at
+link time (`engines/src/tf_system.c`, in place of mp-tikz-wasm's `nosystem.c`,
+which refused without asking); in LuaTeX `os.spawn`/`os.exec` are patched
+(0013, `tf_system_argv` in `tf_glue_luatex.c`). The engine's own shell-escape
+checks run first (texmf.cnf `shell_escape`, and in restricted mode
+`shell_escape_commands`, pdfTeX's `runsystem()` passing the quoted safe
+command), so with shell escape off nothing reaches the host. The
 host passes `SYSTEM` and `SPAWN` to `events.system` and returns its answer
 (the exit status, -1 refused: the document sees `EPERM`); `POPEN_*` and
 `EXEC` are refused without asking, since there is no pipe to give back and no
@@ -825,6 +990,12 @@ the job with exit status 1, as natively; the core makes the diagnostic from
 the terminal (`packages/core/src/host/terminal.ts`). LuaTeX reads included PDFs
 with pplib, already in mp-tikz-wasm's build. handover/engine-pdf-inclusion.md
 has the rest.
+
+**DVI.** In DVI mode (`-output-format=dvi`, `\pdfoutput` ≤ 0) pdfTeX ships
+pages through `dvi_ship_out`, which none of the PDF patches touch; in preview
+mode 0020 hands each page's DVI to the host (§7.10). With `tf.mode == 0`, and
+with every hook on, the DVI file, log and `.aux` are those of mp-tikz-wasm's
+`tex.wasm`.
 
 **Nesting.** pdfTeX has no nested main loop: the output routine runs through
 the input stack. `tf.depth` is always 0.
@@ -902,6 +1073,12 @@ cache file was built: the engine host notes each `/v` file a run looked for
 and did not find, and when the run then writes it, the conductor takes the
 run again from the latest checkpoint before that miss, the cache now there
 (`EngineHost.cacheInvalidation`, `handover/session-beta.md`, "LuaLaTeX").
+WebAssembly memory never shrinks, and building a large font's cache grows the
+instance far beyond what loading it needs (a CJK collection's: 551 MiB, where
+the run that reads the cache needs 230). When the instance is 64 MiB or more
+larger than that checkpoint (`RENEW_BYTES`), the run is taken again in a new
+instance restored to it (`EngineHost.renew`), and the old one's memory goes
+with it: a CJK document's session then settles at 0.78 GB instead of 1.11 GB.
 luaotfload's lookup cache (a table of resolved names, read at the start of a
 run and written back whole at its end) is state carried between runs outside
 the checkpoints; the session turns it off (`resolver = normal`) as a
@@ -940,6 +1117,123 @@ size, so it is built by the wasm engine itself, as mp-tikz-wasm does. Note
 that mp-tikz-wasm's `dvilualatex.fmt` is switched to PDF with
 `-output-format=pdf`; TeXforge builds a `lualatex.fmt` in PDF mode directly.
 
+## XeTeX
+
+`tfxetex` is mp-tikz-wasm's port of XeTeX 3.141592653-2.6-0.999997 (TeX
+Live 2025) with the interface of §2 to §8. TeXforge always runs it with
+`-no-pdf`: it writes XDV, as `xelatex -no-pdf` does, and the PDF is
+xdvipdfmx's. Without `-no-pdf` XeTeX would `popen()` xdvipdfmx to write
+its output through; `tf_system.c`'s `popen()` asks the host, which refuses
+every pipe, so the run stops at its first page with "No pages of output".
+In mode 0 with `-no-pdf` the module writes the same XDV, log and `.aux` as
+mp-tikz-wasm's stock `xetex.wasm`, and so does it with every interface
+feature on, in slices of any size (`engine-wasm/test/xetex-*.test.ts`).
+
+**Environment.** Besides `TEXMFCNF` and `SOURCE_DATE_EPOCH`:
+`FONTCONFIG_FILE` (fontconfig's configuration; its `<dir>`s and
+`<cachedir>` are paths in the module's file system) and `ICU_DATA` (the
+directory of `icudt76l.dat`, which `\XeTeXinputencoding`,
+`\XeTeXlinebreaklocale` and normalisation use). XDV names native fonts by
+the path fontconfig or kpathsea found them at, so the tree's mount point is
+part of the output.
+
+**mmap.** ICU maps its data file (21 MB), and FreeType maps every font file
+it opens (fontconfig's scan opens all of them: some 1,400 maps and unmaps a
+run). TFFS answers `mmap` with a private copy of the bytes, read through
+the VFS into memory from the engine's `malloc`, which `munmap` frees. The
+copy is in linear memory, so a checkpoint keeps it; a shared writable
+mapping is refused.
+
+**Memory.** XeTeX's tables are sized for Unicode: `eqtb` alone has a
+million entries per character table. The module is 290 MiB after booting
+`xelatex.fmt` and 348 MiB at the end of each test document's run, and that
+is what a checkpoint copies. Neither the preview's fonts, written whole, nor
+the export run's conversion grew it in the test documents.
+
+**What differs from pdfTeX**, patch by patch (`engines/patches/xetex`):
+
+- 0001 to 0003, 0016: as pdfTeX, on `xetex0.c`, `xetexini.c` and the same
+  `lib/texmfmp.c` (compiled through `xetexextra.c`). An input file is a
+  `UFILE`, so its descriptor is `fileno(inputfile[k]->f)`.
+- 0004: XeTeX reads source with its own `input_line` (`XeTeX_ext.c`), which
+  decodes UTF-8, UTF-16 or a `\XeTeXinputencoding` through ICU. The patch
+  keeps that decoder and changes where its bytes come from: for a stream
+  the host reads by lines, `GETC` and `UNGETC` serve one line from
+  `tf_read_line` followed by a line feed. `u_open_in`, which sniffs the
+  encoding form from the first bytes of every file it opens, reads the first
+  line through `tf_read_line` instead (kept for the first `input_line`,
+  without a UTF-8 byte-order mark). A UTF-16 file cannot be cut into lines
+  by bytes: it is read through stdio as before, so the host records the
+  whole file as read. The byte buffer holds four bytes for each character
+  of `buf_size`; a longer line is the overflow at once, with nothing
+  consumed, and a line between `buf_size` and four times it is consumed
+  and then overflows, as the stock program does (a fatal error either way).
+- 0005: as pdfTeX's; `\creationdate`, `\filemoddate` and `\elapsedtime`
+  are pdfTeX's primitives under other names. The XDV preamble's comment
+  (" XeTeX output 2025.01.01:0000") takes `\year` and the rest, so it
+  follows `tf.now`. fontconfig and musl read the clock too (`time()`, and
+  `clock_gettime` for `mkstemp`'s names); nothing of it reaches an output,
+  so unlike LuaTeX's (§10) these imports are not replaced.
+- 0006: XeTeX prints a character as UTF-8 through `print_raw_char`, where
+  the capture sits (for the terminal and log selectors only); help lines are
+  UTF-16 pool strings, sent as UTF-8. XeTeX has no `pdf_error`.
+- 0009: the XDV of each page, below.
+- 0015: tokens are `cmd × 0x200000 + chr`, names are UTF-16 in the pool and
+  are described as UTF-8, a macro's token list is type 6. The kernel's
+  hashes differ from pdfTeX's (`\tex_filesize:D` is `\filesize`):
+  `size-readers.ts` has `xelatex.fmt`'s.
+- 0018: the text is UTF-8 and a character from 0x80 up is a letter if
+  `iswalpha()` says so (as LuaTeX); one character of the BMP is a
+  single-character name, any other name goes through `id_lookup`. XeTeX
+  also reduces `^^^` and `^^^^^` with three and five hex digits, which the
+  shared tokeniser does not (the `.aux` has none).
+- 0019: `buffer` holds code points; the name is given to `tf_use` as UTF-8.
+- 0007, 0008, 0010, 0011, 0014: none; XeTeX writes no PDF. 0012: not built,
+  as for the other engines.
+
+**XDV for the preview (patch 0009).** In `TF_MODE_PREVIEW`, xdvipdfmx linked
+into the same module (§7.9) makes the preview's PDF from the pages as XeTeX
+ships them, through `engines/src/tf_xdv.h`:
+
+```c
+int tf_xdv_open(const char *pdf_name);                 /* before the first page */
+int tf_xdv_pre(const unsigned char *pre, int len);     /* the XDV preamble: pre .. end of comment */
+int tf_xdv_page(const unsigned char *page, int len);   /* one page, bop .. eop, with the font definitions it contains */
+int tf_xdv_close(void);                                /* end of the document */
+```
+
+`ship_out` collects every byte it writes to the XDV file for the page (and,
+before the first page, the preamble), takes the last of them after the
+`eop`, and at its very end, after SyncTeX's end-of-sheet record and a
+`fflush(NULL)`, calls `tf_xdv_open` (the output's name with `.pdf` for
+`.xdv`) and `tf_xdv_pre` once, then `tf_xdv_page`: before the quiescent point
+at which 0001 raises `TF_EV_PAGE`. xdvipdfmx calls the page hook (`tf_page`)
+from `tf_xdv_page`, so when it runs the page's SyncTeX sheet is complete in
+the file system, as after pdfTeX's hook. A huge page, which `ship_out` does
+not write, is not handed over. `close_files_and_terminate` calls
+`tf_xdv_close` after the postamble, which is not handed over. TeX writes the
+DVI through `dvi_buf`, flushing one half while it fills the other; the
+bytes are copied from the half `dvi_swap` is about to write and, at the end
+of `ship_out`, from those not yet written. Nothing is flushed early:
+`dvi_gone` decides which movements TeX can optimise, so an early flush would
+change the XDV. A font is defined (`fnt_def`, XDV's `define_native_font`) in
+the first page that uses it, before the use, and in no later page.
+`core/test/preview-fidelity/xetex-fidelity.test.ts` runs documents in preview
+mode with `-synctex=-1`, splits SyncTeX at each page hook and compares each
+page's bundle with stock xdvipdfmx's PDF of the same XDV.
+
+**The export run.** In any mode without `TF_MODE_PREVIEW` the module writes
+the XDV file; after `finish`, `Engine.convertXdv(xdv, pdf)` calls
+`tf_xdv_convert` in the same instance, which is `xdvipdfmx -q -E -o pdf xdv`
+byte for byte (`engine-wasm/test/xetex-convert.test.ts`), once per memory
+image. xdvipdfmx finds `dvipdfmx.cfg`, its map files (`pdftex.map` and those
+`dvipdfmx.cfg` names) and the fonts through kpathsea in the same TeX tree, so
+the tree must have them.
+
+**Formats.** mp-tikz-wasm's `xelatex.fmt` and `xetex.fmt`, built by its
+stock `xetex.wasm` as TeX Live's fmtutil does (`-ini -etex`, no translation
+file).
+
 ## 11. Building
 
 `engines/scripts/build-pdftex.sh` and `build-luatex.sh`, modelled on
@@ -950,7 +1244,7 @@ mp-tikz-wasm's `build-tex-wasm.sh` and `build-luatex-wasm.sh`:
    tarball's hash, mp-tikz-wasm's commit, and the hash of every file the
    build takes from there; the script refuses to build if one differs.
 2. Copy the files to be patched into `engines/build/`, apply
-   `engines/patches/{pdftex,luatex}/NNNN-*`, compile them and
+   `engines/patches/{pdftex,luatex,xetex}/NNNN-*`, compile them and
    `engines/src/*.c` with the flags the original scripts use.
 3. Compile the rest, or take the objects from `$MPTIKZ_DIR/build` when they
    are current. (For pdfTeX: `pdftex0.c`, `pdftexini.c`, `pdftexextra.c`
@@ -970,39 +1264,79 @@ flags mp-tikz-wasm recorded for each (`build/luatex/compile-list.tsv`), with
 `tf_glue.c`, `tf_glue_luatex.c` and `tf_lua_gc.c`; the other objects are
 mp-tikz-wasm's, less its `system()` stub. It writes `tfluatex.{mjs,wasm,json}`.
 
+`engines/scripts/build-xetex.sh` builds `tfxetex` from mp-tikz-wasm's
+branch `xetex` (commit `23f68de`) in about a minute: `xetex0.c`,
+`xetexini.c`, `xetexextra.c` with the `texmfmp.c` it includes,
+`lib/openclose.c` and `xetexdir/XeTeX_ext.c` are patched and compiled with
+the flags mp-tikz-wasm recorded for each (`build/xetex/objects.mk`), with
+`tf_glue.c` and `tf_system.c`; the other objects and libraries (ICU,
+HarfBuzz, Graphite, TECkit, FreeType, fontconfig, expat) are
+mp-tikz-wasm's, less its `nosystem.o` and the `openclose.o` in its
+`libw2c.a`. The back end of `tf_xdv.h` is xdvipdfmx,
+`engines/build/xdvipdfmx/libtfxdv.a` (§7.9), with mp-tikz-wasm's
+`libpaper.a`; the script runs `build-xdvipdfmx.sh` first if the library is
+not there. For tests `TF_XDV_LIB` names the objects, archives or C sources
+to link instead: `engines/src/tf_xdv_stub.c` does nothing,
+`engines/src/tf_xdv_probe.c` hands every call to the host. It exports
+`_tf_xdv_convert` besides §2.2's and writes `tfxetex.{mjs,wasm,json}`.
+`apply-patches.py --pool-base 65536` checks XeTeX's pool strings, which are
+numbered from 65536.
+
+The build id does not depend on where a module is built: every script maps
+the paths of the sources it compiles (`-ffile-prefix-map`, which is what
+`__FILE__` in an assertion's message gives) to fixed ones, so a build with
+`TF_OUT` has the bytes of one in `engines/build`.
+
 Emscripten is pinned to mp-tikz-wasm's version (`.emsdk-version` there). The
 built modules are committed to no branch; CI builds them and caches by the
 hash of sources, patches and scripts.
 
 ## 12. The patch list
 
-| # | Patch | pdfTeX | LuaTeX |
-| --- | --- | --- | --- |
-| 0001 | Control block; sliced run: `main` returns before the loop, `tf_run`, `tf_finish`, the hook at the quiescent point | `pdftex0.c`, `pdftexini.c` | `maincontrol.c`, `mainbody.c` |
-| 0002 | Line boundary test and `watch` | `pdftex0.c` | `maincontrol.c` |
-| 0003 | `poll` in macro expansion (LuaTeX: and a Lua count hook) | `pdftex0.c` | `expand.c`, `lua/luastuff.c` |
-| 0004 | `tf_read_line` in `input_line` | `lib/texmfmp.c` | `luatex.c` (`input_line`), `texfileio.c` (the open hint) |
-| 0005 | Time from `tf.now` | `lib/texmfmp.c` | `luatex.c`, `pdf/pdfgen.c`, `scanning.c`, `maincontrol.c`, `lua/lpdflib.c`; Lua's clocks by import replacement (§6) |
-| 0006 | `tf_diag` in `error` and box warnings | `pdftex0.c` | `errors.c`, `printing.c`, `packaging.c` |
-| 0007 | Preview: compression off | `pdftex0.c`, `pdftexini.c` (anchor only) | `pdfgen.c` |
-| 0008 | Preview: object hook | `pdftex0.c` | `pdfgen.c` |
-| 0009 | Preview: page hook | `pdftex0.c` | `pdf/pdfshipout.c`, `pdf/pdfgen.c` (`tf_page_hook`) |
-| 0010 | Preview: eager whole fonts | `pdftex0.c`, `writefont.c`, `writeenc.c`, `writet1.c` | `pdf/pdfgen.c`, `font/writefont.c`, `writeenc.c`, `writet1.c` |
-| 0011 | Preview: destination hook | `pdftex0.c` | `pdfdest.c` |
-| 0012 | `tf_missing` | `lib/openclose.c` | `texfileio.c`, `luatex`'s kpse glue |
-| 0013 | `tf_system` | `lib/texmfmp.c` | `lua/loslibext.c` (`os.spawn`, `os.exec`); `system()` and `popen()` replaced at link time (§8) |
-| 0014 | The real `pdftoepdf` (built with xpdf); preview: an included PDF's replaced fonts written with its page | `pdftoepdf.cc`, `writefont.c` | — (pplib is already in) |
-| 0015 | Who asked for a size: `getfilesize` (`\pdffilesize`) describes the request with `tf_size_asker` (the macros being expanded, hashes of known readers' meanings, the request before), so that the journal can narrow a known reader's dependence to the size's number of digits (§4.2, `05-vfs-and-journal.md` §5); main_control counts dispatched commands; no request while `\tracingmacros` is positive, and `show_context` and `runaway` stat a narrowed file again first | `pdftex0.c`, `lib/texmfmp.c` | `luafilesystem/src/lfs.c` (`lfs.attributes(f, "size")`), `tex/expand.c`, `tex/maincontrol.c`, `tex/inputstack.c` |
-| 0016 | Stat reason: `tf_stat_hint` before the `stat` of `getfilesize` and `getfilemoddate`, so that TFFS can tell a `full` stat from a `probe` (§4.2) | `lib/texmfmp.c` | `luafilesystem/src/lfs.c`: `lfs.attributes`, except `lfs.attributes(f, "mode")` |
-| 0018 | Inject: `tf_inject` tokenises text under a fixed regime and pushes it as an inserted token list while the engine is paused (§2.5); `engines/src/tf_inject.h` | `pdftex0.c` | `tex/maincontrol.c` |
-| 0019 | Uses: names with the host's prefixes made by `\csname` and `\ifcsname` (LuaTeX also `\begincsname` and Lua's by-name lookups) recorded with `tf.clock` in a buffer in linear memory (§2.6); `tf_use` in `tf_glue.c` | `pdftex0.c` | `tex/primitive.c` (`string_lookup`), `tex/conditional.c` |
+| # | Patch | pdfTeX | LuaTeX | XeTeX |
+| --- | --- | --- | --- | --- |
+| 0001 | Control block; sliced run: `main` returns before the loop, `tf_run`, `tf_finish`, the hook at the quiescent point | `pdftex0.c`, `pdftexini.c` | `maincontrol.c`, `mainbody.c` | `xetex0.c`, `xetexini.c` |
+| 0002 | Line boundary test and `watch` | `pdftex0.c` | `maincontrol.c` | `xetex0.c` |
+| 0003 | `poll` in macro expansion (LuaTeX: and a Lua count hook) | `pdftex0.c` | `expand.c`, `lua/luastuff.c` | `xetex0.c` |
+| 0004 | `tf_read_line` in `input_line` | `lib/texmfmp.c` | `luatex.c` (`input_line`), `texfileio.c` (the open hint) | `xetexdir/XeTeX_ext.c` (`input_line`, `u_open_in`), `lib/openclose.c` (the open hint) |
+| 0005 | Time from `tf.now` | `lib/texmfmp.c` | `luatex.c`, `pdf/pdfgen.c`, `scanning.c`, `maincontrol.c`, `lua/lpdflib.c`; Lua's clocks by import replacement (§6) | `lib/texmfmp.c`, `xetex0.c`, `xetexini.c` |
+| 0006 | `tf_diag` in `error` and box warnings | `pdftex0.c` | `errors.c`, `printing.c`, `packaging.c` | `xetex0.c` |
+| 0007 | Preview: compression off | `pdftex0.c`, `pdftexini.c` (anchor only) | `pdfgen.c` | — (no PDF writer) |
+| 0008 | Preview: object hook | `pdftex0.c` | `pdfgen.c` | — (no PDF writer) |
+| 0009 | Preview: page hook | `pdftex0.c` | `pdf/pdfshipout.c`, `pdf/pdfgen.c` (`tf_page_hook`) | `xetex0.c`: each page's XDV to `tf_xdv.h` ("XeTeX", after §10) |
+| 0010 | Preview: eager whole fonts | `pdftex0.c`, `writefont.c`, `writeenc.c`, `writet1.c` | `pdf/pdfgen.c`, `font/writefont.c`, `writeenc.c`, `writet1.c` | — (no PDF writer) |
+| 0011 | Preview: destination hook | `pdftex0.c` | `pdfdest.c` | — (no PDF writer) |
+| 0012 | `tf_missing` | `lib/openclose.c` | `texfileio.c`, `luatex`'s kpse glue | — |
+| 0013 | `tf_system` | — (`system()` and `popen()` replaced at link time, `engines/src/tf_system.c`) | `lua/loslibext.c` (`os.spawn`, `os.exec`); `system()` and `popen()` replaced at link time (§8) | — (`system()` and `popen()` replaced at link time, `engines/src/tf_system.c`) |
+| 0014 | The real `pdftoepdf` (built with xpdf); preview: an included PDF's replaced fonts written with its page | `pdftoepdf.cc`, `writefont.c` | — (pplib is already in) | — |
+| 0015 | Who asked for a size: `getfilesize` (`\pdffilesize`) describes the request with `tf_size_asker` (the macros being expanded, hashes of known readers' meanings, the request before), so that the journal can narrow a known reader's dependence to the size's number of digits (§4.2, `05-vfs-and-journal.md` §5); main_control counts dispatched commands; no request while `\tracingmacros` is positive, and `show_context` and `runaway` stat a narrowed file again first | `pdftex0.c`, `lib/texmfmp.c` | `luafilesystem/src/lfs.c` (`lfs.attributes(f, "size")`), `tex/expand.c`, `tex/maincontrol.c`, `tex/inputstack.c` | `xetex0.c`, `lib/texmfmp.c` |
+| 0016 | Stat reason: `tf_stat_hint` before the `stat` of `getfilesize` and `getfilemoddate`, so that TFFS can tell a `full` stat from a `probe` (§4.2) | `lib/texmfmp.c` | `luafilesystem/src/lfs.c`: `lfs.attributes`, except `lfs.attributes(f, "mode")` | `lib/texmfmp.c` |
+| 0018 | Inject: `tf_inject` tokenises text under a fixed regime and pushes it as an inserted token list while the engine is paused (§2.5); `engines/src/tf_inject.h` | `pdftex0.c` | `tex/maincontrol.c` | `xetex0.c` |
+| 0019 | Uses: names with the host's prefixes made by `\csname` and `\ifcsname` (LuaTeX also `\begincsname` and Lua's by-name lookups) recorded with `tf.clock` in a buffer in linear memory (§2.6); `tf_use` in `tf_glue.c` | `pdftex0.c` | `tex/primitive.c` (`string_lookup`), `tex/conditional.c` | `xetex0.c` |
+| 0020 | Preview: each page shipped as DVI, with the preamble before the first, handed to the host through `tf_dvi_page` (§7.10) | `pdftex0.c` (`dvi_swap`, `dvi_ship_out`) | — (no DVI preview) | — (0009 hands XDV to xdvipdfmx) |
 
 0001 to 0006 are what the core needs to typeset incrementally (milestone M1,
-and M9 for LuaTeX). 0016 came with M1: without it every `stat` would have to
+and M9 for LuaTeX; XeTeX has every patch that does not belong to a PDF writer
+from its first build). 0016 came with M1: without it every `stat` would have to
 be journaled as `full`. 0007 to 0011 are what the preview needs (M5). 0015 is
-stage 2 (M12). The rest arrive with the features that use them. 0018 and 0019 are for labels and citations without a re-typeset from page 1; 0017 is taken by work on another branch. Neither changes `TF_ABI`: a host finds them by their exports, and `Engine.inject`, `setUsePrefixes` and `takeUses` throw on a build without them (`Engine.hasAuxHooks`).
+stage 2 (M12). The rest arrive with the features that use them. 0018 and 0019 are for labels and citations without a re-typeset from page 1; 0017 is taken by work on another branch. Neither changes `TF_ABI`: a host finds them by their exports, and `Engine.inject`, `setUsePrefixes` and `takeUses` throw on a build without them (`Engine.hasAuxHooks`). 0020 is the DVI preview (dvips); it does not change `TF_ABI` either: a host finds it by the module's import of `tf_dvi_page` (`Engine.hasDviPages`), and `Engine.create` refuses `events.dviPage` for a build without it.
 
-The pdfTeX patches are Python scripts, `engines/patches/pdftex/NNNN-*.py`,
-run by `engines/scripts/apply-patches.py`: each says why in its docstring,
+The pdfTeX and XeTeX patches are Python scripts,
+`engines/patches/{pdftex,xetex}/NNNN-*.py`, run by
+`engines/scripts/apply-patches.py`: each says why in its docstring,
 matches every anchor exactly once (whitespace aside) or fails, and checks
 the pool strings it depends on by number.
+
+**xdvipdfmx** (`libtfxdv.a`, §7.9): `engines/patches/xdvipdfmx/NNNN-*.py`,
+run the same way by `engines/scripts/build-xdvipdfmx.sh`, on
+`texk/dvipdfm-x`. The numbers follow the engines' where the purpose is the
+same.
+
+| # | Patch | xdvipdfmx |
+| --- | --- | --- |
+| 0001 | The library: `tf_xdv_open`, `tf_xdv_pre`, `tf_xdv_page`, `tf_xdv_close` and `tf_xdv_convert` around the stock program's own functions; a fatal error returns to the entry point; kpathsea's program name and search paths swapped on entry and exit; a page read from memory in linear mode | `dvipdfmx.c`, `error.c`, `dvi.c` |
+| 0005 | Time from `tf.now` with `TF_MODE_CLOCK` (the PDF's dates and ID, subset tags) | `dpxutil.c` |
+| 0008 | Preview: object hook in `pdf_flush_obj`; an object written at the end of its page is not written again when released | `pdfobj.c` |
+| 0009 | Preview: page hook; a flat page tree, each page dictionary written at the end of its page | `pdfdoc.c` |
+| 0010 | Preview: fonts written whole at the end of the first page that uses them, encodings with all 256 codes, deferred resources written with their page | `pdffont.c`, `pdfencoding.c`, `pdfresource.c`, `tfm.c`, `cidtype0.c`, `cidtype2.c` |
+| 0011 | Preview: destination hook in `pdf_doc_add_names` | `pdfdoc.c` |

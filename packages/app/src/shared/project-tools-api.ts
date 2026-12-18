@@ -60,6 +60,8 @@ export interface ProjectViewState {
   zoom?: PreviewZoom;
   spread?: PreviewSpread;
   thumbnails?: boolean;
+  /** The horizontal lock: a page wider than the pane scrolls only up and down. */
+  horizontalLock?: boolean;
   /** In a spread, the first page alone on the right (odd pages on the right): kept while the spread is off. */
   firstAlone?: boolean;
 }

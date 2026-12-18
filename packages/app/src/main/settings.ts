@@ -11,7 +11,8 @@ import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { FileId } from '@texforge/protocol';
-import type { DeepPartial, RendererSettings, SidebarTab } from '../shared/api.ts';
+import { SIDEBAR_WIDTH, type DeepPartial, type RendererSettings, type SidebarTab } from '../shared/api.ts';
+import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import { atomicWrite } from './files.ts';
 
 /**
@@ -39,6 +40,19 @@ export interface UserSettings extends RendererSettings {
    * nothing in a project can change it, and the renderer cannot either.
    */
   outsideFiles: 'allow' | 'ask';
+  /**
+   * TikZ's figures (`\tikzexternalize`, docs/19 §7): saved into the project folder beside the
+   * document, as pdflatex would (true, the default), or kept in TeXforge's memory only. Either way
+   * TeXforge makes them itself and never replaces a file it did not make. A user setting only: a
+   * project cannot change it.
+   */
+  tikzFigures: boolean;
+  /**
+   * Whether TeXforge asks GitHub, a little after it starts and then at most once a day, for its
+   * latest release, and shows a notice when a newer one is out (main/updates.ts). Help → Check for
+   * Updates… (the TeXforge menu on macOS) asks whatever this says.
+   */
+  checkForUpdates: boolean;
   /** By project root (symbolic links resolved). */
   trust: Record<string, ProjectTrust>;
   /**
@@ -48,6 +62,8 @@ export interface UserSettings extends RendererSettings {
   projectMain: Record<string, FileId>;
   /** The symbol palette window (main/palette.ts): where it was, its tab, the symbols used last. */
   palette?: { x?: number; y?: number; width?: number; height?: number; tab?: string; recent?: string[] };
+  /** The bibliography panel window (main/bib-panel.ts): where it was, the citation command chosen last. */
+  bibPanel?: { x?: number; y?: number; width?: number; height?: number; command?: string };
 }
 
 export const SETTINGS_FILE = 'settings.json';
@@ -57,18 +73,23 @@ export function defaultUserSettings(): UserSettings {
   return {
     version: 1,
     editor: {
-      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80 },
+      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true },
       // spelling: the system's checker on a Mac; elsewhere off until turned on (it downloads dictionaries)
       spellcheck: process.platform === 'darwin', typewriter: false,
     },
     // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
     // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
-    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, swapped: false, previewTheme: 'paper', theme: 'system', toolbar: true, gitMarks: true },
+    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', toolbar: true, gitMarks: true },
     keys: {},
+    // snippets.enabled: off until the user turns it on (Settings → Snippets and Scripts): text that
+    // changes as it is typed surprises someone who does not know snippets
+    snippets: { enabled: false, autoExpand: true, builtin: true, project: true },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
     outsideFiles: 'allow',
+    tikzFigures: true,
+    checkForUpdates: true,
     trust: {},
     projectMain: {},
   };
@@ -102,6 +123,7 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (isObj(w)) {
       if (w.mode !== undefined) oneOf(w.mode, ['fill', 'sentence', 'off'] as const) ? (dst.editor.wrap = { ...dst.editor.wrap, mode: w.mode }) : problems.push('editor.wrap.mode');
       if (w.column !== undefined) num(w.column, 10, 1000) && Number.isInteger(w.column) ? (dst.editor.wrap = { ...dst.editor.wrap, column: w.column }) : problems.push('editor.wrap.column');
+      if (w.keepBreaks !== undefined) typeof w.keepBreaks === 'boolean' ? (dst.editor.wrap = { ...dst.editor.wrap, keepBreaks: w.keepBreaks }) : problems.push('editor.wrap.keepBreaks');
     }
     if (e.spellcheck !== undefined) typeof e.spellcheck === 'boolean' ? (dst.editor.spellcheck = e.spellcheck) : problems.push('editor.spellcheck');
     if (e.typewriter !== undefined) typeof e.typewriter === 'boolean' ? (dst.editor.typewriter = e.typewriter) : problems.push('editor.typewriter');
@@ -111,11 +133,21 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (u.sidebar !== undefined) typeof u.sidebar === 'boolean' ? (dst.ui.sidebar = u.sidebar) : problems.push('ui.sidebar');
     if (u.sidebarTab !== undefined) oneOf(u.sidebarTab, SIDEBAR_TABS) ? (dst.ui.sidebarTab = u.sidebarTab) : problems.push('ui.sidebarTab');
     if (u.split !== undefined) num(u.split, 0.15, 0.85) ? (dst.ui.split = u.split) : problems.push('ui.split');
+    if (u.sidebarWidth !== undefined) num(u.sidebarWidth, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max) ? (dst.ui.sidebarWidth = Math.round(u.sidebarWidth)) : problems.push('ui.sidebarWidth');
     if (u.swapped !== undefined) typeof u.swapped === 'boolean' ? (dst.ui.swapped = u.swapped) : problems.push('ui.swapped');
     if (u.previewTheme !== undefined) oneOf(u.previewTheme, ['paper', 'night'] as const) ? (dst.ui.previewTheme = u.previewTheme) : problems.push('ui.previewTheme');
     if (u.theme !== undefined) oneOf(u.theme, ['system', 'light', 'dark'] as const) ? (dst.ui.theme = u.theme) : problems.push('ui.theme');
     if (u.toolbar !== undefined) typeof u.toolbar === 'boolean' ? (dst.ui.toolbar = u.toolbar) : problems.push('ui.toolbar');
     if (u.gitMarks !== undefined) typeof u.gitMarks === 'boolean' ? (dst.ui.gitMarks = u.gitMarks) : problems.push('ui.gitMarks');
+  }
+  const sn = src.snippets;
+  if (sn !== undefined && !isObj(sn)) problems.push('snippets');
+  if (isObj(sn)) {
+    for (const k of ['enabled', 'autoExpand', 'builtin', 'project'] as const) {
+      if (sn[k] === undefined) continue;
+      if (typeof sn[k] === 'boolean') dst.snippets = { ...dst.snippets, [k]: sn[k] };
+      else problems.push(`snippets.${k}`);
+    }
   }
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
@@ -158,6 +190,8 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
     if (raw.outsideFiles === 'allow' || raw.outsideFiles === 'ask') s.outsideFiles = raw.outsideFiles;
     else problems.push('outsideFiles');
   }
+  if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
+  if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
   if (Array.isArray(raw.recentProjects)) {
     s.recentProjects = raw.recentProjects.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)).slice(0, MAX_RECENT);
   }
@@ -186,6 +220,13 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
     if (Array.isArray(pal.recent)) p.recent = pal.recent.filter((r): r is string => typeof r === 'string' && /^[a-z]+\.[A-Za-z0-9-]{1,80}$/.test(r)).slice(0, 24);
     s.palette = p;
   }
+  const bp = raw.bibPanel;
+  if (isObj(bp)) {
+    const b: NonNullable<UserSettings['bibPanel']> = {};
+    for (const k of ['x', 'y', 'width', 'height'] as const) if (num(bp[k], -20000, 20000)) b[k] = Math.round(bp[k] as number);
+    if (typeof bp.command === 'string' && CITE_CHOICES.some((c) => c.command === bp.command)) b.command = bp.command;
+    s.bibPanel = b;
+  }
   return { settings: s, problems };
 }
 
@@ -197,7 +238,29 @@ export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererS
 }
 
 export function rendererView(s: UserSettings): RendererSettings {
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) } };
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets } };
+}
+
+/** Objects whose fields are read one by one: a field this version does not know is kept in them. */
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree']);
+
+/**
+ * What the store writes: the settings over what the file held, so that entries this version does
+ * not know (a later version's, or the user's own) are kept, in the file and in the objects read
+ * field by field (`MERGED`), and so is the file's `version`. Maps (`keys`, `trust`, `projectMain`),
+ * lists and the rest are the settings' own, replaced whole.
+ */
+export function settingsToWrite(raw: unknown, s: Readonly<UserSettings>): Record<string, unknown> {
+  const merge = (held: unknown, known: Record<string, unknown>, at: string): Record<string, unknown> => {
+    const out: Record<string, unknown> = isObj(held) ? { ...held } : {};
+    for (const [k, v] of Object.entries(known)) {
+      const p = at ? `${at}.${k}` : k;
+      if (p === 'version' && isObj(held) && held.version !== undefined) continue;
+      out[k] = MERGED.has(p) && isObj(v) ? merge(isObj(held) ? held[k] : undefined, v, p) : v;
+    }
+    return out;
+  };
+  return merge(raw, structuredClone(s) as unknown as Record<string, unknown>, '');
 }
 
 // ---------------------------------------------------------------- the store
@@ -208,15 +271,18 @@ export class UserSettingsStore {
   #writing: Promise<void> = Promise.resolve();
   /** What this store last wrote, so that its own writes are not taken for edits by hand. */
   #written = '';
+  /** The file as last read or written: what the store keeps of it that it does not know. */
+  #raw: Record<string, unknown> | null;
   #watcher: FSWatcher | null = null;
   #listeners = new Set<(s: Readonly<UserSettings>) => void>();
   /** Problems found when loading (invalid fields, a corrupt file set aside). */
   readonly loadProblems: string[];
 
-  private constructor(file: string, settings: UserSettings, problems: string[]) {
+  private constructor(file: string, settings: UserSettings, problems: string[], raw: unknown = null) {
     this.file = file;
     this.#settings = settings;
     this.loadProblems = problems;
+    this.#raw = isObj(raw) ? raw : null;
   }
 
   /** Load from `dir/settings.json`. A file that is not JSON is set aside, not overwritten. */
@@ -238,7 +304,7 @@ export class UserSettingsStore {
       return new UserSettingsStore(file, defaultUserSettings(), [`${SETTINGS_FILE} was not valid JSON; moved to ${path.basename(aside)}`]);
     }
     const { settings, problems } = sanitizeUserSettings(raw);
-    return new UserSettingsStore(file, settings, problems.map((p) => `invalid setting ignored: ${p}`));
+    return new UserSettingsStore(file, settings, problems.map((p) => `invalid setting ignored: ${p}`), raw);
   }
 
   get(): Readonly<UserSettings> {
@@ -248,8 +314,10 @@ export class UserSettingsStore {
   /** Change the settings and write them (atomically; writes are serialised). */
   update(change: (s: UserSettings) => void): Promise<void> {
     change(this.#settings);
-    const snapshot = JSON.stringify(this.#settings, null, 2) + '\n';
+    const whole = settingsToWrite(this.#raw, this.#settings);
+    const snapshot = JSON.stringify(whole, null, 2) + '\n';
     this.#written = snapshot;
+    this.#raw = whole;
     this.#writing = this.#writing.then(async () => {
       await mkdir(path.dirname(this.file), { recursive: true });
       await atomicWrite(this.file, new TextEncoder().encode(snapshot));
@@ -337,6 +405,7 @@ export class UserSettingsStore {
     }
     const { settings, problems } = sanitizeUserSettings(raw);
     for (const p of problems) console.warn(`texforge settings: invalid setting ignored: ${p}`);
+    if (isObj(raw)) this.#raw = raw;
     if (JSON.stringify(settings) === JSON.stringify(this.#settings)) {
       this.#written = text;
       return false;

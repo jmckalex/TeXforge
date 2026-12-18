@@ -10,6 +10,7 @@ import { compareHosts, journalDivergence } from '../../src/conductor/oracle/comp
 import { fuzzScript } from '../../src/conductor/oracle/fuzz.ts';
 import { replay } from '../../src/conductor/oracle/replay.ts';
 import { loadScript, projectFiles } from '../../src/conductor/oracle/script.ts';
+import type { ScriptEvent } from '../../src/conductor/oracle/script.ts';
 import { EngineHost } from '../../src/host/engine-host.ts';
 import { findTree, REPO_ROOT } from '../../src/host/tree.ts';
 import { MemoryDisk } from '../../src/vfs/disk.ts';
@@ -135,6 +136,44 @@ Lorem ipsum dolor sit amet, consectetur adipiscing elit \\citep{lamport1994}.
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // TikZ's figures (docs/19 §5.5): corpus/tikz-external at restricted shell escape, the figures made
+  // before the run goes on (wait mode), the reference's by jobs of its own; each settled state also
+  // compared with every figure made anew. Each edit, then a settle: a picture changed, a picture
+  // added before the unnamed ones (renumbered), the named one used twice and the one in the page
+  // head changed, a picture removed, text elsewhere (no job).
+  it('TikZ figures: pictures edited, added and removed, each settled state as a clean run and as figures made anew', { timeout: 900_000 }, async () => {
+    const dir = path.join(REPO_ROOT, 'corpus/tikz-external');
+    const files = projectFiles({ project: dir, main: 'main.tex', events: [] });
+    let t = new TextDecoder().decode(files.get('main.tex')!);
+    const events: ScriptEvent[] = [{ type: 'settle' }];
+    const change = (from: string, to: string, after = '') => {
+      const i = t.indexOf(from, after ? t.indexOf(after) : 0);
+      expect(i, from).toBeGreaterThanOrEqual(0);
+      events.push({ wait: 40, type: 'edit', file: 'main.tex', from: i, to: i + from.length, insert: to }, { type: 'settle' });
+      t = t.slice(0, i) + to + t.slice(i + from.length);
+    };
+    change('circle (1cm)', 'circle (1.5cm)');
+    change('A square in the line', '\\begin{tikzpicture}\\draw (0,0) -- (1,0.5);\\end{tikzpicture}\n\nA square in the line');
+    change('\\draw[blue] (0,0) circle (1ex);', '\\draw[red] (0,0) circle (1ex);');
+    change('\\fill[orange]', '\\fill[green]');
+    change('\\fill[green, opacity=0.4] (0,0) rectangle (2,1);\n  \\fill[blue, opacity=0.4] (1,0.5) rectangle (3,1.5);', '', '\\section{Again}');
+    change('Text after the last picture.', 'Text after the last picture, and more.');
+    const r = await replay({ name: 'tikz-external-scripted', project: Object.fromEntries([...files].map(([k, v]) => [k, new TextDecoder().decode(v)])), main: 'main.tex', shellEscape: 'restricted', events }, '.', OPTS);
+    expect(r.failures).toEqual([]);
+    expect(r.checks.settled).toBeGreaterThanOrEqual(7);
+    expect(r.checks.anew).toBeGreaterThanOrEqual(7);
+    expect(r.checks.step).toBeGreaterThan(0);
+  });
+
+  it('fuzz: TikZ figures (corpus/tikz-external), 24 changes', { timeout: 900_000 }, async () => {
+    const dir = path.join(REPO_ROOT, 'corpus/tikz-external');
+    const files = projectFiles({ project: dir, main: 'main.tex', events: [] });
+    const r = await replay({ ...fuzzScript({ seed: 2, files, main: 'main.tex', edits: 24 }), shellEscape: 'restricted' }, '.', OPTS);
+    expect(r.failures).toEqual([]);
+    expect(r.checks.settled).toBeGreaterThan(0);
+    expect(r.checks.anew).toBeGreaterThan(0);
   });
 
   for (const [name, dir, main] of docs) {

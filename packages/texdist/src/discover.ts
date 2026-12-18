@@ -14,7 +14,8 @@
 import { Cnf, DEFAULT_TEXMFCNF } from './cnf.ts';
 import type { HostEnv } from './platform.ts';
 
-export type TreeRole = 'config' | 'user' | 'builtin' | 'settings' | 'home' | 'local' | 'sysconfig' | 'sysvar' | 'dist' | 'main' | 'other';
+/** `fonts`: one of the computer's font folders, named by OSFONTDIR only (system-fonts.ts). */
+export type TreeRole = 'config' | 'user' | 'builtin' | 'settings' | 'home' | 'local' | 'sysconfig' | 'sysvar' | 'dist' | 'main' | 'other' | 'fonts';
 
 export interface FoundTree {
   role: TreeRole;

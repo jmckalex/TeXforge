@@ -12,7 +12,7 @@
 import { openSearchPanel } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { isolateHistory } from '@codemirror/commands';
-import { Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
 import { settingsFromWrapTable, type WrapSettings } from '@texforge/wrap';
@@ -26,13 +26,18 @@ import {
 import { primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, wrapStatus } from './wrap.ts';
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
+import { citeSpec } from './cite.ts';
 import { EditorAssist, type AssistApi } from './assist/index.ts';
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
+import { insertSnippet, snippetConfig, type SnippetConfig } from './snippets/editor.ts';
+import { SnippetLibrary, type Snippet } from './snippets/library.ts';
 
 /** The app's command keys (registry commands scoped to the editor), above the default keymap. */
 const commandKeysCompartment = new Compartment();
 /** The project tools' extensions (change marks, the word count's listener), in every file's state. */
 const toolsCompartment = new Compartment();
+/** Snippets (docs/18): the library in force and its switches. */
+const snippetsCompartment = new Compartment();
 
 // ---------------------------------------------------------------- the shell's types, structurally
 
@@ -84,6 +89,13 @@ export type EditorCommand = 'find' | 'rewrap-paragraph' | 'rewrap-file';
 export interface UserWrap {
   mode: WrapSettings['mode'];
   column: number;
+  /** Return inside a paragraph makes a kept break (docs/09 §4.2); absent: on. */
+  keepBreaks?: boolean;
+}
+
+/** The wrap settings a `UserWrap` stands for. */
+function userWrapSettings(w: UserWrap): Partial<WrapSettings> {
+  return { mode: w.mode, column: w.column, keepMarkedBreaks: w.keepBreaks ?? true };
 }
 
 /** The part of the preload API (`window.texforge`) the pane uses; all of it optional. */
@@ -157,7 +169,7 @@ export class TexEditorPane {
   #tabs: TabStrip | null = null;
   #panel: HTMLElement | null = null;
   #modeSelect: HTMLSelectElement | null = null;
-  #projectWrap: Partial<WrapSettings> = {};
+  #projectWrap: Partial<WrapSettings> = { keepMarkedBreaks: true };
   /** What the project's `[wrap]` table sets (only the keys it has). */
   #projectTable: Partial<WrapSettings> = {};
   #userWrap: UserWrap = { mode: 'fill', column: 80 };
@@ -176,6 +188,7 @@ export class TexEditorPane {
   /** CodeMirror keys the registry has taken (removed from the base keymap). */
   #released: readonly string[] = [];
   #tools: Extension = [];
+  #snippets: SnippetConfig = { library: SnippetLibrary.empty(), enabled: true, auto: true };
   /** Versions the session already has of files not open yet (`setBaseVersion`). */
   readonly #baseVersions = new Map<FileId, number>();
 
@@ -350,6 +363,45 @@ export class TexEditorPane {
       if (next !== null && this.show(next)) return true;
       this.#view?.setState(this.#empty);
     }
+    this.#render();
+    this.#host.changed();
+    return true;
+  }
+
+  /**
+   * The file was renamed (or its folder was): its buffer goes on under the new name, with its
+   * text, unsaved changes, cursor and undo history, in the same place among the tabs. The session
+   * is told that the old name is gone and is given the text under the new one, whole, at the
+   * version after any it has of that name. A text that cannot be written in the file's encoding
+   * goes as the saved text, and the rest when it can be written, as for any edit.
+   */
+  rename(from: FileId, to: FileId): boolean {
+    const e = this.#entries.get(from);
+    if (!e || from === to || this.#entries.has(to)) return false;
+    this.#stash();
+    const gone = Math.max(e.buffer.version, this.#baseVersions.get(from) ?? 0) + 1;
+    this.#baseVersions.set(from, gone);
+    const base = this.#baseVersions.get(to) ?? 0;
+    this.#baseVersions.delete(to);
+    const doc = e.state.doc;
+    const changes: FileChange[] = [{ file: from, version: gone, deleted: true }];
+    let buffer = new FileBuffer(to, doc, { ...e.buffer.format }, base);
+    const whole = buffer.whole(doc);
+    if (whole) changes.push(whole);
+    else {
+      buffer = new FileBuffer(to, e.saved, { ...e.buffer.format }, base);
+      const saved = buffer.whole(e.saved);
+      if (saved) changes.push(saved);
+      buffer.change(e.saved, ChangeSet.of([{ from: 0, to: e.saved.length, insert: doc }], e.saved.length), doc);
+    }
+    e.buffer = buffer;
+    const order = [...this.#entries];
+    this.#entries.clear();
+    for (const [file, entry] of order) this.#entries.set(file === from ? to : file, entry);
+    if (this.#active === from) this.#active = to;
+    if (this.#inverse?.file === from) this.#inverse = null;
+    this.#files = null;
+    this.#host.send({ type: 'files', changes });
     this.#render();
     this.#host.changed();
     return true;
@@ -557,6 +609,28 @@ export class TexEditorPane {
     return insertConstruct(view, spec);
   }
 
+  /**
+   * Cite keys from the bibliography panel at the cursor of the file on screen (cite.ts): into the
+   * citation the cursor is in, or as a new `\command{…}`. False without a file or a valid key.
+   */
+  cite(keys: readonly string[], command: string): boolean {
+    const view = this.#view;
+    if (!view || view.state === this.#empty) return false;
+    const spec = citeSpec(view.state, keys, command);
+    if (!spec) return false;
+    view.focus();
+    view.dispatch(spec);
+    return true;
+  }
+
+  /**
+   * Ask main again for the bibliographies the document names, even when the names are unchanged
+   * (the bibliography panel learns from that call which files to show).
+   */
+  refreshBibliographies(): Promise<void> {
+    return this.#assist.index.refresh(true) ?? Promise.resolve();
+  }
+
   /** Run an `EDITOR_COMMANDS` function by its command id. False if it did nothing. */
   runCommand(id: string): boolean {
     const view = this.#view;
@@ -609,6 +683,36 @@ export class TexEditorPane {
     this.#render();
     this.#host.changed();
     return true;
+  }
+
+  // ---------------------------------------------------------------- snippets (docs/18)
+
+  /** The snippets in force and their switches, in every open file (and every file opened later). */
+  setSnippets(cfg: Partial<SnippetConfig>): void {
+    this.#snippets = { ...this.#snippets, file: () => this.#active, ...cfg };
+    this.#reconfigure(snippetsCompartment.reconfigure(snippetConfig.of(this.#snippets)));
+  }
+
+  get snippets(): SnippetConfig {
+    return this.#snippets;
+  }
+
+  /** Insert a snippet at the selection of the file on screen (Insert Snippet…, a snippet's key). */
+  insertSnippet(s: Snippet): boolean {
+    const view = this.#view;
+    if (!view || view.state === this.#empty) return false;
+    view.focus();
+    return insertSnippet(view, s);
+  }
+
+  /** What completion knows of the project (labels, citations), for scripts' `tf.labels`, `tf.citations`. */
+  get completionData(): CompletionData {
+    return this.#completion;
+  }
+
+  /** The editor view of the file on screen, for scripts' snapshots and edits; null without one. */
+  get view(): EditorView | null {
+    return this.#view && this.#view.state !== this.#empty ? this.#view : null;
   }
 
   // ---------------------------------------------------------------- project tools (handover/project-tools.md)
@@ -678,13 +782,13 @@ export class TexEditorPane {
 
   setProjectWrap(settings: Partial<WrapSettings>): void {
     this.#projectTable = settings;
-    this.#projectWrap = { ...this.#userWrap, ...settings };
+    this.#projectWrap = { ...userWrapSettings(this.#userWrap), ...settings };
     this.#reconfigure(wrapCompartment.reconfigure(wrapExtension(this.#wrapSettings())));
   }
 
   /** The user's wrap defaults (settings.json); the project's `[wrap]` keys still win. */
   setUserWrap(wrap: UserWrap): void {
-    if (wrap.mode === this.#userWrap.mode && wrap.column === this.#userWrap.column) return;
+    if (wrap.mode === this.#userWrap.mode && wrap.column === this.#userWrap.column && (wrap.keepBreaks ?? true) === (this.#userWrap.keepBreaks ?? true)) return;
     this.#userWrap = { ...wrap };
     this.setProjectWrap(this.#projectTable);
   }
@@ -719,6 +823,7 @@ export class TexEditorPane {
       this.#assist.extensions(),
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
+      snippetsCompartment.of(snippetConfig.of(this.#snippets)),
     ];
   }
 

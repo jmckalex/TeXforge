@@ -1,0 +1,115 @@
+// The Settings window's form, made from the settings themselves (main/settings-form.ts), its
+// checks and messages, and the store keeping what it does not know when it writes.
+
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { SETTINGS_DOC } from '../src/help/settings-doc.ts';
+import { checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
+import { defaultUserSettings, settingsToWrite, UserSettingsStore } from '../src/main/settings.ts';
+import type { FormField } from '../src/shared/settings-window-api.ts';
+
+const fieldsOf = (m: ReturnType<typeof settingsForm>): FormField[] => m.sections.flatMap((s) => s.fields);
+
+describe('the Settings window’s form', () => {
+  it('has every documented setting but those TeXforge keeps, the keys of commands and tree.choice', () => {
+    const ids = settingFields().map((f) => f.id);
+    const expected = SETTINGS_DOC.filter((d) => !d.internal && !NOT_IN_WINDOW.has(d.path)).map((d) => d.path);
+    expect([...ids].sort()).toEqual([...expected].sort());
+    expect(ids).not.toContain('tree.choice');
+    expect(ids).not.toContain('keys');
+    expect(ids).not.toContain('trust');
+    expect(ids).not.toContain('recentProjects');
+  });
+
+  it('groups them by section, with a control for each type: switch, number with its range, choice, text', () => {
+    const s = defaultUserSettings();
+    s.editor.fontSize = 15;
+    s.ui.theme = 'dark';
+    const model = settingsForm(s);
+    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Hard Wrap', 'Window', 'Snippets and Scripts', 'General']);
+    const by = new Map(fieldsOf(model).map((f) => [f.id, f]));
+    expect(by.get('editor.fontSize')).toMatchObject({ label: 'Font size', value: 15, control: { kind: 'number', min: 6, max: 72, step: 1, integer: false }, hint: 'a number from 6 to 72' });
+    expect(by.get('editor.wrap.column')?.control).toEqual({ kind: 'number', min: 10, max: 1000, step: 1, integer: true });
+    expect(by.get('ui.split')?.control).toMatchObject({ kind: 'number', step: 0.01 });
+    expect(by.get('ui.theme')).toMatchObject({ value: 'dark', control: { kind: 'choice', choices: [{ value: 'system', label: 'Follow the system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }] } });
+    expect(by.get('ui.gitMarks')).toMatchObject({ value: true, control: { kind: 'toggle' } });
+    expect(by.get('editor.fontFamily')).toMatchObject({ value: '', control: { kind: 'text', maxLength: 200 } });
+    expect(model.sections.find((x) => x.id === 'wrap')!.fields.map((f) => f.id)).toEqual(['editor.wrap.mode', 'editor.wrap.column', 'editor.wrap.keepBreaks']);
+    expect(model.sections.find((x) => x.id === 'general')!.fields.map((f) => f.id)).toEqual(['outsideFiles', 'tikzFigures', 'checkForUpdates']);
+  });
+
+  it('gives each setting its help, with menu paths and links into the help', () => {
+    expect(helpPieces('Set by [[View → Typewriter Mode]], see [Hard wrap](#hard-wrap) and `"delay"`.')).toEqual([
+      { t: 'text', text: 'Set by ' },
+      { t: 'menu', text: 'View → Typewriter Mode' },
+      { t: 'text', text: ', see ' },
+      { t: 'link', text: 'Hard wrap', anchor: 'hard-wrap' },
+      { t: 'text', text: ' and ' },
+      { t: 'code', text: '"delay"' },
+      { t: 'text', text: '.' },
+    ]);
+    for (const f of settingFields()) expect(f.help.length, f.id).toBeGreaterThan(0);
+  });
+
+  it('checks a value as settings.json is checked, and says why one is refused', () => {
+    expect(checkSetting('editor.fontSize', '14')).toEqual({ ok: true, value: 14 });
+    expect(checkSetting('editor.fontSize', 14.5)).toEqual({ ok: true, value: 14.5 });
+    expect(checkSetting('editor.fontSize', '99')).toEqual({ ok: false, message: 'Enter a number from 6 to 72.' });
+    expect(checkSetting('editor.fontSize', 'big')).toEqual({ ok: false, message: 'Enter a number from 6 to 72.' });
+    expect(checkSetting('editor.fontSize', '')).toEqual({ ok: false, message: 'Enter a number from 6 to 72.' });
+    expect(checkSetting('editor.wrap.column', '72.5')).toEqual({ ok: false, message: 'Enter a whole number from 10 to 1,000.' });
+    expect(checkSetting('editor.autosaveDelayMs', '700000')).toEqual({ ok: false, message: 'Enter a number from 100 to 600,000.' });
+    expect(checkSetting('ui.split', '0.9')).toEqual({ ok: false, message: 'Enter a number from 0.15 to 0.85.' });
+    expect(checkSetting('ui.theme', 'purple')).toEqual({ ok: false, message: 'Choose one of: Follow the system, Light, Dark.' });
+    expect(checkSetting('ui.toolbar', 'yes')).toEqual({ ok: false, message: 'This is on or off.' });
+    expect(checkSetting('editor.fontFamily', '"Menlo"; color: red')).toEqual({ ok: false, message: 'This cannot contain ;.' });
+    expect(checkSetting('editor.fontFamily', 'x'.repeat(201))).toEqual({ ok: false, message: 'Enter at most 200 characters.' });
+    expect(checkSetting('editor.fontFamily', '  "Menlo", monospace ')).toEqual({ ok: true, value: '"Menlo", monospace' });
+    expect(checkSetting('outsideFiles', 'ask')).toEqual({ ok: true, value: 'ask' });
+  });
+
+  it('refuses what the window does not show', () => {
+    for (const id of ['tree.choice', 'keys', 'trust', 'recentProjects', 'window.width', 'projectMain', 'version', 'nonsense']) {
+      expect(checkSetting(id, 'auto'), id).toEqual({ ok: false, message: 'This setting is not changed here.' });
+    }
+  });
+
+  it('words its messages from the control alone', () => {
+    expect(settingMessage({ control: { kind: 'number', step: 1, integer: true } }, 'x')).toBe('Enter a whole number.');
+    expect(settingMessage({ control: { kind: 'text' } }, 'a{b}')).toBe('This cannot contain { }.');
+    expect(settingMessage({ control: { kind: 'text' } }, 3)).toBe('Enter text.');
+  });
+});
+
+describe('the store writes what it does not know back as it was', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tf-settings-form-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('keeps unknown entries, at the top and in the editor and ui objects, and the file’s version', async () => {
+    const file = path.join(dir, 'settings.json');
+    await writeFile(file, JSON.stringify({ version: 2, note: 'mine', editor: { fontSize: 14, ligatures: true, wrap: { mode: 'off', future: 1 } }, ui: { theme: 'dark', density: 'compact' } }));
+    const s = await UserSettingsStore.load(dir);
+    await s.update((x) => (x.editor.fontSize = 16));
+    const now = JSON.parse(await readFile(file, 'utf8'));
+    expect(now.version).toBe(2);
+    expect(now.note).toBe('mine');
+    expect(now.editor).toMatchObject({ fontSize: 16, ligatures: true, wrap: { mode: 'off', future: 1, column: 80 } });
+    expect(now.ui).toMatchObject({ theme: 'dark', density: 'compact', toolbar: true });
+    // the settings' own maps are replaced whole: a key unbound or a project forgotten goes
+    expect(settingsToWrite({ keys: { 'a.b': 'Mod-k' }, trust: { '/p': { shellEscapeFull: true } } }, defaultUserSettings())).toMatchObject({ keys: {}, trust: {} });
+    // an invalid value of a known setting is replaced by the one in force
+    await writeFile(file, JSON.stringify({ version: 1, ui: { theme: 'purple', extra: 3 } }));
+    await s.reload();
+    await s.update((x) => (x.editor.fontSize = 12));
+    expect(JSON.parse(await readFile(file, 'utf8')).ui).toMatchObject({ theme: 'system', extra: 3 });
+  });
+});

@@ -6,13 +6,20 @@
  * To add yours: export a record like this one from your own module and spread it in below.
  */
 
+import { toggleComment } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
+import { goToLine } from './goto-line.ts';
 import { closeEnvironment } from './insert.ts';
 import { ASSIST_EDITOR_COMMANDS } from './assist/index.ts';
+import { toggleKeptBreak } from './wrap.ts';
 
 export type EditorCommandFn = (view: EditorView) => boolean;
 
 export const EDITOR_COMMANDS: Record<string, EditorCommandFn> = {
   'insert.close-environment': closeEnvironment,
+  'edit.keep-line-break': (view) => toggleKeptBreak(view),
+  // CodeMirror's dialog (120, 120:8, +10, -10, 50%) and its % toggle (latex.ts commentTokens)
+  'edit.go-to-line': goToLine,
+  'edit.toggle-comment': toggleComment,
   ...ASSIST_EDITOR_COMMANDS,
 };

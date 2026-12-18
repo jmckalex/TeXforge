@@ -177,6 +177,14 @@ export class ProjectTools {
     this.#preview?.command('toggle-thumbnails');
   }
 
+  toggleInspector(): void {
+    this.#preview?.command('toggle-inspector');
+  }
+
+  toggleHorizontalLock(): void {
+    this.#preview?.command('toggle-horizontal-lock');
+  }
+
   previewCommand(name: 'zoom-fit-width' | 'zoom-fit-page' | 'zoom-actual'): void {
     this.#preview?.command(name);
   }
@@ -315,23 +323,33 @@ export class ProjectTools {
     if (saved.zoom) patch.zoom = saved.zoom.mode === 'scale' ? saved.zoom.scale : saved.zoom.mode;
     if (saved.spread) patch.spread = saved.spread;
     if (saved.thumbnails !== undefined) patch.thumbnails = saved.thumbnails;
+    if (saved.horizontalLock !== undefined) patch.horizontalLock = saved.horizontalLock;
     this.#applyingView = true;
     try {
       p.setViewState(patch);
     } finally {
       this.#applyingView = false;
     }
+    // What the project did not keep stays as the pane had it; main took the defaults for the menu.
+    const shown = p.viewState();
+    if (shown.spread !== (saved.spread ?? 'single') || shown.thumbnails !== (saved.thumbnails ?? false) || shown.horizontalLock !== (saved.horizontalLock ?? false)) this.#previewChanged(shown);
   }
 
   #previewChanged(s: PreviewViewState): void {
     if (this.#applyingView || !this.#project) return;
     const zoom: PreviewZoom = typeof s.zoom === 'number' ? { mode: 'scale', scale: Math.round(s.zoom * 1000) / 1000 } : { mode: s.zoom };
-    this.#view = { ...this.#view, zoom, spread: s.spread, thumbnails: s.thumbnails, ...(s.spread === 'book' ? { firstAlone: true } : s.spread === 'pairs' ? { firstAlone: false } : {}) };
+    // the View menu shows the lock, the spread and the strip (main hears of them with the view):
+    // told at once, not after a pause; only a zoom waits
+    const v = this.#view;
+    const now = (v.horizontalLock ?? false) !== s.horizontalLock || (v.spread ?? 'single') !== s.spread || (v.thumbnails ?? false) !== s.thumbnails;
+    this.#view = { ...this.#view, zoom, spread: s.spread, thumbnails: s.thumbnails, horizontalLock: s.horizontalLock, ...(s.spread === 'book' ? { firstAlone: true } : s.spread === 'pairs' ? { firstAlone: false } : {}) };
     if (this.#viewTimer) clearTimeout(this.#viewTimer);
-    this.#viewTimer = setTimeout(() => {
+    const save = (): void => {
       this.#viewTimer = null;
       void this.api.projectTools.setViewState({ project: this.#view }).catch(() => undefined);
-    }, SAVE_VIEW_MS);
+    };
+    if (now) save();
+    else this.#viewTimer = setTimeout(save, SAVE_VIEW_MS);
   }
 }
 

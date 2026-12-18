@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply TeXforge's numbered engine patches to copies of the engine sources.
 
-usage: apply-patches.py --patches DIR --out DIR [--pool FILE] NAME=PATH ...
+usage: apply-patches.py --patches DIR --out DIR [--pool FILE [--pool-base N]] NAME=PATH ...
 
 Each NAME=PATH names a source file (NAME is its path relative to --out, for
 example `pdftex0.c` or `lib/texmfmp.c`) and the pristine file it is copied
@@ -13,7 +13,8 @@ functions in scope:
   insert_before(name, find, text)  insert `text` before the one occurrence
   append(name, text)               add `text` at the end of the file
   expect(name, find)               assert that `find` occurs exactly once
-  expect_pool(n, text)             assert that pool string n is `text`
+  expect_pool(n, text)             assert that pool string n is `text` (the pool's first string
+                                   is --pool-base: 256 in pdfTeX, 65536 in XeTeX)
 
 `find` is matched with every run of whitespace in it standing for a run of
 one or more whitespace characters in the file, and it must match exactly
@@ -32,6 +33,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--patches', required=True)
 ap.add_argument('--out', required=True)
 ap.add_argument('--pool')
+ap.add_argument('--pool-base', type=int, default=256)
 ap.add_argument('files', nargs='+')
 args = ap.parse_args()
 
@@ -43,7 +45,8 @@ for spec in args.files:
 
 pool = None
 if args.pool:
-    # web2c's .pool file: one string per line, each prefixed by its two-digit length; the first is string 256.
+    # web2c's .pool file: one string per line, each prefixed by its two-digit length; the first is
+    # string --pool-base (256; XeTeX's strings start at 65536).
     with open(args.pool, encoding='latin-1') as f:
         pool = [line.rstrip('\n')[2:] for line in f if not line.startswith('*')]
 
@@ -100,7 +103,7 @@ def expect(name, find):
 def expect_pool(n, text):
     if pool is None:
         fail('expect_pool needs --pool')
-    got = pool[n - 256] if 0 <= n - 256 < len(pool) else None
+    got = pool[n - args.pool_base] if 0 <= n - args.pool_base < len(pool) else None
     if got != text:
         fail(f'pool string {n} is {got!r}, expected {text!r}')
 

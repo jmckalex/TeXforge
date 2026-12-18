@@ -45,9 +45,9 @@ interface Pass {
 
 function setup(doc: CorpusDocument): { kind: 'pdftex' | 'luatex'; fmt: string; job: string; main: string; files: Map<string, Uint8Array>; mounts: Record<string, string>; env: Record<string, string> } | null {
   const m = doc.manifest;
-  const kind = m.engine === 'lualatex' || m.engine === 'luatex' ? 'luatex' : 'pdftex';
-  const fmt = { pdflatex: 'latex', lualatex: 'lualatex', pdftex: 'plain', luatex: 'luatex' }[m.engine];
-  if (m.engine === 'luatex') return null;   // no plain LuaTeX format in the test tree
+  if (m.engine === 'luatex' || m.engine === 'xelatex' || m.engine === 'xetex' || m.engine === 'latex') return null;   // no plain LuaTeX format in the test tree; XeTeX and DVI LaTeX are not run here
+  const kind = m.engine === 'lualatex' ? 'luatex' : 'pdftex';
+  const fmt = { pdflatex: 'latex', lualatex: 'lualatex', pdftex: 'plain' }[m.engine];
   const main = m.main;
   const job = path.basename(main).replace(/\.tex$/, '');
   const mounts: Record<string, string> = {};

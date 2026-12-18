@@ -114,7 +114,7 @@ describe('settings that apply at once', () => {
     });
     expect(settings.editor.autosave).toBe('delay');
     expect(settings.editor.fontFamily).toBe('');
-    expect(settings.editor.wrap).toEqual({ mode: 'sentence', column: 80 });
+    expect(settings.editor.wrap).toEqual({ mode: 'sentence', column: 80, keepBreaks: true });
     expect(settings.ui.theme).toBe('dark');
     expect(problems).toEqual(expect.arrayContaining(['editor.fontFamily', 'editor.wrap.column']));
     expect(sanitizeUserSettings({ editor: { autosave: false } }).settings.editor.autosave).toBe('off');

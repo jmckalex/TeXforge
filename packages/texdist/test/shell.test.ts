@@ -12,7 +12,7 @@ import { Cnf, shellEscapeCommands } from '../src/cnf.ts';
 import { canonicalPath, effectivePolicy, FileGrantStore, MemoryGrantStore } from '../src/shell/grants.ts';
 import { decide, tokenize } from '../src/shell/policy.ts';
 import type { ShellEscapePolicy } from '../src/shell/policy.ts';
-import { ShellEscapeRunner } from '../src/shell/runner.ts';
+import { fullShellPath, ShellEscapeRunner } from '../src/shell/runner.ts';
 import { nativeProgramsGrant } from '../src/tools/native.ts';
 import { WasmTools } from '../src/tools/wasm.ts';
 import { openTrees } from '../src/trees.ts';
@@ -73,7 +73,8 @@ describe('restricted: TeX Live\'s argument checks', () => {
         `${cmd} sub/../../outside`,
         `${cmd} .bashrc`, // dot file
         `${cmd} --output=/tmp/x`, // absolute path as an option value
-        `${cmd} 'doc'`, // ' is a quotation error
+        `${cmd} 'doc`, // an unclosed ' is a quotation error
+        `${cmd} '/etc/passwd'`, // quoting changes nothing about the path rules
         `${cmd} "doc`, // unterminated "
         `${cmd} "doc"x`, // a closing " must be followed by a space
         `${cmd} doc|cat`, // a pipe
@@ -83,6 +84,17 @@ describe('restricted: TeX Live\'s argument checks', () => {
       }
     });
   }
+
+  it("reads the safe command the engine gives system(): each argument in sh's single quotes", () => {
+    expect(tokenize("latexminted 'config'  '--timestamp' '20261216Z' 'FAD58DE7366495DB4650CFEFAC2FCD61'")).toEqual({
+      ok: true,
+      name: 'latexminted',
+      args: ['config', '--timestamp', '20261216Z', 'FAD58DE7366495DB4650CFEFAC2FCD61'],
+    });
+    // TeX Live's form of --format="other text files"
+    expect(tokenize("kpsewhich '--format=''other text files' 'config'")).toEqual({ ok: true, name: 'kpsewhich', args: ['--format=other text files', 'config'] });
+    expect(decide("makeindex '-s' '../x.ist' 'doc'", restricted())).toMatchObject({ allow: false, reason: 'unsafe-argument' });
+  });
 
   it('quotes as TeX Live does: "…" groups an argument', () => {
     expect(tokenize('makeindex -s "my style.ist" doc')).toEqual({ ok: true, name: 'makeindex', args: ['-s', 'my style.ist', 'doc'] });
@@ -241,6 +253,44 @@ describe('the runner', () => {
     expect(entry.inputs.map((i) => i.path)).toContain('/p/no-such-file-4711.sty');
   });
 
+  it('latexminted is answered in-process: no grant, no TeX Live, outputs into the overlay, a tool entry, replay', () => {
+    // what minted wrote for a made-up document, and what TeX Live's latexminted made of it (codehl's fixtures)
+    const fix = (n: string) => fs.readFileSync(new URL(`../../codehl/test/fixtures/minted/${n}`, import.meta.url));
+    const MD5 = '9A09B4DFDA82E3E665E31092D1C3EC8D';
+    const host = hostFor({ 'doc.tex': 'x', 'code.py': fix('code.py') });
+    const runner = new ShellEscapeRunner({ host, policy: restricted(trees.shellEscapeCommands), cnf: trees.engineCnf('pdflatex'), binDir: null });
+    const writeData = () => {
+      const h = host.open(`/p/_${MD5}.data.minted`, { read: false, write: true, create: true, truncate: true, append: false });
+      host.write(h, fix('batch.data.minted'), 0);
+      host.close(h);
+    };
+    const mark = host.mark();
+    writeData();
+    const cmd = `latexminted batch  --timestamp 20261216152706Z ${MD5}`;
+    const o = runner.request(cmd);
+    expect(o).toMatchObject({ status: 0, ranBy: 'builtin', replayed: false });
+    expect(dec.decode(host.overlayFile('/p/_minted/default.style.minted')!)).toBe(dec.decode(fix('default.style.minted')));
+    expect(dec.decode(host.overlayFile('/p/_minted/D3DCA7A858BD1ECC9E47D185D4559CD0.highlight.minted')!)).toContain('\\PYG{k}{def}');
+    expect(host.overlayFile(`/p/_minted/_${MD5}.index.minted`)).not.toBeNull();
+    // the data file, a temporary, is gone; nothing was reported
+    expect(host.overlayFile(`/p/_${MD5}.data.minted`)).toBeNull();
+    expect(o.diagnostics).toEqual([]);
+    const entry = host.journal.entries.find((e) => e.kind === 'tool' && e.command === cmd) as { inputs: ReadonlyArray<{ path: string }>; outputs: readonly string[] };
+    expect(entry.inputs.map((i) => i.path)).toContain('/p/code.py');
+    expect(entry.outputs).toContain('/p/_minted/default.style.minted');
+    expect(runner.executed).toBe(1);
+    // after a rollback, the same request with the same inputs is replayed
+    host.rollback(mark);
+    expect(host.overlayFile('/p/_minted/default.style.minted')).toBeNull();
+    writeData();
+    expect(runner.request(cmd)).toMatchObject({ status: 0, replayed: true });
+    expect(runner.executed).toBe(1);
+    expect(host.overlayFile('/p/_minted/default.style.minted')).not.toBeNull();
+    // with shell escape off it is refused, as in TeX Live
+    const off = new ShellEscapeRunner({ host, policy: { level: 'off', requested: 'off', commands: [] }, cnf: trees.engineCnf('pdflatex'), binDir: null });
+    expect(off.request(cmd).status).toBe(-1);
+  });
+
   it('refusals return -1 with a diagnostic, and a needed grant is reported', () => {
     const host = hostFor({});
     const asked: string[] = [];
@@ -270,6 +320,28 @@ describe('the runner', () => {
     expect(runner.system('sleep 20')).toBe(-1);
     expect(Date.now() - t0).toBeLessThan(10_000);
     expect(runner.diagnostics.join('\n')).toMatch(/did not finish/);
+  });
+});
+
+describe('fullShellPath', () => {
+  it.skipIf(process.platform === 'win32')("TeX Live's bin, the PATH, then /etc/paths and /etc/paths.d as a login shell reads them; missing directories left out", () => {
+    const root = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'tf-paths-'));
+    try {
+      const d = (n: string) => {
+        const p = nodePath.join(root, n);
+        fs.mkdirSync(p, { recursive: true });
+        return p;
+      };
+      const [a, b, c, e] = [d('a'), d('b'), d('c'), d('e')];
+      fs.mkdirSync(nodePath.join(root, 'etc/paths.d'), { recursive: true });
+      fs.writeFileSync(nodePath.join(root, 'etc/paths'), `${b}\n# a comment\n${nodePath.join(root, 'missing')}\n`);
+      fs.writeFileSync(nodePath.join(root, 'etc/paths.d/10-x'), `${c}\n${a}\n`);
+      const got = fullShellPath('/texlive/bin', { PATH: `${a}:${e}` }, root).split(':');
+      expect(got.slice(0, 5)).toEqual(['/texlive/bin', a, e, b, c]);
+      expect(got).not.toContain(nodePath.join(root, 'missing'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

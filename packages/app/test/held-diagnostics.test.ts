@@ -1,15 +1,36 @@
 // What diagnostics are shown while the session typesets (held-diagnostics.ts): nothing that was
-// shown vanishes and returns within a run; an error found again is never shown twice.
+// shown vanishes and returns within a run; an error found again is never shown twice; one the run
+// has passed without finding it again goes at once, not at the run's end.
 
 import { describe, expect, it } from 'vitest';
 
-import type { Diagnostic, Diagnostics, Status } from '@texforge/protocol';
+import type { Diagnostic, Diagnostics, Invalidated, Page, Status, Sync } from '@texforge/protocol';
 import { HeldDiagnostics } from '../src/renderer/held-diagnostics.ts';
 
 const err = (line: number, message = 'Undefined control sequence.', extra: Partial<Diagnostic> = {}): Diagnostic => ({ severity: 'error', kind: 'tex', file: 'main.tex', line, message, ...extra });
 const warn = (line: number, message: string, extra: Partial<Diagnostic> = {}): Diagnostic => ({ severity: 'warning', kind: 'tex', file: 'main.tex', line, message, ...extra });
 const list = (epoch: number, items: Diagnostic[]): Diagnostics => ({ type: 'diagnostics', epoch, from: 0, items });
 const status = (epoch: number, phase: Status['phase']): Status => ({ type: 'status', epoch, phase, current: 0 });
+const invalidated = (epoch: number, from: number): Invalidated => ({ type: 'invalidated', epoch, from });
+const page = (epoch: number, index: number, versions: Record<string, number> = {}): Page => ({
+  type: 'page',
+  index,
+  epoch,
+  label: String(index + 1),
+  box: [0, 0, 612, 792],
+  output: { kind: 'pdf-file', bytes: new Uint8Array(0), pageInFile: index },
+  versions,
+});
+/** A page's Sync with one record for each [file, line]. */
+const sync = (epoch: number, index: number, lines: Array<[string, number]>): Sync => {
+  const files = [...new Set(lines.map(([f]) => f))];
+  const records = new Float32Array(lines.length * 8);
+  lines.forEach(([f, line], i) => {
+    records[i * 8 + 5] = files.indexOf(f);
+    records[i * 8 + 6] = line;
+  });
+  return { type: 'sync', index, epoch, records, files };
+};
 
 function holder(shift: (d: Diagnostic) => number = (d) => d.line!) {
   let now = 0;
@@ -119,6 +140,99 @@ describe('HeldDiagnostics', () => {
       h.status(status(epoch, 'settled'));
       expect(h.shown).toHaveLength(1);
     }
+  });
+
+  it('a fixed error goes once the run has shipped the page after the one it was reported on, before the run ends', () => {
+    const { h } = holder();
+    const a = err(10, 'Environment foo undefined.', { page: 2 });
+    const b = err(40, 'Missing $ inserted.', { page: 6 });
+    h.receive(list(1, [a, b]));
+    h.status(status(1, 'settled'));
+    // the edit fixes `a`: epoch 2 starts at page 1, and its list there has neither
+    expect(h.progress(invalidated(2, 1))).toBe(false);
+    h.receive(list(2, []));
+    expect(h.shown).toEqual([a, b]);
+    // its own page is not enough (a source the edit pushed onto the next page is read before that one ships)
+    h.progress(page(2, 1));
+    h.progress(page(2, 2));
+    expect(h.shown).toEqual([a, b]);
+    expect(h.progress(page(2, 3))).toBe(true);
+    expect(h.shown).toEqual([b]);
+    // b is still ahead of the run
+    for (let k = 4; k <= 6; k++) h.progress(page(2, k));
+    expect(h.shown).toEqual([b]);
+    h.progress(page(2, 7));
+    expect(h.shown).toEqual([]);
+  });
+
+  it('or once a page current in the newest epoch has material of its file after its lines', () => {
+    // lines of version 1 are two further down now; the pages they were reported on are far ahead
+    const { h, advance } = holder((d) => (d.version === 1 ? d.line! + 2 : d.line!));
+    const a = err(10, 'Environment foo undefined.', { page: 6, version: 1 });
+    const box = warn(20, 'Overfull \\hbox (3.0pt too wide) in paragraph at lines 20--24', { page: 6, version: 1, lineTo: 24 });
+    const other = err(15, 'Undefined control sequence.', { file: 'chapter.tex', page: 6 });
+    h.receive(list(1, [a, box, other]));
+    h.status(status(1, 'settled'));
+    advance(500);
+    h.tick();
+    expect(h.shown).toEqual([a, box, other]);
+    h.progress(invalidated(2, 2));
+    h.receive(list(2, []));
+    // page 2 of the new run: main.tex up to its line 12 (now 12, version 2), chapter.tex up to 30
+    h.progress(page(2, 2, { 'main.tex': 2 }));
+    expect(h.progress(sync(2, 2, [['main.tex', 11], ['main.tex', 13], ['chapter.tex', 30]]))).toBe(true);
+    // a was on line 12 now (10 of version 1): passed; chapter.tex's line 15: passed
+    expect(h.shown).toEqual([box]);
+    // the box's lines are 22--26 now: the run is past them only beyond 26
+    h.progress(page(2, 3, { 'main.tex': 2 }));
+    expect(h.progress(sync(2, 3, [['main.tex', 26]]))).toBe(false);
+    expect(h.shown).toEqual([box]);
+    // a Sync of version 1 reaching its line 25 is line 27 now
+    h.progress(page(2, 4, { 'main.tex': 1 }));
+    h.progress(sync(2, 4, [['main.tex', 25]]));
+    expect(h.shown).toEqual([]);
+  });
+
+  it('reported again before the page after its own: never let go (a source pushed onto the next page)', () => {
+    const { h } = holder();
+    const a = err(30, 'Undefined control sequence.', { page: 4 });
+    h.receive(list(1, [a]));
+    h.status(status(1, 'settled'));
+    h.progress(invalidated(2, 0));
+    h.receive(list(2, []));
+    for (let k = 0; k <= 4; k++) {
+      h.progress(page(2, k));
+      h.progress(sync(2, k, [['main.tex', 6 * k + 5]]));
+      expect(h.shown).toHaveLength(1);
+    }
+    // read after page 4 shipped, sent before page 5
+    const a2 = err(30, 'Undefined control sequence.', { page: 5 });
+    h.receive(list(2, [a2]));
+    expect(h.shown).toEqual([a2]);
+    h.progress(page(2, 5));
+    h.progress(page(2, 6));
+    expect(h.shown).toEqual([a2]);
+  });
+
+  it('pages of an older epoch, or none yet of the newest list’s, say nothing; one without a page is kept until the run ends', () => {
+    const { h } = holder();
+    const a = err(10, 'Environment foo undefined.', { page: 1 });
+    const tool = { severity: 'error', kind: 'tool', message: 'bibtex: I found no \\citation commands' } as Diagnostic;
+    h.receive(list(1, [a, tool]));
+    h.status(status(1, 'settled'));
+    h.progress(invalidated(2, 0));
+    h.receive(list(2, []));
+    // a list of epoch 3 whose pages have not come yet: epoch 2's pages are not the newest run's
+    h.receive(list(3, []));
+    h.progress(page(2, 0));
+    h.progress(page(2, 1));
+    h.progress(page(2, 2));
+    expect(h.shown).toEqual([a, tool]);
+    // epoch 3 begins past a's page: a goes at once; the tool's stays until the run ends
+    expect(h.progress(invalidated(3, 5))).toBe(true);
+    expect(h.shown).toEqual([tool]);
+    h.status(status(3, 'settled'));
+    expect(h.shown).toEqual([]);
   });
 
   it('a new project starts empty', () => {

@@ -8,7 +8,9 @@
 // list is kept as a bitmap, and allocation returns the lowest free slot of the lowest slab that has
 // one, so pages allocated together stay contiguous (restore and comparison then work on long runs),
 // and high slabs drain first and can be given back. A slab that becomes empty is dropped, except
-// one spare kept to absorb churn.
+// one spare kept to absorb churn. A freed slot's page stays resident until its slab goes, so
+// compaction (`evacuate`) moves the live pages of a sparse slab into free slots of the others and
+// drops it; the store rewrites its tables.
 
 export const PAGE_SIZE = 4096;
 export const PAGE_SHIFT = 12;
@@ -72,12 +74,15 @@ export class SlabPool {
     return s;
   }
 
-  /** A fresh slot with reference count 1. Its contents are unspecified until written. */
-  alloc(): number {
+  /**
+   * A fresh slot with reference count 1. Its contents are unspecified until written. `avoid` names
+   * a slab not to take it from (compaction's, which is being emptied).
+   */
+  alloc(avoid = -1): number {
     let s: Slab | undefined;
     for (let i = 0; i < this.slabs.length; i++) {
       const c = this.slabs[i];
-      if (c !== undefined && c.freeCount > 0) { s = c; break; }
+      if (c !== undefined && c.freeCount > 0 && i !== avoid) { s = c; break; }
     }
     if (s === undefined) {
       let i = this.slabs.findIndex((c) => c === undefined);
@@ -120,6 +125,9 @@ export class SlabPool {
     if (s.freeCount === this.slotsPerSlab && s.index !== 0) this.maybeDropSlab(s);
   }
 
+  /** Called when an emptied slab has been dropped (the store: so that the compressor forgets it). */
+  onDrop: (() => void) | null = null;
+
   /** Drop an empty slab unless it is the only empty one. */
   private maybeDropSlab(s: Slab): void {
     for (const c of this.slabs) {
@@ -128,9 +136,63 @@ export class SlabPool {
         const drop = c.index > s.index ? c : s;
         this.slabs[drop.index] = undefined;
         while (this.slabs.length > 0 && this.slabs[this.slabs.length - 1] === undefined) this.slabs.length--;
+        this.onDrop?.();
         return;
       }
     }
+  }
+
+  /** Slots in use in `s` (slab 0's zero page not counted). */
+  liveIn(s: Slab): number {
+    return this.slotsPerSlab - s.freeCount - (s.index === 0 ? 1 : 0);
+  }
+
+  /**
+   * Compaction (docs/06 §2): the slab that is cheapest to empty, if one can be. A slot freed in a
+   * slab stays resident (its page was written), so memory comes back only when a whole slab is
+   * dropped. An empty slab (the spare) goes first, as it is; otherwise the slab with the fewest
+   * live pages (the highest of equals), if the free slots of the other slabs that are in use can
+   * take them. Slab 0 (the zero page) never goes.
+   */
+  compactionCandidate(): Slab | null {
+    let best: Slab | null = null;
+    let free = 0;
+    for (const s of this.slabs) {
+      if (s === undefined || s.index === 0) continue;
+      if (best === null || this.liveIn(s) <= this.liveIn(best)) best = s;
+    }
+    if (best === null) return null;
+    const live = this.liveIn(best);
+    if (live === 0) return best;
+    for (const s of this.slabs) if (s !== undefined && s !== best && this.liveIn(s) > 0) free += s.freeCount;
+    return free >= live ? best : null;
+  }
+
+  /**
+   * Move every live slot of `s` into free slots of the other slabs, content and reference count,
+   * and drop `s`. Returns, for each local slot of `s`, its new slot number (0 where it was free).
+   * The caller rewrites every table that names the moved slots, before anything else reads them.
+   */
+  evacuate(s: Slab): Uint32Array {
+    if (s.index === 0) throw new Error('evacuate: slab 0 holds the zero page');
+    const map = new Uint32Array(this.slotsPerSlab);
+    for (let w = 0; w < s.free.length; w++) {
+      let used = ~s.free[w]! >>> 0;
+      while (used !== 0) {
+        const bit = 31 - Math.clz32(used & -used);
+        used &= ~(1 << bit);
+        const local = (w << 5) | bit;
+        const ns = this.alloc(s.index);
+        const d = this.slab(ns);
+        s.buf.copy(d.buf, this.offset(ns), local << PAGE_SHIFT, (local + 1) << PAGE_SHIFT);
+        d.refs[ns & this.slotMask] = s.refs[local]!;
+        this.live--;                              // alloc() counted the new one
+        map[local] = ns;
+      }
+    }
+    this.slabs[s.index] = undefined;
+    while (this.slabs.length > 0 && this.slabs[this.slabs.length - 1] === undefined) this.slabs.length--;
+    return map;
   }
 
   refCount(slot: number): number {

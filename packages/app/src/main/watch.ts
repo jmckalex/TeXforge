@@ -18,6 +18,9 @@ import type { FileId } from '@texforge/protocol';
 import type { FileStamp } from '../shared/api.ts';
 import { PROJECT_FILE } from './project-settings.ts';
 
+/** How long the events of a rename or a move to the Trash made by the app are taken as its own. */
+const OWN_MOVE_MS = 3000;
+
 export interface ProjectChanges {
   /** Files that changed, appeared or disappeared. */
   paths: FileId[];
@@ -59,6 +62,8 @@ export class ProjectWatcher {
   #pending = new Map<FileId, string>();
   /** Stamps of files this app has just written, by FileId. */
   readonly #own = new Map<FileId, FileStamp>();
+  /** Entries this app has just renamed or moved to the Trash (`ownMove`). */
+  #moves: Array<{ from: FileId; to: FileId | null; until: number }> = [];
 
   constructor(root: string, report: (changes: ProjectChanges) => void, options: WatchOptions = {}) {
     this.root = root;
@@ -125,6 +130,23 @@ export class ProjectWatcher {
     this.#own.set(file, stamp);
   }
 
+  /**
+   * The app is renaming the entry `from` to `to`, or moving it to the Trash (`to` null), and the
+   * window follows by itself: for a few seconds an event that finds nothing at or below `from`,
+   * or something at or below `to`, is not reported as a path (the listing still is).
+   */
+  ownMove(from: FileId, to: FileId | null): void {
+    const until = Date.now() + OWN_MOVE_MS;
+    this.#moves.push({ from, to, until });
+  }
+
+  #movedHere(rel: FileId, exists: boolean): boolean {
+    const now = Date.now();
+    this.#moves = this.#moves.filter((m) => m.until > now);
+    const under = (p: FileId): boolean => rel === p || rel.startsWith(`${p}/`);
+    return this.#moves.some((m) => (exists ? m.to !== null && under(m.to) : under(m.from)));
+  }
+
   stop(): void {
     this.#watcher?.close();
     this.#watcher = null;
@@ -153,6 +175,10 @@ export class ProjectWatcher {
       const own = this.#own.get(rel);
       if (own && st && st.mtimeMs === own.mtimeMs && st.size === own.size) continue;
       this.#own.delete(rel);
+      if (this.#moves.length > 0 && this.#movedHere(rel, st !== null)) {
+        listing = true;
+        continue;
+      }
       if (rel === PROJECT_FILE) settings = true;
       if (event === 'rename' || !st) listing = true;
       paths.push(rel);

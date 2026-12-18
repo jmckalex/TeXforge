@@ -414,11 +414,13 @@ describe('the engine is named by the project', () => {
     }
   });
 
-  it('profiles: pdflatex, pdftex and lualatex run; luatex is refused with a reason; unknown names too', () => {
+  it('profiles: pdflatex, pdftex, lualatex, xelatex and xetex run; luatex is refused with a reason; unknown names too', () => {
     expect(engineFor('pdflatex')).toMatchObject({ ok: true, profile: { kind: 'pdftex', format: 'latex' } });
     expect(engineFor('pdftex')).toMatchObject({ ok: true, profile: { kind: 'pdftex', format: 'plain' } });
     expect(engineFor('lualatex')).toMatchObject({ ok: true, profile: { kind: 'luatex', format: 'lualatex', cacheTree: 'texmf-var/luatex' } });
-    for (const n of ['luatex', 'xelatex']) expect(engineFor(n)).toMatchObject({ ok: false });
+    expect(engineFor('xelatex')).toMatchObject({ ok: true, profile: { kind: 'xetex', format: 'xelatex', cacheTree: 'texmf-var/xetex' } });
+    expect(engineFor('xetex')).toMatchObject({ ok: true, profile: { kind: 'xetex', format: 'xetex', cacheTree: 'texmf-var/xetex' } });
+    for (const n of ['luatex', 'context']) expect(engineFor(n)).toMatchObject({ ok: false });
   });
 });
 

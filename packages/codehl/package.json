@@ -1,0 +1,14 @@
+{
+  "name": "@texforge/codehl",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Highlighting of program code for listings and minted: languages, tokens, Pygments' LaTeX output, latexminted answered in-process",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/streamparser": "^6.0.0"
+  }
+}

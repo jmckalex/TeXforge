@@ -1,0 +1,267 @@
+/* Snippets and scripts (docs/18): the picker's preview, the Snippets page. */
+
+.sp-box {
+  width: min(720px, 92vw);
+  max-height: 72vh;
+}
+
+.sp-title {
+  padding: 10px 14px 0;
+  font-weight: 600;
+}
+
+.sp-note {
+  margin: 0 14px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sp-label {
+  font-family: var(--mono);
+}
+
+.sp-aside {
+  white-space: nowrap;
+}
+
+.sp-preview {
+  margin: 0;
+  padding: 8px 14px;
+  max-height: 30%;
+  min-height: 2.5em;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  font: 12px/1.45 var(--mono);
+  white-space: pre-wrap;
+}
+
+/* the Snippets page */
+
+.sn-box {
+  width: min(1180px, 96vw);
+  height: 86vh;
+  max-height: 86vh;
+}
+
+.sn-tabs {
+  display: flex;
+  gap: 2px;
+  margin-right: 8px;
+}
+
+.sn-tab-button {
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.sn-tab-button[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+  border-color: var(--accent);
+}
+
+.sn-tab {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 10px;
+  padding: 6px 14px 14px;
+}
+
+.sn-tab[hidden] {
+  display: none;
+}
+
+.sn-files {
+  flex: none;
+  width: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sn-files h2,
+.sn-try h2 {
+  margin: 10px 0 4px;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.sn-file {
+  text-align: left;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-file.active {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.sn-new {
+  color: var(--accent);
+}
+
+.sn-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sn-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sn-status {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-editor {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-pane);
+}
+
+.sn-editor-host {
+  height: 100%;
+}
+
+.sn-problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 7em;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.sn-problem {
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.sn-problem.error {
+  color: var(--error);
+}
+
+.sn-problem.warning {
+  color: var(--warning);
+}
+
+.sn-try {
+  flex: none;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.sn-try-row {
+  display: flex;
+  gap: 6px;
+}
+
+.sn-select {
+  flex: 1;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.sn-select:focus,
+.sn-try-input:focus,
+.sn-try-env:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.sn-try-input,
+.sn-try-env {
+  width: auto;
+  font-family: var(--mono);
+}
+
+.sn-try-result {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font: 12px/1.45 var(--mono);
+  white-space: pre-wrap;
+}
+
+.sn-all-tab {
+  flex-direction: column;
+}
+
+.sn-all {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sn-group {
+  margin-top: 10px;
+  font-weight: 600;
+}
+
+.sn-row {
+  display: grid;
+  grid-template-columns: 11em 1fr 11em 18em;
+  gap: 10px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.sn-row:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.sn-trigger {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sn-how,
+.sn-from {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

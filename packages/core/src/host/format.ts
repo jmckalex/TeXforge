@@ -6,9 +6,15 @@
  *   pdflatex  -ini -etex -translate-file=cp227.tcx -jobname=pdflatex -progname=pdflatex pdflatex.ini
  *   pdftex    -ini -etex -translate-file=cp227.tcx -jobname=pdftex   -progname=pdftex   pdfetex.ini
  *   lualatex  -ini -jobname=lualatex -progname=lualatex --utc lualatex.ini           (tfluatex)
+ *   xelatex   -ini -etex -jobname=xelatex -progname=xelatex xelatex.ini              (tfxetex)
+ *   xetex     -ini -etex -jobname=xetex   -progname=xetex   xetex.ini                (tfxetex)
+ *   latex     -ini -etex -translate-file=cp227.tcx -jobname=latex -progname=latex latex.ini   (`dvilatex`)
  *
  * LuaLaTeX's format holds Lua bytecode, so it is built by tfluatex itself and keyed by tfluatex's
- * build (docs/04 §10; handover/engine-luatex.md, "For the session").
+ * build (docs/04 §10; handover/engine-luatex.md, "For the session"). XeTeX's formats are built by
+ * tfxetex and keyed by its build in the same way: a format records the engine's own constants and
+ * is refused by another build, so mp-tikz-wasm's prebuilt `xelatex.fmt` (made by its own
+ * xetex.wasm from its bundles) is not used, as its `latex.fmt` is not.
  * with the date fixed (SOURCE_DATE_EPOCH = 2025-01-01, as mp-tikz-wasm builds its formats), so a
  * format is a function of the engine build and the trees. With TeX Live, its own `language.dat`
  * (every installed language) is used; with the built-in tree, the tree's `web2c/format-config/`
@@ -54,6 +60,10 @@ export interface FormatRecipe {
 
 export function formatRecipe(kind: FormatKind): FormatRecipe {
   if (kind === 'lualatex') return { kind, name: 'lualatex', args: ['-ini', '-jobname=lualatex', '-progname=lualatex', '-interaction=nonstopmode', '--utc', 'lualatex.ini'] };
+  // TeX Live's fmtutil.cnf: `xelatex xetex language.dat -etex xelatex.ini`, `xetex xetex language.def -etex xetex.ini`.
+  if (kind === 'xelatex' || kind === 'xetex') return { kind, name: kind, args: ['-ini', '-etex', `-jobname=${kind}`, `-progname=${kind}`, '-interaction=nonstopmode', `${kind}.ini`] };
+  // TeX Live's fmtutil.cnf: `latex pdftex language.dat -translate-file=cp227.tcx *latex.ini`.
+  if (kind === 'dvilatex') return { kind, name: 'latex', args: ['-ini', '-etex', '-translate-file=cp227.tcx', '-jobname=latex', '-progname=latex', '-interaction=nonstopmode', 'latex.ini'] };
   const name = kind === 'latex' ? 'pdflatex' : 'pdftex';
   const ini = kind === 'latex' ? 'pdflatex.ini' : 'pdfetex.ini';
   return { kind, name, args: ['-ini', '-etex', '-translate-file=cp227.tcx', `-jobname=${name}`, `-progname=${name}`, '-interaction=nonstopmode', ini] };
@@ -111,6 +121,23 @@ export function formatKey(tree: TexTree, recipe: FormatRecipe, buildId: string):
     .slice(0, 32);
 }
 
+/**
+ * TeX Live's `latex.ini` (tex-ini-files 2023-11-17), for every tree, so that the built-in tree,
+ * which may have none, builds the same format: pdfTeX's configuration, then DVI output, then
+ * LaTeX. Public domain, as the original (Thomas Esser, 1998).
+ */
+export const LATEX_INI =
+  "% TeXforge (packages/core/src/host/format.ts): TeX Live's latex.ini, LaTeX on pdfTeX writing DVI.\n" +
+  '\\ifx\\pdfoutput\\undefined \\else\n' +
+  '  \\ifx\\pdfoutput\\relax \\else\n' +
+  '    \\input pdftexconfig\n' +
+  '    \\pdfoutput=0\n' +
+  '  \\fi\n' +
+  '\\fi\n' +
+  '\\scrollmode\n' +
+  '\\input latex.ltx\n' +
+  '\\endinput\n';
+
 /** The files a format build finds in its working directory (/p). */
 export function formatWorkFiles(tree: TexTree, recipe: FormatRecipe): Record<string, Uint8Array> {
   const files: Record<string, Uint8Array> = { ...(tree.formatConfig ?? {}) };
@@ -118,6 +145,7 @@ export function formatWorkFiles(tree: TexTree, recipe: FormatRecipe): Record<str
     files['pdfetex.ini'] = new TextEncoder().encode(PDFETEX_INI);
   }
   if (recipe.kind === 'latex') files['pdflatex.ini'] = new TextEncoder().encode(PDFLATEX_INI);
+  if (recipe.kind === 'dvilatex') files['latex.ini'] = new TextEncoder().encode(LATEX_INI);
   return files;
 }
 

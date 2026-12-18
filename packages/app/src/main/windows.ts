@@ -4,24 +4,31 @@
  * the renderer never names a root, it only names files inside its own project.
  */
 
-import { realpath, stat } from 'node:fs/promises';
+import { access, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { BrowserWindow, nativeTheme, type WebContents } from 'electron';
+import { app, BrowserWindow, nativeTheme, shell, type WebContents } from 'electron';
 
-import { APP_ORIGIN, EVENT, type AppEvents, type OutsideScope, type ProjectInfo } from '../shared/api.ts';
+import { APP_ORIGIN, EVENT, type AppEvents, type FileOpNote, type FileOpResult, type FileStamp, type OutsideScope, type ProjectInfo, type RunSwitch } from '../shared/api.ts';
+import { isUnder, movedPath } from '../shared/file-names.ts';
 import type { FileId } from '@texforge/protocol';
 import type { CoreHost } from './core-host.ts';
 import { headlessDialogs } from './launch.ts';
-import { atomicWrite, projectLinks, readWhole, stampOf } from './files.ts';
-import { isWithin, resolveInside, resolveRoot, setLinkPolicy, toFileId } from './paths.ts';
+import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, trashEntry } from './file-ops.ts';
+import { atomicWrite, projectLinks, readHead, readWhole, stampOf } from './files.ts';
+import { engineScanner } from './engine-scan.ts';
+import { documentEngine } from './main-file.ts';
+import { isWithin, PathRefused, resolveInside, resolveRoot, setLinkPolicy, toFileId } from './paths.ts';
 import { loadProject } from './project.ts';
+import { isTexSource } from '../shared/standalone.ts';
 import { PROJECT_FILE, setWrapModeInToml } from './project-settings.ts';
+import { TomlEditRefused } from './toml-edit.ts';
 import { rendererView, type UserSettings, type UserSettingsStore } from './settings.ts';
 import { ProjectWatcher } from './watch.ts';
-import { ask, pickOpen } from './prompt.ts';
+import { ask, pickOpen, pickSave } from './prompt.ts';
 import { askToAllowPrograms, programGrants } from './programs.ts';
 import { askToAllowOutside, OutsideGrants } from './outside.ts';
+import { RunEngineStore } from './run-engines.ts';
 import type { GrantStore } from '@texforge/texdist';
 
 export interface WindowRecord {
@@ -52,6 +59,8 @@ export interface WindowManagerOptions {
 export class WindowManager {
   readonly #o: WindowManagerOptions;
   readonly #records = new Map<number, WindowRecord>();
+  /** Folders being opened (by root), for a second request that comes before the first is done. */
+  readonly #opening = new Map<string, Promise<WindowRecord | null>>();
   #quitting = false;
   readonly #changed = new Set<() => void>();
   /** Whether dialogs the app raises on its own (close, main file, trust, links) may be shown. */
@@ -60,20 +69,31 @@ export class WindowManager {
   readonly grants: GrantStore;
   /** What each project may read outside its folder: main's store, outside every project (outside.ts). */
   readonly outside: OutsideGrants;
+  /** Engines earlier runs of each project's documents asked for (run-engines.ts), beside the user settings file. */
+  readonly runEngines: RunEngineStore;
   /** The user setting `outsideFiles`: `allow` sends `outside: 'any'`, `ask` the grants. */
   #outsideMode: 'allow' | 'ask' = 'allow';
+  /** The user setting `tikzFigures`, as the open projects' build settings have it. */
+  #tikzFigures = true;
 
   constructor(options: WindowManagerOptions) {
     this.#o = options;
     this.prompts = !options.headless || headlessDialogs(process.env);
     this.grants = options.grants ?? programGrants(options.settings.file);
     this.outside = options.outside ?? new OutsideGrants(path.dirname(options.settings.file));
+    this.runEngines = new RunEngineStore(path.dirname(options.settings.file));
     // Settings apply at once (docs/11 §4): the interface's theme here, the rest in each window.
     this.#applyTheme(options.settings.get());
     this.#outsideMode = options.settings.get().outsideFiles;
+    this.#tikzFigures = options.settings.get().tikzFigures;
     setLinkPolicy(this.#outsideMode === 'ask' ? 'confine' : 'follow');
     options.settings.onChange((s) => {
       this.#applyTheme(s);
+      if (s.tikzFigures !== this.#tikzFigures) {
+        // TikZ's figures saved or not: every project gets the new build settings.
+        this.#tikzFigures = s.tikzFigures;
+        for (const r of this.all()) if (r.project) void this.refreshProject(r).catch((err) => console.error(err));
+      }
       if (s.outsideFiles !== this.#outsideMode) {
         // Files outside the project: every project gets the new build settings (its session is
         // re-opened), the path check its new link policy, the side bar a new listing.
@@ -178,6 +198,8 @@ export class WindowManager {
     }
     // The core may have reported its state before this window existed.
     win.webContents.on('did-finish-load', () => this.send(record, 'core-state', this.#o.core.state));
+    // A reloaded page starts with no session: the old page's go (it had one per document it kept).
+    win.webContents.on('did-navigate', () => this.#o.core.disconnect(record.id));
     win.on('close', (e) => this.#onClose(record, e));
     win.on('closed', () => {
       record.watcher?.stop();
@@ -195,21 +217,50 @@ export class WindowManager {
    * project, else a new window.
    */
   async openFolder(folder: string, target: WindowRecord | null): Promise<WindowRecord | null> {
+    let root: string;
+    try {
+      root = await resolveRoot(folder);
+    } catch (err) {
+      await this.#message(target, 'error', `Cannot open ${folder}`, (err as Error).message);
+      return null;
+    }
+    const existing = this.all().find((r) => r.project?.root === root);
+    if (existing) {
+      if (!this.#o.headless) existing.win.show();
+      existing.win.focus();
+      return existing;
+    }
+    // The same folder asked for while it is being opened (Open Folder, then one of its files at
+    // once, from the Finder or Open File): the second request gets the first one's window. Without
+    // this the second found `target` taken and opened a second window on the same project, with
+    // its own sessions in the core (seen in the memory runs: +350 MB window, +450 MB core).
+    const opening = this.#opening.get(root);
+    if (opening) {
+      const record = await opening;
+      if (record && !record.win.isDestroyed()) {
+        if (!this.#o.headless) record.win.show();
+        record.win.focus();
+      }
+      return record;
+    }
+    const open = this.#openRoot(root, folder, target);
+    this.#opening.set(root, open);
+    try {
+      return await open;
+    } finally {
+      this.#opening.delete(root);
+    }
+  }
+
+  async #openRoot(root: string, folder: string, target: WindowRecord | null): Promise<WindowRecord | null> {
     let info: ProjectInfo;
     try {
-      const root = await resolveRoot(folder);
-      const existing = this.all().find((r) => r.project?.root === root);
-      if (existing) {
-        if (!this.#o.headless) existing.win.show();
-        existing.win.focus();
-        return existing;
-      }
       info = await loadProject(root, {
         programs: (r) => this.grants.isGranted(r),
         outside: (r) => this.#outsideFor(r),
-        ask: (candidates) => this.#askMain(target, folder, candidates),
+        figures: () => this.#o.settings.get().tikzFigures,
         remembered: (r) => this.#o.settings.mainFor(r),
-        remember: (r, main) => this.#o.settings.rememberMain(r, main),
+        runEngines: (r) => this.runEngines.get(r),
       });
     } catch (err) {
       await this.#message(target, 'error', `Cannot open ${folder}`, (err as Error).message);
@@ -258,6 +309,172 @@ export class WindowManager {
     };
     const file = await pickOpen(this.#o.headless, 'open-file', target?.win ?? null, options);
     if (file) await this.openFile(file, target);
+  }
+
+  /**
+   * File → New File…: a file named in a save panel (in the project's folder, or Documents in a
+   * window without a project), made empty and opened as File → Open File… opens one. A file that
+   * is there already is opened, never replaced (the panel's Replace included).
+   */
+  async newFile(target: WindowRecord | null, inFolder?: string): Promise<void> {
+    const folder = inFolder ?? target?.project?.root ?? app.getPath('documents');
+    let name = 'untitled.tex';
+    for (let n = 2; n < 100 && (await access(path.join(folder, name)).then(() => true, () => false)); n++) name = `untitled ${n}.tex`;
+    const file = await pickSave(this.#o.headless, 'new-file', target?.win ?? null, {
+      title: 'New File',
+      buttonLabel: 'Create',
+      defaultPath: path.join(folder, name),
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    });
+    if (!file) return;
+    if (!path.isAbsolute(file)) {
+      await this.#message(target, 'error', `Cannot create ${file}`, 'not an absolute path');
+      return;
+    }
+    try {
+      await writeFile(file, '', { flag: 'wx' });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+        await this.#message(target, 'error', `Cannot create ${path.basename(file)}`, (err as Error).message);
+        return;
+      }
+    }
+    await this.openFile(file, target);
+  }
+
+  /**
+   * The file list's Rename (renderer/sidebar.ts): the entry is renamed in its folder (file-ops.ts
+   * checks the name and the place), and main follows: its watcher takes the events as the app's
+   * own, the document it typesets and the one it remembers for the project take the new name, and
+   * a renamed `.texforge.toml` is read again.
+   */
+  async renameEntry(record: WindowRecord, rel: unknown, name: unknown): Promise<FileOpResult> {
+    const p = record.project;
+    if (!p) return { ok: false, message: 'This window has no project.' };
+    let renamed: { entry: { rel: FileId }; to: FileId };
+    try {
+      renamed = await renameEntry(p.root, rel, name, { before: (from, next) => record.watcher?.ownMove(from, next) });
+    } catch (err) {
+      return { ok: false, message: refusal(err, String(rel)) };
+    }
+    const { entry, to } = renamed;
+    const note = to !== entry.rel ? await this.#followMove(record, entry.rel, to) : null;
+    return { ok: true, path: to, ...(note ? { note } : {}) };
+  }
+
+  /**
+   * The file list's Move to Trash. When open files in it have unsaved changes (`unsaved`, as the
+   * window knows them) the user is asked first; otherwise nothing is asked: the Trash is the undo.
+   * Headless (the tests) the entry goes to a folder in the user data instead of the Trash.
+   */
+  async trashEntry(record: WindowRecord, rel: unknown, unsaved: unknown): Promise<FileOpResult> {
+    const p = record.project;
+    if (!p) return { ok: false, message: 'This window has no project.' };
+    const names = Array.isArray(unsaved) ? unsaved.filter((u): u is string => typeof u === 'string').slice(0, 1000) : [];
+    try {
+      const entry = await projectEntry(p.root, rel);
+      if (names.length > 0) {
+        if (!this.prompts || record.win.isDestroyed()) return { ok: false, message: null };
+        const response = await ask(this.#o.headless, 'trash', record.win, {
+          type: 'warning',
+          message: `Move “${path.basename(entry.abs)}” to the Trash?`,
+          detail: names.length === 1 ? `${names[0]} has unsaved changes. They will be lost.` : `${names.length} open files in it have unsaved changes. They will be lost.`,
+          buttons: ['Move to Trash', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+        });
+        if (response !== 0) return { ok: false, message: null };
+      }
+      record.watcher?.ownMove(entry.rel, null);
+      await trashEntry(p.root, entry.rel, this.#o.headless ? folderTrash(path.join(path.dirname(this.#o.settings.file), 'Trash')) : (abs) => shell.trashItem(abs));
+      await this.#followMove(record, entry.rel, null);
+      return { ok: true, path: entry.rel };
+    } catch (err) {
+      return { ok: false, message: refusal(err, String(rel)) };
+    }
+  }
+
+  /** The file list's New Folder: `untitled folder` in a folder of the project, which the window then offers to rename. */
+  async newFolder(record: WindowRecord, parent: unknown): Promise<FileOpResult> {
+    const p = record.project;
+    if (!p) return { ok: false, message: 'This window has no project.' };
+    try {
+      return { ok: true, path: await makeFolder(p.root, parent) };
+    } catch (err) {
+      return { ok: false, message: refusal(err, String(parent)) };
+    }
+  }
+
+  /** The file list's New File… in a folder: File → New File… with its panel starting there. */
+  async newFileIn(record: WindowRecord, folder: unknown): Promise<void> {
+    const p = record.project;
+    if (!p) return;
+    let abs: string;
+    try {
+      abs = await projectFolder(p.root, folder);
+    } catch (err) {
+      await this.#message(record, 'error', 'Cannot make a file there', refusal(err, String(folder)));
+      return;
+    }
+    await this.newFile(record, abs);
+  }
+
+  /**
+   * An entry was renamed (`to`) or trashed (null): the document and the remembered one follow; the
+   * project's settings are read again if they moved. `.texforge.toml`'s `[project] main` and its
+   * `[engines]` keys naming what was renamed (a document, or a folder of them) follow it there
+   * (file-ops.ts `followRenameInProjectFile`); one trashed keeps its key, which then names nothing.
+   * When the file cannot be changed safely it is left as it was, and the window is told what to
+   * say (the result's `note`).
+   */
+  async #followMove(record: WindowRecord, from: FileId, to: FileId | null): Promise<FileOpNote | null> {
+    const p = record.project;
+    if (!p) return null;
+    const main = to !== null && p.main !== null ? movedPath(p.main, from, to) : null;
+    if (main !== null) record.project = { ...p, main };
+    const remembered = this.#o.settings.mainFor(p.root);
+    const next = to !== null && remembered !== undefined ? movedPath(remembered, from, to) : null;
+    if (next !== null) await this.#o.settings.rememberMain(p.root, next);
+    // engines runs asked for follow the documents too, or go with them to the Trash
+    this.#keepRunEngines(record, to === null ? this.runEngines.drop(p.root, from) : this.runEngines.move(p.root, from, to));
+    if (isUnder(PROJECT_FILE, from) || (to !== null && isUnder(PROJECT_FILE, to))) {
+      await this.refreshProject(record);
+      return null;
+    }
+    if (to === null) return null;
+    let written: FileStamp | null;
+    try {
+      written = await followRenameInProjectFile(p.root, from, to);
+    } catch (err) {
+      const why = err instanceof TomlEditRefused ? `TeXforge could not change it safely: ${err.message}.` : `TeXforge could not write it: ${(err as Error).message}`;
+      return { text: `${PROJECT_FILE} still names ${from}`, detail: why };
+    }
+    if (written === null) return null;
+    record.watcher?.ownWrite(PROJECT_FILE, written);
+    // an open tab of the file shows what it now says
+    this.send(record, 'files-changed', { paths: [PROJECT_FILE], listing: false });
+    // after the window has its answer and has followed the rename (shell.ts #moved), so that the
+    // project it gets names the document by its new name
+    setTimeout(() => void this.refreshProject(record).catch((err) => console.error(err)), 0);
+    return null;
+  }
+
+  /**
+   * The window remembers, or forgets (null), the engine a run of one of its documents asked for
+   * (run-engines.ts; the window decides, renderer/shell.ts `#afterRuns`). Nothing is sent: the
+   * window has it already, and the next project it gets carries it.
+   */
+  setRunEngine(record: WindowRecord, file: FileId, run: RunSwitch | null): void {
+    const p = record.project;
+    if (!p || !isTexSource(file)) return;
+    this.#keepRunEngines(record, this.runEngines.set(p.root, file, run));
+  }
+
+  #keepRunEngines(record: WindowRecord, files: Readonly<Record<FileId, RunSwitch>>): void {
+    const p = record.project;
+    if (!p) return;
+    const { runEngines: _old, ...rest } = p;
+    record.project = Object.keys(files).length > 0 ? { ...rest, runEngines: files } : rest;
   }
 
   /** The window's project folder is watched for changes made by other programs. */
@@ -318,14 +535,48 @@ export class WindowManager {
     return this.#outsideMode === 'allow' ? 'any' : this.outside.paths(root);
   }
 
-  /** Re-read the project's settings (after a grant, or `.texforge.toml` edited) and tell its window. */
-  async refreshProject(record: WindowRecord): Promise<void> {
+  /**
+   * Re-read the project's settings (after a grant, or `.texforge.toml` edited) and tell its window.
+   * `adoptMain`: the main file `.texforge.toml` now names becomes the window's document (Project
+   * Settings… chose it); otherwise the window keeps the document it has.
+   */
+  async refreshProject(record: WindowRecord, options: { adoptMain?: boolean } = {}): Promise<void> {
     if (!record.project) return;
-    const info = await loadProject(record.project.root, { programs: (root) => this.grants.isGranted(root), outside: (root) => this.#outsideFor(root) });
-    // Keep the main file the user already has; only settings change.
-    record.project = { ...info, main: record.project.main ?? info.main, mainSource: record.project.mainSource };
+    const info = await loadProject(record.project.root, {
+      programs: (root) => this.grants.isGranted(root),
+      outside: (root) => this.#outsideFor(root),
+      figures: () => this.#o.settings.get().tikzFigures,
+      remembered: (root) => this.#o.settings.mainFor(root),
+      runEngines: (root) => this.runEngines.get(root),
+    });
+    if (!record.project) return;
+    // Keep the main file the user already has; only settings change. Its engine is its own (the
+    // one found was for the document main found).
+    const kept = record.project.main ?? info.main;
+    if (options.adoptMain && info.mainSource === 'toml') record.project = info;
+    else if (kept === info.main) record.project = { ...info, mainSource: record.project.mainSource };
+    else {
+      const { engineFound: _found, ...rest } = info;
+      const { warnings, ...engine } = await documentEngine(kept, info.askedEngines, (rel, max) => readHead(info.root, rel, max), (doc, loads) => engineScanner.needs(info.root, doc, loads));
+      if (!record.project) return;
+      record.project = { ...rest, ...engine, main: kept, mainSource: record.project.mainSource, warnings: [...info.warnings, ...warnings] };
+    }
     this.send(record, 'project', record.project);
     this.#emitChanged();
+  }
+
+  /**
+   * The window typesets another document of its project (renderer/shell.ts): it becomes the
+   * record's main file, for what main does with it (Export's file name, the folder pasted images
+   * and bibliographies are found from), and is remembered for the next time the project opens.
+   * The window already has it, so nothing is sent.
+   */
+  async showDocument(record: WindowRecord, file: FileId): Promise<void> {
+    const p = record.project;
+    if (!p) return;
+    if (!isTexSource(file) || !(await stat(await resolveInside(p.root, file)).then((s) => s.isFile(), () => false))) throw new Error('refused: not a TeX file of the project');
+    record.project = { ...p, main: file, mainSource: p.main === file ? p.mainSource : 'opened' };
+    if (this.#o.settings.mainFor(p.root) !== file) await this.#o.settings.rememberMain(p.root, file);
   }
 
   /** Project → Wrap Mode: the one key in `.texforge.toml`, then the window's settings again. */
@@ -350,19 +601,9 @@ export class WindowManager {
     if (folder) await this.openFolder(folder, target);
   }
 
-  async #askMain(target: WindowRecord | null, folder: string, candidates: FileId[]): Promise<FileId | null> {
-    if (!this.prompts || candidates.length > 8) return null;
-    const buttons = [...candidates, 'Choose for me'];
-    const opts = {
-      type: 'question' as const,
-      message: `Which file is the main file of ${path.basename(folder)}?`,
-      detail: 'Several files could be the main file. Set [project] main in .texforge.toml to skip this question.',
-      buttons,
-      cancelId: buttons.length - 1,
-      defaultId: 0,
-    };
-    const response = await ask(this.#o.headless, 'main-file', target?.win ?? null, opts);
-    return candidates[response] ?? null;
+  /** An error in main's own message box, over the window (logged when there are no prompts). */
+  showError(target: WindowRecord | null, message: string, detail: string): Promise<void> {
+    return this.#message(target, 'error', message, detail);
   }
 
   async #message(target: WindowRecord | null, type: 'error' | 'info', message: string, detail: string): Promise<void> {
@@ -429,4 +670,15 @@ export class WindowManager {
       s.window = { width: b.width, height: b.height, x: b.x, y: b.y, maximized };
     });
   }
+}
+
+/** Why a file operation was refused, in words for the user. */
+function refusal(err: unknown, rel: string): string {
+  if (err instanceof FileOpRefused) return err.message;
+  if (err instanceof PathRefused) {
+    if (err.reason === 'missing') return `${rel} is not there any more.`;
+    if (err.reason === 'symlink') return `${rel} is in a linked folder outside the project, which TeXforge does not change.`;
+    return `${rel} is not a file or folder of the project.`;
+  }
+  return (err as Error).message;
 }

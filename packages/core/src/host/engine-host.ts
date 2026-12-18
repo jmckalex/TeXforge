@@ -17,6 +17,12 @@
  * with every checkpoint and rolled back with it; what the store has given out survives (the client
  * still holds it).
  *
+ * The `latex` route (format `dvilatex`) writes DVI. In preview mode the engine hands each page's
+ * DVI over as it ships it (`EngineEvents.dviPage`): the page record's bytes are that page of the
+ * DVI file (the first with the preamble before it), so the records in order are the file up to
+ * its postamble, rolled back with the records. dvips and Ghostscript make them into PDF pages
+ * (conductor/dvi-delivery.ts); SyncTeX is split by page as in PDF mode.
+ *
  * Every quantity a checkpoint records is a function of the engine clock (quiescent points since
  * boot), never of how the run was sliced: pages are cut at the first quiescent point after each
  * shipout (where TF_EV_PAGE forces a yield), and the watchdogs fire at exact clocks. That is what
@@ -40,6 +46,7 @@ import type { Generation } from '../generation/generation.ts';
 import type { RerunDecision } from '../generation/rerun.ts';
 import type { Tool } from '../generation/tools.ts';
 import type { DiskSource, WritableDisk } from '../vfs/disk.ts';
+import { NOT_LOCAL, unreadableHelp, unreadableReason } from '../vfs/disk.ts';
 import { createHost } from '../vfs/host.ts';
 import { outsideMessage } from '../vfs/outside.ts';
 import type { OutsideAccess } from '../vfs/outside.ts';
@@ -50,10 +57,14 @@ import type { StoreMark, StoreSave } from '../objects/store.ts';
 import { SyncSplitter } from '../sync/synctex.ts';
 import type { SyncMark, SyncSave } from '../sync/synctex.ts';
 import type { RerunSave } from '../generation/rerun.ts';
-import type { EngineKind, FormatKind, TexTree } from './tree.ts';
-import { engineArgs, formatEngine, texEnvironment } from './tree.ts';
+import type { EngineKind, FormatKind, OutputKind, TexTree } from './tree.ts';
+import { engineArgs, formatEngine, formatOutput, texEnvironment } from './tree.ts';
+import { fontconfigView } from './xetex-var.ts';
+import { FONT_REQUEST_DIR } from '@texforge/texdist';
+import { lastBitmapAsked, metafontFailure, metafontMessage, missingFontOf, nativeCommand, pkRequestOf } from './metafont.ts';
+import type { MissingFont } from './metafont.ts';
 import { defaultResources } from './resources.ts';
-import { Transcript, cleanLuatexError, crashOf, engineName, reasonFromTerminal, shorten } from './terminal.ts';
+import { Transcript, cleanLuatexError, crashOf, engineName, engineNeedWords, reasonFromTerminal, shorten, terminalReadOf } from './terminal.ts';
 import type { TranscriptMark, TranscriptSave } from './terminal.ts';
 import { AuxState } from './aux-state.ts';
 import type { AuxSave, AuxTrack } from './aux-state.ts';
@@ -74,6 +85,8 @@ export interface HostedEngineOptions {
   kind: EngineKind;
   /** Where the VFS is mounted and the working directory (default /p, /t, /v, /tmp; /p). */
   mounts?: string[];
+  /** The directories from a mount point down to `cwd`, `cwd` last (OutsideAccess.engineLayout). */
+  way?: string[];
   cwd?: string;
   /** The engine's terminal (stdout and stderr), a line at a time. */
   print?: (line: string) => void;
@@ -83,22 +96,26 @@ export interface HostedEngineOptions {
 export type EngineFactory = (o: HostedEngineOptions) => Promise<EngineInstance>;
 
 export const wasmEngine: EngineFactory = (o) =>
-  Engine.create({ kind: o.kind, fs: o.fs, events: o.events, now: o.now, env: o.env, mode: o.mode, engineDir: o.engineDir, ...(o.mounts ? { mounts: o.mounts } : {}), ...(o.cwd ? { cwd: o.cwd } : {}), ...(o.print ? { print: o.print, printErr: o.print } : {}) });
+  Engine.create({ kind: o.kind, fs: o.fs, events: o.events, now: o.now, env: o.env, mode: o.mode, engineDir: o.engineDir, ...(o.mounts ? { mounts: o.mounts } : {}), ...(o.way ? { way: o.way } : {}), ...(o.cwd ? { cwd: o.cwd } : {}), ...(o.print ? { print: o.print, printErr: o.print } : {}) });
 
 /**
  * The poll watchdog's default limit, by engine (`EngineHostOptions.pollLimit`). pdfTeX polls every
  * 4,096 macro expansions (about 41 µs): 120,000 is about 5 s. LuaTeX also polls from Lua's count
  * hook, about once a millisecond in luaotfload's code and 4.5 times in a tight loop, so 120,000
  * would be 27 to 100 s; 20,000 is 4.5 to 17 s, twenty times the most a cold font build was seen to
- * take (1,025 polls; handover/engine-luatex.md).
+ * take (1,025 polls; handover/engine-luatex.md). XeTeX polls as pdfTeX does; fontconfig's scan of
+ * a font folder is one call without polls, and so never counts.
  */
-export const POLL_LIMIT: Record<EngineKind, number> = { pdftex: 120_000, luatex: 20_000 };
+export const POLL_LIMIT: Record<EngineKind, number> = { pdftex: 120_000, luatex: 20_000, xetex: 120_000 };
 
 /**
  * Where luaotfload finds its configuration (luaotfload.conf, `[db] scan-local = false`): in the
  * cache tree, through `$XDG_CONFIG_HOME/luaotfload/luaotfload.conf` (luatex-var.ts).
  */
 export const LUATEX_ENV = { XDG_CONFIG_HOME: '/v/texmf-config' };
+
+/** How much larger than the checkpoint it goes back to an instance is when a new one pays (`renewWorth`). */
+export const RENEW_BYTES = 64 * 1024 * 1024;
 
 const EMPTY = new Uint8Array(0);
 
@@ -107,7 +124,10 @@ const EMPTY = new Uint8Array(0);
 export interface PageRecord {
   /** 0-based. */
   index: number;
-  /** PDF bytes written from the previous page's quiescent point to this page's. */
+  /**
+   * PDF bytes written from the previous page's quiescent point to this page's. DVI in preview
+   * mode: the page as the engine handed it over (bop to eop, the preamble before the first).
+   */
   bytes: Uint8Array;
   box: [number, number, number, number];
   label: string;
@@ -121,9 +141,10 @@ export interface DiagRecord {
   /**
    * 'outside': the run asked for a file outside the project that it may not read (`path`, a host
    * path). 'exit': the engine ended the run itself, without TeX's error routine (pdftex_fail,
-   * os.exit, any exit). 'crash': a WebAssembly trap or out of memory.
+   * os.exit, any exit). 'crash': a WebAssembly trap or out of memory. 'unreadable': the run read a
+   * file that is there and could not be read (`unreadable`), and was given it as empty.
    */
-  kind: EngineDiagnostic['kind'] | 'watchdog' | 'exit' | 'outside' | 'crash';
+  kind: EngineDiagnostic['kind'] | 'watchdog' | 'exit' | 'outside' | 'crash' | 'shell' | 'unreadable';
   message: string;
   help: string;
   /** Engine path of the innermost input file, or null. */
@@ -140,12 +161,22 @@ export interface DiagRecord {
   auxShift?: { clock: number; entries: number };
   /**
    * The file LaTeX could not find, when this is the fatal error its missing-file prompt ends in
-   * (nonstop mode cannot read the new name from the terminal): the project path last looked for
-   * and absent, from the journal.
+   * (nonstop mode cannot read the new name from the terminal): the name LaTeX's own message gives
+   * (`EngineHost.#terminalRead`).
    */
   missing?: string;
   /** The text after "! " in the log, when `message` was made from it (LuaTeX's fatal errors). */
   logText?: string;
+  /**
+   * A font made only from Metafont that the run missed (metafont.ts): what TeXforge's Metafont is
+   * asked to make. The conductor hides the record while it is being made, and words it anew if
+   * that fails.
+   */
+  font?: MissingFont;
+  /** 'shell': the request needs the project to be allowed to run programs (the app offers it). */
+  needs?: 'native-programs';
+  /** 'unreadable': the engine path of the file (`path` is where the project asked for it). */
+  unreadable?: string;
 }
 
 export type CheckpointKind = 'boot' | 'preamble' | 'page' | 'time' | 'line' | 'edit';
@@ -239,9 +270,14 @@ export interface EngineHostOptions {
    * a session without the setting did before).
    */
   outside?: OutsideAccess;
-  /** The main file, project-relative. */
+  /** The main file, project-relative; or what the engine reads first (a TikZ figure job's `\input`). */
   main: string;
   jobname?: string;
+  /**
+   * A TikZ figure job (figures/job.ts): the main job's name, whose files its VFS treats as the main
+   * run's does; and the interaction mode and `-halt-on-error` its request asked for.
+   */
+  figureOf?: { jobname: string; interaction?: string; haltOnError?: boolean };
   /** `tf.now`, seconds since 1970. */
   now: number;
   /** The trees, with the format named by `format` among their `formats`. */
@@ -312,11 +348,15 @@ export class EngineHost {
   readonly preview: boolean;
   /** Which engine build runs the format. */
   readonly kind: EngineKind;
+  /** What the engine writes: PDF, XeTeX's XDV, or DVI (the `latex` route). */
+  readonly output: OutputKind;
+  /** The DVI file (`<job>.dvi`) the `latex` route writes outside preview mode. */
+  readonly dviPath: string;
   /** Preview mode: the object store over the PDF stream, and SyncTeX by page. */
   readonly objects: ObjectStore;
   readonly sync: SyncSplitter;
   /** The engine's mounts and working directory, with files outside the project. */
-  readonly #layout: { mounts: string[]; cwd: string } | null;
+  readonly #layout: { mounts: string[]; cwd: string; way: string[] } | null;
 
   engine: EngineInstance | null = null;
   status: EngineStatus = 'none';
@@ -337,6 +377,8 @@ export class EngineHost {
   readonly diagnostics: DiagRecord[] = [];
 
   #pdfMark = 0;
+  /** Fatal errors of a read from the terminal (`#terminalRead`): their records, whatever the timeline. */
+  readonly #terminalReads = new WeakSet<DiagRecord>();
   /** /v paths the run looked for and did not find, with the journal length then (cacheInvalidation). */
   readonly #cacheMisses = new Map<string, number>();
   /** Of those, the ones the run then wrote and has not removed again. */
@@ -351,7 +393,7 @@ export class EngineHost {
   readonly #factory: EngineFactory;
 
   /** Counters for benchmarks: time spent in each operation. */
-  readonly totals = { slices: 0, sliceMs: 0, points: 0, takes: 0, takeMs: 0, restores: 0, restoreMs: 0, boots: 0, bootMs: 0, storeMs: 0, syncMs: 0, injectMs: 0 };
+  readonly totals = { slices: 0, sliceMs: 0, points: 0, takes: 0, takeMs: 0, restores: 0, restoreMs: 0, boots: 0, bootMs: 0, renewals: 0, storeMs: 0, syncMs: 0, injectMs: 0 };
   /**
    * Labels and citations (patches 0018, 0019; docs/05 §6 "Injectable lines"): the uses, the clock
    * offset and the `.aux` track of the timeline in force. Off unless `auxWanted` and the engine has
@@ -370,6 +412,8 @@ export class EngineHost {
   readonly #objects0: StoreMark;
   #pdfView: Uint8Array = EMPTY;
   readonly #sync0: SyncMark;
+  /** DVI in preview mode: the pages handed over in this slice and not yet recorded, by index. */
+  readonly #dviHanded = new Map<number, Uint8Array>();
   /**
    * After `restoreTimeline`: the engine's memory is still another timeline's, and the run (which
    * had finished or died) is at this clock. A checkpoint restore ends it.
@@ -393,14 +437,23 @@ export class EngineHost {
     const format = o.tree.formats[kind];
     if (!format) throw new Error(`EngineHost: the trees (${o.tree.label}) have no ${kind} format`);
     this.kind = formatEngine(kind);
-    this.args = engineArgs(format, o.main, this.jobname, { synctex: this.preview, engine: this.kind });
-    this.store = o.store ?? new PagedCheckpointStore({ zeroExcess: true });
+    this.output = formatOutput(kind);
+    this.dviPath = `/p/${this.jobname}.dvi`;
+    this.args = engineArgs(format, o.main, this.jobname, {
+      synctex: this.preview,
+      engine: this.kind,
+      dvi: this.output === 'dvi',
+      ...(o.figureOf?.interaction ? { interaction: o.figureOf.interaction } : {}),
+      ...(o.figureOf?.haltOnError ? { haltOnError: true } : {}),
+    });
+    this.store = o.store ?? new PagedCheckpointStore({ zeroExcess: true, compressor: 'worker', maxColdRun: Infinity });
     this.#ownsStore = !o.store;
     if (!this.store.zeroExcess) throw new Error('EngineHost: the checkpoint store must zero memory above a smaller checkpoint (zeroExcess)');
     this.#factory = o.engine ?? wasmEngine;
     this.host = createHost({
       project: o.outside ? o.outside.project(o.project) : o.project,
       ...(o.outside ? { outside: o.outside, onOutsideMiss: (p: string) => this.#outsideMiss(p) } : {}),
+      onUnreadable: (p: string, code: string) => this.#unreadable(p, code),
       trees: o.tree.disks,
       treeFingerprints: o.tree.fingerprints,
       jobname: this.jobname,
@@ -410,9 +463,12 @@ export class EngineHost {
       ...(o.cache ? { cache: this.#recordCache(o.cache) } : {}),
       // Never promoted (docs/05 §6): outputs no run reads back. The log is among them: TeX looks it
       // up at boot before opening it for writing, so a generation holding it would change that
-      // answer and send the first pass back to boot.
-      promoteExclude: ['pdf', 'synctex', 'synctex(busy)', 'synctex.gz', 'log'].map((x) => `${this.jobname}.${x}`),
+      // answer and send the first pass back to boot. XeTeX's XDV is its PDF's source, read only by
+      // the export's xdvipdfmx, in the same instance; the `latex` route's DVI is dvips's, read by
+      // the export's converter.
+      promoteExclude: ['pdf', 'xdv', 'dvi', 'synctex', 'synctex(busy)', 'synctex.gz', 'log'].map((x) => `${this.jobname}.${x}`),
       engineClock: () => this.clockNow,
+      ...(o.figureOf ? { otherJobs: [o.figureOf.jobname] } : {}),
     });
     this.vfs = this.host.vfs;
     const vfs = this.vfs;
@@ -526,7 +582,15 @@ export class EngineHost {
     };
     if (o.missing) ev.missing = o.missing;
     if (o.system) ev.system = o.system;
-    if (this.preview) {
+    if (this.preview && this.output === 'dvi') {
+      // DVI: no PDF objects. SyncTeX's sheet is complete when the page is handed over; it is split
+      // there, or at the page hook if the engine also calls it, once either way.
+      ev.dviPage = (index, page, pre) => {
+        this.#dviHanded.set(index, pre && pre.length > 0 ? concat(pre, page) : page);
+        this.#syncPage(index);
+      };
+      ev.page = (index) => this.#syncPage(index);
+    } else if (this.preview) {
       ev.pdfObject = (num, kind, offset) => this.objects.pdfObject(num, kind, offset);
       ev.page = (index, pageObject, parentObject, info) => {
         const t0 = performance.now();
@@ -539,6 +603,14 @@ export class EngineHost {
       ev.destination = (name, page, x, y) => this.objects.destination(name, page, x, y);
     }
     return ev;
+  }
+
+  /** SyncTeX's records of page `index`, split once (DVI mode). */
+  #syncPage(index: number): void {
+    if (this.sync.pageCount !== index) return;
+    const t0 = performance.now();
+    this.sync.page(index);
+    this.totals.syncMs += performance.now() - t0;
   }
 
   #pathOf(handle: number): string | null {
@@ -562,33 +634,76 @@ export class EngineHost {
     if (d.lineTo !== undefined) r.lineTo = d.lineTo;
     if (message !== d.message) r.logText = d.message;
     if (d.kind === 'fatal' && /cannot \\read from terminal/.test(d.help)) {
-      const m = this.#lastMissing();
-      if (m) r.missing = m;
+      this.#terminalReads.add(r);
+      this.#terminalRead(r, this.terminal.last(40, this.engine));
+    }
+    if (d.kind === 'error' || d.kind === 'fatal') {
+      const f = missingFontOf(message);
+      if (f) this.#metafont(r, f);
     }
     this.diagnostics.push(r);
   }
 
   /**
-   * LaTeX's missing-file error is no TeX error: `\@missingfileerror` types the message and reads
-   * a new name from the terminal, which nonstop mode turns into a fatal error. The file is the
-   * last one looked for in the project folder and absent, with no line read since (patch 0012
-   * will report it from kpathsea directly, docs/04 §8).
+   * A font the run could not find (`f`) that native TeX Live would make from its Metafont source:
+   * the record says so instead (metafont.ts), with what to run to have TeX Live make it.
    */
-  #lastMissing(): string | null {
-    const j = this.vfs.journal.entries;
-    // LaTeX names the file with its default extension (`x.tex` for \input{x}), which kpathsea
-    // looks for first: of the names looked for since, the last with an extension.
-    let last: string | null = null;
-    for (let i = j.length - 1; i >= Math.max(0, j.length - 200); i--) {
-      const e = j[i]!;
-      if (e.kind === 'line' || e.kind === 'eof' || e.kind === 'whole') break;
-      const p = (e.kind === 'probe' && e.answer === 'absent') || (e.kind === 'open' && e.answer.layer === 'absent') ? e.path : null;
-      if (p === null || !p.startsWith('/p/')) continue;
-      const name = p.slice(3);
-      if (/\.[^/.]+$/.test(name)) return name;
-      last ??= name;
+  #metafont(r: DiagRecord, f: MissingFont): boolean {
+    const w = this.metafontWords(f);
+    if (!w) return false;
+    if (r.logText === undefined && r.message !== w.message) r.logText = r.message;
+    r.message = w.message;
+    r.help = r.help ? `${w.help}\n\n${r.help}` : w.help;
+    // What TeXforge's Metafont would be asked to make (the conductor decides: font-maker.ts).
+    r.font = f.what === 'pk' ? { ...this.#pkRequest(), ...f } : f;
+    return true;
+  }
+
+  /** The program's base resolution and mode for bitmaps, as its kpathsea last showed them (metafont.ts `pkRequestOf`). */
+  #pkRequest(paths: string[] = this.#journalPaths()): { bdpi?: number; mode?: string } {
+    return this.pkRequestIn(paths);
+  }
+
+  /** The same, from paths another program looked at (dvips's, on the `latex` route). */
+  pkRequestIn(paths: readonly string[]): { bdpi?: number; mode?: string } {
+    const own = this.options.tree.fontCache;
+    return own ? pkRequestOf(paths, `${own}/pk/${FONT_REQUEST_DIR}`) : {};
+  }
+
+  #journalPaths(): string[] {
+    const paths: string[] = [];
+    for (const j of this.vfs.journal.entries) {
+      const p = (j as { path?: unknown }).path;
+      if (typeof p === 'string') paths.push(p);
     }
-    return last;
+    return paths;
+  }
+
+  /**
+   * TeX stopped because the run asked to read from the terminal, which nonstop mode cannot: what
+   * it was asking for, in the words it printed just before (terminal.ts `terminalReadOf`), first
+   * from the terminal and then, once the engine has stopped, from the log (`#terminalReadFromLog`;
+   * a document in `\batchmode` prints nothing on the terminal).
+   * - LaTeX's missing-file prompt (`\@missingfileerror` reads a new name) names the file exactly.
+   * - iftex's `\RequireLuaTeX` and its kin read from the terminal on purpose, to stop a run under
+   *   the wrong engine: the record says which engine the document needs, instead of TeX's
+   *   "Emergency stop" (kept as `logText`, so the log place is still found).
+   * Nothing is guessed otherwise. The name was once taken from the journal (the last project path
+   * looked for and absent), which named a file that was there: kpathsea looks in the project
+   * folder first for every package (iftex.sty, amsopn.sty).
+   */
+  #terminalRead(r: DiagRecord, lines: readonly string[]): void {
+    const t = terminalReadOf(lines);
+    if (!t) return;
+    if ('missing' in t) {
+      r.missing = t.missing;
+      return;
+    }
+    const format = this.options.format ?? 'latex';
+    const w = engineNeedWords(t.engine, engineName(this.kind), format !== 'plain' && format !== 'xetex');
+    if (r.logText === undefined) r.logText = r.message;
+    r.message = w.message;
+    r.help = w.help;
   }
 
   #poll(): 'continue' | 'abort' {
@@ -603,11 +718,11 @@ export class EngineHost {
 
   // ------------------------------------------------------------------ boot
 
-  /** Boot a fresh instance from nothing: the timeline starts again at the VFS's initial state. */
-  async boot(): Promise<void> {
-    const t0 = this.clock.now();
-    const engine = await this.#factory({
-      fs: this.host.fs,
+  /** A new instance of the engine, not yet booted or restored. */
+  #newEngine(): ReturnType<EngineFactory> {
+    return this.#factory({
+      // XeTeX: directories at time 0, so that fontconfig trusts its caches (xetex-var.ts).
+      fs: this.kind === 'xetex' ? fontconfigView(this.host.fs) : this.host.fs,
       events: this.#events(),
       now: this.options.now,
       // With files outside the project, HOME is the user's: kpathsea expands `~/refs` with it.
@@ -618,6 +733,12 @@ export class EngineHost {
       ...(this.#layout ?? {}),
       print: (line) => this.terminal.push(line),
     });
+  }
+
+  /** Boot a fresh instance from nothing: the timeline starts again at the VFS's initial state. */
+  async boot(): Promise<void> {
+    const t0 = this.clock.now();
+    const engine = await this.#newEngine();
     this.engine?.dispose();
     this.engine = engine;
     this.#heldClock = null;
@@ -627,6 +748,7 @@ export class EngineHost {
     this.vfs.rollback(this.vfs.initial);
     this.#forgetCacheMisses(0);
     this.#pdfView = EMPTY;
+    this.#dviHanded.clear();
     this.objects.rollback(this.#objects0);
     this.sync.rollback(this.#sync0);
     this.pages.length = 0;
@@ -666,7 +788,7 @@ export class EngineHost {
     this.status = 'dead';
     if (e instanceof EngineExitError || (e as { type?: string })?.type === 'exit') {
       this.death = { why: during === 'boot' ? 'boot' : 'exit', status: (e as EngineExitError).status };
-      this.#missingFromLog();
+      this.#terminalReadFromLog();
       this.#stopped((e as EngineExitError).status);
     } else if (e instanceof EngineAbortError || (e as { type?: string })?.type === 'abort') {
       this.death = { why: 'abort' };
@@ -692,6 +814,7 @@ export class EngineHost {
     if (last && last.kind === 'fatal') {
       this.#finishStop(last);
       this.stopReason = shorten(`${name} stopped: ${last.missing !== undefined ? `File \`${last.missing}' not found` : last.message}`, 120);
+      this.#stoppedUnreadable(last);
       return;
     }
     const r = reasonFromTerminal(this.terminal.last(40, this.engine));
@@ -700,8 +823,26 @@ export class EngineHost {
   }
 
   #pushStop(kind: DiagRecord['kind'], message: string, reason: string): void {
-    this.#finishStop(this.#push(kind, message));
+    const d = this.#push(kind, message);
+    // pdfTeX stops itself (pdftex_fail) on a font with neither a font program nor a bitmap.
+    const f = kind === 'exit' ? missingFontOf(message) : null;
+    if (f && this.#metafont(d, f)) reason = `${engineName(this.kind)} stopped: ${d.message}`;
+    this.#finishStop(d);
     this.stopReason = shorten(reason, 120);
+    this.#stoppedUnreadable(d);
+  }
+
+  /**
+   * The stop names a file the run could not read (`#unreadable`; an image: "./figure.png: reading
+   * image file failed"): the status gives that reason, the stop's record keeps the engine's words.
+   */
+  #stoppedUnreadable(stop: DiagRecord): void {
+    for (const d of this.diagnostics) {
+      if (d.kind !== 'unreadable' || !d.unreadable) continue;
+      if (!stop.message.includes(d.unreadable.slice(d.unreadable.lastIndexOf('/') + 1))) continue;
+      this.stopReason = shorten(`${engineName(this.kind)} stopped: ${d.message}`, 120);
+      return;
+    }
   }
 
   /** The end of the terminal in the help, and the place in the project. */
@@ -742,17 +883,15 @@ export class EngineHost {
   }
 
   /**
-   * The engine has stopped, its log closed: LaTeX's own line, "! LaTeX Error: File `x.tex' not
-   * found.", names the file of a missing-file prompt exactly (typed with \typeout, so no error
-   * hook saw it). It replaces the guess from the journal.
+   * The engine has stopped, its log closed: what a read from the terminal was for, from the log
+   * (`#terminalRead`), which has every line the terminal may not (`\batchmode`).
    */
-  #missingFromLog(): void {
+  #terminalReadFromLog(): void {
     const d = this.diagnostics.at(-1);
-    if (!d || d.missing === undefined) return;
+    if (!d || !this.#terminalReads.has(d)) return;
     const log = this.vfs.overlayFile(`/p/${this.jobname}.log`);
     if (!log) return;
-    const all = [...new TextDecoder('latin1').decode(log).matchAll(/^! LaTeX Error: File `(.+?)' not found\./gm)];
-    if (all.length > 0) d.missing = all.at(-1)![1]!;
+    this.#terminalRead(d, latin1.decode(log).split('\n'));
   }
 
   /**
@@ -762,6 +901,54 @@ export class EngineHost {
   #outsideMiss(path: string): void {
     if (this.diagnostics.some((d) => d.kind === 'outside' && d.path === path)) return;
     this.diagnostics.push({ kind: 'outside', message: outsideMessage(path), help: '', path, line: 0, clock: this.clockNow, page: this.engine?.ctl.pages ?? 0, order: this.journalLength + this.aux.track.entryShift, ...this.#auxStamp() });
+  }
+
+  /**
+   * The run read a file that is there and could not be read (vfs.ts `onUnreadable`): its
+   * permissions, macOS refusing a protected folder, a cloud provider's file not on this computer.
+   * The engine was given it as empty, which typesets nothing for it or stops the run (an image:
+   * "libpng: internal error"): an error names the file and why in plain words, at the place in the
+   * project that asked for it. Once per file in a timeline.
+   */
+  #unreadable(path: string, code: string): void {
+    if (this.diagnostics.some((d) => d.kind === 'unreadable' && d.unreadable === path)) return;
+    const name = this.#shownPath(path);
+    const d = this.#push('unreadable', `${name} could not be read: ${unreadableReason(code)}`);
+    d.unreadable = path;
+    const tree = path.startsWith('/t/');
+    const again = code === NOT_LOCAL ? '' : tree ? ' A file of a TeX tree is read again when the document is typeset from scratch, or the project opened again.' : ' TeXforge reads it again by itself once it can.';
+    d.help = `The document reads ${name}, which is there but could not be read, so it was given to ${engineName(this.kind)} as an empty file. ${unreadableHelp(code)}${again}`;
+    const at = this.#readingAt();
+    if (at) {
+      d.path = at.path;
+      d.line = at.line;
+    }
+  }
+
+  /** An engine path as a writer knows it: a project file by its name in the project, any other by its host path. */
+  #shownPath(path: string): string {
+    if (path.startsWith('/p/')) return path.slice(3);
+    const t = /^\/t\/(\d+)\/(.*)$/.exec(path);
+    if (!t) return path;
+    // A tree's disk (texdist's ConfinedDisk, perhaps in a MemoDisk) knows its folder.
+    let disk: unknown = this.options.tree.disks[Number(t[1])];
+    for (let i = 0; i < 4 && disk; i++) {
+      const root = (disk as { root?: unknown }).root;
+      if (typeof root === 'string') return `${root}/${t[2]}`;
+      disk = (disk as { base?: unknown }).base;
+    }
+    return t[2]!;
+  }
+
+  /**
+   * Shell escape (docs/10 §6): a request was refused or failed, as the runner put it. Reported
+   * once per message in a run, at the place in the run where it was asked. `needsGrant`: it was
+   * refused because the project may not run programs on this computer.
+   */
+  shellNote(message: string, needsGrant = false): void {
+    if (this.diagnostics.some((d) => d.kind === 'shell' && d.message === message)) return;
+    const d = this.#push('shell', message);
+    if (needsGrant) d.needs = 'native-programs';
   }
 
   #push(kind: DiagRecord['kind'], message: string): DiagRecord {
@@ -838,6 +1025,11 @@ export class EngineHost {
     let page: PageRecord | null = null;
     if (ev & TfEvent.PAGE || e.ctl.pages > this.pages.length) page = this.#recordPages(e);
     const r: SliceResult = { status, reason, page, points, ms };
+    if (page && this.#driverFailed(page)) {
+      r.status = 'exit';
+      r.page = null;
+      return r;
+    }
     if (matched) r.line = { path: this.#pathOf(e.ctl.lineHandle), number: e.ctl.lineNumber };
     if (status === 'end') {
       try {
@@ -864,18 +1056,73 @@ export class EngineHost {
     return r;
   }
 
+  /** What to say of a missing font made only from Metafont (metafont.ts), or null when `f` has no Metafont source. */
+  metafontWords(f: MissingFont): { message: string; help: string } | null {
+    const source = this.options.tree.metafontSource?.(f.name) ?? null;
+    return source ? metafontMessage(f, source, nativeCommand(this.options.format ?? 'latex', this.options.main)) : null;
+  }
+
+  /**
+   * What to say of a font made only from Metafont that TeXforge's Metafont failed to make
+   * (font-maker.ts): `why`, and the end of Metafont's transcript, `log`.
+   */
+  metafontFailureWords(f: MissingFont, why: string, log: string): { message: string; help: string } {
+    const source = this.options.tree.metafontSource?.(f.name) ?? `${f.name}.mf`;
+    return metafontFailure(f, source, why, log, nativeCommand(this.options.format ?? 'latex', this.options.main));
+  }
+
+  /** XeTeX: the font bitmap the run looked for last (metafont.ts `lastBitmapAsked`), from the journal, with what was asked. */
+  bitmapAsked(): MissingFont | null {
+    const paths = this.#journalPaths();
+    const f = lastBitmapAsked(paths);
+    return f ? { ...this.#pkRequest(paths), ...f } : null;
+  }
+
+  /**
+   * XeTeX's preview: xdvipdfmx made no PDF of a page the engine shipped (it gave up, as on a font
+   * with neither a font program nor a bitmap: "Cannot proceed without .vf or "physical" font").
+   * Natively the whole PDF is lost then; here the run stops at that page with the reason, which
+   * for a font made only from Metafont is that font's diagnostic. The page records are dropped.
+   */
+  #driverFailed(page: PageRecord): boolean {
+    if (!this.preview || this.output !== 'xdv' || this.objects.storedPage(page.index)) return false;
+    this.pages.length = page.index;
+    this.status = 'dead';
+    this.death = { why: 'exit' };
+    const e = this.engine;
+    const said = this.terminal
+      .last(40, e)
+      .reverse()
+      .find((l) => /xdvipdfmx:(fatal|error):/.test(l));
+    const what = said ? said.replace(/^.*?xdvipdfmx:(?:fatal|error):\s*/, '').trim() : 'it made no PDF of the page';
+    const r = this.#push('exit', `xdvipdfmx: ${what} (page ${page.index + 1})`);
+    const f = /font/i.test(what) ? this.bitmapAsked() : null;
+    if (!(f && this.#metafont(r, f))) r.help = 'xdvipdfmx, which makes the PDF of each page, gave up on this page.';
+    this.#finishStop(r);
+    this.stopReason = shorten(`${engineName(this.kind)} stopped: ${r.message}`, 120);
+    return true;
+  }
+
   #recordPages(e: EngineInstance): PageRecord | null {
     let first: PageRecord | null = null;
+    const dvi = this.preview && this.output === 'dvi';
     while (e.ctl.pages > this.pages.length) {
-      const pdf = this.vfs.overlayFile(this.pdfPath);
-      const len = pdf ? pdf.length : 0;
-      const bytes = pdf && len > this.#pdfMark ? pdf.slice(this.#pdfMark, len) : new Uint8Array(0);
-      this.#pdfMark = Math.max(this.#pdfMark, len);
       const index = this.pages.length;
-      const info = this.preview ? this.objects.storedPage(index)?.info : undefined;
-      const box = info ? ([...info.box] as PageRecord['box']) : (mediaBox(bytes) ?? this.#lastBox);
+      let bytes: Uint8Array;
+      if (dvi) {
+        bytes = this.#dviHanded.get(index) ?? EMPTY;
+        this.#dviHanded.delete(index);
+      } else {
+        const pdf = this.vfs.overlayFile(this.output === 'dvi' ? this.dviPath : this.pdfPath);
+        const len = pdf ? pdf.length : 0;
+        bytes = pdf && len > this.#pdfMark ? pdf.slice(this.#pdfMark, len) : new Uint8Array(0);
+        this.#pdfMark = Math.max(this.#pdfMark, len);
+      }
+      const info = this.preview && !dvi ? this.objects.storedPage(index)?.info : undefined;
+      const box = info ? ([...info.box] as PageRecord['box']) : dvi ? this.#lastBox : (mediaBox(bytes) ?? this.#lastBox);
       this.#lastBox = box;
-      const label = info ? pageLabel(info.counts[0] ?? index + 1) : String(index + 1);
+      const count0 = dvi ? dviCount0(bytes) : null;
+      const label = info ? pageLabel(info.counts[0] ?? index + 1) : count0 !== null ? pageLabel(count0) : String(index + 1);
       const rec: PageRecord = { index, bytes, box, label, clock: this.clockNow, journalIndex: this.journalLength };
       this.pages.push(rec);
       first ??= rec;
@@ -1007,6 +1254,33 @@ export class EngineHost {
     return t.clockShift || t.entryShift ? { auxShift: { clock: t.clockShift, entries: t.entryShift } } : {};
   }
 
+  /**
+   * Whether the instance is at least `bytes` larger than `cp`, so that a new one restored to it is
+   * worth making (`renew`). WebAssembly memory never shrinks: what a dropped timeline grew it to
+   * stays, resident, for the instance's life.
+   */
+  renewWorth(cp: HostCheckpoint, bytes = RENEW_BYTES): boolean {
+    const e = this.engine;
+    return !!e && e.memory.buffer.byteLength - this.store.byteLength(cp.id) >= bytes;
+  }
+
+  /**
+   * A new instance in place of this one, to be restored before it runs (`restore`; status 'none'
+   * until then): the old one's memory goes with it. A restore into a new instance is exact, as one
+   * in place is (engine-wasm's tests, "restored into a fresh instance"). The conductor renews when
+   * it takes a run again from before luaotfload built a large font's cache (#rerunWarm): building
+   * a CJK collection's grew LuaTeX's instance to 551 MiB, where the run reading the cache needs 230.
+   */
+  async renew(): Promise<void> {
+    const engine = await this.#newEngine();
+    this.engine?.dispose();
+    this.engine = engine;
+    this.#dropHeldMemory();
+    this.#heldClock = null;
+    this.status = 'none';
+    this.totals.renewals++;
+  }
+
   /** Make the engine and the timeline what they were at `cp` (full copy, version 1). */
   restore(cp: HostCheckpoint): number {
     const e = this.engine;
@@ -1019,6 +1293,7 @@ export class EngineHost {
       this.#forgetCacheMisses(cp.journalIndex);
       e.setHostState(cp.engine);
       e.ctl.event = 0;
+      this.#dviHanded.clear();
       this.aux.restored(cp.aux, cp.clock, Number(e.ctl.clock));
       this.#pdfView = this.vfs.overlayFile(this.pdfPath) ?? EMPTY;
       if (cp.objects) this.objects.rollback(cp.objects);
@@ -1263,5 +1538,25 @@ export class EngineHost {
     this.engine = null;
     this.status = 'none';
     if (this.#ownsStore) for (const id of this.store.ids()) this.store.release(id);
+    // Its compression thread shares the store's slabs: it goes now, not when collected.
+    this.store.close();
   }
+}
+
+function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a, 0);
+  out.set(b, a.length);
+  return out;
+}
+
+/**
+ * `\count0` of a page of DVI as the engine hands it over: its bop's first parameter, after the
+ * preamble on the first page (pre i num den mag k x[k]). Null if the bytes hold no bop there.
+ */
+export function dviCount0(bytes: Uint8Array): number | null {
+  let at = 0;
+  if (bytes[0] === 247) at = 15 + (bytes[14] ?? 0);
+  if (bytes[at] !== 139 || bytes.length < at + 5) return null;
+  return new DataView(bytes.buffer, bytes.byteOffset + at + 1, 4).getInt32(0);
 }

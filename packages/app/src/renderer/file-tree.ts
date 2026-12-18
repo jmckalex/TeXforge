@@ -1,8 +1,8 @@
 /**
  * The side bar's file tree (docs/11 §5) from the flat listing main sends: each folder's
  * folders first, then its files, each sorted by name with case ignored, as Clew's explorer sorts;
- * a folder's contents only while it is open. Folders come from the files' paths, so a folder
- * with no file in it is not shown. Pure: test/file-tree.test.ts.
+ * a folder's contents only while it is open. Folders come from the files' paths and from main's
+ * list of folders, so an empty one is shown too. Pure: test/file-tree.test.ts.
  */
 
 import type { FileEntry } from '../shared/api.ts';
@@ -19,12 +19,15 @@ interface Folder {
 const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0);
 const baseName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 
-/** The rows to draw, in order, given which folders (by path) are open. */
-export function treeRows(files: readonly FileEntry[], expanded: ReadonlySet<string>): TreeRow[] {
+/**
+ * The rows to draw, in order, given which folders (by path) are open. `folders`: folders to show
+ * even with no file in them (main's listing gives every folder).
+ */
+export function treeRows(files: readonly FileEntry[], expanded: ReadonlySet<string>, folders: readonly string[] = []): TreeRow[] {
   const root: Folder = { folders: new Map(), files: [] };
-  for (const f of files) {
+  const folderOf = (parts: readonly string[]): Folder => {
     let dir = root;
-    for (const part of f.path.split('/').slice(0, -1)) {
+    for (const part of parts) {
       let next = dir.folders.get(part);
       if (!next) {
         next = { folders: new Map(), files: [] };
@@ -32,8 +35,10 @@ export function treeRows(files: readonly FileEntry[], expanded: ReadonlySet<stri
       }
       dir = next;
     }
-    dir.files.push(f);
-  }
+    return dir;
+  };
+  for (const folder of folders) if (folder !== '') folderOf(folder.split('/'));
+  for (const f of files) folderOf(f.path.split('/').slice(0, -1)).files.push(f);
   const rows: TreeRow[] = [];
   const walk = (dir: Folder, prefix: string, depth: number): void => {
     for (const name of [...dir.folders.keys()].sort(byName)) {

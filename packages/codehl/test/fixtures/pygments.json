@@ -1,0 +1,599 @@
+{
+ "version": "2.19.1",
+ "format": [
+  {
+   "lexer": "python",
+   "options": {},
+   "tokens": [
+    [
+     "Keyword.Namespace",
+     "import"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Name.Namespace",
+     "math"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ],
+    [
+     "Comment.Single",
+     "# A comment with $x^2$ and {braces}"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ],
+    [
+     "Keyword",
+     "def"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Name.Function",
+     "area"
+    ],
+    [
+     "Punctuation",
+     "("
+    ],
+    [
+     "Name",
+     "r"
+    ],
+    [
+     "Punctuation",
+     ":"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Name.Builtin",
+     "float"
+    ],
+    [
+     "Punctuation",
+     ")"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "-"
+    ],
+    [
+     "Operator",
+     ">"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Name.Builtin",
+     "float"
+    ],
+    [
+     "Punctuation",
+     ":"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ],
+    [
+     "Text.Whitespace",
+     "    "
+    ],
+    [
+     "Literal.String.Doc",
+     "\"\"\"Docstring.\"\"\""
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ],
+    [
+     "Text",
+     "    "
+    ],
+    [
+     "Keyword",
+     "return"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Name",
+     "math"
+    ],
+    [
+     "Operator",
+     "."
+    ],
+    [
+     "Name",
+     "pi"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "*"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Name",
+     "r"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "*"
+    ],
+    [
+     "Operator",
+     "*"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "2"
+    ],
+    [
+     "Text",
+     "  "
+    ],
+    [
+     "Comment.Single",
+     "# 50% done ~ 'q' \"dq\" & <tag> #hash"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{Verbatim}[commandchars=\\\\\\{\\}]\n\\PY{k+kn}{import}\\PY{+w}{ }\\PY{n+nn}{math}\n\\PY{c+c1}{\\PYZsh{} A comment with \\PYZdl{}x\\PYZca{}2\\PYZdl{} and \\PYZob{}braces\\PYZcb{}}\n\\PY{k}{def}\\PY{+w}{ }\\PY{n+nf}{area}\\PY{p}{(}\\PY{n}{r}\\PY{p}{:} \\PY{n+nb}{float}\\PY{p}{)} \\PY{o}{\\PYZhy{}}\\PY{o}{\\PYZgt{}} \\PY{n+nb}{float}\\PY{p}{:}\n\\PY{+w}{    }\\PY{l+s+sd}{\\PYZdq{}\\PYZdq{}\\PYZdq{}Docstring.\\PYZdq{}\\PYZdq{}\\PYZdq{}}\n    \\PY{k}{return} \\PY{n}{math}\\PY{o}{.}\\PY{n}{pi} \\PY{o}{*} \\PY{n}{r} \\PY{o}{*}\\PY{o}{*} \\PY{l+m+mi}{2}  \\PY{c+c1}{\\PYZsh{} 50\\PYZpc{} done \\PYZti{} \\PYZsq{}q\\PYZsq{} \\PYZdq{}dq\\PYZdq{} \\PYZam{} \\PYZlt{}tag\\PYZgt{} \\PYZsh{}hash}\n\\end{Verbatim}\n"
+  },
+  {
+   "lexer": "c",
+   "options": {},
+   "tokens": [
+    [
+     "Comment.Preproc",
+     "#"
+    ],
+    [
+     "Comment.Preproc",
+     "include"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Comment.PreprocFile",
+     "<stdio.h>"
+    ],
+    [
+     "Comment.Preproc",
+     "\n"
+    ],
+    [
+     "Keyword.Type",
+     "int"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Name.Function",
+     "main"
+    ],
+    [
+     "Punctuation",
+     "("
+    ],
+    [
+     "Keyword.Type",
+     "void"
+    ],
+    [
+     "Punctuation",
+     ")"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Punctuation",
+     "{"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Name",
+     "printf"
+    ],
+    [
+     "Punctuation",
+     "("
+    ],
+    [
+     "Literal.String",
+     "\""
+    ],
+    [
+     "Literal.String",
+     "%d"
+    ],
+    [
+     "Literal.String.Escape",
+     "\\n"
+    ],
+    [
+     "Literal.String",
+     "\""
+    ],
+    [
+     "Punctuation",
+     ","
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "1"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Operator",
+     "-"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "2"
+    ],
+    [
+     "Punctuation",
+     ")"
+    ],
+    [
+     "Punctuation",
+     ";"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Comment.Multiline",
+     "/* x_y ^ z */"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Keyword",
+     "return"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "0"
+    ],
+    [
+     "Punctuation",
+     ";"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Punctuation",
+     "}"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{Verbatim}[commandchars=\\\\\\{\\}]\n\\PY{c+cp}{\\PYZsh{}}\\PY{c+cp}{include}\\PY{+w}{ }\\PY{c+cpf}{\\PYZlt{}stdio.h\\PYZgt{}}\n\\PY{k+kt}{int}\\PY{+w}{ }\\PY{n+nf}{main}\\PY{p}{(}\\PY{k+kt}{void}\\PY{p}{)}\\PY{+w}{ }\\PY{p}{\\PYZob{}}\\PY{+w}{ }\\PY{n}{printf}\\PY{p}{(}\\PY{l+s}{\\PYZdq{}}\\PY{l+s}{\\PYZpc{}d}\\PY{l+s+se}{\\PYZbs{}n}\\PY{l+s}{\\PYZdq{}}\\PY{p}{,}\\PY{+w}{ }\\PY{l+m+mi}{1}\\PY{+w}{ }\\PY{o}{\\PYZhy{}}\\PY{+w}{ }\\PY{l+m+mi}{2}\\PY{p}{)}\\PY{p}{;}\\PY{+w}{ }\\PY{c+cm}{/* x\\PYZus{}y \\PYZca{} z */}\\PY{+w}{ }\\PY{k}{return}\\PY{+w}{ }\\PY{l+m+mi}{0}\\PY{p}{;}\\PY{+w}{ }\\PY{p}{\\PYZcb{}}\n\\end{Verbatim}\n"
+  },
+  {
+   "lexer": "bash",
+   "options": {},
+   "tokens": [
+    [
+     "Name.Builtin",
+     "echo"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Literal.String.Double",
+     "\""
+    ],
+    [
+     "Name.Variable",
+     "$HOME"
+    ],
+    [
+     "Literal.String.Double",
+     "\""
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Punctuation",
+     "|"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Text",
+     "grep"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Text",
+     "-v"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Text",
+     "~/x"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Operator",
+     "&&"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Name.Builtin",
+     "cd"
+    ],
+    [
+     "Text.Whitespace",
+     " "
+    ],
+    [
+     "Text",
+     ".."
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{Verbatim}[commandchars=\\\\\\{\\}]\n\\PY{n+nb}{echo}\\PY{+w}{ }\\PY{l+s+s2}{\\PYZdq{}}\\PY{n+nv}{\\PYZdl{}HOME}\\PY{l+s+s2}{\\PYZdq{}}\\PY{+w}{ }\\PY{p}{|}\\PY{+w}{ }grep\\PY{+w}{ }\\PYZhy{}v\\PY{+w}{ }\\PYZti{}/x\\PY{+w}{ }\\PY{o}{\\PYZam{}\\PYZam{}}\\PY{+w}{ }\\PY{n+nb}{cd}\\PY{+w}{ }..\n\\end{Verbatim}\n"
+  },
+  {
+   "lexer": "python",
+   "options": {
+    "mathescape": true
+   },
+   "tokens": [
+    [
+     "Name",
+     "x"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "="
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "1"
+    ],
+    [
+     "Text",
+     "  "
+    ],
+    [
+     "Comment.Single",
+     "# $\\alpha$ and $x_1$"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{Verbatim}[commandchars=\\\\\\{\\},codes={\\catcode`\\$=3\\catcode`\\^=7\\catcode`\\_=8\\relax}]\n\\PY{n}{x} \\PY{o}{=} \\PY{l+m+mi}{1}  \\PY{c+c1}{\\PYZsh{} $\\alpha$ and $x_1$}\n\\end{Verbatim}\n"
+  },
+  {
+   "lexer": "python",
+   "options": {
+    "texcomments": true
+   },
+   "tokens": [
+    [
+     "Name",
+     "x"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "="
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "1"
+    ],
+    [
+     "Text",
+     "  "
+    ],
+    [
+     "Comment.Single",
+     "# \\textbf{bold} comment"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{Verbatim}[commandchars=\\\\\\{\\},codes={\\catcode`\\$=3\\catcode`\\^=7\\catcode`\\_=8\\relax}]\n\\PY{n}{x} \\PY{o}{=} \\PY{l+m+mi}{1}  \\PY{c+c1}{\\PYZsh{} \\textbf{bold} comment}\n\\end{Verbatim}\n"
+  },
+  {
+   "lexer": "python",
+   "options": {
+    "escapeinside": "||"
+   },
+   "tokens": [
+    [
+     "Name",
+     "y"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "="
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "2"
+    ],
+    [
+     "Text",
+     "  "
+    ],
+    [
+     "Comment.Single",
+     "# a |\\emph{b}| c"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{Verbatim}[commandchars=\\\\\\{\\},codes={\\catcode`\\$=3\\catcode`\\^=7\\catcode`\\_=8\\relax}]\n\\PY{n}{y} \\PY{o}{=} \\PY{l+m+mi}{2}  \\PY{c+c1}{\\PYZsh{} a \\emph{b} c}\n\\end{Verbatim}\n"
+  },
+  {
+   "lexer": "python",
+   "options": {
+    "commandprefix": "PYGZ",
+    "envname": "MintedVerbatim"
+   },
+   "tokens": [
+    [
+     "Name",
+     "z"
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Operator",
+     "="
+    ],
+    [
+     "Text",
+     " "
+    ],
+    [
+     "Literal.Number.Integer",
+     "3"
+    ],
+    [
+     "Text.Whitespace",
+     "\n"
+    ]
+   ],
+   "output": "\\begin{MintedVerbatim}[commandchars=\\\\\\{\\}]\n\\PYGZ{n}{z} \\PYGZ{o}{=} \\PYGZ{l+m+mi}{3}\n\\end{MintedVerbatim}\n"
+  }
+ ],
+ "styles": {
+  "default": "\\makeatletter\n\\def\\PYG@reset{\\let\\PYG@it=\\relax \\let\\PYG@bf=\\relax%\n    \\let\\PYG@ul=\\relax \\let\\PYG@tc=\\relax%\n    \\let\\PYG@bc=\\relax \\let\\PYG@ff=\\relax}\n\\def\\PYG@tok#1{\\csname PYG@tok@#1\\endcsname}\n\\def\\PYG@toks#1+{\\ifx\\relax#1\\empty\\else%\n    \\PYG@tok{#1}\\expandafter\\PYG@toks\\fi}\n\\def\\PYG@do#1{\\PYG@bc{\\PYG@tc{\\PYG@ul{%\n    \\PYG@it{\\PYG@bf{\\PYG@ff{#1}}}}}}}\n\\def\\PYG#1#2{\\PYG@reset\\PYG@toks#1+\\relax+\\PYG@do{#2}}\n\n\\@namedef{PYG@tok@w}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.73,0.73}{##1}}}\n\\@namedef{PYG@tok@c}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYG@tok@cp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.61,0.40,0.00}{##1}}}\n\\@namedef{PYG@tok@k}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@kp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@kt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.69,0.00,0.25}{##1}}}\n\\@namedef{PYG@tok@o}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@ow}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.67,0.13,1.00}{##1}}}\n\\@namedef{PYG@tok@nb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@nf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYG@tok@nc}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYG@tok@nn}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYG@tok@ne}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.80,0.25,0.22}{##1}}}\n\\@namedef{PYG@tok@nv}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYG@tok@no}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.53,0.00,0.00}{##1}}}\n\\@namedef{PYG@tok@nl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.46,0.46,0.00}{##1}}}\n\\@namedef{PYG@tok@ni}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.44,0.44,0.44}{##1}}}\n\\@namedef{PYG@tok@na}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.41,0.47,0.13}{##1}}}\n\\@namedef{PYG@tok@nt}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@nd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.67,0.13,1.00}{##1}}}\n\\@namedef{PYG@tok@s}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@sd}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@si}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.64,0.35,0.47}{##1}}}\n\\@namedef{PYG@tok@se}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.67,0.36,0.12}{##1}}}\n\\@namedef{PYG@tok@sr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.64,0.35,0.47}{##1}}}\n\\@namedef{PYG@tok@ss}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYG@tok@sx}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@m}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@gh}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@gu}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@gd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.63,0.00,0.00}{##1}}}\n\\@namedef{PYG@tok@gi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.52,0.00}{##1}}}\n\\@namedef{PYG@tok@gr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.89,0.00,0.00}{##1}}}\n\\@namedef{PYG@tok@ge}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@gs}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@ges}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@gp}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@go}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.44,0.44,0.44}{##1}}}\n\\@namedef{PYG@tok@gt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.27,0.87}{##1}}}\n\\@namedef{PYG@tok@err}{\\def\\PYG@bc##1{{\\setlength{\\fboxsep}{\\string -\\fboxrule}\\fcolorbox[rgb]{1.00,0.00,0.00}{1,1,1}{\\strut ##1}}}}\n\\@namedef{PYG@tok@kc}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@kd}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@kn}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@kr}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@bp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYG@tok@fm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYG@tok@vc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYG@tok@vg}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYG@tok@vi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYG@tok@vm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYG@tok@sa}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@sb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@sc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@dl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@s2}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@sh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@s1}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYG@tok@mb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@mf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@mh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@mi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@il}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@mo}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYG@tok@ch}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYG@tok@cm}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYG@tok@cpf}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYG@tok@c1}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYG@tok@cs}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\n\\def\\PYGZbs{\\char`\\\\}\n\\def\\PYGZus{\\char`\\_}\n\\def\\PYGZob{\\char`\\{}\n\\def\\PYGZcb{\\char`\\}}\n\\def\\PYGZca{\\char`\\^}\n\\def\\PYGZam{\\char`\\&}\n\\def\\PYGZlt{\\char`\\<}\n\\def\\PYGZgt{\\char`\\>}\n\\def\\PYGZsh{\\char`\\#}\n\\def\\PYGZpc{\\char`\\%}\n\\def\\PYGZdl{\\char`\\$}\n\\def\\PYGZhy{\\char`\\-}\n\\def\\PYGZsq{\\char`\\'}\n\\def\\PYGZdq{\\char`\\\"}\n\\def\\PYGZti{\\char`\\~}\n% for compatibility with earlier versions\n\\def\\PYGZat{@}\n\\def\\PYGZlb{[}\n\\def\\PYGZrb{]}\n\\makeatother\n",
+  "monokai": "\\makeatletter\n\\def\\PYG@reset{\\let\\PYG@it=\\relax \\let\\PYG@bf=\\relax%\n    \\let\\PYG@ul=\\relax \\let\\PYG@tc=\\relax%\n    \\let\\PYG@bc=\\relax \\let\\PYG@ff=\\relax}\n\\def\\PYG@tok#1{\\csname PYG@tok@#1\\endcsname}\n\\def\\PYG@toks#1+{\\ifx\\relax#1\\empty\\else%\n    \\PYG@tok{#1}\\expandafter\\PYG@toks\\fi}\n\\def\\PYG@do#1{\\PYG@bc{\\PYG@tc{\\PYG@ul{%\n    \\PYG@it{\\PYG@bf{\\PYG@ff{#1}}}}}}}\n\\def\\PYG#1#2{\\PYG@reset\\PYG@toks#1+\\relax+\\PYG@do{#2}}\n\n\\@namedef{PYG@tok@}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@w}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@err}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.93,0.00,0.49}{##1}}\\def\\PYG@bc##1{{\\setlength{\\fboxsep}{0pt}\\colorbox[rgb]{0.12,0.00,0.06}{\\strut ##1}}}}\n\\@namedef{PYG@tok@x}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@c}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@cm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@cp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@c1}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@cs}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@k}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@kc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@kd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@kn}{\\def\\PYG@tc##1{\\textcolor[rgb]{1.00,0.27,0.54}{##1}}}\n\\@namedef{PYG@tok@kp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@kr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@kt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@o}{\\def\\PYG@tc##1{\\textcolor[rgb]{1.00,0.27,0.54}{##1}}}\n\\@namedef{PYG@tok@ow}{\\def\\PYG@tc##1{\\textcolor[rgb]{1.00,0.27,0.54}{##1}}}\n\\@namedef{PYG@tok@p}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@n}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@na}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@nb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@bp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@nc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@no}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@nd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@ni}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@ne}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@nf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@py}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@nl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@nn}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@nx}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@nt}{\\def\\PYG@tc##1{\\textcolor[rgb]{1.00,0.27,0.54}{##1}}}\n\\@namedef{PYG@tok@nv}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@vc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@vg}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@vi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@l}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@m}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@mf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@mh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@mi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@il}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@mo}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@ld}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@s}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@sb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@sc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@sd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@s2}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@se}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@sh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@si}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@sx}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@sr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@s1}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@ss}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@g}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@gd}{\\def\\PYG@tc##1{\\textcolor[rgb]{1.00,0.27,0.54}{##1}}}\n\\@namedef{PYG@tok@ge}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@gr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@gh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@gi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@go}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.40,0.85,0.94}{##1}}}\n\\@namedef{PYG@tok@gp}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{1.00,0.27,0.54}{##1}}}\n\\@namedef{PYG@tok@gs}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@ges}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@gu}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@gt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@esc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@fm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.89,0.18}{##1}}}\n\\@namedef{PYG@tok@vm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@sa}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@dl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.90,0.86,0.45}{##1}}}\n\\@namedef{PYG@tok@mb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.68,0.51,1.00}{##1}}}\n\\@namedef{PYG@tok@pm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.97,0.97,0.95}{##1}}}\n\\@namedef{PYG@tok@ch}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\\@namedef{PYG@tok@cpf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.58,0.56,0.47}{##1}}}\n\n\\def\\PYGZbs{\\char`\\\\}\n\\def\\PYGZus{\\char`\\_}\n\\def\\PYGZob{\\char`\\{}\n\\def\\PYGZcb{\\char`\\}}\n\\def\\PYGZca{\\char`\\^}\n\\def\\PYGZam{\\char`\\&}\n\\def\\PYGZlt{\\char`\\<}\n\\def\\PYGZgt{\\char`\\>}\n\\def\\PYGZsh{\\char`\\#}\n\\def\\PYGZpc{\\char`\\%}\n\\def\\PYGZdl{\\char`\\$}\n\\def\\PYGZhy{\\char`\\-}\n\\def\\PYGZsq{\\char`\\'}\n\\def\\PYGZdq{\\char`\\\"}\n\\def\\PYGZti{\\char`\\~}\n% for compatibility with earlier versions\n\\def\\PYGZat{@}\n\\def\\PYGZlb{[}\n\\def\\PYGZrb{]}\n\\makeatother\n",
+  "bw": "\\makeatletter\n\\def\\PYG@reset{\\let\\PYG@it=\\relax \\let\\PYG@bf=\\relax%\n    \\let\\PYG@ul=\\relax \\let\\PYG@tc=\\relax%\n    \\let\\PYG@bc=\\relax \\let\\PYG@ff=\\relax}\n\\def\\PYG@tok#1{\\csname PYG@tok@#1\\endcsname}\n\\def\\PYG@toks#1+{\\ifx\\relax#1\\empty\\else%\n    \\PYG@tok{#1}\\expandafter\\PYG@toks\\fi}\n\\def\\PYG@do#1{\\PYG@bc{\\PYG@tc{\\PYG@ul{%\n    \\PYG@it{\\PYG@bf{\\PYG@ff{#1}}}}}}}\n\\def\\PYG#1#2{\\PYG@reset\\PYG@toks#1+\\relax+\\PYG@do{#2}}\n\n\\@namedef{PYG@tok@c}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@k}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@ow}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@nc}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@nn}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@ne}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@ni}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@nt}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@s}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@si}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@se}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@gh}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@gu}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@ge}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@gs}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@ges}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@gp}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@err}{\\def\\PYG@bc##1{{\\setlength{\\fboxsep}{\\string -\\fboxrule}\\fcolorbox[rgb]{1.00,0.00,0.00}{1,1,1}{\\strut ##1}}}}\n\\@namedef{PYG@tok@kc}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@kd}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@kn}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@kr}{\\let\\PYG@bf=\\textbf}\n\\@namedef{PYG@tok@sa}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@sb}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@sc}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@dl}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@sd}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@s2}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@sh}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@sx}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@sr}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@s1}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@ss}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@ch}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@cm}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@cpf}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@c1}{\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@cs}{\\let\\PYG@it=\\textit}\n\n\\def\\PYGZbs{\\char`\\\\}\n\\def\\PYGZus{\\char`\\_}\n\\def\\PYGZob{\\char`\\{}\n\\def\\PYGZcb{\\char`\\}}\n\\def\\PYGZca{\\char`\\^}\n\\def\\PYGZam{\\char`\\&}\n\\def\\PYGZlt{\\char`\\<}\n\\def\\PYGZgt{\\char`\\>}\n\\def\\PYGZsh{\\char`\\#}\n\\def\\PYGZpc{\\char`\\%}\n\\def\\PYGZdl{\\char`\\$}\n\\def\\PYGZhy{\\char`\\-}\n\\def\\PYGZsq{\\char`\\'}\n\\def\\PYGZdq{\\char`\\\"}\n\\def\\PYGZti{\\char`\\~}\n% for compatibility with earlier versions\n\\def\\PYGZat{@}\n\\def\\PYGZlb{[}\n\\def\\PYGZrb{]}\n\\makeatother\n",
+  "solarized-dark": "\\makeatletter\n\\def\\PYG@reset{\\let\\PYG@it=\\relax \\let\\PYG@bf=\\relax%\n    \\let\\PYG@ul=\\relax \\let\\PYG@tc=\\relax%\n    \\let\\PYG@bc=\\relax \\let\\PYG@ff=\\relax}\n\\def\\PYG@tok#1{\\csname PYG@tok@#1\\endcsname}\n\\def\\PYG@toks#1+{\\ifx\\relax#1\\empty\\else%\n    \\PYG@tok{#1}\\expandafter\\PYG@toks\\fi}\n\\def\\PYG@do#1{\\PYG@bc{\\PYG@tc{\\PYG@ul{%\n    \\PYG@it{\\PYG@bf{\\PYG@ff{#1}}}}}}}\n\\def\\PYG#1#2{\\PYG@reset\\PYG@toks#1+\\relax+\\PYG@do{#2}}\n\n\\@namedef{PYG@tok@}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@c}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@ch}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@cm}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@cp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.83,0.21,0.51}{##1}}}\n\\@namedef{PYG@tok@cpf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@k}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.52,0.60,0.00}{##1}}}\n\\@namedef{PYG@tok@kc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@kd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@kn}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.80,0.29,0.09}{##1}}}\n\\@namedef{PYG@tok@kt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.71,0.54,0.00}{##1}}}\n\\@namedef{PYG@tok@o}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@ow}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.52,0.60,0.00}{##1}}}\n\\@namedef{PYG@tok@n}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@nb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@bp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@no}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@ni}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@ne}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@fm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nn}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@nv}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@vg}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@vm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@l}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@s}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@sd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@sr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.80,0.29,0.09}{##1}}}\n\\@namedef{PYG@tok@m}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@g}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@gd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.86,0.20,0.18}{##1}}}\n\\@namedef{PYG@tok@ge}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@gr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.86,0.20,0.18}{##1}}}\n\\@namedef{PYG@tok@gh}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@gu}{\\let\\PYG@ul=\\underline\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@gi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.52,0.60,0.00}{##1}}}\n\\@namedef{PYG@tok@go}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@gp}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@gs}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@ges}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@gt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@err}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}\\def\\PYG@bc##1{{\\setlength{\\fboxsep}{0pt}\\colorbox[rgb]{0.86,0.20,0.18}{\\strut ##1}}}}\n\\@namedef{PYG@tok@w}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@esc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@x}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@kp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.52,0.60,0.00}{##1}}}\n\\@namedef{PYG@tok@kr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.52,0.60,0.00}{##1}}}\n\\@namedef{PYG@tok@na}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@py}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@nx}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@vc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@vi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.15,0.55,0.82}{##1}}}\n\\@namedef{PYG@tok@ld}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@sa}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@sb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@sc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@dl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@s2}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@se}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@sh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@si}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@sx}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@s1}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@ss}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@mb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@mf}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@mh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@mi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@il}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@mo}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.16,0.63,0.60}{##1}}}\n\\@namedef{PYG@tok@p}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@pm}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.51,0.58,0.59}{##1}}}\n\\@namedef{PYG@tok@c1}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\\@namedef{PYG@tok@cs}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.35,0.43,0.46}{##1}}}\n\n\\def\\PYGZbs{\\char`\\\\}\n\\def\\PYGZus{\\char`\\_}\n\\def\\PYGZob{\\char`\\{}\n\\def\\PYGZcb{\\char`\\}}\n\\def\\PYGZca{\\char`\\^}\n\\def\\PYGZam{\\char`\\&}\n\\def\\PYGZlt{\\char`\\<}\n\\def\\PYGZgt{\\char`\\>}\n\\def\\PYGZsh{\\char`\\#}\n\\def\\PYGZpc{\\char`\\%}\n\\def\\PYGZdl{\\char`\\$}\n\\def\\PYGZhy{\\char`\\-}\n\\def\\PYGZsq{\\char`\\'}\n\\def\\PYGZdq{\\char`\\\"}\n\\def\\PYGZti{\\char`\\~}\n% for compatibility with earlier versions\n\\def\\PYGZat{@}\n\\def\\PYGZlb{[}\n\\def\\PYGZrb{]}\n\\makeatother\n",
+  "sas": "\\makeatletter\n\\def\\PYG@reset{\\let\\PYG@it=\\relax \\let\\PYG@bf=\\relax%\n    \\let\\PYG@ul=\\relax \\let\\PYG@tc=\\relax%\n    \\let\\PYG@bc=\\relax \\let\\PYG@ff=\\relax}\n\\def\\PYG@tok#1{\\csname PYG@tok@#1\\endcsname}\n\\def\\PYG@toks#1+{\\ifx\\relax#1\\empty\\else%\n    \\PYG@tok{#1}\\expandafter\\PYG@toks\\fi}\n\\def\\PYG@do#1{\\PYG@bc{\\PYG@tc{\\PYG@ul{%\n    \\PYG@it{\\PYG@bf{\\PYG@ff{#1}}}}}}}\n\\def\\PYG#1#2{\\PYG@reset\\PYG@toks#1+\\relax+\\PYG@do{#2}}\n\n\\@namedef{PYG@tok@w}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.73,0.73,0.73}{##1}}}\n\\@namedef{PYG@tok@c}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@s}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@m}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@x}{\\def\\PYG@bc##1{{\\setlength{\\fboxsep}{0pt}\\colorbox[rgb]{1.00,1.00,0.88}{\\strut ##1}}}}\n\\@namedef{PYG@tok@k}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@kr}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.21,0.21,0.50}{##1}}}\n\\@namedef{PYG@tok@kc}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@nb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@nf}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@nv}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@g}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@ge}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@gr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.83,0.01,0.01}{##1}}}\n\\@namedef{PYG@tok@err}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.65,0.09,0.09}{##1}}\\def\\PYG@bc##1{{\\setlength{\\fboxsep}{0pt}\\colorbox[rgb]{0.89,0.82,0.82}{\\strut ##1}}}}\n\\@namedef{PYG@tok@kd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@kn}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@kp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@kt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@bp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@fm}{\\let\\PYG@bf=\\textbf\\let\\PYG@it=\\textit}\n\\@namedef{PYG@tok@vc}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@vg}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@vi}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@vm}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@sa}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@sb}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@sc}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@dl}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@sd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@s2}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@se}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@sh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@si}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@sx}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@sr}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@s1}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@ss}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYG@tok@mb}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@mf}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@mh}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@mi}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@il}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@mo}{\\let\\PYG@bf=\\textbf\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.52,0.33}{##1}}}\n\\@namedef{PYG@tok@ch}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@cm}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@cp}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@cpf}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@c1}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@cs}{\\let\\PYG@it=\\textit\\def\\PYG@tc##1{\\textcolor[rgb]{0.00,0.53,0.00}{##1}}}\n\\@namedef{PYG@tok@gd}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@gh}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@gi}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@go}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@gp}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@gs}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@gu}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@ges}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\\@namedef{PYG@tok@gt}{\\def\\PYG@tc##1{\\textcolor[rgb]{0.17,0.17,1.00}{##1}}}\n\n\\def\\PYGZbs{\\char`\\\\}\n\\def\\PYGZus{\\char`\\_}\n\\def\\PYGZob{\\char`\\{}\n\\def\\PYGZcb{\\char`\\}}\n\\def\\PYGZca{\\char`\\^}\n\\def\\PYGZam{\\char`\\&}\n\\def\\PYGZlt{\\char`\\<}\n\\def\\PYGZgt{\\char`\\>}\n\\def\\PYGZsh{\\char`\\#}\n\\def\\PYGZpc{\\char`\\%}\n\\def\\PYGZdl{\\char`\\$}\n\\def\\PYGZhy{\\char`\\-}\n\\def\\PYGZsq{\\char`\\'}\n\\def\\PYGZdq{\\char`\\\"}\n\\def\\PYGZti{\\char`\\~}\n% for compatibility with earlier versions\n\\def\\PYGZat{@}\n\\def\\PYGZlb{[}\n\\def\\PYGZrb{]}\n\\makeatother\n",
+  "default:PYGZ": "\\makeatletter\n\\def\\PYGZ@reset{\\let\\PYGZ@it=\\relax \\let\\PYGZ@bf=\\relax%\n    \\let\\PYGZ@ul=\\relax \\let\\PYGZ@tc=\\relax%\n    \\let\\PYGZ@bc=\\relax \\let\\PYGZ@ff=\\relax}\n\\def\\PYGZ@tok#1{\\csname PYGZ@tok@#1\\endcsname}\n\\def\\PYGZ@toks#1+{\\ifx\\relax#1\\empty\\else%\n    \\PYGZ@tok{#1}\\expandafter\\PYGZ@toks\\fi}\n\\def\\PYGZ@do#1{\\PYGZ@bc{\\PYGZ@tc{\\PYGZ@ul{%\n    \\PYGZ@it{\\PYGZ@bf{\\PYGZ@ff{#1}}}}}}}\n\\def\\PYGZ#1#2{\\PYGZ@reset\\PYGZ@toks#1+\\relax+\\PYGZ@do{#2}}\n\n\\@namedef{PYGZ@tok@w}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.73,0.73}{##1}}}\n\\@namedef{PYGZ@tok@c}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYGZ@tok@cp}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.61,0.40,0.00}{##1}}}\n\\@namedef{PYGZ@tok@k}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@kp}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@kt}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.69,0.00,0.25}{##1}}}\n\\@namedef{PYGZ@tok@o}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@ow}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.67,0.13,1.00}{##1}}}\n\\@namedef{PYGZ@tok@nb}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@nf}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYGZ@tok@nc}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYGZ@tok@nn}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYGZ@tok@ne}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.80,0.25,0.22}{##1}}}\n\\@namedef{PYGZ@tok@nv}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYGZ@tok@no}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.53,0.00,0.00}{##1}}}\n\\@namedef{PYGZ@tok@nl}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.46,0.46,0.00}{##1}}}\n\\@namedef{PYGZ@tok@ni}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.44,0.44,0.44}{##1}}}\n\\@namedef{PYGZ@tok@na}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.41,0.47,0.13}{##1}}}\n\\@namedef{PYGZ@tok@nt}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@nd}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.67,0.13,1.00}{##1}}}\n\\@namedef{PYGZ@tok@s}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@sd}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@si}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.64,0.35,0.47}{##1}}}\n\\@namedef{PYGZ@tok@se}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.67,0.36,0.12}{##1}}}\n\\@namedef{PYGZ@tok@sr}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.64,0.35,0.47}{##1}}}\n\\@namedef{PYGZ@tok@ss}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYGZ@tok@sx}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@m}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@gh}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.00,0.50}{##1}}}\n\\@namedef{PYGZ@tok@gu}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.50,0.00,0.50}{##1}}}\n\\@namedef{PYGZ@tok@gd}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.63,0.00,0.00}{##1}}}\n\\@namedef{PYGZ@tok@gi}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.52,0.00}{##1}}}\n\\@namedef{PYGZ@tok@gr}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.89,0.00,0.00}{##1}}}\n\\@namedef{PYGZ@tok@ge}{\\let\\PYGZ@it=\\textit}\n\\@namedef{PYGZ@tok@gs}{\\let\\PYGZ@bf=\\textbf}\n\\@namedef{PYGZ@tok@ges}{\\let\\PYGZ@bf=\\textbf\\let\\PYGZ@it=\\textit}\n\\@namedef{PYGZ@tok@gp}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.00,0.50}{##1}}}\n\\@namedef{PYGZ@tok@go}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.44,0.44,0.44}{##1}}}\n\\@namedef{PYGZ@tok@gt}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.27,0.87}{##1}}}\n\\@namedef{PYGZ@tok@err}{\\def\\PYGZ@bc##1{{\\setlength{\\fboxsep}{\\string -\\fboxrule}\\fcolorbox[rgb]{1.00,0.00,0.00}{1,1,1}{\\strut ##1}}}}\n\\@namedef{PYGZ@tok@kc}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@kd}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@kn}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@kr}{\\let\\PYGZ@bf=\\textbf\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@bp}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.50,0.00}{##1}}}\n\\@namedef{PYGZ@tok@fm}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.00,0.00,1.00}{##1}}}\n\\@namedef{PYGZ@tok@vc}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYGZ@tok@vg}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYGZ@tok@vi}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYGZ@tok@vm}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.10,0.09,0.49}{##1}}}\n\\@namedef{PYGZ@tok@sa}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@sb}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@sc}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@dl}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@s2}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@sh}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@s1}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.73,0.13,0.13}{##1}}}\n\\@namedef{PYGZ@tok@mb}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@mf}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@mh}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@mi}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@il}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@mo}{\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.40,0.40,0.40}{##1}}}\n\\@namedef{PYGZ@tok@ch}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYGZ@tok@cm}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYGZ@tok@cpf}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYGZ@tok@c1}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\\@namedef{PYGZ@tok@cs}{\\let\\PYGZ@it=\\textit\\def\\PYGZ@tc##1{\\textcolor[rgb]{0.24,0.48,0.48}{##1}}}\n\n\\def\\PYGZZbs{\\char`\\\\}\n\\def\\PYGZZus{\\char`\\_}\n\\def\\PYGZZob{\\char`\\{}\n\\def\\PYGZZcb{\\char`\\}}\n\\def\\PYGZZca{\\char`\\^}\n\\def\\PYGZZam{\\char`\\&}\n\\def\\PYGZZlt{\\char`\\<}\n\\def\\PYGZZgt{\\char`\\>}\n\\def\\PYGZZsh{\\char`\\#}\n\\def\\PYGZZpc{\\char`\\%}\n\\def\\PYGZZdl{\\char`\\$}\n\\def\\PYGZZhy{\\char`\\-}\n\\def\\PYGZZsq{\\char`\\'}\n\\def\\PYGZZdq{\\char`\\\"}\n\\def\\PYGZZti{\\char`\\~}\n% for compatibility with earlier versions\n\\def\\PYGZZat{@}\n\\def\\PYGZZlb{[}\n\\def\\PYGZZrb{]}\n\\makeatother\n"
+ }
+}

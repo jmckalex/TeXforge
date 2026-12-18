@@ -6,7 +6,8 @@
   "description": "CodeMirror 6 configuration, LaTeX language support, the wrap extension",
   "exports": {
     ".": "./src/index.ts",
-    "./bib": "./src/assist/bib.ts"
+    "./bib": "./src/assist/bib.ts",
+    "./snippets": "./src/snippets/index.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -20,6 +21,7 @@
     "@lezer/highlight": "^1.2.5",
     "@replit/codemirror-emacs": "^6.1.0",
     "@replit/codemirror-vim": "^6.4.0",
+    "@texforge/codehl": "*",
     "@texforge/protocol": "*",
     "@texforge/wrap": "*"
   }

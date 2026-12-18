@@ -208,8 +208,10 @@ export class ProjectIndex implements BibSource {
     return this.#bibProblems;
   }
 
-  refresh(): Promise<void> | null {
-    if (this.#bibPending) return this.#bibPending;
+  /** Ask main for the bibliographies when the names changed or a file did; `force`: in any case. */
+  refresh(force = false): Promise<void> | null {
+    if (this.#bibPending) return force ? this.#bibPending.then(() => this.refresh(true) ?? undefined) : this.#bibPending;
+    if (force) this.#bibStale = true;
     if (!this.#api.assist) return null;
     // the names may have changed with the last keystrokes: compare them first (cheap: open buffers rescanned only if changed)
     this.#bibPending = (async () => {

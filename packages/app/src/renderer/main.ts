@@ -13,6 +13,5 @@ declare global {
   }
 }
 
-const link = new SessionLink(window);
-const shell = new Shell(window.texforge, link, { editor: editorPane, preview: previewPane });
+const shell = new Shell(window.texforge, (slot) => new SessionLink(window, slot), { editor: editorPane, preview: previewPane });
 void shell.start(document.getElementById('root')!);

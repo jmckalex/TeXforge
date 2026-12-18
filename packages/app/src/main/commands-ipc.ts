@@ -12,15 +12,18 @@ import { app, ipcMain, Menu, type IpcMainEvent, type IpcMainInvokeEvent, type Me
 
 import { COMMANDS_INVOKE, COMMANDS_SEND, SAVE_LOG_MAX, type DocFacts, type MenuItemInfo, type PickPurpose } from '../shared/commands-api.ts';
 import { commandById, platformOf } from '../shared/commands/index.ts';
+import { docEngineOf } from '../shared/engine-menu.ts';
 import { displayKey } from '../shared/keys.ts';
 import type { PaletteManager } from './palette.ts';
+import type { BibPanelManager } from './bib-panel.ts';
 import { pickOpen, pickSave } from './prompt.ts';
-import { runRegistryCommand, setMenuFacts } from './registry-menu.ts';
+import { runRegistryCommand, setMenuEngine, setMenuFacts } from './registry-menu.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface CommandIpcContext {
   windows: WindowManager;
   palette: PaletteManager;
+  bibPanel: BibPanelManager;
 }
 
 /** An Electron accelerator (`CmdOrCtrl+Shift+N`) as a person reads it (⇧⌘N). */
@@ -40,7 +43,8 @@ export function menuItemsOf(menu: Electron.Menu | null): MenuItemInfo[] {
   const walk = (items: MenuItem[], ref: number[], trail: string[]): void => {
     items.forEach((it, i) => {
       if (it.type === 'separator' || !it.visible) return;
-      if (it.id?.startsWith('cmd:') || it.id?.startsWith('symbol:') || it.id === 'menu-insert') return;
+      // the registry's own and the snippet files' commands: the palette lists them itself
+      if (it.id?.startsWith('cmd:') || it.id?.startsWith('symbol:') || it.id?.startsWith('script') || it.id === 'menu-insert') return;
       // the system's own menus: nothing a person would type the name of
       if (it.role === 'services') return;
       const label = it.label.replace(/&/g, '');
@@ -109,13 +113,15 @@ export function registerCommandIpc(ctx: CommandIpcContext): void {
   });
 
   handle(COMMANDS_INVOKE.pickFile, async (record, purpose) => {
-    if (purpose !== 'graphics' && purpose !== 'input' && purpose !== 'include') throw new Error('refused: unknown file purpose');
+    if (purpose !== 'graphics' && purpose !== 'input' && purpose !== 'include' && purpose !== 'code') throw new Error('refused: unknown file purpose');
     const p = purpose as PickPurpose;
     const filters =
       p === 'graphics'
         ? [{ name: 'Graphics', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'eps', 'svg', 'mps'] }, { name: 'All files', extensions: ['*'] }]
-        : [{ name: 'TeX files', extensions: ['tex', 'ltx', 'sty', 'cls'] }, { name: 'All files', extensions: ['*'] }];
-    const title = p === 'graphics' ? 'Insert Graphics' : p === 'input' ? 'Insert \\input' : 'Insert \\include';
+        : p === 'code'
+          ? [{ name: 'All files', extensions: ['*'] }]
+          : [{ name: 'TeX files', extensions: ['tex', 'ltx', 'sty', 'cls'] }, { name: 'All files', extensions: ['*'] }];
+    const title = p === 'graphics' ? 'Insert Graphics' : p === 'input' ? 'Insert \\input' : p === 'code' ? 'Insert a File of Code' : 'Insert \\include';
     return pickOpen(windows.headless, 'insert-file', record.win, {
       title,
       buttonLabel: 'Insert',
@@ -148,5 +154,18 @@ export function registerCommandIpc(ctx: CommandIpcContext): void {
     const facts: DocFacts = { packages: packages.filter((p): p is string => typeof p === 'string' && PACKAGE.test(p)).slice(0, 300) };
     setMenuFacts(record, facts);
     ctx.palette.setFacts(record, facts);
+    ctx.bibPanel.setFacts(record, facts);
+  });
+
+  // Typeset → Engine shows what the window typesets (labels and a check mark only; what a choice
+  // writes is for main's own record of the window's document)
+  ipcMain.on(COMMANDS_SEND.docEngine, (event, raw: unknown) => {
+    let record: WindowRecord;
+    try {
+      record = sender(event);
+    } catch {
+      return;
+    }
+    setMenuEngine(record, record.project ? docEngineOf(raw) : null);
   });
 }

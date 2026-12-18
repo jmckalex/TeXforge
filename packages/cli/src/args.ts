@@ -64,13 +64,33 @@ export function resourcesOf(a: Args): SessionResources {
   return dir ? resourcesIn(dir) : developmentResources();
 }
 
-const ENGINES = ['pdflatex', 'pdftex', 'lualatex', 'luatex'] as const;
+const ENGINES = ['pdflatex', 'pdftex', 'lualatex', 'luatex', 'xelatex', 'xetex', 'latex'] as const;
 export type ProjectEngine = (typeof ENGINES)[number];
+
+/** A table of `.texforge.toml` (`[project]`), its lines up to the next table. */
+function tomlTable(toml: string, name: string): string {
+  return new RegExp(String.raw`^\s*\[${name}\]\s*(?:#.*)?$([\s\S]*?)(?=^\s*\[|(?![\s\S]))`, 'm').exec(toml)?.[1] ?? '';
+}
+
+/**
+ * The document's own entry in `.texforge.toml`'s `[engines]` table: a key is its path from the
+ * project's folder (`./` ignored), compared as a Mac's disk compares names (case and Unicode
+ * normalisation ignored), as the application does (packages/app shared/standalone.ts `fileEngine`).
+ */
+function fileEngine(toml: string, rel: string): string | undefined {
+  const key = (p: string): string => p.split('/').filter((x) => x !== '' && x !== '.').join('/').normalize('NFC').toLowerCase();
+  const want = key(rel);
+  for (const line of tomlTable(toml, 'engines').split('\n')) {
+    const m = /^\s*(?:"([^"\\]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=\s*"([^"]*)"/.exec(line);
+    if (m && key(m[1] ?? m[2] ?? m[3]!) === want) return m[4];
+  }
+  return undefined;
+}
 
 /**
  * The engine a project asks for, as the application finds it (packages/app main-file.ts):
- * `--engine`, else `.texforge.toml`'s `[project] engine`, else `% !TeX program = …` in the main
- * file's first lines, else pdfLaTeX.
+ * `--engine`, else the main file's own entry in `.texforge.toml`'s `[engines]`, else its
+ * `[project] engine`, else `% !TeX program = …` in the main file's first lines, else pdfLaTeX.
  */
 export function projectEngine(a: Args, root: string, mainFile: string): ProjectEngine {
   const known = (s: string | undefined): ProjectEngine | null => {
@@ -85,8 +105,9 @@ export function projectEngine(a: Args, root: string, mainFile: string): ProjectE
   }
   try {
     const toml = fs.readFileSync(path.join(root, '.texforge.toml'), 'utf8');
-    const project = /^\s*\[project\]\s*$([\s\S]*?)(?=^\s*\[|(?![\s\S]))/m.exec(toml)?.[1] ?? '';
-    const e = known(/^\s*engine\s*=\s*"([^"]*)"/m.exec(project)?.[1]);
+    const own = known(fileEngine(toml, path.relative(root, mainFile).split(path.sep).join('/')));
+    if (own) return own;
+    const e = known(/^\s*engine\s*=\s*"([^"]*)"/m.exec(tomlTable(toml, 'project'))?.[1]);
     if (e) return e;
   } catch {
     // no settings file
@@ -99,4 +120,33 @@ export function projectEngine(a: Args, root: string, mainFile: string): ProjectE
     // read later, with an error the session reports
   }
   return 'pdflatex';
+}
+
+const SHELL_ESCAPE = ['off', 'restricted', 'full'] as const;
+export type ShellEscapeLevel = (typeof SHELL_ESCAPE)[number];
+
+/**
+ * The shell-escape level the oracle's session is opened with (`tf fuzz`, docs/12 §2):
+ * `--shell-escape`, else the project's `.texforge.toml` `[build] shell-escape`, as the application
+ * reads it, else off (the oracle's default; the application's is restricted).
+ */
+export function projectShellEscape(a: Args, root: string): ShellEscapeLevel {
+  const known = (s: string | undefined): ShellEscapeLevel | null => {
+    const v = s?.trim().toLowerCase();
+    return (SHELL_ESCAPE as readonly string[]).includes(v ?? '') ? (v as ShellEscapeLevel) : null;
+  };
+  const given = a.str('shell-escape', '');
+  if (given) {
+    const e = known(given);
+    if (!e) throw new Error(`--shell-escape ${given}: one of ${SHELL_ESCAPE.join(', ')}`);
+    return e;
+  }
+  try {
+    const toml = fs.readFileSync(path.join(root, '.texforge.toml'), 'utf8');
+    const e = known(/^\s*shell-escape\s*=\s*"([^"]*)"/m.exec(tomlTable(toml, 'build'))?.[1]);
+    if (e) return e;
+  } catch {
+    // no settings file
+  }
+  return 'off';
 }

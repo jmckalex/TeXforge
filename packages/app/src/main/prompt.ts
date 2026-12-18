@@ -11,7 +11,7 @@
 
 import { dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 
-export type PromptPurpose = 'close' | 'main-file' | 'message' | 'link' | 'trust-programs' | 'trust-outside';
+export type PromptPurpose = 'close' | 'message' | 'link' | 'trust-programs' | 'trust-outside' | 'update' | 'trash';
 
 export interface PromptOptions {
   type: 'none' | 'info' | 'error' | 'question' | 'warning';
@@ -25,7 +25,7 @@ export interface PromptOptions {
 /** The test seam for questions: returns the index of the button "pressed". */
 export type PromptSeam = (purpose: PromptPurpose, options: PromptOptions) => number | Promise<number>;
 /** The test seam for file dialogs: returns the chosen path, or null for cancel. */
-export type PathSeam = (purpose: 'open-folder' | 'open-file' | 'export' | 'insert-file' | 'save-log', options: OpenDialogOptions | SaveDialogOptions) => string | null | Promise<string | null>;
+export type PathSeam = (purpose: 'open-folder' | 'open-file' | 'new-file' | 'export' | 'insert-file' | 'save-log' | 'import-snippets', options: OpenDialogOptions | SaveDialogOptions) => string | null | Promise<string | null>;
 
 interface Seams {
   texforgePromptSeam?: PromptSeam;
@@ -45,14 +45,14 @@ export async function ask(headless: boolean, purpose: PromptPurpose, win: Browse
 }
 
 /** An open dialog for one file or folder; its path, or null. */
-export async function pickOpen(headless: boolean, purpose: 'open-folder' | 'open-file' | 'insert-file', win: BrowserWindow | null, options: OpenDialogOptions): Promise<string | null> {
+export async function pickOpen(headless: boolean, purpose: 'open-folder' | 'open-file' | 'insert-file' | 'import-snippets', win: BrowserWindow | null, options: OpenDialogOptions): Promise<string | null> {
   if (headless) return (await (globalThis as Seams).texforgePathSeam?.(purpose, options)) ?? null;
   const result = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : (result.filePaths[0] ?? null);
 }
 
 /** A save dialog; the path, or null. */
-export async function pickSave(headless: boolean, purpose: 'export' | 'save-log', win: BrowserWindow | null, options: SaveDialogOptions): Promise<string | null> {
+export async function pickSave(headless: boolean, purpose: 'new-file' | 'export' | 'save-log', win: BrowserWindow | null, options: SaveDialogOptions): Promise<string | null> {
   if (headless) return (await (globalThis as Seams).texforgePathSeam?.(purpose, options)) ?? null;
   const result = win && !win.isDestroyed() ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
   return result.canceled || !result.filePath ? null : result.filePath;

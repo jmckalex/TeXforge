@@ -31,20 +31,62 @@ the editors keep their text throughout.
 As built (M6, `packages/app`):
 
 - **Control channel.** Main talks to the core only through the utility
-  process's parent port, with two messages: `connect` (a window id, the
-  project root main has granted that window, and one `MessagePort`) and
-  `disconnect`. No document data crosses it.
+  process's parent port, with three messages: `connect` (a connection id, the
+  project root main has granted the window, and one `MessagePort`),
+  `disconnect`, and `memory` (below), which the core answers with a report.
+  No document data crosses it. A window has a connection for each document
+  it keeps (a *slot*, `CorePortMessage.slot`; main's `core-host.ts` numbers
+  them); a `connect` on a slot replaces its session.
 - **The core enforces the grant.** Each connection may open a session only on
   the root main named in `connect`; an `open` naming any other folder is
   refused with a fatal diagnostic. A renderer therefore cannot point the core
   at a folder the user did not open.
 - **The seam.** The core hosts one session per connection behind
   `SessionHost` (`packages/protocol/src/host.ts`): `receive(ClientMessage)`,
-  `dispose()`, and an `emit` callback given at creation. The host owns the
+  `dispose()`, an optional `memory()` (below), and an `emit` callback given
+  at creation. The host owns the
   transport, so the same session can run in the app, behind `tf watch
   --serve`, or in a test. Until `@texforge/core` provides its session, a stub
   stands behind the seam (`packages/app/src/core/session-factory.ts` is the
   one line to change).
+- **Memory.** Every window keeps a session for each of the last four
+  documents it has shown (§4, "The document typeset"), all in the one core
+  process, and a session is large: the engine's linear memory, which only
+  grows, and its checkpoints (`06-checkpoints.md` §6). So the sessions of all
+  windows together have a budget, besides the count. While some window has
+  a hidden session, main sends `memory` every 5 s; the core answers with
+  each connection's `SessionMemory` (`memory()` on the seam: the engine's
+  memory and the checkpoint store's slabs, counted whole, and its compressed
+  checkpoints; O(1)). When the total passes the budget, main asks the windows
+  to let hidden sessions go (`release-session` with the slot), the one shown
+  least recently first across all windows, until the total is within; each
+  window tells main which slot it shows (`core.show`), and a shown
+  document's session never goes. The window drops it as one beyond the count
+  (`renderer/document-sessions.ts` `release`): shown again, the document is
+  typeset from the start. The logic is `main/session-memory.ts`.
+  The budget is a quarter of the machine's memory, at least 1 GiB and at most
+  8 GiB (`TEXFORGE_SESSION_BUDGET_MB` sets it, for tests): kept sessions are
+  a convenience, so they should never press the system into swapping, which
+  a quarter leaves room against, beside the shown sessions' growth and other
+  programs; above 8 GiB, typesetting a document again (seconds) costs less
+  than the memory. Measured (warm caches, one session each): pdfLaTeX
+  documents 190 to 320 MB (engine 128 MB; checkpoints 64 MB for a few pages,
+  192 MB for `book-300`); LuaLaTeX with an OpenType family (`fontspec`)
+  0.9 to 1.0 GB (engine 382 MB, checkpoints 512 to 640 MB); `book-300` under
+  LuaLaTeX 670 MB; XeLaTeX with `fontspec`, 28 pages, about 0.53 GB (engine
+  360 MB, its tables sized for Unicode; checkpoints 155 to 180 MB), as much
+  as LuaLaTeX for the same document. So with 8 GB of memory (a 2 GiB budget)
+  about two such LuaLaTeX documents are kept (three XeLaTeX ones of that
+  size), or six to ten pdfLaTeX ones; with 16 GB about four LuaLaTeX ones,
+  one window's worth. The figure is the session's own, not
+  the core process's resident size (`app.getAppMetrics()`): that also holds
+  what all sessions share (formats, the tree, fonts) and each session's pages
+  and objects (not counted: tens of MB, about 150 MB for `book-300`), and on
+  macOS it falls only some time after a session has gone, so judging by it
+  would let one session after another go for the same excess. Measured too:
+  the first LuaLaTeX run of a project, which builds luaotfload's font cache,
+  raised the core's resident size by about 3 GB, two more than the session
+  reports, and it stayed there.
 - **Who restarts.** Main does, not the renderer (`02-architecture.md` §1 says
   the renderer notices the port close and asks): main sees the utility
   process exit at once, also when no window has a port. Restarts back off
@@ -110,6 +152,25 @@ to do more than typeset.
 - **Updates** are signed, over HTTPS, through the platform's mechanism.
 - **Network.** The app makes no connection except: update checks, and package
   downloads after consent. No telemetry.
+  *As built:* the update check (`packages/app/src/main/updates.ts`) is one
+  GET of GitHub's public API for the repository's latest release
+  (`api.github.com/repos/jmckalex/TeXforge/releases/latest`), with the
+  User-Agent `TeXforge/<version>`, from an in-memory session of its own (no
+  cookies, no cache; the windows' session keeps refusing the network). It is
+  made when the user chooses Check for Updates… (the TeXforge menu on macOS,
+  Help elsewhere), and automatically about 30 s after the start and then at
+  most once a day (`checkForUpdates` in `settings.json`, on by default; the
+  time of the last automatic check and a skipped version in `updates.json`;
+  a packaged app only, since a development run's version is `0.0.0`).
+  The command answers in a dialog; the automatic check is silent unless a
+  newer version is out, and then shows a notice with Download (the release
+  page in the browser) and Skip This Version, in the focused window, the
+  welcome screen included (2026-12-18, the owner's decision: the check runs
+  once a day whatever is open; `update-check.ts` `noticeWindow`; the welcome
+  screen sits in the window's column under the notices strip, which stays
+  when a project opens there). The same IPC answers it, for a version this
+  process offered only. Nothing is downloaded or installed. Off the Mac, spelling's dictionaries are the other connection
+  (main/assist/spelling.ts).
 
 As built (M6):
 
@@ -292,11 +353,148 @@ As built (M6):
   never offered. *Project → Files Outside the Project…* lists the grants,
   each with *Remove*. A `.texforge.toml` key that tries to allow anything
   is ignored, with a warning.
+- **TikZ figures (2026-12-18).** The user setting `tikzFigures` in
+  `settings.json` (a boolean, default `true`; never a project's; applied at
+  once: every open project's build settings are sent again), shown in the
+  Settings window as *Save TikZ figures in the project folder*: `true` sends
+  `BuildSettings.figures: 'write'`, `false` `'memory'`
+  (`19-tikz-externalisation.md` §7). There is no project key, by the
+  owner's decision.
 - **Settings apply at once (app beta).** `settings.json` is watched; a change
   made by hand or by another window reaches every window without a restart.
   `.texforge.toml` is watched too, and its `[wrap]` table wins over the
   user's own wrap setting, key by key. *View → Wrap* writes the project's
   wrap mode to its `.texforge.toml`, changing that one key.
+  `editor.wrap.keepBreaks` (default `true`; *Project → Hard Wrap → Keep
+  Typed Line Breaks*) is the user's alone: a line break typed inside a
+  paragraph is marked with a tab at the end of its line and kept when the
+  paragraph is rewrapped (09-editor.md §3.2, §4.2).
+- **The Settings window (2026-12-17).** *TeXforge → Settings…* (⌘,; *Help →
+  Settings…*, Ctrl+, elsewhere) opens one window for the app
+  (`main/settings-window.ts`, page `src/settings/`, its own preload and IPC,
+  answered only for its page). Its form is made in main from the settings
+  themselves (`main/settings-form.ts`): every entry of
+  `defaultUserSettings()`, described by its entry in the help's
+  `SETTINGS_DOC` (label, help, and the `check` that `test/help.test.ts`
+  holds to the validation), grouped by the start of its path, with a control
+  for its type: a switch, a number with its range, a popup, a text field. Left
+  out: what TeXforge keeps for itself, the keys of commands (the Keyboard
+  Shortcuts page) and `tree.choice`, which nothing reads yet. A change applies
+  at once, with no OK button: main checks the value with
+  `sanitizeUserSettings`, as when the file is read, and writes it through the
+  store, whose listeners broadcast it as for an edit by hand. A refused value
+  is not written; the window marks the field with main's reason. The form
+  follows the store, so an edit by hand or a menu shows in it. *Open
+  settings.json* opens the file in the system's JSON program, as Settings…
+  did before. The store writes the settings over what the file held, so
+  entries it does not know (at the top, and inside `editor`, `editor.wrap`,
+  `ui`, `tree`) and the file's `version` are kept (`settingsToWrite`).
+- **Project Settings (2026-12-17).** *Project → Project Settings…* (a registry
+  command, greyed out without a project) opens a window of the project window
+  (`main/project-settings-window.ts`, the same page folder, its own preload
+  and IPC). Its form is made from `PROJECT_KEYS` (`main/project-settings.ts`):
+  the keys TeXforge reads in `.texforge.toml`, a value checked by the readers
+  themselves (`parseProjectToml`, the wrap package's `settingsFromWrapTable`);
+  the engines offered are `ASKED_ENGINES`, the main files the project's
+  documents of their own (`main-file.ts` `projectDocuments`). A change is
+  written by `main/toml-edit.ts`, which changes the one entry in place (or
+  adds it after the table's last entry, or the table at the end; *Not set*
+  removes it, and a table left bare), keeps every other byte, and refuses
+  forms it does not edit (dotted keys, inline tables, a file that is not
+  TOML) after checking that the result reads back as the old file with only
+  that change. The file is made only when a value is first set. Then the
+  project is read again (`refreshProject`, adopting a main file chosen there),
+  so the window's session follows. Main refuses any key outside
+  `PROJECT_KEYS`.
+- **Shell escape in Project Settings (2026-12-17).** `build.shell-escape`
+  (off, restricted, full) is a key of the form like the others: the window
+  writes what the project asks for, as a hand edit would. The permission to
+  run programs stays out of the file and out of the form: with `full` and no
+  permission the row says the project stays restricted, with **Allow
+  Programs…** beside it, and the programs line at the end has the same button
+  (or **Stop Allowing Programs**). The buttons send main an action name
+  (`PROJECT_ACTIONS`); main runs `requestTrust`, the very function the menu's
+  *Allow Programs for This Project…* runs (main's own question, then the
+  grant), or `stopPrograms`, each only when the menu item would be enabled.
+  Nothing else in the window touches the grants; `outsideFiles` is shown
+  only. e2e `settings` and beta gate 6 hold it.
+- **A document's own engine (2026-12-17).** `.texforge.toml`'s `[engines]`
+  table names an engine per document: keys are paths from the project's
+  folder with `/`, quoted (`"figures/plot.tex" = "latex"`), `./` taken out
+  (`shared/standalone.ts` `engineKey`); values are `ASKED_ENGINES`. Paths are
+  compared as the disk compares names, case and Unicode normalisation ignored
+  (`pathKey`, as file-ops.ts compares names). A bad key or value, or a second
+  key for one document, is a warning and ignored; a key for a file not in the
+  project is a warning. The engine of a document, strongest first: its
+  `[engines]` entry (`EngineSource` `toml-file`), `[project] engine`
+  (`toml`), a `% !TeX program` line (`magic`), what it needs (`plain`,
+  `package`, `pstricks`), the default (`engineFor`). `ProjectInfo.askedEngines`
+  carries both keys to the window, which chooses the engine of each document
+  it shows (`engineForFile`); main does the same for the document it opens
+  with and, on `refreshProject`, for the document the window has
+  (`main-file.ts` `documentEngine`). Project Settings' Document section has a
+  row per document (`engines:<path>`, *As the project* first, which takes the
+  entry out); past six documents, only those with an entry and those chosen
+  in *Add a file…* (`engines-add`, kept by main while the window is open).
+  The TOML editor writes a key that is not bare in quotes and treats a quoted
+  key with dots as one key; it renames a key in place (`renameTomlKey`).
+  Renaming a file or folder in the file list renames the `[engines]` keys
+  under it, and `[project] main` when it names the document or one inside the
+  folder (`moveProjectPaths`, through `file-ops.ts`
+  `followRenameInProjectFile`, from `windows.ts` `#followMove`); the window is
+  sent the project after it has followed the rename. A move to the Trash
+  leaves the key. The CLI (`tf watch`, `tf fuzz`) reads `[engines]` for the
+  main file too. Nothing in the table grants anything; it chooses engines
+  only.
+- **Typeset → Engine (2026-12-17)** sets the `[engines]` entry of the
+  document the focused window typesets, from the menu: radio items
+  *Automatic*, then each of `ASKED_ENGINES` with Project Settings' labels
+  (`ENGINE_LABELS`), LaTeX engines and plain TeX ones in two groups. They are
+  registry commands (`typeset.engine-<engine>`, `run: 'main'`, `Command.engine`;
+  no default keys), so the palette and the help's tables list them. The window
+  tells main what its status bar shows (`commands.docEngine`: the document, its
+  engine and source, and what *Automatic* would give it without the entry,
+  `shared/engine-menu.ts` `automaticEngine`), and `registry-menu.ts`
+  `setMenuEngine` builds the menu again when that changes; the checked item is
+  the entry's engine for `toml-file`, else *Automatic*, whose label says what
+  it resolves to and why ("Automatic: XeLaTeX, from % !TeX program",
+  "Automatic: LuaLaTeX, the project's engine"). A choice goes through Project
+  Settings' own writer (`ProjectSettingsManager.setDocumentEngine`, the same
+  queue and `projectSet` as the form's row for that document, making the file
+  if there is none); *Automatic* takes the entry out. Then `refreshProject`,
+  as after any change to the file: the window's session follows and an open
+  Project Settings window shows the value. A refusal (the file is not TOML)
+  is shown in main's message box. e2e `settings` holds it.
+- **An engine a run asked for (2026-12-18, the owner's decision: kept).**
+  When pdfTeX, chosen automatically (`mayFallBack`: source `default` or
+  `pstricks`), stops with one of the messages `shared/engine-fallback.ts`
+  reads (`runNeedOf`, `runNeedInLog`), the window typesets the document again
+  with the engine it names (`shell.ts` `#checkRun`, notice `engine-run`;
+  `EngineSource` `run`, *Automatic*'s label "Automatic: LuaLaTeX, for luacas,
+  from the last run"). The switch is remembered by main for the next window
+  on the project: `main/run-engines.ts` `RunEngineStore`, `run-engines.json`
+  beside the user settings, by the project folder's real path and document
+  (`RunSwitch`: engine, what asked for it, `preambleKey` of the document's
+  preamble then, a 53-bit hash of what stands before `\begin{document}` with
+  comments and spacing left out), sent by `project.runEngine` and handed to
+  each window in `ProjectInfo.runEngines`. Nothing goes into the project:
+  `.texforge.toml` is the user's. The window decides (`#afterRuns`): a switch
+  it made holds while it lives; one remembered is taken when the document is
+  shown only while its preamble's key is the same (read from the open buffer
+  or the disk), and is forgotten, here and in main, when the preamble has
+  changed (a run that still needs the engine switches again: one pdfTeX run
+  lost) or when the engine is no longer chosen automatically, that is, when
+  the user names one for the document (its `[engines]` entry, as Typeset →
+  Engine writes it, `[project] engine`, a program line) or the preamble scan
+  finds one itself. Choosing *Automatic* again after that starts with pdfTeX.
+  A rename in the file list moves the document's switch, a move to the Trash
+  drops it (`windows.ts` `#followMove`). Unit: `run-engines.test.ts`,
+  `engine-fallback.test.ts`; e2e `beta` (a new window starts with LuaLaTeX, a
+  changed preamble tries pdfTeX again, an engine chosen forgets).
+- **The side bar's width** is `ui.sidebarWidth`, in pixels (150–600,
+  default 230). The side bar's right edge is dragged to change it (the
+  arrow keys move it by 10 when the edge has the focus; a double click
+  gives back 230); the side bar never takes more than half the window.
 - **Autosave (app beta):** `editor.autosave` is `off`, `delay` (the default;
   `editor.autosaveDelayMs` after the last change) or `focus` (when the window
   loses focus). Closing a window or quitting with unsaved changes asks
@@ -310,10 +508,28 @@ As built (M6):
   changed by another program is reloaded if its buffer has no unsaved
   changes, and offered (*Keep Mine* / *Load from Disk*) if it has; the session
   is told the new text either way, as it is of a file deleted or created.
-- **The main file (app beta):** `[project] main` in `.texforge.toml`, else
-  the file that `% !TEX root` lines in the project point to, else the one
-  file with `\documentclass` and `\begin{document}`. If several could be,
-  the user is asked once and the answer is remembered for the folder.
+- **The document typeset:** main chooses the one a project opens with
+  (`main-file.ts`): `[project] main` in `.texforge.toml`, else the document
+  shown last time in the folder, else the file that `% !TEX root` lines point
+  to, else a document of its own by preference (named after the folder, then
+  `main.tex`, then the shallowest). Nothing is asked. The window then
+  typesets whichever document of its own has its tab shown (`shell.ts`
+  `#considerDocument`, judged by `shared/standalone.ts` from the buffer's
+  text); a part leaves it. Each document shown keeps its session, up to four
+  a window (`renderer/document-sessions.ts`, the least recently shown goes
+  first), so changing back is immediate: what the session sent is kept,
+  compacted to what shows the document as it stands
+  (`renderer/document-state.ts`), and given to the cleared panes again, its
+  epochs shifted past every epoch they have seen. The core runs every
+  session on one thread, so a hidden session is not sent the edits made
+  meanwhile; they are kept, per file, and sent when its document is shown
+  again. A change of engine or build settings starts a new session. Hidden
+  sessions also go when all windows' sessions together pass a memory budget
+  (§2, "Memory").
+  It tells main (`project.showDocument`), which makes it the record's main
+  file (Export's name, the folder for pasted images and bibliographies) and
+  remembers it. The panes and project tools see the project through
+  `renderer/document-api.ts`, with that document as its main file.
 - **Encodings recognised:** UTF-8 with or without a BOM; UTF-16 LE or BE with
   a BOM; anything else is read as ISO-8859-1, which maps every byte to one
   character and back, so a file of unknown 8-bit encoding is saved byte for
@@ -341,9 +557,9 @@ As built (M6):
 - Status bar: engine, phase (`typesetting`, `settling`, `settled`), pages,
   the last keystroke-to-page time (in development builds), wrap mode.
 - Command palette. Menus native on each platform.
-- Themes: light and dark for the interface; the preview has its own choice
-  (paper white, or inverted for night work, applied as a filter on the
-  bitmaps).
+- Themes: light and dark for the interface, the editor's colours with it
+  (docs/09 §7); the preview has its own choice (paper white, or inverted for
+  night work, applied as a filter on the bitmaps).
 
 The interface is plain web components or a small framework at the builder's
 choice (Solid, Preact or Lit; not a heavy one). The editor and the preview
@@ -358,7 +574,28 @@ the app beta, the CodeMirror editor (`packages/editor`) and the MuPDF viewer
 session's life, saving, the side bar (files, outline, problems) and the status
 bar. The side bar's files are a tree of folders, closed until opened (or
 until the active file is in one), each row with the icon Clew's explorer
-gives its name (`handover/file-icons.md`).
+gives its name (`handover/file-icons.md`). Its entries can be renamed in
+their rows (Return, or the context menu, which main builds natively:
+`main/file-menu.ts`), moved to the Trash (⌘⌫; `shell.trashItem`, asking only
+when an open file in it has unsaved changes) and made (New File…, New
+Folder). Main does each one (`main/file-ops.ts`: only in the project's own
+folders, links resolved; a link is renamed or trashed as the link) and
+tells its watcher the events are its own; the window follows (`shell.ts`
+`#moved`, `#trashEntry`): a renamed file's tab keeps its buffer, unsaved
+text and undo history, the document typeset is typeset under its new name
+from a new session, and the session is told the old paths are gone and is
+given the files under the new ones, since it keeps what it has read.
+`.texforge.toml` follows a rename (2026-12-18, the owner's decision): its
+`[project] main` and its `[engines]` keys that name the entry, or a document
+inside a renamed folder, are changed where they stand by the TOML editor
+(`main/toml-edit.ts`: comments and the rest of the file kept, the result read
+back), all or nothing, and written atomically
+(`project-settings.ts` `moveProjectPaths`, `file-ops.ts`
+`followRenameInProjectFile`). A file the editor refuses (a dotted
+`project.main`, an inline table, not TOML while naming the entry) or cannot
+write is left byte for byte as it was; the rename's answer then carries a
+`note` (`FileOpResult`), shown by the window as a notice saying the file still
+names the old path. Sources are not rewritten.
 Not yet: search in the side bar (since built, §5d), the command palette (since built, §5a), detaching a pane,
 the preview's own theme.
 
@@ -543,14 +780,23 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Graphics… | Insert → Figures and Tables |  |
 | Table… | Insert → Figures and Tables | ⌃⌘T |
 | Tabular… | Insert → Figures and Tables |  |
+| Listing (minted) | Insert → Code |  |
+| \\mintinline | Insert → Code |  |
+| \\inputminted… | Insert → Code |  |
+| Listing (listings) | Insert → Code |  |
+| \\lstinline | Insert → Code |  |
+| \\lstinputlisting… | Insert → Code |  |
 | \\label | Insert → References | ⌃⌘L |
 | \\ref | Insert → References | ⌃⌘R |
 | \\eqref | Insert → References |  |
 | \\cite | Insert → References | ⌃⌘K |
 | \\citep | Insert → References |  |
 | \\citet | Insert → References |  |
+| Cite from Bibliography… | Insert → References | ⌃⇧⌘B |
 | \\input… | Insert → Files |  |
 | \\include… | Insert → Files |  |
+| TeXforge Help | Help |  |
+| Report a Problem… | Help |  |
 | Command Palette… | Help | ⇧⌘P |
 | Keyboard Shortcuts | Help |  |
 | Hide Toolbar | View | ⌥⌘T |
@@ -562,6 +808,7 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Previous Tab | View | ⇧⌘[ |
 | Export PDF… | File | ⌥⌘E |
 | Tidy Table | Edit | ⌥⌘A |
+| Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
 | Typewriter Mode | View |  |
 | Check Spelling While Typing | Edit → Spelling |  |
@@ -569,11 +816,35 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Fit Width | View | ⌘9 |
 | Fit Page | View | ⌘8 |
 | Actual Size | View | ⌘0 |
+| Lock Horizontal Scrolling | View |  |
 | Two-Page Spread | View |  |
 | Two-Page Spread, First Page Alone | View |  |
 | Page Thumbnails | View | ⌥⌘P |
+| Session Inspector | View |  |
 | Show Changes from Git | View |  |
 | Word Count | Project |  |
+| Go to Line… | Edit | ⌘L |
+| Toggle Comment | Edit | ⌘/ |
+| Automatic | Typeset → Engine |  |
+| pdfLaTeX | Typeset → Engine |  |
+| LuaLaTeX | Typeset → Engine |  |
+| XeLaTeX | Typeset → Engine |  |
+| LaTeX (dvips) | Typeset → Engine |  |
+| pdfTeX (plain TeX) | Typeset → Engine |  |
+| LuaTeX (plain TeX) | Typeset → Engine |  |
+| XeTeX (plain TeX) | Typeset → Engine |  |
+| Project Settings… | Project |  |
+| Snippets Here… | Scripts | ⌥⌘J |
+| Why Didn’t It Expand? | Scripts |  |
+| Start Recording Macro | Scripts | ⌥⌘R |
+| Replay Macro | Scripts | ⌥⌘Y |
+| Replay Macro Several Times… | Scripts |  |
+| Replay Macro on Each Selected Line | Scripts |  |
+| Save Macro as Command… | Scripts |  |
+| Edit Snippets… | Scripts |  |
+| New Snippet from Selection… | Scripts |  |
+| Import Snippets… | Scripts |  |
+| Open Snippets Folder | Scripts |  |
 <!-- shortcuts:end -->
 
 ### 5b. The symbol palette
@@ -598,6 +869,76 @@ it only a table entry's id (checked against the table) and the tab name;
 the LaTeX that is inserted comes from the app's own table, never from the
 page.
 
+**The bibliography panel.** Insert → References → Cite from Bibliography…
+(⌃⇧⌘B; the book on the toolbar's references group) opens and closes a
+second child window of the same kind (`main/bib-panel.ts`,
+`src/bib-panel/`). It lists the entries of the `.bib` files the document
+names (`\bibliography`, `\addbibresource`; else the project's `.bib`
+files), as main reads them for citation completion
+(`main/assist/bib-service.ts`): names, year, title, where it appeared, and
+the key. Its list is `<bib-search>`, adapted from the bib-search web
+component (MIT licence) with the app's look: a search where every word is
+a case-blind regular expression and accents are optional, ticks kept
+across searches, All and None, and the citation command (`\cite`,
+natbib's `\citep` and `\citet`, biblatex's `\parencite`, `\textcite` and
+`\autocite`, `\nocite`, or the keys alone; the first choice follows the
+packages the document loads, then the one chosen last, `bibPanel` in
+settings.json with the window's place). Insert (or Return in the search
+field, or a double-click) cites the ticked entries in the order ticked, or
+the highlighted one: inside the braces of a citation command the keys join
+its list after the key the cursor is in, without repeats; elsewhere a new
+`\command{keys}` replaces the selection (`editor/src/cite.ts`). ↑ ↓ move
+the highlight, Shift-Return ticks, Escape clears the search and then gives
+the keyboard back. Opened, the panel's search field has the keyboard;
+after an Insert the keyboard goes back to the editor. It follows the
+files: a change on disk reaches it at once, another `\bibliography` name
+when the panel next takes the keyboard (or is opened again).
+
+Security as for the palette: its own preload (`bib-panel-preload.cjs`,
+`window.bibPanel` only), entries built as text (never HTML) since they come
+from the user's files, and main cites only keys of entries it served that
+panel, with a command from its list.
+
+**The help (as built).** *Help → TeXforge Help* (registry command
+`help.open`, `run: 'main'`; no key on a Mac, where ⇧⌘/ is the system's
+search of the Help menu; F1 elsewhere) opens one window for the whole app
+(`main/help.ts`), brought forward if already open. Its page, `help.html`,
+is made at build time (`src/help/build.ts`) from one Markdown file per
+section in `src/help/content/`; the keyboard-shortcut and settings tables
+are generated from the registry, `MENU_KEYS` and `defaultUserSettings()`,
+and every `[[Menu → Item]]` the text names is followed by its key and
+checked against the menus (`test/help.test.ts`, `test/smoke/help.e2e.ts`).
+The window is sandboxed and context-isolated with **no preload**, under the
+app's CSP; it navigates only within itself, and an http(s) link opens in
+the system's browser.
+
+**Report a Problem (as built).** *Help → Report a Problem…* (registry
+command `help.report-problem`, `run: 'main'`, no key) opens one small
+window for the whole app (`main/report.ts`, page `src/report/`), brought
+forward as it is if already open. Main gathers the facts when it opens
+(`shared/report.ts` `ReportFacts`): the version, the system and
+architecture (Rosetta said), the TeX installation as texdist's
+`findTexLive` finds it, without running kpsewhich, the core process's
+state and restarts, and from the window the command was chosen in its
+project's shell escape, program grant and outside-files mode, and the
+window's own account of its session, asked with `session-facts-wanted`
+and a nonce (its document, engine and engine source, last phase and
+failure, the message text of the errors shown, the number of warnings),
+1.5 s at most; a window that does not answer is reported as silent. Never
+the document's text, the log, or a diagnostic's file and line. The page
+shows a title, the user's own words ("What happened") and the details,
+all editable; the details are made in the page from the facts, with the
+home folder written `~` and, unless a box is ticked, the project folder
+as `<project>`, each project file's path, name and stem as `<file N>`, and
+other paths in a user's folders as `~/…` (`scrubber`). Nothing is sent:
+Copy writes the whole report to the clipboard through main; Open in
+GitHub hands the text to main, which makes the link to the repository's
+new-issue page (`issueLink`: under 8000 characters, cutting the details at
+a line and saying so, never the title or the user's words; refused when
+those alone are too long) and gives it to `shell.openExternal`. Security
+as for the palette: its own preload (`report-preload.cjs`,
+`window.report` only); the page never names a URL.
+
 ### 5c. Logs and problems
 
 **Typeset → Show Log** (⌥⌘L, and on the toolbar) opens the Log panel under
@@ -615,8 +956,12 @@ A **Problems** row can be opened (*More*) to show the lines of the log
 around it, TeX's own help and, for about twenty common errors, two plain
 sentences: what it means and what to try (`shared/tex-errors.ts`; a test
 typesets a sample of each and checks that the message is matched). *Show in
-Log* opens the log at the problem. Typeset → Next Problem and Previous
-Problem (⌘' and ⇧⌘') go from problem to problem in the source.
+Log* opens the log at the problem: the whole log of the run whose problems
+are listed (docs/03 §3, *Logs*), its line centred in the panel once the
+panel has its size, and centred again if that size changes while the panel
+settles, until the user scrolls (`renderer/log-panel.ts`). Typeset → Next
+Problem and Previous Problem (⌘' and ⇧⌘') go from problem to problem in the
+source.
 
 ### 5d. Find in Project, change marks, word count
 
@@ -774,7 +1119,14 @@ As built (packaging, stages 1 and 2; `handover/packaging.md`):
   arguments and file:// extra privileges off; asar integrity and
   app-from-asar-only on. `check.ts` reads them back.
 - **No auto-update** yet, so no update feed, no `latest-mac.yml`, no
-  blockmap.
+  blockmap. The app only checks for a newer release and opens its page
+  (§3, Network). Installing updates itself would need, with Electron's
+  `autoUpdater` (Squirrel.Mac) or `electron-updater`: a signed and
+  notarised `zip` of the app beside each disk image, published with the
+  release, and a feed naming the latest (`latest-mac.yml` with its SHA-512,
+  or a JSON feed for Squirrel); then the download in the background, the
+  signature's check against the running app's designated requirement, and
+  the swap on quit.
 
 ## 8. The command line
 

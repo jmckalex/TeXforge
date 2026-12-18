@@ -32,6 +32,8 @@ export interface Recorded {
   at: number;
   type: string;
   m: Record<string, unknown>;
+  /** The window's session it went to or came from (one per document it keeps; 0 the first). */
+  slot: number;
 }
 
 const RECORDER = (mitm: boolean): string => `
@@ -49,12 +51,13 @@ const RECORDER = (mitm: boolean): string => `
     if (m.type === 'files') return { type: 'files', changes: m.changes.map((c) => ({ file: c.file, version: c.version, edits: c.edits ? c.edits.length : undefined, whole: c.text !== undefined, deleted: c.deleted === true })) };
     return m;
   };
-  const record = (dir, m) => {
+  const record = (dir, m, slot = 0) => {
     const s = summary(m);
-    tf.log.push({ dir, at: performance.timeOrigin + performance.now(), type: s && s.type, m: s });
-    if (dir === 'in' && m && m.type === 'page') tf.lastPage[m.index] = m;
+    tf.log.push({ dir, at: performance.timeOrigin + performance.now(), type: s && s.type, m: s, slot });
+    // the pages kept are slot 0's (the window's first document); changes are every slot's
+    if (slot === 0 && dir === 'in' && m && m.type === 'page') tf.lastPage[m.index] = m;
     // a marker: the page the window rebuilds (renderer/dedup-receive.ts)
-    if (dir === 'in' && m && m.type === 'same-page' && tf.lastPage[m.index]) {
+    if (slot === 0 && dir === 'in' && m && m.type === 'same-page' && tf.lastPage[m.index]) {
       const { provisional, ...was } = tf.lastPage[m.index];
       tf.lastPage[m.index] = Object.assign(was, { epoch: m.epoch, label: m.label, box: m.box, versions: m.versions }, m.provisional ? { provisional: true } : {});
     }
@@ -72,17 +75,18 @@ const RECORDER = (mitm: boolean): string => `
     const d = ev.data;
     if (!d || d.type !== 'texforge:core-port' || ev.ports.length !== 1 || d.__recorded) return;
     const real = ev.ports[0];
+    const slot = d.slot || 0;
     if (!tf.mitm) {
-      real.addEventListener('message', (e) => record('in', e.data));
+      real.addEventListener('message', (e) => record('in', e.data, slot));
       const post = real.postMessage.bind(real);
-      real.postMessage = (m, t) => { record('out', m); return t ? post(m, t) : post(m); };
+      real.postMessage = (m, t) => { record('out', m, slot); return t ? post(m, t) : post(m); };
       return;
     }
     ev.stopImmediatePropagation();
     const ch = new MessageChannel();
-    tf.port = ch.port1;
-    real.onmessage = (e) => { record('in', e.data); ch.port1.postMessage(e.data); };
-    ch.port1.onmessage = (e) => { record('out', e.data); if (!tf.hold.includes(e.data && e.data.type)) real.postMessage(e.data); };
+    if (slot === 0) tf.port = ch.port1;
+    real.onmessage = (e) => { record('in', e.data, slot); ch.port1.postMessage(e.data); };
+    ch.port1.onmessage = (e) => { record('out', e.data, slot); if (!tf.hold.includes(e.data && e.data.type)) real.postMessage(e.data); };
     window.postMessage(Object.assign({}, d, { __recorded: true }), location.origin, [ch.port2]);
   }, true);
   tf.inject = (m) => { record('injected', m); tf.port.postMessage(m); };
@@ -151,7 +155,7 @@ export class App {
     return a;
   }
 
-  /** prompt.ts's seams, answering from `__answers` / `__paths`; and no browser, no Finder. */
+  /** prompt.ts's seams, answering from `__answers` / `__paths`; and no browser, no Finder, no other program. */
   async installSeams(): Promise<void> {
     await this.app.evaluate(({ shell }) => {
       const g = globalThis as unknown as Record<string, unknown> & { __prompts: unknown[]; __answers: Record<string, number>; __paths: Record<string, string | null>; __opened: string[]; __revealed: string[] };
@@ -172,6 +176,11 @@ export class App {
       shell.showItemInFolder = ((p: string) => {
         g.__revealed.push(p);
       }) as typeof shell.showItemInFolder;
+      // a file opened in its program (Settings → Open settings.json): recorded with the links
+      shell.openPath = (async (p: string) => {
+        g.__opened.push(p);
+        return '';
+      }) as typeof shell.openPath;
     });
   }
 

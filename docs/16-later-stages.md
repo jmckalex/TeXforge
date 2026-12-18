@@ -123,12 +123,9 @@ If the owner's documents need it, this moves to stage 1 as part of M9.
 
 ## 6. XeTeX
 
-No wasm build exists. XeTeX depends on HarfBuzz, ICU, FreeType, and on
-platform font APIs (fontconfig, or CoreText on macOS); the wasm build would
-use the fontconfig route with fonts served by the VFS. Its output is XDV,
-converted by `xdvipdfmx`, so the preview would need either `xdvipdfmx` run
-per page or an XDV page renderer. A project of its own; LuaLaTeX covers most
-of what XeTeX is used for.
+Done: tfxetex, XeTeX from mp-tikz-wasm's port with TeXforge's engine patches,
+fonts through fontconfig over the VFS (`10-tex-distribution.md` §5a), XDV made
+into PDF by the xdvipdfmx linked into the same module (`04-engine-abi.md`).
 
 ## 7. DVI documents
 
@@ -138,6 +135,12 @@ pages instead of PDF objects. mp-tikz-wasm has dvisvgm in wasm, so a `svg`
 page output (already a variant in the protocol) is the natural route; or
 `dvipdfmx` per page. PostScript specials (PSTricks) need a PostScript
 interpreter, which is where it stops being small.
+
+Done: the `latex` route. pdfTeX hands each DVI page over (`04-engine-abi.md`
+§7.10), mp-tikz-wasm's dvips and Ghostscript make it a one-page PDF in a
+worker (`10-tex-distribution.md` §6a), and the preview shows it when it is
+ready (`08-preview.md` §9). Still to do: `dvipdfmx` as a second route, and
+links between pages in the preview (a page's PDF has no target on another).
 
 ## 8. In the browser
 

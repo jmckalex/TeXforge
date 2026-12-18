@@ -111,6 +111,16 @@ describe('user settings', () => {
     expect(await readFile(file, 'utf8')).toBe(wrong);
   });
 
+  it('keep the side bar width within its bounds, whole pixels', () => {
+    expect(defaultUserSettings().ui.sidebarWidth).toBe(230);
+    expect(sanitizeUserSettings({ ui: { sidebarWidth: 312.4 } }).settings.ui.sidebarWidth).toBe(312);
+    for (const bad of [100, 900, '300', Number.NaN]) {
+      const { settings, problems } = sanitizeUserSettings({ ui: { sidebarWidth: bad } });
+      expect(settings.ui.sidebarWidth).toBe(230);
+      expect(problems).toContain('ui.sidebarWidth');
+    }
+  });
+
   it('let the renderer change only its own part', () => {
     const s = defaultUserSettings();
     const patch = { ui: { split: 0.3 }, trust: { '/x': { shellEscapeFull: true } }, recentProjects: ['/evil'] };
@@ -118,8 +128,22 @@ describe('user settings', () => {
     expect(s.ui.split).toBe(0.3);
     expect(s.trust).toEqual({});
     expect(s.recentProjects).toEqual([]);
-    // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits
-    expect(Object.keys(rendererView(s)).sort()).toEqual(['editor', 'keys', 'ui']);
+    // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits;
+    // `snippets`: what the window's snippets do (docs/18 §3.1)
+    expect(Object.keys(rendererView(s)).sort()).toEqual(['editor', 'keys', 'snippets', 'ui']);
+  });
+
+  it('leave snippets off until they are turned on, and tell the window', async () => {
+    expect(defaultUserSettings().snippets).toEqual({ enabled: false, autoExpand: true, builtin: true, project: true });
+    expect(rendererView(defaultUserSettings()).snippets?.enabled).toBe(false);
+    const s = await UserSettingsStore.load(dir);
+    expect(rendererView(s.get()).snippets?.enabled).toBe(false);
+    await writeFile(s.file, JSON.stringify({ version: 1, snippets: { enabled: true } }));
+    const on = (await UserSettingsStore.load(dir)).get();
+    expect(rendererView(on).snippets).toEqual({ enabled: true, autoExpand: true, builtin: true, project: true });
+    const patched = defaultUserSettings();
+    applyRendererPatch(patched, { snippets: { enabled: true } });
+    expect(rendererView(patched).snippets?.enabled).toBe(true);
   });
 });
 
@@ -143,6 +167,7 @@ bibliography = "auto"        # auto | bibtex | biber | none
     expect(settings).toEqual({
       main: 'book.tex',
       engine: 'lualatex',
+      engines: {},
       wrap: { mode: 'sentence', column: 80, table: { mode: 'sentence', column: 80, indent: 2 } },
       build: { shellEscape: 'restricted', bibliography: 'auto' },
     });
@@ -151,7 +176,7 @@ bibliography = "auto"        # auto | bibtex | biber | none
   it('warns about invalid values and unknown keys, and uses the defaults', () => {
     const { settings, warnings } = parseProjectToml(`
 [project]
-engine = "xelatex"
+engine = "context"
 colour = "blue"
 [wrap]
 mode = "justify"
@@ -164,8 +189,16 @@ shell-escape = "full"
     expect(settings.wrap.mode).toBe('fill');
     expect(settings.build.bibliography).toBe('auto');
     expect(warnings).toHaveLength(5);
-    expect(warnings.join('\n')).toMatch(/project\.engine.*xelatex/);
+    expect(warnings.join('\n')).toMatch(/project\.engine.*context/);
     expect(warnings.join('\n')).toMatch(/unknown table \[trust\]/);
+  });
+
+  it('takes XeLaTeX and XeTeX as written', () => {
+    for (const engine of ['xelatex', 'xetex']) {
+      const { settings, warnings } = parseProjectToml(`[project]\nengine = "${engine}"\n`);
+      expect(settings.engine).toBe(engine);
+      expect(warnings).toEqual([]);
+    }
   });
 
   it('reports a syntax error with its line, and carries on with defaults', () => {
@@ -183,9 +216,12 @@ describe('trust', () => {
     expect(denied.build.shellEscape).toBe('restricted');
     expect(denied.build.nativePrograms).toBe(false);
     expect(denied.warnings[0]).toMatch(/allowed to run programs/);
+    expect(denied.wantsPrograms).toMatch(/asks for full shell escape/);
     const allowed = effectiveBuild(full, true);
     expect(allowed.build.shellEscape).toBe('full');
     expect(allowed.build.nativePrograms).toBe(true);
+    expect(allowed.wantsPrograms).toBeUndefined();
+    expect(effectiveBuild(parseProjectToml('[build]\nshell-escape = "restricted"\n').settings, false).wantsPrograms).toBeUndefined();
   });
 
   it('a grant does not raise what the project asks for', () => {

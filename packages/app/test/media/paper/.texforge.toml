@@ -1,0 +1,7 @@
+# Shared by everyone who works on the paper
+[project]
+main = "main.tex"
+
+[wrap]
+mode = "fill"
+column = 72

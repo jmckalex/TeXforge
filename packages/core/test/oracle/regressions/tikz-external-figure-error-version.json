@@ -1,0 +1,41 @@
+{
+ "name": "tikz-external-figure-error-version",
+ "project": {
+  ".texforge.toml": "# TeXforge makes TikZ's figures at restricted shell escape, the application's default\n# (docs/19 \u00a72); `tf fuzz` opens the project at this level.\n[build]\nshell-escape = \"restricted\"\n",
+  "figures/README": "TikZ's figures go here: the prefix of \\tikzexternalize in main.tex. The\ncorpus keeps none; TikZ needs the folder to exist.\n",
+  "main.tex": "\\documentclass{article}\n% TikZ externalisation (docs/19): every picture is made into figures/ by a run of its own.\n\\usepackage{tikz}\n\\usetikzlibrary{external}\n\\tikzexternalize[prefix=figures/]\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyhead[L]{Pictures, made apart}\n% A named picture in the page head: one figure, shown on every page.\n\\fancyhead[R]{\\tikzsetnextfilename{mark}\\tikz[baseline=-0.5ex]\\fill[orange] (0,0) circle (0.8ex);}\n% A named picture used twice: made once, included twice.\n\\newcommand\\logo{\\tikzsetnextfilename{logo}\\begin{tikzpicture}[baseline=-0.6ex]\n  \\draw[blue] (0,0) circle (1ex);\n  \\fill[blue] (0,0) circle (0.4ex);\n\\end{tikzpicture}}\n\n\\begin{document}\n\\section{Shapes}\\label{sec:shapes}\nThe logo \\logo{} stands beside the text. Each picture below is typeset\nby a run of its own and included from the folder named by the prefix.\n\n\\tikzsetnextfilename{circle}\n\\begin{center}\n\\begin{tikzpicture}\n  \\draw (0,0) circle (1cm);\n  \\draw[->] (0,0) -- (1,0) node[right] {$r$};\n\\end{tikzpicture}\n\\end{center}\n\nA square in the line \\begin{tikzpicture}[baseline=-0.5ex]\\fill[blue] (0,0) rectangle (0.3,0.3);\\end{tikzpicture}\nwith text after it, so that its depth is read from its file.\n\n\\begin{figure}[ht]\n\\centering\n\\begin{tikzpicture}\n  \\draw[step=0.5, gray, very thin] (0,0) grid (4,2);\n  \\draw[thick, red] (0,0) .. controls (1,2) and (3,0) .. (4,2);\n\\end{tikzpicture}\n\\caption{A curve on a grid}\\label{fig:curve}\n\\end{figure}\n\nPictures are slow to typeset, and most of them do not change from one run\nto the next. Making each one apart, once, and including the result keeps a\nlong document quick to typeset. The figure is made again only when the\ncode of its picture changes; otherwise the file in the folder is used as\nit is. A picture without a name is numbered in the order it comes, so a\npicture added before it gives it a new name.\n\n\\newpage\n\\section{Again}\nThe logo again, \\logo, as Figure~\\ref{fig:curve} on page~\\pageref{fig:curve} showed.\n\n\\begin{tikzpicture}\n  \\fill[green, opacity=0.4] (0,0) rectangle (2,1);\n  \\fill[blue, opacity=0.4] (1,0.5) rectangle (3,1.5);\n\\end{tikzpicture}\n\n\\begin{tikzpicture}\n  \\foreach \\x in {0,...,4} \\draw[thick] (\\x,0) -- (\\x,{0.2*\\x*\\x});\n  \\node[below] at (2,0) {made on \\today};\n\\end{tikzpicture}\n\nText after the last picture.\n\\end{document}\n"
+ },
+ "main": "main.tex",
+ "seed": 1,
+ "events": [
+  {
+   "wait": 0,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 1930,
+   "to": 1930,
+   "insert": "\\begin{tikzpicture}\n  \\draw[step=0.5, gray, very thin] (0,0) grid (4,2);\n  \\draw[thick, red] (0,0) .. controls (1,2) and (3,0) .. (4,2);\n\\end{tikzpicture}"
+  },
+  {
+   "type": "settle"
+  },
+  {
+   "wait": 0,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 1592,
+   "to": 1592,
+   "insert": "n"
+  },
+  {
+   "wait": 0,
+   "type": "edit",
+   "file": "main.tex",
+   "from": 1592,
+   "to": 1593,
+   "insert": ""
+  }
+ ],
+ "convergent": false,
+ "shellEscape": "restricted"
+}

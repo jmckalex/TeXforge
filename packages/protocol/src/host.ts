@@ -32,6 +32,20 @@ export interface SessionHost {
   receive(message: ClientMessage): void;
   /** The client has gone. Stop all work, release everything; emit nothing after this. */
   dispose(): void | Promise<void>;
+  /**
+   * What the session holds now, for a host that limits the memory of the sessions it keeps
+   * (docs/11 §2, "Memory"). Cheap: called every few seconds. Optional; a session without it is
+   * not counted.
+   */
+  memory?(): SessionMemory;
+}
+
+/** The two large parts of a session's memory, in bytes. Its pages, objects and files are not counted. */
+export interface SessionMemory {
+  /** The engine's linear memory (a WebAssembly memory only grows). */
+  engine: number;
+  /** Its checkpoints: the slabs the store has taken, used or not, and the compressed ones. */
+  checkpoints: number;
 }
 
 export type SessionFactory = (context: SessionContext) => SessionHost;

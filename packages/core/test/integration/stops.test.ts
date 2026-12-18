@@ -91,6 +91,67 @@ Second \\x.
     r.session.dispose();
   });
 
+  it('a LaTeX error is placed by its first line (its message carries the lines the log puts under it)', { timeout: 300_000 }, async () => {
+    const main = `\\documentclass{article}\n\\begin{document}\nFirst.\n\\begin{abstarct}\nText.\n\\end{abstarct}\n\\end{document}\n`;
+    const r = await open(project('latex-error', { 'main.tex': main }));
+    const errors = r.diagnostics().filter((d) => d.severity === 'error');
+    expect(errors[0]!.message).toMatch(/^LaTeX Error: Environment abstarct undefined\.\n\nSee the LaTeX manual/);
+    const index = r.index();
+    const log = r.text(-3).split('\n');
+    expect(errors.map((d) => log[index.places.find((p) => p.order === d.order)!.line - 1])).toEqual(['! LaTeX Error: Environment abstarct undefined.', '! LaTeX Error: \\begin{document} ended by \\end{abstarct}.']);
+    r.session.dispose();
+  });
+
+  it('the logs of the run whose errors are listed, whole, after the cursor parks the engine on page 2 (a reposition)', { timeout: 300_000 }, async () => {
+    // Six pages, errors on pages 3 and 5. A cursor that jumps to page 2 makes the conductor take
+    // the engine back there and park it (#prepare): the same epoch, the same diagnostics at the
+    // client. The engine's own log is then cut before the errors; the served one must not be.
+    const para = 'Words of a paragraph that fills the page with ordinary text for the engine. '.repeat(12);
+    // (a loop on each page: engine time, so that checkpoints are far from most lines)
+    const busy = '\\count255=0 \\loop\\advance\\count255 by 1 \\ifnum\\count255<30000 \\repeat';
+    const page = (n: number, extra = '') => `\\section{Page ${n}}\n${busy}\n${para}\n\n${para}${extra}\n\n${busy}\n${para}\n\\newpage\n`;
+    const main = `\\documentclass{article}\n\\begin{document}\n\n${[1, 2, 3, 4, 5, 6].map((n) => page(n, n === 3 ? ' \\undefinedone' : n === 5 ? ' \\undefinedtwo' : '')).join('')}\\end{document}\n`;
+    const r = await open(project('parked', { 'main.tex': main }));
+    expect(r.status().phase).toBe('settled');
+    const errors = r.diagnostics().filter((d) => d.severity === 'error');
+    expect(errors.map((d) => d.line)).toEqual([main.slice(0, main.indexOf('\\undefinedone')).split('\n').length, main.slice(0, main.indexOf('\\undefinedtwo')).split('\n').length]);
+    const index = r.index();
+    const log = r.text(-3);
+    const terminal = r.text(-2);
+    expect(log).toMatch(/Output written on main\.pdf \(6 pages/);
+    expect(index.places.map((p) => log.split('\n')[p.line - 1])).toEqual(['! Undefined control sequence.', '! Undefined control sequence.']);
+
+    const c = r.session.conductor!;
+    const before = c.counts.repositions;
+    const epoch = c.epoch;
+    const diagnostics = r.msgs.filter((m) => m.type === 'diagnostics').length;
+    r.session.receive({ type: 'view', pages: { first: 0, last: 0 }, cursor: { file: 'main.tex', offset: main.indexOf('Page 2') + 40 }, follow: true });
+    await r.quiet();
+    expect(c.counts.repositions).toBeGreaterThan(before);
+    expect(c.epoch).toBe(epoch);
+    expect(r.msgs.filter((m) => m.type === 'diagnostics').length).toBe(diagnostics);
+    // the engine itself is parked on page 2: its log is cut before the errors
+    expect(r.session.host!.pages.length).toBeLessThan(6);
+    const after = r.index();
+    expect(after.logs.find((l) => l.num === -3)!.stamp).toBe(index.logs.find((l) => l.num === -3)!.stamp);
+    expect(after.logs.find((l) => l.num === -2)!.stamp).toBe(index.logs.find((l) => l.num === -2)!.stamp);
+    expect(r.text(-3)).toBe(log);
+    expect(r.text(-2)).toBe(terminal);
+    expect(after.places).toEqual(index.places);
+
+    // An edit is a new epoch: the log is the new run's, not the one kept for the park.
+    const at = main.indexOf(' \\undefinedone');
+    r.session.receive({ type: 'files', changes: [{ file: 'main.tex', version: 1, edits: [{ from: at, to: at + ' \\undefinedone'.length, insert: new Uint8Array(0) }] }] });
+    await r.quiet();
+    expect(r.status().phase).toBe('settled');
+    expect(r.diagnostics().filter((d) => d.severity === 'error')).toHaveLength(1);
+    const fixed = r.text(-3);
+    expect(fixed).toMatch(/Output written on main\.pdf \(6 pages/);
+    expect(fixed.match(/^! Undefined control sequence\.$/gm)).toHaveLength(1);
+    expect(r.index().places).toHaveLength(1);
+    r.session.dispose();
+  });
+
   it('a stop with nothing on the terminal says so; a loop is stopped with its place', { timeout: 300_000 }, async () => {
     const main = `\\documentclass{article}
 \\begin{document}

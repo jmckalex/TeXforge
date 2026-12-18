@@ -14,13 +14,15 @@ import type { ConductorOptions, OpenTiming } from '../conductor.ts';
 import { diagnosticOf } from '../conductor.ts';
 import type { KeystrokeTiming } from '../timings.ts';
 import { Session } from '../../session/session.ts';
-import type { EngineFactory } from '../../host/engine-host.ts';
+import type { EngineFactory, EngineHost } from '../../host/engine-host.ts';
 import type { TexTree } from '../../host/tree.ts';
 import { resolveDistribution } from '../../host/distribution.ts';
-import { engineFor } from '../../host/engines.ts';
+import { engineFor, enginePreviews } from '../../host/engines.ts';
 import { engineBuildId } from '../../host/format.ts';
 import { xxh64Hex } from '../../vfs/hash.ts';
 import { ensureLuaVar, luaVarDisk } from '../../host/luatex-var.ts';
+import { ensureXeVar } from '../../host/xetex-seed.ts';
+import { xeVarDisk } from '../../host/xetex-var.ts';
 import { defaultResources } from '../../host/resources.ts';
 import type { Tool } from '../../generation/tools.ts';
 import fs from 'node:fs';
@@ -45,7 +47,15 @@ import {
 } from './compare.ts';
 import type { Difference } from './compare.ts';
 import { cleanBuild, Reference } from './reference.ts';
+import { compareDviPages, compareDviSync, DviReference } from './dvi-check.ts';
+import { MadeCache } from '../dvi-delivery.ts';
+import { defaultDvips } from '../../session/dvips-route.ts';
+import type { DvipsFactory } from '../../session/dvips-route.ts';
 import type { ReferenceSpec } from './reference.ts';
+import { referenceFigures } from './figures.ts';
+import { figureOfKey } from '../../figures/figure-work.ts';
+import type { Distribution } from '../../host/distribution.ts';
+import type { Generation } from '../../generation/generation.ts';
 import { DEFAULT_NOW, isChange, projectFiles } from './script.ts';
 import type { EditScript, ScriptEvent } from './script.ts';
 
@@ -60,6 +70,8 @@ export interface ReplayFailure {
 }
 
 export interface ReplayOptions {
+  /** The `latex` route's converter (session/dvips-route.ts). Default `defaultDvips`. */
+  dvips?: DvipsFactory;
   /** The trees with formats. Default: the distribution's, with its format (resolveDistribution). */
   tree?: TexTree;
   /** The rerun-loop tools. Default: the distribution's when the tree is, else none. */
@@ -96,14 +108,25 @@ export interface ReplayOptions {
   capBytes?: number;
   /** LuaLaTeX's cache tree, a directory (luatex-var.ts). Default the data directory's, made and seeded first. */
   luaVar?: string;
+  /** XeTeX's cache tree, a directory (xetex-var.ts). Default the data directory's, made and filled first. */
+  xeVar?: string;
+  /**
+   * The distribution, for a script with shell escape (`EditScript.shellEscape`): its runner is the
+   * session's and the reference's. Default: the one the tree is resolved from.
+   */
+  distribution?: Distribution;
 }
 
 export interface ReplayResult {
   failures: ReplayFailure[];
   timings: KeystrokeTiming[];
   open: OpenTiming;
-  /** Checks made; `destinations`: names compared; `follows`: unasked forward replies compared. */
-  checks: { step: number; settled: number; convergent: number; destinations: number; follows: number };
+  /**
+   * Checks made; `destinations`: names compared; `follows`: unasked forward replies compared;
+   * `figures`: step checks not made because a TikZ figure was pending, `anew`: settled states
+   * compared with their TikZ figures made anew (docs/19 §5.5).
+   */
+  checks: { step: number; settled: number; convergent: number; destinations: number; follows: number; figures: number; anew: number };
   referenceBoots: number;
   events: number;
   messages: number;
@@ -128,11 +151,17 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
   const choice = engineFor(engineName);
   if (!choice.ok) throw new Error(choice.message);
   const format = choice.profile.format;
+  // Shell escape (docs/10 §6), and with it TikZ's figures (docs/19 §5.5): the session's runner is the
+  // distribution's; the reference's runs get the same, and figure jobs of their own.
+  const shellEscape = script.shellEscape ?? 'off';
+  let distribution = o.distribution;
   if (!tree) {
-    const d = await resolveDistribution({ bibliography: o.bibliography ?? 'auto', nativePrograms: o.nativePrograms === true, kinds: [format] });
+    const d = await resolveDistribution({ bibliography: o.bibliography ?? 'auto', nativePrograms: o.nativePrograms === true, kinds: [format], ...(shellEscape !== 'off' ? { shellEscape } : {}) });
     tree = d.tree;
     tools ??= d.tools;
+    distribution ??= d.distribution;
   }
+  if (shellEscape !== 'off' && !distribution) throw new Error(`replay: shell escape ${shellEscape} needs the distribution (ReplayOptions.distribution)`);
   tools ??= [];
   // LuaLaTeX: the session and the reference share one cache tree, made and seeded first.
   let luaVar: string | undefined;
@@ -140,7 +169,17 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
     const resources = defaultResources();
     luaVar = o.luaVar ?? (await ensureLuaVar({ resources, tree, buildId: engineBuildId(resources.engineDir, 'luatex') }));
   }
-  const preview = o.preview ?? true;
+  // XeTeX: the same, for fontconfig's cache (xetex-var.ts).
+  let xeVar: string | undefined;
+  if (choice.profile.kind === 'xetex') xeVar = o.xeVar ?? (await ensureXeVar({ resources: defaultResources(), tree }));
+  // XeTeX's preview needs a tfxetex with its preview back end (engines.ts enginePreviews).
+  const preview = o.preview ?? enginePreviews(defaultResources().engineDir, choice.profile.kind);
+  // The latex route: pages are made into PDF in the step that asks (so a replay does not depend on
+  // how long a conversion takes), and the clean run's pages through the same converter and made
+  // pages (dvi-check.ts).
+  const dvi = format === 'dvilatex';
+  const made = dvi ? new MadeCache() : null;
+  let dviRef: DviReference | null = null;
   const virtual = o.virtual ?? true;
   const clock: Clock = virtual ? new VirtualClock(0) : new RealClock();
   const check = o.check ?? 'both';
@@ -175,7 +214,7 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
   const now = script.now ?? DEFAULT_NOW;
   const client = new ClientView();
   const failures: ReplayFailure[] = [];
-  const checks = { step: 0, settled: 0, convergent: 0, destinations: 0, follows: 0 };
+  const checks = { step: 0, settled: 0, convergent: 0, destinations: 0, follows: 0, figures: 0, anew: 0 };
   let crashed: string | null = null;
 
   const session = new Session(
@@ -201,10 +240,22 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
       pollLimit: o.pollLimit,
       loopLimit: o.loopLimit,
       conductor: o.conductor,
-      store: o.capBytes !== undefined ? new PagedCheckpointStore({ zeroExcess: true, capBytes: o.capBytes }) : undefined,
+      // Compression in this thread at once on the virtual clock (a replay must not depend on how long
+      // the compressor's thread takes), in the session's worker thread on the real one.
+      store: new PagedCheckpointStore({ zeroExcess: true, maxColdRun: Infinity, compressor: virtual ? 'inline' : 'worker', ...(o.capBytes !== undefined ? { capBytes: o.capBytes } : {}) }),
       ...(luaVar ? { luaVar } : {}),
+      ...(xeVar ? { xeVar } : {}),
+      ...(made ? { dvips: o.dvips ?? defaultDvips, dvipsInline: true, dvipsCache: made } : {}),
+      // TikZ's figures: made before the run goes on (docs/19 §4.4), or in the background as the
+      // application makes them.
+      ...(shellEscape !== 'off' ? { distribution: distribution!, figureMode: script.figureMode ?? 'wait' } : {}),
     },
   );
+  const dviPages = async (r: EngineHost, label: string, n: number): Promise<Difference | null> => {
+    if (!session.converter) return { what: `${label}s`, detail: 'the session has no converter' };
+    dviRef ??= new DviReference(session.converter, made!);
+    return (await compareDviPages(client, r, dviRef, label)) ?? compareDviSync(client, n, r, label);
+  };
   // Files outside the project change on disk, and the session applies such a change in order with
   // the editor's, when it takes it up (Session.outsideChanged → the conductor's pending list). A
   // reference compared with the session mid-run reads them as the session has read them, the disk
@@ -242,10 +293,43 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
     engine: o.engine,
     pollLimit: o.pollLimit,
     loopLimit: o.loopLimit,
-    ...(luaVar ? { cache: luaVarDisk(luaVar) } : {}),
+    ...(luaVar ? { cache: luaVarDisk(luaVar) } : xeVar ? { cache: xeVarDisk(xeVar) } : {}),
     ...(ow ? { outside: { make: outsideMake, key: outsideKey } } : {}),
   };
+  if (shellEscape !== 'off') {
+    const level = shellEscape;
+    spec.figures = () =>
+      referenceFigures({
+        distribution: distribution!,
+        level,
+        now,
+        tree: tree!,
+        format,
+        ...(o.engine ? { engine: o.engine } : {}),
+        ...(spec.cache ? { cache: spec.cache } : {}),
+        ...(ow ? { outside: outsideMake } : {}),
+      });
+  }
   const ref = new Reference(spec);
+  /** The reference's diagnostics as the session shows them (its own figures' errors, FigureWork.shown). */
+  const refDiagnostics = (r: EngineHost, figures: Reference['figures']) => {
+    const vo = (f: string) => r.vfs.versionOf(f);
+    const out = [];
+    for (const x of r.diagnostics) {
+      const d = figures ? figures.shown(diagnosticOf(x, vo), r) : diagnosticOf(x, vo);
+      if (d) out.push(d);
+    }
+    return out;
+  };
+  /**
+   * A TikZ figure is asked for and not yet made, or made and not yet applied (docs/19 §4.4): the
+   * session shows the picture inline meanwhile, which no clean run does. No step check then.
+   */
+  const figurePending = (): boolean => {
+    const fw = session.figures;
+    if (!fw) return false;
+    return fw.busy || fw.landedCount > 0 || (session.host?.vfs.pendingTools.some((k) => figureOfKey(k) !== null) ?? false);
+  };
 
   const fail = (event: number, form: CheckForm, diff: Difference, journal?: string) => {
     failures.push({ event, form, diff, ...(journal ? { journal } : {}) });
@@ -300,15 +384,27 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
   // ---------------------------------------------------------------- checks
 
   const projectWorld = (): FileChange[] => session.host!.projectChanges();
+  // The text of a world, for the follow check: the cursor's line is looked up in the text the
+  // reference typeset, as the session looked it up in the text its pages came from (a change the
+  // session has not taken yet, say a whole-file write, is in neither).
+  const textIn = (world: FileChange[]) => (f: string): Uint8Array | null => {
+    const w = world.find((x) => x.file === f);
+    return w ? (w.text ?? null) : (text.get(f) ?? null);
+  };
 
   const stepCheck = async (event: number): Promise<boolean> => {
     const host = session.host;
     const c = session.conductor;
     if (!host || !c || host.status === 'none') return true;
+    if (figurePending()) {
+      checks.figures++;
+      return true;
+    }
     checks.step++;
     outsideView = 'session';
     const C = host.clockNow;
-    const r = await ref.use(projectWorld(), host.vfs.generation, C, host.status !== 'ready');
+    const world = projectWorld();
+    const r = await ref.use(world, host.vfs.generation, C, host.status !== 'ready');
     ref.runTo(C, host.status !== 'ready');
     const d = compareHosts(host, r);
     if (d) {
@@ -318,9 +414,11 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
     // What the client has is what a clean run has at the furthest point of this epoch.
     if (c.highWater > r.clockNow || (c.highWaterEnded && r.status === 'ready')) ref.runTo(c.highWater, c.highWaterEnded);
     const got = client.current();
-    const dp = preview
-      ? compareBundles(client.currentBundles(), r, 'delivered page') ?? compareClientSync(client, got.length, r, 'delivered page')
-      : comparePages(got, r.pages.slice(0, Math.max(got.length, c.deliveredUpTo)), 'delivered page');
+    const dp = dvi
+      ? await dviPages(r, 'delivered page', got.length)
+      : preview
+        ? compareBundles(client.currentBundles(), r, 'delivered page') ?? compareClientSync(client, got.length, r, 'delivered page')
+        : comparePages(got, r.pages.slice(0, Math.max(got.length, c.deliveredUpTo)), 'delivered page');
     if (dp) {
       fail(event, 'step', dp, journalDivergence(host, r));
       return false;
@@ -329,13 +427,12 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
       fail(event, 'step', { what: 'delivered page count', detail: `${got.length} current at the client / ${r.pages.length} shipped by the reference at clock ${r.clockNow} (high water ${c.highWater})` });
       return false;
     }
-    const vo = (f: string) => r.vfs.versionOf(f);
-    const dd = compareClientDiagnostics(engineDiagnostics(client.diagnostics), r.diagnostics.map((x) => diagnosticOf(x, vo)));
+    const dd = compareClientDiagnostics(engineDiagnostics(client.diagnostics), refDiagnostics(r, ref.figures));
     if (dd) {
       fail(event, 'step', dd);
       return false;
     }
-    const dz = preview ? (compareDestinations(client, r, got.length, checks) ?? compareFollow(client, r, (f) => text.get(f) ?? null, got.length, checks)) : null;
+    const dz = preview ? (compareDestinations(client, r, got.length, checks) ?? compareFollow(client, r, textIn(world), got.length, checks)) : null;
     if (dz) {
       fail(event, 'step', dz);
       return false;
@@ -357,14 +454,16 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
       return false;
     }
     const generation = host.vfs.generation;
-    const r = await ref.use(projectWorld(), generation);
+    const world = projectWorld();
+    const r = await ref.use(world, generation);
     ref.runToEnd();
     const got = client.current();
-    const dp = preview
-      ? (got.length !== r.pages.length ? { what: 'settled page count', detail: `${got.length} (session) / ${r.pages.length} (reference)` } : null) ??
-        compareBundles(client.currentBundles(), r, 'settled page') ??
-        compareClientSync(client, got.length, r, 'settled page')
-      : comparePages(got, r.pages, 'settled page');
+    const count = got.length !== r.pages.length ? { what: 'settled page count', detail: `${got.length} (session) / ${r.pages.length} (reference)` } : null;
+    const dp = dvi
+      ? (count ?? (await dviPages(r, 'settled page', got.length)))
+      : preview
+        ? count ?? compareBundles(client.currentBundles(), r, 'settled page') ?? compareClientSync(client, got.length, r, 'settled page')
+        : comparePages(got, r.pages, 'settled page');
     if (dp) {
       fail(event, 'settled', dp, journalDivergence(host, r));
       return false;
@@ -376,15 +475,14 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
         return false;
       }
     }
-    const vo = (f: string) => r.vfs.versionOf(f);
     const dd =
-      compareClientDiagnostics(engineDiagnostics(client.diagnostics), r.diagnostics.map((x) => diagnosticOf(x, vo))) ??
+      compareClientDiagnostics(engineDiagnostics(client.diagnostics), refDiagnostics(r, ref.figures)) ??
       compareClientDiagnostics(client.diagnostics.filter((x) => x.kind === 'tool'), c.toolDiagnostics);
     if (dd) {
       fail(event, 'settled', dd);
       return false;
     }
-    const dz = preview ? (compareDestinations(client, r, got.length, checks) ?? compareFollow(client, r, (f) => text.get(f) ?? null, got.length, checks)) : null;
+    const dz = preview ? (compareDestinations(client, r, got.length, checks) ?? compareFollow(client, r, textIn(world), got.length, checks)) : null;
     if (dz) {
       fail(event, 'settled', dz);
       return false;
@@ -403,6 +501,42 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
     }
     if (client.phase === 'failed' && r.status === 'finished' && r.history < 3) {
       fail(event, 'settled', { what: 'status', detail: `the session failed; the clean pass finished with history ${r.history}` });
+      return false;
+    }
+    return figuresAnew(event, generation);
+  };
+
+  /**
+   * TikZ's figures made anew (docs/19 §5.5, §9.3): seeded with the session's generation, the
+   * reference takes the figures in it as state (TikZ's MD5 rule), so a figure the session promoted
+   * that is not what its picture makes would pass the settled check. So the settled pages are also
+   * compared with a clean run from the generation without its figure files, every figure made by
+   * a job in the world as it is. Only where every such job made its figure: a job that made none
+   * (an error anywhere in the document) leaves TikZ the older picture, the MD5 rule's own case.
+   */
+  const anewRef: { ref: Reference | null } = { ref: null };
+  const figuresAnew = async (event: number, generation: Generation): Promise<boolean> => {
+    if (!spec.figures || dvi || client.phase !== 'settled') return true;
+    const paths: string[] = [];
+    for (const [p] of generation.entries()) {
+      const m = /^(\/p\/.+)\.md5$/.exec(p);
+      if (m) paths.push(p, `${m[1]}.pdf`, `${m[1]}.dpth`);
+    }
+    if (paths.length === 0) return true;
+    const anew = (anewRef.ref ??= new Reference(spec));
+    const r = await anew.use(projectWorld(), generation.without(paths));
+    anew.runToEnd();
+    if (!anew.figures!.allMade() || r.status !== 'finished') return true;
+    checks.anew++;
+    const got = client.current();
+    const dp =
+      got.length !== r.pages.length
+        ? { what: 'settled page count, figures made anew', detail: `${got.length} (session) / ${r.pages.length} (reference)` }
+        : preview
+          ? (compareBundles(client.currentBundles(), r, 'settled page, figures made anew') ?? compareClientSync(client, got.length, r, 'settled page, figures made anew'))
+          : comparePages(got, r.pages, 'settled page, figures made anew');
+    if (dp) {
+      fail(event, 'settled', dp, journalDivergence(session.host!, r));
       return false;
     }
     return true;
@@ -424,11 +558,12 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
         return false;
       }
       const got = client.current();
-      const dp = preview
-        ? (got.length !== cb.host.pages.length ? { what: 'convergent page count', detail: `${got.length} / ${cb.host.pages.length}` } : null) ??
-          compareBundles(client.currentBundles(), cb.host, 'convergent page') ??
-          compareClientSync(client, got.length, cb.host, 'convergent page')
-        : comparePages(got, cb.host.pages, 'convergent page');
+      const count = got.length !== cb.host.pages.length ? { what: 'convergent page count', detail: `${got.length} / ${cb.host.pages.length}` } : null;
+      const dp = dvi
+        ? (count ?? (await dviPages(cb.host, 'convergent page', got.length)))
+        : preview
+          ? count ?? compareBundles(client.currentBundles(), cb.host, 'convergent page') ?? compareClientSync(client, got.length, cb.host, 'convergent page')
+          : comparePages(got, cb.host.pages, 'convergent page');
       if (dp) {
         fail(event, 'convergent', dp);
         return false;
@@ -469,7 +604,7 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
     main: script.main,
     engine: engineName,
     settings: {
-      shellEscape: 'off',
+      shellEscape,
       bibliography: tools.length > 0 ? (o.bibliography ?? 'auto') : 'none',
       date: { fixed: now },
       ...(o.nativePrograms ? { nativePrograms: true } : {}),
@@ -591,12 +726,13 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
   }
 
   const c = session.conductor!;
+  anewRef.ref?.dispose();
   const result: ReplayResult = {
     failures,
     timings: c ? [...c.timings] : [],
     open: c?.open ?? { started: 0 },
     checks,
-    referenceBoots: ref.boots,
+    referenceBoots: ref.boots + (anewRef.ref?.boots ?? 0),
     events: events.length,
     messages: client.messages,
     clockMs: clock.now(),

@@ -1,8 +1,8 @@
 /**
  * The project tools in the real application (handover/project-tools.md): Find in Project with
  * replacements in an open and a closed file and their undo; the preview's fit width kept as the
- * pane resizes, the two-page spread with the first page alone, a thumbnail click, all
- * remembered for the project; change marks from git for an added, a changed and a deleted line
+ * pane resizes, the two-page spread with the first page alone, a thumbnail click, the
+ * horizontal lock, all remembered for the project; the side bar's width dragged and kept; change marks from git for an added, a changed and a deleted line
  * in a repository whose objects are in a packfile, a revert, and a commit made outside noticed;
  * the word count of the document, of a selection and of a section, and of inputs outside the
  * project in both modes of the user's `outsideFiles`; ⌘0, ⌘9, ⌘8 as the View menu says, with the
@@ -105,6 +105,13 @@ const phase = (): Promise<string | null> => a.page.getByTestId('status-phase').g
 const sent = (p: Page): Promise<Array<{ changes: Array<{ file: string; version: number; edits?: Array<{ insert: string }>; text?: string }> }>> =>
   p.evaluate(() => (window as unknown as { __tf: { files: never[] } }).__tf.files.slice());
 void (null as unknown as Debug);
+
+/** The View menu's checkboxes for the preview: they follow the focused window's preview. */
+const menuChecks = async (): Promise<string> => {
+  const ids = ['cmd:view.spread', 'cmd:view.spread-first-alone', 'cmd:view.thumbnails', 'cmd:view.horizontal-lock'];
+  const on = await Promise.all(ids.map(async (id) => ((await a.menuItem(id))?.checked ? 1 : 0)));
+  return `spread ${on[0]} first-alone ${on[1]} thumbnails ${on[2]} lock ${on[3]}`;
+};
 
 async function openFile(rel: string): Promise<void> {
   await a.path('open-file', path.join(proj, rel));
@@ -422,8 +429,10 @@ test('preview: fit width kept as the pane resizes, fit page, actual size; spread
   await waitUntil('fit width remembered', async () => ((await viewState()).zoom as { mode?: string } | undefined)?.mode === 'fit-width', 5_000);
 
   // two pages, the first alone on the right
+  assert.equal(await menuChecks(), 'spread 0 first-alone 0 thumbnails 0 lock 0');
   await a.clickMenu('cmd:view.spread-first-alone');
   await waitUntil('book spread', async () => (await viewer<string>(p, 'return v.controller.spread;')) === 'book');
+  await waitUntil('both spread items checked', async () => (await menuChecks()) === 'spread 1 first-alone 1 thumbnails 0 lock 0', 2_000);
   const boxes = await viewer<{ vw: number; b: Array<{ x: number; y: number; width: number }> }>(p, 'const l = v.controller.layout; return { vw: v.view.scroller.clientWidth, b: [0, 1, 2, 3].map((i) => l.box(i)) };');
   assert.ok(boxes.b[0]!.x >= boxes.vw / 2 - 1, `page 1 alone, on the right: ${JSON.stringify(boxes)}`);
   assert.equal(boxes.b[1]!.y, boxes.b[2]!.y, 'pages 2 and 3 side by side');
@@ -455,11 +464,114 @@ test('preview: fit width kept as the pane resizes, fit page, actual size; spread
     return r?.first === 0 && st.current.includes(0);
   }, 10_000);
   await waitUntil('thumbnails remembered', async () => (await viewState()).thumbnails === true, 5_000);
+  await waitUntil('thumbnails checked', async () => (await menuChecks()) === 'spread 1 first-alone 1 thumbnails 1 lock 0', 2_000);
   // the strip took width: fit width still fits
   await waitUntil('fit with the strip', async () => {
     const f = await fit();
     return f.mode === 'fit-width' && f.pageWidth * 2 + 12 <= f.viewport;
   }, 10_000);
+});
+
+test('preview: the horizontal lock keeps a zoomed page where it is across, scrolling only up and down; remembered', async () => {
+  const p = a.page;
+  const sc = (): Promise<{ left: number; top: number; max: number; overflow: string; lock: boolean }> =>
+    viewer(p, 'const e = v.view.scroller; return { left: e.scrollLeft, top: e.scrollTop, max: e.scrollWidth - e.clientWidth, overflow: getComputedStyle(e).overflowX, lock: v.controller.horizontalLock };');
+  const pressed = (): Promise<string | null> => p.getByTestId('viewer-hlock').getAttribute('aria-pressed');
+  await viewer(p, 'v.controller.setZoom(2.5); return null;');
+  await waitUntil('wider than the pane', async () => (await sc()).max > 200, 10_000);
+  await viewer(p, 'v.view.scroller.scrollLeft = 120; v.view.scroller.scrollTop = 400; return null;');
+  const box = (await p.getByTestId('viewer-scroll').boundingBox())!;
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  // the View menu's item is a checkbox that shows the lock, whichever way it was set
+  const menuChecked = async (): Promise<boolean | undefined> => (await a.menuItem('cmd:view.horizontal-lock'))?.checked;
+  // unlocked: a sideways wheel goes sideways
+  assert.equal(await pressed(), 'false');
+  assert.equal(await menuChecked(), false);
+  await p.mouse.wheel(80, 0);
+  await waitUntil('scrolled across', async () => (await sc()).left > 150, 5_000);
+
+  // locked (View menu): across stays, down still goes; the viewer's own jumps keep it too
+  await a.clickMenu('cmd:view.horizontal-lock');
+  await waitUntil('locked', async () => (await sc()).lock && (await pressed()) === 'true');
+  await waitUntil('checked in the menu', async () => (await menuChecked()) === true, 2_000);
+  const at = await sc();
+  assert.equal(at.overflow, 'hidden');
+  await p.mouse.wheel(80, 200);
+  await waitUntil('scrolled down', async () => (await sc()).top > at.top + 100, 5_000);
+  await sleep(200);
+  assert.equal((await sc()).left, at.left, 'not across');
+  // (the spread is the book's from the test before: page 4 starts a row)
+  await p.locator('[data-testid=viewer-thumb][data-index="3"]').click();
+  await waitUntil('page 4 near the top', async () => {
+    const r = await viewer<{ y: number; top: number; height: number }>(p, 'const e = v.view.scroller; return { y: v.controller.layout.box(3).y, top: e.scrollTop, height: e.clientHeight };');
+    return r.y >= r.top && r.y < r.top + r.height / 2;
+  }, 10_000);
+  assert.equal((await sc()).left, at.left, 'a thumbnail click goes down only');
+  await waitUntil('lock remembered', async () => (await viewState()).horizontalLock === true, 5_000);
+
+  // the toolbar's button unlocks, and locks again (left locked for the next test)
+  await p.getByTestId('viewer-hlock').click();
+  await waitUntil('unlocked', async () => !(await sc()).lock && (await sc()).overflow !== 'hidden');
+  await waitUntil('unchecked in the menu', async () => (await menuChecked()) === false, 2_000);
+  await p.getByTestId('viewer-hlock').click();
+  await waitUntil('locked again', async () => (await sc()).lock);
+  await waitUntil('checked in the menu again', async () => (await menuChecked()) === true, 2_000);
+  await a.clickMenu('zoom-fit-width');
+  await waitUntil('fit width remembered', async () => ((await viewState()).zoom as { mode?: string } | undefined)?.mode === 'fit-width', 5_000);
+});
+
+test('the View menu’s spread and thumbnails checkboxes follow the toolbar’s Two-up and Pages', async () => {
+  const p = a.page;
+  const spread = (): Promise<string> => viewer<string>(p, 'return v.controller.spread;');
+  assert.equal(await menuChecks(), 'spread 1 first-alone 1 thumbnails 1 lock 1');
+  await p.getByTestId('viewer-spread').click(); // a spread: off
+  await waitUntil('single', async () => (await spread()) === 'single');
+  await waitUntil('spread unchecked', async () => (await menuChecks()) === 'spread 0 first-alone 0 thumbnails 1 lock 1', 2_000);
+  await p.getByTestId('viewer-spread').click(); // on: two pages, the first not alone
+  await waitUntil('pairs', async () => (await spread()) === 'pairs');
+  await waitUntil('spread checked, first alone not', async () => (await menuChecks()) === 'spread 1 first-alone 0 thumbnails 1 lock 1', 2_000);
+  await p.getByTestId('viewer-thumbnails-toggle').click();
+  await waitUntil('thumbnails unchecked', async () => (await menuChecks()) === 'spread 1 first-alone 0 thumbnails 0 lock 1', 2_000);
+  // back as the next test wants them: the first page alone, the strip shown
+  await p.getByTestId('viewer-thumbnails-toggle').click();
+  await a.clickMenu('cmd:view.spread-first-alone');
+  await waitUntil('book again', async () => (await spread()) === 'book');
+  await waitUntil('all checked', async () => (await menuChecks()) === 'spread 1 first-alone 1 thumbnails 1 lock 1', 2_000);
+  await waitUntil('remembered', async () => (await viewState()).spread === 'book' && (await viewState()).thumbnails === true, 5_000);
+});
+
+test('the side bar is as wide as its edge is dragged; arrow keys; a double click gives the default back; remembered', async () => {
+  const p = a.page;
+  const width = (): Promise<number> => p.getByTestId('sidebar').evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const saved = (): Promise<unknown> => p.evaluate(() => (window as unknown as { texforge: { settings: { get(): Promise<{ ui: { sidebarWidth?: number } }> } } }).texforge.settings.get().then((s) => s.ui.sidebarWidth));
+  assert.equal(await width(), 230);
+  const edge = (await p.getByTestId('sidebar-edge').boundingBox())!;
+  const x = edge.x + edge.width / 2;
+  const y = edge.y + 200;
+  await p.mouse.move(x, y);
+  await p.mouse.down();
+  await p.mouse.move(x + 60, y, { steps: 4 });
+  await p.mouse.move(x + 110, y, { steps: 4 });
+  await p.mouse.up();
+  await waitUntil('wider', async () => Math.abs((await width()) - 340) <= 2, 5_000);
+  await waitUntil('saved', async () => Math.abs(Number(await saved()) - 340) <= 2, 5_000);
+  // not past the bounds: at least 150, at most half the window
+  await p.mouse.move(x + 110, y);
+  await p.mouse.down();
+  await p.mouse.move(x - 400, y, { steps: 4 });
+  await p.mouse.up();
+  await waitUntil('narrowest', async () => (await width()) === 150, 5_000);
+  await p.getByTestId('sidebar-edge').focus();
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowRight');
+  await waitUntil('arrow keys', async () => (await width()) === 170, 5_000);
+  await p.getByTestId('sidebar-edge').dblclick();
+  await waitUntil('the default again', async () => (await width()) === 230, 5_000);
+  // a width to come back with (the next test)
+  await p.getByTestId('sidebar-edge').focus();
+  for (let i = 0; i < 5; i++) await p.keyboard.press('ArrowRight');
+  await waitUntil('saved for the next launch', async () => (await saved()) === 280, 5_000);
 });
 
 // ---------------------------------------------------------------- inputs outside the project
@@ -554,6 +666,29 @@ async function setOutsideFiles(mode: 'allow' | 'ask'): Promise<void> {
   await writeFile(file, JSON.stringify(s, null, 2));
 }
 
+test('File → New File…: an empty file in the project, opened in a tab; one already there opened, not replaced', async () => {
+  const p = a.page;
+  const shown = (): Promise<string | null> => probe(p, (ed) => ed.file()).catch(() => null);
+  await a.path('new-file', path.join(proj, 'letter.tex'));
+  await a.clickMenu('new-file');
+  await waitUntil('letter.tex in the editor', async () => (await shown()) === 'letter.tex', 30_000);
+  assert.equal(await readFile(path.join(proj, 'letter.tex'), 'utf8'), '');
+  // an empty file is no document of its own: main.tex is still typeset
+  assert.equal(await p.getByTestId('status-engine').getAttribute('data-document'), 'main.tex');
+
+  await a.path('new-file', path.join(proj, 'chap2.tex'));
+  await a.clickMenu('new-file');
+  await waitUntil('chap2.tex in the editor', async () => (await shown()) === 'chap2.tex', 30_000);
+  assert.equal(await readFile(path.join(proj, 'chap2.tex'), 'utf8'), CHAP2, 'not replaced');
+
+  // cancelled: nothing made, nothing opened
+  await a.path('new-file', null);
+  await a.clickMenu('new-file');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await shown(), 'chap2.tex');
+  assert.deepEqual((await readdir(proj)).filter((f) => f.startsWith('untitled')), []);
+});
+
 test('the view comes back with the project', async () => {
   await a.close();
   a = await App.launch({ userData, warmFormats: true, settings: undefined });
@@ -562,8 +697,30 @@ test('the view comes back with the project', async () => {
   const p = a.page;
   await p.getByTestId('viewer').waitFor({ state: 'attached', timeout: 60_000 });
   await waitUntil('spread and strip restored', async () => {
-    const s = await viewer<{ spread: string; strip: boolean; mode: unknown }>(p, 'return { spread: v.controller.spread, strip: s.visible, mode: v.controller.zoomMode };').catch(() => null);
-    return s?.spread === 'book' && s.strip && s.mode === 'fit-width';
+    const s = await viewer<{ spread: string; strip: boolean; mode: unknown; lock: boolean; hidden: boolean }>(
+      p,
+      'return { spread: v.controller.spread, strip: s.visible, mode: v.controller.zoomMode, lock: v.controller.horizontalLock, hidden: getComputedStyle(v.view.scroller).overflowX === "hidden" };',
+    ).catch(() => null);
+    return s?.spread === 'book' && s.strip && s.mode === 'fit-width' && s.lock && s.hidden;
   }, 60_000);
+  assert.equal(await p.getByTestId('sidebar').evaluate((e) => Math.round(e.getBoundingClientRect().width)), 280, 'the side bar as wide as it was');
+  await waitUntil('the menu shows the view', async () => (await menuChecks()) === 'spread 1 first-alone 1 thumbnails 1 lock 1', 5_000);
+  await waitUntil('settled', async () => (await phase()) === 'settled', 240_000);
+});
+
+test('Open Folder, then at once one of its files: one window, the file shown in it', async () => {
+  await a.close();
+  a = await App.launch({ userData, warmFormats: true, settings: undefined });
+  await a.path('open-folder', proj);
+  await a.path('open-file', path.join(proj, 'chap1.tex'));
+  // both before the folder is open: the second finds no window with the project yet
+  await a.app.evaluate(({ Menu, BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]!;
+    Menu.getApplicationMenu()!.getMenuItemById('open-folder')!.click(undefined, win, undefined);
+    Menu.getApplicationMenu()!.getMenuItemById('open-file')!.click(undefined, win, undefined);
+  });
+  await waitUntil('chap1.tex in the editor', async () => (await probe(a.page, (ed) => ed.file()).catch(() => null)) === 'chap1.tex', 60_000);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1, 'no second window on the same project');
   await waitUntil('settled', async () => (await phase()) === 'settled', 240_000);
 });

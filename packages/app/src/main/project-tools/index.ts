@@ -18,13 +18,14 @@ import { PROJECT_TOOLS_INVOKE, type GitHeadReply, type ReplaceReply, type UndoRe
 import { listProjectFiles, normalizeFileId } from '../files.ts';
 import { checkRelative, isWithin } from '../paths.ts';
 import { realPathOf } from '../outside.ts';
+import { setMenuView } from '../registry-menu.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
 import { GitHost } from './git-host.ts';
 import { readInput } from './read-input.ts';
 import { replaceInFile, undoReplace, type ReplaceDone } from './replace.ts';
 import { emptyResponse, SearchHost } from './search-host.ts';
-import { ViewStateStore } from './view-state.ts';
+import { sanitizeViewState, ViewStateStore } from './view-state.ts';
 
 export interface ProjectToolsContext {
   windows: WindowManager;
@@ -170,10 +171,18 @@ export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): voi
     return gits.head({ root, roots, file: path.join(root, ...rel.split('/')), ...(known ? { known } : {}) });
   });
 
-  handle(PROJECT_TOOLS_INVOKE.viewState, (record) => views.get(record.project?.root ?? null));
+  // (the View menu's lock, spread and thumbnails items show the window's: setMenuView; what the
+  // project has not kept is the default until the renderer says otherwise)
+  handle(PROJECT_TOOLS_INVOKE.viewState, (record) => {
+    const v = views.get(record.project?.root ?? null);
+    setMenuView(record, { horizontalLock: false, spread: 'single', thumbnails: false, ...v.project });
+    return v;
+  });
   handle(PROJECT_TOOLS_INVOKE.setViewState, (record, raw) => {
     const p = (raw ?? {}) as { project?: unknown };
-    if (p.project !== undefined) views.set(record.project?.root ?? null, { project: p.project });
+    if (p.project === undefined) return;
+    views.set(record.project?.root ?? null, { project: p.project });
+    setMenuView(record, sanitizeViewState(p.project));
   });
 
   // A TeX input for the word count, outside the project only as the outside rule allows (read-input.ts).

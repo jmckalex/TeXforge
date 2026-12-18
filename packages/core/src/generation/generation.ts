@@ -106,6 +106,20 @@ export class Generation {
     return new Generation(files, held, nextId++);
   }
 
+  /**
+   * The next generation without these paths, as if no generation had held them: they resolve to
+   * the project folder again (a TikZ figure deleted or replaced on disk, docs/19 §6.5).
+   */
+  without(paths: Iterable<string>): Generation {
+    const files = new Map(this.#files);
+    const held = new Set(this.#held);
+    for (const p of paths) {
+      files.delete(p);
+      held.delete(p);
+    }
+    return new Generation(files, held, nextId++);
+  }
+
   /** Paths whose content differs between two generations, including added and removed ones. */
   static changedPaths(a: Generation, b: Generation): string[] {
     const out: string[] = [];

@@ -1,0 +1,2 @@
+TikZ's figures go here: the prefix of \tikzexternalize in main.tex. The
+corpus keeps none; TikZ needs the folder to exist.

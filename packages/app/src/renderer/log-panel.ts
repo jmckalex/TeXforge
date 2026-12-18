@@ -7,6 +7,11 @@
  *
  * It shows what log-source.ts has, and keeps showing the previous text until the new one has
  * come (nothing blinks).
+ *
+ * Show in Log (`showAt`) goes to its line only in the text the index lists now (`current`), not
+ * in an earlier text still shown, and centres it in the body once the body has its size: at once
+ * if it has it, and again whenever its size changes while the panel settles (AIM_MS, a
+ * ResizeObserver), unless the user has scrolled since.
  */
 
 import type { FileId } from '@texforge/protocol';
@@ -25,6 +30,9 @@ export interface LogPanelHost {
   changed(open: boolean): void;
   focusEditor(): void;
 }
+
+/** How long after Show in Log's line was reached a change of the body's size centres it again. */
+const AIM_MS = 1500;
 
 const FILTERS: Array<{ id: LogFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -61,6 +69,8 @@ export class LogPanel {
   #shown: { num: number; text: string; filter: LogFilter; query: string } | null = null;
   #parsed: { text: string; lines: LogLine[] } | null = null;
   #pendingLine: number | null = null;
+  /** The line Show in Log went to, centred again when the body's size changes (until `until`). */
+  #aim: { row: HTMLElement; until: number } | null = null;
 
   constructor(host: LogPanelHost) {
     this.#host = host;
@@ -98,6 +108,10 @@ export class LogPanel {
     close.addEventListener('click', () => this.toggle(false));
     this.#notice = h('div', { class: 'log-notice', hidden: true, 'data-testid': 'log-notice' });
     this.#body = h('div', { class: 'log-body', role: 'log', tabindex: 0, 'aria-label': 'Log text', 'data-testid': 'log-body' });
+    // the user's own scrolling ends the aim; a change of size (the panel laid out, the window
+    // resized, the header wrapped) centres the line again
+    for (const type of ['wheel', 'pointerdown', 'keydown'] as const) this.#body.addEventListener(type, () => (this.#aim = null), { passive: true });
+    new ResizeObserver(() => this.#centre()).observe(this.#body);
     this.element = h(
       'section',
       { class: 'log-panel', hidden: true, 'aria-label': 'Log', 'data-testid': 'log-panel' },
@@ -119,7 +133,11 @@ export class LogPanel {
     if (open) {
       this.#host.source.refresh();
       this.#update();
-    } else if (this.#current !== null) this.#host.source.unwant(this.#current);
+    } else {
+      this.#pendingLine = null;
+      this.#aim = null;
+      if (this.#current !== null) this.#host.source.unwant(this.#current);
+    }
     this.#host.changed(open);
     if (!open) this.#host.focusEditor();
   }
@@ -157,6 +175,8 @@ export class LogPanel {
         ...logs.map((l) => {
           const t = h('button', { class: 'log-tab', type: 'button', role: 'tab', 'aria-selected': 'false', 'data-num': String(l.num), 'data-testid': `log-tab-${l.kind}${l.failed ? '-failed' : ''}` }, tabTitle(l));
           t.addEventListener('click', () => {
+            this.#pendingLine = null;
+            this.#aim = null;
             this.#select(l.num);
             this.#render();
           });
@@ -187,8 +207,11 @@ export class LogPanel {
       this.#notice.hidden = false;
       this.#notice.textContent = `This log is ${(entry.size / 1048576).toFixed(1)} MB: shown are its first 256 KB and its last 768 KB; a line in the middle says how much was left out.`;
     } else this.#notice.hidden = true;
+    // Show in Log's line is a line of the text the index lists now: an earlier one, still shown
+    // until that has come, has other lines
+    const aiming = this.#pendingLine !== null && this.#host.source.current(num) === text;
     const same = this.#shown && this.#shown.num === num && this.#shown.text === text && this.#shown.filter === this.#filter && this.#shown.query === this.#query;
-    if (same && this.#pendingLine === null) return;
+    if (same && !aiming) return;
     if (!this.#parsed || this.#parsed.text !== text) this.#parsed = { text, lines: parseLog(text, this.#host.projectRoot()) };
     const atBottom = this.#body.scrollTop + this.#body.clientHeight >= this.#body.scrollHeight - 4;
     const keepTop = this.#shown?.num === num ? this.#body.scrollTop : null;
@@ -215,19 +238,39 @@ export class LogPanel {
         a.addEventListener('click', () => this.#host.reveal(link.file, link.line));
         row.append(a);
       }
-      if (this.#pendingLine === i + 1) target = row;
+      if (aiming && this.#pendingLine === i + 1) target = row;
       frag.append(row);
     });
     this.#body.replaceChildren(frag);
     this.#shown = { num, text, filter: this.#filter, query: this.#query };
+    if (aiming) this.#pendingLine = null;
     if (target) {
       const t = target as HTMLElement;
       t.classList.add('flash');
-      t.scrollIntoView({ block: 'center' });
-      this.#pendingLine = null;
+      this.#aim = { row: t, until: performance.now() + AIM_MS };
+      this.#centre();
     } else if (keepTop !== null && !atBottom) this.#body.scrollTop = keepTop;
     else if (keepTop === null || atBottom) this.#body.scrollTop = entry?.kind === 'terminal' || atBottom ? this.#body.scrollHeight : 0;
     if (this.#body.childElementCount === 0) this.#body.append(h('p', { class: 'log-empty' }, q ? `Nothing in this log matches “${this.#query}”.` : 'Nothing of this kind in this log.'));
+  }
+
+  /**
+   * Show in Log's line in the middle of the body, by scrolling the body alone (`scrollIntoView`
+   * scrolls every ancestor too). Not before the body has its size: the ResizeObserver calls this
+   * again when it has.
+   */
+  #centre(): void {
+    const aim = this.#aim;
+    if (!aim) return;
+    if (!aim.row.isConnected || performance.now() > aim.until) {
+      this.#aim = null;
+      return;
+    }
+    const b = this.#body;
+    if (b.clientHeight === 0) return;
+    const br = b.getBoundingClientRect();
+    const r = aim.row.getBoundingClientRect();
+    b.scrollTop += r.top - br.top - b.clientTop - (b.clientHeight - r.height) / 2;
   }
 
   #visibleText(): string {

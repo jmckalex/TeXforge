@@ -46,6 +46,23 @@ describe('treeRows', () => {
   test('no files, no rows', () => {
     expect(treeRows([], new Set(['x']))).toEqual([]);
   });
+
+  test('folders main lists are shown even when empty, in their places', () => {
+    expect(show(treeRows(files, new Set(['chapters', 'empty']), ['chapters', 'empty', 'empty/deeper', 'chapters/untitled folder']))).toEqual([
+      '> Build/',
+      'v chapters/',
+      '  > appendix/',
+      '  > untitled folder/',
+      '  intro.tex',
+      'v empty/',
+      '  > deeper/',
+      '> figures/',
+      'alpha.bib',
+      'main.tex',
+      'Zeta.tex',
+    ]);
+    expect(show(treeRows([], new Set(), ['only']))).toEqual(['> only/']);
+  });
 });
 
 test('ancestorFolders', () => {

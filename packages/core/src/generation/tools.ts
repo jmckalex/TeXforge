@@ -15,7 +15,8 @@ export interface ToolContext extends WorldView {
   /**
    * The finished run's transcript (`<job>.log`), which is not in the generation (no run reads
    * it). For a tool that, as latexmk does, learns from it what to run: imakeidx's further
-   * indexes ("Writing index file names.idx"). Absent where there is no run.
+   * indexes ("Writing index file names.idx"). Absent where there is no run; in an early run
+   * (`Rerun.runEarly`), the transcript so far.
    */
   readonly log?: Uint8Array | null;
 }

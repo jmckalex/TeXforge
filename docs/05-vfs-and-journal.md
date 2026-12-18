@@ -36,12 +36,16 @@ stable and a journal entry's answer can be compared with the world's later.
 in the project. They are not read. A path is *generated*, and resolved only
 through the overlay and the generation, never the disk, if it is
 `<jobname>.<ext>` for an extension in the generated set (`aux toc lof lot out
-log nav snm vrb idx ind ilg glo gls glg bcf run.xml blg synctex brf fls
-fdb_latexmk`, extensible in the project file), or any `.aux` file (which covers
+log nav snm vrb idx ilg glo glg bcf run.xml blg synctex brf fls fdb_latexmk`,
+extensible in the project file), or any `.aux` file (which covers
 `\include`d files without knowing which they are), or any path a generation has
-ever held. `<jobname>.bbl` is therefore a project file until a bibliography
-tool has produced one into a generation, so that a committed `.bbl` works
-without biber.
+ever held. A tool's finished output that a project may ship, `<jobname>.bbl`,
+`.ind` or `.gls`, is therefore a project file until a tool has produced one
+into a generation, so that a committed `.bbl` works without biber and a
+committed index or glossary works without the program that made it (xindex,
+xindy, or a document with `\printindex` and no `\makeindex`). A stale one left
+by a build outside TeXforge is read until TeXforge's own makeindex replaces it,
+as latexmk would read it.
 
 A path the overlay holds counts as generated only once a generation holds it.
 During a run the overlay shadows every layer anyway; if what the run wrote also
@@ -67,6 +71,25 @@ new version; the old one stays alive as long as a journal entry or a handle
 refers to it. Disk and tree files are read whole on first use and identified
 by content hash (xxhash64); tree files are assumed immutable for the life of a
 tree fingerprint (`10-tex-distribution.md` §2).
+
+Because a tree file cannot change while its fingerprint stands, the trees are
+read more lazily than the project:
+
+- a tree file's size is the disk's stat of it, so a lookup or a stat (of any
+  reason) does not read the file; it is read when it is opened;
+- a font file's bytes (`.otf .ttf .ttc .otc .pfb .pfa .afm .dfont`) are kept
+  only while among the recently used (64 MiB by default, never less than the
+  newest) or while a handle on the file is open, and are read again when wanted.
+
+Neither changes an answer: a tree file's size and bytes are the same whenever
+they are asked for, and no journal entry records a tree file's content (§2,
+below; a tree change invalidates from the tree's first entry, §4). Outside the
+project, a lookup (a `probe`, journalled as its kind) does not read the file
+either; a full stat there still reads it, since a change outside is found by
+comparing what was read with the disk. Scanning the font folders for
+luaotfload's name database, or a kpathsea search through a folder without an
+ls-R, otherwise held every font file whole: 3.2 GB for TeX Live's and a Mac's
+fonts.
 
 Read handles on world files do not pin a version. After a rollback the handle
 continues, from its saved position, in the *current* version of the file. This
@@ -120,7 +143,9 @@ whether it existed).
   the run (a whiteout in the overlay); `rename` of a world file copies it into
   the overlay, which is a read of all of it. Neither touches the project.
 
-Nothing in the overlay is written to the project folder. The cache keeps the
+Nothing in the overlay is written to the project folder, with one exception:
+TikZ's figures, made by TeXforge's figure jobs, saved at a settled state
+under the rules of `19-tikz-externalisation.md` §6. The cache keeps the
 last settled generation per project so that a reopened project starts with
 correct cross-references.
 
@@ -141,6 +166,7 @@ engine's `tf.clock` when it happened, and one of:
 | `clock` | the value of `tf.now` | the value changing |
 | `lookup` | a kpathsea search that went to a tree: name, format, result | any tree's fingerprint changing |
 | `tool` | a shell-escape request: command, input fingerprints, outputs | an input changing |
+| `tool`, pending | a request whose answer is not ready (a TikZ figure being made): its only input a key, `figure:<name>`, that is not a path | its answer landing (`Vfs.toolChanged`), nothing else |
 
 A `list` of the project folder is invalidated by any new name in it, the
 first `.aux` included. kpathsea's case-insensitive fallback
@@ -667,13 +693,34 @@ A tool is a function from input files to output files, run between passes.
 | biber (native) | the `.bcf` or a `.bib` changed | `.bcf`, `.bib` | `.bbl`, `.blg` |
 | makeindex (`makeindex.wasm`) | the `.idx` changed (also `.glo`, `.nlo` with their styles) | `.idx`, `.ist` | `.ind`, `.ilg` |
 | others | a shell-escape request recorded in the journal (`10-tex-distribution.md` §6) | as recorded | as recorded |
+| TikZ figure jobs | a figure request with no valid result (`19-tikz-externalisation.md` §4) | the world as the run saw it at the request | `<N>.pdf`, `<N>.dpth`, into the overlay when the request is asked again |
+
+While a figure request is pending, the candidate generation leaves out the
+figure's `.md5` (`Vfs.candidateOutputs`), and nothing settles until no
+request is pending (`19` §4.6).
 
 Which bibliography tool: `biber` if a `.bcf` is written, else BibTeX if the
 `.aux` has `\bibdata`. The project file can force either or neither.
 
+BibTeX runs on the job's `.aux` and, as latexmk does, on each further `.aux`
+the run wrote (its transcript's `\openoutN = `name.aux'.` lines) that has a
+`\bibdata` of its own and is not read with the job's through `\@input` (an
+`\include`d file's is): multibib's `\newcites`, bibunits and bibtopic each
+write one, and read its `.bbl`. The early run of §6 "Citations" has the
+transcript so far: multibib's files, opened in the preamble, are in it; one
+opened after the citation (a later bibunit) is run at the run's end.
+
 A tool's inputs are fingerprinted the way latexmk does it: the lines of the
 `.aux` that matter to BibTeX, not the whole file, so that a moved page number
 does not rerun BibTeX.
+
+When BibTeX cannot open a database or style file it names, its `.bbl` is
+not taken, as latexmk does not run it then: a `.bbl` already there (the
+project's own, or an earlier run's) is kept, with a warning naming the
+missing files, so that a project that ships its `.bbl` without the `.bib` it
+was made from, as arXiv's sources often do, keeps its references; with no
+`.bbl`, the document has no bibliography rather than an empty one, and
+BibTeX's errors are reported.
 
 Tools read through the VFS (the wasm ones directly; native ones from a
 scratch directory the tool runner fills and empties) and their outputs go

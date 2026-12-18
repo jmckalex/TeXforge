@@ -1,6 +1,6 @@
 /**
  * The Insert menu's commands (docs/11 §5a): sectioning, text, mathematics, lists and
- * environments, figures and tables, references, files. Most are `run: 'insert'` (a template the
+ * environments, figures and tables, code, references, files. Most are `run: 'insert'` (a template the
  * editor inserts); the ones that ask something first (a file, a size, a name) are window
  * commands in renderer/commands/handlers.ts.
  *
@@ -44,6 +44,7 @@ const text = at('Text');
 const math = at('Mathematics');
 const lists = at('Lists and Environments');
 const floats = at('Figures and Tables');
+const code = at('Code');
 const refs = at('References');
 const files = at('Files');
 
@@ -171,6 +172,18 @@ export const INSERT_COMMANDS: Command[] = [
   }),
   win('tabular', 'Tabular…', { ...floats, group: 'tables' }, { toolbar: { group: 'floats', dropdown: true, order: 11 }, detail: 'A tabular of the size you pick' }),
 
+  // Program code (docs/17). The code is not indented: a listing keeps its spaces.
+  ins('minted', 'Listing (minted)', { template: '\\begin{minted}{${1:python}}\n${2}\n\\end{minted}', block: true, wrap: 2, package: 'minted' }, { ...code, group: 'minted' }, {
+    detail: 'Highlighted code; minted runs latexminted, which TeXforge answers itself under restricted shell escape',
+  }),
+  ins('mintinline', '\\mintinline', { template: '\\mintinline{${1:python}}{${2}}', wrap: 2, package: 'minted' }, { ...code, group: 'minted' }, { detail: 'Highlighted code in a line of text' }),
+  win('inputminted', '\\inputminted…', { ...code, group: 'minted' }, { detail: 'A file of code you choose, highlighted' }),
+  ins('lstlisting', 'Listing (listings)', { template: '\\begin{lstlisting}[language=${1:Python}]\n${2}\n\\end{lstlisting}', block: true, wrap: 2, package: 'listings' }, { ...code, group: 'listings' }, {
+    detail: 'Code typeset by the listings package, which needs no shell escape',
+  }),
+  ins('lstinline', '\\lstinline', { template: '\\lstinline|${1}|', package: 'listings' }, { ...code, group: 'listings' }, { detail: 'Code in a line of text, with listings' }),
+  win('lstinputlisting', '\\lstinputlisting…', { ...code, group: 'listings' }, { detail: 'A file of code you choose, with listings' }),
+
   ins('label', '\\label', { template: '\\label{${1}}' }, { ...refs, group: 'refs' }, { key: cc('l'), toolbar: { group: 'references', dropdown: true, order: 1 } }),
   ins('ref', '\\ref', { template: '\\ref{${1}}', complete: true }, { ...refs, group: 'refs' }, { key: cc('r'), toolbar: { group: 'references', dropdown: true, order: 2 } }),
   ins('eqref', '\\eqref', { template: '\\eqref{${1}}', complete: true, package: 'amsmath' }, { ...refs, group: 'refs' }, {
@@ -187,6 +200,15 @@ export const INSERT_COMMANDS: Command[] = [
     showsWith: 'natbib',
     detail: 'natbib: Author (year)',
   }),
+  {
+    id: 'insert.bibliography',
+    title: 'Cite from Bibliography…',
+    run: 'main',
+    menu: { ...refs, group: 'panel' },
+    key: ccs('b'),
+    toolbar: { group: 'references', icon: 'bibliography', order: 90 },
+    detail: 'The bibliography panel: search the .bib files the document names and cite entries at the cursor',
+  },
 
   win('input', '\\input…', files, { toolbar: { group: 'references', dropdown: true, order: 20 }, detail: '\\input of a file you choose' }),
   win('include', '\\include…', files, { toolbar: { group: 'references', dropdown: true, order: 21 }, detail: '\\include of a file you choose' }),

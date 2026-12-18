@@ -33,6 +33,8 @@ const ICONS: Record<string, Shape[]> = {
   environment: [{ path: 'M5.5 2.5c-2 0-2 1-2 2.5v1.5c0 1-.5 1.5-1.5 1.5 1 0 1.5.5 1.5 1.5V11c0 1.5 0 2.5 2 2.5M10.5 2.5c2 0 2 1 2 2.5v1.5c0 1 .5 1.5 1.5 1.5-1 0-1.5.5-1.5 1.5V11c0 1.5 0 2.5-2 2.5', width: 1.2 }],
   figure: [{ rect: [1.5, 2.5, 13, 11], r: 1.5 }, { circle: [5.5, 6, 1.4], fill: true }, { path: 'M2 12l4-3.5 3 2.5 2.5-2 3 3', width: 1.2 }],
   table: [{ rect: [1.5, 2.5, 13, 11], r: 1 }, { path: 'M1.5 6h13M1.5 9.5h13M6 2.5v11M10.5 2.5v11', width: 1 }],
+  // a book standing open at its spine, lines of text on the right page
+  bibliography: [{ path: 'M8 4c-1.5-1.3-3.7-1.6-6-1.3v9.6c2.3-.3 4.5 0 6 1.3 1.5-1.3 3.7-1.6 6-1.3V2.7c-2.3-.3-4.5 0-6 1.3zM8 4v9.6', width: 1.2 }, { path: 'M9.8 6.2h2.6M9.8 8.4h2.6', width: 1 }],
   references: [{ path: 'M6.5 9.5l3-3M7 4.5l1.3-1.3a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.3 1.3a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8', width: 1.3 }],
   log: [{ path: 'M3.5 1.5h6l3 3v10h-9z', width: 1.2 }, { path: 'M5.5 7h5M5.5 9.5h5M5.5 12h3', width: 1.1 }],
   export: [{ path: 'M8 10V2M5 4.5L8 1.5l3 3', width: 1.3 }, { path: 'M3 7.5v6h10v-6', width: 1.3 }],

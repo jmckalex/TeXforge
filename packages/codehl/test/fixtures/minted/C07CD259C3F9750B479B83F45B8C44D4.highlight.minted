@@ -1,0 +1,7 @@
+\begin{MintedVerbatim}[commandchars=\\\{\}]
+\PYG{k+kn}{import}\PYG{+w}{ }\PYG{n+nn}{math}
+\PYG{c+c1}{\PYGZsh{} A comment with \PYGZdl{}x\PYGZca{}2\PYGZdl{} and \PYGZob{}braces\PYGZcb{}}
+\PYG{k}{def}\PYG{+w}{ }\PYG{n+nf}{area}\PYG{p}{(}\PYG{n}{r}\PYG{p}{:} \PYG{n+nb}{float}\PYG{p}{)} \PYG{o}{\PYGZhy{}\PYGZgt{}} \PYG{n+nb}{float}\PYG{p}{:}
+\PYG{+w}{    }\PYG{l+s+sd}{\PYGZdq{}\PYGZdq{}\PYGZdq{}Docstring.\PYGZdq{}\PYGZdq{}\PYGZdq{}}
+    \PYG{k}{return} \PYG{n}{math}\PYG{o}{.}\PYG{n}{pi} \PYG{o}{*} \PYG{n}{r} \PYG{o}{**} \PYG{l+m+mi}{2}  \PYG{c+c1}{\PYGZsh{} 50\PYGZpc{} done \PYGZti{} \PYGZsq{}q\PYGZsq{} \PYGZdq{}dq\PYGZdq{} \PYGZam{} \PYGZlt{}tag\PYGZgt{} \PYGZsh{}hash}
+\end{MintedVerbatim}

@@ -12,10 +12,11 @@
  */
 
 import {
-  bracketMatching, foldGutter, foldKeymap, foldService, HighlightStyle, LanguageSupport, StreamLanguage, syntaxHighlighting,
-  type StreamParser, type StringStream,
+  bracketMatching, ensureSyntaxTree, foldGutter, foldKeymap, foldService, HighlightStyle, LanguageSupport, ParseContext, StreamLanguage, StringStream,
+  syntaxHighlighting, syntaxTree, type StreamParser,
 } from '@codemirror/language';
-import { EditorSelection, RangeSetBuilder, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { Tree, type NodeProp } from '@lezer/common';
+import { EditorSelection, Facet, RangeSetBuilder, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Tag, tags as t } from '@lezer/highlight';
 import { harvestEnvironments, HARVEST_KEY_RE, predicatesFor, tables } from '@texforge/wrap';
@@ -31,6 +32,8 @@ const KEYWORDS = new Set([
 ]);
 
 interface TexState {
+  /** The line being read, from 1 (for `dollarFields`, which name a field by its line). */
+  line: number;
   /** Mathematics in force: '' none, '$', '$$', '\\(', '\\[', or 'env:name'. */
   math: string;
   /** Inside a verbatim environment: the text that ends it. */
@@ -57,6 +60,50 @@ function isVerbatimEnv(state: TexState, name: string): boolean {
     return tables.VERBATIM_NAME_PATTERN.test(name);
   }
   return predicatesFor({ verbatim: new Set(state.verbatimNames), normal: new Set(state.normalNames), key: '' }).isVerbatimEnv(name);
+}
+
+/**
+ * Empty inline formulas being written, each by the position between its two `$`: its line (number
+ * and text) and its column. While one is live the two dollars are read as an empty inline formula
+ * about to be filled, not as `$$`, which opens display mathematics. They come from a live empty
+ * field between two `$` (insert.ts; the shipped `mk` leaves `$|$` with its field between them)
+ * and from a `$|$` the pairing has just typed (pairs.ts `typedDollars`). The tokeniser sees only a line, so the editor
+ * state comes from CodeMirror's parse (`ParseContext`) or from `texStateAt`; the line's text
+ * guards against a count that is off (a parse started afresh at the viewport).
+ */
+export interface DollarField {
+  line: number;
+  text: string;
+  column: number;
+}
+
+const NO_FIELDS: readonly DollarField[] = [];
+
+export const dollarFields = Facet.define<readonly DollarField[], readonly DollarField[]>({
+  combine: (values) => (values.length === 0 ? NO_FIELDS : values.length === 1 ? values[0]! : values.flat()),
+});
+
+/** The state `texStateAt` reads, while it tokenises (outside CodeMirror's parse). */
+let statedBy: EditorState | null = null;
+
+/** Is the position between the `$` just read and the next a live empty field? */
+function dollarField(stream: StringStream, state: TexState): boolean {
+  const editor = statedBy ?? ParseContext.get()?.state;
+  if (!editor) return false;
+  const fields = editor.facet(dollarFields);
+  return fields.length > 0 && fields.some((f) => f.line === state.line && f.column === stream.pos && f.text === stream.string);
+}
+
+/**
+ * A blank line (or one of spaces only, which TeX reads the same) ends a paragraph: `$`, `$$`,
+ * `\(` and `\[` mathematics end there, since TeX allows no `\par` in them (it inserts the
+ * missing `$` and goes on), so a stray dollar colours one paragraph at most; so does a heading's
+ * title. The wrap engine also ends inline mathematics there; it keeps a display protected.
+ */
+function endParagraph(state: TexState): void {
+  if (state.math === '$' || state.math === '$$' || state.math === '\\(' || state.math === '\\[') state.math = '';
+  state.heading = 0;
+  state.pendingHeading = false;
 }
 
 const HARVEST_COMMAND = new RegExp('^' + HARVEST_KEY_RE.source + '$');
@@ -91,14 +138,20 @@ function inlineVerbatim(stream: StringStream, name: string): string | null {
 export const texParser: StreamParser<TexState> = {
   name: 'latex',
   startState: () => ({
-    math: '', verb: null, envArg: 0, envKind: 'begin', envName: '', heading: 0, pendingHeading: false,
+    line: 0, math: '', verb: null, envArg: 0, envKind: 'begin', envName: '', heading: 0, pendingHeading: false,
     inlineVerb: null, inlineSetup: 0, verbatimNames: [], normalNames: [],
   }),
   copyState: (s) => ({ ...s }),
   token(stream, state) {
     if (stream.sol()) {
+      state.line++; // once a line: every call reads at least one character
       state.inlineVerb = null; // inline verbatim ends with its line (as the scanner reads it)
       state.envArg = state.envArg === 1 ? 1 : 0;
+      if (state.verb === null && /^[ \t]+$/.test(stream.string)) {
+        endParagraph(state);
+        stream.skipToEnd();
+        return null;
+      }
     }
     if (state.verb !== null) {
       const at = stream.string.indexOf(state.verb, stream.pos);
@@ -180,7 +233,8 @@ export const texParser: StreamParser<TexState> = {
       return state.math !== '' ? 'mathCommand' : 'escape';
     }
     if (ch === '$') {
-      if (stream.eat('$')) {
+      if (stream.peek() === '$' && !dollarField(stream, state)) {
+        stream.next();
         if (state.math === '$$') state.math = '';
         else if (state.math === '') state.math = '$$';
         return 'mathDelim';
@@ -208,10 +262,8 @@ export const texParser: StreamParser<TexState> = {
     return state.heading > 0 ? 'heading' : null;
   },
   blankLine(state) {
-    // a blank line ends inline mathematics (TeX's recovery), as the wrap engine reads it
-    if (state.math === '$' || state.math === '\\(') state.math = '';
-    state.heading = 0;
-    state.pendingHeading = false;
+    state.line++;
+    endParagraph(state);
   },
   languageData: {
     commentTokens: { line: '%' },
@@ -246,6 +298,85 @@ texParser.tokenTable = {
 };
 
 export const latexLanguage = StreamLanguage.define(texParser);
+
+// ---------------------------------------------------------------- the state at a position
+
+/** What the tokeniser knows at a position: its state there, and the token that holds it. */
+export interface TexPosition {
+  /** Mathematics in force: '' none, '$', '$$', '\\(', '\\[', or 'env:name'. */
+  math: string;
+  /** Inside verbatim text or code (an environment, or inline verbatim). */
+  verbatim: boolean;
+  /** The token holding the position (the one just before it): 'comment', 'math', … or null. */
+  token: string | null;
+}
+
+/**
+ * The tokeniser's state at `pos`, as it coloured the text: from the state CodeMirror keeps at
+ * the end of the parsed chunk before `pos` (StreamLanguage's `stateAfter`; at most a few lines
+ * are tokenised again), else from 20,000 characters back. Used by snippets' contexts (docs/18
+ * §3.4), so that a snippet sees mathematics where the editor colours it.
+ */
+export function texStateAt(state: EditorState, pos: number): TexPosition {
+  const tree = ensureSyntaxTree(state, pos, 30) ?? syntaxTree(state);
+  const lang = latexLanguage as unknown as { stateAfter?: NodeProp<TexState> };
+  let start: { state: TexState; pos: number } | null = null;
+  // a state kept at the end of an earlier line: the position's own line is tokenised (for its token)
+  if (lang.stateAfter) start = stateBefore(tree, lang.stateAfter, 0, state.doc.lineAt(pos).from);
+  let st: TexState;
+  let from: number;
+  if (start) {
+    st = texParser.copyState!(start.state);
+    from = start.pos + 1;
+  } else {
+    st = texParser.startState!(2);
+    from = pos > 20000 ? state.doc.lineAt(pos - 20000).from : 0;
+    st.line = state.doc.lineAt(from).number - 1;
+  }
+  let token: string | null = null;
+  const tabSize = state.tabSize;
+  // the tokeniser reads the fields of this state, not of a parse's
+  const outer = statedBy;
+  statedBy = state;
+  try {
+    while (from <= pos) {
+      const line = state.doc.lineAt(from);
+      const end = Math.min(pos, line.to);
+      // the token holding `pos` is the last one read on its line (none at the line's start)
+      token = null;
+      if (line.length === 0) {
+        if (line.to < pos) texParser.blankLine!(st, 2);
+      } else {
+        const stream = new StringStream(line.text, tabSize, 2);
+        while (stream.pos < end - line.from) {
+          stream.start = stream.pos;
+          const before = stream.pos;
+          token = texParser.token(stream, st);
+          if (stream.pos === before) stream.pos++;
+        }
+      }
+      if (line.to >= pos) break;
+      from = line.to + 1;
+    }
+  } finally {
+    statedBy = outer;
+  }
+  return { math: st.math, verbatim: st.verb !== null || st.inlineVerb !== null || token === 'verbatim', token };
+}
+
+function stateBefore(tree: Tree, prop: NodeProp<TexState>, off: number, before: number): { state: TexState; pos: number } | null {
+  const own = off + tree.length <= before ? tree.prop(prop) : undefined;
+  if (own) return { state: own, pos: off + tree.length };
+  for (let i = tree.children.length - 1; i >= 0; i--) {
+    const child = tree.children[i]!;
+    const at = off + tree.positions[i]!;
+    if (child instanceof Tree && at < before) {
+      const found = stateBefore(child, prop, at, before);
+      if (found) return found;
+    }
+  }
+  return null;
+}
 
 export const texHighlightStyle = HighlightStyle.define([
   { tag: t.lineComment, color: '#6a737d', fontStyle: 'italic' },

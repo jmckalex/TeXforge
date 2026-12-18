@@ -1,5 +1,5 @@
 /**
- * Engine: one instance of tfpdftex.wasm or tfluatex.wasm, driven through the TeXforge engine
+ * Engine: one instance of tfpdftex.wasm, tfluatex.wasm or tfxetex.wasm, driven through the TeXforge engine
  * interface (docs/04-engine-abi.md), implementing EngineInstance (packages/protocol/src/engine.ts).
  *
  *   const e = await Engine.create({ fs, events });
@@ -49,14 +49,19 @@ import {
 import type { EmFactory, EmModule, EmStream } from './emscripten.ts';
 import { isExitStatus } from './emscripten.ts';
 import { wrapLuatexImports } from './luatex-imports.ts';
+import { printedStringValue } from './pdf-string.ts';
 import { absolutePath, parseSizeRequest, sizeVerdict } from './size-readers.ts';
 import type { SizeVerdict } from './size-readers.ts';
 import { createTffs, keepTffsNodesUncached } from './tffs.ts';
 import type { Tffs, TffsHints } from './tffs.ts';
 
+/** mmap's PROT_WRITE, and the errno of a closed descriptor. */
+const PROT_WRITE = 2;
+const EBADF = 8;
+
 export interface EngineOptions {
   fs: EngineFs;
-  /** Which engine: tfpdftex (default) or tfluatex. */
+  /** Which engine: tfpdftex (default), tfluatex or tfxetex. */
   kind?: EngineKind;
   events?: Partial<EngineEvents>;
   /** tf_ctl.mode, set before boot. Default: sliced, line input, clock, diagnostics. */
@@ -89,14 +94,19 @@ export interface EngineOptions {
   onSizeRequest?: (description: string, verdict: SizeVerdict) => void;
   /** Where TFFS is mounted. Default /p, /t, /v, /tmp. */
   mounts?: string[];
+  /**
+   * The directories from a mount point down to the working directory, in order, the working
+   * directory last (tffs.ts "The way down"). Default none.
+   */
+  way?: string[];
   /** The working directory. Default /p. */
   cwd?: string;
-  /** argv[0]. Default /bin/pdftex or /bin/luatex. */
+  /** argv[0]. Default /bin/pdftex, /bin/luatex or /bin/xetex. */
   program?: string;
   /** Terminal output, line by line. Default: kept in `terminal` (the last 200 lines). */
   print?: (line: string) => void;
   printErr?: (line: string) => void;
-  /** Directory holding tfpdftex.{mjs,wasm} and tfluatex.{mjs,wasm}. Default $TEXFORGE_ENGINE_DIR, else engines/dist. */
+  /** Directory holding tfpdftex.{mjs,wasm}, tfluatex.{mjs,wasm} and tfxetex.{mjs,wasm}. Default $TEXFORGE_ENGINE_DIR, else engines/dist. */
   engineDir?: string;
 }
 
@@ -190,6 +200,8 @@ interface Compiled {
   factory: EmFactory;
   module: WebAssembly.Module;
   buildId: string;
+  /** The module imports tf_dvi_page: pdfTeX with patch 0020 (docs/04 §7.10). */
+  dviPages: boolean;
 }
 const compiled = new Map<string, Promise<Compiled>>();
 
@@ -206,7 +218,8 @@ async function load(dir: string, kind: EngineKind): Promise<Compiled> {
       const buildId = createHash('sha256').update(wasm).digest('hex');
       const module = await WebAssembly.compile(wasm);
       const factory = (await import(pathToFileURL(`${dir}/tf${kind}.mjs`).href)).default as EmFactory;
-      return { factory, module, buildId };
+      const dviPages = WebAssembly.Module.imports(module).some((i) => i.name === 'tf_dvi_page');
+      return { factory, module, buildId, dviPages };
     })();
     compiled.set(key, p);
     p.catch(() => compiled.delete(key));
@@ -254,6 +267,12 @@ export class Engine implements EngineInstance {
   readonly ctl: EngineControl;
   /** The last lines of terminal output, when no `print` option was given. */
   readonly terminal: string[];
+  /**
+   * Whether this build hands over pages shipped as DVI in preview mode (pdfTeX, patch 0020,
+   * docs/04 §7.10): `events.dviPage`. Engine.create throws when that event is given and this
+   * is false.
+   */
+  readonly hasDviPages: boolean;
 
   private readonly M: EmModule;
   private readonly fs: EngineFs;
@@ -276,6 +295,9 @@ export class Engine implements EngineInstance {
   static async create(opts: EngineOptions): Promise<Engine> {
     const kind = opts.kind ?? 'pdftex';
     const c = await load(opts.engineDir ?? defaultEngineDir(), kind);
+    if (opts.events?.dviPage && !c.dviPages) {
+      throw new Error(`dviPage: tf${kind} build ${c.buildId.slice(0, 12)} has no DVI page hand-over (patch 0020)`);
+    }
     let memory: WebAssembly.Memory | undefined;
     const hostRef: { engine?: Engine } = {};
     const env: Record<string, string | undefined> = { ...opts.env };
@@ -312,6 +334,22 @@ export class Engine implements EngineInstance {
             },
           });
         }
+        // munmap of a file mapping. Emscripten's asks the mapping's file descriptor, to write back
+        // a writable shared mapping; FreeType closes the descriptor once the file is mapped, so
+        // the munmap of every font failed (EBADF) and the copy stayed in the heap for the rest of
+        // the run. A read-only mapping needs no descriptor: its munmap succeeds, a private copy is
+        // freed, and a shared one (tffs.ts mmap) is freed by its last unmapping.
+        const env = imports.env as Record<string, unknown> | undefined;
+        const munmap = env?._munmap_js;
+        if (env && typeof munmap === 'function') {
+          const wrapped = (addr: number, len: number, prot: number, ...rest: unknown[]): number => {
+            let r = (munmap as (...a: unknown[]) => number)(addr, len, prot, ...rest);
+            if (r === -EBADF && !(prot & PROT_WRITE)) r = 0;
+            if (r === 0) hostRef.engine?.tffsUnmapped(addr);
+            return r;
+          };
+          imports = { ...imports, env: { ...env, _munmap_js: wrapped } };
+        }
         WebAssembly.instantiate(c.module, imports).then(
           (instance) => {
             memory = Object.values(instance.exports).find((v) => v instanceof WebAssembly.Memory) as WebAssembly.Memory;
@@ -338,12 +376,15 @@ export class Engine implements EngineInstance {
           hostRef.engine!.hostPage(index, pageObj, parentObj, info),
         dest: (name: number, len: number, page: number, x: number, y: number) =>
           hostRef.engine!.hostDest(name, len, page, x, y),
+        // pdfTeX's pages shipped as DVI in preview mode (patch 0020).
+        dviPage: (index: number, pre: number, preLen: number, page: number, pageLen: number) =>
+          hostRef.engine!.hostDviPage(index, pre, preLen, page, pageLen),
         // LuaTeX's process requests (engines/src/tf_glue_luatex.c, patch 0013).
         system: (cmd: number, len: number, how: number) => hostRef.engine!.hostSystem(cmd, len, how),
       },
     });
     if (!memory) throw new Error(`tf${kind}: no memory export`);
-    const e = new Engine(M, memory, c.buildId, kind, opts, terminal);
+    const e = new Engine(M, memory, c.buildId, kind, opts, terminal, c.dviPages);
     hostRef.engine = e;
     return e;
   }
@@ -355,8 +396,10 @@ export class Engine implements EngineInstance {
     kind: EngineKind,
     opts: EngineOptions,
     terminal: string[],
+    dviPages: boolean,
   ) {
     this.M = M;
+    this.hasDviPages = dviPages;
     this.memory = memory;
     this.buildId = buildId;
     this.kind = kind;
@@ -370,7 +413,12 @@ export class Engine implements EngineInstance {
     this.onSizeRequest = opts.onSizeRequest ?? null;
 
     const FS = M.FS;
-    this.tffs = createTffs(FS, this.fs, this.hints);
+    // The heap, for mmap (tfxetex: ICU maps its data file).
+    this.tffs = createTffs(FS, this.fs, this.hints, opts.way ?? [], {
+      malloc: (n) => M._malloc(n),
+      free: (p) => M._free(p),
+      bytes: () => new Uint8Array(this.memory.buffer),
+    });
     keepTffsNodesUncached(FS, (node) => node.tfPath !== undefined);
     // MEMFS holds the mount points, /dev, and argv[0] (kpathsea looks for its own directory).
     const dir = this.program.slice(0, this.program.lastIndexOf('/'));
@@ -501,8 +549,18 @@ export class Engine implements EngineInstance {
 
   private hostDest(name: number, len: number, page: number, x: number, y: number): void {
     // Names are bytes (PDF strings); latin1 keeps them one character per byte, as in the PDF.
+    // pdfTeX and LuaTeX give the string as they print it into the PDF, in PDF's string syntax
+    // (hyperref escapes names: `cite.key\(1\)`); the name is its value, which is what a link's
+    // printed /D reads as. xdvipdfmx gives the value itself (it parsed the special's string).
     const bytes = new Uint8Array(this.memory.buffer, name, len);
-    this.events.destination(latin1(bytes), page, x, y);
+    this.events.destination(latin1(this.kind === 'xetex' ? bytes : printedStringValue(bytes)), page, x, y);
+  }
+
+  private hostDviPage(index: number, pre: number, preLen: number, page: number, pageLen: number): void {
+    const f = this.events.dviPage;
+    if (!f) return;
+    const heap = new Uint8Array(this.memory.buffer);
+    f(index, heap.slice(page, page + pageLen), preLen > 0 ? heap.slice(pre, pre + preLen) : null);
   }
 
   // ------------------------------------------------------------ running
@@ -601,6 +659,36 @@ export class Engine implements EngineInstance {
     return h;
   }
 
+  /**
+   * XeTeX only (engines/src/tf_xdv.h, docs/04 §7.9): after a run without TfMode.PREVIEW that
+   * wrote the XDV file `xdv` (XeTeX with `-no-pdf`), make the PDF `pdf` from it in this instance,
+   * as `xdvipdfmx -q -E -o pdf xdv` does. Returns 0, or 1 if xdvipdfmx stopped with a fatal error
+   * (its message is on stderr; it removes the PDF). Once per memory image: a second call on the
+   * same image returns 1 and writes nothing. Relative paths are from the engine's current directory.
+   */
+  convertXdv(xdv: string, pdf: string): number {
+    const f = this.M._tf_xdv_convert;
+    if (typeof f !== 'function') throw new Error(`convertXdv: tf${this.kind} has no xdvipdfmx`);
+    this.expect('finished');
+    if (this.ctl.mode & TfMode.PREVIEW) throw new Error('convertXdv: the run was in preview mode');
+    const enc = new TextEncoder();
+    const a = enc.encode(xdv + '\0');
+    const b = enc.encode(pdf + '\0');
+    try {
+      // The names go on the stack below the frame of the call, as inject's text does.
+      return this.enter(() => {
+        const at = (this.M.stackSave() - a.length - b.length - 16) & ~15;
+        this.M.stackRestore(at);
+        const heap = new Uint8Array(this.memory.buffer);
+        heap.set(a, at);
+        heap.set(b, at + a.length);
+        return f(at, at + a.length);
+      });
+    } finally {
+      this.M.stackRestore(this.spBase);
+    }
+  }
+
   // ------------------------------------------------------------ host state
 
   hostState(): EngineHostState {
@@ -611,7 +699,13 @@ export class Engine implements EngineInstance {
     });
     // The terminal's unfinished lines live in Emscripten's TTY objects, not in linear memory.
     const terminal = [1, 2].map((fd) => [...(this.M.FS.streams[fd]?.tty?.output ?? [])]);
-    return { streams, cwd: this.M.FS.cwd(), memoryBytes: this.memory.buffer.byteLength, terminal };
+    const mappings = this.tffs.mappings();
+    return { streams, cwd: this.M.FS.cwd(), memoryBytes: this.memory.buffer.byteLength, terminal, ...(mappings.length ? { mappings } : {}) };
+  }
+
+  /** Emscripten's munmap of `ptr` succeeded (wrapped in create). */
+  tffsUnmapped(ptr: number): void {
+    this.tffs.unmapped(ptr);
   }
 
   /**
@@ -641,6 +735,7 @@ export class Engine implements EngineInstance {
       FS.createStream(st, s.fd);
     }
     this.tffs.resetShared(state.streams.map((s) => s.handle));
+    this.tffs.setMappings(state.mappings ?? []);
     FS.currentPath = state.cwd;
     if (state.terminal) {
       for (const [i, fd] of [1, 2].entries()) {

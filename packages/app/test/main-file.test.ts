@@ -1,4 +1,4 @@
-// Finding the main file and the engine (docs/01 §4).
+// The document a project opens with, and the engine (docs/01 §4).
 
 import { describe, expect, it } from 'vitest';
 
@@ -6,7 +6,7 @@ import type { FileEntry } from '../src/shared/api.ts';
 import { detectMainAndEngine, isLatexMain, magicProgram, magicRoot, type DetectInput } from '../src/main/main-file.ts';
 import { parseProjectToml } from '../src/main/project-settings.ts';
 
-function project(files: Record<string, string>, toml = '', ask?: DetectInput['ask']): DetectInput {
+function project(files: Record<string, string>, toml = ''): DetectInput {
   const entries: FileEntry[] = Object.keys(files).map((p) => ({ path: p, size: files[p]!.length, kind: p.endsWith('.tex') ? 'tex' : 'other' }));
   return {
     folderName: 'thesis',
@@ -14,7 +14,6 @@ function project(files: Record<string, string>, toml = '', ask?: DetectInput['as
     settings: parseProjectToml(toml).settings,
     read: async (rel, max) => (rel in files ? files[rel]!.slice(0, max) : null),
     exists: async (rel) => rel in files,
-    ask,
   };
 }
 
@@ -59,37 +58,34 @@ describe('main file', () => {
     expect(d).toMatchObject({ main: 'paper.tex', mainSource: 'documentclass' });
   });
 
-  it('asks when there is a choice, and guesses with a warning when it cannot ask', async () => {
-    const files = { 'notes.tex': doc(), 'main.tex': doc(), 'thesis.tex': doc() };
-    const asked = await detectMainAndEngine(project(files, '', async (c) => c.find((x) => x === 'notes.tex') ?? null));
-    expect(asked).toMatchObject({ main: 'notes.tex', mainSource: 'asked' });
-    const guessed = await detectMainAndEngine(project(files));
-    expect(guessed).toMatchObject({ main: 'thesis.tex', mainSource: 'guess' }); // named after the folder
-    expect(guessed.warnings[0]).toMatch(/several files/);
+  it('several documents: no question; the one named after the folder, then main.tex, then the shallowest', async () => {
+    const files = { 'notes.tex': doc(), 'main.tex': doc(), 'thesis.tex': doc(), 'chapters/one.tex': '\\chapter{One}' };
+    expect(await detectMainAndEngine(project(files))).toMatchObject({ main: 'thesis.tex', mainSource: 'guess', warnings: [] });
+    const { 'thesis.tex': _, ...rest } = files;
+    expect(await detectMainAndEngine(project(rest))).toMatchObject({ main: 'main.tex', mainSource: 'guess' });
+    expect(await detectMainAndEngine(project({ 'deep/a.tex': doc(), 'b.tex': doc() }))).toMatchObject({ main: 'b.tex' });
   });
 
-  it('remembers the choice: asked once, then the remembered file while it is still a candidate', async () => {
-    const files = { 'notes.tex': doc(), 'main.tex': doc(), 'thesis.tex': doc() };
-    let asked = 0;
-    const ask: DetectInput['ask'] = async () => {
-      asked++;
-      return 'main.tex';
-    };
-    const again = await detectMainAndEngine({ ...project(files, '', ask), remembered: 'notes.tex' });
-    expect(again).toMatchObject({ main: 'notes.tex', mainSource: 'remembered' });
-    expect(asked).toBe(0);
-    const gone = await detectMainAndEngine({ ...project(files, '', ask), remembered: 'deleted.tex' });
-    expect(gone).toMatchObject({ main: 'main.tex', mainSource: 'asked' });
-    expect(asked).toBe(1);
-    // .texforge.toml still comes first
-    const toml = await detectMainAndEngine({ ...project(files, '[project]\nmain = "thesis.tex"\n', ask), remembered: 'notes.tex' });
-    expect(toml).toMatchObject({ main: 'thesis.tex', mainSource: 'toml' });
+  it('the document shown last time, while it is still one; .texforge.toml still comes first', async () => {
+    const files = { 'notes.tex': doc(), 'main.tex': doc(), 'thesis.tex': doc(), 'story.tex': 'Once.\n\\bye\n', 'part.tex': '\\section{A}' };
+    expect(await detectMainAndEngine({ ...project(files), remembered: 'notes.tex' })).toMatchObject({ main: 'notes.tex', mainSource: 'remembered' });
+    expect(await detectMainAndEngine({ ...project(files), remembered: 'story.tex' })).toMatchObject({ main: 'story.tex', mainSource: 'remembered', engine: 'pdftex' });
+    expect(await detectMainAndEngine({ ...project(files), remembered: 'deleted.tex' })).toMatchObject({ main: 'thesis.tex', mainSource: 'guess' });
+    expect(await detectMainAndEngine({ ...project(files), remembered: 'part.tex' })).toMatchObject({ main: 'thesis.tex' });
+    const toml = await detectMainAndEngine({ ...project(files, '[project]\nmain = "main.tex"\n'), remembered: 'notes.tex' });
+    expect(toml).toMatchObject({ main: 'main.tex', mainSource: 'toml' });
   });
 
-  it('for plain TeX, the only .tex file', async () => {
-    const d = await detectMainAndEngine(project({ 'story.tex': 'Hello.\n\\bye\n', 'README.md': '' }));
-    expect(d).toMatchObject({ main: 'story.tex', mainSource: 'only-tex', engine: 'pdflatex' });
-    expect(d.warnings.join()).toMatch(/plain TeX/);
+  it('plain TeX ending in \\bye is a document, typeset with pdfTeX', async () => {
+    const d = await detectMainAndEngine(project({ 'story.tex': 'Hello.\n\\bye\n', 'macros.tex': '\\def\\x{}', 'README.md': '' }));
+    expect(d).toMatchObject({ main: 'story.tex', mainSource: 'documentclass', engine: 'pdftex', engineSource: 'plain', warnings: [] });
+  });
+
+  it('failing a document, a .tex file, with a warning when there are several', async () => {
+    expect(await detectMainAndEngine(project({ 'only.tex': 'Hello.' }))).toMatchObject({ main: 'only.tex', mainSource: 'only-tex', warnings: [] });
+    const d = await detectMainAndEngine(project({ 'a.tex': 'A', 'main.tex': 'M' }));
+    expect(d).toMatchObject({ main: 'main.tex', mainSource: 'only-tex' });
+    expect(d.warnings[0]).toMatch(/no file looks like a document/);
   });
 
   it('none when there is no .tex file', async () => {
@@ -106,9 +102,22 @@ describe('engine', () => {
     expect(await detectMainAndEngine(project({ 'a.tex': doc() }))).toMatchObject({ engine: 'pdflatex', engineSource: 'default' });
   });
 
-  it('warns about an engine it does not have', async () => {
-    const d = await detectMainAndEngine(project({ 'a.tex': '% !TeX program = xelatex\n' + doc() }));
+  it('warns about an engine it does not know', async () => {
+    const d = await detectMainAndEngine(project({ 'a.tex': '% !TeX program = context\n' + doc() }));
     expect(d.engine).toBe('pdflatex');
-    expect(d.warnings[0]).toMatch(/xelatex.*not supported/);
+    expect(d.warnings[0]).toMatch(/context.*not supported/);
+  });
+
+  it('XeLaTeX, asked for or needed by the preamble, is XeLaTeX; fontspec alone is LuaLaTeX', async () => {
+    const magic = await detectMainAndEngine(project({ 'a.tex': '% !TeX program = xelatex\n' + doc() }));
+    expect(magic).toMatchObject({ engine: 'xelatex', engineSource: 'magic', warnings: [] });
+    expect(magic.engineFound).toBeUndefined();
+    const toml = await detectMainAndEngine(project({ 'a.tex': doc() }, '[project]\nengine = "xelatex"\n'));
+    expect(toml).toMatchObject({ engine: 'xelatex', engineSource: 'toml', warnings: [] });
+    const fontspec = doc().replace('\\begin{document}', '\\usepackage{fontspec}\n\\begin{document}');
+    const found = await detectMainAndEngine(project({ 'a.tex': fontspec }));
+    expect(found).toMatchObject({ engine: 'lualatex', engineSource: 'package', engineFound: 'fontspec', warnings: [] });
+    expect(await detectMainAndEngine(project({ 'a.tex': fontspec.replace('fontspec', 'xeCJK') }))).toMatchObject({ engine: 'xelatex', engineSource: 'package', engineFound: 'xeCJK' });
+    expect(await detectMainAndEngine(project({ 'a.tex': fontspec }, '[project]\nengine = "pdflatex"\n'))).toMatchObject({ engine: 'pdflatex', engineSource: 'toml' });
   });
 });

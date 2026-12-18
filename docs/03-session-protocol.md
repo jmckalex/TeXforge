@@ -203,6 +203,15 @@ needed as a diagnostic with `needs: 'native-programs'`, and the client
 offers the grant. A granted project is trusted completely; there is no
 half-way.
 
+**TikZ's figures.** The one write into a project folder TeXforge makes: with
+`BuildSettings.figures: 'write'` (the application sends it from the user
+setting `tikzFigures`, default on), the figures TeXforge's own figure jobs
+made for `\tikzexternalize` are saved beside the document at a settled
+state, never over a file TeXforge did not write (a content ledger outside
+every project) and never through a link or out of the folder
+(`19-tikz-externalisation.md` §6). Absent or `'memory'`: nothing is written.
+No program runs for them, and no grant is needed.
+
 **Files outside the project.** Real documents name files that are not in
 the project folder: a bibliography kept in one place for every paper and
 named by its full path, a symbolic link to a shared folder of macros or
@@ -239,8 +248,13 @@ interface Destinations {
 
 A name can be missing while its page is not yet typeset in this epoch; the
 client keeps the older position until it arrives. (As built: the message
-follows the `Page` messages that placed or moved a name, and carries every
-name placed so far in the epoch; the client merges it into what it has.)
+follows the `Page` messages that placed or moved a name and carries the whole
+table: every name placed so far in the epoch where it is now, and every other
+name the session has sent where it was last sent. The client replaces its
+table with it; merging it into what it has gives the same. A table of only
+the names placed so far lost every name past the place a run had reached
+when one before it moved, the bibliography's after an edit above it, since
+names that come back unchanged are not sent again.)
 
 **Following the cursor.** A `forward` reply with `id: 0` answers no request.
 The session sends one when `View.follow` is set and the page that holds the
@@ -316,8 +330,12 @@ interface LogIndex {
 answers `{ num, bytes }` for each: the text as written (TeX's own bytes;
 decode as UTF-8, replacing what is not). Fixed numbers: `-2` the terminal
 transcript and `-3` the engine log (`<job>.log`) of the current timeline's
-run, as far as it has gone; `-4` and `-5` the same two of the last run that
-stopped. Tool logs (`.blg` of BibTeX or biber, `.ilg` of makeindex, by file
+run, as far as it has gone in this epoch; `-4` and `-5` the same two of the
+last run that stopped. When the session takes the engine back on its
+timeline with nothing changed (the cursor's checkpoints, docs/07 §3: a
+click on a problem's line parks the engine there), the epoch stays and so
+do the two texts, their stamps and their places: those of where the
+timeline had got to, whose pages and diagnostics the client has. Tool logs (`.blg` of BibTeX or biber, `.ilg` of makeindex, by file
 name) get numbers from `-16` down, fixed for the session. A number not in
 the index is left out of the reply, as an unknown object is. A stopped run's
 engine log lacks what the engine had not yet written; its served text ends
@@ -328,9 +346,10 @@ end. Any text over 1 MiB is served as its first 256 KiB, a line `[TeXforge:
 Logs change only while a run goes on. The client asks for the index again
 when a `status` with `phase` `settled` or `failed` arrives, and fetches the
 logs whose `stamp` changed. `places` pairs each engine diagnostic it could
-find (TeX errors as `! …` lines, box warnings, a stop) with a line in the
-engine log, or in the terminal transcript for a stop the log never reached;
-a diagnostic not found has no place.
+find (TeX errors as `! …` lines, found by the first line of their message,
+box warnings, a stop) with a line in the engine log, or in the terminal
+transcript for a stop the log never reached; a diagnostic not found has no
+place.
 
 ## 4. Ordering
 
@@ -346,10 +365,17 @@ a diagnostic not found has no place.
   is followed by its `Sync` again.)
 - At a new epoch the `Diagnostics` list is the one at the checkpoint the run
   restarts from, so the diagnostics after the edit are missing until the run
-  reaches them again. A client keeps the earlier diagnostics it shows until
-  that epoch's run ends (`Status` settled or failed), or until the list has
-  them again; then it shows the list (as built: the application's
-  `held-diagnostics.ts`, docs/08 §4).
+  reaches them again. A client keeps an earlier diagnostic it shows until the
+  list has it again, or until the run of the newest epoch has passed it
+  without reporting it again: the page after the one it was reported on
+  (`Diagnostic.page`, the pages shipped then) is current in that epoch, or a
+  page current in it has material of its file after its lines (`Sync`), or
+  the run ended (`Status` settled or failed). Then it is gone (as built: the
+  application's `held-diagnostics.ts`, docs/08 §4).
+- A `Diagnostics` message with what the run reported before a page shipped
+  precedes that page (and what dvips said of a page precedes the next page),
+  so a client that has a page has heard everything the run reported before
+  it.
 - A page re-sent because its late objects arrived (§5) has the current epoch
   and may come after pages of higher index; it is the one exception to
   increasing index within an epoch. The client accepts a `Page` of the epoch

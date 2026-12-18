@@ -36,12 +36,18 @@ export interface FuzzRunOptions {
   engine?: EditScript['engine'];
   /** ConductorOptions for the session (as ReplayOptions.conductor). */
   conductor?: ReplayOptions['conductor'];
+  /** The latex route's converter (replay.ts); default the session's own. */
+  dvips?: ReplayOptions['dvips'];
+  /** BuildSettings.shellEscape (EditScript.shellEscape): with it, TikZ's figures. Default 'off'. */
+  shellEscape?: EditScript['shellEscape'];
+  /** How the session makes TikZ's figures (EditScript.figureMode). Default 'wait'. */
+  figureMode?: EditScript['figureMode'];
 }
 
 export interface FuzzRunResult {
   changes: number;
   scripts: number;
-  checks: { step: number; settled: number; convergent: number; destinations: number; follows: number };
+  checks: { step: number; settled: number; convergent: number; destinations: number; follows: number; figures: number; anew: number };
   referenceBoots: number;
   failure: (ReplayFailure & { seed: number; script: string; minimised?: string }) | null;
   wallMs: number;
@@ -64,14 +70,17 @@ export async function runFuzz(o: FuzzRunOptions): Promise<FuzzRunResult> {
     ...(o.capBytes !== undefined ? { capBytes: o.capBytes } : {}),
     ...(o.nativePrograms ? { nativePrograms: true } : {}),
     ...(o.conductor ? { conductor: o.conductor } : {}),
+    ...(o.dvips ? { dvips: o.dvips } : {}),
   };
   const out = o.out ?? 'packages/core/test/oracle';
-  const res: FuzzRunResult = { changes: 0, scripts: 0, checks: { step: 0, settled: 0, convergent: 0, destinations: 0, follows: 0 }, referenceBoots: 0, failure: null, wallMs: 0 };
+  const res: FuzzRunResult = { changes: 0, scripts: 0, checks: { step: 0, settled: 0, convergent: 0, destinations: 0, follows: 0, figures: 0, anew: 0 }, referenceBoots: 0, failure: null, wallMs: 0 };
   while (res.changes < o.edits) {
     const script = fuzzScript({ seed, files, main: o.main, edits: Math.min(per, o.edits - res.changes), settleEvery: o.settleEvery, ...(variants.size > 0 ? { variants } : {}) });
     script.name = `${path.basename(path.resolve(o.dir))}-${seed}`;
     script.convergent = o.convergent;
     if (o.engine && o.engine !== 'pdflatex') script.engine = o.engine;
+    if (o.shellEscape && o.shellEscape !== 'off') script.shellEscape = o.shellEscape;
+    if (o.figureMode && o.figureMode !== 'wait') script.figureMode = o.figureMode;
     const r = await replay(script, '.', opts);
     res.scripts++;
     res.checks.step += r.checks.step;
@@ -79,6 +88,8 @@ export async function runFuzz(o: FuzzRunOptions): Promise<FuzzRunResult> {
     res.checks.convergent += r.checks.convergent;
     res.checks.destinations += r.checks.destinations;
     res.checks.follows += r.checks.follows;
+    res.checks.figures += r.checks.figures;
+    res.checks.anew += r.checks.anew;
     res.referenceBoots += r.referenceBoots;
     const changes = script.events.filter(isChange).length;
     log(`seed ${seed}: ${changes} changes, ${script.events.length} events, checks ${JSON.stringify(r.checks)}, ${(r.wallMs / 1000).toFixed(1)} s, ${r.failures.length ? 'FAIL' : 'ok'}  ${JSON.stringify(r.counts)}`);
@@ -93,8 +104,10 @@ export async function runFuzz(o: FuzzRunOptions): Promise<FuzzRunResult> {
         const same = (x: EditScript) => replay(x, '.', { ...opts, log: undefined }).then((rr) => rr.failures.some((g) => kind(g) === kind(f)));
         const m = await minimize(script, { fails: same, log });
         // oracle.test.ts replays regressions/ and must not start LuaTeX (one LuaTeX test file at a
-        // time): LuaLaTeX scripts go beside it, replayed by integration/luatex.test.ts.
-        const mf = path.join(out, script.engine === 'lualatex' ? 'regressions-luatex' : 'regressions', `${script.name}.json`);
+        // time): LuaLaTeX scripts go beside it, replayed by integration/luatex.test.ts; XeLaTeX's
+        // in regressions-xetex, replayed by integration/xetex.test.ts; the `latex` route's (DVI and
+        // dvips) in regressions-dvips, replayed by integration/dvips.test.ts.
+        const mf = path.join(out, script.engine === 'lualatex' ? 'regressions-luatex' : script.engine === 'xelatex' ? 'regressions-xetex' : script.engine === 'latex' ? 'regressions-dvips' : 'regressions', `${script.name}.json`);
         saveScript(mf, m.script);
         res.failure.minimised = mf;
         log(`minimised to ${m.script.events.length} events in ${m.trials} trials: ${mf}`);

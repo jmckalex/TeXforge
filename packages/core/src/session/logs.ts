@@ -2,6 +2,14 @@
  * The logs a client can read through `resource` (docs/03 "Logs"): the engine's log and terminal
  * transcript of the current timeline's run, the same two of the last run that stopped, and the
  * tools' logs, under object numbers below zero, with an index at -1.
+ *
+ * The current timeline's two are served as far as the timeline has gone in this epoch. A
+ * reposition (the cursor's checkpoints, docs/07 §3) takes the engine back on its timeline and
+ * parks it there, in the same epoch: the world is the same, the client keeps the pages and
+ * diagnostics the timeline had made past the park, and so the logs it is served are the ones it
+ * had reached (`keepReached`), with their places, until the engine is there again or the epoch
+ * changes. Without that, a click on a problem's line parked the engine before the error, and Show
+ * in Log showed a log cut there, without the errors listed.
  */
 import { createHash } from 'node:crypto';
 import type { PdfObject } from '@texforge/protocol';
@@ -107,11 +115,19 @@ function engineTexts(host: EngineHost, epoch: number, failed: boolean): Text[] {
 
 const KINDS_PLACED = new Set<DiagRecord['kind']>(['error', 'fatal', 'exit', 'overfull-hbox', 'underfull-hbox', 'overfull-vbox', 'underfull-vbox']);
 
+function firstLine(s: string): string {
+  const nl = s.indexOf('\n');
+  return nl < 0 ? s : s.slice(0, nl);
+}
+
 /**
  * Each engine diagnostic paired with a line of the served engine log, in order: TeX's errors as
  * `! <text>` lines, box warnings as their text; a stop the log never reached, in the terminal.
+ * A message of several lines is found by its first: LaTeX's errors carry the lines the log puts
+ * under the `! LaTeX Error: …` line ("See the LaTeX manual…"), and were never found until
+ * 2026-12-18, so Show in Log opened their log at its first line.
  */
-function placesOf(host: EngineHost, texts: Text[], messageOf: (d: DiagRecord) => string): LogPlace[] {
+function placesOf(diagnostics: readonly DiagRecord[], texts: Text[], messageOf: (d: DiagRecord) => string): LogPlace[] {
   const lines = (t: Text | undefined) => (t ? new TextDecoder('latin1').decode(t.bytes).split('\n') : []);
   const log = texts.find((t) => t.entry.num === LOG_ENGINE);
   const term = texts.find((t) => t.entry.num === LOG_TERMINAL);
@@ -119,9 +135,9 @@ function placesOf(host: EngineHost, texts: Text[], messageOf: (d: DiagRecord) =>
   const tl = lines(term);
   const out: LogPlace[] = [];
   let at = 0;
-  for (const d of host.diagnostics) {
+  for (const d of diagnostics) {
     if (!KINDS_PLACED.has(d.kind)) continue;
-    const raw = d.kind === 'exit' ? null : (d.kind === 'error' || d.kind === 'fatal' ? `! ${d.logText ?? d.message}` : d.message).slice(0, 60);
+    const raw = d.kind === 'exit' ? null : firstLine(d.kind === 'error' || d.kind === 'fatal' ? `! ${d.logText ?? d.message}` : d.message).slice(0, 60);
     const match = (l: string) => (raw !== null ? l.startsWith(raw) : l.includes('!pdfTeX error: ') || l.includes('! error: '));
     let i = -1;
     for (let k = at; k < ll.length; k++) {
@@ -145,17 +161,47 @@ function placesOf(host: EngineHost, texts: Text[], messageOf: (d: DiagRecord) =>
   return out;
 }
 
+/** The current timeline's logs where it had gone furthest in an epoch (Logs.keepReached). */
+interface Reached {
+  host: EngineHost;
+  epoch: number;
+  clock: number;
+  texts: Text[];
+  diagnostics: DiagRecord[];
+}
+
 export class Logs {
   readonly #toolNums = new Map<string, number>();
   #failed: Text[] = [];
+  #reached: Reached | null = null;
 
   /** A run stopped: keep its engine log and terminal (until another stops). */
   keepFailed(host: EngineHost, epoch: number): void {
     this.#failed = engineTexts(host, epoch, true);
   }
 
-  #texts(host: EngineHost | null, epoch: number): Text[] {
-    const out: Text[] = host ? engineTexts(host, epoch, false) : [];
+  /**
+   * The engine is about to be taken back on its timeline, in the same epoch (the conductor's
+   * reposition): keep its log, terminal and diagnostics as far as they have gone, unless what is
+   * kept for this epoch went further.
+   */
+  keepReached(host: EngineHost, epoch: number): void {
+    const r = this.#reached;
+    if (r && r.host === host && r.epoch === epoch && r.clock >= host.clockNow) return;
+    this.#reached = { host, epoch, clock: host.clockNow, texts: engineTexts(host, epoch, false), diagnostics: host.diagnostics.slice() };
+  }
+
+  /** The engine's log and terminal served now, with the diagnostics their places are found for. */
+  #engine(host: EngineHost | null, epoch: number): { texts: Text[]; diagnostics: readonly DiagRecord[] } {
+    const r = this.#reached;
+    if (r && host && r.host === host && r.epoch === epoch && host.clockNow < r.clock) return r;
+    // A new epoch, or the engine is there again: what it has now is as far as the timeline went.
+    this.#reached = null;
+    return { texts: host ? engineTexts(host, epoch, false) : [], diagnostics: host?.diagnostics ?? [] };
+  }
+
+  #texts(engine: Text[], host: EngineHost | null, epoch: number): Text[] {
+    const out: Text[] = [...engine];
     out.push(...this.#failed);
     if (host) {
       const gen = host.vfs.generation;
@@ -176,11 +222,12 @@ export class Logs {
 
   /** The reply to `resource` for numbers below zero: the index (-1) and the texts asked for. */
   objects(nums: readonly number[], host: EngineHost | null, epoch: number, messageOf: (d: DiagRecord) => string): PdfObject[] {
-    const texts = this.#texts(host, epoch);
+    const engine = this.#engine(host, epoch);
+    const texts = this.#texts(engine.texts, host, epoch);
     const out: PdfObject[] = [];
     for (const n of nums) {
       if (n === LOG_INDEX) {
-        const index: LogIndex = { logs: texts.map((t) => t.entry), places: host ? placesOf(host, texts, messageOf) : [] };
+        const index: LogIndex = { logs: texts.map((t) => t.entry), places: host ? placesOf(engine.diagnostics, texts, messageOf) : [] };
         out.push({ num: n, bytes: enc.encode(JSON.stringify(index)) });
         continue;
       }

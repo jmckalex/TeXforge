@@ -1,0 +1,309 @@
+/* The help window (src/help/page.ts): the app's colours and fonts (renderer/styles.css), light
+   and dark as the app's appearance says (main sets nativeTheme.themeSource from ui.theme). */
+
+:root {
+  --bg: #f5f5f4;
+  --bg-pane: #ffffff;
+  --bg-side: #ececea;
+  --fg: #1c1c1e;
+  --muted: #6b6b70;
+  --line: #d4d4d1;
+  --accent: #2f6fde;
+  --mark: #fde68a;
+  --code-bg: #f0f0ee;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1f22;
+    --bg-pane: #26272b;
+    --bg-side: #1b1c1f;
+    --fg: #e6e6e6;
+    --muted: #9a9aa0;
+    --line: #3a3b40;
+    --accent: #6ea0ff;
+    --mark: #6b5a1e;
+    --code-bg: #2f3035;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg-pane);
+  color: var(--fg);
+  font: 14px/1.55 var(--ui);
+}
+.help {
+  display: flex;
+  height: 100%;
+}
+
+/* ------------------------------------------------------------------ the side bar */
+
+.side {
+  flex: 0 0 250px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-side);
+  border-right: 1px solid var(--line);
+  font-size: 13px;
+  min-height: 0;
+}
+.search {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.search input {
+  width: 100%;
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  color: var(--fg);
+}
+.search input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.contents,
+.results {
+  overflow-y: auto;
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 8px 0 16px;
+}
+.contents,
+.contents ol,
+.results ol {
+  list-style: none;
+}
+.contents ol,
+.results ol {
+  margin: 0;
+  padding: 0;
+}
+.contents a,
+.results a {
+  display: block;
+  color: var(--fg);
+  text-decoration: none;
+  padding: 3px 14px;
+  border-radius: 0;
+}
+.contents a:hover,
+.results a:hover,
+.results a:focus {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: none;
+}
+.contents .subs {
+  display: none;
+}
+.contents li.current .subs {
+  display: block;
+}
+.contents .subs a {
+  padding-left: 28px;
+  color: var(--muted);
+}
+.contents li.current > a.topic-link {
+  color: var(--accent);
+  font-weight: 600;
+}
+.results .count {
+  margin: 0 14px 6px;
+  color: var(--muted);
+}
+.results li + li {
+  border-top: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+}
+.results .where {
+  display: block;
+  font-weight: 600;
+  font-size: 12px;
+}
+.results .snippet {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 2px;
+}
+
+/* ------------------------------------------------------------------ the text */
+
+.content {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 24px 40px 48px;
+  outline: none;
+}
+.topic {
+  max-width: 46em;
+}
+h1 {
+  font-size: 26px;
+  line-height: 1.25;
+  margin: 0 0 16px;
+  font-weight: 650;
+}
+h2 {
+  font-size: 18px;
+  margin: 32px 0 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-weight: 650;
+}
+h3 {
+  font-size: 15px;
+  margin: 22px 0 6px;
+  font-weight: 650;
+}
+p,
+ul,
+ol {
+  margin: 0 0 12px;
+}
+.topic ul,
+.topic ol {
+  padding-left: 1.4em;
+}
+.topic li {
+  margin: 3px 0;
+}
+a {
+  color: var(--accent);
+}
+code,
+pre,
+kbd {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+code {
+  background: var(--code-bg);
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+}
+pre {
+  background: var(--code-bg);
+  padding: 10px 12px;
+  border-radius: 6px;
+  overflow-x: auto;
+  line-height: 1.45;
+  margin: 0 0 14px;
+}
+pre code {
+  background: none;
+  padding: 0;
+}
+kbd {
+  font-family: var(--ui);
+  font-size: 0.95em;
+  white-space: nowrap;
+}
+.menu {
+  font-weight: 600;
+}
+.key {
+  color: var(--muted);
+}
+.note {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-radius: 0 6px 6px 0;
+}
+.note p:last-child {
+  margin-bottom: 0;
+}
+.table {
+  overflow-x: auto;
+  margin: 0 0 14px;
+}
+table {
+  border-collapse: collapse;
+  font-size: 13px;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 5px 10px 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+th {
+  font-weight: 600;
+  color: var(--muted);
+}
+/* every menu's table alike: item, key, changeable */
+table.shortcuts {
+  table-layout: fixed;
+}
+table.shortcuts th:nth-child(1) {
+  width: 58%;
+}
+table.shortcuts th:nth-child(2) {
+  width: 24%;
+}
+table.shortcuts td:nth-child(2),
+table.shortcuts td:nth-child(3) {
+  white-space: nowrap;
+}
+.none {
+  color: var(--muted);
+}
+.pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 40px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pager a {
+  text-decoration: none;
+}
+.flash {
+  animation: flash 1.2s ease-out;
+}
+@keyframes flash {
+  from {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+/* screenshots (markdown.ts `![Caption](name)`): light or dark as the window is, at most the
+   column's width, a hairline round them as round a pane */
+figure.shot {
+  margin: 1.2em 0 1.4em;
+}
+figure.shot img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+figure.shot figcaption {
+  margin-top: 0.45em;
+  color: var(--muted);
+  font-size: 0.9em;
+}

@@ -1,0 +1,51 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{natbib}
+\renewcommand{\bibfont}{\raggedright}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\diff}{\mathop{}\!\mathrm{d}}
+
+\title{The Cooling of a Thin Ring:\\ Fourier's Problem in Modern Form}
+\author{Robin Example\\[2pt]
+  \small Department of Applied Mathematics}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  A thin ring of metal, heated along part of its length and left to
+  cool, was the first problem that Fourier solved with a trigonometric
+  series. We set the problem out again in modern notation, solve it with
+  the loss of heat through the surface included, and show how quickly
+  the higher harmonics die away. After a time of the order of
+  $R^2/\kappa$ the temperature along the ring is, to within a few per
+  cent, a single cosine about its mean, as Fourier observed. We give the
+  decay times for rings of copper and of iron, and bounds on the error
+  of the truncated series.
+\end{abstract}
+
+\input{sections/introduction}
+\input{sections/model}
+\input{sections/results}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+The ring is the simplest body on which the method of Fourier can be
+seen whole: one equation, one condition of periodicity, and a series
+whose terms decay at rates that can be read off at a glance. Its
+lesson, that the fine structure of an initial state is forgotten first,
+holds for every problem of conduction, and it is the reason why a
+handful of terms describe the later stages of cooling so well.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}

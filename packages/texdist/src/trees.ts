@@ -8,6 +8,9 @@
  * TeXforge's settings first and the base configuration after them: kpathsea takes the first
  * definition of a name, so ours win and every search path not named comes from TeX Live's own
  * file, unchanged.
+ *
+ * For LuaLaTeX the computer's font folders follow the TeX trees, one mount each, outside TEXMF and
+ * named by OSFONTDIR only (system-fonts.ts, docs/10 §5).
  */
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -15,8 +18,11 @@ import * as nodePath from 'node:path';
 import type { vfs } from '@texforge/core';
 import { FilesDisk } from './hash.ts';
 import { Cnf, shellEscapeCommands } from './cnf.ts';
+import { FIGURE_ENGINES } from './shell/figure.ts';
 import { ConfinedDisk } from './confined-disk.ts';
 import { findTexLive } from './discover.ts';
+import { findFontCaches, fontCacheEnv, NO_FONT_CACHES, withOwnFontCache } from './font-caches.ts';
+import type { FontCaches } from './font-caches.ts';
 import type { Discovery, FoundTree, TexLiveInstall, TreeRole } from './discover.ts';
 import { parseLsR } from './lsr.ts';
 import type { LsRIndex } from './lsr.ts';
@@ -24,6 +30,8 @@ import { builtinTreeDir } from './mptikz.ts';
 import { texdistDir } from './locate.ts';
 import { dataLayout, nodeHost } from './platform.ts';
 import type { HostEnv } from './platform.ts';
+import { fontFiles } from './system-fonts.ts';
+import type { FontFiles } from './system-fonts.ts';
 import { ensureUserTree, readUserTreeState, userTreeFingerprint } from './usertree.ts';
 
 type DiskSource = vfs.DiskSource;
@@ -68,7 +76,7 @@ export interface CnfSettings {
 }
 
 /** The program names the engines run under (kpathsea's progname), for engine-only settings. */
-export const ENGINE_PROGRAMS = ['tex', 'etex', 'pdftex', 'pdfetex', 'latex', 'pdflatex', 'luatex', 'dviluatex', 'lualatex', 'dvilualatex', 'luahbtex', 'luahblatex'];
+export const ENGINE_PROGRAMS = ['tex', 'etex', 'pdftex', 'pdfetex', 'latex', 'pdflatex', 'luatex', 'dviluatex', 'lualatex', 'dvilualatex', 'luahbtex', 'luahblatex', 'xetex', 'xelatex'];
 
 export interface CnfBase {
   /** Where it came from, for the comment in the generated file. */
@@ -118,13 +126,27 @@ export function tlpdbStamp(host: HostEnv, tl: TexLiveInstall): string {
   return st ? `${Math.floor(st.mtimeMs)}:${st.size}` : 'no-tlpdb';
 }
 
+/** The base configuration's `shell_escape_commands` (TeX Live's restricted list). */
+function baseShellEscapeCommands(bases: readonly CnfBase[]): string[] {
+  const c = new Cnf();
+  for (const b of bases) c.add(b.text, b.label);
+  return shellEscapeCommands(c);
+}
+
+function withFigureEngines(list: readonly string[]): string[] {
+  return [...list, ...FIGURE_ENGINES.filter((n) => !list.includes(n))];
+}
+
 /**
  * The texmf.cnf the engines are given (docs/10 §1): TeXforge's definitions (the trees, the
  * writable cache, no mktex, openout_any = p, the shell-escape level, max_print_line, memory),
  * then the base configuration.
  */
 export function generateTexmfCnf(trees: readonly TreeEntry[], bases: readonly CnfBase[], settings: CnfSettings = {}): string {
-  const real = trees.filter((t) => t.index > 0);
+  const all = trees.filter((t) => t.index > 0);
+  // The computer's font folders are found through OSFONTDIR only, never as TeX trees.
+  const real = all.filter((t) => t.role !== 'fonts');
+  const fonts = all.filter((t) => t.role === 'fonts');
   const absent = '/t/0/absent';
   const first = (...roles: TreeRole[]) => roles.map((r) => real.find((t) => t.role === r)).find(Boolean)?.enginePath;
   const dist = first('dist', 'builtin', 'settings', 'main') ?? absent;
@@ -136,6 +158,7 @@ export function generateTexmfCnf(trees: readonly TreeEntry[], bases: readonly Cn
     '% The definitions before the base file win: kpathsea takes the first definition of a name.',
     '% Trees:',
     ...real.map((t) => `%   ${t.enginePath}  ${t.role.padEnd(9)} ${t.hasLsR ? 'ls-R' : 'no ls-R'}  ${t.fingerprint}`),
+    ...fonts.map((t) => `%   ${t.enginePath}  ${t.role.padEnd(9)} ${t.hostPath}`),
     `TEXMFCNF = ${CNF_DIR}`,
     'TEXMFROOT = /t',
     `TEXMFDIST = ${dist}`,
@@ -171,10 +194,15 @@ export function generateTexmfCnf(trees: readonly TreeEntry[], bases: readonly Cn
     // systems (docs/05 §4).
     'texmf_casefold_search = 0',
     `shell_escape = ${{ off: 'f', restricted: 'p', full: 't' }[settings.shellEscape ?? 'restricted']}`,
+    // TikZ's figures (docs/19 §2): the engines' own check lets the six engine names through to the
+    // host, which answers them with a sub-job of TeXforge's own engine and never runs them.
+    `shell_escape_commands = ${withFigureEngines(baseShellEscapeCommands(bases)).join(',')}`,
     ...ENGINE_PROGRAMS.map((p) => `max_print_line.${p} = ${settings.maxPrintLine ?? 10000}`),
   ];
   for (const [k, v] of Object.entries(settings.memory ?? {})) lines.push(`${k} = ${v}`);
   for (const [k, v] of Object.entries(settings.extra ?? {})) lines.push(`${k} = ${v}`);
+  // TeX Live's font paths end in `$OSFONTDIR//`: braces, so that each folder gets the `//`.
+  if (fonts.length > 0) lines.push(`OSFONTDIR = ${fonts.length === 1 ? fonts[0]!.enginePath : `{${fonts.map((t) => t.enginePath).join(',')}}`}`);
   let out = lines.join('\n') + '\n';
   for (const b of bases) out += `\n% ---------------------------------------------------------------- base: ${b.label}\n${b.text}\n`;
   return out;
@@ -202,6 +230,16 @@ export interface OpenTreesOptions {
   /** A discovery already made (skips findTexLive). */
   discovery?: Discovery;
   cnf?: CnfSettings;
+  /**
+   * The computer's font folders (system-fonts.ts `systemFontDirs`), mounted after the trees and
+   * named by OSFONTDIR: for LuaLaTeX. Default none.
+   */
+  systemFonts?: readonly string[] | null;
+  /**
+   * TeXforge's own font cache (font-caches.ts `withOwnFontCache`), searched after TeX Live's, where
+   * fonts made with its Metafont go: `<data>/texmf-var/fonts`. Default none.
+   */
+  fontCache?: string | null;
 }
 
 /** The trees one session uses, with their fingerprints and generated texmf.cnf. */
@@ -214,9 +252,16 @@ export class TreeSet {
   readonly settings: CnfSettings;
   readonly texmfCnf: string;
   readonly host: HostEnv;
+  /**
+   * TeX Live's variable font caches outside the trees (font-caches.ts): PK and TFM files native
+   * runs made from Metafont sources, read as files outside the project. Not in the generated
+   * texmf.cnf, so not in any fingerprint: the engines find them through `env`.
+   */
+  readonly fontCaches: FontCaches;
 
-  constructor(init: { kind: TreeSet['kind']; trees: TreeEntry[]; texlive: TexLiveInstall | null; discovery: Discovery; bases: CnfBase[]; settings: CnfSettings; host: HostEnv }) {
+  constructor(init: { kind: TreeSet['kind']; trees: TreeEntry[]; texlive: TexLiveInstall | null; discovery: Discovery; bases: CnfBase[]; settings: CnfSettings; host: HostEnv; fontCaches?: FontCaches }) {
     this.kind = init.kind;
+    this.fontCaches = init.fontCaches ?? NO_FONT_CACHES;
     this.texlive = init.texlive;
     this.discovery = init.discovery;
     this.bases = init.bases;
@@ -252,13 +297,43 @@ export class TreeSet {
     return hashParts('trees', ...this.fingerprints);
   }
 
-  /** The environment the engines and wasm tools need. */
+  /** The environment the engines and wasm tools need: TEXMFCNF, and the font caches' search paths. */
   get env(): Record<string, string> {
-    return { TEXMFCNF: CNF_DIR };
+    return { TEXMFCNF: CNF_DIR, ...fontCacheEnv(this.fontCaches) };
+  }
+
+  /**
+   * TeX Live's folders on this computer, host paths, none inside another: its trees (not
+   * TeXforge's per-user tree, not the computer's font folders), its variable trees (TEXMFVAR,
+   * TEXMFCONFIG, TEXMFSYSVAR, TEXMFSYSCONFIG) and its font caches. What a program TeX Live runs
+   * natively may read, and Ghostscript on the dvips route reads (core dvips/ghostscript.ts).
+   */
+  get texLiveDirs(): string[] {
+    if (this.kind !== 'texlive') return [];
+    const c = this.fontCaches;
+    const own = c.own ? [`${c.own}/pk`, `${c.own}/tfm`] : [];
+    const all = [...this.trees.filter((t) => t.role !== 'user' && t.role !== 'fonts' && t.hostPath).map((t) => t.hostPath!), ...c.vars, ...c.pk, ...c.tfm].filter((d) => !own.includes(d));
+    const within = (p: string, d: string) => p === d || p.startsWith(d.endsWith('/') ? d : d + '/');
+    return [...new Set(all)].filter((d, i, a) => !a.some((e, j) => j !== i && within(d, e)));
   }
 
   get userTree(): TreeEntry | null {
     return this.trees.find((t) => t.role === 'user') ?? null;
+  }
+
+  /** The computer's font folders mounted (OSFONTDIR), in order. */
+  get fontTrees(): TreeEntry[] {
+    return this.trees.filter((t) => t.role === 'fonts');
+  }
+
+  #fontFiles: FontFiles | null = null;
+
+  /**
+   * The font files in the font folders, as one fingerprint (system-fonts.ts `fontFiles`): walked
+   * when first asked, once for this set (a set is opened afresh for every session).
+   */
+  fontFiles(): FontFiles {
+    return (this.#fontFiles ??= fontFiles(this.host, this.fontTrees.map((t) => t.hostPath!)));
   }
 
   /** The base configuration, merged (host side), e.g. for `shell_escape_commands`. */
@@ -268,9 +343,13 @@ export class TreeSet {
     return c;
   }
 
-  /** TeX Live's restricted list, read from the tree's texmf.cnf (docs/10 §6). */
+  /**
+   * TeX Live's restricted list, read from the tree's texmf.cnf (docs/10 §6). Without the engine
+   * names the generated texmf.cnf adds for TikZ's figures (docs/19 §2), which the runner answers
+   * itself and never runs.
+   */
   get shellEscapeCommands(): string[] {
-    return shellEscapeCommands(this.engineCnf('pdftex'));
+    return shellEscapeCommands(this.engineCnf('pdftex')).filter((n) => !FIGURE_ENGINES.includes(n) || baseShellEscapeCommands(this.bases).includes(n));
   }
 
   /** The configuration as the engines read it (engine paths), for a program name. */
@@ -280,7 +359,7 @@ export class TreeSet {
 
   /** The same trees with another shell-escape level (only /t/0 changes). */
   withSettings(settings: CnfSettings): TreeSet {
-    return new TreeSet({ kind: this.kind, trees: [...this.trees], texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: { ...this.settings, ...settings }, host: this.host });
+    return new TreeSet({ kind: this.kind, trees: [...this.trees], texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: { ...this.settings, ...settings }, host: this.host, fontCaches: this.fontCaches });
   }
 
   /**
@@ -294,7 +373,7 @@ export class TreeSet {
       const hasLsR = this.host.fs.stat(this.host.path.join(t.hostPath, 'ls-R'))?.kind === 'file';
       return { ...t, fingerprint: state ? userTreeFingerprint(state) : t.fingerprint, hasLsR, dbOnly: hasLsR };
     });
-    return new TreeSet({ kind: this.kind, trees, texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: this.settings, host: this.host });
+    return new TreeSet({ kind: this.kind, trees, texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: this.settings, host: this.host, fontCaches: this.fontCaches });
   }
 
   #lsr = new Map<number, LsRIndex | null>();
@@ -375,6 +454,7 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
 
   let kind: TreeSet['kind'] = 'none';
   let texlive: TexLiveInstall | null = null;
+  let fontCaches: FontCaches = NO_FONT_CACHES;
   const bases: CnfBase[] = [];
   if (discovery.kind === 'texlive') {
     kind = 'texlive';
@@ -387,6 +467,7 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
       const text = readText(host, f);
       if (text !== null) bases.push({ label: f, text });
     }
+    fontCaches = findFontCaches(host, texlive, entries.map((t) => t.hostPath!));
   } else if (discovery.kind === 'settings-tree') {
     kind = 'settings';
     const p = discovery.path;
@@ -403,5 +484,15 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
     // mp-tikz-wasm's own texmf.cnf is written for its single-tree layout; TeX Live's is the base.
     bases.push(bundledBaseCnf(options.baseCnfFile));
   }
-  return new TreeSet({ kind, trees: entries, texlive, discovery, bases, settings: options.cnf ?? {}, host });
+  // The computer's font folders, read-only, links followed (a font folder may hold links to fonts
+  // kept elsewhere). The fingerprint names the folder, not its contents: the texmf.cnf, and with it
+  // the formats, stay as they are when a font is installed (TreeSet.fontFiles says that).
+  if (kind !== 'none') {
+    for (const dir of options.systemFonts ?? []) {
+      const index = entries.length + 1;
+      entries.push({ index, enginePath: `/t/${index}`, role: 'fonts', hostPath: dir, source: new ConfinedDisk(dir, { followLinks: true }), fingerprint: hashParts('fonts', dir), dbOnly: false, hasLsR: false });
+    }
+  }
+  if (options.fontCache) fontCaches = withOwnFontCache(fontCaches, options.fontCache);
+  return new TreeSet({ kind, trees: entries, texlive, discovery, bases, settings: options.cnf ?? {}, host, fontCaches });
 }

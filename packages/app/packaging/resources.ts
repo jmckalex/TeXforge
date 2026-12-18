@@ -8,26 +8,39 @@
  * (packages/core/src/host/resources.ts). The main process points the core at it, from
  * `process.resourcesPath` only (src/main/packaged-resources.ts):
  *
- *   tex/engine/    tfpdftex.{mjs,wasm,json}, tfluatex.{mjs,wasm,json}   engineDir
- *   tex/tools/     bibtex.{mjs,wasm}, makeindex.{mjs,wasm}              toolDir
+ *   tex/engine/    tfpdftex.{mjs,wasm,json}, tfluatex.{mjs,wasm,json},
+ *                  tfxetex.{mjs,wasm,json}                              engineDir
+ *   tex/tools/     bibtex.{mjs,wasm}, makeindex.{mjs,wasm},
+ *                  dvips.{mjs,wasm}, mf.{mjs,wasm}, gftopk.{mjs,wasm}   toolDir
+ *   tex/tools/metafont/  the Metafont base (mf.base) and what it was dumped
+ *                  from (mf.ini, plain.mf, modes.mf, cp227.tcx): fonts
+ *                  that exist only as Metafont source are made with them
+ *                  (core host/font-maker.ts); pinned in engines/SOURCES.lock
+ *   tex/ghostscript/  gs.{mjs,wasm}, Ghostscript with pdfwrite (13.6 MB),
+ *                  the dvips route's PDF step                           ghostscriptDir
  *   tex/texdist/   texmf-tl2025.cnf                                     texdistData
+ *   tex/xetex/     icu/icudt76l.dat, ICU's data (21 MB), which TeX
+ *                  Live's xetex has compiled in and so does not ship   xetexSupport
  *   tex/licenses/  the licences of the programs above, and a README naming which is whose
  *
  * The sources are the development layout's, as core works it out (`developmentResources()`,
  * the same function and overrides the development session uses): no other way of finding them.
  *
  * Not shipped in this beta: the built-in tree (`texmf/`, 107 MB in 4803 files, 55.5 MiB
- * compressed), so the machine's TeX Live is required; and LuaTeX's cache tree (luatex-var/),
- * which lives in the per-user data directory.
+ * compressed), so the machine's TeX Live is required; and LuaTeX's and XeTeX's cache trees
+ * (texmf-var/luatex, texmf-var/xetex), which live in the per-user data directory and are made for
+ * the TeX Live found, at its first use.
  *
  * They stay outside the asar because the engines read the tree through the core's file system
  * and because the core imports the engines' .mjs by file URL.
  */
 
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { developmentResources } from '../../core/src/host/resources.ts';
+import { METAFONT_KIT_DIR, METAFONT_KIT_FILES } from '../../core/src/host/font-maker.ts';
+import { developmentResources, ICU_DATA_FILE } from '../../core/src/host/resources.ts';
 import { electronPackageDir, repoRoot } from './identity.ts';
 import { mptikzDir } from './notices.ts';
 
@@ -55,19 +68,54 @@ export function stageOneResources(): StagedResource[] {
 /** The directory under Contents/Resources that the core is pointed at. */
 export const TEX_DIR = 'tex';
 
-export const ENGINE_FILES = ['tfpdftex.mjs', 'tfpdftex.wasm', 'tfpdftex.json', 'tfluatex.mjs', 'tfluatex.wasm', 'tfluatex.json'] as const;
-export const TOOL_FILES = ['bibtex.mjs', 'bibtex.wasm', 'makeindex.mjs', 'makeindex.wasm'] as const;
+export const ENGINE_FILES = ['tfpdftex.mjs', 'tfpdftex.wasm', 'tfpdftex.json', 'tfluatex.mjs', 'tfluatex.wasm', 'tfluatex.json', 'tfxetex.mjs', 'tfxetex.wasm', 'tfxetex.json'] as const;
+export const TOOL_FILES = ['bibtex.mjs', 'bibtex.wasm', 'makeindex.mjs', 'makeindex.wasm', 'dvips.mjs', 'dvips.wasm', 'mf.mjs', 'mf.wasm', 'gftopk.mjs', 'gftopk.wasm'] as const;
+/** In tex/tools/metafont/: the Metafont base and its sources (core's font-maker.ts). */
+export const METAFONT_FILES = METAFONT_KIT_FILES.map((f) => `${METAFONT_KIT_DIR}/${f}`);
+
+/**
+ * The runtime files engines/SOURCES.lock pins (its `tool` lines: Metafont, GFtoPK, the
+ * Metafont base and dvips), by path under the tool directory (mp-tikz-wasm's dist/), with their
+ * sha256.
+ */
+export function lockedTools(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of readFileSync(path.join(repoRoot, 'engines', 'SOURCES.lock'), 'utf8').split('\n')) {
+    const m = /^tool\s+([0-9a-f]{64})\s+dist\/(\S+)\s*$/.exec(line);
+    if (m) out.set(m[2]!, m[1]!);
+  }
+  return out;
+}
+/** In tex/ghostscript/, from mp-tikz-wasm's dist/ghostscript-pdf (core's ghostscriptDir). */
+export const GHOSTSCRIPT_FILES = ['gs.mjs', 'gs.wasm'] as const;
 export const TEXDIST_FILES = ['texmf-tl2025.cnf'] as const;
+/** In tex/xetex/, from mp-tikz-wasm's `xetex` bundle (core's ICU_DATA_FILE). */
+export const XETEX_FILES = [ICU_DATA_FILE] as const;
+
+/** Ghostscript's directory in the development layout (core's ghostscriptDir), for its licence files. */
+function ghostscriptDir(): string {
+  return developmentResources().ghostscriptDir ?? path.join(mptikzDir(), 'dist', 'ghostscript-pdf');
+}
 
 /** The licence texts in tex/licenses/, where each comes from, and whose it is. */
 export function licenceFiles(): Array<{ name: string; from: string; covers: string }> {
   const mp = mptikzDir();
   const tl = path.join(mp, 'vendor', 'texlive-source');
+  const gs = ghostscriptDir();
   return [
-    { name: 'GPL-2.0.txt', from: path.join(tl, 'texk/web2c/pdftexdir/COPYINGv2'), covers: 'pdfTeX and LuaTeX (engine/), web2c' },
-    { name: 'LGPL-2.1.txt', from: path.join(tl, 'texk/kpathsea/COPYING.LESSERv2'), covers: 'kpathsea, built into both engines' },
-    { name: 'GPL-3.0.txt', from: path.join(mp, 'licenses', 'GPL-3.0.txt'), covers: "mp-tikz-wasm's build of BibTeX and makeindex (tools/)" },
-    { name: 'LGPL-3.0.txt', from: path.join(mp, 'licenses', 'LGPL-3.0.txt'), covers: 'components of the engines under the LGPL-3.0 (NOTICES)' },
+    { name: 'GPL-2.0.txt', from: path.join(tl, 'texk/web2c/pdftexdir/COPYINGv2'), covers: 'pdfTeX, LuaTeX and xdvipdfmx (engine/), dvips (tools/), web2c' },
+    { name: 'COPYING.dvips', from: path.join(mp, 'licenses', 'COPYING.dvips'), covers: 'dvips (tools/dvips.*): the Dvips copyright' },
+    { name: 'COPYING.ghostscript', from: path.join(gs, 'COPYING'), covers: 'Ghostscript (ghostscript/): the GNU AGPL v3' },
+    { name: 'LICENSE.ghostscript', from: path.join(gs, 'LICENSE'), covers: "Ghostscript (ghostscript/): which parts the AGPL covers, and its fonts' exception" },
+    { name: 'LGPL-2.1.txt', from: path.join(tl, 'texk/kpathsea/COPYING.LESSERv2'), covers: 'kpathsea, built into the engines and tools; TECkit and Graphite2 (XeTeX)' },
+    { name: 'COPYING.xetex', from: path.join(mp, 'licenses', 'COPYING.xetex'), covers: "XeTeX (engine/tfxetex.*), SIL International's X11 licence" },
+    { name: 'LICENSE.icu', from: path.join(mp, 'licenses', 'LICENSE.icu'), covers: "ICU, in XeTeX, and its data (xetex/icu/icudt76l.dat)" },
+    { name: 'COPYING.harfbuzz', from: path.join(mp, 'licenses', 'COPYING.harfbuzz'), covers: 'HarfBuzz, in XeTeX' },
+    { name: 'COPYING.fontconfig', from: path.join(mp, 'licenses', 'COPYING.fontconfig'), covers: 'fontconfig, in XeTeX' },
+    { name: 'COPYING.expat', from: path.join(mp, 'licenses', 'COPYING.expat'), covers: "expat, in XeTeX (fontconfig's XML parser)" },
+    { name: 'FTL.TXT', from: path.join(tl, 'libs/freetype2/freetype-src/docs/FTL.TXT'), covers: 'FreeType, in XeTeX' },
+    { name: 'GPL-3.0.txt', from: path.join(mp, 'licenses', 'GPL-3.0.txt'), covers: "mp-tikz-wasm's build of BibTeX, makeindex and dvips (tools/)" },
+    { name: 'LGPL-3.0.txt', from: path.join(mp, 'licenses', 'LGPL-3.0.txt'), covers: "components of the engines under the LGPL-3.0, and mp-tikz-wasm's build of Metafont and GFtoPK (NOTICES)" },
     { name: 'COPYING.makeindex', from: path.join(mp, 'licenses', 'COPYING.makeindex'), covers: 'makeindex (tools/makeindex.*)' },
   ];
 }
@@ -77,9 +125,13 @@ export function licenceReadme(): string {
   const lines = [
     'The programs in this directory tree (Contents/Resources/tex) and their licences.',
     '',
-    'engine/    pdfTeX and LuaTeX with kpathsea, compiled to WebAssembly (TeXforge engines/)',
-    'tools/     BibTeX and makeindex, compiled to WebAssembly (mp-tikz-wasm)',
+    'engine/    pdfTeX, LuaTeX and XeTeX (with xdvipdfmx) with kpathsea, compiled to WebAssembly (TeXforge engines/)',
+    'tools/     BibTeX, makeindex, dvips, Metafont and GFtoPK, compiled to WebAssembly (mp-tikz-wasm),',
+    '           and in tools/metafont/ the Metafont base and its sources. Metafont (D. E. Knuth),',
+    '           GFtoPK (T. Rokicki), plain.mf (D. E. Knuth) and modes.mf (K. Berry): their terms are in NOTICES',
+    'ghostscript/  Ghostscript 10.08.0 with the pdfwrite device, compiled to WebAssembly (mp-tikz-wasm)',
     'texdist/   texmf-tl2025.cnf, TeX Live 2025\'s texmf.cnf (public domain)',
+    'xetex/     icu/icudt76l.dat, the data of ICU 76 that XeTeX reads (Unicode License v3)',
     '',
     ...licenceFiles().map((l) => `licenses/${l.name.padEnd(18)} ${l.covers}`),
     '',
@@ -100,9 +152,20 @@ export function texResources(env: Readonly<Record<string, string | undefined>> =
       out.push({ from, to: path.posix.join(TEX_DIR, to, f), why: what });
     }
   };
-  need(dev.engineDir, ENGINE_FILES, 'engine', 'the engines, pdfTeX and LuaTeX');
-  need(dev.toolDir, TOOL_FILES, 'tools', 'BibTeX and makeindex in WebAssembly');
+  need(dev.engineDir, ENGINE_FILES, 'engine', 'the engines, pdfTeX, LuaTeX and XeTeX');
+  need(dev.toolDir, TOOL_FILES, 'tools', 'BibTeX, makeindex, dvips, Metafont and GFtoPK in WebAssembly');
+  need(dev.toolDir, METAFONT_FILES, 'tools', 'the Metafont base and its sources, for fonts made from Metafont');
+  // Metafont's files and dvips as engines/SOURCES.lock pins them (`tool` lines).
+  const locked = lockedTools();
+  for (const f of [...TOOL_FILES, ...METAFONT_FILES].filter((x) => /^(mf|gftopk|dvips)\.|^metafont\//.test(x))) {
+    const want = locked.get(f);
+    if (!want) throw new Error(`resources: engines/SOURCES.lock pins no tools/${f} (a \`tool\` line for dist/${f})`);
+    const got = createHash('sha256').update(readFileSync(path.join(dev.toolDir!, f))).digest('hex');
+    if (got !== want) throw new Error(`resources: ${path.join(dev.toolDir!, f)} differs from engines/SOURCES.lock (sha256 ${got}, the lock ${want}): MPTIKZ_DIR should be a built checkout of mp-tikz-wasm's branch dvips-prepare`);
+  }
   need(dev.texdistData, TEXDIST_FILES, 'texdist', "texdist's base texmf.cnf");
+  need(dev.xetexSupport ?? null, XETEX_FILES, 'xetex', "ICU's data for XeTeX (mp-tikz-wasm's xetex bundle)");
+  need(dev.ghostscriptDir ?? null, GHOSTSCRIPT_FILES, 'ghostscript', "Ghostscript with pdfwrite in WebAssembly, the dvips route's PDF step");
   for (const l of licenceFiles()) {
     if (!existsSync(l.from)) throw new Error(`resources: ${l.from} is missing (licence of ${l.covers})`);
     out.push({ from: l.from, to: path.posix.join(TEX_DIR, 'licenses', l.name), why: `licence: ${l.covers}` });

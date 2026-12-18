@@ -1,11 +1,12 @@
 /**
- * The UI pass (docs/11 §5a–c; handover/ui-insert.md) in the real application against the real
+ * The UI pass (docs/11 §5a–b; handover/ui-insert.md) in the real application against the real
  * session, hidden, with prompt.ts's seams answering every dialog: the command registry's Insert
  * menu and keys (the selection wrapped, fields, one undo step, several cursors, the focus rule,
  * one run per keystroke), the toolbar (dropdowns, the table picker, keyboard, Hide Toolbar,
  * "more"), the symbol palette (a window that never takes the focus; the id-only channel; the
  * package offer; Insert → Symbol), figures and files from the picker, environments, the Log
- * panel and the Problems rows on a run that stops, the command palette, and rebinding keys.
+ * panel and the Problems rows on a run that stops, Show in Log after the engine was parked before
+ * the errors and as the panel changes size, the command palette, and rebinding keys.
  *
  *   npm run e2e:insert -w @texforge/app
  */
@@ -42,6 +43,32 @@ const STOPS = [
   '\\newpage',
   '\\def\\x{\\x x}',
   'Second \\x.',
+  '\\end{document}',
+  '',
+].join('\n');
+
+// Six pages with errors on pages 3 and 5: two of LaTeX's (their messages run over several lines)
+// and TeX's own. A loop on each page gives the engine time, so that its checkpoints are far apart
+// and a cursor put on page 2 or 3 takes the engine back there and parks it (the conductor's
+// reposition), before the errors.
+const PARA = 'Words of a paragraph that fills the page with ordinary text for the engine. '.repeat(12);
+const BUSY = '\\count255=0 \\loop\\advance\\count255 by 1 \\ifnum\\count255<30000 \\repeat';
+const PAGES = [
+  '\\documentclass{article}',
+  '\\begin{document}',
+  '',
+  ...[1, 2, 3, 4, 5, 6].flatMap((n) => [
+    `\\section{Page ${n}}`,
+    BUSY,
+    PARA,
+    '',
+    n === 3 ? '\\begin{abstarct}' : n === 5 ? `${PARA}\\undefinedtwo` : PARA,
+    ...(n === 3 ? [PARA, '\\end{abstarct}'] : []),
+    '',
+    BUSY,
+    PARA,
+    '\\newpage',
+  ]),
   '\\end{document}',
   '',
 ].join('\n');
@@ -118,6 +145,10 @@ const settingsFile = async (): Promise<Record<string, any>> => JSON.parse(await 
 
 async function palettePage(): Promise<Page | null> {
   return a.app.windows().find((w) => w.url().endsWith('/palette.html')) ?? null;
+}
+
+async function bibPage(): Promise<Page | null> {
+  return a.app.windows().find((w) => w.url().endsWith('/bib-panel.html')) ?? null;
 }
 
 const lineAtCursor = (): Promise<number> => probe(a.page, (ed) => ed.line());
@@ -220,6 +251,17 @@ test('keys insert with fields: the cursor in the first, Tab to the next and out'
   await a.page.keyboard.press('Enter');
   await a.page.keyboard.press('Control+Meta+/');
   await waitText('\\frac{}{}', (t) => t.includes('\\frac{}{}'));
+  // the caret stands inside the current empty field's pill (drawn as two halves around it), not
+  // at its left edge; the next field is one whole pill
+  const caretInPill = async (): Promise<{ left: number; join: number; right: number; caret: number }> => {
+    const l = (await a.page.locator('.cm-tf-field-empty-left').boundingBox())!;
+    const r = (await a.page.locator('.cm-tf-field-empty-right').boundingBox())!;
+    const c = (await a.page.locator('.cm-cursor-primary').first().boundingBox())!;
+    return { left: l.x, join: l.x + l.width, right: r.x + r.width, caret: c.x };
+  };
+  const pill = await caretInPill();
+  assert.ok(Math.abs(pill.join - pill.caret) <= 1.5 && pill.caret - pill.left >= 6 && pill.right - pill.caret >= 6, `caret inside the pill: ${JSON.stringify(pill)}`);
+  assert.equal(await a.page.locator('.cm-tf-field-empty:not(.cm-tf-field-active)').count(), 1);
   await a.page.keyboard.type('a');
   await a.page.keyboard.press('Tab');
   await a.page.keyboard.type('b');
@@ -487,6 +529,105 @@ test('the symbol palette: a window that never takes the focus; inserts by id onl
   await waitUntil('palette closed', async () => !(await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.webContents.getURL().endsWith('/palette.html')))));
 });
 
+// ---------------------------------------------------------------- the bibliography panel
+
+const BIB = String.raw`@book{skyrms2004, author = {Skyrms, Brian}, title = {The Stag Hunt and the Evolution of Social Structure}, publisher = {Cambridge University Press}, year = {2004}}
+@article{godel1931, author = {G{\"o}del, Kurt}, title = {{\"U}ber formal unentscheidbare S{\"a}tze}, journal = {Monatshefte f{\"u}r Mathematik und Physik}, volume = {38}, pages = {173--198}, year = {1931}}
+@book{lewis1969, author = {Lewis, David}, title = {Convention: A Philosophical Study}, publisher = {Harvard University Press}, year = {1969}}
+`;
+
+test('the bibliography panel: the .bib files the document names, search, ticks, Insert at the cursor or into the citation there; only served keys', async () => {
+  await writeFile(path.join(proj, 'refs.bib'), BIB);
+  const doc = MAIN.replace('\\usepackage{booktabs}', '\\usepackage{booktabs}\n\\usepackage{natbib}').replace('\\end{document}', '\\bibliographystyle{plainnat}\n\\bibliography{refs}\n\\end{document}');
+  await setText(doc);
+  await select('foo.\n', true);
+  await a.clickMenu('cmd:insert.bibliography');
+  await waitUntil('the panel window', async () => (await bibPage()) !== null, 10_000);
+  const bib = (await bibPage())!;
+  const entries = bib.locator('[data-testid="bib-entry"]');
+  await waitUntil('its three entries', async () => (await entries.count()) === 3, 20_000);
+
+  const props = await a.app.evaluate(({ BrowserWindow, app }) => {
+    const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('/bib-panel.html'))!;
+    const metric = app.getAppMetrics().find((m) => m.pid === w.webContents.getOSProcessId());
+    return { focusable: w.isFocusable(), onTop: w.isAlwaysOnTop(), parent: w.getParentWindow()?.webContents.getURL() ?? null, sandboxed: metric?.sandboxed };
+  });
+  assert.equal(props.focusable, false, 'takes the keyboard only for its search field');
+  assert.equal(props.onTop, true);
+  assert.match(props.parent ?? '', /^texforge:\/\/app\//);
+  assert.notEqual(props.sandboxed, false, 'its renderer is sandboxed');
+  assert.deepEqual(
+    await bib.evaluate(() => [typeof (window as never as { texforge?: unknown }).texforge, typeof (window as never as { bibPanel?: unknown }).bibPanel, typeof (globalThis as never as { process?: unknown }).process, typeof (globalThis as never as { require?: unknown }).require]),
+    ['undefined', 'object', 'undefined', 'undefined'],
+  );
+  assert.match(await bib.getByTestId('bib-sources').innerText(), /refs\.bib\s+3 entries/);
+  const godel = await entries.filter({ hasText: 'godel1931' }).innerText();
+  assert.match(godel, /Kurt Gödel \(1931\)\. “Über formal unentscheidbare Sätze”\. Monatshefte für Mathematik und Physik, 38, 173–198\./);
+  // natbib loaded: \citep first
+  await waitUntil('\\citep chosen', async () => (await bib.getByTestId('bib-command').inputValue()) === 'citep', 10_000);
+
+  // search, tick, Insert: a new citation at the cursor, the editor keeps the keyboard
+  await bib.getByTestId('bib-search-input').fill('stag hunt');
+  await waitUntil('one match', async () => (await entries.count()) === 1 && (await entries.first().getAttribute('data-key')) === 'skyrms2004');
+  await entries.first().click();
+  assert.equal(await entries.first().getAttribute('aria-selected'), 'true');
+  await bib.getByTestId('bib-insert').click();
+  await waitText('\\citep{skyrms2004}', (t) => t.includes('foo.\n\\citep{skyrms2004}'));
+  assert.ok(await editorFocused(), 'typing goes on in the editor');
+  assert.doesNotMatch(await bib.getByTestId('bib-status').innerText(), /ticked/, 'the ticks go after an Insert');
+
+  // inside that citation: Return in the search field cites the highlighted entry into its list
+  await select('\\citep{skyrms2004', true);
+  await bib.getByTestId('bib-search-input').fill('godel');
+  await bib.getByTestId('bib-search-input').press('Enter');
+  await waitText('a key added to the list', (t) => t.includes('\\citep{skyrms2004,godel1931}'));
+
+  // each word a regular expression, as typed into the field
+  const shown = async (): Promise<string> => (await Promise.all((await entries.all()).map((e) => e.getAttribute('data-key')))).join(' ');
+  await bib.getByTestId('bib-search-input').fill('skyrms|lewis');
+  await waitUntil('an alternation', async () => (await shown()) === 'skyrms2004 lewis1969');
+  await bib.getByTestId('bib-search-input').fill('^l');
+  await waitUntil('an anchor on the key', async () => (await shown()) === 'lewis1969');
+  await bib.getByTestId('bib-search-input').fill('19[0-3]\\d press');
+  await waitUntil('a class and a second word', async () => (await shown()) === '');
+  await bib.getByTestId('bib-search-input').fill('19[0-3]\\d');
+  await waitUntil('a class', async () => (await shown()) === 'godel1931');
+
+  // ticks are kept across searches and cited in the order ticked; the command chosen is remembered
+  await bib.getByTestId('bib-search-input').fill('lewis');
+  await waitUntil('lewis', async () => (await entries.count()) === 1 && (await entries.first().getAttribute('data-key')) === 'lewis1969');
+  await entries.first().click();
+  await bib.getByTestId('bib-search-input').fill('skyrms');
+  await waitUntil('skyrms', async () => (await entries.count()) === 1 && (await entries.first().getAttribute('data-key')) === 'skyrms2004');
+  await entries.first().click();
+  assert.match(await bib.getByTestId('bib-status').innerText(), /2 ticked/);
+  assert.equal(await bib.getByTestId('bib-insert').innerText(), 'Insert 2');
+  await bib.getByTestId('bib-command').selectOption('citet');
+  await waitUntil('the command remembered', async () => (await settingsFile()).bibPanel?.command === 'citet', 5000);
+  await select('Hello world', true);
+  await bib.getByTestId('bib-insert').click();
+  await waitText('two keys, in the order ticked', (t) => t.includes('Hello world\\citet{lewis1969,skyrms2004}'));
+
+  // main cites only keys it served this panel, with a command from its list
+  const before = await text();
+  await bib.evaluate(() => {
+    const api = (window as never as { bibPanel: { insert(k: string[], c: string): void } }).bibPanel;
+    api.insert(['nosuchkey', '\\input{/etc/passwd}'], 'cite');
+    api.insert(['lewis1969'], 'input');
+  });
+  await sleep(300);
+  assert.equal(await text(), before, 'nothing cited');
+
+  // the .bib file changes on disk: the panel follows
+  await writeFile(path.join(proj, 'refs.bib'), BIB + '@misc{nash1950, author = {Nash, John}, title = {Equilibrium Points in n-Person Games}, year = {1950}}\n');
+  await bib.getByTestId('bib-search-input').fill('');
+  await waitUntil('the new entry', async () => (await entries.count()) === 4, 20_000);
+
+  // the same command closes it
+  await a.clickMenu('cmd:insert.bibliography');
+  await waitUntil('panel closed', async () => !(await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.webContents.getURL().endsWith('/bib-panel.html')))));
+});
+
 // ---------------------------------------------------------------- logs and problems
 
 test('a run that stops: the error count, the Log panel (tabs, colours, filters, search, links, Save Log As…), Problems rows explained, Next Problem', async () => {
@@ -570,7 +711,171 @@ test('a run that stops: the error count, the Log panel (tabs, colours, filters, 
   assert.ok(await a.page.getByTestId('log-panel').isHidden());
 });
 
+/** The Log panel as shown: its text, the line Show in Log marked, and where that is in the body. */
+const logShown = (): Promise<{ text: string; errors: string[]; flash: string | null; above: number; below: number; line: number }> =>
+  a.page.getByTestId('log-body').evaluate((b) => {
+    const lines = [...b.querySelectorAll('.log-line')] as HTMLElement[];
+    const f = b.querySelector('.log-line.flash') as HTMLElement | null;
+    const br = b.getBoundingClientRect();
+    const fr = f?.getBoundingClientRect();
+    return {
+      text: lines.map((l) => l.textContent).join('\n'),
+      errors: lines.map((l) => l.textContent ?? '').filter((t) => t.startsWith('! ')),
+      flash: f?.textContent ?? null,
+      // the marked line's room above and below it inside the body's visible area
+      above: fr ? fr.top - br.top - b.clientTop : -1,
+      below: fr ? br.top + b.clientTop + b.clientHeight - fr.bottom : -1,
+      line: fr?.height ?? 0,
+    };
+  });
+
+/** The log shown is the whole log of the six pages, with their three errors, and `error` marked in view, not at an edge. */
+async function wholeAt(error: string): Promise<void> {
+  await waitUntil(`${error} marked`, async () => (await logShown()).flash?.startsWith(error) === true, 20_000).catch(async (e: unknown) => {
+    const l = await logShown();
+    console.log(`  log: ${l.text.split('\n').length} lines, errors ${JSON.stringify(l.errors)}, marked ${JSON.stringify(l.flash)}`);
+    throw e;
+  });
+  // what may still come for the panel (an index asked for as it opened) has come
+  await sleep(800);
+  const l = await logShown();
+  assert.match(l.text, /Output written on main\.pdf \(6 pages/, 'the whole log');
+  assert.deepEqual(l.errors, ['! LaTeX Error: Environment abstarct undefined.', '! LaTeX Error: \\begin{document} ended by \\end{abstarct}.', '! Undefined control sequence.']);
+  assert.ok(l.flash?.startsWith(error), `marked: ${l.flash}`);
+  assert.ok(l.above >= l.line && l.below >= l.line, `the line in view, not at an edge: ${l.above} px above it, ${l.below} px below`);
+}
+
+test('Show in Log after a click on a problem’s row and More, and after Fit Width: the whole log of the problems listed, the error’s line in view', async () => {
+  const e0 = await epoch();
+  await setText(PAGES);
+  await waitUntil('settled, the errors listed', async () => (await phase()) === 'settled' && (await epoch()) > e0 && (await a.page.locator('[data-testid="problem"].error').count()) >= 3, 180_000);
+  await a.clickMenu('show-problems');
+
+  // A click on the row puts the cursor on the error's line, and the engine is taken back there
+  // and parked: the log it has is cut before the errors. More and Show in Log show the log of the
+  // run whose errors are listed, whole, at the error (a LaTeX error, whose message is several lines).
+  const latex = a.page.locator('[data-testid="problem"]', { hasText: 'Environment abstarct undefined' }).first();
+  const at = PAGES.split('\n').indexOf('\\begin{abstarct}') + 1;
+  await latex.getByTestId('problem-message').click();
+  await waitUntil('the cursor at the error', async () => (await lineAtCursor()) === at);
+  await sleep(1500);
+  await latex.getByTestId('problem-toggle').click();
+  await waitUntil('the log’s lines around it', async () => (await latex.getByTestId('problem-context').innerText().catch(() => '')).includes('! LaTeX Error: Environment abstarct undefined.'), 10_000);
+  await latex.getByTestId('problem-show-log').click();
+  await a.page.getByTestId('log-panel').waitFor({ state: 'visible' });
+  await wholeAt('! LaTeX Error: Environment abstarct undefined.');
+  await a.page.getByTestId('log-close').click();
+
+  // The cursor on page 2 (the engine parked there), the preview zoomed and then Fit Width: Show
+  // in Log of TeX's error on page 5.
+  await select('Page 2}', true);
+  await sleep(1500);
+  await a.clickMenu('zoom-in');
+  await a.clickMenu('zoom-fit-width');
+  await sleep(1000);
+  const undefinedCs = a.page.locator('[data-testid="problem"]', { hasText: 'Undefined control sequence' }).first();
+  await undefinedCs.getByTestId('problem-show-log').click();
+  await a.page.getByTestId('log-panel').waitFor({ state: 'visible' });
+  await wholeAt('! Undefined control sequence.');
+  await a.page.getByTestId('log-close').click();
+
+  // The panel's size changes as it opens (the window made shorter at once): the line is centred
+  // again once the panel has its size.
+  const win = (size: [number, number] | null): Promise<[number, number]> =>
+    a.app.evaluate(({ BrowserWindow }, s) => {
+      const w = BrowserWindow.getAllWindows().sort((x, y) => x.id - y.id)[0]!;
+      const was = w.getContentSize() as [number, number];
+      if (s) w.setContentSize(s[0], s[1]);
+      return was;
+    }, size);
+  const size = await win(null);
+  try {
+    await undefinedCs.getByTestId('problem-show-log').click();
+    await win([size[0], Math.max(420, size[1] - 420)]);
+    await a.page.getByTestId('log-panel').waitFor({ state: 'visible' });
+    await wholeAt('! Undefined control sequence.');
+  } finally {
+    await win(size);
+  }
+  await a.page.getByTestId('log-close').click();
+
+  const e1 = await epoch();
+  await setText(MAIN);
+  await waitUntil('settled again', async () => (await phase()) === 'settled' && (await epoch()) > e1, 120_000);
+});
+
 // ---------------------------------------------------------------- the command palette
+
+test('Edit → Go to Line… and Edit → Toggle Comment: menu items with keys; the menu, the key, the palette run them', async () => {
+  assert.deepEqual(await menuInfo('cmd:edit.go-to-line'), { label: 'Go to Line…', visible: true, enabled: true, accelerator: 'Cmd+L' });
+  assert.deepEqual(await menuInfo('cmd:edit.toggle-comment'), { label: 'Toggle Comment', visible: true, enabled: true, accelerator: 'Cmd+/' });
+  await setText(MAIN);
+  await select('Hello', true);
+  assert.equal(await lineAtCursor(), 5);
+  const box = a.page.getByTestId('go-to-line');
+  const field = a.page.getByTestId('go-to-line-input');
+  const hint = a.page.getByTestId('go-to-line-hint');
+
+  // the menu: a window over the editor, centred, its field empty and focused; the line under it
+  // says where Return goes as the field is typed in; Return goes, the editor has the keys again
+  await a.clickMenu('cmd:edit.go-to-line');
+  await field.waitFor({ state: 'visible' });
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await field.evaluate((f) => f === (f.getRootNode() as ShadowRoot).activeElement), true, 'the field has the keyboard');
+  assert.match(await hint.innerText(), /On line 5 of 8\./);
+  const pane = (await a.page.getByTestId('editor-pane').boundingBox())!;
+  const b = (await box.boundingBox())!;
+  assert.ok(Math.abs(b.x + b.width / 2 - (pane.x + pane.width / 2)) < 30, 'centred over the editor');
+  assert.ok(b.y > pane.y && b.y < pane.y + pane.height / 2, 'in its upper half');
+  assert.ok((await field.evaluate((f) => parseFloat(getComputedStyle(f).fontSize))) >= 20, 'a large field');
+  await field.fill('2');
+  assert.match(await hint.innerText(), /Return goes to line 2\./);
+  await field.fill('x');
+  assert.match(await hint.innerText(), /Not a line/);
+  await field.press('Enter');
+  assert.ok(await box.isVisible(), 'Return on something that is not a line stays');
+  await field.fill('2');
+  await field.press('Enter');
+  await waitUntil('line 2', async () => (await lineAtCursor()) === 2);
+  assert.ok(await box.isHidden(), 'the window closed');
+  assert.ok(await editorFocused(), 'typing goes on in the editor');
+
+  // ⌘L at once after, a relative line with a column (1-based); Escape leaves the cursor
+  await a.page.keyboard.press('Meta+l');
+  await field.waitFor({ state: 'visible' });
+  await field.fill('+3:4');
+  assert.match(await hint.innerText(), /line 5, column 4/);
+  await field.press('Enter');
+  await waitUntil('line 5, column 4', async () => (await lineAtCursor()) === 5 && (await probe(a.page, (ed) => ed.cursor())) === (await text()).indexOf('Hello') + 3);
+  assert.ok(await editorFocused());
+  await a.page.keyboard.press('Meta+l');
+  await field.waitFor({ state: 'visible' });
+  await field.fill('1');
+  await field.press('Escape');
+  await box.waitFor({ state: 'hidden' });
+  assert.equal(await lineAtCursor(), 5, 'Escape went nowhere');
+  assert.ok(await editorFocused());
+  // a click in the text closes it too, and the click places the cursor as usual
+  await a.page.keyboard.press('Meta+l');
+  await field.waitFor({ state: 'visible' });
+  await a.page.getByTestId('editor-text').click({ position: { x: 40, y: 5 } });
+  await box.waitFor({ state: 'hidden' });
+  assert.ok(await editorFocused());
+
+  // Toggle Comment: the menu puts % before each line of the selection, ⌘/ takes it away
+  await probe(a.page, (ed, [f, t]: [number, number]) => ed.select(f, t), [(await text()).indexOf('\\usepackage{amsmath}'), (await text()).indexOf('\\usepackage{booktabs}') + 3]);
+  await a.clickMenu('cmd:edit.toggle-comment');
+  await waitText('both lines commented', (t) => t.includes('% \\usepackage{amsmath}\n% \\usepackage{booktabs}\n\\begin'));
+  await focusEditor();
+  await a.page.keyboard.press('Meta+/');
+  await waitText('and back', (t) => t === MAIN);
+  // the cursor's line alone, by the key
+  await select('Hello', true);
+  await a.page.keyboard.press('Meta+/');
+  await waitText('one line commented', (t) => t.includes('\\begin{document}\n% Hello world'));
+  await a.page.keyboard.press('Meta+z');
+  await waitText('undone', (t) => t === MAIN);
+});
 
 test('the command palette: every command with its key, fuzzy filter, Return runs, Escape restores the focus; native items too', async () => {
   await setText(MAIN);

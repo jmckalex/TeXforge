@@ -13,10 +13,17 @@
 //
 // A cold checkpoint holds, instead of a table, the XOR of its pages with its parent's (only the pages
 // that differ), compressed with zstd level 1. It is restored by decompressing along the chain to the
-// nearest raw ancestor. At most `maxColdRun` (15) cold checkpoints lie between any checkpoint and a raw
-// one, so at least every sixteenth stays raw: a keyframe.
+// nearest raw ancestor. At most `maxColdRun` (15 by default; the session leaves it unbounded) cold
+// checkpoints lie between any checkpoint and a raw one.
+//
+// Adaptive compression (§6): near the cap, cold forms are made ahead in a worker thread
+// (compressor.ts) for the checkpoints the caller's eviction would take next, and freezeReady makes
+// one cold at once instead of its release.
 import type { CheckpointId, CheckpointStats, CheckpointStore, DirtyHint } from '@texforge/protocol';
+import os from 'node:os';
 import { PAGE_WORDS, pageIsZero, sha256, unzstd, words, xorPage, xorPageInto, zstd } from './cold.ts';
+import { Compressor } from './compressor.ts';
+import type { CompressorMode, DeltaBlob } from './compressor.ts';
 import { DEFAULT_SLAB_BYTES, PAGE_SHIFT, PAGE_SIZE, SlabPool } from './slabs.ts';
 
 export const LEAF_PAGES = 256;
@@ -37,6 +44,22 @@ interface Cold {
   readonly blob: Uint8Array;
 }
 
+/** A cold form made ahead for a raw checkpoint (§6): its delta against `parent`. */
+/** A delta job out for a raw checkpoint: its pins, until it is back or no longer wanted. */
+interface DeltaJob {
+  readonly parent: Node;
+  pins: Leaf[] | null;
+  readonly saving: number;
+  /** The compressor's number for it (to cancel it). */
+  id: number;
+}
+
+interface Ready {
+  /** Valid while this is still the checkpoint's parent (contents never change, links may). */
+  readonly parent: Node;
+  readonly cold: Cold;
+}
+
 interface Node {
   readonly id: CheckpointId;
   refs: number;
@@ -54,6 +77,12 @@ interface Node {
   readonly depth: number;
   /** Tick of the last take, restore, or use as a base. */
   used: number;
+  /** Its cold form, made ahead while raw: made cold, it takes this at once. */
+  ready: Ready | null;
+  /** Compression jobs out for it (the compressor's thread). */
+  jobs: number;
+  /** Its delta job, while out and wanted. */
+  delta: DeltaJob | null;
 }
 
 export interface CheckpointStoreOptions {
@@ -67,6 +96,16 @@ export interface CheckpointStoreOptions {
   zeroExcess?: boolean;
   /** A take that changes more than this fraction of pages is a giant delta, kept as a keyframe (0.25). */
   giantFraction?: number;
+  /**
+   * Where compress() makes cold forms (§6): a worker thread ('worker', the session's), this thread
+   * at once ('inline', the default: deterministic, for tests and replays on the virtual clock), or
+   * nowhere ('off').
+   */
+  compressor?: CompressorMode | 'off';
+  /** compress() works above this fraction of the cap (0.9). */
+  compressAbove?: number;
+  /** The most pages of cold forms a cold form against a cold parent folds in (8192; prepare). For tests. */
+  maxFoldPages?: number;
 }
 
 /** stats(), with more than the contract asks. */
@@ -79,6 +118,27 @@ export interface StoreStats extends CheckpointStats {
   bytesReserved: number;
   /** The cap (§6). */
   capBytes: number;
+  /** Cold forms made ahead for raw checkpoints (counted in overCap and in memory). */
+  bytesReady: number;
+  /** compress() is at work (the store is above compressAbove of its cap). */
+  compressing: boolean;
+  /** Compression jobs out. */
+  jobs: number;
+}
+
+/** What compress() has done since the store was made, for measurements. */
+export interface CompressCounts {
+  /** Cold forms made (jobs that came back with one). */
+  made: number;
+  /** Checkpoints made cold from their cold form. */
+  frozen: number;
+  /** Cold checkpoints made raw again (restore, take). */
+  thawed: number;
+  /** Cold forms of raw checkpoints folded onto a new parent. */
+  merged: number;
+  /** Cold checkpoints rebased in this thread when a checkpoint between went (§6). */
+  rebased: number;
+  rebasedMs: number;
 }
 
 export interface TakeReport {
@@ -121,6 +181,8 @@ export interface CheckpointInfo {
   coldBytes: number;
   /** Estimate of what release() would free now. */
   freed: number;
+  /** Cold checkpoints that release() would rebase or rebuild in this thread (§6). */
+  rebases: number;
 }
 
 const toBuffer = (m: Uint8Array): Buffer => Buffer.from(m.buffer, m.byteOffset, m.byteLength);
@@ -135,8 +197,11 @@ export class PagedCheckpointStore implements CheckpointStore {
   readonly maxColdRun: number;
   readonly zeroExcess: boolean;
   readonly giantFraction: number;
+  readonly compressAbove: number;
+  private readonly maxFoldPages: number;
   lastTake: TakeReport | null = null;
   lastRestore: RestoreReport | null = null;
+  readonly counts: CompressCounts = { made: 0, frozen: 0, thawed: 0, merged: 0, rebased: 0, rebasedMs: 0 };
 
   private readonly zeroLeaf: Leaf;
   private readonly nodes = new Map<CheckpointId, Node>();
@@ -145,6 +210,23 @@ export class PagedCheckpointStore implements CheckpointStore {
   private leafCount = 0;
   private coldBytes = 0;
   private coldCount = 0;
+  private readyBytes = 0;
+  // compression (§6)
+  private readonly compressor: Compressor | null;
+  private compressingNow = false;
+  /** compress()'s last order, least wanted first; of it, the spare ones; those to keep raw. */
+  private order: Node[] = [];
+  private spare = new Set<Node>();
+  private keepRaw = new Set<Node>();
+  private runningNow = false;
+  /** The checkpoint last taken or restored (the instance's base) and the one last restored. */
+  private recent: Node | null = null;
+  private restored: Node | null = null;
+  /** What the jobs out are expected to free once their checkpoints are made cold. */
+  private savingsOut = 0;
+  private thawRate = 0.004;
+  /** Leaves held by jobs out (their slots must stay put), with counts. */
+  private readonly pins = new Map<Leaf, number>();
   // counters of the take in progress
   private nChanged = 0;
   private nCompared = 0;
@@ -158,7 +240,13 @@ export class PagedCheckpointStore implements CheckpointStore {
     this.maxColdRun = opts.maxColdRun ?? 15;
     this.zeroExcess = opts.zeroExcess ?? false;
     this.giantFraction = opts.giantFraction ?? 0.25;
+    this.compressAbove = opts.compressAbove ?? 0.9;
+    this.maxFoldPages = opts.maxFoldPages ?? MAX_FOLD_PAGES;
     this.zeroLeaf = { slots: new Uint32Array(LEAF_PAGES), refs: Infinity };
+    const mode = opts.compressor ?? 'inline';
+    this.compressor = mode === 'off' ? null : new Compressor(mode, this.pool);
+    // A slab dropped is forgotten by the compressor at once: holding it would keep its memory.
+    if (this.compressor !== null) this.pool.onDrop = () => this.compressor?.sync();
   }
 
   // ------------------------------------------------------------------ the contract
@@ -192,9 +280,11 @@ export class PagedCheckpointStore implements CheckpointStore {
     const node: Node = {
       id: this.nextId++, refs: 1, bytes, pages, leaves, cold: null, parent: base, children: new Set(),
       keyframe: base === null || giant, depth: base === null ? 0 : base.depth + 1, used: ++this.tick,
+      ready: null, jobs: 0, delta: null,
     };
     base?.children.add(node);
     this.nodes.set(node.id, node);
+    this.recent = node;
     this.lastTake = {
       id: node.id, pages, changedPages: this.nChanged, comparedPages: this.nCompared,
       sharedLeaves: this.nShared, newLeaves: nLeaves - this.nShared, giant, hinted: cards !== undefined,
@@ -233,6 +323,9 @@ export class PagedCheckpointStore implements CheckpointStore {
       slabs: this.pool.slabCount,
       bytesReserved: this.pool.bytesReserved,
       capBytes: this.capBytes,
+      bytesReady: this.readyBytes,
+      compressing: this.compressingNow,
+      jobs: this.compressor?.busy ?? 0,
     };
   }
 
@@ -334,7 +427,7 @@ export class PagedCheckpointStore implements CheckpointStore {
     }
     const node: Node = {
       id: this.nextId++, refs: 1, bytes: byteLen, pages, leaves, cold: null, parent: null,
-      children: new Set(), keyframe: true, depth: 0, used: ++this.tick,
+      children: new Set(), keyframe: true, depth: 0, used: ++this.tick, ready: null, jobs: 0, delta: null,
     };
     this.nodes.set(node.id, node);
     return node.id;
@@ -369,6 +462,7 @@ export class PagedCheckpointStore implements CheckpointStore {
       written += memory.byteLength - t.bytes;
     }
     t.used = ++this.tick;
+    this.recent = this.restored = t;
     this.lastRestore = { id, strategy, bytesWritten: written, thawed };
     return written;
   }
@@ -403,13 +497,53 @@ export class PagedCheckpointStore implements CheckpointStore {
       id: n.id, byteLength: n.bytes, retains: n.refs, cold: n.cold !== null, keyframe: n.keyframe,
       parent: n.parent?.id ?? null, depth: n.depth, chain: this.coldRunAbove(n), lastUsed: n.used,
       ownBytes: own, coldBytes: n.cold === null ? 0 : coldSize(n.cold), freed: Math.max(0, freed),
+      rebases: this.rebasesOnRelease(id),
     };
   }
 
-  /** Bytes above the cap (bytesLive + bytesCold - capBytes), or 0. */
+  /**
+   * Bytes above the cap, or 0: bytesLive + bytesCold + bytesReady against capBytes, less what the
+   * compression jobs out are expected to free (§6), up to a tenth of the cap, so that eviction
+   * does not drop checkpoints that are about to be made cold.
+   */
   overCap(): number {
-    const s = this.stats();
-    return Math.max(0, s.bytesLive + s.bytesCold - this.capBytes);
+    return Math.max(0, this.total() - Math.min(this.savingsOut, this.capBytes / 10) - this.capBytes);
+  }
+
+  /** What a thaw has cost lately, ms per page of the cold forms on the chain (measured; 0.004 to start). */
+  get thawMsPerPage(): number {
+    return this.thawRate;
+  }
+
+  /** Pages of cold forms a restore of `id` decompresses (0 when raw): what its thaw costs (§6). */
+  thawPages(id: CheckpointId): number {
+    let k = 0;
+    for (let n: Node | null = this.get(id); n !== null && n.cold !== null; n = n.parent) k += n.cold.pages.length;
+    return k;
+  }
+
+  /**
+   * Pages of cold forms a restore of `id` would decompress were it made cold now from its cold form
+   * made ahead (freezeReady); -1 if it has none.
+   */
+  thawPagesIfFrozen(id: CheckpointId): number {
+    const n = this.get(id);
+    if (!this.readyFor(n)) return -1;
+    return n.ready!.cold.pages.length + (n.parent === null ? 0 : this.thawPages(n.parent.id));
+  }
+
+  /** The checkpoint is cold (cheap; info() counts its pages). */
+  isCold(id: CheckpointId): boolean {
+    return this.get(id).cold !== null;
+  }
+
+  /** Cold checkpoints that release(id) would rebase or rebuild in this thread now (§6). */
+  rebasesOnRelease(id: CheckpointId): number {
+    const n = this.get(id);
+    if (n.refs > 1) return 0;
+    let k = 0;
+    for (const c of n.children) if (c.cold !== null) k++;
+    return k;
   }
 
   /**
@@ -457,6 +591,134 @@ export class PagedCheckpointStore implements CheckpointStore {
     return done;
   }
 
+  /**
+   * Slab compaction (§2): give back the slab memory that freed slots still hold. Empties the slab
+   * cheapest to empty (SlabPool.compactionCandidate), moving its live pages into free slots of the
+   * others and rewriting every leaf that names them, and goes on with the next until none can be
+   * emptied or `budgetMs` has passed (one at least). Pages are copied whole and every table is
+   * rewritten before anything reads it, so no checkpoint's content changes. Returns the slabs
+   * given back.
+   */
+  compact(opts: { budgetMs?: number } = {}): number {
+    // A job out names slots by number: nothing moves until it is back.
+    if ((this.compressor?.busy ?? 0) > 0) return 0;
+    const t0 = performance.now();
+    let n = 0;
+    for (;;) {
+      if (n > 0 && performance.now() - t0 >= (opts.budgetMs ?? Infinity)) break;
+      const s = this.pool.compactionCandidate();
+      if (s === null) break;
+      const moved = this.pool.liveIn(s) > 0;
+      const map = this.pool.evacuate(s);
+      if (moved) this.renumber(s.index, map);
+      n++;
+    }
+    // The compressor forgets the slabs that went (holding one would keep its memory).
+    if (n > 0) this.compressor?.sync();
+    return n;
+  }
+
+  /** Every leaf that names a slot of slab `index` names its new slot instead (`map`, by local slot). */
+  private renumber(index: number, map: Uint32Array): void {
+    const shift = this.pool.slabShift, mask = this.pool.slotMask;
+    const seen = new Set<Leaf>();
+    for (const n of this.nodes.values()) {
+      if (n.leaves === null) continue;
+      for (const l of n.leaves) {
+        if (l === this.zeroLeaf || seen.has(l)) continue;
+        seen.add(l);
+        const sl = l.slots;
+        for (let i = 0; i < LEAF_PAGES; i++) {
+          const s = sl[i]!;
+          if (s !== 0 && s >>> shift === index) sl[i] = map[s & mask]!;
+        }
+      }
+    }
+  }
+
+  /**
+   * Adaptive compression (§6). Nothing happens while the store is under `compressAbove` of its cap
+   * (0.9). Above it, cold forms are made ahead for the first AHEAD (4) raw checkpoints in `order`
+   * (least wanted first: the caller's, the order its eviction takes them in), so that eviction can
+   * make them cold at once (freezeReady) instead of releasing them. Before them come those in
+   * `spare`, wanted only if something unlikely happens (the timeline kept for a rerun pass, which a
+   * change during the pass brings back): these are made cold here, even keyframes (which stop
+   * being keyframes). Never made cold here: the checkpoints in `keep` (the caller's, near the
+   * cursor), the one last taken (the instance's base: a take against a cold base would thaw it)
+   * and the one last restored. With chains bounded, checkpoints whose depth is a multiple of
+   * `maxColdRun` + 1 go last, so that they are not held up.
+   *
+   * A cold form (the delta against the parent) is made by the compressor, in a worker thread; the
+   * thread reads the pages from the slabs, which it shares, and the leaves it reads are pinned
+   * until it is done (or its result is no longer wanted). A cold parent is not thawed for it: see
+   * prepare. Nothing here waits for the thread; a job's result is taken up when it comes back (and
+   * the next jobs started). `running` says the instance is typesetting: on a machine of one or two
+   * cores no job is started then.
+   *
+   * Returns the checkpoints made cold in this call.
+   */
+  compress(opts: { order: Iterable<CheckpointId>; spare?: Iterable<CheckpointId>; keep?: Iterable<CheckpointId>; running?: boolean }): number {
+    const c = this.compressor;
+    if (c === null || c.broken) return 0;
+    if (this.total() <= this.capBytes * this.compressAbove) {
+      this.compressingNow = false;
+      return 0;
+    }
+    // Keyframe places, when chains are bounded: every maxColdRun + 1.
+    const period = Number.isFinite(this.maxColdRun) ? this.maxColdRun + 1 : 0;
+    const first: Node[] = [], last: Node[] = [];
+    this.spare = new Set();
+    for (const id of opts.spare ?? []) {
+      const n = this.nodes.get(id);
+      if (n === undefined || n.parent === null) continue;
+      first.push(n);
+      this.spare.add(n);
+    }
+    for (const id of opts.order) {
+      const n = this.nodes.get(id);
+      if (n === undefined || n.keyframe || n.parent === null || this.spare.has(n)) continue;
+      (period > 0 && n.depth % period === 0 ? last : first).push(n);
+    }
+    this.order = first.concat(last);
+    this.keepRaw = new Set();
+    for (const id of opts.keep ?? []) {
+      const n = this.nodes.get(id);
+      if (n !== undefined) this.keepRaw.add(n);
+    }
+    this.runningNow = opts.running ?? false;
+    this.compressingNow = true;
+    return this.pump();
+  }
+
+  /**
+   * Make `id` cold now if its cold form is ready (made ahead by compress): what the caller's
+   * eviction does instead of releasing it (§6). False, and nothing done, if it is not ready (or,
+   * chains bounded, would make one too long).
+   */
+  freezeReady(id: CheckpointId): boolean {
+    const n = this.get(id);
+    if (!this.readyFor(n)) return false;
+    if (Number.isFinite(this.maxColdRun) && this.coldRunAbove(n.parent!) + 1 + this.coldRunBelow(n) > this.maxColdRun) return false;
+    this.install(n, true);
+    return true;
+  }
+
+  /** compress() would do something: the store is over compressAbove of its cap. */
+  compressionDue(): boolean {
+    const c = this.compressor;
+    return c !== null && !c.broken && (this.compressingNow || this.total() > this.capBytes * this.compressAbove);
+  }
+
+  /** Resolves once no compression job is out (tests and measurements). */
+  compressed(): Promise<void> {
+    return this.compressor?.idle() ?? Promise.resolve();
+  }
+
+  /** Stop the compressor's thread (it starts again if wanted). The engine host calls this when it goes. */
+  close(): void {
+    this.compressor?.close();
+  }
+
   /** Make a cold checkpoint raw again. restore() and take() do this to their target and base. */
   thawId(id: CheckpointId): void {
     const n = this.get(id);
@@ -469,8 +731,8 @@ export class PagedCheckpointStore implements CheckpointStore {
    * cold-run bound, parent and child links.
    */
   audit(): void {
-    const leafRefs = new Map<Leaf, number>();
-    let cold = 0, coldBytes = 0;
+    const leafRefs = new Map<Leaf, number>(this.pins);
+    let cold = 0, coldBytes = 0, readyBytes = 0;
     for (const n of this.nodes.values()) {
       if ((n.leaves === null) === (n.cold === null)) throw new Error(`audit: checkpoint ${n.id} is neither or both raw and cold`);
       if (n.refs < 1) throw new Error(`audit: checkpoint ${n.id} is live with ${n.refs} references`);
@@ -481,6 +743,7 @@ export class PagedCheckpointStore implements CheckpointStore {
       }
       for (const c of n.children) if (c.parent !== n) throw new Error(`audit: checkpoint ${c.id} listed as a child of ${n.id}`);
       if (n.cold !== null) {
+        if (n.ready !== null) throw new Error(`audit: cold checkpoint ${n.id} has a cold form made ahead`);
         cold++;
         coldBytes += coldSize(n.cold);
         if (n.parent === null) throw new Error(`audit: cold checkpoint ${n.id} has no parent`);
@@ -492,6 +755,7 @@ export class PagedCheckpointStore implements CheckpointStore {
         continue;
       }
       const leaves = n.leaves!;
+      if (n.ready !== null) readyBytes += coldSize(n.ready.cold);
       if (leaves.length !== (n.pages + LEAF_MASK) >>> LEAF_SHIFT) throw new Error(`audit: checkpoint ${n.id} has ${leaves.length} leaves`);
       for (let L = 0; L < leaves.length; L++) {
         const l = leaves[L]!;
@@ -503,6 +767,7 @@ export class PagedCheckpointStore implements CheckpointStore {
     }
     if (cold !== this.coldCount) throw new Error(`audit: ${cold} cold checkpoints, counter says ${this.coldCount}`);
     if (coldBytes !== this.coldBytes) throw new Error(`audit: ${coldBytes} cold bytes, counter says ${this.coldBytes}`);
+    if (readyBytes !== this.readyBytes) throw new Error(`audit: ${readyBytes} bytes made ahead, counter says ${this.readyBytes}`);
     if (leafRefs.size !== this.leafCount) throw new Error(`audit: ${leafRefs.size} leaves reachable, counter says ${this.leafCount}`);
     if (this.zeroLeaf.slots.some((s) => s !== 0)) throw new Error('audit: the zero leaf was written');
     const slotRefs = new Map<number, number>();
@@ -801,15 +1066,26 @@ export class PagedCheckpointStore implements CheckpointStore {
   }
 
   private thaw(x: Node): void {
+    const t0 = performance.now();
+    const pages = this.thawPages(x.id);
     const { root, acc } = this.sparse(x);
     x.leaves = this.applyDelta(root, x.pages, acc);
+    if (pages >= 1000) this.thawRate = 0.7 * this.thawRate + 0.3 * ((performance.now() - t0) / pages);
+    // Its cold form stays as made ahead: made cold again, it costs nothing.
+    const c = x.cold!;
     this.dropCold(x);
+    this.setReady(x, { parent: x.parent!, cold: c });
+    this.counts.thawed++;
   }
 
   private freezeNode(x: Node): boolean {
     if (x.cold !== null) return true;
     if (x.keyframe || x.parent === null) return false;
     if (this.coldRunAbove(x.parent) + 1 + this.coldRunBelow(x) > this.maxColdRun) return false;
+    if (this.readyFor(x)) {
+      this.install(x);
+      return true;
+    }
     const pool = this.pool;
     const { root, acc } = this.sparse(x.parent);
     const keys = [...acc.keys()].sort((a, b) => a - b);
@@ -856,15 +1132,217 @@ export class PagedCheckpointStore implements CheckpointStore {
     }
     const raw = new Uint8Array(buf.buffer, 0, pagesOut.length * PAGE_SIZE);
     const cold: Cold = { pages: Uint32Array.from(pagesOut), blob: zstd(raw) };
+    this.dropReady(x);
     for (const l of xl) this.releaseLeaf(l);
     x.leaves = null;
     this.setCold(x, cold);
     return true;
   }
 
-  /** `c` is cold against `m`, and `m` (cold against its parent) is going: make `c` cold against m's parent. */
-  private rebase(c: Node, m: Node): void {
-    const cc = c.cold!, mc = m.cold!;
+  // ------------------------------------------------------------------ compression (§6)
+
+  private total(): number {
+    return this.pool.live * PAGE_SIZE + this.leafCount * LEAF_BYTES + this.coldBytes + this.readyBytes;
+  }
+
+  /** Kept raw by compress(): told to, or the instance's base, or the last restored. */
+  private kept(n: Node): boolean {
+    return n === this.recent || n === this.restored || this.keepRaw.has(n);
+  }
+
+  /** `x` is raw and has a cold form against its parent. */
+  private readyFor(x: Node): boolean {
+    return x.cold === null && x.ready !== null && x.ready.parent === x.parent;
+  }
+
+  /**
+   * Make the spare ones cold, and cold forms ahead for the next AHEAD of the rest; start the jobs
+   * that needs.
+   */
+  private pump(): number {
+    const c = this.compressor;
+    if (c === null || c.broken || !this.compressingNow) return 0;
+    if (this.total() <= this.capBytes * this.compressAbove) {
+      this.compressingNow = false;
+      return 0;
+    }
+    const wait = this.runningNow && FEW_CORES;
+    let frozen = 0, ahead = 0;
+    for (const n of this.order) {
+      if (!this.nodes.has(n.id) || n.cold !== null || n.parent === null || this.kept(n)) continue;
+      const spare = this.spare.has(n);
+      if (!spare && ahead++ >= AHEAD) break;
+      if (Number.isFinite(this.maxColdRun) && this.coldRunAbove(n.parent) + 1 + this.coldRunBelow(n) > this.maxColdRun) continue;
+      if (!this.readyFor(n)) {
+        if (n.jobs > 0 || wait || c.busy >= MAX_JOBS || !this.prepare(n)) continue;
+        if (!this.readyFor(n)) continue;          // the thread's: taken up when it comes back
+      }
+      if (spare) {
+        this.install(n, true);
+        frozen++;
+      }
+    }
+    return frozen;
+  }
+
+  /**
+   * For a cold form against x's cold parent: the parent's nearest raw ancestor and the cold forms
+   * on the way to it, or null if they hold more than maxFoldPages pages (the thread holds them
+   * decompressed while it works).
+   */
+  private foldTo(x: Node): { a: Node; parts: Cold[] } | null {
+    const parts: Cold[] = [];
+    let q = x.parent, held = 0;
+    while (q !== null && q.cold !== null) {
+      held += q.cold.pages.length;
+      if (held > this.maxFoldPages || q.pages > x.pages) return null;
+      parts.push(q.cold);
+      q = q.parent;
+    }
+    return q === null || q.pages > x.pages ? null : { a: q, parts };
+  }
+
+  /** x's nearest raw ancestor, if no larger than x. */
+  private rawAncestor(x: Node): Node | null {
+    let q = x.parent;
+    while (q !== null && q.cold !== null) q = q.parent;
+    return q !== null && q.pages <= x.pages ? q : null;
+  }
+
+  /**
+   * Start making `x`'s cold form: the XOR of its pages with its parent's where their slots differ.
+   * Both tables are pinned until the job is back, so that their slots stay as they are. A cold
+   * parent is not thawed: the XOR is with its nearest raw ancestor's pages, and the thread folds in
+   * the cold forms between (foldTo).
+   */
+  private prepare(x: Node): boolean {
+    let p = x.parent!;
+    const c = this.compressor!;
+    const fold = p.cold === null ? null : this.foldTo(x);
+    if (p.cold !== null && fold === null) {
+      // A giant one (a keyframe, or one that holds as many pages of its own as a giant delta
+      // changes) is about as large against any ancestor: it moves to its nearest raw one.
+      const a = this.rawAncestor(x);
+      if (a === null || (!x.keyframe && this.ownBytes(x) < x.bytes * this.giantFraction)) return false;
+      this.dropReady(x);
+      p.children.delete(x);
+      a.children.add(x);
+      x.parent = p = a;
+    }
+    const xl = x.leaves!, pl = (fold?.a ?? p).leaves!;
+    const triples: number[] = [];
+    for (let L = 0; L < xl.length; L++) {
+      const a = xl[L]!, b = L < pl.length ? pl[L]! : this.zeroLeaf;
+      if (a === b) continue;
+      const first = L << LEAF_SHIFT;
+      const n = Math.min(LEAF_PAGES, x.pages - first);
+      for (let i = 0; i < n; i++) {
+        const sa = a.slots[i]!, sb = b.slots[i]!;
+        if (sa !== sb) triples.push(first + i, sa, sb);
+      }
+    }
+    // What making it cold would free: its own pages, less about a fifth of them kept compressed.
+    const saving = Math.round(this.ownBytes(x) * 0.8);
+    const job: DeltaJob = { parent: p, pins: [...xl, ...pl], saving, id: 0 };
+    for (const l of job.pins!) this.pin(l);
+    this.savingsOut += saving;
+    x.jobs++;
+    x.delta = job;
+    job.id = c.submit({ t: 'delta', triples: Uint32Array.from(triples), ...(fold ? { parts: fold.parts } : {}) }, (r) => {
+      x.jobs--;
+      if (x.delta === job) x.delta = null;
+      if (job.pins === null) return;            // let go (unwanted) before it came back
+      this.letGo(job);
+      if (r === null) return;
+      this.counts.made++;
+      // Contents never change: the delta stands while p is still x's parent, raw or cold.
+      if (!this.nodes.has(x.id) || x.cold !== null || x.parent !== p) return;
+      this.dropReady(x);
+      this.setReady(x, { parent: p, cold: toCold(r) });
+      if (c.mode === 'worker') this.pump();
+    });
+    return true;
+  }
+
+  /**
+   * Make raw `x` cold from its cold form. With `children`, first start the cold forms of its raw
+   * children, which need x's pages and could not be made once x is cold.
+   */
+  private install(x: Node, children = false): void {
+    if (children && this.compressor !== null && !this.compressor.broken) {
+      for (const ch of x.children) {
+        if (ch.cold === null && !ch.keyframe && ch.jobs === 0 && !this.readyFor(ch)) this.prepare(ch);
+      }
+    }
+    const r = x.ready!;
+    this.dropReady(x);
+    for (const l of x.leaves!) this.releaseLeaf(l);
+    x.leaves = null;
+    x.keyframe = false;                           // a spare one (compress)
+    this.setCold(x, r.cold);
+    this.counts.frozen++;
+  }
+
+  /**
+   * `c` is raw with a cold form against `m`, which is going: against m's parent `p` its cold form
+   * is the two folded, d(c, p) = d(c, m) ^ d(m, p), made by the compressor.
+   */
+  private mergeReady(c: Node, a: Cold, b: Cold, p: Node): void {
+    const k = this.compressor;
+    if (k === null) return;
+    c.jobs++;
+    k.submit({ t: 'merge', parts: [a, b] }, (r) => {
+      c.jobs--;
+      if (r === null || !this.nodes.has(c.id) || c.cold !== null || c.parent !== p || c.ready !== null) return;
+      this.counts.merged++;
+      this.setReady(c, { parent: p, cold: toCold(r) });
+      if (k.mode === 'worker') this.pump();
+    });
+  }
+
+  /**
+   * A delta job's pins and expected saving go: it is back, or its result is no longer wanted (its
+   * checkpoint or its parent released). The thread may still read the slots, which may be used
+   * again meanwhile; what it makes of them is not taken up. Slabs are not dropped while a job is
+   * out (compact).
+   */
+  private letGo(job: DeltaJob): void {
+    if (job.pins === null) return;
+    this.compressor?.cancel(job.id);
+    for (const l of job.pins) this.unpin(l);
+    job.pins = null;
+    this.savingsOut -= job.saving;
+  }
+
+  private setReady(n: Node, r: Ready): void {
+    n.ready = r;
+    this.readyBytes += coldSize(r.cold);
+  }
+
+  private dropReady(n: Node): void {
+    if (n.ready === null) return;
+    this.readyBytes -= coldSize(n.ready.cold);
+    n.ready = null;
+  }
+
+  private pin(l: Leaf): void {
+    if (l === this.zeroLeaf) return;
+    this.retainLeaf(l);
+    this.pins.set(l, (this.pins.get(l) ?? 0) + 1);
+  }
+
+  private unpin(l: Leaf): void {
+    if (l === this.zeroLeaf) return;
+    const k = this.pins.get(l)! - 1;
+    if (k === 0) this.pins.delete(l);
+    else this.pins.set(l, k);
+    this.releaseLeaf(l);
+  }
+
+  /** `c` is cold against `m`, and `m` (whose delta against its parent is `mc`) is going: make `c` cold against m's parent. */
+  private rebase(c: Node, mc: Cold): void {
+    const t0 = performance.now();
+    const cc = c.cold!;
     const dc = words(unzstd(cc.blob, cc.pages.length * PAGE_SIZE));
     const dm = words(unzstd(mc.blob, mc.pages.length * PAGE_SIZE));
     const out = new Int32Array((cc.pages.length + mc.pages.length) * PAGE_WORDS);
@@ -883,6 +1361,8 @@ export class PagedCheckpointStore implements CheckpointStore {
     const raw = new Uint8Array(out.buffer, 0, pages.length * PAGE_SIZE);
     this.dropCold(c);
     this.setCold(c, { pages: Uint32Array.from(pages), blob: zstd(raw) });
+    this.counts.rebased++;
+    this.counts.rebasedMs += performance.now() - t0;
   }
 
   private setCold(n: Node, c: Cold): void {
@@ -902,17 +1382,38 @@ export class PagedCheckpointStore implements CheckpointStore {
 
   private drop(n: Node): void {
     this.nodes.delete(n.id);
+    if (this.recent === n) this.recent = null;
+    if (this.restored === n) this.restored = null;
+    this.keepRaw.delete(n);
     const p = n.parent;
     p?.children.delete(n);
+    // Delta jobs whose result is not wanted any more: n's own, and its children's against n.
+    if (n.delta !== null) this.letGo(n.delta);
+    n.delta = null;
+    for (const c of n.children) {
+      if (c.delta !== null && c.delta.parent === n) {
+        this.letGo(c.delta);
+        c.delta = null;
+      }
+    }
+    // n's delta against its parent, if it has one: cold, or made ahead.
+    const nd = n.cold ?? (this.readyFor(n) ? n.ready!.cold : null);
     for (const c of n.children) {
       if (c.cold !== null) {
-        if (n.cold !== null) this.rebase(c, n);
+        // Rebased, c stays cold: through a raw n's cold form only if that keeps its chain within
+        // the bound (a chain never lengthens beyond it); otherwise it is rebuilt raw.
+        const fold = nd !== null && p !== null && (n.cold !== null || !Number.isFinite(this.maxColdRun) || this.coldRunAbove(p) + 1 + this.coldRunBelow(c) <= this.maxColdRun);
+        if (fold) this.rebase(c, nd!);
         else {
           // n is raw: c becomes raw, built from n's table and its own delta.
           const { acc } = this.sparseOne(c);
           c.leaves = this.applyDelta(n, c.pages, acc);
           this.dropCold(c);
         }
+      } else if (c.ready !== null) {
+        const cr = c.ready;
+        this.dropReady(c);
+        if (cr.parent === n && nd !== null && p !== null) this.mergeReady(c, cr.cold, nd, p);
       }
       c.parent = p;
       p?.children.add(c);
@@ -923,6 +1424,7 @@ export class PagedCheckpointStore implements CheckpointStore {
       n.leaves = null;
     }
     this.dropCold(n);
+    this.dropReady(n);
     n.parent = null;
   }
 
@@ -983,3 +1485,16 @@ function checkLength(bytes: number): void {
 function coldSize(c: Cold): number {
   return c.blob.byteLength + c.pages.byteLength;
 }
+
+function toCold(r: DeltaBlob): Cold {
+  return { pages: r.pages, blob: r.blob };
+}
+
+/** Compression jobs out at once. */
+const MAX_JOBS = 4;
+/** Cold forms made ahead (compress) for this many of the least wanted raw checkpoints. */
+const AHEAD = 4;
+/** The most pages of cold forms a delta job folds in to reach a cold parent's raw ancestor (foldTo): 32 MiB. */
+const MAX_FOLD_PAGES = 8192;
+/** On one or two cores the compressor would take the engine's: no job starts while it typesets. */
+const FEW_CORES = os.availableParallelism() <= 2;

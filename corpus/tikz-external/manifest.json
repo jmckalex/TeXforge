@@ -1,0 +1,13 @@
+{
+  "name": "tikz-external",
+  "title": "TikZ externalisation: seven pictures made into figures/, one in the page head, one used twice",
+  "engine": "pdflatex",
+  "main": "main.tex",
+  "convergent": true,
+  "pages": 2,
+  "features": ["tikz", "tikz-external", "tikzsetnextfilename", "fancyhdr", "floats", "pageref", "opacity", "shell-escape"],
+  "tools": { "bibliography": "none", "index": [] },
+  "shellEscape": "full",
+  "schedule": "commit",
+  "notes": "For the master oracle on TikZ's figures (docs/19 §5.5): \\tikzexternalize[prefix=figures/] with seven pictures, two named (circle, and the logo macro used on both pages), one named in the page head (one figure on every page), an inline one with a depth, one in a float, one with opacity (pgf's resources at \\end{document}), one reading \\today. Natively the figures need -shell-escape (pdflatex is not on TeX Live's restricted list), hence 'full' here; TeXforge makes them at restricted, which .texforge.toml asks for, so that tf fuzz opens the project at that level. The fuzzer edits the pictures as such in a document that externalises them (fuzz.ts PICTURES). figures/ must exist: TikZ does not make it."
+}

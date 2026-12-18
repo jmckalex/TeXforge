@@ -15,6 +15,10 @@ export type { Discovery, FindOptions, FoundTree, TexLiveInstall, TreeRole } from
 export { bundledBaseCnf, CACHE_ROOT, CNF_DIR, ENGINE_PROGRAMS, generateTexmfCnf, openTrees, treeContentFingerprint, TreeSet } from './trees.ts';
 export type { CnfBase, CnfSettings, OpenTreesOptions, TreeEntry } from './trees.ts';
 export { ConfinedDisk } from './confined-disk.ts';
+export { FONT_CACHE_ENV, FONT_REQUEST_DIR, findFontCaches, fontCacheEnv, NO_FONT_CACHES, showPathDirs, withOwnFontCache } from './font-caches.ts';
+export type { FontCaches } from './font-caches.ts';
+export { FONT_FILE, fontFiles, systemFontDirs } from './system-fonts.ts';
+export type { FontFiles } from './system-fonts.ts';
 export { LS_R_HEADER, parseLsR, renderLsR, walkForLsR } from './lsr.ts';
 export { ensureUserTree, readUserTreeState, updateLsR, USER_TREE_STATE, userTreeFingerprint, writeUserTreeState } from './usertree.ts';
 export type { InstalledPackage, UserTreeState } from './usertree.ts';
@@ -27,6 +31,8 @@ export { biberProgram, sessionTools } from './tools/index.ts';
 export type { SessionTools, SessionToolsOptions } from './tools/index.ts';
 export { WasmTools } from './tools/wasm.ts';
 export type { ToolWorld, WasmRunRequest, WasmRunResult, WasmToolName } from './tools/wasm.ts';
+export { PreparedTool } from './tools/prepared.ts';
+export type { PreparedRunResult, PreparedVia } from './tools/prepared.ts';
 export { bibtexFingerprint, bibtexTool } from './tools/bibtex.ts';
 export { indexJobs, makeindexFingerprint, makeindexTool } from './tools/makeindex.ts';
 export { BIBER_NEEDS_GRANT, biberFingerprint, biberTool } from './tools/biber.ts';
@@ -40,7 +46,9 @@ export type { Runner, ShellEscapeLevel, ShellEscapePolicy, Verdict } from './she
 export { canonicalPath, denyShellEscape, effectivePolicy, FileGrantStore, GRANTS_FILE, MemoryGrantStore, projectKey } from './shell/grants.ts';
 export type { Grant, GrantStore, ShellEscapeConsent } from './shell/grants.ts';
 export { runView, ShellEscapeRunner } from './shell/runner.ts';
-export type { ShellEscapeHost, ShellEscapeOutcome, ShellEscapeRunnerOptions } from './shell/runner.ts';
+export type { FigureAnswer, FigureHook, ShellEscapeHost, ShellEscapeOutcome, ShellEscapeRunnerOptions } from './shell/runner.ts';
+export { FIGURE_ENGINES, figureNameProblem, isFigureEngine, parseFigureRequest } from './shell/figure.ts';
+export type { FigureContext, FigureParse, FigureRequest } from './shell/figure.ts';
 export { kpsewhich } from './shell/kpsewhich.ts';
 export type { KpsewhichResult } from './shell/kpsewhich.ts';
 

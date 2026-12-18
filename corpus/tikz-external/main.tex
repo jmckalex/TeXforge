@@ -1,0 +1,64 @@
+\documentclass{article}
+% TikZ externalisation (docs/19): every picture is made into figures/ by a run of its own.
+\usepackage{tikz}
+\usetikzlibrary{external}
+\tikzexternalize[prefix=figures/]
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhead[L]{Pictures, made apart}
+% A named picture in the page head: one figure, shown on every page.
+\fancyhead[R]{\tikzsetnextfilename{mark}\tikz[baseline=-0.5ex]\fill[orange] (0,0) circle (0.8ex);}
+% A named picture used twice: made once, included twice.
+\newcommand\logo{\tikzsetnextfilename{logo}\begin{tikzpicture}[baseline=-0.6ex]
+  \draw[blue] (0,0) circle (1ex);
+  \fill[blue] (0,0) circle (0.4ex);
+\end{tikzpicture}}
+
+\begin{document}
+\section{Shapes}\label{sec:shapes}
+The logo \logo{} stands beside the text. Each picture below is typeset
+by a run of its own and included from the folder named by the prefix.
+
+\tikzsetnextfilename{circle}
+\begin{center}
+\begin{tikzpicture}
+  \draw (0,0) circle (1cm);
+  \draw[->] (0,0) -- (1,0) node[right] {$r$};
+\end{tikzpicture}
+\end{center}
+
+A square in the line \begin{tikzpicture}[baseline=-0.5ex]\fill[blue] (0,0) rectangle (0.3,0.3);\end{tikzpicture}
+with text after it, so that its depth is read from its file.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+  \draw[step=0.5, gray, very thin] (0,0) grid (4,2);
+  \draw[thick, red] (0,0) .. controls (1,2) and (3,0) .. (4,2);
+\end{tikzpicture}
+\caption{A curve on a grid}\label{fig:curve}
+\end{figure}
+
+Pictures are slow to typeset, and most of them do not change from one run
+to the next. Making each one apart, once, and including the result keeps a
+long document quick to typeset. The figure is made again only when the
+code of its picture changes; otherwise the file in the folder is used as
+it is. A picture without a name is numbered in the order it comes, so a
+picture added before it gives it a new name.
+
+\newpage
+\section{Again}
+The logo again, \logo, as Figure~\ref{fig:curve} on page~\pageref{fig:curve} showed.
+
+\begin{tikzpicture}
+  \fill[green, opacity=0.4] (0,0) rectangle (2,1);
+  \fill[blue, opacity=0.4] (1,0.5) rectangle (3,1.5);
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \foreach \x in {0,...,4} \draw[thick] (\x,0) -- (\x,{0.2*\x*\x});
+  \node[below] at (2,0) {made on \today};
+\end{tikzpicture}
+
+Text after the last picture.
+\end{document}

@@ -1,0 +1,15 @@
+\documentclass{article}
+\usepackage{unicode-math}
+\setmainfont{lmroman10-regular.otf}
+\setmathfont{latinmodern-math.otf}
+\usepackage[colorlinks]{hyperref}
+\begin{document}
+\section{Unicode mathematics}\label{a}
+\[ \mathbb{R} \ni x \mapsto \sum_{n=0}^{\infty} \frac{x^n}{n!} = e^x, \qquad \symbf{v}\cdot\symbf{w}, \qquad \mathcal{L}\{f\}(s). \]
+See~\ref{b}.
+\newpage
+\section{Another math font}\label{b}
+\setmathfont{Garamond-Math.otf}
+\[ \int_{\Omega} \nabla\cdot \symbf{F}\,\mathrm{d}V = \oint_{\partial\Omega} \symbf{F}\cdot\mathrm{d}\symbf{S}, \qquad \aleph_0 < 2^{\aleph_0}. \]
+Back to~\ref{a}.
+\end{document}

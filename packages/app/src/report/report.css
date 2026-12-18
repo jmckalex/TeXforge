@@ -1,0 +1,139 @@
+/* The report window (Help → Report a Problem…; src/report/main.ts): the app's colours and fonts,
+   light and dark as the app's appearance says (main sets nativeTheme.themeSource from ui.theme). */
+
+:root {
+  --bg: #f5f5f4;
+  --bg-field: #ffffff;
+  --fg: #1c1c1e;
+  --muted: #6b6b70;
+  --line: #d4d4d1;
+  --accent: #2f6fde;
+  --warning: #b26a00;
+  --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1f22;
+    --bg-field: #26272b;
+    --fg: #e6e6e6;
+    --muted: #9a9aa0;
+    --line: #3a3b40;
+    --accent: #6ea0ff;
+    --warning: #f0b44c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--ui);
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px 18px 12px;
+  gap: 10px;
+}
+header h1 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.intro,
+.note {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.note {
+  font-size: 11.5px;
+}
+main {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+main > label {
+  margin-top: 6px;
+  font-weight: 600;
+}
+input[type='text'],
+textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-field);
+  color: var(--fg);
+  font: inherit;
+}
+textarea {
+  resize: none;
+  line-height: 1.4;
+}
+#report-words {
+  flex: 1 1 0;
+  min-height: 70px;
+}
+textarea.details {
+  flex: 2 1 0;
+  min-height: 90px;
+  font: 12px var(--mono);
+}
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.status {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.status[data-tone='warning'] {
+  color: var(--warning);
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+button {
+  padding: 5px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-field);
+  color: var(--fg);
+  font: inherit;
+}
+/* the light appearance's blue in both: white text on the dark appearance's lighter blue is faint */
+button.primary {
+  background: #2f6fde;
+  border-color: #2f6fde;
+  color: #ffffff;
+}

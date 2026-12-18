@@ -207,7 +207,7 @@ export const FIXED_KEYS: readonly { key: string; command: string; what: string }
  * there is missing here.
  */
 export const MENU_KEYS: readonly Reserved[] = ([
-  ['Mod-Shift-n', 'File → New Window'], ['Mod-o', 'File → Open Folder…'], ['Mod-Shift-o', 'File → Open File…'], ['Mod-s', 'File → Save', 'save'],
+  ['Mod-n', 'File → New File…'], ['Mod-Shift-n', 'File → New Window'], ['Mod-o', 'File → Open Folder…'], ['Mod-Shift-o', 'File → Open File…'], ['Mod-s', 'File → Save', 'save'],
   ['Mod-Alt-s', 'File → Save All', 'save-all'], ['Mod-Alt-e', 'File → Export PDF…', 'export-pdf'], ['Mod-Shift-w', 'File → Close Window'],
   ['Mod-f', 'Edit → Find in Source…', 'find-editor'], ['Mod-Alt-f', 'Edit → Find in Preview…', 'find-preview'],
   ['Alt-q', 'Edit → Rewrap Paragraph', 'rewrap-paragraph'], ['Shift-Alt-q', 'Edit → Rewrap File', 'rewrap-file'],
@@ -215,7 +215,8 @@ export const MENU_KEYS: readonly Reserved[] = ([
   ['Mod-a', 'Edit → Select All'], ['Mod-Alt-b', 'View → Toggle Side Bar', 'toggle-sidebar'], ['Mod-Shift-e', 'View → Files', 'show-files'],
   ['Mod-Shift-l', 'View → Outline', 'show-outline'], ['Mod-Shift-m', 'View → Problems', 'show-problems'], ['Mod-1', 'View → Focus Editor', 'focus-editor'],
   ['Mod-2', 'View → Focus Preview', 'focus-preview'], ['Mod-=', 'View → Zoom In', 'zoom-in'], ['Mod--', 'View → Zoom Out', 'zoom-out'],
-  ['Mod-0', 'View → Actual Size', 'zoom-actual'], ['Mod-9', 'View → Fit Width', 'zoom-fit-width'], ['Mod-8', 'View → Fit Page', 'zoom-fit-page'], ['Mod-Alt-=', 'View → Bigger Source Text'],
+  ['Mod-0', 'View → Actual Size', 'zoom-actual'], ['Mod-9', 'View → Fit Width', 'zoom-fit-width'], ['Mod-8', 'View → Fit Page', 'zoom-fit-page'],
+  ['Mod-[', 'View → Go Back (in the preview)', 'go-back'], ['Mod-]', 'View → Go Forward (in the preview)', 'go-forward'], ['Mod-Alt-=', 'View → Bigger Source Text'],
   ['Mod-Alt--', 'View → Smaller Source Text'], ['Mod-Shift-j', 'Typeset → Show Cursor in Preview', 'forward-search'],
   ['Mod-Shift-y', 'Typeset → Follow Cursor', 'toggle-follow'], ['Mod-Shift-r', 'Typeset → Typeset from Scratch', 'typeset-from-scratch'],
   ['Mod-r', 'Developer → Reload'], ['Mod-Alt-i', 'Developer → Toggle Developer Tools'], ['Mod-q', 'Quit'],

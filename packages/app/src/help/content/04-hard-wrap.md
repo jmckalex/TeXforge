@@ -1,0 +1,97 @@
+# Hard wrap
+
+TeX ignores single line breaks in the source, so where they fall is yours to choose. A paragraph typed as one long line works, but every change to it changes the whole line, and a diff, a merge or a review then shows the whole paragraph. Hard wrap keeps real line breaks in the file instead, and puts them where they keep diffs small, as you type.
+
+Hard wrap never changes what TeX reads. Every result is checked against an independent model of TeX’s reader, and a change that would alter what TeX sees is thrown away, not applied.
+
+## The modes {#wrap-modes}
+
+There are two modes and an off, set for each project in `.texforge.toml` ([The project file](#the-project-file)). Fill is the default.
+
+- **Fill.** Lines are filled up to a column (80 by default), as in a printed paragraph. A faint ruler in the editor marks the column. As you type, only the lines that need it are broken again: TeXforge starts from the line before the edit and stops at the first line break that already falls where it should.
+- **Sentence.** Each sentence starts on a new line, and a sentence too long for the column continues on indented lines, so a change to a sentence changes only its own lines. With `overflow = "keep"` in `[wrap]`, a long sentence stays on one line instead.
+- **Off.** Nothing is changed, not even indentation.
+
+[[Project → Hard Wrap]] sets the project’s mode ([[Project → Hard Wrap → Fill to the Column]], [[Project → Hard Wrap → One Sentence per Line]], [[Project → Hard Wrap → Off]]) and writes it to `.texforge.toml`. The menu in the editor’s header changes the mode for this session only, without touching the file.
+
+A paragraph in fill mode at column 60:
+
+```
+Hard wrap keeps the source readable in any editor. It also
+keeps diffs small, because a change to one sentence touches
+only the lines that sentence occupies.
+```
+
+The same paragraph in sentence mode:
+
+```
+Hard wrap keeps the source readable in any editor.
+It also keeps diffs small, because a change to one sentence
+  touches only the lines that sentence occupies.
+```
+
+## While you type {#while-you-type}
+
+- A space you have just typed at the end of a line is kept, and the line is not pulled up to join the next while you are still typing.
+- Return starts a new line, and the wrapper respects it ([Kept line breaks](#kept-line-breaks)).
+- Text you paste is wrapped as a whole.
+- In sentence mode, a line break is made only at the cursor: when the character you type starts a new sentence, the space before it becomes a line break. Existing text is never split again behind your back, a line break you delete stays deleted, and deleting or pasting breaks nothing again.
+- A keystroke and the rewrap it caused are one step of Undo.
+
+## Rewrapping by hand {#rewrap-commands}
+
+- [[Edit → Rewrap Paragraph]] applies the rules to the paragraph at the cursor, or with a selection, to the lines it touches. ⌥Q types nothing: on a Mac it would otherwise type œ.
+- ⌥⌘Q rewraps the selection.
+- [[Edit → Rewrap File]] applies them to the whole file.
+
+## Kept line breaks {#kept-line-breaks}
+
+Sometimes a line break inside a paragraph is one you want to keep: a line of verse, an address, a sentence you want to stand alone. With [[Project → Hard Wrap → Keep Typed Line Breaks]] on (the default), Return pressed after text in a paragraph or an `\item` line marks the end of the line, shown as ↵, and rewrapping keeps that break.
+
+- The mark is a tab at the end of the line. TeX treats it as a space, so it changes nothing in the typeset text, and other editors simply show a tab.
+- Return on the empty line after a marked line takes the mark away again: a blank line ends the paragraph, and the break needs no keeping.
+- Backspace on the ↵ removes the mark; hard wrap then fills the lines as after any deletion.
+- [[Edit → Keep Line Break]] marks or unmarks the end of the cursor’s line, for a break already in a file.
+- With the setting off, Return still starts a new line, but rewrapping the paragraph may join it to the line before.
+
+## Where a sentence ends {#where-a-sentence-ends}
+
+A sentence ends at a full stop, question mark or exclamation mark (with any closing quotes or brackets after it), followed by a space and the start of a new sentence. A full stop does not end a sentence after a known abbreviation (`e.g.`, `Fig.`, `Dr.`, `et al.`, `vs.` and others), after an initial, before a lower-case word, or when it is followed by `\` or `~`, which in TeX already say that the stop is not a sentence end. `\@.`, LaTeX’s way of saying that a stop after a capital letter does end a sentence, is honoured.
+
+Abbreviations of your own go in `abbreviations = ["approx.", "resp."]` in `[wrap]`. Inside braces, sentences are split only in the arguments of commands that hold running text, such as `\footnote`, `\caption` and `\marginpar`.
+
+## Lists and indentation {#lists-and-indentation}
+
+The wrapper also indents. The contents of an environment are indented one step (two spaces by default) inside it, `\end` lines up with its `\begin`, and an item’s continuation lines go one step deeper than its `\item`:
+
+```
+\begin{itemize}
+  \item First item with enough words to need a
+    second line, and a third one too.
+  \item Second item.
+\end{itemize}
+```
+
+The step is `indent` in `[wrap]`; `indent = 0` leaves existing indentation as it is.
+
+## What is never rewrapped {#never-rewrapped}
+
+Some parts of a file are copied byte for byte, because their line breaks or spacing matter, or because they are not prose:
+
+- **Verbatim and code:** `verbatim`, `Verbatim`, `lstlisting`, `minted`, `comment`, `filecontents`, `alltt`, `luacode` and others; any environment whose name contains *verbatim*, *listing*, *code* or *example*; environments a file declares verbatim itself; and any you list in `protect` in `[wrap]`.
+- **Layout:** display mathematics (`equation`, `align`, `gather`, `multline`, `\[…\]`, `$$…$$` and their relatives), tables (`tabular`, `array`, `tabularx`, `longtable`, `tblr`), pictures (`tikzpicture`, `tikzcd`, `axis`, `picture`, `forest`) and algorithms.
+- **The preamble**, from `\documentclass` to `\begin{document}`, and everything after `\end{document}`.
+- **Anything between `% texforge: off` and `% texforge: on`**, for a passage you have laid out by hand.
+- Groups with `\obeylines` or `\obeyspaces`, `\ExplSyntaxOn` … `\ExplSyntaxOff`, and lines containing `^^` notation.
+
+Within prose, a line is never broken anywhere but at a space that is already there; not after a control space `\ ` or between a command and its `{` or `[`; not inside inline verbatim (`\verb`, `\url` and the like) or inside the argument of `\label`, `\ref`, `\cite`, `\input`, `\includegraphics` and their relatives; and not inside inline mathematics, unless the formula is itself wider than the column. A line that ends with a comment, with `\\`, or with a control space keeps its line break. A block of comment lines that reads as prose is filled with its `%` prefix.
+
+## Files that are left alone {#files-left-alone}
+
+Some files cannot be read safely without running them, and hard wrap leaves them entirely alone: files that change category codes, ConTeXt and plain TeX sources, files with bare carriage returns or control characters, and files with a short-verb character the wrapper cannot follow. The editor’s header then says that wrap is paused, and why.
+
+## Settings {#wrap-settings}
+
+The project’s `[wrap]` table in `.texforge.toml` sets the mode, the column, the indentation step, sentence overflow, protected environments and abbreviations ([The project file](#the-project-file)). For a project that sets nothing, your own `editor.wrap` settings apply ([Settings](#settings)); a key the project sets wins over yours.
+
+The same rules are available as a command-line formatter, `tf-fmt`, in TeXforge’s source, for keeping a repository wrapped in a git hook or in continuous integration. It reads the same `[wrap]` table, and also an `.editorconfig` file, which the editor inside TeXforge does not yet read.

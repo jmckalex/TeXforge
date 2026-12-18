@@ -13,6 +13,7 @@
  */
 
 import type { FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
+import type { PagesShown, ProgressView } from '@texforge/preview/pane';
 import type { FileRead, FileStamp } from '../shared/api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 
@@ -78,6 +79,12 @@ export interface EditorPane {
    * neighbouring tab is shown, or with none left the empty state.
    */
   close(file: FileId): boolean;
+  /**
+   * The file was renamed on disk: its buffer (text, unsaved changes, undo history, place among
+   * the tabs) goes on under the new name. The session is told the old name is gone and given the
+   * text under the new one. False if `from` is not open or `to` is.
+   */
+  rename(from: FileId, to: FileId): boolean;
   /** The version the session has of a file (open or not) as far as the pane knows; 0: none sent. */
   baseVersion(file: FileId): number;
   /** The session has `version` of a file that is not open: a later open continues from there. */
@@ -116,7 +123,7 @@ export interface EditorPane {
   setFontSize(px: number): void;
   setFontFamily(family: string): void;
   setKeymap(name: 'default' | 'emacs' | 'vim'): void;
-  setUserWrap(wrap: { mode: 'fill' | 'sentence' | 'off'; column: number }): void;
+  setUserWrap(wrap: { mode: 'fill' | 'sentence' | 'off'; column: number; keepBreaks?: boolean }): void;
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;
@@ -135,9 +142,11 @@ export interface PreviewHost {
   openExternal?(url: string): void;
   /** Carry a source line between file versions (scroll anchoring on stale pages). */
   mapLine?(file: FileId, line: number, from: Version | undefined, to: Version | undefined): number;
+  /** Whether a page is on screen yet, each time that changes (preview-progress.ts). */
+  pagesShown?(state: PagesShown): void;
 }
 
-export type PreviewCommand = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit-width' | 'zoom-fit-page' | 'find' | 'toggle-follow';
+export type PreviewCommand = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit-width' | 'zoom-fit-page' | 'find' | 'toggle-follow' | 'go-back' | 'go-forward';
 
 export interface PreviewPane {
   /** Build the viewer inside `element`. Called once, before anything else. */
@@ -156,6 +165,8 @@ export interface PreviewPane {
   headingTops(entries: ReadonlyArray<{ page: number; titles: readonly string[] }>): Promise<Array<number | null>>;
   /** The top of a forward-search hit in display points. */
   hitTop(page: number, rect: readonly [number, number, number, number]): number | null;
+  /** What the pane shows while it has no page (preview-progress.ts): a spinner and words, a failure, a quiet line, or nothing. */
+  progress?(view: ProgressView | null): void;
 }
 
 export type PreviewPaneFactory = (host: PreviewHost) => PreviewPane;

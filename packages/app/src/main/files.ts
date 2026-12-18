@@ -10,7 +10,7 @@ import { constants as fsc } from 'node:fs';
 import path from 'node:path';
 
 import type { FileId } from '@texforge/protocol';
-import type { FileEntry, FileKind, FileRead, FileStamp, WriteResult } from '../shared/api.ts';
+import type { FileEntry, FileKind, FileRead, FileStamp, ProjectListing, WriteResult } from '../shared/api.ts';
 import {
   bytesEqual,
   decodeText,
@@ -110,6 +110,18 @@ export async function readProjectFile(rootReal: string, rel: string): Promise<Fi
   return { path: normalizeFileId(rel), text, format, stamp: stampOf(after), roundTrips };
 }
 
+/** Larger files are not handed to the window as bytes (`readProjectBytes`). */
+export const MAX_BYTES_READ = 16 * 1024 * 1024;
+
+/** A project file's bytes as they are on disk (the session is given them under a new name). */
+export async function readProjectBytes(rootReal: string, rel: string): Promise<Uint8Array> {
+  const abs = await resolveInside(rootReal, rel);
+  const st = await stat(abs);
+  if (!st.isFile()) throw new PathRefused('invalid', rel, 'not a regular file');
+  if (st.size > MAX_BYTES_READ) throw new Error(`${rel} is too large (${st.size} bytes)`);
+  return new Uint8Array(await readFile(abs));
+}
+
 /**
  * Save editor text ('\n' line ends) to a project file, atomically, in `format` (null: a new
  * file, UTF-8 with LF). `expect`: the stamp the buffer was read or last saved with; a file
@@ -196,20 +208,28 @@ export async function listProjectFiles(rootReal: string, limit = 5000, maxDepth 
   return (await walkProject(rootReal, limit, maxDepth)).files;
 }
 
+/** The side bar's listing: the files as `listProjectFiles` gives them, and every folder entered (empty ones too). */
+export async function listProject(rootReal: string, limit = 5000, maxDepth = 8): Promise<ProjectListing> {
+  const { files, folders } = await walkProject(rootReal, limit, maxDepth);
+  return { files, folders };
+}
+
 /** The links in the project that lead out of it (none when links are confined). */
 export async function projectLinks(rootReal: string): Promise<ProjectLink[]> {
   return (await walkProject(rootReal, 5000, 8)).links;
 }
 
-async function walkProject(rootReal: string, limit: number, maxDepth: number): Promise<{ files: FileEntry[]; links: ProjectLink[] }> {
+async function walkProject(rootReal: string, limit: number, maxDepth: number): Promise<{ files: FileEntry[]; folders: FileId[]; links: ProjectLink[] }> {
   const follow = linkPolicy() === 'follow';
   const out: FileEntry[] = [];
+  const folders: FileId[] = [];
   const links: ProjectLink[] = [];
   // Real folders entered so far: a link into one of them, or to a folder holding one, is a cycle.
   const entered: string[] = [rootReal];
   const queue: Array<{ dir: string; depth: number; via?: FileId }> = [{ dir: rootReal, depth: 0 }];
   while (queue.length > 0 && out.length < limit) {
     const { dir, depth, via } = queue.shift()!;
+    if (depth > 0) folders.push(toFileId(rootReal, dir));
     let names: string[];
     try {
       names = (await readdir(dir)).sort((a, b) => a.localeCompare(b));
@@ -249,7 +269,7 @@ async function walkProject(rootReal: string, limit: number, maxDepth: number): P
       }
     }
   }
-  return { files: out, links };
+  return { files: out, folders, links };
 }
 
 /** Read the start of a project file as text (for finding the main file). */

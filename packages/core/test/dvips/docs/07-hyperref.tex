@@ -1,0 +1,10 @@
+\documentclass{article}
+\usepackage[dvips]{hyperref}
+\begin{document}
+\section{First}\label{sec:first}
+\hypertarget{here}{A target} and a link to it on the same page: \hyperlink{here}{go there}.
+A link to the next section: \ref{sec:second}, and to \href{https://example.org/}{a web page}.
+\newpage
+\section{Second}\label{sec:second}
+Back to \ref{sec:first} on page \pageref{sec:first}.
+\end{document}

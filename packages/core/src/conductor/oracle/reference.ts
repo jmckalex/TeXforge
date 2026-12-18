@@ -5,7 +5,7 @@
  * A Reference keeps its engine between checks while the world and the generation stay the same
  * and the clock asked for only grows: running a clean run further is still a clean run.
  */
-import type { FileChange } from '@texforge/protocol';
+import type { Diagnostic, FileChange } from '@texforge/protocol';
 import { PagedCheckpointStore } from '../../checkpoint/store.ts';
 import { Generation } from '../../generation/generation.ts';
 import { EngineHost } from '../../host/engine-host.ts';
@@ -21,7 +21,7 @@ export interface ReferenceSpec {
   tree: TexTree;
   jobname?: string;
   format?: FormatKind;
-  /** The engine's cache tree /v (LuaLaTeX: the session's, luatex-var.ts). */
+  /** The engine's cache tree /v (LuaLaTeX's or XeTeX's: the session's, luatex-var.ts, xetex-var.ts). */
   cache?: WritableDisk;
   /** Preview mode, as the session runs (default true). */
   preview?: boolean;
@@ -34,6 +34,31 @@ export interface ReferenceSpec {
    * across such a change.
    */
   outside?: { make: () => OutsideAccess; key: () => string };
+  /**
+   * Shell escape, and TikZ's figures as a synchronous `\write18` would give them (docs/19 §5.5): a
+   * run's requests go to the session's runner over the run's VFS, and its figure requests are
+   * answered by figure jobs of the reference's own (wait mode), made afresh for each world. A run
+   * that asked for a figure not made yet is thrown away once its figures are made, and the run
+   * starts again from nothing; so the reference never shows a picture inline that the command line
+   * would have made. A factory: each Reference has its own (the clean build's is not the
+   * comparison's). Absent: no shell escape (the engine's requests fail).
+   */
+  figures?: () => ReferenceFigures;
+}
+
+/** What the reference's runs need for shell escape and TikZ's figures (ReferenceSpec.figures). */
+export interface ReferenceFigures {
+  /** A run's `system` handler (EngineEvents.system), over its VFS; refusals become its `shell` diagnostics. */
+  system(host: EngineHost): (command: string) => number;
+  /** Every figure job asked for, run to its end. */
+  runAll(): Promise<void>;
+  /** A new world: nothing made for another world is used in it. */
+  fresh(): void;
+  /** A diagnostic of run `host` as the session shows it (FigureWork.shown: TikZ's error for a figure whose job failed). */
+  shown(d: Diagnostic, host: EngineHost): Diagnostic | null;
+  /** Whether every figure job of this world made its figure. */
+  allMade(): boolean;
+  dispose(): void;
 }
 
 const BIG = 1 << 22;
@@ -57,13 +82,18 @@ function worldKey(changes: readonly FileChange[], generation: Generation): strin
 export class Reference {
   readonly spec: ReferenceSpec;
   host: EngineHost | null = null;
+  /** Shell escape and TikZ's figures (ReferenceSpec.figures), this reference's own. */
+  readonly figures: ReferenceFigures | null;
   #key: string | null = null;
+  /** The world the figures were made for (ReferenceFigures.fresh). */
+  #figuresKey: string | null = null;
   /** Runs started from nothing, for reports. */
   boots = 0;
   readonly #store = new PagedCheckpointStore({ zeroExcess: true });
 
   constructor(spec: ReferenceSpec) {
     this.spec = spec;
+    this.figures = spec.figures?.() ?? null;
   }
 
   /**
@@ -81,7 +111,39 @@ export class Reference {
     const h = this.host;
     if (h && this.#key === key && h.cacheInvalidation === null && (atMost === undefined || h.clockNow < atMost || (h.clockNow === atMost && (past || h.status === 'ready')))) return h;
     this.host?.dispose();
+    this.host = null;
+    const f = this.figures;
+    if (f && key !== this.#figuresKey) {
+      f.fresh();
+      this.#figuresKey = key;
+    }
+    let host = await this.#make(changes, generation);
+    if (f) {
+      // Figures first: the run goes to its end; if it asked for figures not made yet, they are
+      // made and the run starts again from nothing, until a run asks for none (five rounds at
+      // most, as the export's).
+      for (let round = 1; ; round++) {
+        while (host.status === 'ready') host.slice(BIG);
+        if (host.vfs.pendingTools.length === 0 || round === 5) break;
+        await f.runAll();
+        host.dispose();
+        host = await this.#make(changes, generation);
+      }
+      // That run is the one to compare if it is compared at its end; otherwise it starts again,
+      // every figure it asks for made.
+      if (atMost !== undefined) {
+        host.dispose();
+        host = await this.#make(changes, generation);
+      }
+    }
+    this.host = host;
+    this.#key = key;
+    return host;
+  }
+
+  async #make(changes: readonly FileChange[], generation: Generation): Promise<EngineHost> {
     const s = this.spec;
+    let system: ((command: string) => number) | null = null;
     const host = new EngineHost({
       project: s.project,
       main: s.main,
@@ -97,11 +159,11 @@ export class Reference {
       pollLimit: s.pollLimit,
       loopLimit: s.loopLimit,
       ...(s.outside ? { outside: s.outside.make() } : {}),
+      ...(this.figures ? { system: (command: string) => system?.(command) ?? -1 } : {}),
     });
+    system = this.figures?.system(host) ?? null;
     if (changes.length > 0) host.apply(changes);
     await host.boot();
-    this.host = host;
-    this.#key = key;
     this.boots++;
     return host;
   }
@@ -128,6 +190,8 @@ export class Reference {
     this.host?.dispose();
     this.host = null;
     this.#key = null;
+    this.figures?.dispose();
+    this.#figuresKey = null;
   }
 }
 

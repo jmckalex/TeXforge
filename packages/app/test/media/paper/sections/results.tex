@@ -1,0 +1,84 @@
+% !TeX root = ../main.tex
+\section{A ring heated along an arc}
+\label{sec:results}
+
+\subsection{The series}
+\label{sec:example}
+
+Suppose that the arc $|\theta| < \alpha$ of the ring is brought to the
+temperature $U$, by holding it in a flame, while the rest is at the
+temperature of the air. The initial state is even in $\theta$, so every
+$b_n$ vanishes, and \eqref{eq:coefficients} gives
+\begin{equation}
+  \label{eq:arc}
+  \frac{a_0}{2} = \frac{\alpha U}{\pi},
+  \qquad
+  a_n = \frac{2U}{n\pi} \sin n\alpha \quad (n \geq 1).
+\end{equation}
+Figure~\ref{fig:profiles} shows the temperature along the ring for an
+arc of $60^\circ$, at three times after the flame is taken away, with
+the loss through the surface left out. At $t = 0.02\,\tau$ the heated
+arc has only softened at its edges. By $t = 0.1\,\tau$ the heat has
+spread over a third of the ring, and by $t = 0.5\,\tau$ the profile is
+already close to the single cosine $\alpha U/\pi + a_1 e^{-t/\tau} \cos
+\theta$ about the mean: the second harmonic is then smaller than the
+first by the factor $e^{-1.5}\, |\sin 2\alpha| / (2 \sin\alpha)$, about
+one fifth.
+
+\begin{figure}[tbp]
+  \centering
+  \input{figures/profiles}
+  \caption{Temperature along the ring after an arc of $60^\circ$ is
+    heated to $U$, at three times, from the series~\eqref{eq:series}
+    with $\lambda = 0$. The grey line is the initial state.}
+  \label{fig:profiles}
+\end{figure}
+
+\subsection{Decay times}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Decay time $\tau/n^2$ of the $n$th harmonic, in seconds, for
+    rings of radius $R = 10$~cm.}
+  \label{tab:decay}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Metal  & $n = 1$ & $n = 2$ & $n = 3$ & $n = 4$ \\
+    \midrule
+    Copper &  90.1 &  22.5 & 10.0 &  5.6 \\
+    Iron   & 434.8 & 108.7 & 48.3 & 27.2 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The time $\tau = R^2/\kappa$ is short for a good conductor and long for
+a poor one. Table~\ref{tab:decay} gives the decay time $\tau/n^2$ of
+the first four harmonics for two rings of radius $10$~cm, one of copper
+($\kappa = 1.11 \times 10^{-4}\,\mathrm{m^2\,s^{-1}}$) and one of iron
+($\kappa = 2.3 \times 10^{-5}\,\mathrm{m^2\,s^{-1}}$). In the copper
+ring the fourth harmonic has fallen by a factor $e$ within six seconds,
+and the first within a minute and a half; in the iron ring every time
+is longer by a factor of almost five. These are the times of spreading
+along the ring. The loss through the surface acts on all harmonics
+alike, with the time $1/\lambda$, which for a ring of a few millimetres'
+thickness cooling in still air is several minutes.
+
+\subsection{Stopping the series}
+
+In practice the series \eqref{eq:series} is stopped after $N$ terms.
+For the heated arc, \eqref{eq:arc} gives $|a_n| \leq 2U/(n\pi)$, so for
+$t > 0$ the error of the truncated sum is at most
+\begin{equation}
+  \label{eq:bound}
+  |u - u_N| \leq \frac{2U}{\pi} \sum_{n > N} \frac{e^{-n^2 t/\tau}}{n}
+    \leq \frac{2U}{\pi}\, \frac{e^{-(N+1)^2 t/\tau}}{(N+1)\bigl(1 - e^{-(2N+3)t/\tau}\bigr)} ,
+\end{equation}
+which falls off like a Gaussian in $N$. At $t = 0.1\,\tau$ ten terms
+give the temperature to better than one part in ten thousand of $U$.
+At $t = 0$ the bound is useless, and rightly so: near the edges of the
+arc the partial sums overshoot the jump by about nine per cent of its
+height, however many terms are taken. The overshoot was described by
+\citet{wilbraham1848} and again, half a century later, by
+\citet{gibbs1899}, whose name it now bears. It vanishes for every $t >
+0$, which is one more way of saying that conduction smooths at once
+whatever corners the initial state has.

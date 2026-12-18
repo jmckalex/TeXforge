@@ -8,7 +8,7 @@ Electron main process
 
 Renderer process (one per window = one per project)
   ├─ UI thread: editor, viewer, panels
-  └─ raster workers (Web Workers, 2–4): MuPDF in wasm, page bundles → bitmaps
+  └─ raster workers (Web Workers, 2): MuPDF in wasm, page bundles → bitmaps
 
 Core process (Electron utilityProcess: Node, no window)
   ├─ main thread: router, TeX-tree service, file watcher, tool runner

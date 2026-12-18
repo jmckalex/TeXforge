@@ -1,5 +1,5 @@
 /**
- * Commands of the window rather than of the text: the command palette, the Keyboard Shortcuts
+ * Commands of the window rather than of the text: the help, the command palette, the Keyboard Shortcuts
  * page, the toolbar, the Log panel and moving between problems, and the toolbar's Export PDF
  * (which is the File menu's item).
  */
@@ -7,6 +7,26 @@
 import type { Command } from './types.ts';
 
 export const APP_COMMANDS: Command[] = [
+  {
+    // The help's window (main/help.ts). No key on a Mac by default: ⇧⌘/ (⌘?) is the system's
+    // search of the Help menu. F1 elsewhere, as Windows and Linux programs have it.
+    id: 'help.open',
+    title: 'TeXforge Help',
+    run: 'main',
+    key: { other: 'F1' },
+    menu: { menu: 'Help', group: 'help' },
+    project: false,
+    detail: 'How to use TeXforge, by section, with a search',
+  },
+  {
+    // The report window (main/report.ts): the facts, shown and editable; the user sends them
+    id: 'help.report-problem',
+    title: 'Report a Problem…',
+    run: 'main',
+    menu: { menu: 'Help', group: 'help' },
+    project: false,
+    detail: 'What to put in a bug report, for you to read, change, copy or open on GitHub',
+  },
   {
     id: 'app.command-palette',
     title: 'Command Palette…',

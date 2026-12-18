@@ -47,7 +47,7 @@ const replacer = (_k: string, v: unknown): unknown => {
 let total = 0;
 for (const doc of listCorpus()) {
   const engine = doc.manifest.engine;
-  if (engine === 'luatex') continue;
+  if (engine === 'luatex' || engine === 'xetex' || engine === 'xelatex') continue;
   if (only.length > 0 && !only.includes(doc.name)) continue;
   if (skip.includes(doc.name)) continue;
   const root = projectRoot(doc);

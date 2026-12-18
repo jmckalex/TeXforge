@@ -10,8 +10,12 @@
 import { accelerator, canonical, chordId, display, keyFor, MENU_KEYS, needsModifier, parseKey, reservedBy, type Platform } from '../keys.ts';
 import { APP_COMMANDS } from './app.ts';
 import { ASSIST_COMMANDS } from './assist.ts';
+import { EDIT_COMMANDS } from './edit.ts';
 import { INSERT_COMMANDS } from './insert.ts';
+import { PROJECT_COMMANDS } from './project.ts';
 import { PROJECT_TOOLS_COMMANDS } from './project-tools.ts';
+import { SCRIPTS_COMMANDS } from './scripts.ts';
+import { TYPESET_COMMANDS } from './typeset.ts';
 import type { Command } from './types.ts';
 
 export type { Command, InsertSpec, MenuName, MenuPlace, Run, ToolbarGroup, ToolbarPlace } from './types.ts';
@@ -22,6 +26,13 @@ export const COMMANDS: readonly Command[] = [
   ...APP_COMMANDS,
   ...ASSIST_COMMANDS,
   ...PROJECT_TOOLS_COMMANDS,
+  // after Find in Project: Go to Line… stands beside it in the Edit menu
+  ...EDIT_COMMANDS,
+  // Typeset → Engine, a submenu before the log's items
+  ...TYPESET_COMMANDS,
+  // last in the Project menu
+  ...PROJECT_COMMANDS,
+  ...SCRIPTS_COMMANDS,
 ];
 
 const BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));

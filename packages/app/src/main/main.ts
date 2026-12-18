@@ -4,6 +4,7 @@
  */
 
 import { statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { app, session, type Session } from 'electron';
@@ -11,18 +12,28 @@ import { app, session, type Session } from 'electron';
 import { APP_ORIGIN } from '../shared/api.ts';
 import { handleAppScheme, registerAppScheme } from './app-protocol.ts';
 import { CoreHost } from './core-host.ts';
+import { sessionBudget } from './session-memory.ts';
 import { registerIpc, requestTrust } from './ipc.ts';
 import { foldersFromArgv, readLaunch } from './launch.ts';
 import { installMenu } from './menu.ts';
 import { registerCommandIpc } from './commands-ipc.ts';
 import { registerProjectTools } from './project-tools/index.ts';
+import { registerSnippets } from './snippets.ts';
 import { registerAssist, spellDownloadAllowed } from './assist/index.ts';
+import { HelpWindow } from './help.ts';
 import { PaletteManager } from './palette.ts';
+import { BibPanelManager } from './bib-panel.ts';
+import { ReportWindow } from './report.ts';
+import { SettingsWindow } from './settings-window.ts';
+import { ProjectSettingsManager } from './project-settings-window.ts';
 import { setMainCommandContext } from './registry-menu.ts';
 import { lockResources } from './packaged-resources.ts';
 import { refuseDebugging } from './release-guard.ts';
 import { UserSettingsStore } from './settings.ts';
+import { registerUpdates } from './updates.ts';
 import { WindowManager } from './windows.ts';
+import { engineScanner } from './engine-scan.ts';
+import { memorySwitches } from './chromium-switches.ts';
 
 // A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
 if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
@@ -30,6 +41,8 @@ if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), proce
 if (app.isPackaged) lockResources(process.env, process.resourcesPath);
 const launch = readLaunch(process.argv, process.env, app.isPackaged);
 if (launch.userData) app.setPath('userData', launch.userData);
+// Before the app is ready, so that the GPU process starts with them (chromium-switches.ts).
+for (const [name, value] of memorySwitches(process.env)) app.commandLine.appendSwitch(name, value);
 // Headless: no Dock icon and no activation, from the first moment.
 if (launch.headless && process.platform === 'darwin') app.setActivationPolicy('accessory');
 registerAppScheme();
@@ -89,6 +102,8 @@ if (!app.requestSingleInstanceLock()) {
     handleAppScheme(path.join(__dirname, 'renderer'));
 
     const userData = app.getPath('userData');
+    // the per-user tree the session reads, for what a preamble's packages need (engine-scan.ts)
+    engineScanner.configure({ dataDir: userData });
     const settings = await UserSettingsStore.load(userData);
     for (const p of settings.loadProblems) console.warn(`texforge settings: ${p}`);
 
@@ -97,6 +112,7 @@ if (!app.requestSingleInstanceLock()) {
       dataDir: userData,
       broadcast: (state) => windows?.broadcast('core-state', state),
       log: (line) => console.log(`texforge: ${line}`),
+      budget: sessionBudget(os.totalmem()),
     });
     core = coreHost;
     const wm = new WindowManager({
@@ -112,14 +128,24 @@ if (!app.requestSingleInstanceLock()) {
     const trust = (record: Parameters<typeof requestTrust>[2], kind: Parameters<typeof requestTrust>[3]) =>
       requestTrust(wm, settings, record, kind);
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust });
-    // the command registry's main side: the symbol palette, main's commands, their IPC (docs/11 §5a–b)
+    // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
+    const assist = registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs') });
+    // the command registry's main side: the symbol palette, the bibliography panel, main's commands, their IPC (docs/11 §5a–b)
     const palette = new PaletteManager({ windows: wm, settings, preload: path.join(__dirname, 'palette-preload.cjs'), devTools: !app.isPackaged });
-    setMainCommandContext({ windows: wm, settings, palette });
-    registerCommandIpc({ windows: wm, palette });
+    const bibPanel = new BibPanelManager({ windows: wm, settings, preload: path.join(__dirname, 'bib-panel-preload.cjs'), devTools: !app.isPackaged, source: assist.panel });
+    // Help → TeXforge Help: the help's own window (help.ts; the page is made by src/help/build.ts)
+    const help = new HelpWindow({ headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
+    // Help → Report a Problem…: the facts for a bug report, which the user sends (report.ts)
+    const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
+    // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
+    const settingsWindow = new SettingsWindow({ settings, preload: path.join(__dirname, 'settings-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, help });
+    const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
+    setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, projectSettings });
+    registerCommandIpc({ windows: wm, palette, bibPanel });
     // Find in Project, change marks from git, the preview's view per project (handover/project-tools.md)
     registerProjectTools({ windows: wm, settings, dir: path.dirname(settings.file), workerFile: path.join(__dirname, 'project-search-worker.cjs') });
-    // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
-    registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs') });
+    // snippet files, TeXforge's own, the user's and the project's, watched; the Scripts menu (docs/18)
+    registerSnippets({ windows: wm, userDir: path.join(path.dirname(settings.file), 'snippets'), builtinFile: path.join(__dirname, 'snippets', 'latex.snippets'), headless: launch.headless });
     // About TeXforge (the app menu): version, licence, and where the notices are (docs/11 §6).
     const notices = app.isPackaged ? process.resourcesPath : 'the repository';
     app.setAboutPanelOptions({
@@ -127,7 +153,9 @@ if (!app.requestSingleInstanceLock()) {
       applicationVersion: app.getVersion(),
       credits: `Free software under the GNU AGPL, version 3 or later (LICENSE). Third-party components and their licences: NOTICES and LICENSES.chromium.html, in ${notices}.`,
     });
-    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings });
+    // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
+    const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open() });
 
     coreHost.start();
     if (launch.folders.length > 0) {

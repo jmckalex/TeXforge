@@ -16,22 +16,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DiskSource, DiskStat } from '../vfs/disk.ts';
 import { NodeDisk } from '../vfs/disk.ts';
+import type { FontTrees } from './font-maker.ts';
 import { sourceRepoRoot } from './locate.ts';
 
 /** The repository root (packages/core/src/host → ../../../..), for tests and `tf`; run-time code finds files through SessionResources. */
 export const REPO_ROOT = sourceRepoRoot() ?? path.resolve('.');
 
 /**
- * The formats a session uses: LaTeX for `pdflatex`, plain TeX with e-TeX for `pdftex`, and
- * LuaLaTeX's for `lualatex` (built by tfluatex: it holds Lua bytecode).
+ * The formats a session uses: LaTeX for `pdflatex`, plain TeX with e-TeX for `pdftex`, LuaLaTeX's
+ * for `lualatex` (built by tfluatex: it holds Lua bytecode), XeTeX's `xelatex` and plain `xetex`
+ * (built by tfxetex), and `dvilatex`, TeX Live's `latex.fmt`: LaTeX on pdfTeX in DVI mode, for the
+ * `latex` route (DVI, then dvips and Ghostscript).
  */
-export type FormatKind = 'latex' | 'plain' | 'lualatex';
+export type FormatKind = 'latex' | 'plain' | 'lualatex' | 'xelatex' | 'xetex' | 'dvilatex';
+
+/** What a format's engine writes: PDF, XeTeX's XDV, or DVI (`dvilatex`). */
+export type OutputKind = 'pdf' | 'xdv' | 'dvi';
+
+export function formatOutput(kind: FormatKind): OutputKind {
+  return kind === 'dvilatex' ? 'dvi' : kind === 'xelatex' || kind === 'xetex' ? 'xdv' : 'pdf';
+}
 
 /** The engine build a format is made by and used with: `tf<engine>.{mjs,wasm}`. */
-export type EngineKind = 'pdftex' | 'luatex';
+export type EngineKind = 'pdftex' | 'luatex' | 'xetex';
 
 export function formatEngine(kind: FormatKind): EngineKind {
-  return kind === 'lualatex' ? 'luatex' : 'pdftex';
+  return kind === 'lualatex' ? 'luatex' : kind === 'xelatex' || kind === 'xetex' ? 'xetex' : 'pdftex';
 }
 
 /** How a format is named on the engine's command line. */
@@ -63,7 +73,50 @@ export interface TexTree {
   formatConfig?: Record<string, Uint8Array>;
   /** texdist's TreeSet, when the trees came from it (opaque here: core does not import texdist). */
   treeSet?: unknown;
+  /**
+   * The computer's font folders, mounted after the TeX trees for LuaLaTeX and named by OSFONTDIR
+   * (docs/10 §5; texdist's system-fonts.ts): their host paths, and a fingerprint of the font files
+   * in them (names, sizes, times), walked when first asked. Absent: none is mounted.
+   */
+  systemFonts?: { dirs: readonly string[]; fingerprint(): string };
+  /**
+   * XeTeX's fonts, in engine paths (xetex-var.ts `withXeTeXSupport`): the TeX trees' font
+   * directories fontconfig lists, and the computer's font folders mounted (with their host paths).
+   */
+  xetexFonts?: { treeDirs: string[]; folders: Array<{ engine: string; host: string }> };
+  /**
+   * TeX Live's variable font caches outside the trees (texdist font-caches.ts): host directories
+   * of PK and TFM files native runs made from Metafont sources. `env` names them to the engines
+   * (PKFONTS, TFMFONTS), which read them as files outside the project; the session allows them
+   * whatever the project's outside setting, and looks at them again after a font was missing.
+   */
+  fontCaches?: readonly string[];
+  /**
+   * The Metafont source native TeX Live would make a font from (metafont.ts `metafontSourceOf`,
+   * looked up in the trees' ls-R), or null: whether a missing font is one TeXforge cannot make.
+   * Absent: not known (no such diagnostic is made).
+   */
+  metafontSource?: (name: string) => string | null;
+  /**
+   * TeX Live's folders on this computer (texdist `TreeSet.texLiveDirs`): its trees, variable trees
+   * and font caches, host paths, none inside another. Ghostscript on the dvips route may read them
+   * (dvips/ghostscript.ts). Absent or empty: not TeX Live's trees.
+   */
+  texLiveDirs?: readonly string[];
+  /**
+   * What making a missing font with TeXforge's own Metafont needs of these trees (font-maker.ts):
+   * the trees whole, where a file is, and TeXforge's own font cache. Made when first asked for.
+   * Absent: no own font cache (no font is made).
+   */
+  metafont?: () => FontTrees;
+  /** TeXforge's own font cache, a host directory (`<data>/texmf-var/fonts`; distribution.ts `ownFontCache`). */
+  fontCache?: string;
 }
+
+/**
+ * Font programs and their metrics, whose bytes MemoDisk does not keep.
+ */
+const FONT_FILE = /\.(otf|ttf|ttc|otc|pfb|pfa|afm|dfont)$/i;
 
 /**
  * A read-only source whose answers are kept forever: for trees, which cannot change.
@@ -74,6 +127,11 @@ export interface TexTree {
  * by inode, which the engine's file system does not give) would otherwise find `ls-R` twice and
  * read each tree's index twice: 140 ms of a TeX Live boot (handover/session-beta.md). Exact
  * names also make a tree behave the same on every platform.
+ *
+ * The bytes of font files (OpenType, TrueType, Type 1 and their metrics) are not kept: making
+ * LuaLaTeX's names database reads every one of them in TeX Live (1.8 GB), once, and keeping them
+ * held that much for the life of the core process. A session's VFS keeps what its runs read, so a
+ * font a document embeds is read from disk once per session.
  */
 export class MemoDisk implements DiskSource {
   readonly base: DiskSource;
@@ -114,8 +172,17 @@ export class MemoDisk implements DiskSource {
     const p = this.#patches.get(rel);
     if (p) return p;
     let r = this.#read.get(rel);
-    if (r === undefined) this.#read.set(rel, (r = this.#exact(rel) ? this.base.read(rel) : null));
+    if (r !== undefined) return r;
+    r = this.#exact(rel) ? this.base.read(rel) : null;
+    // A file that is there and could not be read is not kept: it is read again when asked again
+    // (a new session's VFS, once the user has made it readable).
+    if (r === null && this.failure(rel) !== null) return null;
+    if (!(r && FONT_FILE.test(rel))) this.#read.set(rel, r);
     return r;
+  }
+
+  failure(rel: string): string | null {
+    return this.#patches.has(rel) ? null : (this.base.failure?.(rel) ?? null);
   }
 
   list(rel: string): string[] | null {
@@ -137,6 +204,12 @@ export const PDFTEX_INDEX_EXCLUDES = ['doc', 'source', 'tex4ht', 'fonts/afm', 'f
 /** LuaTeX's: the same less fonts/afm (luaotfload loads a Type 1 font through its AFM file). */
 export const LUATEX_INDEX_EXCLUDES = ['doc', 'source', 'tex4ht', 'fonts/source'];
 
+/**
+ * pdfTeX's list serves XeTeX too: XeTeX and xdvipdfmx search no AFM files, and nothing they search
+ * (OPENTYPEFONTS, TTFONTS, MISCFONTS for TECkit's mappings, CMAPFONTS, dvipdfmx's maps and
+ * configuration) lies in the directories left out. XeTeX finds fonts by name through fontconfig,
+ * which lists its directories itself (xetex-var.ts).
+ */
 export function indexExcludes(engine: EngineKind): readonly string[] {
   return engine === 'luatex' ? LUATEX_INDEX_EXCLUDES : PDFTEX_INDEX_EXCLUDES;
 }
@@ -247,20 +320,30 @@ export interface ArgsOptions {
   synctex?: boolean;
   /** The engine; default pdfTeX. */
   engine?: EngineKind;
+  /** pdfTeX's output: PDF (the default) or DVI (`-output-format=dvi`, the `latex` route). */
+  dvi?: boolean;
+  /** The interaction mode; default `nonstopmode`. */
+  interaction?: string;
+  /** `-halt-on-error` (a TikZ figure job, figures/job.ts). */
+  haltOnError?: boolean;
 }
 
 /**
  * The engine's command line for a document. `-no-parse-first-line`: the main file is never read
  * whole at boot (handover/engine-wasm.md). LuaTeX never parses the first line and does not know
  * the option (it prints "unrecognized option"), so it is left out there (handover/engine-luatex.md).
+ * XeTeX writes XDV (`-no-pdf`, as `xelatex` does before it hands the file to xdvipdfmx); it has
+ * no `-output-format`. pdfTeX writes DVI for the `latex` route (`-output-format=dvi`, as TeX Live's
+ * `latex` does: its format already says `\pdfoutput=0`).
  */
 export function engineArgs(format: TexFormat, main: string, jobname: string, o: ArgsOptions = {}): string[] {
   return [
     `-fmt=${format.fmt}`,
     `-progname=${format.progname}`,
-    '-interaction=nonstopmode',
+    `-interaction=${o.interaction ?? 'nonstopmode'}`,
+    ...(o.haltOnError ? ['-halt-on-error'] : []),
     ...(o.engine === 'luatex' ? [] : ['-no-parse-first-line']),
-    '-output-format=pdf',
+    ...(o.engine === 'xetex' ? ['-no-pdf'] : [`-output-format=${o.dvi ? 'dvi' : 'pdf'}`]),
     ...(o.synctex ? ['-synctex=-1'] : []),
     `-jobname=${jobname}`,
     main,

@@ -21,7 +21,16 @@ export interface WrapSettings {
   protect: readonly string[];
   /** Extra abbreviations whose full stop never ends a sentence, written with their stops: `"approx."`. */
   abbreviations: readonly string[];
+  /**
+   * A line of a block that ends with a tab (`KEPT_BREAK`) is hard at its end: the break after it
+   * is kept, as one the user made (docs/09 §3.2). TeX ignores a tab at the end of a line. From
+   * the editor's settings, not from `.texforge.toml`.
+   */
+  keepMarkedBreaks: boolean;
 }
+
+/** What ends a line whose break is kept (`keepMarkedBreaks`): a tab, which TeX drops or reads as a space there. */
+export const KEPT_BREAK = '\t';
 
 export const DEFAULT_SETTINGS: Readonly<WrapSettings> = Object.freeze({
   mode: 'fill',
@@ -32,6 +41,7 @@ export const DEFAULT_SETTINGS: Readonly<WrapSettings> = Object.freeze({
   overflow: 'break',
   protect: [],
   abbreviations: [],
+  keepMarkedBreaks: false,
 });
 
 export function resolveSettings(partial?: Partial<WrapSettings>): WrapSettings {
@@ -44,6 +54,7 @@ export function resolveSettings(partial?: Partial<WrapSettings>): WrapSettings {
   if (s.mode !== 'fill' && s.mode !== 'sentence' && s.mode !== 'off') s.mode = DEFAULT_SETTINGS.mode;
   if (s.overflow !== 'break' && s.overflow !== 'keep') s.overflow = DEFAULT_SETTINGS.overflow;
   if (s.indentStyle !== 'space' && s.indentStyle !== 'tab') s.indentStyle = 'space';
+  s.keepMarkedBreaks = s.keepMarkedBreaks === true;
   return s;
 }
 

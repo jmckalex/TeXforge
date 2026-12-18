@@ -38,9 +38,13 @@
 import type { CheckpointId, Destinations, Diagnostic, FileChange, FileId, Page, Phase, SessionMessage, View } from '@texforge/protocol';
 import type { RerunDecision, ToolReport } from '../generation/rerun.ts';
 import type { Destination } from '../objects/store.ts';
-import { outsideMessage } from '../vfs/outside.ts';
+import { outsideMessage, within } from '../vfs/outside.ts';
+import type { MissingFont } from '../host/metafont.ts';
+import { FontWork } from './font-work.ts';
+import { figureOfKey } from '../figures/figure-work.ts';
+import type { FigureWork } from '../figures/figure-work.ts';
 import type { CheckpointKind, DiagRecord, EngineHost, HostCheckpoint, HostTimeline, PageRecord } from '../host/engine-host.ts';
-import { InjectFailed } from '../host/engine-host.ts';
+import { InjectFailed, RENEW_BYTES } from '../host/engine-host.ts';
 import { withLines, writtenCandidates } from '../host/aux-state.ts';
 import type { AuxLine } from '../host/aux-state.ts';
 import type { Generation } from '../generation/generation.ts';
@@ -52,6 +56,7 @@ import { readPast, wantedForCursor } from './hotzone.ts';
 import { makeReference, noteChanges, predict } from './speculate.ts';
 import type { PageNote, Reference } from './speculate.ts';
 import type { KeystrokeTiming } from './timings.ts';
+import type { DviDelivery, DviJob } from './dvi-delivery.ts';
 
 /**
  * A rerun pass starts only when no change has arrived for this long (docs/05 §6): a pass does not
@@ -62,6 +67,9 @@ import type { KeystrokeTiming } from './timings.ts';
  * to typeset than this, the wait costs nothing: the pass starts at the run's end.
  */
 export const PASS_DELAY_MS = 300;
+
+/** While pages are being converted (the `latex` route), the step loop looks again this soon. */
+const DVI_POLL_MS = 10;
 /**
  * A pass is started before the run's end (#speculate) only if the rest of the run would take at
  * least this long, by the engine time the last finished run took from the same page to its end.
@@ -122,6 +130,11 @@ export interface ConductorOptions {
   /** Memory budget of those checkpoints. Default TIME_BUDGET_BYTES. */
   timeBudgetBytes?: number;
   /**
+   * A run taken again from before a font cache was built gets a new instance when the old one is
+   * this much larger than the checkpoint (#rerunWarm, EngineHost.renew). Default RENEW_BYTES.
+   */
+  renewBytes?: number;
+  /**
    * Start a rerun pass that is certain before the run's end, from a predicted generation, once the
    * run has resynchronised with the last finished one (#speculate). Default true.
    */
@@ -146,11 +159,33 @@ export interface ConductorOptions {
   /** Told of every page sent, with its SyncTeX records (preview mode), for forward and inverse search. */
   delivered?: (p: { index: number; epoch: number; versions: Record<FileId, number>; sync: SyncPage | null }) => void;
   /**
+   * Told just before a reposition (#prepare) takes the engine back on its timeline, in the same
+   * epoch: what the engine has made so far stays the client's (its pages, its diagnostics), and
+   * the session keeps the logs as far as they had gone (session/logs.ts `keepReached`).
+   */
+  repositioning?: () => void;
+  /**
    * The epoch the client has seen last, when this conductor takes over from another (the session
    * started again): epochs go on from it, so that the client's ordering rules (docs/03 §4) hold.
    * Default 0.
    */
   epoch?: number;
+  /**
+   * The `latex` route in preview mode (the host writes DVI): its pages are made into PDF by
+   * dvips and Ghostscript, and sent when they are ready (dvi-delivery.ts). Required then.
+   */
+  dvi?: DviDelivery;
+  /**
+   * Fonts made from Metafont (font-work.ts): a font the run or a dvips page missed that exists only
+   * as Metafont source is made, and the run goes again from before it was looked for. Absent or
+   * null: none is made, and the run's diagnostic says why.
+   */
+  fonts?: FontWork | null;
+  /**
+   * TikZ's figures (figures/figure-work.ts, docs/19 §4): the jobs that answer figure requests,
+   * stepped here; their landings applied as changes are; nothing settles while one is pending.
+   */
+  figures?: FigureWork | null;
 }
 
 interface Target {
@@ -170,6 +205,22 @@ interface Stop {
   index: number;
   kind: CheckpointKind;
 }
+
+/**
+ * What thawing a cold checkpoint costs, per page of the cold forms on its chain (docs/06 §6):
+ * decompressing and applying them, about 10 ms for LuaTeX's 2,500-page deltas. On a virtual clock;
+ * otherwise the store's measure.
+ */
+const THAW_MS_PER_PAGE = 0.004;
+/**
+ * A checkpoint eviction would take may be made cold instead (docs/06 §6) when its going would
+ * leave at least this much typesetting between its neighbours (its cold form is made ahead) ...
+ */
+const FREEZE_GAP_MS = 50;
+/** ... and is, if its thaw then costs under 1/FREEZE_GAIN of that typesetting. */
+const FREEZE_GAIN = 2;
+/** What a timeline kept for a rerun pass holds is made cold only this long before the pass ends (#compress). */
+const SPARE_MIN_MS = 2000;
 
 /**
  * The timeline a rerun pass made way for (docs/05 §6): kept, with its checkpoints, until the pass
@@ -246,11 +297,12 @@ export function missingFileOf(message: string): string | null {
 
 export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined): Diagnostic {
   if (d.kind === 'outside') return { severity: 'warning', kind: 'file', message: d.message, needs: 'outside-file', path: d.path ?? '', page: d.page, order: d.order };
-  const severity = d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog' || d.kind === 'crash' ? 'error' : 'warning';
+  if (d.kind === 'shell') return { severity: 'warning', kind: 'tool', message: d.message, ...(d.needs ? { needs: d.needs } : {}), page: d.page, order: d.order };
+  const severity = d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog' || d.kind === 'crash' || d.kind === 'unreadable' ? 'error' : 'warning';
   const missing = d.missing ?? (d.kind === 'error' || d.kind === 'fatal' ? missingFileOf(d.message) : null);
   // docs/03 "When the engine stops": 'tex' when the engine stopped the run itself, 'internal' when
-  // it crashed or TeXforge stopped it.
-  const kind = missing ? 'file' : d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' ? 'tex' : d.kind === 'watchdog' || d.kind === 'crash' ? 'internal' : 'box';
+  // it crashed or TeXforge stopped it. 'file': a file not found, or there and unreadable.
+  const kind = missing || d.kind === 'unreadable' ? 'file' : d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' ? 'tex' : d.kind === 'watchdog' || d.kind === 'crash' ? 'internal' : 'box';
   const out: Diagnostic = { severity, kind, message: missing ? `File \`${missing}' not found` : d.message };
   if (missing) {
     out.help = `The document asks for ${missing}, which is neither in the project folder nor in the TeX trees. ` +
@@ -349,10 +401,11 @@ export class Conductor {
     takes: { boot: 0, preamble: 0, page: 0, time: 0, line: 0, edit: 0 } as Record<CheckpointKind, number>,
   };
 
-  readonly #o: Required<Omit<ConductorOptions, 'host' | 'emit' | 'delivered' | 'epoch' | 'auxUseCapacity'>>;
+  readonly #o: Required<Omit<ConductorOptions, 'host' | 'emit' | 'delivered' | 'repositioning' | 'epoch' | 'auxUseCapacity' | 'dvi' | 'fonts' | 'figures'>>;
   readonly #emit: ConductorOptions['emit'];
   readonly #delivered: ConductorOptions['delivered'];
-  #pending: Array<{ changes: FileChange[]; received: number; outside?: string[] }> = [];
+  readonly #repositioning: ConductorOptions['repositioning'];
+  #pending: Array<{ changes: FileChange[]; received: number; outside?: string[]; figures?: string[] }> = [];
   #view: View = { type: 'view', pages: null, cursor: null, follow: true };
   /** The cursor's place as last heard, from a `view` or a `forward` request (#moveTo). */
   #place: { file: FileId; offset: number } | null = null;
@@ -391,8 +444,11 @@ export class Conductor {
   #watching = false;
   /** What each tool said when it last ran (kind 'tool' diagnostics), by tool. */
   readonly #toolDiags = new Map<string, Diagnostic[]>();
-  /** Preview mode: the destinations as last sent, by name (page and position). */
-  #sentDests = new Map<string, string>();
+  /**
+   * Preview mode: the destination table as last sent, every name this session has sent with its
+   * latest position (page and point). Each `destinations` message carries all of it.
+   */
+  #sentDests = new Map<string, { page: number; x: number; y: number }>();
   #prepared: string | null = null;
   /** Project files some run of this session has read: the cursor in one of them is a target. */
   readonly #everRead = new Set<string>();
@@ -441,11 +497,30 @@ export class Conductor {
   #citeExtra: AuxLine[] = [];
   /** A page held back from delivery until #earlyCite has run (it may make the page again). */
   #citePage: PageRecord | null = null;
+  /** The `latex` route in preview mode: pages converted from DVI, sent in order when ready. */
+  readonly #dvi: DviDelivery | null;
+  /**
+   * The run's end was reached (settled or failed) while pages were still being converted: what
+   * the end says, sent when the last page has been (a new epoch drops it).
+   */
+  #dviFinal: (() => void) | null = null;
+  /** What the client holds of each page (the digest of its DVI), and what dvips said of it. */
+  readonly #clientDvi = new Map<number, string>();
+  /** The project files (FileIds) each page's conversion read, and those a change since the last epoch touched. */
+  readonly #clientReads = new Map<number, string[]>();
+  #dviChanged: string[] = [];
+  readonly #dviDiags = new Map<number, Array<Diagnostic & { font?: MissingFont }>>();
+  /** Fonts made from Metafont (font-work.ts), and what to do once they are made if nothing changed. */
+  readonly #fonts: FontWork | null;
+  #afterFonts: (() => void) | null = null;
+  /** TikZ's figures (figure-work.ts). */
+  readonly #figures: FigureWork | null;
 
   constructor(o: ConductorOptions) {
     this.host = o.host;
     this.#emit = o.emit;
     this.#delivered = o.delivered;
+    this.#repositioning = o.repositioning;
     this.#o = {
       pageSpacingMs: o.pageSpacingMs ?? 50,
       editPointMs: o.editPointMs ?? 4,
@@ -461,6 +536,7 @@ export class Conductor {
       passDelayMs: o.passDelayMs ?? PASS_DELAY_MS,
       timeSpacingMs: o.timeSpacingMs ?? TIME_SPACING_MS,
       timeBudgetBytes: o.timeBudgetBytes ?? TIME_BUDGET_BYTES,
+      renewBytes: o.renewBytes ?? RENEW_BYTES,
       speculate: o.speculate ?? true,
       auxInject: o.auxInject ?? true,
       auxCite: o.auxCite ?? true,
@@ -475,6 +551,10 @@ export class Conductor {
     this.epoch = o.epoch ?? 0;
     this.host.objects.epoch = this.epoch;
     this.open = { started: this.host.clock.now() };
+    this.#dvi = this.host.preview && this.host.output === 'dvi' ? (o.dvi ?? null) : null;
+    this.#fonts = o.fonts ?? null;
+    this.#figures = o.figures ?? null;
+    if (this.host.preview && this.host.output === 'dvi' && !this.#dvi) throw new Error('the latex route needs a page converter in preview mode');
   }
 
   get clock() {
@@ -563,13 +643,34 @@ export class Conductor {
 
   dispose(): void {
     this.#disposed = true;
+    // Conversions still asked for read through the host's files, which go with it.
+    this.#dvi?.clear();
   }
 
   // ------------------------------------------------------------------ the step
 
   async step(): Promise<StepResult> {
+    const r = await this.#step();
+    const d = this.#dvi;
+    // Fonts being made (font-work.ts): the next step waits for them.
+    if (!d || this.#disposed) return this.#fonts?.busy && !this.#disposed ? { busy: true } : r;
+    // Pages whose PDF is ready go out, in order; in the oracle, every conversion asked for in this
+    // step is waited for first (a replay must not depend on how long one takes).
+    if (d.inline) await d.settle();
+    this.#flushDvi();
+    if (this.#fonts?.busy) return { busy: true };
+    if (r.busy || d.jobs.length === 0) return r;
+    const poll = this.clock.now() + DVI_POLL_MS;
+    return { busy: false, wakeAt: r.wakeAt === undefined ? poll : Math.min(r.wakeAt, poll) };
+  }
+
+  async #step(): Promise<StepResult> {
     if (this.#disposed) return { busy: false };
     const host = this.host;
+    if (this.#fonts?.busy) {
+      await this.#fontsMade();
+      return { busy: true };
+    }
     if (host.status === 'none') {
       await this.#boot();
       return { busy: true };
@@ -578,8 +679,18 @@ export class Conductor {
       await this.#rerunWarm(this.#cacheRoll);
       return { busy: true };
     }
+    // Figures whose answer is ready: applied as a change is, in order with the editor's.
+    const fw = this.#figures;
+    if (fw && fw.landedCount > 0) this.#pending.push({ changes: [], received: this.clock.now(), figures: fw.takeLanded() });
     if (this.#pending.length > 0 && !this.#holding()) {
       await this.#applyPending();
+      return { busy: true };
+    }
+    // Wait mode (docs/19 §4.4): the figures asked for are made before the run goes on.
+    if (fw?.mode === 'wait' && fw.busy) {
+      this.#status(this.phase === 'settling' ? 'settling' : 'typesetting', fw.detail);
+      fw.askAgain();
+      await fw.runAll();
       return { busy: true };
     }
     if (host.status === 'finished' && !this.#runDecided) {
@@ -601,6 +712,15 @@ export class Conductor {
       this.#slice();
       // In the same step: a page held back is sent (or made again) before any message is taken.
       if (this.#citePage) await this.#earlyCite();
+      return { busy: true };
+    }
+    // Background mode: a figure job's slice when nothing else is to be done and no change has
+    // come for PASS_DELAY_MS (docs/19 §4.2).
+    if (fw && this.#figuresHeld() && this.clock.now() >= this.#passAt()) {
+      if (fw.hasJobs) {
+        await fw.step();
+        if (fw.landedCount === 0) this.#status('settling', fw.detail);
+      } else fw.askAgain();
       return { busy: true };
     }
     this.#idle();
@@ -731,14 +851,25 @@ export class Conductor {
 
     // Whether the engine reads the cursor's file at all, asked of the journal before the restore
     // truncates it (a chapter is read again only after its \include).
+    if (this.#dvi) this.#dviChanged = [...new Set(changes.map((c) => c.file))];
     const cv = this.#place;
     const cursorRead = cv !== null && (this.#everRead.has(cv.file) || host.vfs.journal.hasPath(`/p/${cv.file}`));
     if (cv && cursorRead) this.#everRead.add(cv.file);
     let inv;
     try {
       inv = host.apply(changes);
+      // A TikZ figure's file deleted or replaced on disk: the figure leaves the generation.
+      const dropped = this.#figures?.droppedBy(changes, host.vfs.generation) ?? [];
+      if (dropped.length > 0) inv = host.vfs.promote(host.vfs.generation.without(dropped));
       const outside = batches.flatMap((b) => b.outside ?? []);
       if (outside.length > 0) inv = host.outsideChanged(outside);
+      // TikZ figures: a change stops the jobs given the world as it was; an answer ready sends
+      // the run back to its request (figure-work.ts).
+      if (this.#figures && (changes.length > 0 || outside.length > 0)) this.#figures.changed();
+      const figures = batches.flatMap((b) => b.figures ?? []);
+      if (figures.length > 0) inv = host.vfs.toolChanged(figures);
+      // A page whose conversion looked there (a font's bitmap) is made again (#dviFrom).
+      if (this.#dvi && outside.length > 0) this.#dviChanged.push(...outside);
     } catch (e) {
       this.#internal(`a change could not be applied: ${(e as Error).message}`);
       return;
@@ -846,15 +977,39 @@ export class Conductor {
    */
   #restoreLatest(fits: (c: HostCheckpoint) => boolean): { cp: HostCheckpoint; ms: number } | null {
     const host = this.host;
-    for (let i = this.checkpoints.length - 1; i >= 0; i--) {
-      const cp = this.checkpoints[i]!;
-      if (!fits(cp) || !host.restorable(cp)) continue;
+    const store = host.store;
+    const attempt = (cp: HostCheckpoint): { cp: HostCheckpoint; ms: number } | null => {
       try {
         return { cp, ms: host.restore(cp) };
       } catch (e) {
         if (!(e instanceof InjectFailed)) throw e;
         this.counts.injectFailed++;
+        return null;
       }
+    };
+    // A cold checkpoint costs its thaw (docs/06 §6): of the latest that fits and the earlier ones
+    // up to the first raw one, the one whose thaw and run up to the latest cost least goes first.
+    const near: HostCheckpoint[] = [];
+    for (let i = this.checkpoints.length - 1; i >= 0; i--) {
+      const cp = this.checkpoints[i]!;
+      if (!fits(cp) || !host.restorable(cp)) continue;
+      near.push(cp);
+      if (!store.isCold(cp.id)) break;
+    }
+    if (near.length > 1) {
+      const top = near[0]!.clock, per = this.#perPoint(), rate = this.#thawRate();
+      const cost = new Map(near.map((c) => [c, store.thawPages(c.id) * rate + (top - c.clock) * per]));
+      near.sort((a, b) => cost.get(a)! - cost.get(b)!);
+    }
+    for (const cp of near) {
+      const r = attempt(cp);
+      if (r) return r;
+    }
+    for (let i = this.checkpoints.length - 1; i >= 0; i--) {
+      const cp = this.checkpoints[i]!;
+      if (near.includes(cp) || !fits(cp) || !host.restorable(cp)) continue;
+      const r = attempt(cp);
+      if (r) return r;
     }
     return null;
   }
@@ -869,6 +1024,10 @@ export class Conductor {
     this.#cacheRoll = null;
     this.counts.cacheReruns++;
     const t = this.#target;
+    // The build may have grown the instance far beyond what reading the cache needs (a CJK
+    // collection's: 551 MiB against 230), for good: a new instance takes the checkpoint instead.
+    const back = this.checkpoints.findLast((c) => c.journalIndex <= index);
+    if (back && this.host.death?.why !== 'crash' && this.host.renewWorth(back, this.#o.renewBytes)) await this.host.renew();
     await this.#rollTo(index, null);
     if (!t || this.host.status !== 'ready') {
       this.#target = null;
@@ -892,6 +1051,11 @@ export class Conductor {
     this.#sinceCheckpointMs = 0;
     if (this.#watching && this.checkpoints.some((c) => c.kind === 'preamble')) this.#watching = false;
     this.host.watch = this.#watching;
+  }
+
+  /** A thaw's ms per page of cold forms (docs/06 §6): measured, or a constant on a virtual clock. */
+  #thawRate(): number {
+    return this.clock.virtual ? THAW_MS_PER_PAGE : this.host.store.thawMsPerPage;
   }
 
   /** Engine ms per quiescent point: measured, or the cost model's on a virtual clock. */
@@ -941,6 +1105,9 @@ export class Conductor {
 
   async #finishRun(): Promise<void> {
     const host = this.host;
+    // A font's metrics the run missed (TeX went on without the font): made first, and the run
+    // goes again; otherwise this is called again once they are made or not.
+    if (this.#startFonts(null)) return;
     const cv = this.#place;
     if (cv && host.vfs.journal.hasPath(`/p/${cv.file}`)) this.#everRead.add(cv.file);
     this.#runDecided = true;
@@ -984,6 +1151,21 @@ export class Conductor {
     this.#status('settling');
   }
 
+  /**
+   * Whether a TikZ figure is pending: a request in the journal without its answer, or work queued.
+   * A pending request that no job will answer (a timeline brought back after its job landed) is
+   * asked again.
+   */
+  #figuresHeld(): boolean {
+    const fw = this.#figures;
+    if (!fw) return false;
+    for (const k of this.host.vfs.pendingTools) {
+      const n = figureOfKey(k);
+      if (n !== null && !fw.pending(n)) fw.orphan(k);
+    }
+    return fw.busy || fw.landedCount > 0;
+  }
+
   /** When a rerun pass that waits may start: PASS_DELAY_MS after the last change. */
   #passAt(): number {
     return this.#lastReceived + this.#o.passDelayMs;
@@ -1022,6 +1204,8 @@ export class Conductor {
     const k = host.pages.length - 1;
     const rec = host.pages[k];
     if (!this.#o.speculate || !ref || k < 1 || !rec || rec === this.#specTried || this.#kept || this.#waiting || this.#runDecided) return false;
+    // Not while a figure is pending: the prediction would hold its `.md5` (docs/19 §4.6).
+    if (this.#figuresHeld()) return false;
     if (this.#stops.length > 0 || this.#toPlace || this.#watching || this.#cacheRoll !== null || host.clockNow !== rec.clock) return false;
     if (this.clock.now() < this.#passAt() || this.targetPending) return false;
     // A .bbl taken early lies ahead of this run, and the reference wrote its last lines (the
@@ -1133,8 +1317,10 @@ export class Conductor {
   #adoptPass(): void {
     const k = this.#kept!;
     this.#kept = null;
-    this.#release(k.exclusive);
+    // The kept memory first: it descends from the exclusive checkpoints, and cold, it would be
+    // rebased as each of them went (docs/06 §6).
     this.host.dropTimeline(k.host);
+    this.#release(k.exclusive);
   }
 
   /**
@@ -1161,36 +1347,73 @@ export class Conductor {
   }
 
   #settled(d: RerunDecision | undefined): void {
+    // Nothing settles while a TikZ figure is pending (docs/19 §4.6): when it lands the run goes
+    // back to its request, and the run's end is decided again.
+    if (this.#figuresHeld()) {
+      this.#staleSince = null;
+      this.#running = false;
+      this.#target = null;
+      this.#status('settling', this.#figures!.detail);
+      return;
+    }
+    this.#figures?.quiet();
     this.phase = 'settled';
-    this.quietEpoch = this.epoch;
     this.#staleSince = null;
     this.#running = false;
     this.#target = null;
-    this.open.settled ??= this.clock.now();
-    this.#emitDiagnostics(true);
     let detail: string | undefined;
     if (d?.kind === 'settled' && d.unconverged) detail = `did not converge: ${d.unconverged.join(', ')}`;
     // The time of the last pass, if this settle ended one.
     const ms: { pass?: number } = {};
     if (this.#passStart >= 0) ms.pass = this.clock.now() - this.#passStart;
     this.#passStart = -1;
-    this.#emit({ type: 'status', phase: 'settled', epoch: this.epoch, current: this.deliveredUpTo, total: this.host.pages.length, ...(detail ? { detail } : {}), ms });
+    // (Taken now: while pages are converted, a reposition may park the engine before its end.)
+    const total = this.host.pages.length;
+    this.#announce(() => {
+      this.quietEpoch = this.epoch;
+      this.open.settled ??= this.clock.now();
+      this.#emitDiagnostics(true);
+      this.#emit({ type: 'status', phase: 'settled', epoch: this.epoch, current: this.deliveredUpTo, total, ...(detail ? { detail } : {}), ms });
+    });
   }
 
   #failed(): void {
     if (this.#kept) this.#adoptPass();
     this.phase = 'failed';
-    this.quietEpoch = this.epoch;
     this.#staleSince = null;
     this.#running = false;
     this.#stops = [];
     this.#toPlace = null;
     this.#target = null;
-    this.#emitDiagnostics(true);
+    // A font the run stopped at, made from Metafont first: the run goes again if it is made.
+    if (this.#startFonts(() => this.#failed())) return;
     // In words (docs/03 "When the engine stops"): "pdfTeX stopped: …".
     const death = this.host.death;
     const detail = this.host.stopReason ?? (death ? `${death.why}${death.status !== undefined ? ` ${death.status}` : ''}` : this.host.history >= 3 ? 'fatal error' : undefined);
-    this.#emit({ type: 'status', phase: 'failed', epoch: this.epoch, current: this.deliveredUpTo, ...(detail ? { detail } : {}) });
+    this.#announce(() => {
+      this.quietEpoch = this.epoch;
+      this.#emitDiagnostics(true);
+      this.#emit({ type: 'status', phase: 'failed', epoch: this.epoch, current: this.deliveredUpTo, ...(detail ? { detail } : {}) });
+    });
+  }
+
+  /**
+   * The run's end (settled, failed) is told now, or, on the `latex` route while pages it shipped
+   * are still being converted, when the last of them has been sent (#flushDvi); until then the
+   * session is not quiet, and the status says what it waits for.
+   */
+  #announce(f: () => void): void {
+    // Conversions kept for pages the run might make again (dvi-delivery.ts): it has made them all.
+    this.#dvi?.runEnded();
+    if (this.#dvi && this.#dvi.jobs.length > 0) {
+      this.#dviFinal = f;
+      this.#dviProgress();
+      return;
+    }
+    this.#dviFinal = null;
+    // A font a page's conversion missed (dvips), made from Metafont first.
+    if (this.#startFonts(f)) return;
+    f();
   }
 
   #internal(message: string): void {
@@ -1252,7 +1475,12 @@ export class Conductor {
       return;
     }
     if (r.page) this.#onPage(r.page);
-    else if (host.preview && r.status === 'end') this.#deliver();
+    else if (host.preview && r.status === 'end') {
+      // What the run reported goes out before the pages it completed (#onPage).
+      this.#emitDiagnostics(false);
+      if (this.#dvi) this.#deliverDvi(false);
+      else this.#deliver();
+    }
     // Stops: checkpoints at exact clocks.
     while (this.#stops.length > 0 && (host.status !== 'ready' || host.clockNow >= this.#stops[0]!.clock)) {
       const s = this.#stops.shift()!;
@@ -1465,13 +1693,18 @@ export class Conductor {
 
   #onPage(p: PageRecord): void {
     const host = this.host;
+    // What the run reported before the page goes out before it: a client that keeps a diagnostic
+    // the rollback left out lets it go once the page after the one it was reported on is current
+    // (docs/03 §4, held-diagnostics.ts), and must have heard it again by then if it still stands.
+    this.#emitDiagnostics(false);
     if (this.#watching) {
       // The body began without the boundary being seen: the first pass's edit point will serve.
       this.#watching = false;
       host.watch = false;
     }
     const now = this.clock.now();
-    if (host.preview) this.#deliver();
+    if (this.#dvi) this.#deliverDvi(false);
+    else if (host.preview) this.#deliver();
     else if (p.index >= this.deliveredUpTo) {
       for (let k = p.index; k < host.pages.length; k++) {
         this.#emitFilePage(k);
@@ -1505,7 +1738,7 @@ export class Conductor {
       const n = this.#notes.get(rec) ?? {};
       this.#notes.set(rec, n);
       n.digest ??= pageDigest(
-        host.preview
+        host.preview && !this.#dvi
           ? host.objects.pageMessage(k, {})
           : { type: 'page', index: k, epoch: 0, label: rec.label, box: rec.box, output: { kind: 'pdf-file', bytes: rec.bytes, pageInFile: rec.index }, versions: {} },
       );
@@ -1616,7 +1849,8 @@ export class Conductor {
   #notePage(index: number, digest: string): boolean {
     const changed = this.#clientPage.get(index) !== digest;
     this.#clientPage.set(index, digest);
-    const rec = this.#o.speculate ? this.host.pages[index] : undefined;
+    // (On the `latex` route a page's note is its DVI's, made at its shipout: #notePages.)
+    const rec = this.#o.speculate && !this.#dvi ? this.host.pages[index] : undefined;
     if (rec && !this.#notes.has(rec)) this.#notes.set(rec, { digest });
     this.#kept?.sent.add(index);
     return changed;
@@ -1706,6 +1940,7 @@ export class Conductor {
       this.#timeBytes.set(cp, (host.store.lastTake?.changedPages ?? 0) * 4096);
       this.#evictTime();
     }
+    this.#compress();
     this.#evict();
   }
 
@@ -1723,7 +1958,7 @@ export class Conductor {
       let bestScore = -Infinity;
       for (let i = 0; i < this.checkpoints.length - 1; i++) {
         const c = this.checkpoints[i]!;
-        if (c.kind !== 'time') continue;
+        if (c.kind !== 'time' || this.host.store.rebasesOnRelease(c.id) > 0) continue;
         const prev = this.checkpoints[i - 1]?.clock ?? 0;
         const next = this.checkpoints[i + 1]!.clock;
         const score = (1 + Math.abs(c.clock - here)) / (1 + (next - prev));
@@ -1742,34 +1977,79 @@ export class Conductor {
 
   /**
    * docs/06 §6: while over the cap, drop line and edit checkpoints away from the cursor first, then
-   * thin the page checkpoints, densest and furthest from the cursor first; never boot or preamble,
-   * never the newest.
+   * thin the page checkpoints, densest and furthest from the cursor first (#thinning); never boot
+   * or preamble, never the newest. One whose cold form is ready (compress made it ahead) is made
+   * cold instead if its thaw would cost under 1/FREEZE_GAIN of the typesetting across the gap its
+   * release would leave between its neighbours, and that gap is FREEZE_GAP_MS or more: closer, the
+   * run from the one before costs about what its thaw would. Before all these go the checkpoints
+   * only a timeline kept for a rerun pass holds, then cold ones no restore would choose. The other
+   * cold ones go last, as they are thinned, and never one whose successor is cold: releasing it
+   * would rebase the successor in this thread (25 ms or more for LuaTeX's; the last of a run of
+   * cold ones can go). While the store is over its cap by more than the cold ones hold together
+   * (the engine's own memory: a raw spike, a timeline kept for a pass), releasing them could not
+   * bring it under, and they stay, as long as they hold no more than a quarter of the cap.
    */
   #evict(): void {
     const store = this.host.store;
     if (store.overCap() <= 0) return;
+    // First what a timeline kept for a rerun pass holds alone: wanted only if a change abandons
+    // the pass, and released when it ends. The deepest first (no rebase); not its memory or base.
+    const k = this.#kept;
+    if (k) {
+      const keep = new Set([k.host.base, k.host.memory?.id]);
+      for (let i = k.exclusive.length - 1; i >= 0 && store.overCap() > 0; i--) {
+        const c = k.exclusive[i]!;
+        if (keep.has(c.id) || store.rebasesOnRelease(c.id) > 0) continue;
+        k.exclusive.splice(i, 1);
+        this.#release([c]);
+        this.counts.evicted++;
+      }
+    }
+    const per = this.#perPoint(), rate = this.#thawRate();
+    // Then cold ones no restore would choose: their thaw costs more than the run from the raw one
+    // before them (#restoreLatest). The last of a run of cold ones first.
+    const cps = this.checkpoints;
+    const rawBefore: number[] = [];
+    for (let i = 0, r = -1; i < cps.length; i++) {
+      rawBefore.push(r);
+      if (!store.isCold(cps[i]!.id)) r = i;
+    }
+    for (let i = cps.length - 2; i >= 0 && store.overCap() > 0; i--) {
+      const c = cps[i]!;
+      if (c.kind === 'boot' || c.kind === 'preamble' || !store.isCold(c.id) || store.rebasesOnRelease(c.id) > 0) continue;
+      const r = rawBefore[i]!;
+      if (r >= 0 && store.thawPages(c.id) * rate < (c.clock - cps[r]!.clock) * per) continue;
+      this.#release(cps.splice(i, 1));
+      this.counts.evicted++;
+    }
     const here = this.#cursorClock();
-    while (store.overCap() > 0) {
+    for (const { id, gap } of this.#thinning(here)) {
+      if (store.overCap() <= 0) return;
+      if (store.isCold(id) || store.rebasesOnRelease(id) > 0) continue;
+      // Made cold instead if its thaw would cost well under the run across the gap it would leave.
+      const thaw = store.thawPagesIfFrozen(id);
+      if (thaw >= 0 && gap * per >= FREEZE_GAIN * thaw * rate && store.freezeReady(id)) continue;
+      this.#release(this.checkpoints.splice(this.checkpoints.findIndex((c) => c.id === id), 1));
+      this.counts.evicted++;
+    }
+    for (let over = store.overCap(); over > 0; over = store.overCap()) {
+      const st = store.stats();
+      if (over > st.bytesCold && st.bytesCold <= st.capBytes / 4) return;
       const n = this.checkpoints.length;
       let best = -1;
       let bestScore = -Infinity;
       for (let i = 0; i < n - 1; i++) {
         const c = this.checkpoints[i]!;
-        if (c.kind === 'boot' || c.kind === 'preamble') continue;
-        const dist = Math.abs(c.clock - here);
-        let score: number;
-        if (c.kind === 'line' || c.kind === 'edit') score = 1e15 + dist;
-        else {
-          const prev = this.checkpoints[i - 1]?.clock ?? 0;
-          const next = this.checkpoints[i + 1]!.clock;
-          score = (1 + dist) / (1 + (next - prev));
-        }
+        if (c.kind === 'boot' || c.kind === 'preamble' || !store.isCold(c.id) || store.rebasesOnRelease(c.id) > 0) continue;
+        const prev = this.checkpoints[i - 1]?.clock ?? 0;
+        const next = this.checkpoints[i + 1]!.clock;
+        const score = (1 + Math.abs(c.clock - here)) / (1 + (next - prev));
         if (score > bestScore) {
           bestScore = score;
           best = i;
         }
       }
-      if (best < 0) break;
+      if (best < 0) return;
       this.#release(this.checkpoints.splice(best, 1));
       this.counts.evicted++;
     }
@@ -1859,6 +2139,7 @@ export class Conductor {
     // that went on from a park only to read the place parks again after them (#toPlace).
     const resume = (running && !this.#toPlace?.read) || (host.status === 'finished' && !this.#runDecided);
     this.#toPlace = null;
+    this.#repositioning?.();
     const r = this.#restoreLatest(fits);
     if (!r) {
       // Every injection failed: the next change or pass rolls back as usual.
@@ -1882,14 +2163,78 @@ export class Conductor {
   // ------------------------------------------------------------------ idle
 
   #idle(): void {
-    const store = this.host.store;
-    if (store.stats().checkpoints > 4) store.freezeIdle({ budgetMs: 2, keep: this.#nearCursor() });
+    this.#compress();
+    // Cold forms that came back since the last take are taken up (eviction makes them cold).
+    this.#evict();
+    // Slab memory that released checkpoints left behind is given back, a slab per idle step (§2).
+    this.host.store.compact({ budgetMs: 0 });
   }
 
   /**
-   * The checkpoints the next keystroke is likely to restore, left raw by idle compression (a cold
-   * one costs 10 to 16 ms to restore, docs/06 §6): the hot zone and edit points, and the latest
-   * checkpoint at or before the cursor and the one after it.
+   * Adaptive compression (docs/06 §6): only as the store nears its cap, cold forms are made, in the
+   * store's worker thread, for the checkpoints eviction would take next, so that it makes them cold
+   * instead (#evict); what a timeline kept for a pass holds is made cold at once. Those near the
+   * cursor stay raw.
+   */
+  #compress(): void {
+    const store = this.host.store;
+    if (!store.compressionDue()) return;
+    const here = this.#cursorClock();
+    const per = this.#perPoint();
+    // First what is kept for a rerun pass, wanted only if a change abandons it, then this
+    // timeline's checkpoints, as eviction would take them. What is kept goes when the pass ends:
+    // made cold only if that is SPARE_MIN_MS or more of typesetting off (a short pass ends before
+    // it would pay for the thread's memory and time).
+    const spare: CheckpointId[] = [];
+    const k = this.#kept;
+    if (k && (k.highWater - this.host.clockNow) * per >= SPARE_MIN_MS) {
+      for (const c of k.exclusive) spare.push(c.id);
+      if (k.host.memory) spare.push(k.host.memory.id);
+      if (k.host.base !== null) spare.push(k.host.base);
+    }
+    const order = this.#thinning(here).filter((t) => t.gap * per >= FREEZE_GAP_MS).map((t) => t.id);
+    store.compress({ order, spare, keep: this.#nearCursor(), running: this.#running });
+  }
+
+  /**
+   * This timeline's checkpoints in the order eviction takes them (#evict), each taken as if gone
+   * for the spacing of the rest, with the gap (clock) its going leaves between its neighbours. Not
+   * boot, preamble or the newest.
+   */
+  #thinning(here: number): Array<{ id: CheckpointId; gap: number }> {
+    const cps = this.checkpoints;
+    const n = cps.length;
+    const prev = cps.map((_, i) => i - 1), next = cps.map((_, i) => i + 1);
+    const left = cps.map((c, i) => i < n - 1 && c.kind !== 'boot' && c.kind !== 'preamble');
+    const out: Array<{ id: CheckpointId; gap: number }> = [];
+    for (;;) {
+      let best = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < n - 1; i++) {
+        if (!left[i]) continue;
+        const c = cps[i]!;
+        const dist = Math.abs(c.clock - here);
+        const score = c.kind === 'line' || c.kind === 'edit'
+          ? 1e15 + dist
+          : (1 + dist) / (1 + (cps[next[i]!]!.clock - (prev[i]! >= 0 ? cps[prev[i]!]!.clock : 0)));
+        if (score > bestScore) {
+          bestScore = score;
+          best = i;
+        }
+      }
+      if (best < 0) return out;
+      const p = prev[best]!, q = next[best]!;
+      out.push({ id: cps[best]!.id, gap: cps[q]!.clock - (p >= 0 ? cps[p]!.clock : 0) });
+      left[best] = false;
+      if (p >= 0) next[p] = q;
+      prev[q] = p;
+    }
+  }
+
+  /**
+   * The checkpoints the next keystroke is likely to restore, left raw by compression (a cold one
+   * costs about 10 ms per step of its chain for LuaTeX, 1 ms for pdfTeX, docs/06 §6): the hot zone
+   * and edit points, and the latest checkpoint at or before the cursor and the one after it.
    */
   #nearCursor(): CheckpointId[] {
     const here = this.#cursorClock();
@@ -1907,8 +2252,8 @@ export class Conductor {
   }
 
   #wakeAt(): number | undefined {
-    // A rerun pass that waits starts PASS_DELAY_MS after the last change.
-    const pass = this.#waiting ? this.#passAt() : undefined;
+    // A rerun pass that waits starts PASS_DELAY_MS after the last change; figure jobs likewise.
+    const pass = this.#waiting || this.#figures?.busy ? this.#passAt() : undefined;
     if (!this.#o.prepare || !this.#place) return pass;
     const c = this.#place;
     if (this.#prepared === `${c.file}:${c.offset}:${this.epoch}`) return pass;
@@ -1921,6 +2266,7 @@ export class Conductor {
   // ------------------------------------------------------------------ messages
 
   #newEpoch(from: number): void {
+    if (this.#dvi) from = this.#dviFrom(from);
     this.epoch++;
     this.host.objects.epoch = this.epoch;
     this.deliveredUpTo = from;
@@ -1932,11 +2278,189 @@ export class Conductor {
       this.#redeliver = null;
       this.#redeliverKept(r, from);
     }
-    if (this.host.preview) {
+    if (this.#dvi) {
+      this.#dviFinal = null;
+      for (const k of [...this.#dviDiags.keys()]) if (k >= from) this.#dviDiags.delete(k);
+      this.#dviToolDiags();
+      this.#deliverDvi(true);
+    } else if (this.host.preview) {
       for (const k of [...this.#clientProvisional.keys()]) if (k >= from) this.#clientProvisional.delete(k);
       this.#reprovision(from);
     }
     this.#emitDiagnostics(true);
+  }
+
+  // ------------------------------------------------------------------ the latex route's pages
+
+  /**
+   * Where a new epoch starts on the `latex` route: not after the pages the client has current
+   * (the others are still being converted, and are sent again in the new epoch when made), and,
+   * after an abandoned pass, at the first page the client holds in the pass's version that
+   * differs from the timeline put back, or holds stale since the pass's epoch began (the pages
+   * before `from` are not sent again in an epoch: they come after the invalidation as any other).
+   */
+  #dviFrom(from: number): number {
+    let f = Math.min(from, this.deliveredUpTo);
+    // A file a page's conversion read, and TeX did not (a `header=` file), changed: from that page.
+    for (const [k, reads] of this.#clientReads) if (k < f && this.#dviChanged.some((p) => reads.includes(p))) f = k;
+    this.#dviChanged = [];
+    const r = this.#redeliver;
+    if (!r) return f;
+    this.#redeliver = null;
+    for (let j = 0; j < f; j++) {
+      if (!r.sent.has(j)) {
+        if (j >= r.from) f = j;
+        continue;
+      }
+      if (this.#clientDvi.get(j) !== this.#dviKey(j)) f = j;
+    }
+    return f;
+  }
+
+  /** The key page `j`'s PDF is kept under (what of its DVI dvips's output depends on: DviFeed.key). */
+  #dviKey(j: number): string {
+    try {
+      return this.#dvi!.feed.key(this.host.pages, j);
+    } catch {
+      return '';
+    }
+  }
+
+  /** The host's new pages are asked for (at a new epoch, `epoch`: and the stale ones dropped); those made and next in order are sent. */
+  #deliverDvi(epoch: boolean): void {
+    const d = this.#dvi!;
+    const host = this.host;
+    const capture = (i: number) => ({ versions: this.#versions(), sync: host.sync.pageSync(i) ?? null });
+    if (epoch) d.reconcile(host.pages, this.deliveredUpTo, capture);
+    else d.extend(host.pages, this.deliveredUpTo, capture);
+    this.#flushDvi();
+  }
+
+  /** Pages made, in order from the first not current at the client, are sent; then the run's end, if it waits for them. */
+  #flushDvi(): void {
+    const d = this.#dvi!;
+    let sent = false;
+    for (let j = d.ready(this.deliveredUpTo); j; j = d.ready(this.deliveredUpTo)) {
+      d.shift();
+      this.#emitDviPage(j);
+      this.deliveredUpTo = j.index + 1;
+      sent = true;
+      // What dvips said of this page goes out before the next page (#onPage).
+      if (this.#dviToolDiags()) this.#emitDiagnostics(true);
+    }
+    if (!sent) return;
+    this.open.firstPage ??= this.clock.now();
+    if (!this.#dviFinal) return;
+    if (d.jobs.length > 0) this.#dviProgress();
+    else {
+      const f = this.#dviFinal;
+      this.#dviFinal = null;
+      // A font a page's conversion missed, made from Metafont first: its pages are made again.
+      if (!this.#startFonts(f)) f();
+    }
+  }
+
+  /**
+   * Fonts the run (its records) or the pages current (dvips's) missed that exist only as Metafont
+   * source and were not tried: start making them (font-work.ts), say so, and return true; `after`
+   * is what to do then if nothing changed for the run (the font failed, or was there after all).
+   */
+  #startFonts(after: (() => void) | null): boolean {
+    const w = this.#fonts;
+    if (!w || w.busy) return false;
+    const asked: MissingFont[] = [];
+    for (const d of this.host.diagnostics) if (d.font) asked.push(d.font);
+    for (const list of this.#dviDiags.values()) for (const d of list) if (d.font) asked.push(d.font);
+    const names = w.start(asked);
+    if (!names) return false;
+    this.#afterFonts = after;
+    const phase: Phase = this.phase === 'settling' ? 'settling' : 'typesetting';
+    this.#emit({ type: 'status', phase, epoch: this.epoch, current: this.deliveredUpTo, detail: FontWork.detail(names) });
+    return true;
+  }
+
+  /**
+   * The fonts being made are made (or not): what the runs looked at in TeXforge's font cache is
+   * looked at again, and a change there is applied as an edit is (the run goes again from before
+   * the font was looked for; a dvips page that looked there is made again). Otherwise the run's
+   * end is told, with Metafont's failure in place of the run's words.
+   */
+  async #fontsMade(): Promise<void> {
+    const w = this.#fonts!;
+    const made = await w.busy!;
+    w.busy = null;
+    const after = this.#afterFonts;
+    this.#afterFonts = null;
+    if (made) {
+      const near = (h: string) => within(h, w.root) || within(w.root, h);
+      const paths = this.host.vfs
+        .watched()
+        .filter((x) => near(x.host))
+        .map((x) => x.path);
+      const changed = this.host.vfs.outsideDiffers(paths);
+      // Where dvips looked for a page's fonts (host paths): those pages are made again (#dviFrom).
+      if (this.#dvi) for (const reads of this.#clientReads.values()) for (const p of reads) if (p.startsWith('/') && near(p) && !changed.includes(p)) changed.push(p);
+      if (changed.length > 0) {
+        this.outsideChanged(changed);
+        return;
+      }
+    }
+    if (this.#dvi) this.#dviToolDiags();
+    if (after) after();
+    else this.#emitDiagnostics(true);
+  }
+
+  #emitDviPage(j: DviJob): void {
+    const made = j.made!;
+    const bytes = made.pdf.slice();
+    const m: Page = { type: 'page', index: j.index, epoch: this.epoch, label: j.rec.label, box: made.box, output: { kind: 'pdf-file', bytes, pageInFile: 0 }, versions: j.versions };
+    const changed = this.#notePage(j.index, pageDigest(m));
+    this.#clientDvi.set(j.index, j.key);
+    if (made.reads.length > 0 || made.outside) this.#clientReads.set(j.index, [...made.reads.map((p) => (p.startsWith('/p/') ? p.slice(3) : p)), ...(made.outside ?? [])]);
+    else this.#clientReads.delete(j.index);
+    this.#emit(m, [bytes.buffer as ArrayBuffer]);
+    const s = j.sync;
+    if (s) {
+      const records = s.records.slice();
+      const files = s.files.map(fileIdOf);
+      this.#clientSync.set(j.index, syncDigest(records, files));
+      this.#emit({ type: 'sync', index: j.index, epoch: this.epoch, records, files }, [records.buffer as ArrayBuffer]);
+    } else this.#clientSync.delete(j.index);
+    if (made.diagnostics.length > 0) {
+      // A font dvips missed that exists only as Metafont source: what was asked (font-work.ts).
+      const request = made.diagnostics.some((x) => x.font) ? this.host.pkRequestIn(made.outside ?? []) : {};
+      this.#dviDiags.set(j.index, made.diagnostics.map((x) => ({ ...toolDiagnosticOf(x.source === 'ghostscript' ? 'Ghostscript' : 'dvips', x), ...(x.help?.length ? { help: x.help.join('\n') } : {}), page: j.index, ...(x.font ? { font: { ...request, ...x.font } } : {}) })));
+    }
+    else this.#dviDiags.delete(j.index);
+    this.#delivered?.({ index: j.index, epoch: this.epoch, versions: j.versions, sync: s });
+    if (changed) this.#changedPageSent(j.index);
+  }
+
+  /** What dvips and Ghostscript said of the pages current at the client, each thing once: the tool diagnostics' `dvips` entry. True if it changed. */
+  #dviToolDiags(): boolean {
+    const seen = new Set<string>();
+    const items: Diagnostic[] = [];
+    for (const k of [...this.#dviDiags.keys()].sort((a, b) => a - b)) {
+      for (const d of this.#dviDiags.get(k)!) {
+        const { font, ...plain } = d;
+        const x = font && this.#fonts ? this.#fonts.shown(plain, font) : plain;
+        if (!x || seen.has(x.message)) continue;
+        seen.add(x.message);
+        items.push(x);
+      }
+    }
+    const before = JSON.stringify(this.#toolDiags.get('dvips') ?? []);
+    if (items.length === 0) this.#toolDiags.delete('dvips');
+    else this.#toolDiags.set('dvips', items);
+    return JSON.stringify(items) !== before;
+  }
+
+  /** The run has ended and pages are still being converted: the status says so. */
+  #dviProgress(): void {
+    const d = this.#dvi!;
+    const total = Math.max(this.deliveredUpTo + d.jobs.length, this.host.pages.length);
+    const phase: Phase = this.phase === 'settled' || this.phase === 'failed' ? 'typesetting' : this.phase;
+    this.#emit({ type: 'status', phase, epoch: this.epoch, current: this.deliveredUpTo, total, detail: `dvips: converting page ${Math.min(total, this.deliveredUpTo + 1)} of ${total}` });
   }
 
   #status(phase: Phase, detail?: string): void {
@@ -1946,7 +2470,19 @@ export class Conductor {
 
   #diagItems(): Diagnostic[] {
     const v = (f: string) => this.host.vfs.versionOf(f);
-    const items = this.host.diagnostics.map((d) => diagnosticOf(d, v));
+    const items: Diagnostic[] = [];
+    for (const d of this.host.diagnostics) {
+      const x = diagnosticOf(d, v);
+      // A font being made from Metafont is not mentioned; one Metafont failed to make, in its words.
+      let shown = d.font && this.#fonts ? this.#fonts.shown(x, d.font) : x;
+      // TikZ's error for a figure being made is not shown; one whose job failed says why. Without
+      // figure jobs (shell escape off), TikZ's error says what makes them.
+      if (shown && this.#figures) shown = this.#figures.shown(shown);
+      else if (shown && /did NOT result in a usable output file/.test(shown.message)) {
+        shown = { ...shown, help: `${shown.help ? `${shown.help}\n\n` : ''}TeXforge makes TikZ's figures itself when shell escape is "restricted" (the default) or "full", in Project Settings.` };
+      }
+      if (shown) items.push(shown);
+    }
     for (const t of this.#toolDiags.values()) items.push(...t);
     return items;
   }
@@ -1959,40 +2495,57 @@ export class Conductor {
     }
   }
 
+  /**
+   * The session's own diagnostics, kept with the tools' under `name` (TikZ figures not saved,
+   * session.ts): replaced, and told now if they changed.
+   */
+  setNotes(name: string, items: Diagnostic[]): void {
+    const before = JSON.stringify(this.#toolDiags.get(name) ?? []);
+    if (items.length === 0) this.#toolDiags.delete(name);
+    else this.#toolDiags.set(name, items);
+    if (JSON.stringify(items) !== before) this.#emitDiagnostics(true);
+  }
+
   /** The tools' diagnostics as the client has them (for the oracle). */
   get toolDiagnostics(): Diagnostic[] {
     return [...this.#toolDiags.values()].flat();
   }
 
   /**
-   * Preview mode (docs/03): after pages were delivered, the destinations if any changed: every
-   * name placed so far in this epoch, in PDF points from the page's top left. A name whose page is
-   * not typeset yet in this epoch is left out; the client keeps its older position.
+   * Preview mode (docs/03): after pages were delivered, the destinations if any changed, in PDF
+   * points from the page's top left: the whole table, every name placed so far in this epoch where
+   * it is now and every other name sent before where it was last sent. The client replaces its
+   * table with it (`ViewerController.setDestinations`; a kept document's replay keeps the newest,
+   * app `document-state.ts`). Sending only the names placed so far lost those past the place the
+   * run had reached when one before it moved, as names that come back unchanged are not sent
+   * again: every citation's target after an edit above the bibliography.
    */
   #emitDestinations(): void {
     const store = this.host.objects;
     const current = store.destinations();
     if (current.size === 0) return;
-    const names: Destinations['names'] = {};
     let changed = false;
     for (const [name, d] of current) {
       const pos = destinationPosition(d, store.storedPage(d.page)?.info.box ?? null);
       if (!pos) continue;
-      names[name] = pos;
-      const key = `${pos.page} ${pos.x} ${pos.y}`;
-      if (this.#sentDests.get(name) !== key) {
+      const was = this.#sentDests.get(name);
+      if (!was || was.page !== pos.page || was.x !== pos.x || was.y !== pos.y) {
         changed = true;
-        this.#sentDests.set(name, key);
+        this.#sentDests.set(name, pos);
       }
     }
-    if (changed) this.#emit({ type: 'destinations', epoch: this.epoch, names });
+    if (!changed) return;
+    const names: Destinations['names'] = Object.fromEntries(this.#sentDests);
+    this.#emit({ type: 'destinations', epoch: this.epoch, names });
   }
 
   /**
    * Diagnostics, as `from: 0` replacements of the whole list. While a reposition replays what the
    * client already has, the list is a prefix of what was sent and nothing goes out. `force` (a new
    * epoch, the end of a run) sends the list if it differs in any way from the last one sent: in
-   * length, or in the versions it names.
+   * length, or in the versions it names. A new epoch's list is the one at its checkpoint, without
+   * what the run reported after it; the client keeps what it showed of that until the run has
+   * passed it (held-diagnostics.ts), which is why what the run reports goes out before its pages.
    */
   #emitDiagnostics(force: boolean): void {
     const n = this.host.diagnostics.length;

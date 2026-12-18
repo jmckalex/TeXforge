@@ -17,7 +17,9 @@ export const Errno = {
   EINVAL: 28,
   EIO: 29,
   EISDIR: 31,
+  ENODEV: 43,
   ENOENT: 44,
+  ENOMEM: 48,
   ENOTDIR: 54,
   ENOTEMPTY: 55,
   EPERM: 63,
@@ -125,11 +127,18 @@ export interface EngineEvents {
   clockRead(): void;
   /** Called every few thousand macro expansions. 'abort' unwinds the run (docs/04 §3). */
   poll(): 'continue' | 'abort';
+  /**
+   * pdfTeX in preview mode, a page shipped as DVI (docs/04 §7.10): page `index` (0-based) as
+   * written to the DVI file, bop to eop with its font definitions, and with page 0 the DVI
+   * preamble (null for every other page). The preamble and the pages, in order, are the DVI
+   * file up to its postamble. The arrays are the host's own copies.
+   */
+  dviPage?(index: number, page: Uint8Array, preamble: Uint8Array | null): void;
 }
 
 // ---------------------------------------------------------------- the engine as the core drives it
 
-export type EngineKind = 'pdftex' | 'luatex';
+export type EngineKind = 'pdftex' | 'luatex' | 'xetex';
 export type RunStatus = 'yield' | 'end';
 export type YieldReason = 'count' | 'page' | 'line' | 'end';
 
@@ -172,6 +181,12 @@ export interface EngineHostState {
    * the abandoned timeline printed. Absent: none kept (an engine with no such buffer).
    */
   terminal?: number[][];
+  /**
+   * The read-only copies of tree files the engine has mapped, shared by every mapping of the same
+   * file while it lasts, with their counts (engine-wasm tffs.ts): they live in linear memory, so a
+   * restore puts back the list that goes with it. Absent: none.
+   */
+  mappings?: Array<{ path: string; ptr: number; length: number; refs: number }>;
 }
 
 /** The run ended inside the engine: a fatal TeX error, or exit() from anywhere. */
@@ -220,6 +235,16 @@ export interface EngineInstance {
   setUsePrefixes?(prefixes: readonly string[], capacity?: number): void;
   /** The records made since the last take, oldest first; `overflowed` when some were lost. */
   takeUses?(): { overflowed: boolean; lost: number; uses: Array<{ clock: number; name: string }> };
+  /**
+   * pdfTeX with patch 0020 (docs/04 §7.10): in preview mode, pages shipped as DVI reach
+   * `EngineEvents.dviPage`. Creating an engine with that event and a build without it throws.
+   */
+  readonly hasDviPages?: boolean;
+  /**
+   * XeTeX only (docs/04 §7.9): after `finish` of a run without preview mode, make the PDF from the
+   * XDV file the run wrote, as `xdvipdfmx -q -E -o pdf xdv`. 0, or 1 on xdvipdfmx's fatal error.
+   */
+  convertXdv?(xdv: string, pdf: string): number;
 }
 
 // ---------------------------------------------------------------- the checkpoint store

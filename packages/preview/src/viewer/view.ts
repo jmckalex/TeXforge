@@ -1,6 +1,6 @@
 /**
  * The viewer's DOM: a scrolling area with absolutely placed page boxes, each holding its bitmaps
- * (canvases with a `bitmaprenderer` context, so a worker's `ImageBitmap` is shown without a copy),
+ * (canvases drawn by the CPU, each composited from its own buffer: `layer2d`),
  * an SVG image for sessions that send SVG, a transparent text layer for selection and copy, a link
  * layer, highlights and an error badge. It implements the
  * controller's `Surface` and turns the user's gestures into controller calls.
@@ -50,6 +50,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, at
 
 const px = (v: number): string => `${v}px`;
 
+/**
+ * The 2D context of a canvas that shows a worker's bitmap: drawn by the CPU, opaque. Such a canvas
+ * is composited directly from its one shared buffer; an accelerated one (the default) or a
+ * `bitmaprenderer` one costs GPU memory several times the bitmap's size (handover/app-memory.md).
+ */
+export function layer2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  return canvas.getContext('2d', { alpha: false, willReadFrequently: true })!;
+}
+
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 export class ViewerView implements Surface {
@@ -62,6 +71,8 @@ export class ViewerView implements Surface {
   #scale = 1;
   readonly #events: ViewEvents;
   readonly #resize: ResizeObserver;
+  /** Stops the watch on the device pixel ratio. */
+  readonly #unwatch = new AbortController();
   readonly #measure: CanvasRenderingContext2D | null;
 
   constructor(parent: HTMLElement, events: ViewEvents) {
@@ -81,6 +92,7 @@ export class ViewerView implements Surface {
     this.scroller.addEventListener('keydown', (ev) => SCROLL_KEYS.has(ev.key) && user(), { passive: true });
     this.#resize = new ResizeObserver(() => events.resized());
     this.#resize.observe(this.scroller);
+    this.#watchPixelRatio();
     this.scroller.addEventListener(
       'wheel',
       (ev) => {
@@ -109,6 +121,12 @@ export class ViewerView implements Surface {
   setContent(width: number, height: number): void {
     this.content.style.width = px(width);
     this.content.style.height = px(height);
+  }
+
+  lockHorizontal(locked: boolean): void {
+    // overflow-x: hidden (viewer.css): the user cannot scroll across; scrollTo still can
+    this.scroller.classList.toggle('tfv-hlock', locked);
+    this.scroller.dataset['hlock'] = String(locked);
   }
 
   scrollTo(top: number, left: number | null, smooth: boolean): void {
@@ -299,12 +317,33 @@ export class ViewerView implements Surface {
 
   dispose(): void {
     this.#resize.disconnect();
+    this.#unwatch.abort();
     for (const t of this.#markTimers.values()) clearTimeout(t);
     for (const i of [...this.#pages.keys()]) this.remove(i);
     this.scroller.remove();
   }
 
   // ---------------------------------------------------------------- internals
+
+  /**
+   * The window moved to a display with another scale factor (a Retina screen and an external one,
+   * a projector): the pane keeps its size in CSS pixels, so the resize observer says nothing, but
+   * the pages must be drawn at the new scale and the cache's cap follows the screen. The
+   * controller takes it as a resize. A media query holds for one ratio, so it is renewed at each
+   * change.
+   */
+  #watchPixelRatio(): void {
+    if (typeof matchMedia !== 'function') return;
+    const query = matchMedia(`(resolution: ${this.dpr()}dppx)`);
+    query.addEventListener(
+      'change',
+      () => {
+        this.#events.resized();
+        this.#watchPixelRatio();
+      },
+      { once: true, signal: this.#unwatch.signal },
+    );
+  }
 
   #zoomOf(): number {
     return this.#scale / this.dpr();
@@ -319,7 +358,13 @@ export class ViewerView implements Surface {
     c.height = layer.rect.height;
     const bitmap = layer.bitmap;
     if (bitmap) {
-      c.getContext('bitmaprenderer')!.transferFromImageBitmap(bitmap);
+      // A canvas drawn by the CPU (willReadFrequently) is composited as it is, from one buffer the
+      // GPU reads. A `bitmaprenderer` canvas holding the same bitmap is painted into the page's
+      // tiles as an image instead: the GPU process uploaded every bitmap shown into its image
+      // caches (256 MB each, kept for a minute) and rasterised tiles from it, which made it about
+      // 1 GB while typing (handover/app-memory.md).
+      layer2d(c).drawImage(bitmap, 0, 0);
+      bitmap.close();
       layer.bitmap = null;
     }
     layer.handle = c;

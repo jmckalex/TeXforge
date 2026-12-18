@@ -14,12 +14,28 @@ import { repoRoot } from './locate.ts';
 export interface SessionResources {
   /** The engine: `tfpdftex.mjs` and `tfpdftex.wasm` (and `tfluatex.*` once LuaTeX is connected). */
   engineDir: string;
-  /** BibTeX and makeindex in WebAssembly: `bibtex.{mjs,wasm}`, `makeindex.{mjs,wasm}`. null: none (the tools are left out, with a note). */
+  /**
+   * BibTeX, makeindex and dvips in WebAssembly: `bibtex.{mjs,wasm}`, `makeindex.{mjs,wasm}`,
+   * `dvips.{mjs,wasm}`; and Metafont, when `mf.{mjs,wasm}`, `gftopk.{mjs,wasm}` and
+   * `metafont/mf.base` are there too (font-maker.ts; without them, fonts that exist only as
+   * Metafont source are not made). null: none (the tools are left out, with a note).
+   */
   toolDir: string | null;
+  /**
+   * Ghostscript in WebAssembly with the pdfwrite device (`gs.mjs`, `gs.wasm`), the PDF step of the
+   * dvips route (core's dvips/). Absent or null: none, and DVI documents get no preview or PDF.
+   */
+  ghostscriptDir?: string | null;
   /** texdist's data: `texmf-tl2025.cnf`, the base texmf.cnf for trees that bring none. */
   texdistData: string;
   /** The built-in TeX tree (a texmf tree with its ls-R), used when no TeX Live is found. null: none. */
   builtinTree: string | null;
+  /**
+   * What XeTeX needs besides a TeX tree: `icu/icudt76l.dat`, ICU's data, which TeX Live's own
+   * xetex has compiled in and so does not ship (xetex-var.ts). Absent or null: none, and XeTeX
+   * runs without ICU's data (no line breaking by locale, no bidi).
+   */
+  xetexSupport?: string | null;
   /**
    * The per-user writable directory (docs/10 §8): `texmf-local/` (packages installed on demand),
    * `texmf-var/formats/` (the format cache), `texmf-var/discovery.json` (where TeX Live was
@@ -27,6 +43,9 @@ export interface SessionResources {
    */
   dataDir: string;
 }
+
+/** ICU's data in XeTeX's support directory (ICU 76, little-endian: what tfxetex links). */
+export const ICU_DATA_FILE = 'icu/icudt76l.dat';
 
 /** The format cache in a data directory. */
 export function formatCacheDir(r: SessionResources): string {
@@ -47,8 +66,10 @@ export function defaultDataDir(env: Readonly<Record<string, string | undefined>>
  *
  *   engineDir    $TEXFORGE_ENGINE_DIR, else <repo>/engines/dist
  *   toolDir      $MPTIKZ_DIR/dist, else <repo>/../mp-tikz-wasm/dist (if bibtex.mjs is there)
+ *   ghostscriptDir  <that mp-tikz-wasm>/dist/ghostscript-pdf (if its gs.wasm is there)
  *   texdistData  $TEXFORGE_TEXDIST_DIR/data, else <repo>/packages/texdist/data
  *   builtinTree  $MPTIKZ_DIR/build/texmf, else <repo>/../mp-tikz-wasm/build/texmf (if its ls-R is there)
+ *   xetexSupport $MPTIKZ_DIR/dist/bundles/xetex/files (mp-tikz-wasm's `xetex` bundle), if its ICU data is there
  *   dataDir      $TEXFORGE_DATA_DIR, else the platform's (~/Library/Application Support/TeXforge)
  */
 export function developmentResources(env: Readonly<Record<string, string | undefined>> = process.env, repo: string | null = repoRoot()): SessionResources {
@@ -56,11 +77,15 @@ export function developmentResources(env: Readonly<Record<string, string | undef
   const mptikz = env.MPTIKZ_DIR || path.resolve(root, '..', 'mp-tikz-wasm');
   const tools = path.join(mptikz, 'dist');
   const tree = path.join(mptikz, 'build', 'texmf');
+  const xetex = path.join(mptikz, 'dist', 'bundles', 'xetex', 'files');
+  const gs = path.join(mptikz, 'dist', 'ghostscript-pdf');
   return {
     engineDir: env.TEXFORGE_ENGINE_DIR || path.join(root, 'engines', 'dist'),
     toolDir: fs.existsSync(path.join(tools, 'bibtex.mjs')) ? tools : null,
+    ghostscriptDir: fs.existsSync(path.join(gs, 'gs.wasm')) ? gs : null,
     texdistData: env.TEXFORGE_TEXDIST_DIR ? path.join(env.TEXFORGE_TEXDIST_DIR, 'data') : path.join(root, 'packages', 'texdist', 'data'),
     builtinTree: fs.existsSync(path.join(tree, 'ls-R')) ? tree : null,
+    xetexSupport: fs.existsSync(path.join(xetex, ICU_DATA_FILE)) ? xetex : null,
     dataDir: defaultDataDir(env),
   };
 }
@@ -69,20 +94,28 @@ export function developmentResources(env: Readonly<Record<string, string | undef
  * A packaged layout: one directory holding
  *
  *   engine/    tfpdftex.mjs, tfpdftex.wasm
- *   tools/     bibtex.mjs, bibtex.wasm, makeindex.mjs, makeindex.wasm
+ *   tools/     bibtex.mjs, bibtex.wasm, makeindex.mjs, makeindex.wasm, dvips.mjs, dvips.wasm,
+ *              mf.mjs, mf.wasm, gftopk.mjs, gftopk.wasm, metafont/ (mf.base and its sources)
+ *   ghostscript/  gs.mjs, gs.wasm (Ghostscript with pdfwrite)
  *   texdist/   texmf-tl2025.cnf
  *   texmf/     the built-in tree, with its ls-R
+ *   xetex/     icu/icudt76l.dat
  *
- * A part that is missing is null where the value allows it (tools, tree).
+ * A part that is missing is null where the value allows it (tools, Ghostscript, tree, XeTeX's
+ * support).
  */
 export function resourcesIn(dir: string, dataDir: string = defaultDataDir()): SessionResources {
   const tools = path.join(dir, 'tools');
   const tree = path.join(dir, 'texmf');
+  const xetex = path.join(dir, 'xetex');
+  const gs = path.join(dir, 'ghostscript');
   return {
     engineDir: path.join(dir, 'engine'),
     toolDir: fs.existsSync(path.join(tools, 'bibtex.mjs')) ? tools : null,
+    ghostscriptDir: fs.existsSync(path.join(gs, 'gs.wasm')) ? gs : null,
     texdistData: path.join(dir, 'texdist'),
     builtinTree: fs.existsSync(path.join(tree, 'ls-R')) ? tree : null,
+    xetexSupport: fs.existsSync(path.join(xetex, ICU_DATA_FILE)) ? xetex : null,
     dataDir,
   };
 }
@@ -97,5 +130,5 @@ export function defaultResources(): SessionResources {
 
 /** A stable key for memoising by resources. */
 export function resourcesKey(r: SessionResources): string {
-  return JSON.stringify([r.engineDir, r.toolDir, r.texdistData, r.builtinTree, r.dataDir]);
+  return JSON.stringify([r.engineDir, r.toolDir, r.ghostscriptDir ?? null, r.texdistData, r.builtinTree, r.xetexSupport ?? null, r.dataDir]);
 }

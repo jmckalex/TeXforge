@@ -13,11 +13,15 @@
  * two-line document, dropped), so that the first project opened finds the engine's code compiled
  * and the tree read: 160 ms to the first page with TeX Live instead of 220. The first real session
  * cancels it. TEXFORGE_WARM_UP=0 turns it off.
+ *
+ * Some time later it prepares XeTeX's font list in the background (prepare-fonts.ts), if it is not
+ * made yet for this TeX installation and the computer's fonts.
  */
 
-import { createSession, defaultDataDirOf, developmentResources, resourcesIn, warmUp } from '@texforge/core';
+import { createSession, defaultDataDirOf, developmentResources, prepareXeTeXFonts, resourcesIn, warmUp } from '@texforge/core';
 import type { SessionResources, WarmUp } from '@texforge/core';
 import type { SessionFactory } from '@texforge/protocol';
+import { fontPreparation } from './prepare-fonts.ts';
 
 /** The resources of this core process, from its environment. */
 export function coreResources(env: Readonly<Record<string, string | undefined>> = process.env): SessionResources {
@@ -33,6 +37,18 @@ if (process.env.TEXFORGE_WARM_UP !== '0') {
   setImmediate(() => {
     if (!opened) warming = warmUp({ resources: (resources ??= coreResources()) });
   });
+}
+
+const preparing = fontPreparation(process.env);
+if (preparing) {
+  const timer = setTimeout(() => {
+    resources ??= coreResources();
+    prepareXeTeXFonts({ resources }).then(
+      (r) => console.log(`texforge core: XeTeX's font list ${r === 'ready' ? 'was ready' : r.ok ? `made in ${r.ms} ms` : `not made: ${r.error ?? 'no reason given'}`}`),
+      (e: unknown) => console.log(`texforge core: XeTeX's font list not made: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  }, preparing.delayMs);
+  timer.unref?.();
 }
 
 export const sessionFactory: SessionFactory = (context) => {

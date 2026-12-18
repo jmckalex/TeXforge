@@ -1,8 +1,8 @@
 /**
  * The shell-escape runner (docs/10 §6): what `tf_system` reaches. It decides by the project's
- * policy, then runs the command in wasm (bibtex, makeindex), by the tree service (kpsewhich) or
- * natively in a scratch directory with a time limit, and takes the files it wrote into the
- * overlay. The request, its inputs' hashes and its outputs become a journal `tool` entry, and are
+ * policy, then runs the command in wasm (bibtex, makeindex), by the tree service (kpsewhich),
+ * built in (latexminted, answered by codehl: docs/17 §2) or natively in a scratch directory with
+ * a time limit, and takes the files it wrote into the overlay. The request, its inputs' hashes and its outputs become a journal `tool` entry, and are
  * remembered, so that a re-run after a rollback replays the outputs without running the program
  * again, and a changed input runs it again.
  *
@@ -11,6 +11,8 @@
  * asynchronous. A request that finds no instance ready runs natively if a TeX Live is present,
  * else is refused and marked `retryable` (see handover/dist.md on the protocol).
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { contentHash, normalizePath } from '../hash.ts';
 import type { Cnf } from '../cnf.ts';
 import { findOnPath, findProgramIn } from '../discover.ts';
@@ -18,7 +20,10 @@ import { nodeHost } from '../platform.ts';
 import type { NativeGrant } from '../tools/native.ts';
 import { isNativeGrant, nativeEnv, runNativeSync } from '../tools/native.ts';
 import type { ToolWorld, WasmTools } from '../tools/wasm.ts';
+import { isFigureEngine, parseFigureRequest } from './figure.ts';
+import type { FigureRequest } from './figure.ts';
 import { kpsewhich } from './kpsewhich.ts';
+import { runLatexminted } from './latexminted.ts';
 import { decide, runnerFor } from './policy.ts';
 import type { ShellEscapePolicy, Verdict } from './policy.ts';
 
@@ -28,6 +33,13 @@ export interface ShellEscapeHost {
   overlayFile(path: string): Uint8Array | null;
   overlayOutputs(): Array<[string, Uint8Array | null]>;
   recordTool(command: string, inputs: readonly string[], outputs: readonly string[]): void;
+  /**
+   * A request whose answer is not ready (a TikZ figure being made, docs/19 §4.1): a journal entry
+   * that depends on nothing in the world, invalidated only when the answer is ready (`key`).
+   */
+  recordPendingTool?(command: string, key: string, holdBack?: readonly string[]): void;
+  /** The request read the clock (a figure job did): the journal records `tf.now`. */
+  clockRead?(): number;
   open(path: string, flags: { read: boolean; write: boolean; create: boolean; truncate: boolean; append: boolean }): number;
   write(handle: number, from: Uint8Array, position: number): number;
   close(handle: number): void;
@@ -57,11 +69,32 @@ export interface ShellEscapeRunnerOptions {
   /** A `full` request was refused because it has not been granted: the app may ask the user (grants.ts). */
   onNeedsGrant?: (command: string) => void;
   /**
+   * TikZ externalisation (docs/19): what answers a figure request. Absent: figure requests are
+   * refused. Whatever it is, a command naming one of FIGURE_ENGINES never runs natively.
+   */
+  figures?: FigureHook | null;
+  /**
    * The project's grant to run native programs (`nativeProgramsGrant`, from
    * BuildSettings.nativePrograms). Without it no command runs natively, and `full` is
    * `restricted`: only what runs in wasm or by the tree service (bibtex, makeindex, kpsewhich).
    */
   grant?: NativeGrant | null;
+}
+
+/** What the runner gets from the figure hook (docs/19 §4.1). */
+export type FigureAnswer =
+  /** A figure job's result, valid now: its outputs go into the overlay, its reads into the journal. */
+  | { kind: 'made'; status: number; outputs: Array<[string, Uint8Array]>; inputs: string[]; clock: boolean; message?: string }
+  /** Being made: TikZ goes on without it (the picture inline); the journal entry waits for it. */
+  | { kind: 'pending'; key: string; holdBack?: string[] }
+  | { kind: 'refused'; message: string };
+
+export interface FigureHook {
+  /** The session's program name and job name, which a request must match. */
+  readonly progname: string;
+  readonly jobname: string;
+  /** Answer a request; `view` is what the engine sees now (the overlay over the world). */
+  request(request: FigureRequest, view: ToolWorld & { inOverlay(path: string): boolean }): FigureAnswer;
 }
 
 export interface ShellEscapeOutcome {
@@ -74,7 +107,7 @@ export interface ShellEscapeOutcome {
   /** Answered from the replay cache without running anything. */
   replayed: boolean;
   /** How it ran. */
-  ranBy: 'wasm' | 'tree' | 'native' | 'replay' | null;
+  ranBy: 'wasm' | 'tree' | 'builtin' | 'native' | 'replay' | 'figure' | null;
   /** Refused only because no wasm instance was ready; running the pass again will work. */
   retryable?: boolean;
   diagnostics: string[];
@@ -88,6 +121,39 @@ interface CacheEntry {
 }
 
 const SHELL_META = /[|&;<>()$`\\*?[\]#~\n\r]/;
+
+/**
+ * The PATH a `full` command gets: TeX Live's bin directory, this process's PATH, then what a
+ * login shell on a Mac would add (`/etc/paths`, `/etc/paths.d/*`, Homebrew's directories), since
+ * an application started from the Finder has only /usr/bin:/bin:/usr/sbin:/sbin. Directories
+ * that do not exist are left out.
+ */
+export function fullShellPath(bin: string | null, env: NodeJS.ProcessEnv = process.env, root = '/'): string {
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const dirs: string[] = [];
+  if (bin) dirs.push(bin);
+  dirs.push(...(env.PATH ?? '').split(sep));
+  if (process.platform !== 'win32') {
+    const lines = (f: string) => {
+      try {
+        return fs.readFileSync(f, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+      } catch {
+        return [];
+      }
+    };
+    dirs.push(...lines(path.join(root, 'etc/paths')));
+    let extra: string[] = [];
+    try {
+      extra = fs.readdirSync(path.join(root, 'etc/paths.d')).sort();
+    } catch {
+      // none
+    }
+    for (const f of extra) dirs.push(...lines(path.join(root, 'etc/paths.d', f)));
+    dirs.push('/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin');
+  }
+  const seen = new Set<string>();
+  return dirs.filter((d) => d && !seen.has(d) && (seen.add(d), d === bin || fs.existsSync(d))).join(sep);
+}
 const enc = new TextEncoder();
 
 function hashOf(b: Uint8Array | null): string | null {
@@ -168,6 +234,11 @@ export class ShellEscapeRunner {
   }
 
   request(command: string, _mode: 'system' | 'popen' = 'system'): ShellEscapeOutcome {
+    // A TikZ figure (docs/19 §2): before the policy's checks, at every level; never native.
+    // The first word as the shell would see it, quotes and a directory taken off: `"pdflatex"` and
+    // `/usr/local/texlive/2025/bin/universal-darwin/pdflatex` are pdflatex too.
+    const first = (command.trim().split(/[\s'"]+/).find(Boolean) ?? '').replace(/^.*\//, '');
+    if (isFigureEngine(first)) return this.#figure(command, first);
     const verdict = decide(command, this.options.policy);
     const out: ShellEscapeOutcome = { verdict, status: -1, stdout: new Uint8Array(0), outputs: [], replayed: false, ranBy: null, diagnostics: [] };
     if (!verdict.allow) {
@@ -198,6 +269,19 @@ export class ShellEscapeRunner {
       stdout = enc.encode(r.stdout);
       reads = r.probes;
       out.ranBy = 'tree';
+    } else if (runner === 'builtin') {
+      const progname = this.options.progname ?? 'pdflatex';
+      const find = (name: string): string | null => {
+        const k = kpsewhich([name], view, this.options.cnf, { progname });
+        const p = k.status === 0 ? k.stdout.split('\n')[0]!.trim() : '';
+        return p ? p.replace(/^\.\//, '') : null;
+      };
+      const r = runLatexminted(verdict.args, view, find);
+      status = r.status;
+      stdout = enc.encode(r.stdout);
+      reads = r.reads;
+      outputs = r.outputs;
+      out.ranBy = 'builtin';
     } else if (runner === 'wasm' && wasm && (verdict.name === 'bibtex' || verdict.name === 'makeindex') && wasm.ready(verdict.name)) {
       const r = wasm.runSync(verdict.name, { args: verdict.args, world: view, cwd: '/p' })!;
       status = r.exitCode;
@@ -249,7 +333,7 @@ export class ShellEscapeRunner {
       for (const x of r.refused) this.#say(out, `shell escape: output of ${verdict.name} not taken: ${x}`);
     }
     this.executed++;
-    if (status !== 0 && out.ranBy !== 'tree') this.#say(out, `shell escape: ${verdict.name} exited with status ${status}`);
+    if (status !== 0 && out.ranBy !== 'tree' && out.ranBy !== 'builtin') this.#say(out, `shell escape: ${verdict.name} exited with status ${status}`);
     this.#apply(view, outputs);
     const inputs: Array<[string, string | null]> = reads.map((p) => [p, hashOf(view.read(p))]);
     this.options.host.recordTool(command, reads.filter((p) => !view.inOverlay(p)), outputs.map(([p]) => p));
@@ -257,6 +341,54 @@ export class ShellEscapeRunner {
     list.unshift({ inputs, outputs, status, stdout });
     this.#cache.set(command, list.slice(0, 8));
     return { ...out, status, stdout, outputs: outputs.map(([p]) => p) };
+  }
+
+  /**
+   * A command naming one of FIGURE_ENGINES (docs/19 §2): a TikZ figure request, answered by the
+   * figure hook, or refused. Nothing here starts a program.
+   */
+  #figure(command: string, name: string): ShellEscapeOutcome {
+    const refused = (why: string): ShellEscapeOutcome => {
+      const out: ShellEscapeOutcome = {
+        verdict: { allow: false, reason: 'not-listed', name, message: why },
+        status: -1,
+        stdout: new Uint8Array(0),
+        outputs: [],
+        replayed: false,
+        ranBy: null,
+        diagnostics: [],
+      };
+      this.#say(out, `shell escape: ${name} refused: ${why}. TeXforge makes TikZ's figures itself, with the document's own engine, and never runs ${name} installed on this computer`);
+      return out;
+    };
+    const hook = this.options.figures;
+    if (this.options.policy.level === 'off') return refused('shell escape is off for this project');
+    if (!hook) return refused('TikZ figures are not made here');
+    const parsed = parseFigureRequest(command, { progname: hook.progname, jobname: hook.jobname });
+    if (!parsed.ok) return refused(`this is not a TikZ figure request TeXforge accepts: ${parsed.message}`);
+    const view = runView(this.options.host);
+    const a = hook.request(parsed.request, view);
+    const out: ShellEscapeOutcome = {
+      verdict: { allow: true, mode: 'restricted', name, args: [] },
+      status: -1,
+      stdout: new Uint8Array(0),
+      outputs: [],
+      replayed: false,
+      ranBy: 'figure',
+      diagnostics: [],
+    };
+    if (a.kind === 'refused') return refused(a.message);
+    const h = this.options.host;
+    if (a.kind === 'pending') {
+      h.recordPendingTool?.(command, a.key, a.holdBack ?? []);
+      out.status = 1;
+      return out;
+    }
+    this.#apply(view, a.outputs);
+    if (a.clock) h.clockRead?.();
+    h.recordTool(command, a.inputs.filter((p) => !view.inOverlay(p)), a.outputs.map(([p]) => p));
+    if (a.message) this.#say(out, a.message);
+    return { ...out, status: a.status, outputs: a.outputs.map(([p]) => p) };
   }
 
   /** The executable and arguments for a native run. */
@@ -269,7 +401,7 @@ export class ShellEscapeRunner {
       return file ? { file, args: verdict.args, env: nativeEnv(bin!) } : null;
     }
     // full: as TeX Live does, through the shell when the command uses it; the user's PATH after TeX Live's.
-    const PATH = [bin, process.env.PATH].filter(Boolean).join(process.platform === 'win32' ? ';' : ':');
+    const PATH = fullShellPath(bin);
     const env = nativeEnv(bin ?? '', { PATH });
     if (fullShell) {
       if (process.platform === 'win32') return { file: process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/s', '/c', verdict.command], env };

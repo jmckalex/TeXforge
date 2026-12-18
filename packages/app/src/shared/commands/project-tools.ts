@@ -1,6 +1,6 @@
 /**
  * The project tools' commands (handover/project-tools.md): Find in Project, the preview's fit,
- * spread and thumbnails, change marks from git, the word count. Their functions are in
+ * horizontal lock, spread and thumbnails, change marks from git, the word count. Their functions are in
  * renderer/project-tools/commands.ts.
  *
  * Fit Width, Fit Page and Actual Size are View menu items menu.ts already has (⌘9, ⌘8, ⌘0):
@@ -49,10 +49,19 @@ export const PROJECT_TOOLS_COMMANDS: Command[] = [
     detail: 'The preview at 100 %',
   },
   {
+    id: 'view.horizontal-lock',
+    title: 'Lock Horizontal Scrolling',
+    run: 'window',
+    menu: { menu: 'View', group: 'preview-layout', after: 'zoom-fit-page' },
+    checkedView: 'horizontalLock',
+    detail: 'A zoomed page wider than the preview scrolls only up and down; the toolbar’s Lock ↔',
+  },
+  {
     id: 'view.spread',
     title: 'Two-Page Spread',
     run: 'window',
     menu: { menu: 'View', group: 'preview-layout', after: 'zoom-fit-page' },
+    checkedView: 'spread',
     detail: 'Two pages side by side in the preview',
   },
   {
@@ -60,6 +69,7 @@ export const PROJECT_TOOLS_COMMANDS: Command[] = [
     title: 'Two-Page Spread, First Page Alone',
     run: 'window',
     menu: { menu: 'View', group: 'preview-layout', after: 'zoom-fit-page' },
+    checkedView: 'firstAlone',
     detail: 'The first page alone on the right, then odd pages on the right, as a printed book',
   },
   {
@@ -68,7 +78,15 @@ export const PROJECT_TOOLS_COMMANDS: Command[] = [
     run: 'window',
     key: 'Mod-Alt-p',
     menu: { menu: 'View', group: 'preview-layout', after: 'zoom-fit-page' },
+    checkedView: 'thumbnails',
     detail: 'A strip of every page beside the preview; click one to go there',
+  },
+  {
+    id: 'view.session-inspector',
+    title: 'Session Inspector',
+    run: 'window',
+    menu: { menu: 'View', group: 'preview-layout', after: 'zoom-fit-page' },
+    detail: 'Show or hide a panel for bug reports: the pages the preview holds, their versions, and the typesetter’s messages',
   },
   {
     id: 'view.git-marks',

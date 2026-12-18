@@ -50,7 +50,8 @@ export function recordAt(s: Sync, x: number, y: number): SyncRecord | null {
 
 /**
  * The record that best stands for vertical position `y` (anchoring): a line box that contains it,
- * else the first one below it, else the last one above it. Only boxes with a width count.
+ * else the first one below it, else the last one above it. Only boxes with a width and a source
+ * line count (line 0: a running head, a paragraph's fill; sync/synctex.ts in the core).
  */
 export function recordNear(s: Sync, y: number): SyncRecord | null {
   let containing: SyncRecord | null = null;
@@ -58,7 +59,7 @@ export function recordNear(s: Sync, y: number): SyncRecord | null {
   let above: SyncRecord | null = null;
   for (let i = 0; i < syncCount(s); i++) {
     const r = syncRecord(s, i);
-    if (r.width <= 0 || r.bottom <= r.top) continue;
+    if (r.width <= 0 || r.bottom <= r.top || r.line <= 0) continue;
     if (y >= r.top && y <= r.bottom) {
       // the innermost (smallest) containing box
       if (!containing || r.bottom - r.top < containing.bottom - containing.top) containing = r;

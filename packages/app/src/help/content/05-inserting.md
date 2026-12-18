@@ -1,0 +1,88 @@
+# Inserting LaTeX
+
+LaTeX’s constructs can be inserted from a menu, the toolbar or a key; mathematical symbols from a palette that never takes the keyboard from you; and every command can be found by name. All of these come from one table of commands inside TeXforge, so the menus, the toolbar, the keys and the tables of this help agree.
+
+## The Insert menu {#the-insert-menu}
+
+The Insert menu holds the constructs you would otherwise type:
+
+- **Sectioning:** `\part` to `\paragraph`, each with its starred form.
+- **Text:** bold, italic, emphasis, typewriter, small capitals, underline, quotation marks, a footnote, a URL and a link.
+- **Mathematics:** inline and display mathematics, `equation`, `align`, `gather`, `cases`, a fraction, a square root, sub- and superscripts, a sum, an integral, a matrix, and [[Insert → Mathematics → Math Symbols…]], which opens the palette below.
+- **Lists and Environments:** `itemize`, `enumerate`, `description`, `\item` and the common environments. [[Insert → Lists and Environments → Environment…]] lists the environments your document already uses first, then the common ones; [[Insert → Lists and Environments → Close Environment]] ends the innermost one still open.
+- **Figures and Tables:** [[Insert → Figures and Tables → Figure…]] and [[Insert → Figures and Tables → Graphics…]] ask for a picture; [[Insert → Figures and Tables → Table…]] and [[Insert → Figures and Tables → Tabular…]] ask for rows and columns, and use booktabs’ rules when the document loads booktabs.
+- **Code:** a `minted` listing, `\mintinline` and `\inputminted`; a listings `lstlisting`, `\lstinline` and `\lstinputlisting`. The file forms ask for a file and fill in its language from its name ([Code listings](#code-listings)).
+- **References:** `\label`, `\ref`, `\eqref` and `\cite`; `\citep` and `\citet` appear only when the document loads natbib. [[Insert → References → Cite from Bibliography…]] opens the bibliography panel ([Searching the bibliography](#bibliography-search)).
+- **Files:** `\input` and `\include`, from a file picker.
+- **Symbol:** the palette’s symbols again, in a submenu for each of its tabs, so the Help menu’s search finds a symbol by its name.
+
+An insertion wraps what is selected: select a word and choose Bold, and it becomes `\textbf{word}`. With nothing selected, the cursor lands in the first of the construct’s fields, the places still to be filled in. Fields are shown as olive pills: a pill holds a suggestion when the construct has one, such as the limits of an integral, and is empty otherwise. The current field is the darker pill, and typing replaces what it holds. Tab and ⇧Tab move between fields; Esc, or moving the cursor out of the current field, leaves them, and the pills go.
+
+![An integral just inserted in a display. Its limits, the integrand and the variable are fields; the first, `a`, is the current one.](fields)
+
+Each insertion is one step of Undo, works at every cursor when there are several, is indented as the project’s settings say, and is left alone by hard wrap.
+
+A file chosen for a figure, `\input` or `\include` is written relative to the main file’s folder when it is in the project, and by its full path when it is not. If a construct needs a package the document does not load, it is inserted anyway, and a notice above the panes offers to add the `\usepackage` line.
+
+Commands that insert act only while the source has the keyboard: ⌘B in a search field does nothing.
+
+## Code listings {#code-listings}
+
+Two packages typeset program code. **listings** does it in TeX and needs nothing else. **minted** hands the code to a highlighter: on the command line it runs `latexminted`, a Python program, through shell escape. TeXforge answers `latexminted` itself, so minted works without Python and without permission to run programs. It needs `shell-escape` at `"restricted"`, the default ([Shell escape](#shell-escape)); with `"off"`, minted says that its program is unavailable and typesets the code without colour.
+
+TeXforge’s highlighter knows about eighty languages, among them Python, C, C++, Java, JavaScript, TypeScript, Rust, Go, the shells, SQL, R, Julia, MATLAB, Haskell, Lisp, HTML, CSS and TeX itself, and every one of Pygments’ colour styles, so `\usemintedstyle{monokai}` works. A language is split into words by CodeMirror’s rules for it, which can differ in detail from Pygments’: a word Pygments colours as a function name may be plain here, or the other way round. A language that Pygments has and TeXforge does not is typeset without colour, with a warning; a name Pygments does not know is an error, as it is with TeX Live; and a lexer of your own (`lexer.py:Name`) is refused, since TeXforge runs no Python.
+
+In the editor, the code in a listing is coloured as it will be in the PDF: minted’s environments and commands, the environments `\newminted` defines, and `lstlisting` and `\lstinline` whose language is set in their options or by the last `\lstset` before them. The colours are Pygments’ default style, and GitHub’s dark style in the dark appearance.
+
+![A minted listing in Python: in the editor, its code coloured as minted colours it in the PDF beside it.](code)
+
+minted’s own files (its `_minted` folder and the rest) are kept with the build, not written into the project folder.
+
+## The toolbar {#the-toolbar}
+
+The toolbar along the top of the editor pane has dropdowns for sectioning, text, mathematics, environments, figures and tables, and references; buttons for the commonest constructs; a picker for a table’s size; **Σ** for the symbol palette; and at the right, the log button with the number of errors, and Export PDF. What does not fit in a narrow window goes into a menu at its end.
+
+![The toolbar with its sectioning dropdown open, each command beside its key.](toolbar)
+
+- Every control has a tooltip that gives its key.
+- A click never takes the keyboard from the source, so you can click **B** and go on typing.
+- Tab reaches the toolbar, the arrow keys move along it, ↓ opens a dropdown, and Esc goes back to the text.
+- The error count changes only once it has held for a moment, so it does not flicker while you type.
+- [[View → Hide Toolbar]] hides it, and TeXforge remembers.
+
+## The symbol palette {#the-symbol-palette}
+
+[[Insert → Mathematics → Math Symbols…]], or **Σ** on the toolbar, opens a small window of symbols and templates in tabs: Greek, Constructs, Operators, Relations, Arrows, Misc, Accents and Templates. A search field finds a symbol by its name or its command. Choosing the same item again closes the palette.
+
+![The symbol palette. A dot marks a symbol whose package the document does not load.](symbols)
+
+- The palette never takes the keyboard: a click inserts the symbol at the cursor and you go on typing in the source. Its search field has the keyboard only while you use it.
+- The row at the top holds the symbols you used last.
+- Some symbols need a package. When the document does not load it, the palette says so and offers **Add \usepackage{…}**.
+- Templates, such as a matrix or a case split, insert with fields, as the Insert menu does.
+- The palette stays above its window, follows the appearance, closes with its window, and remembers where it was and which tab was open.
+
+## The command palette {#the-command-palette}
+
+[[Help → Command Palette…]] opens a list of every command, each with its menu and its key. Type a few letters of its name or its menu to narrow the list; Return runs the command, and Esc closes the list and gives the keyboard back to where it was.
+
+![The command palette, narrowed by typing “math”.](command-palette)
+
+## Changing a key {#changing-a-key}
+
+[[Help → Keyboard Shortcuts]] lists every command of the table with its key. Click a key and press the new one; Backspace removes it, and Esc keeps the old one. A key that something else already uses is refused, with the reason. **Reset** puts one command back, **Reset All** every command. A change takes effect at once, in the menus, the tooltips and the palettes.
+
+![Help → Keyboard Shortcuts: click a key to record a new one.](shortcuts)
+
+Your keys are kept in TeXforge’s settings file under `"keys"` ([Settings](#settings)), where you can also edit them by hand. Each entry names a command and gives a key in CodeMirror’s notation, where `Mod` is ⌘ on a Mac and Ctrl elsewhere; `null` or `"none"` removes a command’s key:
+
+```
+"keys": {
+  "insert.underline": "Mod-Alt-u",
+  "insert.bold": null
+}
+```
+
+An unknown command, a key that cannot be read, or one already taken is reported in a notice and on the Keyboard Shortcuts page, never ignored without a word. The keys of the menus’ own items, such as ⌘S and ⌘O, cannot be changed; [Keyboard shortcuts](#shortcuts) shows which can.
+
+No two commands share a key, and no command takes a key that macOS, the menus, the editor or the Mac’s Emacs-style ⌃ keys already use, with a few exceptions on purpose: ⌘I is Italic and ⌘E is Emphasis, as in other programs, ⌘W closes a tab, and ⌃L centres the cursor’s line, as in Emacs. Most constructs are on ⌃⌘ keys.

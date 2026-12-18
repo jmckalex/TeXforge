@@ -11,7 +11,9 @@
 #     sha256 fffdb1a3d143c177a4398a2229a40d6a88f18098e5f6dcfd57648c9f2417490f
 #   pdfTeX 1.40.27, kpathsea 6.4.1 (TeX Live 2025)
 #
-# mp-tikz-wasm 0.5.1, commit e407f44acc022ca100d09d4de64ac61395e97735
+# mp-tikz-wasm 0.5.1, commit e407f44acc022ca100d09d4de64ac61395e97735; XeTeX from
+# its branch `xetex`, commit 23f68de21de551d8a6dc00a62a3ee33c569bd508 (three commits
+# on e407f44; every line below still matches there)
 # Emscripten 6.0.9 (revision 4e4223852a0835923411059a3929907d7df1232e),
 # as in mp-tikz-wasm's .emsdk-version
 #
@@ -39,7 +41,10 @@ tree    312c76c35e3113143e2f54a08214097de2e51918aea9daa868d5b063cc4088dc  vendor
 # The parity reference (docs/12-testing.md §1) and the TeX tree the tests use.
 file    5379c58ecb5de6d93b61784eea61723e0296ae1c58ab1edbdeea2af4f3aa9dc5  dist/tex.wasm
 file    dde416a588a97d83f298c1220e730572b02687157715098ae4f7e592a2810e1c  build/texmf/web2c/latex.fmt
-file    607b9305a9ad1632062313742abe65252465c3edfeb9ee6c208490e9d97238a7  build/texmf/web2c/texmf.cnf
+# texmf.cnf as of mp-tikz-wasm 23f68de, whose branch `xetex` added XeTeX's search paths
+# (TEXINPUTS.xetex and .xelatex, DVIPDFMXINPUTS, CMAPFONTS, SFDFONTS, FONTFEATURES,
+# FONTCIDMAPS) and changed nothing pdfTeX or LuaTeX reads.
+file    e1dca47db9724ce244e445cdb33c2d9971942d13ca9a8a581b90dd0abb781ecf  build/texmf/web2c/texmf.cnf
 #
 # LuaTeX 1.21.0 (TeX Live 2025), for engines/scripts/build-luatex.sh: the
 # sources its patches touch, the per-file compile flags mp-tikz-wasm recorded,
@@ -78,3 +83,71 @@ file    13e322ac7a0b1b8f2822d85e73f518b0ba04626e0f4a42d00dd21e5b033841a1  dist/l
 file    bd25add8fde0af85c805defd045ef4164013a35142cbc2e9a64cdd3a02daa04d  dist/luatex.mjs
 file    cee2a38c011ff99c9cae1218548ccd20d67df0e5a121f3a70b682d02c272778f  build/texmf/web2c/format-config/language.dat
 file    7da6bdc9d9411937b1ca738b394a1bea5ab26af39482fb46fc1490bfffc1e8bb  build/texmf/tex/latex/tex-ini-files/lualatex.ini
+#
+# XeTeX 3.141592653-2.6-0.999997 (TeX Live 2025), for engines/scripts/build-xetex.sh
+# (mp-tikz-wasm 23f68de): web2c's generated xetex0.c, xetexini.c and pool, the
+# sources its patches touch (and xetexextra.c, which includes lib/texmfmp.c), the
+# compile rules and object list mp-tikz-wasm recorded, the parity reference
+# xetex.{wasm,mjs}, the formats, fontconfig's configuration and ICU's data.
+file    b8116a9dc8219d38b993a5516f0cc8d40f676cb53a02926cf2952d4c0080732f  vendor/native-xetex/texk/web2c/xetex0.c
+file    05719f0a736fae0475fca654022455f322a81985cd9866e7e2368bb5e89453c5  vendor/native-xetex/texk/web2c/xetexini.c
+file    07f51268f6133a51a59bc9eb8e2bf777dc68c55c6e953e179c204f69b8e56510  vendor/native-xetex/texk/web2c/xetex.pool
+file    402341193b17ab58615cf44c9198ef9a106afc3114386252f89ad20dcebd0970  vendor/texlive-source/texk/web2c/xetexdir/XeTeX_ext.c
+file    f58f317739239a333a898b4443f85f8ead7874541e35377f80b01c7cda89cb35  vendor/texlive-source/texk/web2c/xetexdir/xetexextra.c
+file    ad657e35e092124bc0d320cf13e1225951b2ed5965871a1376d17fffcb110c6f  build/xetex/objects.mk
+file    5d8339c8d39ce40a64956fe841be17c2dde5c5f95f33d8f0cbe2efd80f17a4c4  build/xetex/xetex-objs.txt
+file    dc6eea3389a0389ae2eabd0d808e9b46f3b4f528b57538f35f0c384bd5408f92  dist/xetex.wasm
+file    c8615619f112784ccd93f8c0b6cc0be8c7ffdd7a0e25e0732deae6a62a2c5d63  dist/xetex.mjs
+file    7d3b763e4340742930439a0e97a7e0b486412ba331e0498d9db1d13629931306  build/texmf/web2c/xelatex.fmt
+file    7c9c082d4bd4e7ceb875c3a01a0bfc3633f848f47b07100a6af28dd44ca2c2d2  build/texmf/web2c/xetex.fmt
+file    2d7299e29d7fddca90bc63a100e5c41e3761d23f72e911ff70ddd0835ce7e2ad  build/texmf/fonts/conf/fonts.conf
+file    6385645f6a383af5ba46087a2b0ef45a65cb7a01f2cf34a7aa252a73cfb4ea4b  build/texmf/icu/icudt76l.dat
+
+# xdvipdfmx 20250205 (TeX Live 2025) for libtfxdv.a, the XeTeX module's PDF back end, from
+# mp-tikz-wasm 23f68de.  engines/scripts/build-xdvipdfmx.sh checks the lines below whose paths are
+# xdvipdfmx's, build/xetex's or native-xetex's.  A `tree` line is the sha256 of the sorted list of
+# the sha256 sums of the folder's files (`find . -type f | sort | xargs shasum -a 256`).
+tree    c980d2b845a67bfaed355d11b931c4c0d109acb3994f10161dfc53eda82ffc7b  vendor/texlive-source/texk/dvipdfm-x
+tree    aba35e24d73995c51611f5841c55bbcca6bc8a49365664fd0f22b0e6584f23c0  vendor/native-xetex/texk/dvipdfm-x
+tree    f8b0fb1779ea41ebecfbcd2dc8339fe80f88beab7c3f016aa6efc7f99153c0cf  vendor/native-xetex/libs/libpaper/include
+tree    4461c3c8f0663315862db784a044771647caaa9c50bc8e505c8ab46db2bfb043  build/xetex/include
+tree    f0e25f451b2c8189c9f368c44c52725dbb9754e45ec0021b7266ae2345f4a639  build/xetex/overlay/dvipdfmx
+file    10ec12af086dc138ab787c8f032219dd133dfc8f2b9cf152f156a10d62b95127  vendor/texlive-source/texk/dvipdfm-x/dvipdfmx.c
+file    4be33460c7355208fb452d64b08dd0ac77d362e06b2a5c48e9046ac772d436ae  vendor/texlive-source/texk/dvipdfm-x/error.c
+file    e0dffe935119b9d878ed6c11fe21048b996bf77e68c81d61c9e0cbab1937f909  vendor/texlive-source/texk/dvipdfm-x/dvi.c
+file    7525f0635c81629ffaeb7403c94a7f2543b0812b60dbc555a143530258bdd788  vendor/texlive-source/texk/dvipdfm-x/dpxutil.c
+file    ca2e55735dc5c384dce26e8d5d8f39f63f131262b5630d6420dd5cb572c1670a  vendor/texlive-source/texk/dvipdfm-x/pdfobj.c
+file    5df031b7df9e8599dc5ef0b059f3ffd93489dcddc65faf52eaf38db19522eaf4  vendor/texlive-source/texk/dvipdfm-x/pdfdoc.c
+file    c1414160baddcd6d5ce29a696715ca92f154c81168a829fb3e2df2f82371bdf5  vendor/texlive-source/texk/dvipdfm-x/pdffont.c
+file    b54be0b3fbb03e9356fd0cd1ece011320897f254b0ffbb15e132bc4cbde66a26  vendor/texlive-source/texk/dvipdfm-x/pdfencoding.c
+file    975fc76976413473c6fb1f7c76018a5725b3f867debc19cb2640824bb633f0bf  vendor/texlive-source/texk/dvipdfm-x/pdfresource.c
+file    e6a0451c67a9bd00c8ac166d666b598c1475a0db40282668acc6ec0f51764df0  vendor/texlive-source/texk/dvipdfm-x/tfm.c
+file    947b5fd7bd104d26144cd7c1739357537faeac0c0aa18e10bae742d1fcf791f2  vendor/texlive-source/texk/dvipdfm-x/cidtype0.c
+file    61ac5b98fbe6577e56fca473b05126deb9fc67c237ecd409cd7789d1ffd6aeb8  vendor/texlive-source/texk/dvipdfm-x/cidtype2.c
+file    65285a8b4a34047b0ed0810752f4d01dbf32b739f1cdd043378392e1c91e1aca  build/xetex/lib/libpaper.a
+file    5f7bb3f3ac6fbe3b8a52a7351a5ff1b8b4697fee73a2d6f289f034f46c5ed6a1  build/xetex/lib/libkpathsea.a
+#
+# Runtime files that ship as they are, not built here (kind `tool`: the engine builds skip these
+# lines; packages/app/packaging/resources.ts checks them when it stages them into the app):
+# Metafont, GFtoPK and the Metafont base that TeXforge makes fonts with (core host/font-maker.ts),
+# as mp-tikz-wasm's branch `metafont` builds them, commit d944ab46499bb23806b2130ace3c0d8e6e8b7075
+# (five commits on its branch `dvips` at 1253321; every line above matches at both), and dvips,
+# as its branch `dvips-prepare` builds it, commit 409519887ef5dae0d7569a47421224f643f02954 (on `metafont` at d944ab4: the Metafont
+# lines are the same there). $MPTIKZ_DIR is a built checkout of `dvips-prepare` for running and
+# packaging; the engine builds' intermediates (vendor/native-*, build/xetex, build/luatex) are in
+# a full build of `metafont`. dist/ is mp-tikz-wasm's build output, not in its git: these sums
+# pin the bytes.
+tool    956458e95231fd3ca959f40093d03c26fa89a197416618d7707b4833f75def25  dist/mf.mjs
+tool    b6b4b0720c225523e298447a489e31d9a1ee7db1efdf15f2c34dac66d2015a52  dist/mf.wasm
+tool    2a765cb7f156c29164823e148108bfffee19398ce7e818eed05682f653605545  dist/gftopk.mjs
+tool    fbc7b845308711cb1bdece2bdfe2152f28448c00493eeee384d8af3a3a3c2a38  dist/gftopk.wasm
+tool    39f114ffa3e2178201a324a403d9681b152e352f7f34002d18f18c6648d3b7b3  dist/metafont/mf.base
+# dvips with tf_dvips_prepare and tf_dvips_finish (mp-tikz-wasm's
+# patches/dvips/0001-prepare-finish-entry-points.patch, gated by its test:golden:dvips-prepare;
+# texdist tools/prepared.ts runs the dvips route's pages from a snapshot of its start-up).
+tool    e3f5bc2f027cdc4c22feb8a0166a09d1fa7608601c7487fc5af1374aacb9ec7e  dist/dvips.mjs
+tool    e71b3a4c79e219d602adc3b5edf5aa266e9ccfe14eaf788089b43c252153a001  dist/dvips.wasm
+tool    030e6ab4bfd99aa1786198f9977961c369dee6ff34d21dab43375f4a9bd14c5a  dist/metafont/mf.ini
+tool    4e3415b927702a1c73e17f660e57fdf162c04402ae030453ade3f46c3aa9353f  dist/metafont/plain.mf
+tool    e25508e221b3851b64c71d020aad79cbcce2e6165aad059db0f8ca9a39e1c246  dist/metafont/modes.mf
+tool    3218a2fe7de309874c669993af05edd7335d30189f75c405b2390e7eb18d8250  dist/metafont/cp227.tcx

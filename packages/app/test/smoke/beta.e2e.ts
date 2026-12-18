@@ -24,7 +24,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -424,6 +424,21 @@ test('item 2 · internal links follow the session’s destinations', async () =>
   });
   await a.page.evaluate(() => ([...document.querySelectorAll('[data-testid=viewer-page][data-index="0"] .tfv-link')].find((e) => (e as HTMLElement).title === 'go to section.2') as HTMLElement).click());
   await waitUntil('the link followed', async () => (await viewer(a.page, (v) => v.controller.visibleRange().first)) === secondPage, 5000);
+  // Back and Forward: ⌘[ and ⌘] where the preview has the focus (a click on a link gives it), and the menu's items
+  const first = (): Promise<number | undefined> => viewer(a.page, (v) => v.controller.visibleRange()?.first);
+  await a.page.getByTestId('viewer-scroll').focus();
+  await a.page.keyboard.press('Meta+BracketLeft');
+  await waitUntil('⌘[ went back to page 1', async () => (await first()) === 0, 5000);
+  await a.page.keyboard.press('Meta+BracketRight');
+  await waitUntil('⌘] went forward to the section again', async () => (await first()) === secondPage, 5000);
+  await a.clickMenu('go-back');
+  await waitUntil('Go Back went back to page 1', async () => (await first()) === 0, 5000);
+  await a.page.getByTestId('viewer-scroll').focus();
+  await a.page.keyboard.press('Meta+BracketLeft');
+  await sleep(300);
+  assert.equal(await first(), 0, 'nothing further back');
+  await a.clickMenu('go-forward');
+  await waitUntil('Go Forward went to the section again', async () => (await first()) === secondPage, 5000);
 });
 
 test('item 2 · follow the cursor: an unasked forward reply moves the preview, with a brief highlight', async () => {
@@ -451,6 +466,13 @@ test('item 2 · follow the cursor: an unasked forward reply moves the preview, w
     ed.select(i, i + 1);
   });
   await a.page.keyboard.press('Backspace');
+  // A move with no edit on the same line is followed too (the session takes the cursor's column:
+  // the paragraph on line 14 is typeset in several lines).
+  await sleep(400);
+  const before = await logLen(a.page);
+  await probe(a.page, (ed) => ed.select(ed.pos(14, 200)));
+  await waitUntil('a forward request for a move on the same line', async () =>
+    (await logOf(a.page, before)).some((r) => r.dir === 'out' && r.type === 'forward'), 3000);
 });
 
 test('item 2 · external links: main asks, then opens; only http, https and mailto', async () => {
@@ -682,11 +704,18 @@ test('item 4 · commands and menus', async () => {
   await waitUntil('wrap off in force', async () => (await text(a.page, 'status-wrap')) === 'wrap: off', 3000);
   await waitUntil('menu shows it', async () => (await a.menuItem('wrap-off'))?.checked === true, 3000);
 
-  // Appearance
+  // Appearance: the window, and the editor's TeX colours with it (EditorView.darkTheme, editor/src/appearance.ts)
+  const keywordColour = (): Promise<string | null> => a.page.locator('.cm-content').first().evaluate((el) => {
+    const span = [...el.querySelectorAll('.cm-line span')].find((s) => /^\\(begin|end|section|subsection)$/.test(s.textContent ?? ''));
+    return span ? getComputedStyle(span).color : null;
+  });
+  assert.equal(await keywordColour(), 'rgb(123, 48, 208)', 'a keyword in the light colours');
   await a.clickMenu('theme-dark');
   await waitUntil('dark', async () => (await background(a.page)) === DARK_BG, 3000);
+  await waitUntil('the dark TeX colours', async () => (await keywordColour()) === 'rgb(196, 155, 255)', 3000);
   await a.clickMenu('theme-light');
   await waitUntil('light', async () => (await background(a.page)) === LIGHT_BG, 3000);
+  await waitUntil('the light TeX colours again', async () => (await keywordColour()) === 'rgb(123, 48, 208)', 3000);
   assert.equal(await a.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'light');
   await a.clickMenu('theme-system');
 
@@ -807,22 +836,125 @@ test('item 5 · a file changed on disk: reloaded if clean, offered if not; the s
 
 // ---------------------------------------------------------------- item 7 (more) and gate 6
 
-test('item 7 · several main files: asked once, then remembered', async () => {
-  const two = path.join(tmp, 'two-mains');
+test('item 7 · several documents: no question; the tab shown is typeset, a part leaves it, plain TeX gets pdfTeX; each kept, back at once; remembered', async () => {
+  const two = path.join(tmp, 'two-docs');
   await mkdir(two);
-  await writeFile(path.join(two, 'a.tex'), '\\documentclass{article}\\begin{document}A\\end{document}\n');
-  await writeFile(path.join(two, 'b.tex'), '\\documentclass{article}\\begin{document}B\\end{document}\n');
-  const w = await openInNewWindow(two, { purpose: 'main-file', button: 1 });
-  await waitUntil('b.tex chosen', async () => (await projectOf(w)).main === 'b.tex');
-  assert.equal((await projectOf(w)).mainSource, 'asked');
-  assert.equal((await a.prompts()).filter((p) => p.purpose === 'main-file').length, 1);
-  await closeWindow('two-mains');
-  await a.answer('main-file', null);
+  await writeFile(path.join(two, 'a.tex'), '\\documentclass{article}\\begin{document}Document A.\\end{document}\n');
+  await writeFile(path.join(two, 'b.tex'), '\\documentclass{article}\\begin{document}Document B. \\input{part}\\end{document}\n');
+  await writeFile(path.join(two, 'part.tex'), 'A part of B.\n');
+  await writeFile(path.join(two, 'story.tex'), 'A plain story.\n\\bye\n');
+  const asked = (await a.prompts()).length;
+  const w = await openInNewWindow(two);
+  const opens = async () => (await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open').map((r) => r.m as { main: string; engine: string });
+  const typesets = async (main: string, engine = 'pdflatex'): Promise<void> => {
+    await waitUntil(`${main} typeset`, async () => {
+      const o = (await opens()).at(-1);
+      return o?.main === main && o.engine === engine && (await attr(w, 'status-engine', 'data-document')) === main;
+    }, 30_000);
+    await settled(w, main);
+    await waitUntil(`${main} marked in the files`, async () => (await w.locator(`[data-testid="file-entry"][data-path="${main}"] .badge`).count()) === 1, 5000);
+  };
+  await typesets('a.tex');
+  assert.equal((await a.prompts()).length, asked, 'nothing asked');
+  assert.deepEqual(await w.getByTestId('notice').allInnerTexts(), [], 'no notice about several documents');
+
+  await showFile(w, 'b.tex');
+  await typesets('b.tex');
+  assert.equal((await projectOf(w)).main, 'b.tex', 'main follows the window');
+  assert.equal((await projectOf(w)).mainSource, 'opened');
+
+  // a part of a document: shown in its tab, the document stays
+  const n = (await opens()).length;
+  await showFile(w, 'part.tex');
+  await sleep(1500);
+  assert.equal((await opens()).length, n, 'a part does not change the document');
+  assert.equal(await attr(w, 'status-engine', 'data-document'), 'b.tex');
+
+  await showFile(w, 'story.tex');
+  await typesets('story.tex', 'pdftex');
+  assert.equal(await attr(w, 'status-engine', 'data-engine'), 'pdftex');
+
+  // a new file, edited into a document of its own: typeset once it is one
+  await writeFile(path.join(two, 'new.tex'), '');
+  await waitUntil('new.tex listed', async () => (await w.locator('[data-testid="file-entry"][data-path="new.tex"]').count()) === 1, 10_000);
+  await showFile(w, 'new.tex');
+  await typeAt(w, 1, 1, '\\documentclass{article}\n\\begin{document}\nNew.\n\\end{document}');
+  await typesets('new.tex');
+  await a.clickMenu('save', 'two-docs');
+  await waitUntil('new.tex saved', async () => (await readFile(path.join(two, 'new.tex'), 'utf8')).includes('New.'), 5000);
+
+  // Back to a document shown before: its session was kept, so its pages are there at once,
+  // with no new session (document-sessions.ts).
+  const pageText = (i: number): Promise<string> => viewer(w, async (v, n: number) => ((await v.controller.textOf(n)) ?? []).map((l) => l.text).join(' '), i);
+  const kept = (await opens()).length;
+  let t0 = Date.now();
+  await showFile(w, 'b.tex');
+  await waitUntil('b.tex shown again', async () => (await attr(w, 'status-engine', 'data-document')) === 'b.tex' && (await pageText(0)).includes('Document B'), 5000);
+  const back = Date.now() - t0;
+  assert.equal((await attr(w, 'status-phase', 'data-phase')), 'settled', 'shown as it was left');
+  assert.equal((await opens()).length, kept, 'no new session');
+  assert.ok(back < 2000, `back in ${back} ms`);
+
+  // An edit made while a document is hidden reaches it when it is shown again.
+  await showFile(w, 'a.tex');
+  await waitUntil('a.tex shown again', async () => (await attr(w, 'status-engine', 'data-document')) === 'a.tex' && (await pageText(0)).includes('Document A'), 5000);
+  await showFile(w, 'part.tex');
+  await typeAt(w, 1, 1, 'Edited ');
+  await a.clickMenu('save', 'two-docs');
+  await waitUntil('part.tex saved', async () => (await readFile(path.join(two, 'part.tex'), 'utf8')).startsWith('Edited '), 5000);
+  assert.equal(await attr(w, 'status-engine', 'data-document'), 'a.tex', 'a part leaves the document');
+  t0 = Date.now();
+  await showFile(w, 'b.tex');
+  await waitUntil('b.tex with the edit', async () => (await pageText(0)).includes('Edited A part'), 30_000);
+  assert.equal((await opens()).length, kept, 'still no new session');
+  const slots = new Set((await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open').map((r) => r.slot));
+  assert.equal(slots.size, 4, 'one session for each of the four documents');
+  await settled(w, 'b.tex after the edit');
+  await closeWindow('two-docs');
   const again = await openInNewWindow(two);
   await waitUntil('remembered', async () => (await projectOf(again)).mainSource === 'remembered');
   assert.equal((await projectOf(again)).main, 'b.tex');
-  assert.equal((await a.prompts()).filter((p) => p.purpose === 'main-file').length, 1, 'not asked again');
-  await closeWindow('two-mains');
+  assert.equal((await a.prompts()).length, asked, 'still nothing asked');
+  await closeWindow('two-docs');
+});
+
+test('item 7 · several documents over the memory budget: a hidden document’s session goes; shown again, it is typeset from the start', async () => {
+  // An app of its own with a budget of 1 MB (main/session-memory.ts): every hidden session is over it.
+  const ud = path.join(tmp, 'user-data-budget');
+  await mkdir(path.join(ud, 'texmf-var'), { recursive: true });
+  // the formats the first steps prepared, if they ran
+  await cp(path.join(userData, 'texmf-var', 'formats'), path.join(ud, 'texmf-var', 'formats'), { recursive: true }).catch(() => undefined);
+  const b = await App.launch({ userData: ud, env: { TEXFORGE_SESSION_BUDGET_MB: '1' }, warmFormats: true });
+  appsToClose.push(b);
+  const said: string[] = [];
+  b.app.process().stdout?.on('data', (d: Buffer) => said.push(d.toString()));
+  const dir = path.join(tmp, 'budget');
+  await mkdir(dir);
+  await writeFile(path.join(dir, 'budget.tex'), '\\documentclass{article}\\begin{document}Document One.\\end{document}\n');
+  await writeFile(path.join(dir, 'other.tex'), '\\documentclass{article}\\begin{document}Document Two.\\end{document}\n');
+  await b.path('open-folder', dir);
+  await b.clickMenu('open-folder');
+  const w = b.page;
+  const opens = async (main: string) => (await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open' && (r.m as { main: string }).main === main).length;
+  const show = async (file: string): Promise<void> => {
+    const entry = w.locator(`[data-testid="file-entry"][data-path="${file}"]`);
+    if (!(await entry.isVisible())) await b.clickMenu('show-files');
+    await entry.click();
+    await waitUntil(`${file} shown`, async () => (await attr(w, 'status-engine', 'data-document')) === file, 30_000);
+    await settled(w, file);
+  };
+  await waitUntil('budget.tex typeset', async () => (await opens('budget.tex')) === 1, 30_000);
+  await settled(w, 'budget.tex');
+  await show('other.tex');
+  await waitUntil('main lets the hidden session go', () => said.join('').includes('lets the session on slot 0 go'), 20_000);
+  assert.equal(await opens('budget.tex'), 1);
+  await show('budget.tex');
+  await waitUntil('a new session for it', async () => (await opens('budget.tex')) === 2, 30_000);
+  await settled(w, 'budget.tex again');
+  const first = await viewer(w, async (v) => ((await v.controller.textOf(0)) ?? []).map((l) => l.text).join(' '));
+  assert.match(first, /Document One/);
+  await waitUntil('and then the other', () => said.join('').includes('lets the session on slot 1 go'), 20_000);
+  await b.close();
 });
 
 test('item 7 · an engine the preview cannot run, and no TeX installation: said plainly, in a notice', async () => {
@@ -846,6 +978,155 @@ test('item 7 · an engine the preview cannot run, and no TeX installation: said 
   await closeWindow('lua');
 });
 
+test('XeLaTeX and XeTeX: chosen by the preamble or the program line, named in the engine’s tooltip, no notice', async () => {
+  const xe = path.join(tmp, 'xe');
+  await mkdir(xe);
+  await writeFile(path.join(xe, 'main.tex'), '\\documentclass{article}\n\\usepackage{xeCJK}\n\\begin{document}\nX\n\\end{document}\n');
+  await writeFile(path.join(xe, 'story.tex'), '% !TeX program = xetex\nPlain Xe\\bye\n');
+  const w = await openInNewWindow(xe);
+  const opened = async () => (await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open').map((r) => (r.m as { engine: string }).engine);
+  await waitUntil('opened', async () => (await opened()).length > 0, 30_000);
+  assert.deepEqual(await opened(), ['xelatex']);
+  assert.equal(await attr(w, 'status-engine', 'data-engine'), 'xelatex');
+  assert.match((await attr(w, 'status-engine', 'title')) ?? '', /main\.tex: XeLaTeX \(from xeCJK in the preamble\)/);
+  assert.equal(await w.locator('[data-testid="notice"][data-id="in-place"]').count(), 0, 'no stand-in notice');
+  // plain XeTeX, named by a program line
+  await showFile(w, 'story.tex');
+  await waitUntil('plain XeTeX', async () => (await opened()).includes('xetex'), 30_000);
+  assert.equal(await attr(w, 'status-engine', 'data-engine'), 'xetex');
+  assert.match((await attr(w, 'status-engine', 'title')) ?? '', /story\.tex: XeTeX \(from a % !TeX program line\)/);
+  await closeWindow('xe');
+});
+
+test('PSTricks: the latex route chosen by the preamble, named in the tooltip; its pages typeset to DVI and made into PDF', async () => {
+  const ps = path.join(tmp, 'pstricks');
+  await mkdir(ps);
+  await writeFile(
+    path.join(ps, 'main.tex'),
+    '\\documentclass{article}\n\\usepackage{pstricks}\n\\begin{document}\nA circle drawn by PostScript.\n\n\\begin{pspicture}(0,0)(2,2)\\pscircle[linecolor=red](1,1){0.8}\\end{pspicture}\n\\newpage\nSecond page.\n\\end{document}\n',
+  );
+  const w = await openInNewWindow(ps);
+  const opened = async () => (await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open').map((r) => (r.m as { engine: string }).engine);
+  await waitUntil('opened', async () => (await opened()).length > 0, 30_000);
+  assert.deepEqual(await opened(), ['latex']);
+  assert.equal(await attr(w, 'status-engine', 'data-engine'), 'latex');
+  assert.match((await attr(w, 'status-engine', 'title')) ?? '', /main\.tex: LaTeX \(dvips\) \(from pstricks in the preamble, which needs DVI and dvips\)/);
+  await waitUntil('up to date', async () => (await text(w, 'status-phase')) === 'Up to date', 120_000);
+  const pages = (await logOf(w)).filter((r) => r.dir === 'in' && r.type === 'page').map((r) => (r.m as { kind: string }).kind);
+  assert.ok(pages.length >= 2 && pages.every((k) => k === 'pdf-file'), `pages: ${pages.join(', ')}`);
+  const first = await viewer(w, async (v) => ((await v.controller.textOf(0)) ?? []).map((l) => l.text).join(' '));
+  assert.match(first, /A circle drawn by PostScript/);
+  await closeWindow('pstricks');
+});
+
+test('the engine from what a preamble’s packages load, and from a run that says what it needs, remembered for the next window while the preamble stays; never over an engine asked for', async () => {
+  const dir = path.join(tmp, 'needs');
+  await mkdir(dir);
+  // made-up packages in the project's folder: one loads fontspec itself, one calls \directlua only when used
+  await writeFile(path.join(dir, 'wantsfs.sty'), '\\ProvidesPackage{wantsfs}\n\\RequirePackage{fontspec}\n');
+  await writeFile(path.join(dir, 'answer.sty'), '\\ProvidesPackage{answer}\n\\newcommand\\answer{\\directlua{tex.print(6*7)}}\n');
+  const doc = (pkg: string, body: string, head = '') => `${head}\\documentclass{article}\n\\usepackage{${pkg}}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  await writeFile(path.join(dir, 'main.tex'), doc('wantsfs', 'Loaded through a package.'));
+  await writeFile(path.join(dir, 'hidden.tex'), doc('answer', 'The answer is \\answer.'));
+  await writeFile(path.join(dir, 'pinned.tex'), doc('answer', 'The answer is \\answer.', '% !TeX program = pdflatex\n'));
+  const w = await openInNewWindow(dir);
+  const opened = async (file: string) => (await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open' && (r.m as { main: string }).main === file).map((r) => (r.m as { engine: string }).engine);
+  const engineOf = async () => JSON.stringify([await attr(w, 'status-engine', 'data-document'), await attr(w, 'status-engine', 'data-engine')]);
+  // found by reading the package: LuaLaTeX, named by the package of the preamble
+  await waitUntil('main.tex opened', async () => (await opened('main.tex')).length > 0, 30_000);
+  assert.deepEqual(await opened('main.tex'), ['lualatex']);
+  assert.match((await attr(w, 'status-engine', 'title')) ?? '', /^main\.tex: LuaLaTeX \(from wantsfs in the preamble\)/);
+  // what no reading sees: pdfLaTeX, then LuaLaTeX once its run says so, with a notice
+  await showFile(w, 'hidden.tex');
+  await waitUntil('hidden.tex with pdfLaTeX first', async () => (await opened('hidden.tex'))[0] === 'pdflatex', 30_000);
+  await waitUntil('then with LuaLaTeX', async () => (await engineOf()) === '["hidden.tex","lualatex"]', 300_000);
+  assert.deepEqual(await opened('hidden.tex'), ['pdflatex', 'lualatex']);
+  assert.match((await attr(w, 'status-engine', 'title')) ?? '', /^hidden\.tex: LuaLaTeX \(from the last run: \\directlua needs it\)/);
+  assert.match(await text(w, 'notices'), /hidden\.tex needs LuaLaTeX: pdfLaTeX stopped with “Undefined control sequence \\directlua\.”/);
+  await waitUntil('typeset with LuaLaTeX', async () => (await text(w, 'status-phase')) === 'Up to date', 300_000);
+  const page = await viewer(w, async (v) => ((await v.controller.textOf(0)) ?? []).map((l) => l.text).join(' '));
+  assert.match(page, /The answer is 42/);
+  // the same need under an engine the document names: kept, whatever it stops on
+  await showFile(w, 'pinned.tex');
+  await waitUntil('pinned.tex with pdfLaTeX', async () => (await opened('pinned.tex')).includes('pdflatex'), 30_000);
+  await waitUntil('its run ends', async () => ['Up to date', 'Stopped'].some((t) => text(w, 'status-phase').then((x) => x.startsWith(t))) && (await attr(w, 'status-phase', 'data-phase')) !== 'typesetting', 120_000);
+  await sleep(3000);
+  assert.deepEqual(await opened('pinned.tex'), ['pdflatex']);
+  assert.equal(await engineOf(), '["pinned.tex","pdflatex"]');
+
+  // the switch is remembered by main, outside the project, with the preamble it was asked for
+  type Remembered = { projects: Record<string, { files: Record<string, { engine: string; found: string; preamble: string }> }> };
+  const remembered = async (): Promise<Record<string, { engine: string; found: string; preamble: string }>> => {
+    const r = JSON.parse(await readFile(path.join(userData, 'run-engines.json'), 'utf8').catch(() => '{"projects":{}}')) as Remembered;
+    return Object.assign({}, ...Object.values(r.projects).map((p) => p.files));
+  };
+  await waitUntil('remembered', async () => (await remembered())['hidden.tex']?.engine === 'lualatex', 10_000);
+  assert.equal((await remembered())['hidden.tex']!.found, '\\directlua');
+  assert.ok(!(await readdir(dir)).some((f) => f.startsWith('.texforge')), 'nothing written into the project');
+  // hidden.tex shown last: the project opens with it next time
+  await showFile(w, 'hidden.tex');
+  await waitUntil('hidden.tex shown, with LuaLaTeX', async () => (await engineOf()) === '["hidden.tex","lualatex"]', 30_000);
+  await closeWindow('needs');
+
+  // a new window: LuaLaTeX at once, no failed pdfLaTeX run first; the tooltip says why
+  const openedIn = async (p: Page, file: string) => (await logOf(p)).filter((r) => r.dir === 'out' && r.type === 'open' && (r.m as { main: string }).main === file).map((r) => (r.m as { engine: string }).engine);
+  const w2 = await openInNewWindow(dir);
+  await waitUntil('hidden.tex opened again', async () => (await openedIn(w2, 'hidden.tex')).length > 0, 30_000);
+  assert.deepEqual(await openedIn(w2, 'hidden.tex'), ['lualatex']);
+  assert.match((await attr(w2, 'status-engine', 'title')) ?? '', /^hidden\.tex: LuaLaTeX \(from the last run: \\directlua needs it\)/);
+  await waitUntil('typeset with LuaLaTeX', async () => (await text(w2, 'status-phase')) === 'Up to date', 300_000);
+  await sleep(1000);
+  assert.deepEqual(await openedIn(w2, 'hidden.tex'), ['lualatex'], 'never pdfLaTeX');
+  const asked = (await remembered())['hidden.tex']!.preamble;
+  await closeWindow('needs');
+
+  // the preamble changed since: the automatic choice is tried again, and the run switches again
+  await writeFile(path.join(dir, 'hidden.tex'), doc('answer', 'The answer is \\answer.').replace('\\usepackage{answer}', '\\usepackage{amsmath}\n\\usepackage{answer}'));
+  const w3 = await openInNewWindow(dir);
+  await waitUntil('hidden.tex with pdfLaTeX first', async () => (await openedIn(w3, 'hidden.tex'))[0] === 'pdflatex', 30_000);
+  await waitUntil('then with LuaLaTeX', async () => (await openedIn(w3, 'hidden.tex')).includes('lualatex'), 300_000);
+  assert.deepEqual(await openedIn(w3, 'hidden.tex'), ['pdflatex', 'lualatex']);
+  await waitUntil('remembered with the new preamble', async () => ![undefined, asked].includes((await remembered())['hidden.tex']?.preamble), 10_000);
+  // an engine chosen for the document: the switch is forgotten
+  await waitUntil('switched', async () => /^hidden\.tex: LuaLaTeX \(from the last run/.test((await attr(w3, 'status-engine', 'title')) ?? ''), 10_000);
+  await a.clickMenu('cmd:typeset.engine-lualatex', 'needs');
+  await waitUntil('its entry written', async () => (await readFile(path.join(dir, '.texforge.toml'), 'utf8').catch(() => '')).includes('"hidden.tex" = "lualatex"'), 15_000);
+  await waitUntil('forgotten', async () => (await remembered())['hidden.tex'] === undefined, 15_000);
+  await rm(path.join(dir, '.texforge.toml'));
+  await closeWindow('needs');
+});
+
+test('XeTeX’s font list: prepared in the background after launch, with no document open; the next launch finds it made', async () => {
+  // A second app with user data of its own: the tests otherwise leave this off (headless).
+  const data = path.join(tmp, 'fonts-user-data');
+  const env = { TEXFORGE_PREPARE_FONTS: '1', TEXFORGE_PREPARE_FONTS_MS: '200' };
+  const root = path.join(data, 'texmf-var', 'xetex');
+  const made = async (): Promise<string[]> => {
+    const keys = await readdir(root).catch(() => [] as string[]);
+    const out: string[] = [];
+    for (const k of keys) if (await readFile(path.join(root, k, 'texforge-xetex-var.json')).then(() => true, () => false)) out.push(k);
+    return out;
+  };
+  const b = await App.launch({ userData: data, env });
+  try {
+    await waitUntil('the font list made', async () => (await made()).length === 1, 240_000);
+  } finally {
+    await b.close();
+  }
+  const [key] = await made();
+  const stamp = (await stat(path.join(root, key!, 'texforge-xetex-var.json'))).mtimeMs;
+  console.log(`  font list: ${key}`);
+  // Launched again: the list is found made, nothing is made again (the manifest is not rewritten)
+  const c = await App.launch({ userData: data, env });
+  try {
+    await sleep(3000);
+    assert.deepEqual(await made(), [key]);
+    assert.equal((await stat(path.join(root, key!, 'texforge-xetex-var.json'))).mtimeMs, stamp);
+  } finally {
+    await c.close();
+  }
+});
+
 test('gate 6 · programs: not allowed by default; the notice; Allow stores the grant outside the project and reopens; Stop removes it; nothing else can grant', async () => {
   const biber = path.join(tmp, 'biblatex-biber');
   await cp(path.join(REPO, 'corpus/biblatex-biber'), biber, { recursive: true });
@@ -862,15 +1143,20 @@ test('gate 6 · programs: not allowed by default; the notice; Allow stores the g
   assert.equal(first.shellEscape, 'restricted');
   const warnings = (await w.evaluate(() => (window as unknown as { texforge: { project: { current(): Promise<{ warnings: string[] }> } } }).texforge.project.current())).warnings;
   assert.match(warnings.join('\n'), /cannot allow itself/);
+  const programsNotice = w.locator('[data-testid="notice"][data-id="programs"]');
+  const noticeText = async (): Promise<string> => ((await programsNotice.count()) === 1 ? await programsNotice.innerText() : '');
 
-  // the notice: the session's diagnostic, or (until the session sends it) an injected one
+  // the project file asks for full shell escape: the notice comes on opening, before any refusal
+  // (restricted pdfTeX refuses a command off TeX Live's list itself, so none would come)
+  await waitUntil('the notice on opening', async () => /full shell escape/.test(await noticeText()), 10_000);
+
+  // the session's diagnostic, or (until the session sends it) an injected one, replaces its text
   const real = await sessionSends(w, 0, 'diagnostics', (m) => (m.items as Array<{ needs?: string }>).some((d) => d.needs === 'native-programs'), 30_000);
   if (!real) {
     await inject(w, { type: 'diagnostics', epoch: await epochNow(w), from: 0, items: [{ severity: 'warning', kind: 'tool', message: 'biber was not run: this project is not allowed to run programs', needs: 'native-programs' }] });
   }
   source('Diagnostic.needs native-programs', real !== null);
-  await waitUntil('the notice', async () => (await w.locator('[data-testid="notice"][data-id="programs"]').count()) === 1, 5000);
-  assert.match(await w.locator('[data-testid="notice"][data-id="programs"]').innerText(), /biber/);
+  await waitUntil('the notice', async () => /biber/.test(await noticeText()), 5000);
   await waitUntil('in Problems too', async () => (await w.getByTestId('problem').allInnerTexts()).some((t) => /biber/.test(t)), 5000);
 
   // Don't Allow (the default): nothing stored

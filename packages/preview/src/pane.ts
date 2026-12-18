@@ -3,7 +3,7 @@
  * the shell's `PreviewPane` interface (packages/app/src/renderer/panes.ts), which it satisfies
  * structurally without importing the app.
  *
- * It owns the raster workers, a toolbar (zoom, fit, two-up, follow, find, inspector), the find
+ * It owns the raster workers, a toolbar (zoom, fit, horizontal lock, two-up, follow, find, inspector), the find
  * bar, the confirmation for external links, and the session inspector. Everything else is the
  * controller's (viewer/controller.ts) and the DOM surface's (viewer/view.ts).
  *
@@ -22,6 +22,7 @@ import { ThumbnailStrip } from './viewer/layout/thumbnails.ts';
 import type { PreviewViewApi, PreviewViewState } from './viewer/layout/view-state.ts';
 import type { PageLink } from './viewer/links.ts';
 import { defaultWorkerCount, WorkerPool, type RasterPool } from './viewer/pool.ts';
+import { ProgressPanel, type PagesShown, type ProgressView } from './viewer/progress.ts';
 import { isMac, ViewerView } from './viewer/view.ts';
 
 /** What the pane needs of the shell: `PreviewHost` in packages/app/src/renderer/panes.ts, plus optional extras. */
@@ -40,6 +41,8 @@ export interface PreviewPaneHost {
    * Used when `PreviewPaneOptions.mapLine` is not given.
    */
   mapLine?: MapLine;
+  /** Whether a page is on screen yet, each time that changes (viewer/progress.ts `pagesShown`). */
+  pagesShown?(state: PagesShown): void;
 }
 
 /** Commands the shell's menus send to the preview. */
@@ -55,7 +58,14 @@ export type PreviewCommand =
   | 'spread-single'
   | 'spread-pairs'
   | 'spread-book'
-  | 'toggle-thumbnails';
+  | 'toggle-thumbnails'
+  // the session inspector: a panel for bug reports (View → Session Inspector)
+  | 'toggle-inspector'
+  // the horizontal lock: a zoomed page scrolls only up and down (controller.setHorizontalLock)
+  | 'toggle-horizontal-lock'
+  // back and forward through the internal links followed (docs/08 §5)
+  | 'go-back'
+  | 'go-forward';
 
 export interface PreviewPaneOptions {
   /** The raster worker's script (default: `raster-worker.js` beside the page). */
@@ -66,6 +76,7 @@ export interface PreviewPaneOptions {
   cacheBytes?: number;
   zoom?: ZoomMode;
   spread?: Spread;
+  horizontalLock?: boolean;
 }
 
 /** The structural shape of the shell's `PreviewPane`. */
@@ -89,10 +100,13 @@ export interface PreviewPaneLike {
   headingTops(entries: ReadonlyArray<{ page: number; titles: readonly string[] }>): Promise<Array<number | null>>;
   /** The top of a forward-search hit in display points, or null if its page is not held. */
   hitTop(page: number, rect: readonly [number, number, number, number]): number | null;
+  /** What to show while no page is: a spinner and words, a failure, a quiet line, or nothing (viewer/progress.ts). */
+  progress?(view: ProgressView | null): void;
 }
 
 export const RASTER_WORKER_FILE = 'raster-worker.js';
 export { viewStateOf, type PreviewViewApi, type PreviewViewState } from './viewer/layout/view-state.ts';
+export type { PagesShown, ProgressAction, ProgressView } from './viewer/progress.ts';
 
 export function createPreviewPane(host: PreviewPaneHost, options: PreviewPaneOptions = {}): PreviewPaneLike {
   return new PreviewPane(host, options);
@@ -127,10 +141,13 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
   #controller!: ViewerController;
   #pool!: RasterPool;
   #inspector!: Inspector;
+  /** What is shown while there is no page (viewer/progress.ts). */
+  #progress!: ProgressPanel;
   #zoomLabel!: HTMLButtonElement;
   #where!: HTMLSpanElement;
   #followButton!: HTMLButtonElement;
   #spreadButton!: HTMLButtonElement;
+  #lockButton!: HTMLButtonElement;
   #findBar: HTMLDivElement | null = null;
   #confirm: HTMLDivElement | null = null;
   #ready = 0;
@@ -196,6 +213,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       cacheBytes: this.#options.cacheBytes,
       zoom: this.#options.zoom,
       spread: this.#options.spread,
+      horizontalLock: this.#options.horizontalLock,
     });
     this.#controller = controller;
     this.#inspector = new Inspector(controller.model);
@@ -206,6 +224,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     this.#strip = new ThumbnailStrip({ pool: this.#pool, controller, pick: (i) => this.#controller.goTo(i, 0, 0) });
     body.prepend(this.#strip.element);
     Object.defineProperty(this.#root, 'texforgeThumbnails', { get: () => this.#strip });
+    this.#progress = new ProgressPanel(body, (s) => this.#host.pagesShown?.(s));
     this.#updateToolbar();
   }
 
@@ -213,7 +232,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
 
   viewState(): PreviewViewState {
     const c = this.#controller;
-    return { zoom: c.zoomMode, spread: c.spread, thumbnails: this.#strip?.visible ?? false };
+    return { zoom: c.zoomMode, spread: c.spread, thumbnails: this.#strip?.visible ?? false, horizontalLock: c.horizontalLock };
   }
 
   setViewState(s: Partial<PreviewViewState>): void {
@@ -221,6 +240,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     if (s.spread !== undefined && s.spread !== c.spread) c.setSpread(s.spread);
     if (s.zoom !== undefined && s.zoom !== c.zoomMode) c.setZoom(s.zoom);
     if (s.thumbnails !== undefined) this.#strip?.setVisible(s.thumbnails);
+    if (s.horizontalLock !== undefined) c.setHorizontalLock(s.horizontalLock);
     this.#updateToolbar();
   }
 
@@ -283,6 +303,18 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       case 'toggle-thumbnails':
         this.#strip?.setVisible(!this.#strip.visible);
         break;
+      case 'toggle-inspector':
+        this.#inspector.toggle();
+        break;
+      case 'toggle-horizontal-lock':
+        c.setHorizontalLock(!c.horizontalLock);
+        break;
+      case 'go-back':
+        c.back();
+        break;
+      case 'go-forward':
+        c.forward();
+        break;
     }
     this.#updateToolbar();
     return true;
@@ -312,7 +344,12 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     return this.#controller.hitRect(page, rect)?.[1] ?? null;
   }
 
+  progress(view: ProgressView | null): void {
+    this.#progress.set(view);
+  }
+
   dispose(): void {
+    this.#progress.dispose();
     this.#strip?.dispose();
     this.#viewListeners.clear();
     this.#controller.dispose();
@@ -343,6 +380,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       this.#controller.setSpread(this.#controller.spread === 'single' ? 'pairs' : 'single');
       this.#updateToolbar();
     }, 'viewer-spread');
+    this.#lockButton = button('Lock ↔', 'Lock the horizontal position: a page wider than the pane scrolls only up and down', () => this.command('toggle-horizontal-lock'), 'viewer-hlock');
     this.#where = document.createElement('span');
     this.#where.className = 'tfv-where';
     this.#where.dataset.testid = 'viewer-where';
@@ -360,13 +398,13 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
         this.#controller.setZoom('fit-page');
         this.#updateToolbar();
       }, 'viewer-fit-page'),
+      this.#lockButton,
       this.#spreadButton,
       (this.#thumbsButton = button('Pages', 'Show or hide the page thumbnails', () => this.command('toggle-thumbnails'), 'viewer-thumbnails-toggle')),
       this.#followButton,
       spacer,
       this.#where,
       button('Find', 'Find in preview', () => this.#openFind(), 'viewer-find'),
-      button('ⓘ', 'Session inspector', () => this.#inspector.toggle(), 'viewer-inspector-toggle'),
     );
     return bar;
   }
@@ -388,11 +426,13 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     this.#zoomLabel.title = mode === 'fit-width' ? 'Fitting the width; click for actual size' : mode === 'fit-page' ? 'Fitting the page; click for actual size' : 'Zoom; click for actual size';
     this.#followButton.setAttribute('aria-pressed', String(c.follow));
     this.#spreadButton.setAttribute('aria-pressed', String(c.spread !== 'single'));
+    this.#lockButton.setAttribute('aria-pressed', String(c.horizontalLock));
     const vis = c.visibleRange();
     const count = c.layout.count;
     const label = vis ? c.model.page(vis.first)?.page.label : undefined;
     this.#where.textContent = count === 0 ? '' : vis ? `${label ? `p. ${label} · ` : ''}${vis.first + 1}${vis.last > vis.first ? `–${vis.last + 1}` : ''} of ${count}` : `${count} pages`;
     this.#viewChanged();
+    this.#progress.check(c);
   }
 
   /** The strip follows the pages; the shell hears of a changed zoom mode, spread or strip. */
@@ -403,7 +443,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       this.#thumbsButton?.setAttribute('aria-pressed', String(strip.visible));
     }
     const s = this.viewState();
-    const key = `${s.zoom}|${s.spread}|${s.thumbnails}`;
+    const key = `${s.zoom}|${s.spread}|${s.thumbnails}|${s.horizontalLock}`;
     if (key === this.#lastViewKey) return;
     const first = this.#lastViewKey === '';
     this.#lastViewKey = key;
@@ -425,6 +465,12 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     } else if (mod && ev.key.toLowerCase() === 'f') {
       ev.preventDefault();
       this.#openFind();
+    } else if (mod && !ev.shiftKey && !ev.altKey && (ev.key === '[' || ev.key === ']')) {
+      // Back and Forward through the links followed, as in a browser; only here, where the
+      // focus is after a link is clicked (in the editor the keys indent)
+      ev.preventDefault();
+      if (ev.key === '[') this.#controller.back();
+      else this.#controller.forward();
     } else if (ev.key === 'Escape') {
       this.#closeFind();
       this.#closeConfirm();
@@ -498,7 +544,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     }
     // With the modifier: the source of the target, in the editor (through inverse search).
     if (modifier) this.#controller.inverseAt(to.index, to.x, to.y + 1);
-    else this.#controller.goTo(to.index, to.x, to.y);
+    else this.#controller.followLink(to.index, to.x, to.y);
     void index;
   }
 

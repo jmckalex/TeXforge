@@ -25,6 +25,7 @@ function setup(behaviour: Partial<SessionHost> = {}) {
         dispose: () => {
           disposed = true;
         },
+        ...(behaviour.memory ? { memory: behaviour.memory } : {}),
       };
     },
   );
@@ -75,5 +76,14 @@ describe('Connection', () => {
     emit({ type: 'status', phase: 'settled', epoch: 1, current: 0 });
     c.receive(open('/granted'));
     expect(sent).toEqual([]);
+  });
+
+  it('reports what its session holds, if the session says; nothing once closed', async () => {
+    expect(setup().c.memory()).toBeNull();
+    expect(setup({ memory: () => { throw new Error('no'); } }).c.memory()).toBeNull();
+    const { c } = setup({ memory: () => ({ engine: 128, checkpoints: 64 }) });
+    expect(c.memory()).toEqual({ engine: 128, checkpoints: 64 });
+    await c.close();
+    expect(c.memory()).toBeNull();
   });
 });

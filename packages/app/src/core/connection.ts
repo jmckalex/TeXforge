@@ -5,7 +5,7 @@
  * another folder.
  */
 
-import type { ClientMessage, SessionFactory, SessionHost, SessionMessage } from '@texforge/protocol';
+import type { ClientMessage, SessionFactory, SessionHost, SessionMemory, SessionMessage } from '@texforge/protocol';
 
 /** The transport, as the connection sees it. */
 export interface Channel {
@@ -73,6 +73,16 @@ export class Connection {
     };
     send({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind: 'internal', message, ...(fatal ? { fatal: true as const } : {}) }] });
     if (fatal) send({ type: 'status', phase: 'failed', epoch: 0, current: 0, detail: message.split('\n')[0] });
+  }
+
+  /** What the session holds (docs/11 §2, "Memory"); null if it does not say. */
+  memory(): SessionMemory | null {
+    if (this.#closed || !this.#session.memory) return null;
+    try {
+      return this.#session.memory();
+    } catch {
+      return null;
+    }
   }
 
   async close(): Promise<void> {

@@ -1,15 +1,24 @@
 /**
  * The core process, seen from main: start it as a utility process, give each window a
- * MessagePort to it, and restart it when it dies, giving every window a new port so that it
- * reopens its project (docs/11 §2). Main never touches a message on those ports.
+ * MessagePort to it for each of its sessions (a slot per document the window keeps), and restart
+ * it when it dies, giving every slot a new port so that the window reopens its documents
+ * (docs/11 §2). Main never touches a message on those ports.
+ *
+ * It also keeps the sessions within a memory budget (session-memory.ts): while some window has a
+ * hidden session, it asks the core every few seconds what each holds, and asks a window to let a
+ * hidden session go when the total is over.
  */
 
 import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 
 import { EVENT, type CorePortMessage, type CoreState } from '../shared/api.ts';
-import { CORE_SERVICE_NAME, type CoreControl, type CoreReport } from '../shared/core-control.ts';
+import { CORE_SERVICE_NAME, type CoreControl, type CoreReport, type SessionMemoryReport } from '../shared/core-control.ts';
+import { MEMORY_POLL_MS, overBudget, type KeptSession } from './session-memory.ts';
 
 interface Client {
+  /** The window (`WindowRecord.id`) and its slot. */
+  window: number;
+  slot: number;
   root: string;
   contents: WebContents;
 }
@@ -24,6 +33,16 @@ export interface CoreHostOptions {
   /** Tell every window how the core is doing (status bar). */
   broadcast: (state: CoreState) => void;
   log?: (line: string) => void;
+  /** The memory budget of all sessions together, in bytes (session-memory.ts); none: no limit. */
+  budget?: number;
+  pollMs?: number;
+}
+
+/** The last `memory` report, for tests and logs. */
+export interface MemoryState {
+  budget: number;
+  total: number;
+  sessions: KeptSession[];
 }
 
 export class CoreHost {
@@ -34,8 +53,21 @@ export class CoreHost {
   #stopping = false;
   #crashes: number[] = [];
   #restartTimer: ReturnType<typeof setTimeout> | null = null;
+  /** By connection id: the core's name for one session, unique for the life of main. */
   readonly #clients = new Map<number, Client>();
+  /** `window:slot` → connection id. */
+  readonly #ids = new Map<string, number>();
+  #nextId = 1;
   #state: CoreState = { state: 'starting', generation: 0 };
+  /** By window: the slot of the document it shows (from `show`). */
+  readonly #shown = new Map<number, number>();
+  /** `window:slot` → when its document was last shown (a count). */
+  readonly #shownAt = new Map<string, number>();
+  #clock = 0;
+  /** Connections a window has been asked to let go, not asked again until shown or replaced. */
+  readonly #released = new Set<number>();
+  #poll: ReturnType<typeof setInterval> | null = null;
+  #memory: MemoryState | null = null;
 
   constructor(options: CoreHostOptions) {
     this.#o = options;
@@ -75,29 +107,119 @@ export class CoreHost {
     child.on('message', (m: CoreReport) => {
       if (m.type === 'ready') this.#broadcast({ state: 'up', generation, pid: child.pid ?? m.pid });
       else if (m.type === 'connection-error') this.#o.log?.(`core: connection ${m.id}: ${m.message}`);
+      else if (m.type === 'memory') this.#memoryReport(m.sessions);
     });
     child.on('exit', (code) => this.#exited(child, generation, code));
     // A window registered before the (re)start gets its port now.
     for (const [id, client] of this.#clients) this.#connect(id, client, generation > 1 ? 'restart' : 'connect');
   }
 
-  /** A window with a project wants a port (on load, and after a reload). */
-  connect(id: number, root: string, contents: WebContents): void {
-    const client = { root, contents };
+  /**
+   * A window with a project wants a port for one of its sessions (on load, after a reload, for a
+   * document it shows): a new session on that slot, replacing the slot's old one.
+   */
+  connect(window: number, root: string, contents: WebContents, slot = 0): void {
+    const key = `${window}:${slot}`;
+    let id = this.#ids.get(key);
+    if (id === undefined) {
+      id = this.#nextId++;
+      this.#ids.set(key, id);
+    }
+    const client = { window, slot, root, contents };
     this.#clients.set(id, client);
+    this.#released.delete(id);
     if (this.#child) this.#connect(id, client, 'connect');
     // Otherwise the core is restarting; `start` will connect it.
+    this.#schedule();
   }
 
-  disconnect(id: number): void {
-    if (!this.#clients.delete(id)) return;
+  /** The window shows the document on `slot`: its session is not to go, and it is the most recent. */
+  show(window: number, slot: number): void {
+    this.#shown.set(window, slot);
+    this.#shownAt.set(`${window}:${slot}`, ++this.#clock);
+    const id = this.#ids.get(`${window}:${slot}`);
+    if (id !== undefined) this.#released.delete(id);
+    this.#schedule();
+  }
+
+  /** The last memory report (null before the first). */
+  get memory(): MemoryState | null {
+    return this.#memory;
+  }
+
+  /** The window is gone (or reloaded): every one of its sessions. */
+  disconnect(window: number): void {
+    for (const [id, c] of [...this.#clients]) if (c.window === window) this.#drop(id);
+    this.#shown.delete(window);
+    this.#schedule();
+  }
+
+  /** One of the window's sessions is no longer wanted. */
+  disconnectSlot(window: number, slot: number): void {
+    const id = this.#ids.get(`${window}:${slot}`);
+    if (id !== undefined) this.#drop(id);
+    this.#schedule();
+  }
+
+  #drop(id: number): void {
+    const c = this.#clients.get(id);
+    if (!c) return;
+    this.#clients.delete(id);
+    this.#ids.delete(`${c.window}:${c.slot}`);
+    this.#shownAt.delete(`${c.window}:${c.slot}`);
+    this.#released.delete(id);
     this.#post({ type: 'disconnect', id });
+  }
+
+  /** A window that has not said which document it shows keeps every session. */
+  #isShown(c: Client): boolean {
+    const slot = this.#shown.get(c.window);
+    return slot === undefined || slot === c.slot;
+  }
+
+  /** Ask the core what the sessions hold every few seconds while some session is hidden. */
+  #schedule(): void {
+    if (this.#o.budget === undefined) return;
+    let hidden = false;
+    for (const c of this.#clients.values()) if (!this.#isShown(c)) hidden = true;
+    if (hidden && !this.#poll && !this.#stopping) {
+      this.#poll = setInterval(() => this.#post({ type: 'memory' }), this.#o.pollMs ?? MEMORY_POLL_MS);
+    } else if (!hidden && this.#poll) {
+      clearInterval(this.#poll);
+      this.#poll = null;
+    }
+  }
+
+  #memoryReport(reports: SessionMemoryReport[]): void {
+    const budget = this.#o.budget;
+    if (budget === undefined) return;
+    const sessions: KeptSession[] = [];
+    for (const r of reports) {
+      const c = this.#clients.get(r.id);
+      if (!c) continue;
+      sessions.push({ id: r.id, window: c.window, slot: c.slot, bytes: r.engine + r.checkpoints, shown: this.#isShown(c), shownAt: this.#shownAt.get(`${c.window}:${c.slot}`) ?? 0 });
+    }
+    const total = sessions.reduce((n, s) => n + s.bytes, 0);
+    this.#memory = { budget, total, sessions };
+    const mb = (n: number): string => `${Math.round(n / 2 ** 20)} MB`;
+    for (const s of overBudget(sessions, budget)) {
+      if (this.#released.has(s.id)) continue;
+      const c = this.#clients.get(s.id)!;
+      if (c.contents.isDestroyed()) continue;
+      this.#released.add(s.id);
+      this.#o.log?.(`sessions hold ${mb(total)}, over ${mb(budget)}: window ${s.window} lets the session on slot ${s.slot} go (${mb(s.bytes)})`);
+      // The window drops it as one beyond the count (renderer/document-sessions.ts `release`),
+      // unless it shows that document by now.
+      c.contents.send(EVENT.app, 'release-session', s.slot);
+    }
   }
 
   /** Stop for good (the app is quitting). */
   stop(): void {
     this.#stopping = true;
     if (this.#restartTimer) clearTimeout(this.#restartTimer);
+    if (this.#poll) clearInterval(this.#poll);
+    this.#poll = null;
     this.#child?.kill();
     this.#child = null;
   }
@@ -105,12 +227,25 @@ export class CoreHost {
   #connect(id: number, client: Client, reason: CorePortMessage['reason']): void {
     if (client.contents.isDestroyed()) {
       this.#clients.delete(id);
+      this.#ids.delete(`${client.window}:${client.slot}`);
       return;
     }
     const { port1, port2 } = new MessageChannelMain();
+    const message: Omit<CorePortMessage, 'type'> = { generation: ++this.#portGeneration, core: this.#generation, reason, slot: client.slot };
+    // The window first, then the core. A window whose page is gone but which is not yet destroyed
+    // (its renderer crashed or was killed, or it is closing) throws here: it is dropped like a
+    // destroyed one, and asks again when a page loads in it. An exception from here would reach
+    // the user as Electron's dialog (from a restart's timer, nothing else catches it).
+    try {
+      client.contents.postMessage(EVENT.corePort, message, [port2]);
+    } catch (e) {
+      this.#o.log?.(`core: window ${client.window} slot ${client.slot} has no page for its port (${(e as Error).message})`);
+      port1.close();
+      this.#clients.delete(id);
+      this.#ids.delete(`${client.window}:${client.slot}`);
+      return;
+    }
     this.#post({ type: 'connect', id, root: client.root }, [port1]);
-    const message: Omit<CorePortMessage, 'type'> = { generation: ++this.#portGeneration, core: this.#generation, reason };
-    client.contents.postMessage(EVENT.corePort, message, [port2]);
   }
 
   #post(control: CoreControl, ports: Electron.MessagePortMain[] = []): void {

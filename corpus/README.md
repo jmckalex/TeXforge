@@ -36,7 +36,7 @@ writes `corpus/.cache/verify/results.json`.
 {
   "name": "article",                  // the directory name
   "title": "One line: what the document is",
-  "engine": "pdflatex",               // pdflatex | lualatex | pdftex | luatex
+  "engine": "pdflatex",               // pdflatex | lualatex | xelatex | pdftex | luatex | xetex
   "main": "main.tex",                 // project-relative
   "convergent": true,                 // docs/12 §2: a clean build looped until stable gives the
                                       // same pages as the session's settled state

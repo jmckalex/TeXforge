@@ -1,0 +1,650 @@
+/**
+ * The help's screenshots (src/help/images/<name>-light.png and -dark.png, shown by
+ * `![Caption](name)` in src/help/content/*.md): taken from the built app, hidden windows at twice
+ * their size, with a made-up paper and bibliography, once in each appearance. Not a test: run it
+ * again when the window changes enough that a picture misleads.
+ *
+ *   npm run help:screenshots -w @texforge/app          (builds first; then rebuild for the help to carry them)
+ *   node --no-warnings test/smoke/help-screenshots.ts [out dir] [name…]
+ *
+ * Asked only for pictures that show no document (`NO_DOCUMENT`), it typesets nothing. The preview
+ * before its first page (`preview-progress`) is taken in a window of its own whose session never
+ * starts: the session's words for a first open are given to it, as if it had sent them.
+ *
+ * Full-window pictures are scaled to 1300 pixels wide (twice the help's column); the panels keep
+ * their size. With pngquant on the PATH the pictures are then made about a third of the size,
+ * with no difference to be seen; without it they stay as they are.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import type { Page } from 'playwright-core';
+import type { EditorProbe } from '@texforge/editor';
+import { App, sleep, waitUntil } from './harness.ts';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OUT = path.resolve(process.argv[2] ?? path.join(HERE, '../../src/help/images'));
+const ONLY = new Set(process.argv.slice(3));
+/** Pictures of windows that show no document: asked for alone, they are taken with nothing typeset. */
+const NO_DOCUMENT = new Set(['settings', 'project-settings']);
+/** Pictures taken in a window of their own (`firstOpen`), not in `run`'s. */
+const OWN_WINDOW = new Set(['preview-progress']);
+const TYPESETS = ONLY.size === 0 || [...ONLY].some((n) => !NO_DOCUMENT.has(n) && !OWN_WINDOW.has(n));
+const RUN = ONLY.size === 0 || [...ONLY].some((n) => !OWN_WINDOW.has(n));
+const MAX_WIDTH = 1300;
+const WINDOW = { width: 1280, height: 800 };
+
+const MAIN = String.raw`\documentclass{article}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{natbib}
+
+\title{Notes on Coordination Games}
+\author{Robin Example}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Coordination problems were described long before game theory had a name for
+them. \citet{lewis1969} gave the first account of conventions as equilibria,
+building on the notion of equilibrium due to \citet{nash1950}.
+
+\section{Definitions}
+A two-player game assigns each player a payoff for every pair of strategies.
+A pair $(s_1, s_2)$ is an equilibrium when
+\begin{equation}
+  u_i(s_i, s_{-i}) \geq u_i(s_i', s_{-i}) \quad \text{for all } s_i' \text{ and } i \in \{1, 2\}.
+\end{equation}
+
+\section{Results}
+Table~\ref{tab:payoffs} gives the payoffs of a simple coordination game.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+         & Left   & Right  \\
+    \midrule
+    Up   & $2, 2$ & $0, 0$ \\
+    Down & $0, 0$ & $1, 1$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{A coordination game with two equilibria.}
+  \label{tab:payoffs}
+\end{table}
+
+Both diagonal cells are equilibria; which one is reached depends on what the
+players expect of each other \citep{shannon1948, turing1936}.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}
+`;
+
+/** A document with a minted listing (the code-listings picture). */
+const CODE = String.raw`\documentclass{article}
+\usepackage{minted}
+
+\begin{document}
+\section{Best responses}
+A player's best response to the other's strategy:
+\begin{minted}{python}
+def best_response(payoffs, other):
+    """The strategy with the highest payoff against other."""
+    return max(range(len(payoffs)),
+               key=lambda s: payoffs[s][other])
+\end{minted}
+\end{document}
+`;
+
+const BIB = String.raw`@book{lewis1969,
+  author = {Lewis, David},
+  title = {Convention: A Philosophical Study},
+  publisher = {Harvard University Press},
+  year = {1969}
+}
+@article{nash1950,
+  author = {Nash, John F.},
+  title = {Equilibrium Points in n-Person Games},
+  journal = {Proceedings of the National Academy of Sciences},
+  volume = {36}, number = {1}, pages = {48--49},
+  year = {1950}
+}
+@article{shannon1948,
+  author = {Shannon, Claude E.},
+  title = {A Mathematical Theory of Communication},
+  journal = {Bell System Technical Journal},
+  volume = {27}, number = {3}, pages = {379--423},
+  year = {1948}
+}
+@article{turing1936,
+  author = {Turing, Alan M.},
+  title = {On Computable Numbers, with an Application to the Entscheidungsproblem},
+  journal = {Proceedings of the London Mathematical Society},
+  volume = {42}, pages = {230--265},
+  year = {1936}
+}
+@article{godel1931,
+  author = {G{\"o}del, Kurt},
+  title = {{\"U}ber formal unentscheidbare S{\"a}tze der Principia Mathematica und verwandter Systeme},
+  journal = {Monatshefte f{\"u}r Mathematik und Physik},
+  volume = {38}, pages = {173--198},
+  year = {1931}
+}
+@book{knuth1984,
+  author = {Knuth, Donald E.},
+  title = {The {\TeX}book},
+  publisher = {Addison-Wesley},
+  year = {1984}
+}
+@book{lamport1994,
+  author = {Lamport, Leslie},
+  title = {{\LaTeX}: A Document Preparation System},
+  edition = {2},
+  publisher = {Addison-Wesley},
+  year = {1994}
+}
+@incollection{vonneumann1928,
+  author = {von Neumann, John},
+  title = {Zur Theorie der Gesellschaftsspiele},
+  booktitle = {Mathematische Annalen},
+  volume = {100}, pages = {295--320},
+  year = {1928}
+}
+`;
+
+/** The gallery's file: notes beside the paper, not part of it, so that nothing typeset marks the half-made text. */
+const GALLERY = 'Notes for the results section.\n\n\n\n';
+/** A user's snippet file, for the Snippets page's picture. */
+const MY_SNIPPETS = [
+  '# My snippets: Tab after the trigger, or as typed with A.',
+  'priority 10',
+  '',
+  'context math',
+  'snippet nrm "norm" iA',
+  '\\norm{$1}$0',
+  'endsnippet',
+  '',
+  'snippet thm "theorem, labelled from its title" b',
+  '\\begin{theorem}[${1:Title}]\\label{thm:${1/\\W+/-/g}}',
+  '\t$0',
+  '\\end{theorem}',
+  'endsnippet',
+  '',
+  // not ⌥⌘M, which macOS keeps (minimise all windows): the window would say so in a notice
+  'key Mod-Alt-u',
+  'command emphasise "Emphasise the Selection"',
+  'tf.selection.wrap("\\\\emph{", "}");',
+  'endcommand',
+  '',
+].join('\n');
+const GALLERY_SHOTS = ['snippet-env-1', 'snippet-env-2', 'snippet-env-3', 'snippet-maths-1', 'snippet-maths-2', 'snippet-matrix', 'snippets-here', 'snippets-why', 'snippets-page'];
+type Box = { x: number; y: number; width: number; height: number };
+
+let current: App | undefined;
+const written: string[] = [];
+/** The app of the run in hand. */
+const app = (): App => {
+  if (!current) throw new Error('no app');
+  return current;
+};
+let theme: 'light' | 'dark' = 'light';
+
+const compose = (body: string): ((...x: unknown[]) => unknown) => new Function('el', 'x', body) as (...x: unknown[]) => unknown;
+const probe = <T>(p: Page, fn: (ed: EditorProbe, arg: never) => T, arg?: unknown): Promise<T> =>
+  p.getByTestId('editor-text').evaluate(compose(`return (${fn.toString()})(el.texforgeEditor, x);`) as (el: Element, x: unknown) => T, arg) as Promise<T>;
+const phase = (): Promise<string | null> => app().page.getByTestId('status-phase').getAttribute('data-phase');
+
+const wanted = (name: string): boolean => ONLY.size === 0 || ONLY.has(name);
+
+/** Save a screenshot, scaled to MAX_WIDTH if wider (main's nativeImage, best quality). */
+async function save(name: string, png: Buffer): Promise<void> {
+  const b64 = await app().app.evaluate(({ nativeImage }, [data, max]) => {
+    let img = nativeImage.createFromBuffer(Buffer.from(data as string, 'base64'));
+    const { width } = img.getSize();
+    if (width > (max as number)) img = img.resize({ width: max as number, quality: 'best' });
+    return img.toPNG().toString('base64');
+  }, [png.toString('base64'), MAX_WIDTH] as const);
+  const file = path.join(OUT, `${name}-${theme}.png`);
+  await writeFile(file, Buffer.from(b64, 'base64'));
+  written.push(file);
+  console.log(`  ${path.relative(process.cwd(), file)}`);
+}
+
+async function shoot(name: string, page: Page = app().page, clip?: Box): Promise<void> {
+  if (!wanted(name)) return;
+  await sleep(400);
+  await save(name, await page.screenshot({ scale: 'device', animations: 'disabled', ...(clip ? { clip } : {}) }));
+}
+
+async function box(testId: string, page: Page = app().page): Promise<Box> {
+  const b = await page.getByTestId(testId).first().boundingBox();
+  if (!b) throw new Error(`no box for ${testId}`);
+  return b;
+}
+
+/** A box grown by `m` on every side, kept inside the window. */
+function around(b: Box, m: number): Box {
+  const x = Math.max(0, b.x - m);
+  const y = Math.max(0, b.y - m);
+  return { x, y, width: Math.min(WINDOW.width - x, b.width + 2 * m), height: Math.min(WINDOW.height - y, b.height + 2 * m) };
+}
+
+async function setText(s: string): Promise<void> {
+  await app().page.getByTestId('editor-text').focus();
+  await app().page.keyboard.press('Meta+a');
+  await app().page.keyboard.insertText(s);
+  await waitUntil('the text', async () => (await probe(app().page, (ed) => ed.text())) === s);
+}
+
+async function settled(): Promise<void> {
+  await waitUntil('the run settled', async () => (await phase()) === 'settled', 180_000);
+}
+
+async function childPage(file: string): Promise<Page> {
+  await waitUntil(file, async () => app().app.windows().some((w) => w.url().endsWith(`/${file}`)), 10_000);
+  return app().app.windows().find((w) => w.url().endsWith(`/${file}`))!;
+}
+
+async function run(proj: string, userData: string): Promise<void> {
+  await mkdir(path.join(userData, 'snippets'), { recursive: true });
+  await writeFile(path.join(userData, 'snippets', 'mine.snippets'), MY_SNIPPETS);
+  current = await App.launch({
+    userData,
+    warmFormats: true,
+    args: ['--force-device-scale-factor=2'],
+    // snippets are off until turned on (settings.ts); the gallery shows them at work
+    settings: { editor: { autosave: 'off' }, ui: { theme }, snippets: { enabled: true } },
+  });
+  await app().app.evaluate(({ nativeTheme, BrowserWindow }, [t, w, h]) => {
+    nativeTheme.themeSource = t as 'light' | 'dark';
+    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(w as number, h as number);
+  }, [theme, WINDOW.width, WINDOW.height] as const);
+  // the window's sessions recorded as it asks for them, never started
+  if (!TYPESETS) await app().hold(['open']);
+  await app().path('open-folder', proj);
+  await app().clickMenu('open-folder');
+  await waitUntil('main.tex in the editor', async () => (await probe(app().page, (ed) => ed.file()).catch(() => null)) === 'main.tex', 60_000);
+  await app().app.evaluate(({ BrowserWindow }, [w, h]) => {
+    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(w as number, h as number);
+  }, [WINDOW.width, WINDOW.height] as const);
+  if (TYPESETS) {
+    await settled();
+    await app().clickMenu('zoom-fit-width');
+    await sleep(1500);
+  }
+
+  // the whole window: side bar, editor, preview
+  await shoot('window');
+
+  // the preview with its page strip
+  if (wanted('preview')) {
+    await app().clickMenu('cmd:view.thumbnails');
+    await app().page.getByTestId('viewer-thumbnails').waitFor({ state: 'visible' });
+    await sleep(1500);
+    await shoot('preview', app().page, await box('preview-pane'));
+    await app().clickMenu('cmd:view.thumbnails');
+  }
+
+  // the toolbar with a dropdown open
+  if (wanted('toolbar')) {
+    await app().page.getByTestId('tb-menu-sectioning').click();
+    await app().page.getByTestId('tb-dropdown-sectioning').waitFor({ state: 'visible' });
+    const pane = await box('editor-pane');
+    const menu = await box('tb-dropdown-sectioning');
+    await shoot('toolbar', app().page, { x: pane.x, y: pane.y, width: pane.width, height: menu.y + menu.height + 16 - pane.y });
+    await app().page.getByTestId('tb-menu-sectioning').click();
+    await app().page.getByTestId('tb-dropdown-sectioning').waitFor({ state: 'hidden' });
+  }
+
+  // the symbol palette
+  if (wanted('symbols')) {
+    await app().clickMenu('cmd:insert.symbols');
+    const pal = await childPage('palette.html');
+    await pal.getByTestId('palette-symbol').first().waitFor({ state: 'attached' });
+    await shoot('symbols', pal);
+    await app().clickMenu('cmd:insert.symbols');
+  }
+
+  // the bibliography panel, two entries ticked
+  if (wanted('bibliography')) {
+    await app().clickMenu('cmd:insert.bibliography');
+    const bib = await childPage('bib-panel.html');
+    const entries = bib.locator('[data-testid="bib-entry"]');
+    await waitUntil('its entries', async () => (await entries.count()) === 8, 20_000);
+    await entries.filter({ hasText: 'nash1950' }).click();
+    await entries.filter({ hasText: 'shannon1948' }).click();
+    await bib.evaluate(() => document.querySelector('bib-search')?.shadowRoot?.querySelector('.entry-list')?.scrollTo(0, 0));
+    await shoot('bibliography', bib);
+    await app().clickMenu('cmd:insert.bibliography');
+  }
+
+  // the command palette
+  if (wanted('command-palette')) {
+    await app().page.getByTestId('editor-text').focus();
+    await app().page.keyboard.press('Meta+Shift+P');
+    await app().page.getByTestId('command-palette').waitFor({ state: 'visible' });
+    await app().page.keyboard.type('math');
+    await sleep(300);
+    await shoot('command-palette', app().page, around(await box('command-palette'), 24));
+    await app().page.keyboard.press('Escape');
+  }
+
+  // Find in Project
+  if (wanted('find')) {
+    await app().clickMenu('cmd:find.in-project');
+    await app().page.getByTestId('find-query').fill('equilibri');
+    await sleep(1500);
+    await shoot('find');
+    await app().clickMenu('show-files');
+  }
+
+  // the Keyboard Shortcuts page
+  if (wanted('shortcuts')) {
+    await app().clickMenu('cmd:app.keyboard-shortcuts');
+    await app().page.getByTestId('shortcuts-page').waitFor({ state: 'visible' });
+    await shoot('shortcuts');
+    await app().page.getByTestId('shortcuts-close').click();
+  }
+
+  // completion of a citation key
+  if (wanted('completion')) {
+    const at = MAIN.indexOf('them. ') + 'them.'.length;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().page.getByTestId('editor-text').focus();
+    await app().page.keyboard.type(' \\citet{e');
+    await app().page.locator('.cm-tooltip-autocomplete').waitFor({ state: 'visible', timeout: 10_000 });
+    await sleep(300);
+    const pane = await box('editor-pane');
+    const tip = (await app().page.locator('.cm-tooltip-autocomplete').boundingBox())!;
+    const right = Math.max(pane.x + pane.width, tip.x + tip.width + 16);
+    await shoot('completion', app().page, { x: pane.x, y: pane.y, width: right - pane.x, height: Math.min(pane.height, tip.y + tip.height + 24 - pane.y) });
+    await app().page.keyboard.press('Escape');
+    await setText(MAIN);
+    await settled();
+  }
+
+  // the editor's find bar
+  if (wanted('find-bar')) {
+    await app().page.getByTestId('editor-text').focus();
+    await app().clickMenu('find-editor');
+    await app().page.locator('.cm-search input[name="search"]').waitFor({ state: 'visible' });
+    await app().page.keyboard.type('payoff');
+    await app().page.keyboard.press('Enter');
+    const pane = await box('editor-pane');
+    await shoot('find-bar', app().page, { x: pane.x, y: pane.y, width: pane.width, height: Math.min(pane.height, 420) });
+    await app().page.keyboard.press('Escape');
+  }
+
+  // the fields of an insertion: an integral in a display, the cursor in its first field
+  if (wanted('fields')) {
+    // on the empty line after the definition's display, the editor scrolled to its left edge
+    const at = MAIN.indexOf('\\end{equation}\n') + '\\end{equation}\n'.length;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().page.getByTestId('editor-text').focus();
+    await app().clickMenu('cmd:insert.display-math');
+    await app().clickMenu('cmd:insert.integral');
+    await waitUntil('the integral', async () => (await probe(app().page, (ed) => ed.text())).includes('\\int_{a}^{b}'));
+    const active = app().page.locator('.cm-tf-field-active');
+    await active.waitFor({ state: 'visible' });
+    await app().page.getByTestId('editor-text').evaluate((el) => el.closest('.cm-scroller')?.scrollTo({ left: 0 }));
+    const pane = await box('editor-pane');
+    const field = (await active.boundingBox())!;
+    const top = Math.max(pane.y, field.y - 170);
+    await shoot('fields', app().page, { x: pane.x, y: top, width: pane.width, height: Math.min(pane.y + pane.height - top, 300) });
+    await app().page.keyboard.press('Escape');
+    await setText(MAIN);
+    await settled();
+  }
+
+  // a minted listing: its code coloured in the editor as in the PDF beside it
+  if (wanted('code')) {
+    await setText(CODE);
+    await settled();
+    await waitUntil('the code coloured', async () => (await app().page.locator('.cm-tf-c-k').count()) > 0);
+    const editor = await box('editor-pane');
+    const preview = await box('preview-pane');
+    await shoot('code', app().page, { x: editor.x, y: editor.y, width: preview.x + preview.width - editor.x, height: Math.min(editor.height, 340) });
+    await setText(MAIN);
+    await settled();
+  }
+
+  // Go to Line…: its window over the editor, as it opens (the line under the field says the forms)
+  if (wanted('go-to-line')) {
+    await probe(app().page, (ed, x: number) => ed.select(x, x), MAIN.indexOf('\\section{Results}'));
+    await app().clickMenu('cmd:edit.go-to-line');
+    const field = app().page.getByTestId('go-to-line-input');
+    await field.waitFor({ state: 'visible' });
+    const pane = await box('editor-pane');
+    const dialog = await box('go-to-line');
+    await shoot('go-to-line', app().page, { x: pane.x, y: pane.y, width: pane.width, height: dialog.y + dialog.height + 90 - pane.y });
+    await field.press('Escape');
+  }
+
+  // a typo: the Problems list and the log
+  if (wanted('problems')) {
+    await setText(MAIN.replace('\\section{Results}', '\\sectoin{Results}'));
+    await waitUntil('a problem listed', async () => (await phase()) !== 'typesetting' && (await app().page.getByTestId('problem').count()) > 0, 120_000);
+    await app().clickMenu('show-problems');
+    await app().clickMenu('cmd:typeset.show-log');
+    await app().page.getByTestId('log-panel').waitFor({ state: 'visible' });
+    await sleep(1000);
+    await shoot('problems');
+    await app().clickMenu('cmd:typeset.show-log');
+    await setText(MAIN);
+    await settled();
+  }
+
+  // Snippets and Scripts: the gallery, a step at a time, in a short document; then Snippets
+  // Here…, Why Didn't It Expand? and the Snippets page
+  if (GALLERY_SHOTS.some(wanted)) {
+    const page = app().page;
+    const kb = page.keyboard;
+    const text = (): Promise<string> => probe(page, (ed) => ed.text());
+    const step = async (name: string, until: (t: string) => boolean): Promise<void> => {
+      await waitUntil(name, async () => until(await text())).catch(async (err: Error) => {
+        throw new Error(`${err.message}; the text: ${JSON.stringify(await text())}`);
+      });
+      const pane = await box('editor-pane');
+      await shoot(name, page, { x: pane.x, y: pane.y, width: pane.width, height: Math.min(pane.height, 270) });
+    };
+    const notes = path.join(proj, 'notes.tex');
+    await writeFile(notes, GALLERY);
+    // the project's watcher sees the new file before it is opened (else, typed in, it would be "changed on disk")
+    await sleep(1500);
+    await app().path('open-file', notes);
+    await app().clickMenu('open-file');
+    await waitUntil('notes.tex in the editor', async () => (await probe(page, (ed) => ed.file())) === 'notes.tex', 20_000);
+    // on its own line after a blank one (hard wrap would join a line typed under the first)
+    await probe(page, (ed, x: number) => ed.select(x, x), GALLERY.indexOf('\n\n') + 2);
+    await page.getByTestId('editor-text').focus();
+    // an environment: beg, Tab, its name typed once (the \end follows), Tab into its body
+    await kb.type('beg');
+    await step('snippet-env-1', (t) => t.includes('\nbeg\n'));
+    await kb.press('Tab');
+    await step('snippet-env-2', (t) => t.includes('\\begin{environment}'));
+    await kb.type('align*');
+    // completion offers environments' names: closed first (Esc closes it, and only it)
+    await page.locator('.cm-tooltip-autocomplete').waitFor({ state: 'visible', timeout: 3000 }).catch(() => undefined);
+    if (await page.locator('.cm-tooltip-autocomplete').isVisible()) await kb.press('Escape');
+    await page.locator('.cm-tf-field-active').first().waitFor({ state: 'visible' });
+    await step('snippet-env-3', (t) => t.includes('\\end{align*}'));
+    await kb.press('Tab');
+    // mathematics as it is typed: x1 is x_1, a/ a fraction with a in it
+    await kb.type('x1 &= ');
+    await step('snippet-maths-1', (t) => t.includes('x_1 &= '));
+    await kb.type('a/');
+    await step('snippet-maths-2', (t) => t.includes('\\frac{a}{}'));
+    await kb.type('b');
+    await kb.press('Escape');
+    await kb.press('Meta+ArrowRight');
+    await kb.type(' \\\\');
+    await kb.press('Enter');
+    // a matrix of two rows and three columns, its cells fields
+    await kb.type('&= bmat2x3');
+    await step('snippet-matrix', (t) => t.includes('\\begin{bmatrix}'));
+    await kb.press('Escape');
+    await kb.press('Meta+ArrowRight');
+    await kb.type(' \\\\');
+    await kb.press('Enter');
+    // Snippets Here…: what can expand here, the chosen one's body below
+    if (wanted('snippets-here')) {
+      await app().clickMenu('cmd:scripts.snippets-here');
+      await page.getByTestId('picker-box').waitFor({ state: 'visible' });
+      await page.getByTestId('picker-input').fill('frac');
+      await sleep(300);
+      await shoot('snippets-here', page, around(await box('picker-box'), 24));
+      await kb.press('Escape');
+    }
+    // Why Didn't It Expand?: dm is for text, not mathematics
+    if (wanted('snippets-why')) {
+      await page.getByTestId('editor-text').focus();
+      await kb.type('dm');
+      await app().clickMenu('cmd:scripts.why');
+      await page.getByTestId('picker-box').waitFor({ state: 'visible' });
+      await sleep(300);
+      await shoot('snippets-why', page, around(await box('picker-box'), 24));
+      await kb.press('Escape');
+    }
+    // the Snippets page: the user's file, and Try It in mathematics
+    if (wanted('snippets-page')) {
+      await app().clickMenu('cmd:scripts.edit');
+      await page.getByTestId('snippets-page').waitFor({ state: 'visible' });
+      await page.getByTestId('snippets-try-context').selectOption('inline');
+      await page.getByTestId('snippets-try-input').fill('nrm');
+      await waitUntil('Try It', async () => ((await page.getByTestId('snippets-try-result').textContent()) ?? '').includes('\\norm'));
+      await shoot('snippets-page', page, around(await box('snippets-box'), 16));
+      await page.getByTestId('snippets-close').click();
+    }
+    // back to the paper (Close Tab saves the notes first, and closes only their tab); the notes go
+    await waitUntil('notes.tex in front', async () => (await probe(page, (ed) => ed.file())) === 'notes.tex', 5000);
+    await app().clickMenu('cmd:file.close-tab');
+    await waitUntil('main.tex in the editor', async () => (await probe(page, (ed) => ed.file()).catch(() => null)) === 'main.tex', 20_000);
+    await rm(notes);
+  }
+
+  // the Settings window, as it opens
+  if (wanted('settings')) {
+    await app().clickMenu('open-settings');
+    const page = await childPage('settings.html');
+    await page.locator('#root[data-ready]').waitFor({ state: 'attached' });
+    // these pages follow prefers-color-scheme, which Playwright pins to light unless told the run's
+    await page.emulateMedia({ colorScheme: theme });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await shoot('settings', page);
+    await page.evaluate(() => (window as unknown as { settingsWindow: { close(): void } }).settingsWindow.close());
+  }
+
+  // Project Settings, for a project whose .texforge.toml names its main file, a fill column, and
+  // an engine of its own for a second document, a talk (there only for this picture)
+  if (wanted('project-settings')) {
+    const toml = path.join(proj, '.texforge.toml');
+    const slides = path.join(proj, 'slides.tex');
+    await writeFile(slides, '\\documentclass{beamer}\n\\usepackage{fontspec}\n\\begin{document}\n\\begin{frame}{Coordination}\nConventions as equilibria.\n\\end{frame}\n\\end{document}\n');
+    await writeFile(toml, '# Shared by everyone who works on the paper\n[project]\nmain = "main.tex"\n\n[engines]\n"slides.tex" = "lualatex"  # the talk\n\n[wrap]\ncolumn = 72\n');
+    await sleep(800);
+    await app().clickMenu('cmd:project.settings', 'coordination');
+    const page = await childPage('project-settings.html');
+    await page.locator('#root[data-ready]').waitFor({ state: 'attached' });
+    // these pages follow prefers-color-scheme, which Playwright pins to light unless told the run's
+    await page.emulateMedia({ colorScheme: theme });
+    await waitUntil('the file read', async () => (await page.getByTestId('setting-wrap.column').inputValue()) === '72', 10_000);
+    await waitUntil('the talk’s engine', async () => (await page.getByTestId('setting-engines:slides.tex').inputValue()) === 'lualatex', 10_000);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await shoot('project-settings', page);
+    await page.evaluate(() => (window as unknown as { projectSettings: { close(): void } }).projectSettings.close());
+    await rm(toml);
+    await rm(slides);
+  }
+
+  await app().close();
+  current = undefined;
+}
+
+/**
+ * The editor's share of the split for `firstOpen`: in the WINDOW the preview pane is then about
+ * 600 points wide, where its toolbar fits on one line. At the default even split (520 points, as
+ * in `run`'s pictures) the toolbar wraps its last button on to a second row.
+ */
+const FIRST_OPEN_SPLIT = 0.42;
+
+/** Throws unless the preview's toolbar is on one row with every control inside the pane. */
+async function toolbarOnOneLine(page: Page): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const tb = document.querySelector<HTMLElement>('.tfv-toolbar')!;
+    const r = tb.getBoundingClientRect();
+    const out: string[] = [];
+    let middle: number | null = null;
+    for (const c of tb.querySelectorAll<HTMLElement>(':scope > button, :scope > .tfv-where')) {
+      const b = c.getBoundingClientRect();
+      if (c.hidden || b.width === 0) continue;
+      const name = c.textContent?.trim() || c.getAttribute('aria-label') || c.className;
+      middle ??= (b.top + b.bottom) / 2;
+      if (Math.abs((b.top + b.bottom) / 2 - middle) > 3) out.push(`${name} on a second row`);
+      if (b.left < r.left || b.right > r.right + 0.5) out.push(`${name} outside the toolbar`);
+    }
+    return out;
+  });
+  if (bad.length > 0) throw new Error(`the preview's toolbar is not on one line: ${bad.join('; ')}`);
+}
+
+/**
+ * The preview before its first page (docs/08 §4): a first open whose session is held, given the
+ * session's words for the format's first build, and left long enough for the seconds to show.
+ * The same window as `run`'s, with the preview given a little more of it (FIRST_OPEN_SPLIT).
+ */
+async function firstOpen(proj: string, userData: string): Promise<void> {
+  current = await App.launch({ userData, args: ['--force-device-scale-factor=2'], settings: { editor: { autosave: 'off' }, ui: { theme, split: FIRST_OPEN_SPLIT } } });
+  await app().app.evaluate(({ nativeTheme, BrowserWindow }, [t, w, h]) => {
+    nativeTheme.themeSource = t as 'light' | 'dark';
+    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(w as number, h as number);
+  }, [theme, WINDOW.width, WINDOW.height] as const);
+  await app().hold(['open']);
+  await app().path('open-folder', proj);
+  await app().clickMenu('open-folder');
+  await waitUntil('main.tex in the editor', async () => (await probe(app().page, (ed) => ed.file()).catch(() => null)) === 'main.tex', 60_000);
+  await app().app.evaluate(({ BrowserWindow }, [w, h]) => {
+    for (const win of BrowserWindow.getAllWindows()) win.setContentSize(w as number, h as number);
+  }, [WINDOW.width, WINDOW.height] as const);
+  await app().inject({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: 'building pdflatex.fmt, once for this TeX distribution (TeX Live 2025); this takes a few seconds' });
+  await app().page.getByTestId('viewer-progress-elapsed').filter({ hasText: /^[6-9] s$/ }).waitFor({ timeout: 20_000 });
+  await toolbarOnOneLine(app().page);
+  const pane = await box('preview-pane');
+  const words = await box('viewer-progress-elapsed');
+  await shoot('preview-progress', app().page, { x: pane.x, y: pane.y, width: pane.width, height: Math.min(pane.height, words.y + words.height + 110 - pane.y) });
+  await app().close();
+  current = undefined;
+}
+
+const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-help-shots-')));
+try {
+  const proj = path.join(tmp, 'coordination');
+  await mkdir(proj, { recursive: true });
+  await writeFile(path.join(proj, 'main.tex'), MAIN);
+  await writeFile(path.join(proj, 'refs.bib'), BIB);
+  await mkdir(OUT, { recursive: true });
+  for (const t of ['light', 'dark'] as const) {
+    theme = t;
+    console.log(`${t}:`);
+    if (RUN) await run(proj, path.join(tmp, `user-data-${t}`));
+    if (wanted('preview-progress')) await firstOpen(proj, path.join(tmp, `user-data-first-${t}`));
+  }
+  try {
+    execFileSync('pngquant', ['--quality', '75-95', '--speed', '1', '--strip', '--skip-if-larger', '--force', '--ext', '.png', ...written], { stdio: 'inherit' });
+    console.log(`pngquant: ${written.length} pictures made smaller`);
+  } catch (e) {
+    // 98/99: --skip-if-larger or --quality kept a picture as it was; the others are done
+    const status = (e as { status?: number; code?: string }).status;
+    if ((e as { code?: string }).code === 'ENOENT') console.log('pngquant is not on the PATH: the pictures are left as they are');
+    else if (status !== 98 && status !== 99) throw e;
+  }
+} finally {
+  await current?.close().catch(() => undefined);
+  await rm(tmp, { recursive: true, force: true });
+}

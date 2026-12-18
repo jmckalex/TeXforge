@@ -3,10 +3,13 @@
  *
  *   open the project → pages appear;
  *   scroll the 60-page document → no blank page once loaded;
+ *   go back over cached pages, the drawing always keeping up → no page about to come on screen
+ *          is evicted (whatever the timing: the release gate's blank frames, 2026-12-18);
  *   edit → the edited page's visible part is replaced with no blank or mixed frame (the canvas
  *          composite is sampled every frame: before, during and after);
  *   pixel identity → what the canvases hold equals the Node `MupdfRasteriser`'s drawing of the
- *          same bundle at the same scale and region (SHA-256 of the RGBA pixels).
+ *          same bundle at the same scale and region (SHA-256 of the RGBA pixels);
+ *   a display with another scale factor (emulated) → drawn again at its scale, never blank.
  *
  * Hidden window, temporary user data, every process stopped (harness.ts).
  *
@@ -131,6 +134,91 @@ test('scrolling the 60-page document shows no blank page once loaded', async () 
   assert.equal(r.up.blankFrames, 0, `blank pages scrolling up: ${r.up.pages.join(', ')}`);
   assert.equal(r.down.blankFrames, 0, `blank pages scrolling down: ${r.down.pages.join(', ')}`);
   assert.ok(r.up.frames > 100 && r.down.frames > 100, 'the passes went through the document');
+});
+
+test('going back over cached pages at the cache\'s cap: no page on screen or near it is evicted (the drawing always keeps up)', async () => {
+  // Steps smaller than the screen less a page: there is a moment when the next page is a screen
+  // ahead and the one before it is not yet on screen. Every drawing is in before the next step, so
+  // nothing is blank for want of time. What is checked, whatever the timing: no page on screen or
+  // within a screen of it is evicted (each eviction is seen as the cache trims, against the
+  // viewport of that moment), and none is blank right after a step. Before the fix, going back up,
+  // the cache's oldest page, a screen ahead, was evicted when the page beyond it arrived; it was
+  // drawn again before the next step here, but at 150 px a frame it came on screen first.
+  await L.page.evaluate(() => viewer().controller.goTo(0, 0, 0, false));
+  await idle('the first page');
+  const r = await L.page.evaluate(async () => {
+    const d = viewer();
+    const c = d.controller;
+    const s: HTMLElement = d.view.scroller;
+    const raf = (): Promise<number> => new Promise((r) => requestAnimationFrame(r));
+    const settle = async (): Promise<void> => {
+      for (let k = 0; k < 600 && c.pendingJobs() > 0; k++) await raf();
+      await raf();
+    };
+    const blankNow = (): number[] => {
+      const out: number[] = [];
+      const vis = c.visibleRange();
+      if (!vis) return out;
+      for (let i = vis.first; i <= vis.last; i++) {
+        const cov = c.visibleCoverage(i);
+        const el = d.view.pageElement(i);
+        if (!cov?.covered || !el || el.querySelectorAll('canvas.tfv-layer').length === 0) out.push(i);
+      }
+      return out;
+    };
+    const pitch = c.layout.box(1).y - c.layout.box(0).y;
+    const step = Math.max(20, Math.min(100, Math.floor((s.clientHeight - pitch) / 2)));
+    const page = c.layers(0).reduce((n: number, l: { bytes: number }) => n + l.bytes, 0);
+    // Over more pages than the cache holds, so that going back the pages ahead are its oldest.
+    const pages = Math.min(c.layout.count - 2, Math.ceil(c.cache.cap / Math.max(1, page)) + 3);
+    const span = pages * pitch;
+    // Evictions of pages on screen or within a screen of it, as they happen.
+    const cache = c.cache;
+    const trim = cache.trim.bind(cache);
+    const evictedNear: number[] = [];
+    cache.trim = () => {
+      const where = new Map<number, number>();
+      for (const id of cache.keys()) where.set(id, cache.get(id).index);
+      const out: number[] = trim();
+      const vp = d.view.viewport();
+      const near = c.layout.range(Math.max(0, vp.top - vp.height), vp.top + 2 * vp.height);
+      for (const id of out) {
+        const i = where.get(id)!;
+        if (near && i >= near.first && i <= near.last) evictedNear.push(i);
+      }
+      return out;
+    };
+    let steps = 0;
+    let blankSteps = 0;
+    const blank = new Set<number>();
+    const pass = async (to: number): Promise<void> => {
+      const dir = Math.sign(to - s.scrollTop);
+      for (;;) {
+        const before = s.scrollTop;
+        s.scrollTop = before + dir * step;
+        await raf();
+        steps++;
+        const b = blankNow();
+        if (b.length > 0) {
+          blankSteps++;
+          b.forEach((p) => blank.add(p));
+        }
+        await settle();
+        if (s.scrollTop === before || (dir > 0 ? s.scrollTop >= to : s.scrollTop <= to)) break;
+      }
+    };
+    try {
+      await pass(span); // down: the cache fills, oldest first
+      await pass(0); // back up: the pages ahead are the oldest
+      await pass(span); // and down again
+    } finally {
+      delete (cache as { trim?: unknown }).trim;
+    }
+    return { steps, blankSteps, blank: [...blank], evictedNear, step, pages, cap: c.cache.cap, evicted: c.cache.evicted };
+  });
+  console.log(`  back over cached pages: ${r.steps} steps of ${r.step} px over ${r.pages} pages; ${r.evictedNear.length} evictions near the screen, ${r.blankSteps} steps with a page on screen blank; cap ${(r.cap / 2 ** 20).toFixed(0)} MiB, evicted ${(r.evicted / 2 ** 20).toFixed(0)} MiB in all`);
+  assert.deepEqual(r.evictedNear, [], 'pages evicted while on screen or within a screen of it');
+  assert.equal(r.blankSteps, 0, `pages on screen blank right after a step: ${r.blank.join(', ')}`);
 });
 
 test('an edit replaces the visible part of its page with no blank or mixed frame (canvas sampled every frame)', async () => {
@@ -339,4 +427,88 @@ test('text layer, find in preview, internal and external links, inverse search',
   // A modifier-click's request: the session answers with the source line, the shell reveals it.
   const id = await L.page.evaluate(() => viewer().controller.inverseAt(3, 200, 300));
   await waitFor(L.page, 'the inverse reply', `[...document.querySelectorAll('[data-testid=preview-log-entry]')].some((e) => e.textContent === 'reply inverse #${id}')` as never, 10_000);
+});
+
+test('a display with another scale factor: the pages are drawn again at its scale, the cap follows, nothing blank', async () => {
+  await L.page.evaluate(() => viewer().controller.goTo(20, 0, 0, false));
+  await idle('page 21 shown');
+  // Every frame: pages on screen without pixels, and canvases that do not fit their page box (drawn
+  // or placed at the old ratio).
+  await L.page.evaluate(() => {
+    const d = viewer();
+    const w = window as unknown as Record<string, unknown>;
+    const frames: Array<{ dpr: number; blank: number[]; misfit: number }> = [];
+    w.__frames = frames;
+    w.__sampling = true;
+    const sample = (): void => {
+      if (!w.__sampling) return;
+      const c = d.controller;
+      const vis = c.visibleRange();
+      const blank: number[] = [];
+      let misfit = 0;
+      if (vis) {
+        for (let i = vis.first; i <= vis.last; i++) {
+          const el: HTMLElement | null = d.view.pageElement(i);
+          const canvases = el ? [...el.querySelectorAll('canvas.tfv-layer')] : [];
+          if (!c.visibleCoverage(i)?.covered || canvases.length === 0) blank.push(i);
+          const box = el?.getBoundingClientRect();
+          for (const cv of canvases) {
+            const r = cv.getBoundingClientRect();
+            if (box && (r.width > box.width + 1.5 || r.height > box.height + 1.5)) misfit++;
+          }
+        }
+      }
+      frames.push({ dpr: devicePixelRatio, blank, misfit });
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const cdp = await L.page.context().newCDPSession(L.page);
+  const state = (): Promise<{ dpr: number; layoutDpr: number; scale: number; cap: number; expected: number }> =>
+    L.page.evaluate(() => {
+      const c = viewer().controller;
+      const s: HTMLElement = viewer().view.scroller;
+      const screen = s.clientWidth * devicePixelRatio * s.clientHeight * devicePixelRatio * 4;
+      const expected = Math.round(Math.min(512 * 2 ** 20, Math.max(64 * 2 ** 20, 8 * screen)));
+      return { dpr: devicePixelRatio, layoutDpr: c.layout.dpr, scale: c.layout.scale, cap: c.cache.cap, expected };
+    });
+  const before = await state();
+  try {
+    // To a display at 1 (an external screen), a little scrolling there, and back to 2.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 1, mobile: false });
+    await waitFor(L.page, 'the layout at the new ratio', () => viewer().controller.layout.dpr === devicePixelRatio && devicePixelRatio === 1, 10_000);
+    await idle('drawn at ratio 1');
+    const at1 = await state();
+    await L.page.evaluate(async () => {
+      const s: HTMLElement = viewer().view.scroller;
+      const raf = (): Promise<number> => new Promise((r) => requestAnimationFrame(r));
+      for (let k = 0; k < 40; k++) {
+        s.scrollTop += 60;
+        await raf();
+      }
+    });
+    await idle('scrolled at ratio 1');
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await waitFor(L.page, 'the layout back at ratio 2', () => viewer().controller.layout.dpr === devicePixelRatio && devicePixelRatio === 2, 10_000);
+    await idle('drawn at ratio 2');
+    const at2 = await state();
+    const frames = await L.page.evaluate(() => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__sampling = false;
+      return w.__frames as Array<{ dpr: number; blank: number[]; misfit: number }>;
+    });
+    const blank = frames.filter((f) => f.blank.length > 0);
+    const misfit = frames.filter((f) => f.misfit > 0);
+    console.log(`  display change: ${frames.length} frames (${frames.filter((f) => f.dpr === 1).length} at ratio 1), ${blank.length} with a page blank, ${misfit.length} with a canvas larger than its page; scale ${before.scale.toFixed(3)} → ${at1.scale.toFixed(3)} → ${at2.scale.toFixed(3)}, cap ${(before.cap / 2 ** 20).toFixed(0)} → ${(at1.cap / 2 ** 20).toFixed(0)} → ${(at2.cap / 2 ** 20).toFixed(0)} MiB`);
+    assert.equal(at1.layoutDpr, 1);
+    assert.ok(Math.abs(at1.scale * 2 - before.scale) < 1e-9, 'drawn at half the scale');
+    assert.equal(at1.cap, at1.expected, 'the cap follows the screen');
+    assert.equal(at2.scale, before.scale);
+    assert.equal(at2.cap, at2.expected);
+    assert.equal(blank.length, 0, `frames with a page blank: pages ${[...new Set(blank.flatMap((f) => f.blank))].join(', ')}`);
+    assert.equal(misfit.length, 0, 'frames with a canvas larger than its page');
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
+    await cdp.detach().catch(() => undefined);
+  }
 });

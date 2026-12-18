@@ -11,10 +11,29 @@
  * then the shell's own bookkeeping.
  */
 
-import type { ClientMessage, Diagnostic, EngineName, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
-import type { CoreState, MenuCommand, ProjectInfo, RendererSettings, TexforgeApi } from '../shared/api.ts';
-import { describeFormat } from '../shared/text-format.ts';
+import type { ClientMessage, Diagnostic, FileChange, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
+import {
+  SIDEBAR_WIDTH,
+  type CoreState,
+  type FileEntry,
+  type FileOpResult,
+  type FileTarget,
+  type MainSource,
+  type MenuCommand,
+  type ProjectInfo,
+  type RendererSettings,
+  type RunSwitch,
+  type TexforgeApi,
+} from '../shared/api.ts';
+import { isUnder, movedPath } from '../shared/file-names.ts';
+import { mayFallBack, preambleKey, runNeedInLog, runNeedOf, type RunNeed } from '../shared/engine-fallback.ts';
+import { automaticEngine, ENGINE_NAMES } from '../shared/engine-menu.ts';
+import { sessionFactsOf } from '../shared/report.ts';
+import { engineForFile, engineInfo, isTexSource, pathKey, resolveRoot, texFacts, wantsDeep, type TexFacts } from '../shared/standalone.ts';
+import { decodeText, describeFormat } from '../shared/text-format.ts';
 import { append, clear, h } from './dom.ts';
+import { documentApiOf, type DocumentApi } from './document-api.ts';
+import { DocumentSessions } from './document-sessions.ts';
 import { fileBytes } from './edits.ts';
 import { HeldDiagnostics } from './held-diagnostics.ts';
 import { Notices } from './notices.ts';
@@ -22,6 +41,7 @@ import { currentSection, effectiveWrap, headingText, type CursorHit } from './ou
 import type { EditorPane, EditorPaneFactory, PreviewPane, PreviewPaneFactory } from './panes.ts';
 import type { SessionLink } from './session-link.ts';
 import { ShellExtras } from './extras.ts';
+import { firstError, PreviewProgress } from './preview-progress.ts';
 import { Sidebar } from './sidebar.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
@@ -31,7 +51,33 @@ export interface ShellFactories {
   preview: PreviewPaneFactory;
 }
 
-const ENGINE_NAMES: Record<EngineName, string> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', pdftex: 'pdfTeX', luatex: 'LuaTeX' };
+type EngineFields = Pick<ProjectInfo, 'engine' | 'engineSource' | 'engineFound'>;
+
+/** The engine a project or document is typeset with, and why; the optional fields only when set. */
+function engineOf(x: EngineFields): EngineFields {
+  return { engine: x.engine, engineSource: x.engineSource, ...(x.engineFound ? { engineFound: x.engineFound } : {}) };
+}
+
+/** A document of a project, as the window's maps of engines runs asked for key it. */
+const runKey = (root: string, file: FileId): string => `${root}\n${file}`;
+
+/** The switch main remembers for `file` from an earlier window (`ProjectInfo.runEngines`), paths compared as the disk does. */
+function rememberedRun(info: ProjectInfo, file: FileId): RunSwitch | undefined {
+  const k = pathKey(file);
+  for (const [f, run] of Object.entries(info.runEngines ?? {})) if (pathKey(f) === k) return run;
+  return undefined;
+}
+
+/** `keys` (of `runKey`) for documents under the entry `from` of `root`, as they are after it became `to`. */
+function movedRunKeys<V>(entries: Iterable<[string, V]>, root: string, from: FileId, to: FileId): Array<[string, V]> {
+  const out: Array<[string, V]> = [];
+  for (const [k, v] of entries) {
+    const file = k.startsWith(`${root}\n`) ? k.slice(root.length + 1) : null;
+    const next = file === null ? null : movedPath(file, from, to);
+    out.push([next === null ? k : runKey(root, next), v]);
+  }
+  return out;
+}
 
 /** Request ids the shell uses (forward search, export); the preview counts its own from 1. */
 const FIRST_SHELL_ID = 1_000_000;
@@ -40,12 +86,16 @@ const FOLLOW_GAP_MS = 300;
 /** A cursor move this soon (ms) after an inverse search put it there is not followed. */
 const REVEAL_QUIET_MS = 1000;
 
+/** The bytes a rename gives the session of files not open (#moved); past this, it reads them from disk. */
+const MOVED_BYTES = 64 * 1024 * 1024;
+
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 const REVEAL_LABEL = mac ? 'Show in Finder' : /Win/i.test(typeof navigator !== 'undefined' ? navigator.platform : '') ? 'Show in Explorer' : 'Show in Folder';
 
 export class Shell {
   readonly #api: TexforgeApi;
-  readonly #link: SessionLink;
+  /** A session for each document the window keeps; the shown one's talks to the panes. */
+  readonly #sessions: DocumentSessions;
   readonly #factories: ShellFactories;
   #settings!: RendererSettings;
   #project: ProjectInfo | null = null;
@@ -60,9 +110,13 @@ export class Shell {
   #previewEl!: HTMLElement;
   #welcome!: HTMLElement;
   #sidebar!: Sidebar;
+  /** The side bar's right edge, dragged to change its width (`ui.sidebarWidth`). */
+  #sidebarEdge!: HTMLElement;
   #status!: StatusBar;
   #notices!: Notices;
   #presenter!: StatusPresenter;
+  /** What the preview says while it has no page (preview-progress.ts). */
+  #progress!: PreviewProgress;
   #editor!: EditorPane;
   /** The command registry's toolbar, Log panel, palettes and keys (extras.ts). */
   #extras: ShellExtras | null = null;
@@ -92,8 +146,8 @@ export class Shell {
   #followForward = new Set<number>();
   #followTimer: ReturnType<typeof setTimeout> | null = null;
   #followSentAt = -Infinity;
-  /** The cursor's line when it was last followed, or last rested (`file:line`). */
-  #followLine: string | null = null;
+  /** Where the cursor was when it was last followed, or last rested (`file:offset`). */
+  #followAt: string | null = null;
   /** When the editor last revealed a place the preview pointed at (inverse search). */
   #revealedAt = -Infinity;
   /** The top of each outline heading on its page, found by its text (measured for the cursor's page when the cursor rests). */
@@ -110,37 +164,94 @@ export class Shell {
   /** The text the session has of each file whose tab was closed (it follows the disk for them: #closedChanged). */
   readonly #closedTexts = new Map<FileId, string>();
   #problemsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The project as main last sent it; `#project` is the same with the document the window typesets. */
+  #fromMain: ProjectInfo | null = null;
+  /**
+   * The document the window typesets (docs/01 §4): main's choice when the project opens, then the
+   * document of its own whose tab was last shown (#considerDocument). `facts`: what the window
+   * read from it, for its engine when the project's settings change; null for main's choice.
+   */
+  #document: ({ main: FileId; mainSource: MainSource; facts: TexFacts | null } & EngineFields) | null = null;
+  /**
+   * Engines a run asked for (#checkRun, shared/engine-fallback.ts), by project and document
+   * (`runKey`): in place of the automatic choice of pdfTeX while the window lives, made here or
+   * taken from main's memory of an earlier window (#afterRuns). Each document is switched once,
+   * until the switch is forgotten.
+   */
+  readonly #runEngines = new Map<string, EngineFields>();
+  /** The errors #checkRun last read for each document, so that the same ones are not read again (nor their log fetched). */
+  readonly #runChecked = new Map<string, string>();
+  /** Documents whose switch remembered by main this window has forgotten (main is told; its project may still carry it). */
+  readonly #runForgotten = new Set<string>();
+  /** The tab #considerDocument last looked at, and its timer for a file being edited into a document. */
+  #consideredTab: FileId | null = null;
+  #documentTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly #documents: DocumentApi;
   /** The programs notice (#offerPrograms): what it says, and whether the user closed it. */
   #programsShown = '';
   #programsDismissed = false;
   /** Outside paths whose notice the user closed (shown again for a new path). */
   #outsideDismissed = new Set<string>();
   #outsideShown = '';
+  /** The files the side bar lists (main's listing, as last asked for). */
+  #listing: FileEntry[] = [];
 
-  constructor(api: TexforgeApi, link: SessionLink, factories: ShellFactories) {
+  constructor(api: TexforgeApi, links: (slot: number) => SessionLink, factories: ShellFactories) {
     this.#api = api;
-    this.#link = link;
+    this.#documents = documentApiOf(api);
     this.#factories = factories;
+    const made = new Map<number, SessionLink>();
+    this.#sessions = new DocumentSessions({
+      link: (slot) => {
+        let l = made.get(slot);
+        if (!l) made.set(slot, (l = links(slot)));
+        return l;
+      },
+      connect: (slot) => this.#api.core.connect(slot),
+      disconnect: (slot) => this.#api.core.disconnect(slot),
+      deliver: (m) => this.#receive(m),
+      buffers: () =>
+        this.#editor
+          .buffers()
+          .filter((b) => b.version > 0)
+          .map((b) => ({ file: b.file, version: b.version, text: fileBytes(b.text, b.format) })),
+      buffer: (file) => {
+        const b = this.#editor.buffers().find((x) => x.file === file);
+        return b ? { version: b.version, text: fileBytes(b.text, b.format) } : null;
+      },
+      view: () => {
+        this.#view = { ...this.#view, follow: this.#preview.follow };
+        return this.#view.cursor || this.#view.pages ? this.#view : null;
+      },
+      changed: () => {
+        this.#epochAtChange = this.#epoch;
+      },
+      switched: () => this.#documentSwitched(),
+      shown: (slot) => this.#api.core.show(slot),
+      restarted: () => this.#status.set('message', 'The typesetter restarted; your text is safe', '', { 'data-reopened': String(Date.now()) }),
+      top: () => this.#view.pages?.first ?? null,
+      goTo: (page) => this.#preview.goToPage(page),
+    });
   }
 
   async start(root: HTMLElement): Promise<void> {
     this.#settings = await this.#api.settings.get();
     this.#build(root);
 
-    this.#api.on('project', (info) => void this.#setProject(info));
+    this.#api.on('project', (info) => void this.#projectFromMain(info));
     this.#api.on('command', (cmd) => void this.#command(cmd));
     this.#api.on('core-state', (s) => this.#coreState(s));
+    this.#api.on('release-session', (slot) => this.#sessions.release(slot));
     this.#api.on('settings', (s) => this.#applySettings(s));
     this.#api.on('files-changed', (c) => void this.#filesChanged(c.paths, c.listing));
     this.#api.on('open-file', (file) => void this.#projectReady.then(() => this.#openFile(file)));
+    // Help → Report a Problem… (main/report.ts): the document, its engine and the errors shown
+    this.#api.on('session-facts-wanted', ({ nonce }) => this.#api.commands.sessionFacts(nonce, sessionFactsOf(this.#project, this.#diagnostics.shown, this.#lastStatus)));
+    this.#api.on('update-available', (u) => this.#offerUpdate(u.version, u.current));
     this.#api.on('save-and-close', () => {
       void this.#save(null, false).then((ok) => {
         if (ok) this.#api.window.closeAfterSave();
       });
-    });
-    this.#link.on((e) => {
-      if (e.kind === 'connected') this.#openSession(e.reason);
-      else this.#receive(e.message);
     });
     // Autosave when the window loses focus (docs/09 §7), if that is the mode.
     window.addEventListener('blur', () => {
@@ -148,7 +259,7 @@ export class Shell {
     });
 
     const project = await this.#api.project.current();
-    if (project) await this.#setProject(project);
+    if (project) await this.#projectFromMain(project);
     else await this.#showWelcome();
   }
 
@@ -162,22 +273,38 @@ export class Shell {
       lineOf: (d) => (d.file && d.line !== undefined ? this.#editor.lineNow(d.file, d.line, d.version) : d.line),
       tabChanged: (tab) => this.#saveSettings({ ui: { ...this.#settings.ui, sidebarTab: tab } }),
       problemExtra: (d) => this.#extras?.problemExtra(d) ?? null,
+      fileMenu: (t) => void this.#fileMenu(t),
+      rename: (path, name) => this.#renameEntry(path, name),
+      trash: (t) => void this.#trashEntry(t.path),
     });
     this.#sidebar.select(this.#settings.ui.sidebarTab, false);
     this.#status = new StatusBar();
     this.#notices = new Notices();
     this.#presenter = new StatusPresenter((w) => this.#showWords(w));
+    this.#progress = new PreviewProgress(
+      {
+        show: (view) => this.#preview?.progress?.(view),
+        problems: () => void this.#command('show-problems'),
+        log: () => this.#extras?.showLog(firstError(this.#diagnostics.shown)),
+      },
+      { hidden: () => document.hidden },
+    );
+    document.addEventListener('visibilitychange', () => this.#progress.visibility());
     this.#editorEl = h('section', { class: 'pane editor-pane', 'data-testid': 'editor-pane' });
     this.#previewEl = h('section', { class: 'pane preview-pane', 'data-testid': 'preview-pane' });
     const splitter = h('div', { class: 'splitter', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize', tabindex: 0, 'data-testid': 'splitter' });
     this.#panes = h('main', { class: 'panes' }, this.#editorEl, splitter, this.#previewEl);
-    this.#column = h('div', { class: 'column' }, this.#notices.element, this.#panes);
+    // the welcome screen takes the panes' place, under the same notices (an update offered while
+    // only it is open: main/updates.ts), which stay when a project opens in the window
     this.#welcome = h('div', { class: 'welcome', 'data-testid': 'welcome', hidden: true });
-    this.#workspace = h('div', { class: 'workspace' }, this.#sidebar.element, this.#column, this.#welcome);
+    this.#column = h('div', { class: 'column' }, this.#notices.element, this.#panes, this.#welcome);
+    this.#sidebarEdge = h('div', { class: 'sidebar-edge', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Side bar width', tabindex: 0, 'data-testid': 'sidebar-edge' });
+    this.#workspace = h('div', { class: 'workspace' }, this.#sidebar.element, this.#sidebarEdge, this.#column);
     this.#app = h('div', { class: 'app', 'data-testid': 'app' }, this.#workspace, this.#status.element);
     root.append(this.#app);
     this.#applyLayout();
     this.#wireSplitter(splitter);
+    this.#wireSidebarEdge(this.#sidebarEdge);
 
     this.#editor = this.#factories.editor({
       send: (m) => {
@@ -195,8 +322,8 @@ export class Shell {
       closeTab: (file) => void this.#closeTab(file),
       cursor: (file, line) => {
         this.#cursor = { file, line };
-        // (where the cursor rests, typing included: moving on the same line is not followed)
-        this.#followLine = `${file}:${line}`;
+        // (where the cursor rests, typing included: the session follows an edit itself)
+        this.#followAt = this.#cursorPlace() ?? `${file}:${line}`;
         this.#updateCurrentSection();
         this.#followCursorQuietly();
       },
@@ -212,6 +339,7 @@ export class Shell {
       reveal: (file, line, column) => void this.#revealFromPreview(file, line, column),
       openExternal: (url) => void this.#openExternal(url),
       mapLine: (file, line, from, to) => this.#editor.mapLine(file, line, from, to),
+      pagesShown: (state) => this.#progress.pages(state),
     });
     this.#editor.mount(this.#editorEl);
     this.#preview.mount(this.#previewEl);
@@ -235,6 +363,8 @@ export class Shell {
   #applyLayout(): void {
     const ui = this.#settings.ui;
     this.#sidebar.element.hidden = !ui.sidebar || this.#project === null;
+    this.#sidebarEdge.hidden = this.#sidebar.element.hidden;
+    this.#sidebar.element.style.flexBasis = `${ui.sidebarWidth ?? SIDEBAR_WIDTH.default}px`;
     this.#panes.classList.toggle('swapped', ui.swapped);
     this.#editorEl.style.flexBasis = `${(ui.split * 100).toFixed(2)}%`;
     this.#app.classList.toggle('night', ui.previewTheme === 'night');
@@ -310,6 +440,45 @@ export class Shell {
     });
   }
 
+  /** The side bar's edge: drag it, or the arrow keys when it has the focus; a double click gives the default width back. */
+  #wireSidebarEdge(edge: HTMLElement): void {
+    const clamp = (w: number): number => {
+      // never more than half the window, so that the panes keep their room
+      const most = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, this.#workspace.clientWidth / 2));
+      return Math.round(Math.min(most, Math.max(SIDEBAR_WIDTH.min, w)));
+    };
+    const set = (w: number, save: boolean): void => {
+      this.#settings.ui = { ...this.#settings.ui, sidebarWidth: clamp(w) };
+      this.#applyLayout();
+      if (save) this.#saveSettings({ ui: this.#settings.ui });
+    };
+    let dragging = false;
+    edge.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      dragging = true;
+      edge.setPointerCapture(ev.pointerId);
+      this.#app.classList.add('resizing');
+    });
+    edge.addEventListener('pointermove', (ev) => {
+      if (dragging) set(ev.clientX - this.#sidebar.element.getBoundingClientRect().left, false);
+    });
+    const end = (): void => {
+      if (!dragging) return;
+      dragging = false;
+      this.#app.classList.remove('resizing');
+      this.#saveSettings({ ui: this.#settings.ui });
+    };
+    edge.addEventListener('pointerup', end);
+    edge.addEventListener('pointercancel', end);
+    edge.addEventListener('dblclick', () => set(SIDEBAR_WIDTH.default, true));
+    edge.addEventListener('keydown', (ev) => {
+      const step = ev.key === 'ArrowLeft' ? -10 : ev.key === 'ArrowRight' ? 10 : 0;
+      if (!step) return;
+      ev.preventDefault();
+      set(this.#sidebar.element.getBoundingClientRect().width + step, true);
+    });
+  }
+
   #saveSettings(patch: Partial<RendererSettings>): void {
     this.#settings = { ...this.#settings, ...patch };
     if (this.#settingsTimer) clearTimeout(this.#settingsTimer);
@@ -320,8 +489,10 @@ export class Shell {
   }
 
   async #showWelcome(): Promise<void> {
-    this.#column.hidden = true;
+    // only the notices and the welcome show in the column (styles.css), not the panes nor the Log
+    this.#column.classList.add('welcoming');
     this.#sidebar.element.hidden = true;
+    this.#sidebarEdge.hidden = true;
     this.#welcome.hidden = false;
     clear(this.#welcome);
     const recent = await this.#api.project.recent();
@@ -340,21 +511,211 @@ export class Shell {
         : null,
     );
     this.#status.set('phase', '');
+    this.#api.commands.docEngine(null);
+    this.#progress.document(undefined);
   }
 
   // ---------------------------------------------------------------- project and session
+
+  /**
+   * Main sent the project (opened, or its settings or grants changed). A new project starts with
+   * main's document; the same one keeps the document the window shows, whose engine follows
+   * `.texforge.toml` (its own `[engines]` entry, then `[project] engine`).
+   */
+  async #projectFromMain(info: ProjectInfo): Promise<void> {
+    const same = this.#fromMain?.root === info.root;
+    this.#fromMain = info;
+    const d = this.#document;
+    const keep = same && d !== null && info.main !== null && d.main !== info.main && d.facts !== null;
+    const file = keep ? d!.main : info.main;
+    const e = keep ? engineInfo(engineForFile(d!.facts!, info.askedEngines, d!.main)) : engineOf(info);
+    // a switch main remembers from an earlier window is judged by the document's preamble now
+    // (#afterRuns), read only then; the window may have moved on meanwhile
+    let preamble: string | null = null;
+    if (file !== null && this.#runToJudge(info, file, e)) {
+      const text = await this.#documentText(file);
+      if (this.#fromMain !== info) return;
+      if (this.#document !== d) return this.#projectFromMain(info);
+      preamble = text === null ? null : preambleKey(text);
+    }
+    if (file === null) this.#document = null;
+    else if (keep) this.#document = { main: d!.main, mainSource: d!.mainSource, facts: d!.facts, ...this.#afterRuns(info, d!.main, e, preamble) };
+    else this.#document = { main: file, mainSource: info.mainSource, ...this.#afterRuns(info, file, e, preamble), facts: null };
+    await this.#setProject(this.#shown(info));
+  }
+
+  /** The switch main remembers for the document, when this window has still to judge it (#afterRuns). */
+  #runToJudge(info: ProjectInfo, file: FileId, e: EngineFields): RunSwitch | undefined {
+    const key = runKey(info.root, file);
+    if (!mayFallBack(e.engine, e.engineSource) || this.#runEngines.has(key) || this.#runForgotten.has(key)) return undefined;
+    return rememberedRun(info, file);
+  }
+
+  /**
+   * An automatic choice of pdfTeX gives way to the engine a run of the document asked for: one
+   * this window switched to (#checkRun), or one main remembers from an earlier window, taken only
+   * while the document's preamble is what it was then (`preamble`, its `preambleKey` now). A
+   * switch is forgotten, here and in main, when the user names an engine for the document (its
+   * `[engines]` entry, as Typeset → Engine writes it, `[project] engine`, a `% !TeX program` line)
+   * or its preamble asks for one itself; and a remembered one when the preamble has changed, which
+   * may no longer need it: the automatic choice is tried again, and a run that still needs the
+   * engine switches again.
+   */
+  #afterRuns(info: ProjectInfo, file: FileId, e: EngineFields, preamble: string | null): EngineFields {
+    const key = runKey(info.root, file);
+    const kept = this.#runForgotten.has(key) ? undefined : rememberedRun(info, file);
+    if (!mayFallBack(e.engine, e.engineSource)) {
+      if (this.#runEngines.has(key) || kept) this.#forgetRun(info.root, file);
+      return e;
+    }
+    const live = this.#runEngines.get(key);
+    if (live) return live;
+    if (!kept) return e;
+    if (preamble !== kept.preamble) {
+      this.#forgetRun(info.root, file);
+      return e;
+    }
+    const fields: EngineFields = { engine: kept.engine, engineSource: 'run', engineFound: kept.found };
+    this.#runEngines.set(key, fields);
+    return fields;
+  }
+
+  /** Forget the document's switch, here and in main's memory. */
+  #forgetRun(root: string, file: FileId): void {
+    const key = runKey(root, file);
+    this.#runEngines.delete(key);
+    this.#runChecked.delete(key);
+    this.#runForgotten.add(key);
+    void this.#api.project.runEngine(file, null).catch(() => undefined);
+  }
+
+  /** Remember the switch #checkRun made, for the next window, with the document's preamble as it is now. */
+  async #rememberRun(file: FileId, need: RunNeed): Promise<void> {
+    const text = await this.#documentText(file);
+    if (text === null) return;
+    await this.#api.project.runEngine(file, { engine: need.engine, found: need.found, preamble: preambleKey(text) }).catch(() => undefined);
+  }
+
+  /** A document's text: its buffer's if it is open, else the disk's; null if it cannot be read. */
+  async #documentText(file: FileId): Promise<string | null> {
+    const open = this.#editor.buffers().find((b) => b.file === file);
+    if (open) return open.text;
+    return this.#api.fs.read(file).then((r) => r.text, () => null);
+  }
+
+  /** The facts with what the preamble's class and packages need, which main reads (`TexFacts.deep`). */
+  async #withNeeds(file: FileId, facts: TexFacts): Promise<TexFacts> {
+    if (!wantsDeep(facts)) return facts;
+    try {
+      return { ...facts, deep: await this.#api.project.engineNeeds(file, facts.loads) };
+    } catch {
+      return { ...facts, deep: null };
+    }
+  }
+
+  /** Main's project with the document the window typesets as its main file and engine. */
+  #shown(info: ProjectInfo): ProjectInfo {
+    const d = this.#document;
+    if (!d) return info;
+    const { engineFound: _f, ...rest } = info;
+    return { ...rest, main: d.main, mainSource: d.mainSource, ...engineOf(d) };
+  }
+
+  /**
+   * The tab on screen changed, or its text did (then after a pause): if it is a document of its
+   * own other than the one typeset, typeset it instead (docs/01 §4). A part of a document (a
+   * chapter, macros, a .bib) leaves the document as it is, unless a `% !TeX root` line names
+   * another document of the project.
+   */
+  #considerDocument(file: FileId | null): void {
+    if (this.#documentTimer) clearTimeout(this.#documentTimer);
+    this.#documentTimer = null;
+    const tabChanged = file !== this.#consideredTab;
+    this.#consideredTab = file;
+    if (!file || !this.#fromMain || !isTexSource(file) || file === this.#document?.main) return;
+    const now = (): void => {
+      const b = this.#editor.buffers().find((x) => x.file === file);
+      if (b && this.#editor.active === file) void this.#chooseDocument(file, b.text);
+    };
+    if (tabChanged) now();
+    else this.#documentTimer = setTimeout(now, 800);
+  }
+
+  async #chooseDocument(file: FileId, text: string): Promise<void> {
+    const info = this.#fromMain;
+    if (!info) return;
+    let target = file;
+    let facts = texFacts(text);
+    if (facts.root !== null) {
+      const root = resolveRoot(file, facts.root);
+      if (root === null || !isTexSource(root)) return;
+      if (root !== file) {
+        if (root === this.#document?.main) return;
+        target = root;
+        const open = this.#editor.buffers().find((b) => b.file === root);
+        let rootText = open?.text;
+        if (rootText === undefined) {
+          try {
+            rootText = (await this.#api.fs.read(root)).text;
+          } catch {
+            return;
+          }
+        }
+        facts = texFacts(rootText);
+        if (facts.root !== null && resolveRoot(root, facts.root) !== root) return;
+      }
+    }
+    if (facts.kind === 'part' || target === this.#document?.main || this.#fromMain !== info) return;
+    const targetText = target === file ? text : null;
+    facts = await this.#withNeeds(target, facts);
+    if (target === this.#document?.main || this.#fromMain !== info) return;
+    const e = engineForFile(facts, info.askedEngines, target);
+    let preamble: string | null = null;
+    if (this.#runToJudge(info, target, engineInfo(e))) {
+      const t = targetText ?? (await this.#documentText(target));
+      if (target === this.#document?.main || this.#fromMain !== info) return;
+      preamble = t === null ? null : preambleKey(t);
+    }
+    this.#document = { main: target, mainSource: 'opened', facts, ...this.#afterRuns(info, target, engineInfo(e), preamble) };
+    if (e.unsupported !== null) this.#status.set('message', `${target}: "% !TeX program = ${e.unsupported}" is not supported; using ${ENGINE_NAMES[e.engine]}`);
+    void this.#api.project.showDocument(target).catch(() => undefined);
+    await this.#setProject(this.#shown(info));
+  }
+
+  /**
+   * Tell main what the status bar shows, for Typeset → Engine: the document, its engine and why,
+   * and what *Automatic* would give it (shared/engine-menu.ts), which, when the engine is the
+   * document's own entry, needs the document's facts.
+   */
+  async #tellEngine(info: ProjectInfo): Promise<void> {
+    const file = info.main;
+    if (file === null) return this.#api.commands.docEngine(null);
+    let automatic = automaticEngine(info, info.askedEngines, this.#document?.main === file ? this.#document.facts : null);
+    if (automatic === null) {
+      let text = this.#editor.buffers().find((b) => b.file === file)?.text;
+      if (text === undefined) text = await this.#api.fs.read(file).then((r) => r.text, () => '');
+      const facts = await this.#withNeeds(file, texFacts(text));
+      if (this.#project !== info) return;
+      automatic = automaticEngine(info, info.askedEngines, facts);
+    }
+    this.#api.commands.docEngine({ file, ...engineOf(info), automatic: automatic! });
+  }
 
   async #setProject(info: ProjectInfo): Promise<void> {
     const before = this.#project;
     const same = before?.root === info.root;
     this.#project = info;
+    this.#progress.document(info.main ? `${info.root}\n${info.main}` : null);
+    this.#documents.show(info);
     this.#extras?.projectChanged(info.root);
     document.title = `${info.name} — TeXforge`;
     this.#welcome.hidden = true;
-    this.#column.hidden = false;
+    this.#column.classList.remove('welcoming');
     this.#applyLayout();
     this.#sidebar.setAppProblems(info.warnings);
-    this.#status.set('engine', ENGINE_NAMES[info.engine], `${ENGINE_NAMES[info.engine]} (from ${info.engineSource === 'toml' ? '.texforge.toml' : info.engineSource === 'magic' ? 'a % !TeX program line' : 'the default'}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine });
+    const engineFrom = { 'toml-file': '.texforge.toml, for this file', toml: '.texforge.toml', magic: 'a % !TeX program line', plain: 'plain TeX: it ends with \\bye', package: `${info.engineFound ?? 'a package'} in the preamble`, pstricks: `${info.engineFound ?? 'PSTricks'} in the preamble, which needs DVI and dvips`, run: `the last run: ${info.engineFound ?? 'a package'} needs it`, default: 'the default' }[info.engineSource];
+    this.#status.set('engine', ENGINE_NAMES[info.engine], `${info.main ?? 'No document'}: ${ENGINE_NAMES[info.engine]} (from ${engineFrom}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine, 'data-document': info.main ?? '' });
+    void this.#tellEngine(info);
     this.#showWrap();
     if (info.build.nativePrograms) this.#notices.close('programs');
     if (!same) {
@@ -365,18 +726,23 @@ export class Shell {
         this.#showDiagnostics(-1);
       }
     }
+    if (info.wantsPrograms && (!same || before?.wantsPrograms !== info.wantsPrograms)) this.#askPrograms(`This project wants to run programs on your computer: ${info.wantsPrograms}`);
     this.#offerOutside();
     if (same) {
-      // Settings changed (.texforge.toml edited, a trust grant). Wrap settings reach the editor
-      // through its own `project` listener; a new main file, engine or build settings need a
-      // fresh session, on a fresh port, so that epochs keep increasing (session-link.ts).
-      const restart = before!.main !== info.main || before!.engine !== info.engine || JSON.stringify(before!.build) !== JSON.stringify(info.build);
-      if (restart) this.#api.core.connect();
+      // Settings changed (.texforge.toml edited, a trust grant), or the window typesets another
+      // document. Wrap settings reach the editor through its own `project` listener; another
+      // document is shown from its own session, kept or new, and other engine or build settings
+      // need a new session (document-sessions.ts).
+      if (before!.main !== info.main) {
+        this.#sidebar.setMain(info.main);
+        if (info.main) this.#notices.close('no-main');
+      }
+      this.#typeset();
       return;
     }
+    this.#sessions.clear();
     this.#projectReady = (async () => {
-      const files = await this.#api.project.files();
-      this.#sidebar.setFiles(files, info.main);
+      await this.#refreshFiles();
       if (info.main) {
         this.#notices.close('no-main');
         await this.#openFile(info.main);
@@ -390,31 +756,34 @@ export class Shell {
       }
     })();
     await this.#projectReady;
-    this.#api.core.connect();
+    this.#typeset();
   }
 
-  /** A port to the core arrived: open the session, then hand it every edited buffer. */
-  #openSession(reason: 'connect' | 'restart'): void {
+  /** Typeset the window's document: from its session, kept or new (document-sessions.ts). */
+  #typeset(): void {
     const p = this.#project;
-    if (!p || !p.main || !this.#link.connected) return;
-    this.#send({ type: 'open', root: p.root, main: p.main, engine: p.engine, settings: p.build });
-    // The session reads unedited files from disk (as version 0). Buffers that have been changed
-    // since they were read go whole, at their current version.
-    const changes = this.#editor
-      .buffers()
-      .filter((b) => b.version > 0)
-      .map((b) => ({ file: b.file, version: b.version, text: fileBytes(b.text, b.format) }));
-    if (changes.length > 0) {
-      this.#epochAtChange = this.#epoch;
-      this.#send({ type: 'files', changes });
-    }
-    this.#view = { ...this.#view, follow: this.#preview.follow };
-    if (this.#view.cursor || this.#view.pages) this.#send(this.#view);
-    if (reason === 'restart') this.#status.set('message', 'The typesetter restarted; your text is safe', '', { 'data-reopened': String(Date.now()) });
+    if (p?.main) this.#sessions.show({ root: p.root, main: p.main, engine: p.engine, build: p.build });
+  }
+
+  /**
+   * Another document is shown, from its own session: what the panes hold of the last one outside
+   * the session's messages goes (the messages that follow clear the pages, outline and links).
+   */
+  #documentSwitched(): void {
+    this.#diagnostics.reset();
+    this.#showDiagnostics(-1);
+    this.#labels.clear();
+    this.#lastStatus = null;
+    this.#cursorHit = null;
+    this.#headingTops = [];
+    this.#outlineGen++;
+    this.#notices.close('session-failed');
+    this.#extras?.documentChanged();
+    this.#progress.switched();
   }
 
   #send(m: ClientMessage): void {
-    this.#link.send(m);
+    this.#sessions.send(m);
   }
 
   #receive(m: SessionMessage): void {
@@ -459,6 +828,12 @@ export class Shell {
         break;
       case 'page':
         this.#labels.set(m.index, m.label);
+        if (this.#diagnostics.progress(m)) this.#showDiagnostics(this.#diagnosticsEpoch);
+        break;
+      case 'invalidated':
+      case 'sync':
+        // How far the newest run has come: a diagnostic kept through it that it has passed goes.
+        if (this.#diagnostics.progress(m)) this.#showDiagnostics(this.#diagnosticsEpoch);
         break;
       case 'inverse':
         if (m.file) void this.#revealFromPreview(m.file, m.line, m.column);
@@ -474,8 +849,8 @@ export class Shell {
 
   /**
    * Show the diagnostics as they are to be shown now: in the editor (markers, underlines) and in
-   * Problems, from one list, which keeps through a run what the session's rollback leaves out
-   * (held-diagnostics.ts).
+   * Problems, from one list, which keeps what the session's rollback leaves out until the run
+   * has passed it (held-diagnostics.ts).
    */
   /** A new warning waits a moment before it is shown (held-diagnostics.ts): show it when it is due. */
   #diagnosticsDue(): void {
@@ -495,6 +870,7 @@ export class Shell {
     this.#editor.receive({ type: 'diagnostics', epoch, from: 0, items });
     this.#sidebar.setSessionProblems(items, true);
     this.#extras?.problemsShown(items);
+    this.#progress.errors(items);
     this.#offerOutside();
   }
 
@@ -505,7 +881,50 @@ export class Shell {
     this.#status.attrs('phase', { 'data-phase': m.phase, 'data-epoch': String(this.#epoch) });
     if (m.ms?.keystrokeToPage !== undefined) this.#status.attrs('phase', { 'data-ms': String(m.ms.keystrokeToPage) });
     this.#presenter.update(describeStatus(m, this.#project?.engine));
+    this.#progress.status(m, this.#project?.engine);
     this.#firstMinute(m);
+    void this.#checkRun(m);
+  }
+
+  /**
+   * A run of the document under pdfTeX, its engine chosen automatically, ended with a message
+   * that it needs LuaTeX or XeTeX (shared/engine-fallback.ts: the run's errors, then its log):
+   * typeset it with that engine instead, once, and say why. An engine named by `.texforge.toml`
+   * or a `% !TeX program` line is never replaced.
+   */
+  async #checkRun(m: Status): Promise<void> {
+    if (m.phase !== 'settled' && m.phase !== 'failed') return;
+    const info = this.#project;
+    const d = this.#document;
+    if (!info || !d || info.main !== d.main || !mayFallBack(info.engine, info.engineSource)) return;
+    const key = runKey(info.root, d.main);
+    if (this.#runEngines.has(key)) return;
+    const errors = this.#diagnostics.session.filter((x) => x.severity === 'error');
+    const seen = `${m.phase}\n${errors.map((e) => `${e.file ?? ''}:${e.line ?? ''}:${e.message}`).join('\n')}`;
+    if (errors.length === 0 || this.#runChecked.get(key) === seen) return;
+    this.#runChecked.set(key, seen);
+    let need = runNeedOf(errors);
+    if (!need && (m.phase === 'failed' || errors.some((e) => e.message.startsWith('Undefined control sequence')))) {
+      const log = await this.#extras?.engineLog(m.phase === 'failed');
+      if (this.#project !== info || this.#document !== d) return;
+      need = log ? runNeedInLog(log) : null;
+    }
+    if (!need || this.#runEngines.has(key)) return;
+    const fields: EngineFields = { engine: need.engine, engineSource: 'run', engineFound: need.found };
+    this.#runEngines.set(key, fields);
+    this.#runForgotten.delete(key);
+    this.#document = { ...d, ...fields };
+    // remembered by main for the next window on the project, with the preamble it was asked for
+    void this.#rememberRun(d.main, need);
+    const now = ENGINE_NAMES[need.engine];
+    this.#notices.show({
+      id: 'engine-run',
+      tone: 'info',
+      text: `${d.main} needs ${now}: ${ENGINE_NAMES[info.engine]} stopped with “${need.said}” It is typeset with ${now} now.`,
+      detail: 'Typeset → Engine sets an engine for this document.',
+      timeoutMs: 30_000,
+    });
+    if (this.#fromMain) await this.#setProject(this.#shown(this.#fromMain));
   }
 
   #showWords(w: StatusWords): void {
@@ -538,7 +957,9 @@ export class Shell {
       text = 'The typesetting engine is missing from this copy of TeXforge.';
     } else if (engine && / is not available\b/.test(detail)) {
       // the session refuses the engine (as built: plain LuaTeX), and says why in a diagnostic
-      text = `This project asks for ${ENGINE_NAMES[engine]}${this.#project?.engineSource === 'toml' ? ' (in .texforge.toml)' : this.#project?.engineSource === 'magic' ? ' (in a % !TeX program line)' : ''}, and live preview with ${ENGINE_NAMES[engine]} is not connected yet.`;
+      const p = this.#project;
+      const where = p?.engineSource === 'toml' || p?.engineSource === 'toml-file' ? ' (in .texforge.toml)' : p?.engineSource === 'magic' ? ' (in a % !TeX program line)' : '';
+      text = `This project asks for ${ENGINE_NAMES[engine]}${where}, and live preview with ${ENGINE_NAMES[engine]} is not connected yet.`;
     } else if (/format .* failed/i.test(detail) || /internal error/i.test(detail)) {
       text = 'The typesetter could not start on this project.';
     }
@@ -550,12 +971,17 @@ export class Shell {
    * said so with a diagnostic carrying `needs: 'native-programs'` (docs/03). One quiet notice
    * that stays, not a modal and not once per keystroke: what wanted to run, and a button that
    * asks main to ask the user. Main keeps the grant; the window then gets new build settings
-   * and the session is reopened with them (#setProject).
+   * and the session is reopened with them (#setProject). A project whose `.texforge.toml` asks
+   * for full shell escape gets the same notice on opening (ProjectInfo.wantsPrograms); a refusal
+   * the session reports afterwards replaces its text with what actually wanted to run.
    */
   #offerPrograms(items: readonly Diagnostic[]): void {
     const d = items.find((x) => x.needs === 'native-programs');
-    if (!d || !this.#project || this.#project.build.nativePrograms || this.#programsDismissed) return;
-    const text = `This project wants to run a program on your computer: ${d.message}`;
+    if (d) this.#askPrograms(`This project wants to run a program on your computer: ${d.message}`);
+  }
+
+  #askPrograms(text: string): void {
+    if (!this.#project || this.#project.build.nativePrograms || this.#programsDismissed) return;
     if (this.#programsShown === text && this.#notices.has('programs')) return;
     this.#programsShown = text;
     this.#notices.show({
@@ -578,6 +1004,23 @@ export class Shell {
       onClose: () => {
         this.#programsDismissed = true;
       },
+    });
+  }
+
+  /**
+   * The automatic check found a newer release (main/updates.ts): a notice rather than a dialog, so
+   * that typing goes on. Closing it is "later": the next day's check offers it again.
+   */
+  #offerUpdate(version: string, current: string): void {
+    this.#notices.show({
+      id: 'update',
+      tone: 'info',
+      text: `TeXforge ${version} is available. You have ${current}.`,
+      detail: 'Download opens its release page in your browser.',
+      actions: [
+        { label: 'Download', testId: 'update-download', run: () => void this.#api.updates.answer(version, 'download') },
+        { label: 'Skip This Version', testId: 'update-skip', run: () => void this.#api.updates.answer(version, 'skip') },
+      ],
     });
   }
 
@@ -647,8 +1090,9 @@ export class Shell {
   }
 
   #coreState(s: CoreState): void {
+    this.#progress.core(s);
     if (s.state === 'down') {
-      this.#link.lost(s.generation);
+      this.#sessions.lost(s.generation);
       this.#status.set('core', 'Typesetter restarting…', `the core process exited (code ${s.code}); restarting${s.restartInMs ? ` in ${s.restartInMs} ms` : ''}`, { 'data-state': 'down' });
       this.#status.attrs('phase', { 'data-phase': 'waiting' });
     } else if (s.state === 'starting') {
@@ -681,7 +1125,7 @@ export class Shell {
     this.#quietTimer = setTimeout(() => {
       this.#quietTimer = null;
       const c = this.#editor.cursorPosition();
-      if (!c || !this.#link.connected) return;
+      if (!c || !this.#sessions.connected) return;
       const id = this.#nextId++;
       this.#quietForward.add(id);
       if (this.#quietForward.size > 16) this.#quietForward.delete(this.#quietForward.values().next().value!);
@@ -694,18 +1138,20 @@ export class Shell {
    * cursor's page is delivered again after an edit, so after a click or a jump in the source the
    * preview would stay where it was until the first key's pages arrive. So, with Follow on, a
    * cursor move that came with no edit (a click, the arrow keys, Go to Line, the outline, a
-   * problem, the Log panel; the editor's `moved`) to another line is followed by a forward
-   * request at once, ahead of the editor's `view` with the new cursor (sent 150 ms after the
-   * move); while the cursor keeps moving, at most one every FOLLOW_GAP_MS and one more for where
-   * it rests. Not for a cursor moved by an edit (typing, a refill, undo: the session's own follow
-   * covers it), not right after an inverse search (the preview is there already). The reply is
-   * shown as the session's follow: the preview scrolls only if the place is outside the middle of
-   * its viewport, marks it once as a jump, and leaves alone a preview the user is scrolling.
+   * problem, the Log panel; the editor's `moved`) is followed by a forward request at once,
+   * ahead of the editor's `view` with the new cursor (sent 150 ms after the move); while the
+   * cursor keeps moving, at most one every FOLLOW_GAP_MS and one more for where it rests. A move
+   * on the same line too (2026-12-18): the session's forward search takes the cursor's column,
+   * and a soft-wrapped paragraph is one line set as many. Not for a cursor moved by an edit
+   * (typing, a refill, undo: the session's own follow covers it), not right after an inverse
+   * search (the preview is there already). The reply is shown as the session's follow: the
+   * preview scrolls only if the place is outside the middle of its viewport, marks it if it is a
+   * jump, and leaves alone a preview the user is scrolling.
    */
   #followCursor(file: FileId, line: number): void {
-    const key = `${file}:${line}`;
-    const previous = this.#followLine;
-    this.#followLine = key;
+    const key = this.#cursorPlace() ?? `${file}:${line}`;
+    const previous = this.#followAt;
+    this.#followAt = key;
     if (key === previous || !this.#preview.follow) return;
     if (performance.now() - this.#revealedAt < REVEAL_QUIET_MS) return;
     if (this.#followTimer) clearTimeout(this.#followTimer);
@@ -714,10 +1160,16 @@ export class Shell {
     else this.#followTimer = setTimeout(() => this.#sendFollow(), wait);
   }
 
+  /** The editor's cursor as `file:offset`, or null. */
+  #cursorPlace(): string | null {
+    const c = this.#editor.cursorPosition();
+    return c ? `${c.file}:${c.offset}` : null;
+  }
+
   #sendFollow(): void {
     this.#followTimer = null;
     const c = this.#editor.cursorPosition();
-    if (!c || !this.#link.connected || !this.#preview.follow) return;
+    if (!c || !this.#sessions.connected || !this.#preview.follow) return;
     const id = this.#nextId++;
     this.#followForward.add(id);
     if (this.#followForward.size > 16) this.#followForward.delete(this.#followForward.values().next().value!);
@@ -824,6 +1276,160 @@ export class Shell {
     else await this.#closeTab(active);
   }
 
+  // ---------------------------------------------------------------- the file list: rename, Trash, new
+
+  /** The side bar's listing again (files and folders, from main). */
+  async #refreshFiles(): Promise<void> {
+    const project = this.#project;
+    if (!project) return;
+    const listing = await this.#api.project.listing();
+    if (this.#project?.root !== project.root) return;
+    this.#listing = listing.files;
+    this.#sidebar.setFiles(listing.files, this.#project.main, listing.folders);
+  }
+
+  /** The file list's context menu: main shows it, natively, and says what was chosen. */
+  async #fileMenu(t: FileTarget): Promise<void> {
+    const action = await this.#api.project.fileMenu(t).catch(() => null);
+    this.#sidebar.menuClosed();
+    if (action === 'open' && t.path !== '') await this.#openFile(t.path);
+    else if (action === 'rename' && t.path !== '') this.#sidebar.startRename(t.path);
+    else if (action === 'trash' && t.path !== '') await this.#trashEntry(t.path);
+    else if (action === 'new-folder' && t.folder) await this.#newFolder(t.path);
+    else if (action === 'new-file' && t.folder) {
+      await this.#api.project.newFile(t.path);
+      await this.#refreshFiles();
+    }
+  }
+
+  /** New Folder: `untitled folder` is made, shown, and its name is offered for typing, as Finder does. */
+  async #newFolder(parent: FileId | ''): Promise<void> {
+    const result = await this.#api.project.newFolder(parent).catch((err: unknown) => ({ ok: false as const, message: errorText(err) }));
+    if (!result.ok) {
+      if (result.message) this.#status.set('message', `No folder was made: ${result.message}`);
+      return;
+    }
+    await this.#refreshFiles();
+    this.#sidebar.startRename(result.path);
+  }
+
+  /** Rename, typed in the file list: main renames, then the window follows (#moved). */
+  async #renameEntry(from: FileId, name: string): Promise<FileOpResult> {
+    const result = await this.#api.project.rename(from, name).catch((err: unknown) => ({ ok: false as const, message: errorText(err) }));
+    if (result.ok && result.path !== from) await this.#moved(from, result.path);
+    // renamed, but .texforge.toml could not follow: it is as it was, and still names the old path
+    if (result.ok && result.note) this.#notices.show({ id: 'rename-toml', tone: 'warning', text: result.note.text, detail: result.note.detail });
+    return result;
+  }
+
+  /**
+   * An entry of the project was renamed (main has done it): the window follows. The document
+   * typeset, if it moved, is typeset under its new name, from a new session (a session typesets
+   * one main file; the old one goes). Open tabs keep their buffers, unsaved text and undo history
+   * under the new names. The session is told that the old paths are gone and is given the files
+   * under the new ones (open files' text from the editor, the others' bytes from disk), since it
+   * keeps what it has read and may have looked for a new name before. Sources are not rewritten:
+   * an `\input` of the old name now finds nothing, as on the command line.
+   */
+  async #moved(from: FileId, to: FileId): Promise<void> {
+    const at = (f: FileId | null | undefined): FileId | null => (f ? movedPath(f, from, to) : null);
+    const listed = this.#listing.filter((f) => isUnder(f.path, from)).map((f) => f.path);
+    const info = this.#fromMain;
+    const main = at(info?.main);
+    if (info && main) this.#fromMain = { ...info, main };
+    // engines runs asked for follow their documents (main moves what it remembers, and sends it with the next project)
+    if (info) {
+      for (const m of [this.#runEngines, this.#runChecked] as Array<Map<string, unknown>>) {
+        const moved = movedRunKeys(m, info.root, from, to);
+        m.clear();
+        for (const [k, v] of moved) m.set(k, v);
+      }
+      const forgotten = movedRunKeys([...this.#runForgotten].map((k) => [k, null] as [string, null]), info.root, from, to);
+      this.#runForgotten.clear();
+      for (const [k] of forgotten) this.#runForgotten.add(k);
+      const runs = this.#fromMain?.runEngines;
+      if (this.#fromMain && runs) this.#fromMain = { ...this.#fromMain, runEngines: Object.fromEntries(Object.entries(runs).map(([f, r]) => [at(f) ?? f, r])) };
+    }
+    const d = this.#document;
+    const shown = at(d?.main);
+    if (d && shown) {
+      this.#document = { ...d, main: shown };
+      if (this.#fromMain) await this.#setProject(this.#shown(this.#fromMain));
+    }
+    this.#sessions.forget((m) => isUnder(m, from));
+    this.#consideredTab = at(this.#consideredTab) ?? this.#consideredTab;
+    for (const file of [...this.#saveFailed.keys()]) if (isUnder(file, from)) this.#saveFailed.delete(file);
+    // open tabs follow (the editor tells the session)
+    const open = new Set(this.#editor.buffers().map((b) => b.file));
+    for (const file of open) {
+      const next = at(file);
+      if (next) this.#editor.rename(file, next);
+    }
+    // the files not open
+    const changes: FileChange[] = [];
+    let sent = 0;
+    for (const file of listed) {
+      if (open.has(file)) continue;
+      const next = at(file)!;
+      const gone = this.#editor.baseVersion(file) + 1;
+      this.#editor.setBaseVersion(file, gone);
+      changes.push({ file, version: gone, deleted: true });
+      const had = this.#closedTexts.get(file);
+      this.#closedTexts.delete(file);
+      // past a few dozen MiB, the session reads the rest from disk when it needs them
+      if (sent > MOVED_BYTES) continue;
+      const bytes = await this.#api.fs.readBytes(next).catch(() => null);
+      if (!bytes) continue;
+      sent += bytes.length;
+      const version = this.#editor.baseVersion(next) + 1;
+      this.#editor.setBaseVersion(next, version);
+      changes.push({ file: next, version, text: bytes });
+      if (had !== undefined) this.#closedTexts.set(next, decodeText(bytes).text);
+    }
+    if (changes.length > 0) {
+      this.#epochAtChange = this.#epoch;
+      this.#send({ type: 'files', changes });
+    }
+    await this.#refreshFiles();
+    this.#status.set('message', `renamed ${from} to ${to}`, '', { 'data-renamed': to });
+  }
+
+  /**
+   * Move to Trash: main asks first if open files in it have unsaved changes, then trashes. Their
+   * tabs close, unsaved text and all; the session is told the files are gone.
+   */
+  async #trashEntry(path: FileId): Promise<void> {
+    const unsaved = this.#editor.buffers().filter((b) => b.dirty && isUnder(b.file, path)).map((b) => b.file);
+    const row = this.#sidebar.rowOf(path);
+    const result = await this.#api.project.trash(path, unsaved).catch((err: unknown) => ({ ok: false as const, message: errorText(err) }));
+    if (!result.ok) {
+      if (result.message) this.#status.set('message', `${path} was not moved to the Trash: ${result.message}`);
+      return;
+    }
+    const gone = new Set(this.#listing.filter((f) => isUnder(f.path, path)).map((f) => f.path));
+    for (const b of this.#editor.buffers()) {
+      if (!isUnder(b.file, path)) continue;
+      gone.add(b.file);
+      this.#editor.close(b.file);
+    }
+    const changes: FileChange[] = [];
+    for (const file of gone) {
+      const version = this.#editor.baseVersion(file) + 1;
+      this.#editor.setBaseVersion(file, version);
+      changes.push({ file, version, deleted: true });
+      this.#closedTexts.delete(file);
+      this.#saveFailed.delete(file);
+    }
+    this.#sessions.forget((m) => isUnder(m, path));
+    if (changes.length > 0) {
+      this.#epochAtChange = this.#epoch;
+      this.#send({ type: 'files', changes });
+    }
+    await this.#refreshFiles();
+    if (row >= 0) this.#sidebar.focusRow(row);
+    this.#status.set('message', `moved ${path} to the Trash`, '', { 'data-trashed': path });
+  }
+
   async #reveal(file: FileId, line: number, column?: number): Promise<void> {
     if (await this.#openFile(file)) this.#editor.reveal(file, line, column);
   }
@@ -845,6 +1451,7 @@ export class Shell {
     if (dirty && this.#settings.editor.autosave === 'delay') this.#scheduleAutosave();
     const active = buffers.find((b) => b.file === this.#editor.active);
     this.#sidebar.setActive(active?.file ?? null);
+    this.#considerDocument(active?.file ?? null);
     if (active) {
       const f = describeFormat(active.format);
       this.#status.set('format', `${f.encoding} · ${f.eol}`);
@@ -911,7 +1518,7 @@ export class Shell {
    * change on disk to an open file is the client's to resolve and then report).
    */
   async #filesChanged(paths: FileId[], listing: boolean): Promise<void> {
-    if (listing && this.#project) this.#sidebar.setFiles(await this.#api.project.files(), this.#project.main);
+    if (listing) await this.#refreshFiles();
     const open = new Map(this.#editor.buffers().map((b) => [b.file, b]));
     for (const file of paths) {
       const b = open.get(file);
@@ -1093,6 +1700,8 @@ export class Shell {
       case 'zoom-actual':
       case 'zoom-fit-width':
       case 'zoom-fit-page':
+      case 'go-back':
+      case 'go-forward':
         this.#preview.command(cmd);
         break;
     }

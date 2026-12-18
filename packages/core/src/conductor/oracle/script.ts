@@ -64,7 +64,7 @@ export interface EditScript {
   binary?: Record<string, string>;
   main: string;
   /** The engine the project names (OpenProject.engine); default pdflatex. */
-  engine?: 'pdflatex' | 'pdftex' | 'lualatex';
+  engine?: 'pdflatex' | 'pdftex' | 'lualatex' | 'xelatex' | 'latex';
   /** `tf.now`, seconds since 1970; default 2025-01-01 12:00 UTC. */
   now?: number;
   /** The fuzzer's seed and settings, when generated. */
@@ -73,6 +73,13 @@ export interface EditScript {
   convergent?: boolean;
   /** Files outside the project, on disk for the replay. */
   outside?: OutsideWorld;
+  /**
+   * BuildSettings.shellEscape for the session, and the same runner for the reference (docs/10 §6);
+   * with it, TikZ's figures are made (docs/19 §5.5). Default 'off'.
+   */
+  shellEscape?: 'off' | 'restricted' | 'full';
+  /** How the session makes TikZ's figures (SessionOptions.figureMode). Default 'wait'. */
+  figureMode?: 'background' | 'wait';
   events: ScriptEvent[];
 }
 

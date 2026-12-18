@@ -222,9 +222,9 @@ oracle must compare like with like.
 against 6–7 ms for a cold page later, while the code tiers up. Each worker
 is warmed at start by drawing a small built-in page.
 
-**Caches.** Bitmaps by (page, epoch, scale, tile), capped by bytes (default
-512 MiB). The display list of a page, kept while the page is visible, makes
-zooming and scrolling cheap.
+**Caches.** Bitmaps by (page, epoch, scale, tile), capped by bytes (eight
+screens of device pixels, 64–512 MiB; "Caches" below). The display list of
+a page, kept while the page is visible, makes zooming and scrolling cheap.
 
 **Zooming** shows the old bitmaps scaled until the new tiles arrive.
 
@@ -239,11 +239,12 @@ zooming and scrolling cheap.
   Each tile replays the whole list, so the cost grows with the number of
   tiles. The limit on whole pages is memory (a page at the limit is 25 MB of
   bitmap), not time.
-- *Workers.* `min(4, max(2, logical processors / 4))` module workers (four
-  on the reference machine), each with a `RasterCore`: one `MupdfRasteriser`
-  with the live document, the shared objects by number and epoch, and a
-  priority queue (keystroke, visible, ahead, text). Page *i* lives in worker
-  *i* mod *n*. A worker yields to its message queue between jobs; a page
+- *Workers.* Two module workers (`defaultWorkerCount`; four, a quarter of
+  the logical processors, made the window's process 100–120 MB larger on the
+  reference machine and drew no faster when typing or scrolling), each with
+  a `RasterCore`: one `MupdfRasteriser` with the live document, the shared
+  objects by number and epoch, and a priority queue (keystroke, visible,
+  ahead, text). Page *i* lives in worker *i* mod *n*. A worker yields to its message queue between jobs; a page
   message that carries a keystroke drawing runs it at once. A worker that
   dies is replaced and given the shared objects and its pages again.
 - *Bitmaps.* The worker hands the view of wasm memory straight to
@@ -251,17 +252,32 @@ zooming and scrolling cheap.
   colorSpaceConversion: 'none' })`, which copies it before it returns
   (checked in Electron 44): one copy, 0.3 ms for 1.2 Mpx instead of 1.1 ms
   with the default options. The bitmap is transferred to the UI thread and
-  shown by a canvas with a `bitmaprenderer` context, without a further copy.
+  drawn onto a canvas the CPU draws (`willReadFrequently`), which the
+  compositor shows from its one buffer. (A `bitmaprenderer` canvas, the first
+  choice, is painted into the page's tiles as an image: the GPU process kept
+  every bitmap shown in its image caches, about 1 GB while typing.)
   The canvas holds exactly MuPDF's pixels (end-to-end test, SHA-256).
 - *Content-Security-Policy.* A dedicated worker runs under its own
   response's policy, so `'wasm-unsafe-eval'` is in the policy of
   `raster-worker.js` only; the page's policy is unchanged and no WebAssembly
   can run in the page.
-- *Caches.* Bitmaps are kept by the viewer in a byte-capped LRU (512 MiB);
-  those of the pages on screen are pinned. Display lists are kept for the
-  visible pages only (the viewer tells each worker which). A page of the
-  60-page fixture document at fit-width on a 1400-pixel window is 6.9 MB, so
-  the whole document stays cached (400 MiB).
+- *Caches.* Bitmaps are kept by the viewer in a byte-capped LRU. Those of
+  the pages on screen, and those within a screen of the viewport in any
+  direction, are pinned: never evicted, the cap giving way to them if it
+  must. Recency alone is not enough: going back over cached pages, the next
+  ones to come on screen are the cache's oldest, and a page drawn a screen
+  ahead evicted the one about to show, which came on screen blank. The
+  pins are taken from the viewport as it is when the cache trims (a bitmap
+  can arrive after a scroll and before the viewer's update), all set before
+  anything is evicted. The cap is eight screens of bitmaps (the viewport in
+  device pixels), at least 64 MiB and at most 512 MiB (`screenCacheCap`),
+  and follows the window to a display with another scale factor: what is
+  drawn at a time is the pages on screen and a screen ahead, and a page
+  far away is drawn again in a few milliseconds. (A fixed 512 MiB held 48
+  pages of a 74-page article at fit-width in a 1680 × 1050 window, and the
+  window's process 950 MB after scrolling through it; with 64 or 128 MiB it
+  held 460–530 MB and scrolled as smoothly.) Display lists are kept for the
+  visible pages only (the viewer tells each worker which).
 - *Pages that refer to objects they do not carry* (a provisional page's late
   ExtGState, a link naming another page) must not find what another page left
   in the live document under that number: the feeder writes `null` there
@@ -288,9 +304,12 @@ As built (2026-12-13), the rule's other cases, each checked frame by frame
 while typing by the application's `e2e:blink` (an A → B → A within 400 ms
 of anything visible is a failure):
 - *Diagnostics* (editor markers and underlines, Problems rows and count):
-  what the session's rollback leaves out at a new epoch is kept until that
-  epoch's run ends (docs/03 §4); a new warning is shown once it has been
-  reported for 500 ms, a new error at once.
+  what the session's rollback leaves out at a new epoch is kept until the
+  run has passed it (the page after the one it was reported on is current,
+  or a page has material of its file after its lines) or ends (docs/03 §4):
+  a fixed error goes as the run passes it, not seconds later at the run's
+  end. A new warning is shown once it has been reported for 500 ms, a new
+  error at once.
 - *The status bar's words:* a busy state is shown after 400 ms and then
   stays at least 600 ms; the pages field is the document's page count, the
   pages already current are in its tooltip (that count starts again with
@@ -312,6 +331,30 @@ marks a jump, not a keystroke: typing in one place does not mark it again.
 
 **Page count.** The scroll extent uses the last known page count and sizes;
 stale pages hold their place.
+
+**Before the first page** (2026-12-18, the owner's decision; `handover/
+preview-progress.md`). While the pane has no page on screen, it says what is
+being done, so that a first open (format, LuaLaTeX's fonts, XeLaTeX's font
+list) does not look like a hang: a turning ring, a line of words, a second
+line on how often and how long ("About 5 seconds. This happens once for each
+TeX installation; …"), and after 5 s the seconds. The words are the status
+bar's (`describeStatus`, with `lead`/`note` for the pane's two lines, and
+`workWords` for the work a status's detail names: Metafont, TikZ figures, a
+face's font cache, BibTeX, dvips). A run that stops before any page shows its
+summary, its first error and where, and Show Problems / Show Log; a run with
+no pages, and a project with no main file, a quiet line; the core restarting
+is said. It follows §4's rule: shown 400 ms after the wait starts, a spinner
+stays at least 600 ms, a failure does not give way to a spinner until the new
+run has lasted 400 ms (typing in a document that stops before its first page
+does not blink). It goes in the frame the first page is drawn: the pane says
+when a page in view is drawn (`pagesShown`: empty / drawing / shown, from
+`visibleCoverage`), and a page held but not drawn keeps the panel up to 3 s
+at most. The state machine is the app's (`renderer/preview-progress.ts`,
+unit-tested); the panel is the pane's (`viewer/progress.ts`, a sibling of the
+scroller over it, so the bitmap cache and the pages' boxes are untouched). A
+polite `role=status` region carries the words, set 50 ms after they change,
+never the seconds; with Reduce Motion the ring is three still dots. The
+seconds are not counted while the window is hidden.
 
 **As built (M7).** `ViewerController` (`src/viewer/controller.ts`) holds the
 logic without the DOM; `ViewerView` (`view.ts`) is the DOM; `src/pane.ts` is
@@ -343,7 +386,7 @@ the shell's `PreviewPane`.
   are the versions that the epochs of the held pages, the newest epoch and
   the epoch of the page each worker holds resolve to. Pruned only at
   `settled`, they grew by 15 MB a copy per 250 keys of typing without a pause
-  (five copies: the window's and four workers'), since every run that
+  (a copy in the window and one in each worker), since every run that
   reaches the end brings that epoch's fonts again.
 - *Staleness* is exactly §5 of `03-session-protocol.md`, plus `provisional`
   pages, which are stale whatever their epoch until the page comes again
@@ -396,8 +439,11 @@ the shell's `PreviewPane`.
   (the preview is there already). The reply is given to the preview as an
   `id: 0` reply, so it is shown under the follow's rules above (once marked,
   as a jump). For the session this request is the earliest sign of where the
-  next keys will go.
-- *The session inspector* (ⓘ), while hidden, touches no DOM as messages
+  next keys will go. Since 2026-12-18 a move on the same line is followed
+  too: forward search takes the cursor's column (§6), and a soft-wrapped
+  paragraph is one source line set as many.
+- *The session inspector* (View → Session Inspector; until 2026-12-18 the
+  toolbar's ⓘ, moved to free the toolbar's room), while hidden, touches no DOM as messages
   come (it did 360-3,000 changes a key): it keeps the last 200 lines as text
   and which rows changed, and brings its DOM up to date once the messages
   have paused for 300 ms, or at once when opened; meanwhile its element
@@ -413,7 +459,8 @@ the shell's `PreviewPane`.
 - *Fit and zoom per project.* View → Fit Width (⌘9), Fit Page (⌘8), Actual
   Size (⌘0). The mode, not the zoom it gives, is what is kept: a pane that is
   resized (the splitter, the window, the thumbnails strip opening) is fitted
-  again. The pane reports a changed zoom mode, spread or strip
+  again. The pane reports a changed zoom mode, spread, strip or horizontal
+  lock
   (`PreviewViewApi.onViewChange`, `src/viewer/layout/view-state.ts`); the
   shell keeps them per project in main's `project-view.json` beside the user
   settings (never in the project) and gives them back when the project is
@@ -424,6 +471,18 @@ the shell's `PreviewPane`.
   page fit two pages across. Forward and inverse search, the follow mark,
   and anchoring are the controller's and do not depend on
   the layout.
+- *Horizontal lock.* View → Lock Horizontal Scrolling (and *Lock ↔* on the
+  pane's toolbar), for a zoomed page wider than the pane, as on a small
+  screen: the scroller's `overflow-x` is hidden, so the wheel's and the
+  trackpad's sideways part, the arrow keys and a scroll bar move only up and
+  down; the viewer's own moves (a link and Back/Forward, a find hit, a
+  thumbnail, forward search) keep the horizontal position too. A zoom still
+  keeps the point under the pointer (or the middle) still in both
+  directions, and the view is locked where that leaves it
+  (`ViewerController.setHorizontalLock`). Kept per project with the zoom.
+  The menu item is a checkbox showing the focused window's lock
+  (`Command.checkedView`; main hears of it with the project's view), as
+  are Two-Page Spread, its First Page Alone and Page Thumbnails.
 - *Thumbnails.* View → Page Thumbnails (⌥⌘P, and *Pages* on the pane's
   toolbar) shows a strip of every page beside the pages
   (`src/viewer/layout/thumbnails.ts`): the pages on screen marked, a click
@@ -456,6 +515,23 @@ the shell's `PreviewPane`.
   hook (`04-engine-abi.md` §7.6) and resolves it to a page and position. A
   click scrolls there, and, with a modifier, moves the editor to the source of
   the target. External links open in the system browser after confirmation.
+  The place a followed link leaves is kept, as a browser keeps it: *View → Go
+  Back* and *Go Forward*, or ⌘[ and ⌘] while the preview has the focus (a
+  click on a link gives it), move through those places. The menu shows the
+  keys but does not take them: in the editor they indent.
+- **Stray rectangles of a link cut by a page break.** pdfTeX (and LuaTeX)
+  continue a link that a line break cuts on every later line box at the box
+  depth where it started, until the link ends, and keep it open from one
+  page to the next. A link cut by a page break inside a footnote therefore
+  also covers the page's foot line, and on the next page the head line and
+  every line of the main text, which come before the rest of the footnote at
+  that depth (TeX Live's PDF is the same). The viewer leaves those out
+  (`strayLinkRects`, `src/viewer/links.ts`): per target, in the order of the
+  annotations, the rectangles are cut into runs of closely following lines,
+  and a run made only of whole-width rectangles is dropped when another run
+  of the same target holds the link's own start or end. The PDF itself, and
+  an exported PDF, keep pdfTeX's rectangles; the lasting fix is in the
+  engines.
 
 **As built (M7).** The text layer is MuPDF's structured text, one transparent
 span per line scaled to its box. Find folds case and diacritics and joins a
@@ -464,10 +540,12 @@ own `/Annots` (`src/viewer/links.ts`): URI actions, `GoTo` and `/Dest` with
 an explicit destination (resolved through the held pages' page-object
 numbers) or a name. The protocol has no message for the destination table,
 so the viewer accepts `{ type: 'destinations', epoch, names: { [name]: {
-page, x, y } } }`, with page coordinates in points from the top left; the
-fixture session sends it at the end of each run, and the real session must
-(from `ObjectStore.destinations()`, converting from scaled points at the
-bottom left). An external link asks first, in the pane; opening it needs the
+page, x, y } } }`, with page coordinates in points from the top left, and
+replaces its table with each one; the fixture session sends it at the end of
+each run, and the real session after the pages that placed or moved a name,
+the whole table each time (docs/03, "Destinations"; from
+`ObjectStore.destinations()`, converting from scaled points at the bottom
+left). An external link asks first, in the pane; opening it needs the
 shell (only the main process can), so `PreviewHost` would need an
 `openExternal(url)`; without one the pane offers to copy the address.
 
@@ -511,10 +589,92 @@ depth down; a forward hit's rectangle is `[left, top, right, bottom]`.
   the hbox's height and depth, so a line's cells tile it.
 - Void boxes are records; an hbox is a record only if it has no points of its
   own; vboxes are not (they span lines and carry the line where they began).
+- Lines the engines give text they did not write are corrected
+  (2026-12-18, `strayCells` and `pageFurniture` in `synctex.ts`; pdfTeX,
+  LuaTeX and XeTeX alike, the latex route too). The line where a paragraph
+  ended (where `\par` was read, say the next `\item`) had the first cell of
+  each typeset line of the paragraph but its first, and its
+  `\parfillskip`: those cells take the line of the text after them, the fill
+  gets line 0. The line being read when a page was shipped had the page's
+  running head and page number, and in LuaTeX the font kerns of the page's
+  text: what is outside the page's body box gets line 0, the kerns the line
+  of their word. In pdfTeX the first piece of a source line's first word,
+  inside a typeset line, had the line before. Following the cursor showed
+  the top of the page before, or the start of the item before, for a tester
+  on a list at the top of a page (`test/integration/follow.test.ts`).
+  Records with line 0 are never an answer: forward search finds none for a
+  line, inverse search and anchoring pass over them.
 - Forward search returns the runs of cells with the file and line, merged
   along the baseline, those with an area first; with no exact line, the
   nearest line of the file. Inverse search takes the smallest record with an
   area that contains the point, else the nearest.
+- The cursor's column (2026-12-18, `sync/column.ts`; `SessionOptions.
+  forwardColumns`, on by default): when the line is set in several places (a
+  soft-wrapped paragraph, a line broken across a page), the place where the
+  cursor's share of what the line typesets falls comes first. The share
+  counts what typesets something: control words, braces and comments count
+  for nothing, and a footnote's text comes after the rest of the line (it
+  is after the body in the page's records). Following after an edit looks
+  at the pages up to the one delivered: those after it are the run
+  before's. The oracle's follow check takes the column too. Measured with
+  made-up documents (the word under the cursor inside the first hit): a
+  soft-wrapped paragraph's words 5 % without the column, 94 % with it
+  (pdfLaTeX, LuaLaTeX); the rest is the next or the previous typeset line,
+  where a word falls at a line's end.
+- Tables with footnotes (2026-12-18, the owner's request before 0.7.0).
+  Following a cursor in a row with a footnote showed the end of the row
+  before, or the footnote's place for the cells after the mark; in
+  p-columns and longtables most rows' cells missed. Four causes, all
+  fixed in `sync/`: a footnote in a `tabular` is dropped by LaTeX (or set
+  after the table by `tablefootnote`, under the line of the table's end),
+  so its text counts for nothing in the column (a cursor in it is at its
+  mark); in a `longtable` or a minipage it is at the foot, with the line's
+  records, and comes after the rest as before (`columnOf` reads the
+  environments open from the paragraph's start). A row's box and last cell
+  are closed once TeX has read the next row's line, and the cell's glue and
+  kerns at its end had that line: they take the cell's text's line. A
+  nested box's records (a footnote's mark, a cell) come before its line's,
+  so a line came in pieces, misordered for the column: pieces of one line
+  that touch side by side are one place (a superscript mark among them),
+  and a place weighs in the column by the width of its text (a row of
+  p-columns is its cells' lines side by side), not by its rectangle. And
+  LuaTeX gives the shipped line's kerns to text in boxes of one line's text
+  (a cell, a footnote's line), which now take that line; a paragraph's
+  earlier line is taken only from the box just before (a longtable's row
+  and a footnote under it share a box). Measured with made-up documents,
+  words inside the first place, pdfLaTeX (LuaLaTeX the same after, about
+  as bad before): cells after a footnote 1 -> 12 of 12 (tabular), 0 -> 21
+  of 21 (p-columns), 0 -> 12 of 12 (threeparttable), 7 -> 21 of 21
+  (longtable); other cells of p-columns and longtables 29 -> 60 and
+  32 -> 60 of 60; a longtable's footnote 17 -> 25 of 30 (LuaLaTeX 8 ->
+  25; the rest is a note's first word, which shows its mark's row);
+  documents without tables no worse (LuaLaTeX's footnotes in paragraphs
+  better: 30 -> 76 of 110). `tablefootnote`'s text cannot be found (its
+  records have the line of `\end{table}`): a cursor in it shows its
+  mark's row.
+  `test/integration/follow.test.ts` (tables) and `sync.test.ts`.
+- Arguments over several lines (2026-12-18, after 0.7.0). TeX reads a
+  macro's argument whole before typesetting it, so an inline todo note, a
+  `\parbox`'s text or a footnote over many lines has records of the line
+  where the argument ends only. Forward search for its other lines took
+  the nearest line with a record: the whole note's box, or the line of a
+  spacing command (`\onehalfspacing`) just before it, whose only record
+  can be a copy of `\strutbox` made there and used by a `\strut` in a
+  display pages later. Now `readingOf` (`sync/column.ts`) finds the argument
+  the cursor is in (a group after a control word, `}` or `]`; not
+  `\hbox{` or `\small{`) and the line it ends on, with the cursor's share
+  of what that line holds, and forward search goes there when its own line
+  has no record (`insteadOf`). A record without an area counts only on a
+  page with text of lines near it, and a box over several typeset lines
+  (a note's frame) is left out unless it is a table's cell, so the note's
+  typeset line comes first. Measured with made-up documents, words of
+  multi-line arguments inside the first place, pdfLaTeX: todo notes 0 ->
+  975 of 1056 (143 on another page before, none after), boxes and
+  footnotes 97 -> 610 of 741 and 432 -> 698 of 864; LuaLaTeX alike; other
+  words the same. Open: the line that opens a footnote over several lines,
+  with text of its own, shows that line's places (the mark for a cursor in
+  the footnote). `sync.test.ts` and `test/integration/follow.test.ts`
+  (notes).
 - Measured: the records split at the page hooks equal those of the ordinary
   run's `.synctex`; forward then inverse returns the line for every source
   line typeset as text (38 of 38, 18 of 18). Inside a TikZ picture the
@@ -551,3 +711,67 @@ the `Page` message, so the transfer from the core is not in it.
 Page message to frame produced: median 7.8 ms, p95 10.9 ms (text); 7.7 and
 10.7 ms (mathematics), 7.7 and 11.3 ms (TikZ). Waiting for the next frame is
 most of it.
+
+## 9. DVI documents (the `latex` route)
+
+The engine `latex` is pdfTeX in DVI mode with TeX Live's `latex.fmt`, for
+PSTricks and other documents written for dvips. In preview mode pdfTeX hands
+each page over as it ships it (`EngineEvents.dviPage`, `04-engine-abi.md`
+§7.10); the converter (`10-tex-distribution.md` §6a) makes it a one-page PDF,
+sent as a `pdf-file` page with `pageInFile: 0`. There is no object store on
+this route: the page records hold the DVI.
+
+- **Page records.** The first page's record holds the DVI preamble and the
+  page, each later record its page (bop to eop with the font definitions TeX
+  wrote in it), so the records in order are the DVI file up to its postamble,
+  and they roll back with checkpoints as PDF pages do. `\count0` from the
+  bop gives the label; SyncTeX is split at the hand-over.
+- **Conversion** (`conductor/dvi-delivery.ts`). A job per page not yet
+  current at the client, in order, asked for as the engine ships the page,
+  its DVI from `DviPages` kept in step with the records. Pages go out in
+  index order as their PDF arrives, each with its Sync, in the epoch that is
+  current then; the run's end (settled, failed) is told only after the last
+  of its pages, and meanwhile the status says `dvips: converting page N of
+  M`. A new epoch drops the jobs whose record the restore replaced: a
+  conversion still waiting is cancelled; one a worker has begun (it runs to
+  its end in any case) is kept for that page, and the new run's page takes it
+  if it has the same key, else it is cancelled when that page comes or the run
+  ends. Within an epoch a page shipped again after a reposition keeps its
+  job. An invalidation never starts after the pages the client has current,
+  since the others have not been sent.
+- **Made pages** are kept by a key of what dvips's output for the page depends
+  on, with what the conversion read of the project and outside it: a page the
+  engine makes again with the same key, and the same figures and headers, is
+  not converted again. The key (`DviFeed.key`) is the page whole (less its
+  bop's back-pointer), its number, the preamble, and of each page before it
+  what dvips carries over from a page it skips (dvipsk's `skippage` and
+  `predospecial`): the `\count` registers, the font definitions, and every
+  special except those whose only effect there is to note that specials are
+  used, which count as one flag. So a picture's PostScript changed on one
+  page (PSTricks's `ps:` and `"` specials) leaves the later pages' keys as
+  they were, while a colour (the colour stack), a `header=`, `papersize`,
+  `landscape`, `background` or `!` special changes them. A test changes those
+  specials on real DVI files and checks the same key gives the same PDF
+  (`core/test/dvips/page-key.test.ts`). The export and the oracle key a page
+  by its DVI's own digest.
+- **Before a page is sent** what its conversion read (the project's files,
+  paths outside it such as `~/.dvipsrc`) is read again through the current
+  view; if anything differs, the page is converted again. A file only dvips
+  reads (a `header=` file, a `psfile=` figure) can change while its page is
+  being converted; the conversion has then read the old one.
+  A change to such a file makes the pages that read it again. Of the
+  project's folder a page depends on the names dvips looked for there and
+  did not find (the worker rules them out from the folder's listing; a name
+  in another case counts as found), not on the whole listing: TeX's own
+  `.aux` appearing after the first pass leaves the pages that pass made
+  standing.
+- **The oracle** (`12-testing.md`) converts the clean run's pages through the
+  same converter and made pages and compares the client's PDF bytes, box,
+  label and Sync with them (`conductor/oracle/dvi-check.ts`); conversions are
+  waited for in the step that asks, so a replay does not depend on their time.
+- **Export** runs the clean build in DVI mode and gives the whole DVI to the
+  converter (`dvips`, then `ps2pdf`).
+- **Limits.** Links between pages dangle in one-page PDFs (URI links and
+  links within a page work; the export has them all). A page appears one
+  conversion (about 0.1 s) after the engine ships it.
+

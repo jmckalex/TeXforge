@@ -7,6 +7,13 @@
  * the VFS is told: through `World.apply` for the project (the editor, and the session's watcher
  * for files on disk), through `treeChanged` for a tree. Between those calls every answer is
  * stable, which is what makes a journal entry's answer comparable with the world's later.
+ *
+ * Two exceptions, for the TeX trees only, whose files cannot change while their fingerprint
+ * stands (docs/05 §2): a file's size is the disk's stat of it, so that looking a file up or
+ * stating it does not read it (`size`); and a font file's bytes are kept only while among the
+ * recently used (`RecentBytes`), then read again when wanted. Scanning the font folders for
+ * luaotfload's name database, or a kpathsea search through a folder without an ls-R, otherwise
+ * held every font file whole (3.2 GB).
  */
 import { Content } from './content.ts';
 import type { DiskSource } from './disk.ts';
@@ -18,6 +25,54 @@ function parentRel(rel: string): string {
   return i < 0 ? '' : rel.slice(0, i);
 }
 
+/** Font files, whose bytes a tree keeps only while recently used (as host/tree.ts `MemoDisk`). */
+export const FONT_FILE = /\.(otf|ttf|ttc|otc|pfb|pfa|afm|dfont)$/i;
+
+/** Bytes of recently used font files kept by default, across a VFS's trees. */
+export const RECENT_FONT_BYTES = 64 * 1024 * 1024;
+
+interface RecentEntry {
+  readonly size: number;
+  drop(): void;
+}
+
+/**
+ * The font files a VFS's trees keep, least recently used first, bounded by their bytes: past
+ * `budget` the oldest are dropped (and read again when wanted), but never the newest, whatever
+ * its size. Files open in the engine are held by the VFS's handles besides (vfs.ts `#pins`).
+ */
+export class RecentBytes {
+  readonly budget: number;
+  #order = new Map<RecentEntry, true>();
+  #bytes = 0;
+
+  constructor(budget: number = RECENT_FONT_BYTES) {
+    this.budget = budget;
+  }
+
+  /** Bytes kept now. */
+  get bytes(): number {
+    return this.#bytes;
+  }
+
+  /** `e` was used: kept, as the newest. */
+  use(e: RecentEntry): void {
+    if (!this.#order.delete(e)) this.#bytes += e.size;
+    this.#order.set(e, true);
+    for (const old of this.#order.keys()) {
+      if (this.#bytes <= this.budget || this.#order.size <= 1) break;
+      this.#order.delete(old);
+      this.#bytes -= old.size;
+      old.drop();
+    }
+  }
+
+  /** `e` is gone (its tree forgot it). */
+  forget(e: RecentEntry): void {
+    if (this.#order.delete(e)) this.#bytes -= e.size;
+  }
+}
+
 /** A read-only directory tree, cached as it is read. */
 export class CachedTree {
   readonly source: DiskSource;
@@ -25,9 +80,26 @@ export class CachedTree {
   #content = new Map<string, Content | null>();
   #lists = new Map<string, string[] | null>();
   #mtimes = new Map<string, number>();
+  /** Files' sizes from the disk's stat, read with their kind. */
+  #sizes = new Map<string, number>();
+  /** With `recent`: font files' content, while `recent` keeps them. */
+  readonly #recent: RecentBytes | null;
+  #fonts = new Map<string, { content: Content; entry: RecentEntry }>();
+  /**
+   * Files that are there and could not be read (`DiskSource.failure`), whose content is null: why.
+   * Kept with that answer until `forget`, which is how such a file is read again (vfs.ts
+   * `outsideChanged`, after the session's watcher saw it change; a tree's, at a new session).
+   */
+  #failures = new Map<string, string>();
 
-  constructor(source: DiskSource) {
+  /**
+   * `recent`: keep font files' bytes only while `recent` does (a tree's files cannot change while
+   * its fingerprint stands; not for the project or files outside it, whose changes are found by
+   * comparing what was read with what is on disk).
+   */
+  constructor(source: DiskSource, o: { recent?: RecentBytes } = {}) {
     this.source = source;
+    this.#recent = o.recent ?? null;
   }
 
   kind(rel: string): Kind | null {
@@ -37,6 +109,7 @@ export class CachedTree {
       k = st ? st.kind : null;
       this.#kinds.set(rel, k);
       if (st) this.#mtimes.set(rel, st.mtime);
+      if (st?.kind === 'file') this.#sizes.set(rel, st.size);
     }
     return k;
   }
@@ -46,14 +119,55 @@ export class CachedTree {
     return this.#mtimes.get(rel) ?? 0;
   }
 
+  /**
+   * A file's size without reading it: the length of what was read if it was, else the disk's
+   * stat (0 if it is not a file).
+   */
+  size(rel: string): number {
+    const c = this.#content.get(rel) ?? this.#fonts.get(rel)?.content;
+    if (c) return c.length;
+    if (this.kind(rel) !== 'file') return 0;
+    return this.#sizes.get(rel) ?? 0;
+  }
+
   file(rel: string): Content | null {
+    if (this.#recent && FONT_FILE.test(rel)) return this.#font(rel, this.#recent);
     let c = this.#content.get(rel);
     if (c === undefined) {
-      const bytes = this.kind(rel) === 'file' ? this.source.read(rel) : null;
+      const bytes = this.kind(rel) === 'file' ? this.#read(rel) : null;
       c = bytes ? new Content(bytes) : null;
       this.#content.set(rel, c);
     }
     return c;
+  }
+
+  /** The source's bytes of a file, noting why there are none if it could not be read. */
+  #read(rel: string): Uint8Array | null {
+    const bytes = this.source.read(rel);
+    const why = bytes ? null : (this.source.failure?.(rel) ?? null);
+    if (why === null) this.#failures.delete(rel);
+    else this.#failures.set(rel, why);
+    return bytes;
+  }
+
+  /** Why the file at `rel`, which is there, could not be read (`DiskSource.failure`), or null. */
+  failure(rel: string): string | null {
+    return this.#failures.get(rel) ?? null;
+  }
+
+  #font(rel: string, recent: RecentBytes): Content | null {
+    const f = this.#fonts.get(rel);
+    if (f) {
+      recent.use(f.entry);
+      return f.content;
+    }
+    const bytes = this.kind(rel) === 'file' ? this.#read(rel) : null;
+    if (!bytes) return null;
+    const content = new Content(bytes);
+    const entry: RecentEntry = { size: bytes.length, drop: () => void this.#fonts.delete(rel) };
+    this.#fonts.set(rel, { content, entry });
+    recent.use(entry);
+    return content;
   }
 
   list(rel: string): string[] | null {
@@ -79,10 +193,10 @@ export class CachedTree {
         const mtime = this.#mtimes.get(rel) ?? 0;
         if (k === 'dir') return { kind: 'dir', size: 0, mtime };
         const c = this.#content.get(rel);
-        return { kind: 'file', size: c !== undefined ? (c?.length ?? 0) : (this.source.stat(rel)?.size ?? 0), mtime };
+        return { kind: 'file', size: c !== undefined ? (c?.length ?? 0) : (this.#sizes.get(rel) ?? this.source.stat(rel)?.size ?? 0), mtime };
       },
       read: (rel) => {
-        const c = this.#content.get(rel);
+        const c = this.#content.get(rel) ?? this.#fonts.get(rel)?.content;
         if (c !== undefined) return c?.bytes ?? null;
         const k = this.#kinds.get(rel);
         return k === null || k === 'dir' ? null : this.source.read(rel);
@@ -93,6 +207,7 @@ export class CachedTree {
         const k = this.#kinds.get(rel);
         return k === null || k === 'file' ? null : this.source.list(rel);
       },
+      failure: (rel) => (this.#content.has(rel) || this.#fonts.has(rel) ? this.failure(rel) : (this.source.failure?.(rel) ?? null)),
     };
   }
 
@@ -102,7 +217,17 @@ export class CachedTree {
     this.#content.delete(rel);
     this.#lists.delete(rel);
     this.#mtimes.delete(rel);
+    this.#sizes.delete(rel);
+    this.#failures.delete(rel);
+    this.#dropFont(rel);
     this.#lists.delete(parentRel(rel));
+  }
+
+  #dropFont(rel: string): void {
+    const f = this.#fonts.get(rel);
+    if (!f) return;
+    this.#fonts.delete(rel);
+    this.#recent?.forget(f.entry);
   }
 
   /** Forget everything read (a tree's fingerprint changed). */
@@ -111,6 +236,9 @@ export class CachedTree {
     this.#content.clear();
     this.#lists.clear();
     this.#mtimes.clear();
+    this.#sizes.clear();
+    this.#failures.clear();
+    for (const rel of [...this.#fonts.keys()]) this.#dropFont(rel);
   }
 }
 
@@ -134,6 +262,11 @@ export class ProjectLayer {
     const o = this.overrides.get(rel);
     if (o !== undefined) return o;
     return this.disk.file(rel);
+  }
+
+  /** Why the file on disk at `rel` could not be read (CachedTree.failure); null for a reported change. */
+  failure(rel: string): string | null {
+    return this.overrides.get(rel) !== undefined ? null : this.disk.failure(rel);
   }
 
   /** Whether a reported file lies below `rel`, which makes it a directory. */

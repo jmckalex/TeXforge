@@ -13,8 +13,8 @@ Measured facts used below are from `15-verified-findings.md` §4.
 | --- | --- |
 | Restore | Exact. 8 ms for 128 MiB as a full copy; under 2 ms when the target differs from the instance by a page of typesetting (stage 2). |
 | Take | Under 6 ms for 128 MiB when little changed. |
-| Space | A checkpoint that differs from its predecessor by one page of typesetting costs about 1.7 MiB raw, about 140 KiB cold. |
-| Cap | Default 2 GiB per project, enforced by eviction. |
+| Space | A checkpoint that differs from its predecessor by one page of typesetting costs about 1.7 MiB raw, about 140 KiB cold, for pdfTeX; for LuaTeX about 10 MiB raw and 1.6 MiB cold (medians). |
+| Cap | Per session, by the machine's memory (`engines.ts` `checkpointAllowance`): pdfTeX a thirty-second of it within 512 MiB–2 GiB, LuaTeX and XeTeX a sixteenth within 512 MiB–1 GiB; enforced by eviction, which makes a checkpoint cold instead of dropping it where that pays (§6). |
 | Any instance | A checkpoint can be restored into any instance of the same engine build. |
 
 ## 2. Representation
@@ -34,6 +34,20 @@ contiguous (restore and comparison then work on long runs) and high slabs
 drain first. A slab that empties is given back, keeping one spare. A page that
 becomes all zero is stored as slot 0, never copied, so a nonzero slot never
 holds a zero page.
+
+**Compaction.** A freed slot does not give its memory back: its page was
+written, so it stays resident until the whole slab goes, and checkpoints
+released here and there leave every slab partly used. When the conductor is
+idle, `compact` empties the slab that is cheapest to empty (an empty spare
+first, as it is; else the one with the fewest live pages, if the free slots of
+the other slabs in use can take them): each live page is copied into a free
+slot of another slab with its reference count, every leaf that names it is
+rewritten, and the slab is dropped. One slab per idle step. Contents are
+copied whole and the tables are rewritten before anything reads them, so no
+checkpoint changes. Measured on the 300-page LuaLaTeX book of §6 with every
+other page checkpoint released: 1,664 MiB reserved fell to 1,216 MiB in seven
+steps of 2.4–4.9 ms each (live pages 1,210 MiB), and every checkpoint left
+restored bit for bit as before.
 
 **Page tables.** A checkpoint is a two-level table: a root with one entry per
 MiB of engine memory, each pointing to a **leaf** of 256 slot numbers. Leaves
@@ -73,8 +87,12 @@ as zero.
 The implementation (`packages/core/src/checkpoint/`, `PagedCheckpointStore`)
 adds to the contract: `restoreUsing(strategy, …)` to force a restore strategy;
 `lastTake` (pages changed, `giant`) and `lastRestore`; `info(id)`,
-`evictionCandidates()`, `overCap()` and `releaseMany(ids)` for eviction (§6);
-`freeze`, `freezeIdle` and `thawId` for cold storage; `audit()` for tests.
+`evictionCandidates()`, `overCap()`, `isCold`, `rebasesOnRelease` and
+`releaseMany(ids)` for eviction (§6); `compress`, `freezeReady`, `thawPages`,
+`thawPagesIfFrozen` and `thawMsPerPage` for adaptive compression, `freeze`,
+`freezeIdle` and `thawId` for cold storage by hand (§6); `compact` for slab
+compaction (below); `compressed()`, `close()` and `audit()` for tests and the
+host.
 `stats().bytesLive` counts pages and leaves (1 KiB each); slab memory reserved
 is reported separately as `bytesReserved`.
 
@@ -209,15 +227,16 @@ garbage collector occasionally dirties everything.
 compressed: its private pages (those not shared with its parent) are XORed
 with the parent's and compressed with zstd level 1, about 140 KiB a page-step
 for pdfTeX. Restoring a cold checkpoint decompresses along the chain to the
-nearest raw ancestor, so every sixteenth checkpoint stays raw as a keyframe.
-Compression runs when the actor is idle.
+nearest raw ancestor.
 
-As built (M3): the rule is a bound, at most 15 cold checkpoints between any
-checkpoint and a raw ancestor. Idle compression (`freezeIdle`) goes deepest
-first, so each checkpoint is compressed against a raw parent, and leaves raw
-the checkpoints whose depth is a multiple of 16, so that keyframes keep their
-places as a chain grows. Restoring a cold checkpoint, or taking against it,
-makes it raw again. Releasing an intermediate checkpoint never lengthens a
+Built first (M3), and still the store's default and its `freezeIdle`: a bound,
+at most 15 cold checkpoints between any checkpoint and a raw ancestor, and
+compression by the core's own thread when the actor is idle, deepest first, so
+that each checkpoint is compressed against a raw parent, leaving raw the
+checkpoints whose depth is a multiple of 16 (keyframes). The session no longer
+does this: it compresses adaptively (below). Restoring a cold checkpoint, or
+taking against it, makes it raw again; its cold form is kept with it, so that
+making it cold again costs nothing. Releasing an intermediate checkpoint never lengthens a
 chain: a cold one's cold children are rebased onto its parent (the XORs fold,
 d(C, P) = d(C, M) ⊕ d(M, P)); a raw one's cold children are rebuilt raw from
 its table. Discard a rollback's tail with `releaseMany`, which releases deepest
@@ -231,11 +250,130 @@ changed since the previous one: little for pdfTeX, which rewrites the same
 pages page after page (24 checkpoints: 50 MiB raw, 15 MiB live and 3 MiB cold
 after compression), up to sixteen deltas for writes that wander.
 
-**Eviction**, when the cap is still exceeded, in this order: `line`
+**Eviction**, when the cap is exceeded, in this order: `line`
 checkpoints outside the hot zone; every second `page` or `time` checkpoint
-furthest from the cursor, repeatedly; never `boot` or `preamble`. Losing a
-checkpoint costs time, not correctness: the next rollback lands a little
-earlier.
+furthest from the cursor, repeatedly (densest and furthest first); never
+`boot` or `preamble`, never the newest. Losing a checkpoint costs time, not
+correctness: the next rollback lands a little earlier.
+
+**Adaptive compression (as built, December 2026).** For LuaTeX a cold step
+costs about 10 ms to thaw (a 2,500-page delta decompressed and applied), and
+typesetting runs at a few milliseconds a page: between raw checkpoints a few
+pages apart a cold one is worth no more than the run from the raw one before
+it. Compression pays where eviction would leave wide gaps, which is where the
+cap is small for the document (LuaTeX on an 8 GB Mac: 512 MiB). So it works
+through eviction, and only near the cap:
+
+- Under 90% of the cap (`compressAbove`) nothing happens: checkpoints stay
+  raw and restores cost what they did.
+- Above it, at each take and when idle, the conductor calls `compress` with
+  its eviction order (`#thinning`: the order above, each taken as if gone for
+  the spacing of the rest). The store makes cold forms ahead, in a worker
+  thread, for the next four raw checkpoints in that order (not the ones near
+  the cursor or last edit, not the newest or last restored).
+- Eviction then makes such a checkpoint cold at once (`freezeReady`) instead
+  of releasing it when its thaw would cost under half the typesetting across
+  the gap its release would leave between its neighbours, and the gap is at
+  least 50 ms of typesetting (`FREEZE_GAIN`, `FREEZE_GAP_MS`); otherwise it
+  releases it as before. Thaw cost is pages of cold forms on the chain
+  (`thawPagesIfFrozen`) times a rate the store measures on its thaws
+  (`thawMsPerPage`; 0.004 ms a page on a virtual clock); typesetting is the
+  clock gap times the engine's measured cost per point.
+- What a timeline kept for a rerun pass holds alone (`05-vfs-and-journal.md`
+  §6: its exclusive checkpoints, its kept memory and base) is wanted only if
+  a change abandons the pass: `compress` makes it cold at once (`spare`),
+  keyframes too, when the pass has two seconds or more of typesetting left
+  (`SPARE_MIN_MS`; a shorter pass ends before that pays for the thread's
+  memory and time), and eviction takes its exclusive checkpoints first. When the
+  pass is adopted, its kept memory is released before its checkpoints, so
+  that a cold memory is not rebased as each of its ancestors goes.
+- Cold checkpoints that no restore would choose (their thaw costs more than
+  the run from the raw one before them) are evicted before raw ones; other
+  cold ones last, thinned like the rest. Never one whose successor is cold:
+  releasing it would rebase the successor in the core's thread (a merge of
+  two deltas, 25 ms or more for LuaTeX's). While the store is over its cap by
+  more than its cold checkpoints hold together (the engine's own memory, a
+  raw spike), releasing them could not bring it under, and they stay while
+  they hold no more than a quarter of the cap.
+- To restore, the conductor considers the latest checkpoint that fits and
+  the earlier ones back to the first raw one, and tries first the one whose
+  thaw plus the run up to the latest costs least (`#restoreLatest`).
+
+The thread is a worker evaluated from a source string (no file beside the
+bundle; `compressor.ts`); in replays on the virtual clock the same source runs
+in the core's thread (`'inline'`), so that a replay stays deterministic. The
+slabs are `SharedArrayBuffer`s shared with it; a job reads the pages of a
+checkpoint and of its parent straight from them, XORs them, and streams the
+result through one zstd frame a megabyte at a time. The leaves it reads are
+pinned until it is back, or until its result is no longer wanted (its
+checkpoint or its parent released), when they are let go at once and the
+thread told to skip it; slabs are not compacted while a job is out. A slab
+the store gives back is taken from the thread at once; a thread that held one
+keeps its memory until its own garbage collector runs, which an idle thread
+never does, so once it has no job it is stopped, and the next job starts
+another (about 10 ms, in that thread; 0.2 ms in the core's). At most
+four jobs are out, one runs at a time, and on a machine of one or two cores
+none starts while the engine typesets. Nothing waits for the thread; a cold
+form that comes back is taken up at the next take or idle step. Eviction
+counts a job out as already done, up to a tenth of the cap (`overCap`), so
+that it does not drop what is about to be compressed.
+
+A checkpoint whose parent is cold gets its cold form without a thaw: the job
+XORs it with the parent's nearest raw ancestor and folds in the cold forms
+between (up to 8,192 pages of them). If that is too much, a giant one (a
+keyframe, or one holding as many pages of its own as a giant delta changes)
+moves under its raw ancestor first: it is about as large against any.
+
+Exactness is the XOR's: a cold form is the XOR of a checkpoint's pages with
+its parent's, so a thaw restores the same bytes; the tests compare every
+restored byte, through random runs in both modes (§8), and the oracle and
+fuzzer run with a cap of 512 MiB.
+
+Measured on the 300-page LuaLaTeX book (`corpus/book-300` with fontspec;
+open, then 16 edits in chapters 7, 2, 11, 5, 9, 1, 12, 4, 8, 3, 10, 6, 7, 2,
+11, 5, each to settled), machine shared (load 5–16):
+
+| | 512 MiB before | 512 MiB after | 1 GiB before | 1 GiB after |
+| --- | --- | --- | --- | --- |
+| Open to settled | 27.6–27.8 s | 28.3–28.7 s | 26.6–27.5 s | 26.7–28.0 s |
+| 16 edits to settled | 105.0–105.5 s | 80.3–86.2 s | 61.1–68.3 s | 68.4–69.4 s |
+| First page after an edit, total | 7.90–8.07 s | 2.03–2.25 s | 1.42–2.84 s | 0.91–1.22 s |
+| Edits whose first page took over 120 ms | 15 (520–570 ms) | 3–4 (519–528 ms) | 2–5 (482–531 ms) | 1 (223–536 ms) |
+| Restore, median / p90 / worst | 2 / 2 / 8 ms | 14–15 / 22 / 23–170 ms | 5–6 / 7 / 7–8 ms | 11 / 42–59 / 44–200 ms |
+| Checkpoints after the open (cold) | 2 | 3–11 (0–3) | 2–3 | 36–45 (15–17) |
+| Store reserved after the edits | 576 MiB | 640 MiB | 1,088–1,152 MiB | 1,088 MiB |
+| Peak footprint (process) | 1.62–1.70 GB | 1.49–1.63 GB | 2.13–2.21 GB | 2.09–2.11 GB |
+
+"Before" is the store and conductor without adaptive compression (with slab
+compaction); ranges are two to four runs. Restores are timed in the store (a
+thaw included); the first page is the first page message after the edit.
+
+Before, eviction left 2 checkpoints after the open at either cap (the rerun
+pass holds the timeline before it), and an edit far from the last one
+restored the start and ran up to the edit, about 0.5 s; after, the edit's
+checkpoint is near, raw or one to four cold steps away (the worst thaws: 170
+ms for one step holding a large delta, 200 ms for four steps). At 512 MiB the
+store still cannot hold the whole book: three or four edits far from the last
+ones ran from the start.
+The edits' settle time at 1 GiB includes a rerun pass of the book after the
+second edit (12.4 s) that the runs before did not need: they had rerun
+everything from the start at the first edit.
+
+On a short document (`corpus/fontspec`, LuaLaTeX, 8 edits) nothing is
+compressed at 1 GiB, and at 512 MiB the rerun pass is too short for what it
+keeps to be made cold: times are the same as before, and peak footprint is
+1.23 GB against 1.27 GB before at 512 MiB, 1.32–1.35 GB against 1.33–1.34 GB
+at 1 GiB.
+
+Peak footprint, as found by sampling it every 20 ms: two things raised it at
+1 GiB by 300–400 MB before they were fixed. The thread kept the slabs the
+store gave back until its own garbage collector ran, which an idle thread
+does not do: 500 MiB of them stood beside the slabs that replaced them. It is
+now stopped once idle when it holds one. And making what a short rerun pass keeps cold cost a compression
+job's buffers (about 30 MB beside a 9 MiB result, and the thread itself,
+about 10 MB) for no gain. Reading an untouched page of engine memory makes it
+resident as writing does (macOS; 128 MiB read: 141 MB of footprint), so a
+restore cannot avoid the zero pages it writes by looking first.
 
 **Giant deltas.** If a take finds more than a quarter of memory changed (a
 garbage-collection cycle, a large font loaded), the checkpoint is stored as a
@@ -284,9 +422,17 @@ On synthetic memory, no engine:
   chain of 1,000 checkpoints with random releases;
 - reference counts return to zero and slabs to empty after everything is
   released;
+- compaction gives slabs back and changes no checkpoint, at random points of
+  the random runs;
 - differential restore equals full restore for random bases;
 - cold storage round-trips, including across keyframes and after eviction of
   intermediate checkpoints;
+- adaptive compression: cold forms made ahead and installed (`compress`,
+  `freezeReady`, spare checkpoints) at random points of the random runs,
+  inline and in a worker thread interleaved with takes, restores, releases and
+  compaction, every restore compared byte for byte; folding a cold parent's
+  chain, moving a giant checkpoint under its raw ancestor, letting go of a
+  job whose checkpoint went;
 - serialize and deserialize round-trip across processes.
 
 With an engine (M4): the timings of §1 as recorded measurements, and

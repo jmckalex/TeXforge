@@ -27,7 +27,7 @@ export interface ShellEscapePolicy {
   commands: readonly string[];
 }
 
-export type Runner = 'wasm' | 'tree' | 'native';
+export type Runner = 'wasm' | 'tree' | 'builtin' | 'native';
 
 export type Verdict =
   | { allow: true; mode: 'restricted'; name: string; args: string[] }
@@ -50,6 +50,12 @@ export type Tokens = { ok: true; name: string; args: string[] } | { ok: false; r
  * The words of a command as TeX Live's restricted mode makes them: the first word as written,
  * then the arguments with `"` quoting (`--format="other text files"` is one argument). Returns
  * a quotation error where TeX Live does.
+ *
+ * What reaches `tf_system` is not what the document wrote: in restricted mode the engine checks
+ * the command itself (texmfmp.c `shell_cmd_is_allowed`, which refuses any `'`) and hands system()
+ * its safe form, each argument in single quotes for /bin/sh (`latexminted 'config' '--timestamp'
+ * …`; `--format="a b"` as `'--format=''a b'`). So `'…'` is read as sh reads it: literal, and
+ * joined to what touches it. A `'` that is never closed is a quotation error.
  */
 export function tokenize(cmd: string): Tokens {
   let i = 0;
@@ -61,7 +67,13 @@ export function tokenize(cmd: string): Tokens {
   let cur: string | null = null;
   while (i < cmd.length) {
     const c = cmd[i]!;
-    if (c === "'") return { ok: false, reason: 'quotation', message: `quotation error: ' is not allowed in a restricted shell-escape command` };
+    if (c === "'") {
+      const end = cmd.indexOf("'", i + 1);
+      if (end < 0) return { ok: false, reason: 'quotation', message: "quotation error: missing closing '" };
+      cur = (cur ?? '') + cmd.slice(i + 1, end);
+      i = end + 1;
+      continue;
+    }
     if (c === '"') {
       i++;
       let q = '';
@@ -180,9 +192,13 @@ export function decide(command: string, policy: ShellEscapePolicy): Verdict {
   return { allow: true, mode: 'restricted', name, args: t.args };
 }
 
-/** How a permitted command runs (docs/10 §6): in wasm, by the tree service, or natively. */
+/**
+ * How a permitted command runs (docs/10 §6): in wasm, by the tree service, built in (latexminted,
+ * answered by codehl; docs/17 §2), or natively.
+ */
 export function runnerFor(name: string, wasmHas: (n: 'bibtex' | 'makeindex') => boolean): Runner {
   if ((name === 'bibtex' || name === 'makeindex') && wasmHas(name)) return 'wasm';
   if (name === 'kpsewhich') return 'tree';
+  if (name === 'latexminted') return 'builtin';
   return 'native';
 }

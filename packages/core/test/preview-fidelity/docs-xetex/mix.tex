@@ -1,0 +1,42 @@
+\documentclass{article}
+\usepackage{fontspec}
+\setmainfont{lmroman10-regular.otf}[BoldFont=lmroman10-bold.otf, ItalicFont=lmroman10-italic.otf, Ligatures=TeX]
+\newfontfamily\garamond{EBGaramond-Regular.otf}[ItalicFont=EBGaramond-Italic.otf]
+\newfontfamily\classico{URWClassico-Regular.ttf}[BoldFont=URWClassico-Bold.ttf]
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage[colorlinks,linkcolor=blue]{hyperref}
+\begin{document}
+\tableofcontents
+\section{Text and mathematics}\label{one}
+Latin Modern OpenType text with ligatures: office, affairs, ``quotes'' --- dashes.
+Computer Modern mathematics through TFM files and Type~1 fonts:
+\[ \alpha+\beta=\int_0^1 f(x)\,dx, \qquad \sum_{k=1}^n k^2 = \frac{n(n+1)(2n+1)}{6}, \qquad \mathbb{R}\subset\mathbb{C}. \]
+See Section~\ref{three} on page~\pageref{three}, and \href{https://example.org/}{an external link}.
+\newpage
+\section{A font first used here, colour and TikZ}\label{two}
+{\garamond EB Garamond appears first on this page: fi fl ffi, \textit{italic too}.}
+\textcolor{red}{Red text}, \colorbox{yellow}{a yellow box}, \textcolor[rgb]{0.1,0.5,0.2}{green}.
+
+\begin{tikzpicture}
+  \fill[blue!40, opacity=0.5] (0,0) circle (1);
+  \fill[red!60, opacity=0.4] (0.8,0) circle (1);
+  \shade[left color=red, right color=blue] (2.5,-1) rectangle (5,1);
+  \draw[->, thick] (0,-1.5) -- node[below] {$x\mapsto x^2$} (5,-1.5);
+\end{tikzpicture}
+\newpage
+\section{Images and TrueType}\label{three}
+\includegraphics[width=4cm]{pic.png}\quad
+\includegraphics[width=3cm]{pic.jpg}\quad
+\fbox{\includegraphics[width=5cm]{inc.pdf}}
+
+{\classico URW Classico, a TrueType font, first used on page three. \textbf{Bold}.}
+Back to Section~\ref{one}, or to page~\pageref{two}.
+\newpage
+\section{Everything again}\label{four}
+{\garamond Garamond} and {\classico Classico} and $\sum_k \alpha_k$ again, with
+\textcolor{blue}{blue}; \hyperlink{page.1}{to page one}.
+\begin{tikzpicture}\fill[green!50!black, opacity=0.3] (0,0) rectangle (3,1);\end{tikzpicture}
+\end{document}

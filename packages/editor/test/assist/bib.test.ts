@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { authorsLine, cleanTeX, familyName, packBib, parseBib, rowOf, searchBib, searchStep, splitNames } from '../../src/assist/bib.ts';
+import { authorsLine, cleanTeX, detailsOf, familyName, namesLine, packBib, parseBib, readableName, rowOf, searchBib, searchRowOf, searchStep, splitNames } from '../../src/assist/bib.ts';
 
 const SAMPLE = String.raw`
 % a comment line with an @ sign: someone@example.org
@@ -90,6 +90,33 @@ describe('the packed index and the search', () => {
 
   it('rows carry key, authors, year and title', () => {
     expect(rowOf(packed, 0)).toEqual({ key: 'lewis1969', authors: 'Lewis', year: '1969', title: 'Convention: A Philosophical Study', index: 0 });
+  });
+
+  it('details for the bibliography panel: every name given names first, the type, where it appeared', () => {
+    expect(detailsOf(packed, 0)).toEqual({ names: 'David K. Lewis', type: 'article', container: 'Journal of Philosophy (reprint)', details: '' });
+    expect(detailsOf(packed, 1)).toEqual({ names: 'Kurt Gödel, John von Neumann and The Vienna Circle', type: 'book', container: '', details: 'MIT Press' });
+    expect(detailsOf(packed, 2).names).toBe('Paul Erdős et al.');
+    expect(detailsOf(packed, 3).names).toBe('Brian Skyrms, J. McKenzie Alexander, John Nash and Adam Smith (eds.)');
+    const p = packBib(
+      parseBib(String.raw`@article{a, author={Ford, Jr., Henry}, journal={Synth{\`e}se}, volume=12, number={3}, pages={45--67}, year=2001}
+        @incollection{b, author={Doe, Jane}, booktitle={The Book}, pages={1--9}, publisher={Press}, year=2002}
+        @phdthesis{c, author={Roe, R.}, school={The University}, year=2003}`),
+    );
+    expect(detailsOf(p, 0)).toEqual({ names: 'Henry Ford, Jr.', type: 'article', container: 'Synthèse', details: '12(3), 45–67' });
+    expect(detailsOf(p, 1)).toMatchObject({ container: 'The Book', details: '1–9, Press' });
+    expect(detailsOf(p, 2)).toMatchObject({ container: '', details: 'The University' });
+    // completion's row is as it was
+    expect(rowOf(p, 0)).toEqual({ key: 'a', authors: 'Ford', year: '2001', title: '', index: 0 });
+    expect(searchRowOf(p, 1)).toContain(' doe ');
+  });
+
+  it('names: given names first, and et al. past eight or for "others"', () => {
+    expect(readableName('von Neumann, John')).toBe('John von Neumann');
+    expect(readableName('{Barnes and Noble}')).toBe('Barnes and Noble');
+    expect(readableName('Ludwig Wittgenstein')).toBe('Ludwig Wittgenstein');
+    expect(namesLine(['A, B', 'C, D'])).toBe('B A and D C');
+    expect(namesLine(Array.from({ length: 9 }, (_, i) => `N${i}`))).toBe('N0, N1, N2, N3, N4, N5, N6, N7 et al.');
+    expect(namesLine(['X', 'others'])).toBe('X et al.');
   });
 });
 

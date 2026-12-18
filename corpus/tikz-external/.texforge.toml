@@ -1,0 +1,4 @@
+# TeXforge makes TikZ's figures at restricted shell escape, the application's default
+# (docs/19 §2); `tf fuzz` opens the project at this level.
+[build]
+shell-escape = "restricted"

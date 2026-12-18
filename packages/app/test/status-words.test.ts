@@ -20,9 +20,32 @@ describe('describeStatus', () => {
     expect(describeStatus(st('settling', { detail: 'pass 2' })).text).toBe('Updating cross-references (pass 2)…');
     expect(describeStatus(st('settling', { detail: 'bibtex' })).text).toBe('Running BibTeX…');
     expect(describeStatus(st('settling', { detail: 'biber' })).text).toBe('Running Biber…');
+    // what the session makes while it settles, named (they read as cross-references before)
+    expect(describeStatus(st('settling', { detail: 'Making TikZ figures: 2 of 5' })).text).toBe('Making TikZ figures (2 of 5)…');
+    expect(describeStatus(st('settling', { detail: 'Making the font bbm10 (Metafont)' })).text).toBe('Making the font bbm10 with Metafont…');
+    expect(describeStatus(st('settling', { detail: 'running BibTeX' })).text).toBe('Running BibTeX…');
+    // The latex route: the run is done, its last pages are being made into PDF.
+    expect(describeStatus(st('typesetting', { current: 2, total: 3, detail: 'dvips: converting page 3 of 3' }))).toMatchObject({ text: 'Making PDF pages with dvips…', pages: '3 pages' });
+    expect(describeStatus(st('failed', { detail: 'latex is not available' }), 'latex').text).toBe('LaTeX (dvips) preview is not available yet');
     expect(describeStatus(st('settled', { current: 6, total: 6, ms: { pass: 12 } }))).toMatchObject({ text: 'Up to date', pages: '6 pages', tone: 'idle' });
     expect(describeStatus(st('settled', { current: 1, total: 1 })).pages).toBe('1 page');
     expect(describeStatus(st('settled', { total: 3, detail: 'did not converge: page numbers' })).tone).toBe('warning');
+  });
+
+  it('says why a first LuaLaTeX open waits, and counts the seconds', () => {
+    const names = describeStatus(st('booting', { detail: "LuaLaTeX: preparing the font cache, once for this TeX distribution and the computer's fonts (the font name database and Latin Modern)" }), 'lualatex');
+    expect(names.text).toBe('Preparing LuaLaTeX’s fonts for their first use (10 to 30 seconds)…');
+    // the preview pane's two lines (preview-progress.ts): the words, then how often and how long
+    expect(names).toMatchObject({ lead: 'Preparing LuaLaTeX’s fonts for their first use…', note: '10 to 30 seconds. This happens once; later opens start at once.' });
+    expect(names.counting).toBe(true);
+    expect(describeStatus(st('booting', { detail: "LuaLaTeX: building the font name database of the TeX distribution and the computer's fonts (once; this can take a while)" })).counting).toBe(true);
+    const changed = describeStatus(st('booting', { detail: "LuaLaTeX: the computer's fonts have changed; bringing the font name database up to date" }));
+    expect(changed.text).toMatch(/fonts have changed/);
+    expect(changed.counting).toBe(true);
+    expect(describeStatus(st('booting', { detail: 'LuaLaTeX: building the font cache for lmroman10-regular (once per font: up to a second, a few for a large CJK or emoji font)' })).text).toBe('Preparing the font lmroman10-regular for its first use…');
+    expect(describeStatus(st('booting', { detail: 'LuaLaTeX: font name database up to date in 5.7 s' })).text).toMatch(/ready \(prepared in 5\.7 s\)/);
+    // While typesetting a face's cache is in the tooltip only.
+    expect(describeStatus(st('typesetting', { detail: 'LuaLaTeX: building the font cache for x (once per font)' })).text).toBe('Typesetting…');
   });
 
   it('names failures plainly', () => {

@@ -26,7 +26,7 @@ export const TEXBIN = process.env.TEXFORGE_TEXBIN ?? '/Library/TeX/texbin';
 export const SOURCE_DATE_EPOCH = '1767268800';
 
 /** latexmk rule name for each engine, as it prints "Run number N of rule '…'". */
-const RULE: Record<EngineName, string> = { pdflatex: 'pdflatex', pdftex: 'pdflatex', lualatex: 'lualatex', luatex: 'lualatex' };
+const RULE: Record<EngineName, string> = { pdflatex: 'pdflatex', pdftex: 'pdflatex', lualatex: 'lualatex', luatex: 'lualatex', xelatex: 'xelatex', xetex: 'xelatex', latex: 'latex' };
 
 function engineFlags(engine: EngineName): string[] {
   switch (engine) {
@@ -38,6 +38,13 @@ function engineFlags(engine: EngineName): string[] {
       return ['-pdf', '-pdflatex=pdftex %O %S'];
     case 'luatex':
       return ['-pdflua', '-lualatex=luatex %O %S'];
+    case 'xelatex':
+      return ['-xelatex'];
+    case 'xetex':
+      return ['-xelatex', '-xelatex=xetex %O %S'];
+    case 'latex':
+      // latex, dvips, ps2pdf: TeX Live's own route for PostScript documents.
+      return ['-pdfps'];
   }
 }
 

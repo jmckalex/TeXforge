@@ -48,6 +48,32 @@ export const FRAGMENTS: readonly string[] = [
   '&', '#', '^', '_', '\\', '%', '\\end{document}', '\\begin{document}', '\\item ', '\\verb|x',
 ];
 
+/**
+ * TikZ pictures placed in a document that externalises them (docs/19): each is a figure of its own,
+ * one named, one inline, one broken (an error in a picture: its figure job makes none).
+ */
+export const PICTURES: readonly string[] = [
+  '\\begin{tikzpicture}\\draw (0,0) -- (1,1);\\end{tikzpicture}',
+  '\n\n\\begin{tikzpicture}\\draw[thick] (0,0) rectangle (2,1);\n  \\node at (1,0.5) {fuzzed};\n\\end{tikzpicture}\n\n',
+  '\\tikz\\fill[red] (0,0) circle (0.2);',
+  '\\tikzsetnextfilename{fz-named}\\begin{tikzpicture}\\draw[blue] (0,0) -- (0.5,0.5) -- (1,0);\\end{tikzpicture}',
+  '\\begin{tikzpicture}[baseline=-0.5ex]\\fill (0,0) circle (0.5ex);\\end{tikzpicture}',
+  '\\begin{tikzpicture}\\draw (0,0) -- ;\\end{tikzpicture}',
+];
+
+/** Colours a picture's code names, swapped one for another. */
+const COLOURS = ['red', 'blue', 'green', 'orange', 'gray', 'black'];
+
+/** A document that externalises its TikZ pictures (docs/19): the fuzzer then edits them as such. */
+const EXTERNALISES = /^[^%\n]*\\tikzexternalize(?![A-Za-z])/m;
+
+/** The pictures in a text: `\begin{tikzpicture}…\end{tikzpicture}` and `\tikz…;`, as byte ranges. */
+function pictureSpans(s: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const m of s.matchAll(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}|\\tikz(?![A-Za-z])[^;]*;/g)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
 /** Endless loops: one in pure expansion (the poll watchdog), one through the main loop (the clock watchdog). */
 export const LOOPS: readonly string[] = ['\\def\\fzloop{\\fzloop}\\fzloop ', '\\def\\fzspin{\\relax\\fzspin}\\fzspin '];
 
@@ -78,6 +104,11 @@ export interface FuzzOptions {
    * regenerate it, or put back as it was.
    */
   variants?: Map<string, Uint8Array[]>;
+  /**
+   * Edit TikZ's pictures as such (a number or a colour in their code changed, a picture added,
+   * removed, copied or named): default, when the document externalises them (`\tikzexternalize`).
+   */
+  pictures?: boolean;
 }
 
 /** Figures among the project's files: with the default fragments, pasting one is a paste too. */
@@ -106,6 +137,14 @@ export function fuzzScript(o: FuzzOptions): EditScript {
   const binaries = [...o.files.keys()].filter((k) => !k.endsWith('.tex') && isBinary(o.files.get(k)!)).sort();
   // A figure of the project placed anew (its own path, so no \graphicspath is needed).
   const fragments = o.fragments ?? (binaries.some((k) => GRAPHIC.test(k)) ? [...FRAGMENTS, ...binaries.filter((k) => GRAPHIC.test(k)).map((k) => `\\includegraphics[width=3cm]{${k}}`)] : FRAGMENTS);
+  // TikZ figures (docs/19): their pictures edited as such. Only for such a document, so that the
+  // scripts of every other document stay what they were.
+  const pictures = o.pictures ?? [...original.values()].some((v) => EXTERNALISES.test(dec.decode(v)));
+  let named = 0;
+  // Every edit to a file a figure job read makes its figure again until a pass promotes it (docs/19
+  // §5.2), so typing from the start keeps the first figures from being made, and the step checks
+  // wait (replay.ts). Even seeds let the opening make its figures first; odd ones type at once.
+  if (pictures && o.seed % 2 === 0) events.push({ type: 'settle' });
 
   const apply = (file: string, from: number, to: number, insert: string) => {
     const old = text.get(file)!;
@@ -155,6 +194,7 @@ export function fuzzScript(o: FuzzOptions): EditScript {
       ['reset', 1.2],
       ['end-document', 0.6],
       ['file', fileOps ? 3 : 0],
+      ...(pictures ? [['picture', 12] as const] : []),
     ]);
     const t = text.get(file)!;
     switch (kind) {
@@ -269,6 +309,49 @@ export function fuzzScript(o: FuzzOptions): EditScript {
         }
         events.push({ wait: rng.int(0, 600), type: 'outside', path, text: next });
         changes++;
+        break;
+      }
+      case 'picture': {
+        // A TikZ picture's code changed, or a picture added, removed, copied or named: each is a
+        // figure made again, a figure more or less, or figures renumbered (docs/19 §8).
+        const spans = texFiles().flatMap((f) => pictureSpans(dec.decode(text.get(f)!)).map(([a, b]) => [f, a, b] as const));
+        const what = spans.length === 0 ? 'add' : rng.weighted<string>([['number', 35], ['colour', 15], ['add', 20], ['remove', 15], ['copy', 10], ['name', 5]]);
+        if (what === 'add') {
+          const p = position(file);
+          edit(file, p, p, rng.pick(PICTURES), rng.int(0, 600));
+          break;
+        }
+        const [f, a, b] = rng.pick(spans);
+        const code = dec.decode(text.get(f)!.subarray(a, b));
+        switch (what) {
+          case 'number': {
+            const ns = [...code.matchAll(/\d+(?:\.\d+)?/g)];
+            if (ns.length === 0) break;
+            const m = rng.pick(ns);
+            const by = rng.pick(['0', '0.5', '1', '1.5', '2', '3'].filter((x) => x !== m[0]));
+            edit(f, a + m.index, a + m.index + m[0].length, by, rng.int(0, 400));
+            break;
+          }
+          case 'colour': {
+            const cs = [...code.matchAll(new RegExp(`\\b(${COLOURS.join('|')})\\b`, 'g'))];
+            if (cs.length === 0) break;
+            const m = rng.pick(cs);
+            edit(f, a + m.index, a + m.index + m[0].length, rng.pick(COLOURS.filter((x) => x !== m[0])), rng.int(0, 400));
+            break;
+          }
+          case 'remove':
+            edit(f, a, b, '', rng.int(0, 600));
+            break;
+          case 'copy': {
+            // The same code again: two figures with one MD5, or one name asked for twice.
+            const p = position(file);
+            edit(file, p, p, new TextDecoder().decode(text.get(f)!.subarray(a, b)), rng.int(0, 600));
+            break;
+          }
+          case 'name':
+            edit(f, a, a, `\\tikzsetnextfilename{fz-${named++}}`, rng.int(0, 400));
+            break;
+        }
         break;
       }
       case 'figure': {

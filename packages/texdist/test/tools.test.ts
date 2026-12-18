@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generation, vfs } from '@texforge/core';
-import { bibtexFingerprint } from '../src/tools/bibtex.ts';
+import { bibtexFingerprint, bibtexJobs } from '../src/tools/bibtex.ts';
 import { bcfSources, renameBcfSources, toolPath } from '../src/tools/aux.ts';
 import { sessionTools } from '../src/tools/index.ts';
 import { nativeProgramsGrant } from '../src/tools/native.ts';
@@ -59,6 +59,71 @@ describe.runIf(ready)('wasm BibTeX and makeindex, native biber', () => {
     expect(dec.decode(out.get('/p/doc.blg')!)).toContain('Database file #1: refs.bib');
     // Outputs go to the generation layer only: nothing written into the project folder.
     expect(fs.existsSync(nodePath.join(f.src, 'doc.bbl'))).toBe(false);
+  });
+
+  it('BibTeX without its .bib or .bst: its .bbl is not taken; one already in the project is kept, with a warning (as latexmk)', async () => {
+    const f = fixture('natbib');
+    const shipped = enc.encode('\\begin{thebibliography}{1}\n\\bibitem{knuth} D. Knuth, The TeXbook.\n\\end{thebibliography}\n');
+    const run = async (aux: string, files: Record<string, Uint8Array>) => {
+      const r = await tool('bibtex').run(context(trees, f, { 'doc.aux': enc.encode(aux) }, new vfs.MemoryDisk(files)));
+      return { out: new Map(generation.outputsOf(r)), diagnostics: (r.diagnostics ?? []).map(generation.toolDiagnostic) };
+    };
+    // The database is missing (an arXiv source ships doc.bbl, not refs.bib).
+    const noBib = await run('\\citation{knuth}\n\\bibdata{refs}\n\\bibstyle{plain}\n', { 'doc.bbl': shipped });
+    expect(noBib.out.has('/p/doc.bbl')).toBe(false);
+    expect(noBib.out.has('/p/doc.blg')).toBe(true);
+    expect(noBib.diagnostics).toEqual([{ severity: 'warning', message: 'BibTeX could not find refs.bib, so the bibliography is doc.bbl as it is' }]);
+    // The style is missing.
+    const noBst = await run('\\citation{knuth}\n\\bibdata{refs}\n\\bibstyle{no-such-style}\n', { 'doc.bbl': shipped, 'refs.bib': enc.encode('@book{knuth, title={The TeXbook}, author={Knuth}, year={1984}}\n') });
+    expect(noBst.out.has('/p/doc.bbl')).toBe(false);
+    expect(noBst.diagnostics.map((d) => d.message)).toEqual(['BibTeX could not find no-such-style.bst, so the bibliography is doc.bbl as it is']);
+    // No .bbl to keep: no empty bibliography either (no References section), and BibTeX's error.
+    const none = await run('\\citation{knuth}\n\\bibdata{refs}\n\\bibstyle{plain}\n', {});
+    expect(none.out.has('/p/doc.bbl')).toBe(false);
+    expect(none.diagnostics.some((d) => d.severity === 'error' && /couldn't open database file refs\.bib/.test(d.message))).toBe(true);
+  });
+
+  it('BibTeX also runs on each further .aux the run wrote with its own \\bibdata (multibib), as latexmk does', async () => {
+    const f = fixture('natbib');
+    const bib = enc.encode(
+      '@book{knuth, author={Donald Knuth}, title={The TeXbook}, publisher={Addison-Wesley}, year={1984}}\n' +
+        '@book{lamport, author={Leslie Lamport}, title={LaTeX}, publisher={Addison-Wesley}, year={1994}}\n',
+    );
+    const generated = {
+      'doc.aux': enc.encode('\\citation{knuth}\n\\bibstyle{plain}\n\\bibdata{refs}\n\\@input{chap.aux}\n'),
+      // An \include'd file's aux: BibTeX reads it with doc.aux, so it is not a bibliography of its own.
+      'chap.aux': enc.encode('\\citation{knuth}\n\\bibdata{refs}\n'),
+      // multibib's \newcites{sec}{…}.
+      'sec.aux': enc.encode('\\citation{lamport}\n\\bibstyle{plain}\n\\bibdata{refs}\n'),
+      // Written by the run, with no bibliography in it.
+      'other.aux': enc.encode('\\relax\n'),
+    };
+    const transcript = (names: string[]) => enc.encode(names.map((n, i) => `\\openout${i + 2} = \`${n}'.\n`).join(''));
+    const project = new vfs.MemoryDisk({ 'refs.bib': bib });
+    const ctx = { ...context(trees, f, generated, project), log: transcript(['chap.aux', 'sec.aux', 'other.aux', 'doc.aux']) };
+    expect(bibtexJobs(ctx, 'doc').map((j) => j.name)).toEqual(['doc', 'sec']);
+    const r = await tool('bibtex').run(ctx);
+    const out = new Map(generation.outputsOf(r));
+    const text = (p: string) => new TextDecoder().decode(out.get(p) ?? new Uint8Array(0));
+    expect(text('/p/doc.bbl')).toMatch(/\\bibitem\{knuth\}/);
+    expect(text('/p/doc.bbl')).not.toMatch(/lamport/);
+    expect(text('/p/sec.bbl')).toMatch(/\\bibitem\{lamport\}/);
+    expect(text('/p/sec.bbl')).not.toMatch(/knuth/);
+    expect(out.has('/p/chap.bbl')).toBe(false);
+    expect(out.has('/p/other.bbl')).toBe(false);
+    // The fingerprint covers the further aux; without a transcript naming one, it is the job's own
+    // aux's, as before.
+    const alone = { ...context(trees, f, generated, project), log: transcript(['chap.aux', 'doc.aux']) };
+    const none = context(trees, f, generated, project);
+    expect(bibtexJobs(none, 'doc').map((j) => j.name)).toEqual(['doc']);
+    expect(bibtexFingerprint(alone)).toBe(bibtexFingerprint(none));
+    expect(bibtexFingerprint(ctx)).not.toBe(bibtexFingerprint(none));
+    const cited = { ...context(trees, f, { ...generated, 'sec.aux': enc.encode('\\citation{knuth}\n\\bibstyle{plain}\n\\bibdata{refs}\n') }, project), log: ctx.log };
+    expect(bibtexFingerprint(cited)).not.toBe(bibtexFingerprint(ctx));
+    // A further bibliography's message names its aux file.
+    const missing = { ...context(trees, f, { ...generated, 'sec.aux': enc.encode('\\citation{lamport}\n\\bibstyle{plain}\n\\bibdata{nowhere}\n') }, project), log: ctx.log };
+    const m = await tool('bibtex').run(missing);
+    expect((m.diagnostics ?? []).map(generation.toolDiagnostic).some((d) => d.severity === 'error' && d.message.startsWith('sec.aux: ') && /nowhere\.bib/.test(d.message))).toBe(true);
   });
 
   it('makeindex: .ind and the glossary byte-identical to native makeindex', async () => {

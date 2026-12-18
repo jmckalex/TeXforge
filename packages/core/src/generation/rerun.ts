@@ -9,6 +9,7 @@
  * the candidate is adopted at no cost (it differs only in files no run read). This also catches
  * a path that becomes generated and so stops resolving to the project folder.
  */
+import { unreadableReason } from '../vfs/disk.ts';
 import { normalize } from '../vfs/paths.ts';
 import type { GenerationJudgement, Invalidation, WorldView } from '../vfs/vfs.ts';
 import { Generation } from './generation.ts';
@@ -24,12 +25,34 @@ export interface ToolReport {
   diagnostics: ToolDiagnostic[];
 }
 
+/**
+ * A tool's context that notes the files it read that are there and could not be read
+ * (`WorldView.failure`: permissions, a cloud provider's file …), and the words for them: the tool
+ * itself says only that it could not open the file (BibTeX: "I couldn't open database file").
+ */
+function noting(ctx: ToolContext): { ctx: ToolContext; said: () => ToolDiagnostic[] } {
+  const failure = ctx.failure;
+  if (!failure) return { ctx, said: () => [] };
+  const unread = new Map<string, string>();
+  const read = (path: string) => {
+    const b = ctx.read(path);
+    if (!b) {
+      const code = failure(path);
+      if (code !== null) unread.set(path.replace(/^\/p\//, ''), code);
+    }
+    return b;
+  };
+  return { ctx: { ...ctx, read }, said: () => [...unread].map(([p, code]) => ({ severity: 'error' as const, message: `${p} could not be read: ${unreadableReason(code)}` })) };
+}
+
 /** What the rerun loop needs of the VFS (`Vfs` implements it). */
 export interface RerunHost {
   readonly generation: Generation;
   readonly editCount: number;
   readonly jobname: string;
   overlayOutputs(): Array<[string, Uint8Array | null]>;
+  /** The outputs a candidate is made from, when some are held back (vfs.ts `candidateOutputs`). */
+  candidateOutputs?(): Array<[string, Uint8Array | null]>;
   view(gen: Generation): WorldView;
   generationInvalidation(next: Generation, o?: GenerationJudgement): { journalIndex: number; cause: string; paths: string[] } | null;
   promote(next: Generation, o?: GenerationJudgement): Invalidation;
@@ -144,12 +167,15 @@ export class RerunLoop {
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return null;
     const host = this.host;
-    const ctx: ToolContext = { ...host.view(host.generation.withChanges(outputs)), jobname: host.jobname, log: null };
+    // The transcript so far: it names the further aux files written yet (BibTeX's, tools/bibtex.ts).
+    const log = host.overlayFile?.(`/p/${host.jobname}.log`) ?? null;
+    const ctx: ToolContext = { ...host.view(host.generation.withChanges(outputs)), jobname: host.jobname, log };
     const fp = tool.fingerprint(ctx);
     if (fp === null || fp === this.#fingerprints.get(name)) return null;
-    const result = await tool.run(ctx);
+    const n = noting(ctx);
+    const result = await tool.run(n.ctx);
     const out = outputsOf(result).map(([p, b]) => [normalize(p), b] as [string, Uint8Array | null]);
-    return { fp, outputs: out, report: { tool: name, diagnostics: (result.diagnostics ?? []).map(toolDiagnostic) } };
+    return { fp, outputs: out, report: { tool: name, diagnostics: [...n.said(), ...(result.diagnostics ?? []).map(toolDiagnostic)] } };
   }
 
   /** After `runEarly`'s outputs were taken: its inputs are the tool's last. */
@@ -165,7 +191,7 @@ export class RerunLoop {
     }
     this.#passes++;
 
-    let next = host.generation.withChanges(outputs ?? host.overlayOutputs());
+    let next = host.generation.withChanges(outputs ?? host.candidateOutputs?.() ?? host.overlayOutputs());
     const ran: string[] = [];
     const diagnostics: string[] = [];
     const reports: ToolReport[] = [];
@@ -180,11 +206,12 @@ export class RerunLoop {
       }
       if (fp === fingerprints.get(tool.name)) continue;
       this.onTool?.(tool.name);
-      const result = await tool.run(ctx);
+      const n = noting(ctx);
+      const result = await tool.run(n.ctx);
       fingerprints.set(tool.name, fp);
       next = next.withChanges(outputsOf(result).map(([p, b]) => [normalize(p), b] as const));
       ran.push(tool.name);
-      const said = (result.diagnostics ?? []).map(toolDiagnostic);
+      const said = [...n.said(), ...(result.diagnostics ?? []).map(toolDiagnostic)];
       reports.push({ tool: tool.name, diagnostics: said });
       for (const d of said) diagnostics.push(`${tool.name}: ${d.severity}: ${d.message}`);
     }

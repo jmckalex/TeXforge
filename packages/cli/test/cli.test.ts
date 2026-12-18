@@ -1,9 +1,11 @@
 // tf watch --once, tf replay, tf bench: the commands run through the real session.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { host } from '@texforge/core';
 import { main } from '../src/main.ts';
-import { outsideOf, parseArgs } from '../src/args.ts';
+import { outsideOf, parseArgs, projectEngine } from '../src/args.ts';
 
 const ROOT = host.REPO_ROOT;
 const tree = host.findTree();
@@ -21,6 +23,24 @@ describe('tf arguments', () => {
     expect(outsideOf(parseArgs(['--confine', 'main.tex', '--allow-outside', '/a/refs.bib', '--allow-outside', 'rel/dir'], ['confine']))).toEqual(['/a/refs.bib', path.resolve('rel/dir')]);
     // --allow-outside alone confines too.
     expect(outsideOf(parseArgs(['main.tex', '--allow-outside', '/a']))).toEqual(['/a']);
+  });
+
+  it('the engine: --engine, then the file’s [engines] entry, then [project] engine, then % !TeX program', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-engines-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'talks'));
+      for (const f of ['main.tex', 'talks/Slides.tex']) fs.writeFileSync(path.join(dir, f), '% !TeX program = xelatex\n\\documentclass{article}\n');
+      const engine = (file: string, ...flags: string[]): string => projectEngine(parseArgs([file, ...flags]), dir, path.join(dir, file));
+      expect(engine('main.tex')).toBe('xelatex');
+      fs.writeFileSync(path.join(dir, '.texforge.toml'), '[project]\nengine = "pdflatex"  # all\n\n[engines]\n"./talks/slides.tex" = "lualatex"\n');
+      expect(engine('talks/Slides.tex')).toBe('lualatex');
+      expect(engine('main.tex')).toBe('pdflatex');
+      expect(engine('talks/Slides.tex', '--engine', 'latex')).toBe('latex');
+      fs.writeFileSync(path.join(dir, '.texforge.toml'), "[engines]\n'talks/Slides.tex' = \"nonsense\"\n");
+      expect(engine('talks/Slides.tex')).toBe('xelatex');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

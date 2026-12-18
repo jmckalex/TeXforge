@@ -4,13 +4,13 @@
  * font size).
  */
 
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, selectDocEnd, selectDocStart } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { gotoLine, highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
   crosshairCursor, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars,
-  keymap, lineNumbers, rectangularSelection,
+  keymap, lineNumbers, rectangularSelection, type Command, type KeyBinding,
 } from '@codemirror/view';
 import { emacs } from '@replit/codemirror-emacs';
 import { vim } from '@replit/codemirror-vim';
@@ -19,11 +19,15 @@ import type { CompletionData } from './completion.ts';
 import { assistExtensions, type AssistOptions } from './assist/index.ts';
 import { diagnosticsExtension } from './diagnostics.ts';
 import { latex } from './latex.ts';
+import { codeHighlighting } from './code.ts';
 import { pairs } from './pairs.ts';
 import { hardWrap, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
+import { goToLine, goToLineSupport } from './goto-line.ts';
 import { insertSupport } from './insert.ts';
+import { snippetSupport } from './snippets/editor.ts';
 import { inputGuard } from './input-guard.ts';
 import { withoutKeys } from './released-keys.ts';
+import { followAppearance } from './appearance.ts';
 
 export type KeymapName = 'default' | 'emacs' | 'vim';
 
@@ -45,9 +49,28 @@ export const keymapCompartment = new Compartment();
 export const themeCompartment = new Compartment();
 export const baseKeymapCompartment = new Compartment();
 
+/** The view to the start or the end of the document; the cursor stays where it is. */
+export const scrollToEdge = (end: boolean): Command => (view) => {
+  view.dispatch({ effects: EditorView.scrollIntoView(end ? view.state.doc.length : 0, { y: end ? 'end' : 'start' }) });
+  return true;
+};
+
+/**
+ * Home and End on a Mac do what they do in TextEdit and Safari: the view goes to the top or the
+ * bottom of the file and the cursor stays where it was (typing brings the view back to it); with
+ * Shift, the selection is extended to the start or the end. Elsewhere they keep CodeMirror's
+ * meaning (the start and end of the line).
+ */
+const MAC_HOME_END: readonly KeyBinding[] = [
+  { mac: 'Home', run: scrollToEdge(false), shift: selectDocStart, preventDefault: true },
+  { mac: 'End', run: scrollToEdge(true), shift: selectDocEnd, preventDefault: true },
+];
+
 /** CodeMirror's default, history and search keys and the editor's own, without the `released` ones. */
 export function baseKeymap(released: readonly string[] = []): Extension {
-  return keymap.of(withoutKeys([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab, { key: 'Mod-Alt-q', run: rewrapSelection }], released));
+  // ⌥⌘G opens the editor's own Go to Line (goto-line.ts), not CodeMirror's bar at the foot
+  const searchKeys = searchKeymap.map((b) => (b.run === gotoLine ? { ...b, run: goToLine } : b));
+  return keymap.of(withoutKeys([...MAC_HOME_END, ...defaultKeymap, ...historyKeymap, ...searchKeys, indentWithTab, { key: 'Mod-Alt-q', run: rewrapSelection }], released));
 }
 
 export function keymapExtension(name: KeymapName): Extension {
@@ -78,6 +101,16 @@ const baseTheme = EditorView.theme({
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 6%, transparent)' },
   '.cm-activeLineGutter': { backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 10%, transparent)' },
   '.cm-content': { caretColor: 'var(--fg, #1c1c1e)' },
+  // CodeMirror's own tooltips (completion) and panels (the find bar) in the app's colours: its
+  // defaults are light whatever the appearance, under the editor's text colour, which in dark is light
+  '.cm-tooltip': { backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '5px', boxShadow: '0 4px 14px rgba(0, 0, 0, 0.18)', overflow: 'hidden' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent, #2f6fde)', color: '#fff' },
+  '.cm-panels': { backgroundColor: 'var(--bg, #f5f5f4)', color: 'var(--fg, #1c1c1e)' },
+  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--line, #d4d4d1)' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--line, #d4d4d1)' },
+  '.cm-textfield': { backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
+  '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
+  '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 18%, var(--bg-pane, #fff))' },
 });
 
 /** Every extension of a buffer's state. */
@@ -97,17 +130,25 @@ export function editorExtensions(o: EditorOptions): Extension {
     highlightSelectionMatches(),
     search({ top: true }),
     latex(),
+    // program code in minted and listings, coloured as minted colours it in the PDF
+    codeHighlighting(),
     pairs(),
     // completion, the recentre key, typewriter mode (assist/; texCompletion's sources, opened only where they serve)
     assistExtensions(o.completion, o.assist),
     wrapCompartment.of(wrapExtension(o.wrap, o.ruler ?? true)),
     hardWrap(),
     diagnosticsExtension(),
+    // snippets' Tab comes before the fields' own, so that a trigger inside a field expands (docs/18)
+    snippetSupport(),
     insertSupport(),
+    // Go to Line's window over the editor: its look, and its end when the state is replaced
+    goToLineSupport(),
     // input the page carries out (typing, dictation, input methods) changes only where it was made
     inputGuard(),
     baseKeymapCompartment.of(baseKeymap(o.released)),
     themeCompartment.of(fontTheme(o.fontSize, o.fontFamily)),
     baseTheme,
+    // dark when the window is: the TeX colours for dark, CodeMirror's dark cursor and selection (appearance.ts)
+    followAppearance(),
   ];
 }

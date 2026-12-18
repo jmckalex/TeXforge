@@ -5,6 +5,7 @@
  * which resolves and checks every path against it.
  */
 
+import type { ScriptsApi } from './scripts-api.ts';
 import type { BuildSettings, EngineName, FileId } from '@texforge/protocol';
 import type { TextFormat } from './text-format.ts';
 import type { CommandsApi } from './commands-api.ts';
@@ -13,8 +14,47 @@ import type { AssistApi, SpellingApi } from './assist-api.ts';
 
 // ---------------------------------------------------------------- projects and files
 
-export type MainSource = 'toml' | 'magic-root' | 'documentclass' | 'only-tex' | 'asked' | 'remembered' | 'guess' | 'none';
-export type EngineSource = 'toml' | 'magic' | 'default';
+/**
+ * Where the document being typeset came from: main's choice when the project opens (main-file.ts),
+ * or `opened`, a document the user showed in a tab (renderer/shell.ts).
+ */
+export type MainSource = 'toml' | 'magic-root' | 'documentclass' | 'only-tex' | 'remembered' | 'guess' | 'opened' | 'none';
+/**
+ * `toml-file`: the document's own entry in `.texforge.toml`'s `[engines]` table. `toml`: the
+ * project's `[project] engine`. `magic`: a `% !TeX program` line.
+ * `plain`: the document is plain TeX (it ends with `\bye`), so pdfTeX. `package`: its preamble
+ * loads a package that needs a Unicode engine: XeLaTeX for one written for XeTeX alone (xeCJK,
+ * bidi…), LuaLaTeX for the rest (fontspec, luacode…), also when the class or a package it loads
+ * needs one (main/engine-scan.ts). `pstricks`: its preamble loads PSTricks, which needs DVI and
+ * dvips, so `latex`. `run`: chosen automatically for pdfTeX, the document's last run stopped with
+ * a message that it needs LuaTeX or XeTeX (shared/engine-fallback.ts), so the window typesets it
+ * with that engine.
+ */
+export type EngineSource = 'toml-file' | 'toml' | 'magic' | 'plain' | 'package' | 'pstricks' | 'run' | 'default';
+
+/**
+ * The engines `.texforge.toml` asks for: `[project] engine`, for every document, and the
+ * `[engines]` table, a document's own (project-settings.ts `parseProjectToml`). `files` is keyed
+ * by the documents' paths in the project, `./` taken out, as written otherwise; look a document up
+ * with standalone.ts `fileEngine`, which compares paths as the file system does.
+ */
+export interface AskedEngines {
+  project?: EngineName;
+  files: Readonly<Record<string, EngineName>>;
+}
+
+/**
+ * An engine a run of a document asked for (shared/engine-fallback.ts: pdfTeX, chosen
+ * automatically, stopped with a message that the document needs LuaTeX or XeTeX), kept for the
+ * project by main (main/run-engines.ts) so that the next window starts with it: the engine, what
+ * asked for it (`luacas`, `\directlua`), and the document's preamble then, as `preambleKey` gives
+ * it. A window takes it only while the preamble is the same (renderer/shell.ts `#afterRuns`).
+ */
+export interface RunSwitch {
+  engine: 'lualatex' | 'xelatex';
+  found: string;
+  preamble: string;
+}
 
 export interface WrapSummary {
   mode: 'fill' | 'sentence' | 'off';
@@ -31,11 +71,29 @@ export interface ProjectInfo {
   mainSource: MainSource;
   engine: EngineName;
   engineSource: EngineSource;
+  /**
+   * `engineSource: 'package'` or `'pstricks'`: what in the preamble chose the engine (`fontspec`,
+   * `\RequireXeTeX`, `pstricks`, or the class or package through which a need was found);
+   * `'run'`: what the run's message named (`luacas`, `\directlua`).
+   */
+  engineFound?: string;
+  /** What `.texforge.toml` asks for, for the window to choose the engine of each document it shows. */
+  askedEngines: AskedEngines;
+  /**
+   * Engines earlier runs of the project's documents asked for, by document (`RunSwitch`): the
+   * app's own memory, not the project's (`.texforge.toml` is the user's). Absent when none.
+   */
+  runEngines?: Readonly<Record<FileId, RunSwitch>>;
   /** Effective build settings: the project's request, capped by the user's trust (docs/10 §6). */
   build: BuildSettings;
   wrap: WrapSummary;
   /** Problems with `.texforge.toml` or with finding the main file. */
   warnings: string[];
+  /**
+   * Why the project wants to run programs before it has been allowed to (its `.texforge.toml`
+   * asks for full shell escape): the window offers the grant on opening (effectiveBuild).
+   */
+  wantsPrograms?: string;
 }
 
 export type FileKind = 'tex' | 'bib' | 'text' | 'image' | 'pdf' | 'other';
@@ -49,6 +107,35 @@ export interface FileEntry {
   /** It is reached through this linked folder of the project (the side bar marks the folder). */
   via?: FileId;
 }
+
+/** The side bar's file list: the files, and every folder (so that an empty one is shown too). */
+export interface ProjectListing {
+  files: FileEntry[];
+  folders: FileId[];
+}
+
+/** An entry of the file list, or the list itself (`path` ''), for its context menu. */
+export interface FileTarget {
+  path: FileId | '';
+  folder: boolean;
+  /** A file the editor opens (the menu's Open). */
+  editable: boolean;
+}
+
+/** What was chosen in the file list's context menu. */
+export type FileAction = 'open' | 'rename' | 'trash' | 'new-file' | 'new-folder';
+
+/**
+ * What the window says after a file operation that was done but left something as it was: a
+ * rename `.texforge.toml` could not follow (main/windows.ts `#followMove`), shown as a notice.
+ */
+export interface FileOpNote {
+  text: string;
+  detail: string;
+}
+
+/** A file operation: done (the entry's path now, and a note to show), or not, with why (null: the user cancelled). */
+export type FileOpResult = { ok: true; path: FileId; note?: FileOpNote } | { ok: false; message: string | null };
 
 /** What identifies the version of a file on disk that a buffer was read from or saved as. */
 export interface FileStamp {
@@ -93,7 +180,15 @@ export interface RendererSettings {
      * Hard wrap for projects whose `.texforge.toml` does not say: each key the project's `[wrap]`
      * table sets wins over this (docs/11 §4).
      */
-    wrap: { mode: WrapMode; column: number };
+    wrap: {
+      mode: WrapMode;
+      column: number;
+      /**
+       * Project → Hard Wrap → Keep Typed Line Breaks: Return inside a paragraph ends the line with
+       * a tab, which TeX ignores, and rewrapping keeps that break (shown ↵; docs/09 §4.2).
+       */
+      keepBreaks: boolean;
+    };
     /** Edit → Spelling → Check Spelling While Typing (docs/09 §7). Absent: on on a Mac, off elsewhere (it downloads dictionaries there). */
     spellcheck?: boolean;
     /** View → Typewriter Mode: the cursor's line stays in the middle while typing. */
@@ -104,6 +199,8 @@ export interface RendererSettings {
     sidebarTab: SidebarTab;
     /** Fraction of the split given to the editor, 0.15–0.85. */
     split: number;
+    /** The side bar's width in pixels, 150–600 (dragged by its right edge). Absent: 230. */
+    sidebarWidth?: number;
     /** Preview on the left. */
     swapped: boolean;
     previewTheme: 'paper' | 'night';
@@ -119,6 +216,19 @@ export interface RendererSettings {
    * notation, or null for none. Written whole by the Keyboard Shortcuts page.
    */
   keys?: Record<string, string | null>;
+  /** Snippets and scripts (docs/18 §3.1). Each absent: on, but `enabled`: off. */
+  snippets?: SnippetSettings;
+}
+
+export interface SnippetSettings {
+  /** Snippets expand at all (Tab, as typed, Snippets Here…). */
+  enabled?: boolean;
+  /** Snippets marked `A` expand as they are typed. */
+  autoExpand?: boolean;
+  /** TeXforge's own LaTeX snippets. */
+  builtin?: boolean;
+  /** A project's own snippets and scripts (`.texforge/snippets/`). */
+  project?: boolean;
 }
 
 export type SidebarTab = 'files' | 'outline' | 'problems' | 'search';
@@ -177,6 +287,9 @@ export type MenuCommand =
   | 'zoom-actual'
   | 'zoom-fit-width'
   | 'zoom-fit-page'
+  /** View → Go Back, Go Forward: through the links followed in the preview. */
+  | 'go-back'
+  | 'go-forward'
   | 'rewrap-paragraph'
   | 'rewrap-file'
   /** Project → Files Outside the Project…: list what the project may read outside its folder. */
@@ -207,6 +320,24 @@ export interface AppEvents {
   'run-command': { id: string; viaKey: boolean };
   /** A click in the symbol palette: insert the table entry `id` (or add the `\usepackage` it needs). */
   symbol: { id: string; addPackage?: boolean };
+  /**
+   * The bibliography panel's Insert (main/bib-panel.ts): cite these keys, each one main served the
+   * panel, with this command (no backslash; '' for the keys alone).
+   */
+  cite: { keys: string[]; command: string };
+  /** The bibliography panel wants to know which bibliographies the document names: ask main for them again. */
+  'bib-names-wanted': null;
+  /** Help → Report a Problem…: answer with `commands.sessionFacts(nonce, …)` (main/report.ts). */
+  'session-facts-wanted': { nonce: string };
+  /** The automatic check found a newer release (main/updates.ts): show a notice; `updates.answer` replies. */
+  'update-available': { version: string; current: string };
+  /**
+   * The sessions of all windows hold more memory than their budget (main/session-memory.ts): let
+   * the hidden session on this slot go, unless its document is shown by now.
+   */
+  'release-session': number;
+  /** Snippet files of the user or of this window's project changed (main/snippets.ts): read them again. */
+  'snippets-changed': null;
 }
 
 /** Posted with `window.postMessage` from the preload script to hand over a port to the core. */
@@ -217,7 +348,15 @@ export interface CorePortMessage {
   /** The generation of the core process at the other end (`CoreState.generation`). */
   core: number;
   reason: 'connect' | 'restart';
+  /**
+   * Which of the window's sessions the port is for: a window keeps one session per document it
+   * has shown (renderer/documents.ts), each on a slot of its own. 0 for the first.
+   */
+  slot: number;
 }
+
+/** `ui.sidebarWidth`: the side bar's width in pixels, its bounds and its default. */
+export const SIDEBAR_WIDTH = { min: 150, max: 600, default: 230 } as const;
 
 export const CORE_PORT_MESSAGE = 'texforge:core-port';
 
@@ -232,8 +371,27 @@ export interface TexforgeApi {
     /** Reopen a project from the recent list; any other path is refused. */
     openRecent(root: string): Promise<void>;
     recent(): Promise<string[]>;
-    /** The project's files, for the side bar. */
+    /** The project's files. */
     files(): Promise<FileEntry[]>;
+    /** The project's files and folders, for the side bar. */
+    listing(): Promise<ProjectListing>;
+    /** The file list's context menu (native, shown by main) on an entry or the list: what was chosen, or null. */
+    fileMenu(target: FileTarget): Promise<FileAction | null>;
+    /**
+     * Rename a file or folder of the project (`name`: its new name, in the same folder). Refused
+     * for a name that is not valid or is taken, and for an entry in a linked folder outside the
+     * project. Main follows it: the document it remembers, its watcher.
+     */
+    rename(path: FileId, name: string): Promise<FileOpResult>;
+    /**
+     * Move a file or folder of the project to the Trash. `unsaved`: the open files in it with
+     * unsaved changes; main asks first if there are any (`message` null if the user cancelled).
+     */
+    trash(path: FileId, unsaved: FileId[]): Promise<FileOpResult>;
+    /** Make a folder `untitled folder` (or `untitled folder 2`, …) in a folder of the project ('' its top). */
+    newFolder(parent: FileId | ''): Promise<FileOpResult>;
+    /** File → New File… with its panel starting in this folder of the project ('' its top). */
+    newFile(folder: FileId | ''): Promise<void>;
     /**
      * Ask the user, in a native dialog shown by main, to give this project a right. True if
      * given; the window then gets a `project` event with the new build settings. The renderer
@@ -258,6 +416,22 @@ export interface TexforgeApi {
      */
     setWrapMode(mode: WrapMode): Promise<void>;
     /**
+     * The window now typesets this document of the project (its tab was shown): main remembers it,
+     * so that the project opens with it next time. Changes nothing else.
+     */
+    showDocument(file: FileId): Promise<void>;
+    /**
+     * What the class and packages a document's preamble loads (`TexFacts.loads`: `article.cls`,
+     * `luacas.sty`) need of the engine, read by main from the project's folder and the TeX trees
+     * (main/engine-scan.ts): what chooses LuaLaTeX or XeLaTeX for it, or null.
+     */
+    engineNeeds(file: FileId, loads: string[]): Promise<{ found: string; xetexOnly: boolean } | null>;
+    /**
+     * Remember the engine a run of this document asked for, for the next window on the project
+     * (`ProjectInfo.runEngines`), or forget it (null). Main keeps it outside the project.
+     */
+    runEngine(file: FileId, run: RunSwitch | null): Promise<void>;
+    /**
      * The save dialog of *Export PDF*: an absolute path the user chose, or null. Main remembers
      * it, so that `shell.reveal` may show it later.
      */
@@ -275,6 +449,8 @@ export interface TexforgeApi {
   fs: {
     /** Read a project file. Rejects for paths outside the project. */
     read(path: FileId): Promise<FileRead>;
+    /** A project file's bytes as they are on disk (for the session); rejects for files over 16 MiB. */
+    readBytes(path: FileId): Promise<Uint8Array>;
     /**
      * Save atomically. `format` null means a new file (UTF-8, LF). `expect` is the stamp the
      * buffer was read or last saved with; if the file changed on disk since, nothing is written
@@ -287,8 +463,15 @@ export interface TexforgeApi {
     set(patch: DeepPartial<RendererSettings>): Promise<RendererSettings>;
   };
   core: {
-    /** Ask for a port to the core for this window's project. It arrives as a `CorePortMessage`. */
-    connect(): void;
+    /**
+     * Ask for a port to the core for this window's project, on `slot` (default 0): a new session,
+     * replacing the slot's old one. It arrives as a `CorePortMessage` with that slot.
+     */
+    connect(slot?: number): void;
+    /** Close the session on `slot` (a document no longer kept). */
+    disconnect(slot: number): void;
+    /** The window now shows the document on `slot` (main's memory limit never takes its session). */
+    show(slot: number): void;
   };
   window: {
     setDirty(dirty: boolean): void;
@@ -304,6 +487,15 @@ export interface TexforgeApi {
   assist: AssistApi;
   /** The platform's spell checker, asked in the window (shared/assist-api.ts). */
   spelling: SpellingApi;
+  /** Snippet files and the Scripts menu (shared/scripts-api.ts). */
+  scripts: ScriptsApi;
+  updates: {
+    /**
+     * The update notice's buttons, for a version main offered in `update-available`: open its
+     * release page in the browser, or offer it no more. False for any other version.
+     */
+    answer(version: string, choice: 'download' | 'skip'): Promise<boolean>;
+  };
   on<K extends keyof AppEvents>(event: K, listener: (payload: AppEvents[K]) => void): () => void;
 }
 
@@ -318,24 +510,37 @@ export const INVOKE = {
   projectOpenRecent: 'project:open-recent',
   projectRecent: 'project:recent',
   projectFiles: 'project:files',
+  projectListing: 'project:listing',
+  projectFileMenu: 'project:file-menu',
+  projectRename: 'project:rename',
+  projectTrash: 'project:trash',
+  projectNewFolder: 'project:new-folder',
+  projectNewFile: 'project:new-file',
   projectRequestTrust: 'project:request-trust',
   projectOutsideOptions: 'project:outside-options',
   projectAllowOutside: 'project:allow-outside',
   projectOutsideList: 'project:outside-list',
   projectRemoveOutside: 'project:remove-outside',
   projectSetWrapMode: 'project:set-wrap-mode',
+  projectShowDocument: 'project:show-document',
+  projectEngineNeeds: 'project:engine-needs',
+  projectRunEngine: 'project:run-engine',
   projectExportDialog: 'project:export-dialog',
   shellOpenExternal: 'shell:open-external',
   shellReveal: 'shell:reveal',
   fsRead: 'fs:read',
+  fsReadBytes: 'fs:read-bytes',
   fsWrite: 'fs:write',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
+  updatesAnswer: 'updates:answer',
 } as const;
 
 /** `ipcRenderer.send` channels (no reply). */
 export const SEND = {
   coreConnect: 'core:connect',
+  coreDisconnect: 'core:disconnect',
+  coreShow: 'core:show',
   windowSetDirty: 'window:set-dirty',
   windowCloseAfterSave: 'window:close-after-save',
   windowClose: 'window:close',

@@ -15,6 +15,7 @@ import { BrowserWindow, type KeyboardEvent, type MenuItemConstructorOptions } fr
 
 import type { DocFacts } from '../shared/commands-api.ts';
 import { COMMANDS, platformOf, resolveKeys, settingFlag, titleOf, type Command, type MenuName } from '../shared/commands/index.ts';
+import { automaticLabel, engineChecked, type DocEngine } from '../shared/engine-menu.ts';
 import { SYMBOL_TABS, SYMBOLS } from '../shared/symbols.ts';
 import { MAIN_COMMANDS, type MainCommandContext } from './commands.ts';
 import type { UserSettingsStore } from './settings.ts';
@@ -27,6 +28,11 @@ export interface RegistryMenuContext {
 
 let mainContext: MainCommandContext | null = null;
 const facts = new Map<number, DocFacts>();
+/** Each window's preview flags that menu items show (`Command.checkedView`). */
+type MenuView = Record<NonNullable<Command['checkedView']>, boolean>;
+const views = new Map<number, MenuView>();
+/** Each window's document and its engine, for Typeset → Engine (`Command.engine`). */
+const engines = new Map<number, DocEngine>();
 const listeners = new Set<() => void>();
 let lastKeyProblems = '';
 
@@ -45,6 +51,45 @@ export function setMenuFacts(record: WindowRecord, f: DocFacts): void {
   const before = facts.get(record.id)?.packages.join(',') ?? '';
   facts.set(record.id, f);
   if (before !== f.packages.join(',')) for (const fn of listeners) fn();
+}
+
+/**
+ * A window's preview flags, from what its renderer loads and saves as the project's view
+ * (main/project-tools/index.ts): items with `checkedView` show them.
+ */
+export function setMenuView(record: WindowRecord, view: { horizontalLock?: boolean; spread?: string; thumbnails?: boolean }): void {
+  const before = views.get(record.id);
+  const spread = view.spread ?? (before?.firstAlone ? 'book' : before?.spread ? 'pairs' : 'single');
+  const next: MenuView = {
+    horizontalLock: view.horizontalLock ?? before?.horizontalLock ?? false,
+    spread: spread !== 'single',
+    firstAlone: spread === 'book',
+    thumbnails: view.thumbnails ?? before?.thumbnails ?? false,
+  };
+  if (before && (Object.keys(next) as Array<keyof MenuView>).every((k) => next[k] === before[k])) return;
+  views.set(record.id, next);
+  for (const fn of listeners) fn();
+}
+
+/**
+ * The document a window typesets and its engine, as its status bar shows them (renderer/shell.ts,
+ * checked by main/commands-ipc.ts); null: none. Typeset → Engine shows it.
+ */
+export function setMenuEngine(record: WindowRecord, d: DocEngine | null): void {
+  const before = engines.get(record.id);
+  if (d) engines.set(record.id, d);
+  else engines.delete(record.id);
+  if (JSON.stringify(before ?? null) !== JSON.stringify(d)) for (const fn of listeners) fn();
+}
+
+/** The window's document for Typeset → Engine, as it last said. */
+export function menuEngineOf(record: WindowRecord | null): DocEngine | undefined {
+  return record ? engines.get(record.id) : undefined;
+}
+
+/** Build the menu again as it stands (a radio item chosen that changed nothing shows what applies). */
+export function refreshRegistryMenu(): void {
+  for (const fn of listeners) fn();
 }
 
 export function factsOf(record: WindowRecord | null): DocFacts | undefined {
@@ -80,6 +125,7 @@ export function registryMenu(ctx: RegistryMenuContext): RegistryMenu {
   const focused = ctx.windows.focused();
   const hasProject = focused?.project != null;
   const packages = new Set(factsOf(focused)?.packages ?? []);
+  const doc = menuEngineOf(focused);
   const recordOf = (win: Electron.BaseWindow | undefined): WindowRecord | null => {
     if (win instanceof BrowserWindow) {
       const r = ctx.windows.all().find((x) => x.win === win || x.win === win.getParentWindow());
@@ -90,14 +136,26 @@ export function registryMenu(ctx: RegistryMenuContext): RegistryMenu {
 
   const item = (c: Command): MenuItemConstructorOptions => {
     const k = keys.byId.get(c.id);
-    const checkbox = c.checked !== undefined && !c.toggleTitles;
+    if (c.engine) {
+      return {
+        id: `cmd:${c.id}`,
+        label: c.engine === 'automatic' ? automaticLabel(doc) : titleOf(c, s),
+        ...(k && k.from !== 'menu' ? { accelerator: k.accelerator } : {}),
+        enabled: hasProject && doc !== undefined,
+        type: 'radio',
+        checked: engineChecked(doc) === c.engine,
+        click: (_item, win, event: KeyboardEvent) => runRegistryCommand(c, recordOf(win), ctx.windows, event?.triggeredByAccelerator === true),
+      };
+    }
+    const checkbox = (c.checked !== undefined && !c.toggleTitles) || c.checkedView !== undefined;
+    const checked = c.checkedView ? (focused ? views.get(focused.id)?.[c.checkedView] === true : false) : c.checked ? settingFlag(s, c.checked) : false;
     return {
       id: `cmd:${c.id}`,
       label: titleOf(c, s),
       ...(k && k.from !== 'menu' ? { accelerator: k.accelerator } : {}),
       enabled: c.project === false || hasProject,
       ...(c.showsWith ? { visible: packages.has(c.showsWith) } : {}),
-      ...(checkbox ? { type: 'checkbox' as const, checked: settingFlag(s, c.checked!) } : {}),
+      ...(checkbox ? { type: 'checkbox' as const, checked } : {}),
       click: (_item, win, event: KeyboardEvent) => runRegistryCommand(c, recordOf(win), ctx.windows, event?.triggeredByAccelerator === true),
     };
   };

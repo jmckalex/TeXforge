@@ -1,0 +1,111 @@
+# Writing in the editor
+
+The editor is set up for LaTeX. Everything you type reaches the engine at once, so the preview follows the text whether or not it has been saved.
+
+## What it does as you type {#as-you-type}
+
+- **Highlighting and matching.** Commands, environments, mathematics, comments and verbatim text are highlighted. Brackets are matched, and so are `\begin{…}` and `\end{…}`: renaming one of a pair renames the other.
+- **Pairs.** `{`, `[` and `$` are closed for you. A backtick types TeX’s quotes, `` `' ``, with the cursor between them; a second backtick makes them double. In mathematics a backtick is only a backtick, so that `` `a `` can become `\alpha` ([The snippets that come with TeXforge](#shipped-snippets)).
+- **Environments.** Return after `\begin{itemize}` adds the matching `\end{itemize}` and puts the cursor on an indented line between them.
+- **Indentation.** Lines are indented as the project’s wrap settings say ([Hard wrap](#hard-wrap)).
+- **Problems on their lines.** TeX’s errors and warnings are marked in the gutter and underlined, and stay with their line as you edit above them ([Errors and the log](#problems)).
+- **Changes since the last commit.** In a project kept in git, the gutter marks the lines you have changed ([Changes from git](#changes-from-git)).
+- **Folding.** Environments, sections and blocks of comment lines can be folded away (⌥⌘[ and ⌥⌘]; see the keys below).
+- **Dictation and input methods.** Text entered several lines at a time is inserted exactly where it was made.
+
+## Tabs {#tabs}
+
+Each file you open has a tab of its own above the text, in the order you opened them. A tab shows the file’s name, with as much of its folder as tells it from another open file of the same name, and the full path when the pointer rests on it. A dot marks unsaved changes.
+
+Opening a file from anywhere, the side bar, a row of Problems, the outline, Find in Project or a ⌘-click in the preview, adds a tab or shows the one the file already has.
+
+- [[File → Close Tab]] saves the file and closes its tab; if the save fails, the tab stays and the status bar says why. With one tab open it closes the window. [[File → Close Window]] closes the window with all its tabs. A middle click on a tab closes it too.
+- [[View → Next Tab]] and [[View → Previous Tab]] move between tabs, and so do ⌃⇥ and ⌃⇧⇥.
+- In the strip of tabs, the arrow keys, Home and End move between tabs, Return goes to the text, and Delete closes the tab.
+- A file whose tab you close is still part of the document: the engine goes on reading it, and a change another program makes to it is noticed.
+- Open tabs are not remembered from one launch to the next.
+
+## Completion {#completion}
+
+A list of suggestions opens by itself where it helps, and nowhere else, so Return on an ordinary line is simply a new line:
+
+![Citation keys offered after `\citet{`, with each entry’s title, author and year.](completion)
+
+- **After `\ref{`** and its relatives (`\eqref`, `\pageref`, `\autoref`, `\cref` and others): the labels of every file of the project, including one typed a moment ago, each with what it labels (a section’s title, a figure’s caption) and its number and page.
+- **After `\cite{`** and every natbib and biblatex citation command, and after a comma inside one: the entries of the bibliography the document names, with key, authors, year and title. Typing matches any of these, accents ignored, so an entry can be found by an author or a word of its title. The `.bib` file may be outside the project; it is read in the background, so even a very large bibliography never holds up a keystroke, and an entry added in another program is offered a moment later. For a fuller search of the bibliography, see [Searching the bibliography](#bibliography-search).
+- **After `\begin{`**: LaTeX’s environments, those of the packages the document loads that TeXforge knows, and those the document defines and uses. Choosing one writes its `\end` too. After `\end{`: the environments still open, innermost first.
+- **File names** of the project in `\input`, `\include`, `\includegraphics` and the bibliography commands.
+- **Command names** only when you ask, with ⌃Space.
+
+## Spelling {#spelling}
+
+Misspelt words are underlined as you type, by the Mac’s own spelling checker, which runs on your Mac and sends nothing anywhere. Only running text is checked: not command names, mathematics, labels, citation keys, file names, verbatim text or web addresses. Comments are checked, but not the commands in them. A word written with TeX’s accents, such as `G{\"o}del`, counts as one word. The word you are typing is not marked until you leave it.
+
+Right-click a marked word for suggestions, **Learn Spelling** and **Ignore Spelling**. [[Edit → Spelling → Check Spelling While Typing]] turns checking off and on. Spelling follows the system’s language.
+
+## Pictures {#pictures}
+
+**Drop** a PNG, JPEG or PDF file on the text and TeXforge writes a figure for it where you dropped it: `\centering`, the `\includegraphics` line, an empty `\caption` with the cursor in it, and a `\label`. Dropped inside a `figure`, only the `\includegraphics` line is written. The path is relative to the main file’s folder for a file in the project, and the full path for one outside it.
+
+**Paste** a picture, a screenshot say, and TeXforge saves it as a PNG file in the first folder of the document’s `\graphicspath`, or else in a `figures` folder beside the main file, named for the date and time (it never overwrites a file), and inserts the same figure. A notice names the file and offers to show it in the Finder. Undo takes back the text and leaves the file.
+
+## Centring the line, and typewriter mode {#typewriter-mode}
+
+[[View → Centre Cursor Line]] puts the cursor’s line in the middle of the pane, as in Emacs. [[View → Typewriter Mode]] keeps it there as you type and move with the keys; scrolling with the trackpad or the mouse is left alone until the next key.
+
+## Tidy Table {#tidy-table}
+
+With the cursor in a `tabular`, `tabularx`, `longtable`, `array`, an `align`, a matrix or `cases`, [[Edit → Tidy Table]] lines up the `&` and `\\` of its rows into columns, as one step of Undo:
+
+```
+\begin{tabular}{lrr}
+Entry  & Pages & Year \\
+Moxon  & 400   & 1683 \\
+Updike & 1048  & 1922 \\
+\end{tabular}
+```
+
+It changes only blank space, and checks that before it changes anything. It reads TeX: `\&`, comments, braces and nested environments hold no column, and `\multicolumn` spans its columns. It refuses, with a notice saying why, when a row is spread over several lines, two rows share a line, or the result would be much wider than the wrap column. Hard wrap leaves the rows it writes as they are.
+
+## Finding and replacing in a file {#find-in-source}
+
+[[Edit → Find in Source…]] opens a search bar in the editor, with replace, case, whole-word and regular-expression options. ⌘G and ⇧⌘G go to the next and previous match. To search every file of the project, use [Find in Project](#find-in-project); to search the typeset text, use [Find in the preview](#find-in-the-preview).
+
+![The editor’s search bar: the match in hand is the darker one.](find-bar)
+
+## Going to a line {#go-to-line}
+
+[[Edit → Go to Line…]] opens a small window over the editor with one large field. Type where to go and press Return: `120` goes to line 120, `120:8` to its eighth column, `+10` and `-10` count from the cursor’s line, and `50%` goes halfway down the file; a number past the end goes to the last line. The line under the field says where Return will take you as you type. Escape, or a click elsewhere, leaves the cursor where it was. ⌥⌘G opens it too.
+
+![Go to Line…, as it opens over the editor: the line under the field says where the cursor is and what may be typed.](go-to-line)
+
+## Commenting out {#toggle-comment}
+
+[[Edit → Toggle Comment]] puts `%` in front of the cursor’s line, or of every line of the selection, so TeX skips them. When all of them have one already, it takes it away again.
+
+## Keys of the editor {#editor-keys}
+
+Besides the menus’ keys ([Keyboard shortcuts](#shortcuts)), the editor has its own. On a Mac:
+
+| Key | What it does |
+| --- | --- |
+| Home, End | Scroll to the top or the bottom of the file, leaving the cursor where it is (as TextEdit does). With ⇧, select to the start or the end. |
+| ⌘←, ⌘→, ⌘↑, ⌘↓ | The cursor to the start or end of the line, or of the file. |
+| ⌥←, ⌥→ | The cursor by words. |
+| ⌥↑, ⌥↓ | Move the line up or down; with ⇧, copy it. |
+| ⌥⌘↑, ⌥⌘↓ | Add a cursor above or below. ⌘D adds the next occurrence of the selection. |
+| ⌘[, ⌘] | Indent less, indent more. |
+| ⇧⌘K | Delete the line. |
+| ⇧⌘\ | Go to the matching bracket. |
+| ⇧⌘M | With the cursor on a `\begin` or `\end`: go to its partner. Elsewhere it shows Problems. |
+| ⌥⌘[, ⌥⌘] | Fold, unfold. ⌃⌥[ and ⌃⌥] fold and unfold everything. |
+| ⌥⌘G | Go to a line, as [Go to Line…](#go-to-line) does. |
+| ⌃Space | Complete a command name. |
+| Tab, ⇧Tab | Indent, or move between the fields of an insertion ([Inserting LaTeX](#inserting)). |
+| ⌘Z, ⇧⌘Z | Undo, redo. A keystroke and the rewrap it caused are one step. |
+
+The Mac’s Emacs-style keys (⌃A, ⌃E, ⌃K and the others) work in the editor as in other Mac programs.
+
+## Key bindings {#key-bindings}
+
+The editor can use Emacs’s or Vim’s key bindings instead of the usual ones: set `editor.keymap` to `"emacs"` or `"vim"` in the settings file ([Settings](#settings)). The font and its size are settings too (`editor.fontFamily`, `editor.fontSize`).

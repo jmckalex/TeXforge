@@ -11,6 +11,7 @@ import { doctor, formatDoctor } from '../src/doctor.ts';
 import { formatByName, Kpse } from '../src/kpse.ts';
 import { builtinTreeDir } from '../src/mptikz.ts';
 import { kpsewhich } from '../src/shell/kpsewhich.ts';
+import { fontCacheEnv } from '../src/font-caches.ts';
 import { openTrees } from '../src/trees.ts';
 import type { TreeSet } from '../src/trees.ts';
 import { readUserTreeState, userTreeFingerprint, writeUserTreeState } from '../src/usertree.ts';
@@ -32,13 +33,17 @@ describe.runIf(haveTL)('with the TeX Live', () => {
   it('generates the engines\' texmf.cnf: trees as /t/<n>, TeXforge settings first', () => {
     const c = trees.texmfCnf;
     expect(c).toMatch(/^TEXMFCNF = \/t\/0\/web2c$/m);
-    expect(trees.env).toEqual({ TEXMFCNF: '/t/0/web2c' });
+    // TeX Live's font caches (font-caches.ts) through the environment: texmf.cnf, and with it every
+    // format, stays as it was.
+    expect(trees.env).toEqual({ TEXMFCNF: '/t/0/web2c', ...fontCacheEnv(trees.fontCaches) });
+    for (const d of [...trees.fontCaches.pk, ...trees.fontCaches.tfm]) expect(c).not.toContain(d);
     const cnf = trees.engineCnf('pdflatex');
     expect(cnf.path('TEXMF').map((e) => e.spec)).toEqual(['!!/t/1', '!!/t/2', '!!/t/3', '!!/t/4']);
     expect(cnf.value('openout_any')).toBe('p');
     expect(cnf.value('shell_escape')).toBe('p');
     // A long log line limit for the engines only: BibTeX wraps its .bbl at max_print_line.
     expect(cnf.value('max_print_line')).toBe('10000');
+    expect(trees.engineCnf('xelatex').value('max_print_line')).toBe('10000');
     expect(trees.engineCnf('bibtex').value('max_print_line')).toBe('79');
     // Never the user's native caches, never mktex.
     expect(cnf.value('TEXMFVAR')).toBe('/v/texmf-var');

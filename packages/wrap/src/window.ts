@@ -338,6 +338,19 @@ export class WrapIndex {
     return indentationWith(this.wrapper(prevStart, pos), pos);
   }
 
+  /**
+   * The kind of block the line holding `pos` belongs to (a paragraph of text, an `\item`'s text, a
+   * comment block), or null: a line the wrapper leaves alone or only re-indents (blank,
+   * structural, protected), or the wrapper does not act here at all.
+   */
+  blockKindAt(pos: number): 'text' | 'item' | 'comment' | null {
+    if (this.settings.mode === 'off' || !this.accepted) return null;
+    const w = this.wrapper(pos, pos);
+    if (!w.active) return null;
+    const line = w.sc.lines[w.lineOf(pos)]!;
+    return line.block >= 0 ? w.sc.blocks[line.block]!.kind : null;
+  }
+
   /** The text after `rewrapAfterEdit`'s changes (for tests). */
   applyRewrap(edit: EditInfo): string {
     return applyChanges(this.text, this.rewrapAfterEdit(edit));

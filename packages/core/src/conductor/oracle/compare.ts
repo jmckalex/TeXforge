@@ -8,6 +8,7 @@ import type { Generation } from '../../generation/generation.ts';
 import type { StoreSnapshot } from '../../objects/store.ts';
 import { destinationPosition, fileIdOf } from '../conductor.ts';
 import { forwardSearch } from '../../sync/search.ts';
+import { columnOf } from '../../sync/column.ts';
 import type { SyncData } from '../../sync/search.ts';
 import { RECORD } from '../../sync/synctex.ts';
 import { lineAt } from '../../session/lines.ts';
@@ -311,8 +312,10 @@ export function compareDestinations(client: ClientView, ref: EngineHost, deliver
 /**
  * Following the cursor: when the page that holds the cursor's line (in the clean run's records
  * for the pages the client has) was delivered after the client last moved the cursor, the last
- * unasked forward reply must point at it, as forward search over the clean run finds it. Checked
- * where the line itself is on those pages (not the nearest line instead).
+ * unasked forward reply must point at it, as forward search over the clean run finds it, with
+ * the cursor's column (sync/column.ts). Checked where the line itself is on those pages (not the
+ * nearest line instead). `textOf`: the text the clean run typeset, where the cursor's line and
+ * column are read.
  */
 export function compareFollow(client: ClientView, ref: EngineHost, textOf: (file: string) => Uint8Array | null, delivered: number, stats?: { follows: number }): Difference | null {
   const c = client.cursor;
@@ -332,7 +335,7 @@ export function compareFollow(client: ClientView, ref: EngineHost, textOf: (file
     return false;
   });
   if (!exact) return null;
-  const hits = forwardSearch(pages, c.file, line);
+  const hits = forwardSearch(pages, c.file, line, columnOf(t, c.offset));
   if (hits.length === 0) return null;
   const want = hits[0]!;
   if ((client.pageAt.get(want.page) ?? -1) <= client.cursorAt) return null;

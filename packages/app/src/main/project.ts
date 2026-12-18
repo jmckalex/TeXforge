@@ -7,21 +7,24 @@ import path from 'node:path';
 import { stat } from 'node:fs/promises';
 
 import type { FileId } from '@texforge/protocol';
-import type { ProjectInfo } from '../shared/api.ts';
+import type { ProjectInfo, RunSwitch } from '../shared/api.ts';
 import { listProjectFiles, readHead, readWhole } from './files.ts';
+import { engineScanner } from './engine-scan.ts';
 import { detectMainAndEngine } from './main-file.ts';
 import { resolveInside, resolveRoot } from './paths.ts';
-import { effectiveBuild, parseProjectToml, PROJECT_FILE } from './project-settings.ts';
+import { pathKey } from '../shared/standalone.ts';
+import { askedEnginesOf, effectiveBuild, parseProjectToml, PROJECT_FILE } from './project-settings.ts';
 export interface OpenOptions {
   /** Whether the user has allowed this project (by its real path) to run programs: main's grant store, never the project. */
   programs: (root: string) => boolean;
   /** What the user has allowed this project to read outside its folder: main's store (outside.ts), never the project. */
   outside?: (root: string) => string[] | 'any';
-  ask?: (candidates: FileId[]) => Promise<FileId | null>;
-  /** The main file the user chose for this root before, if any. */
+  /** The user setting `tikzFigures`: TikZ's figures saved into the project folder (docs/19 §7). Absent: true. */
+  figures?: () => boolean;
+  /** The document the window showed last time in this root, if any (main-file.ts). */
   remembered?: (root: string) => FileId | undefined;
-  /** The user chose a main file among several: remember it for next time. */
-  remember?: (root: string, main: FileId) => void | Promise<void>;
+  /** Engines earlier runs of its documents asked for (run-engines.ts): the app's memory, not the project's. */
+  runEngines?: (root: string) => Readonly<Record<FileId, RunSwitch>>;
 }
 
 export async function loadProject(folder: string, options: OpenOptions): Promise<ProjectInfo> {
@@ -46,14 +49,20 @@ export async function loadProject(folder: string, options: OpenOptions): Promise
         return false;
       }
     },
-    ask: options.ask,
     remembered: options.remembered?.(root),
+    needs: (doc, loads) => engineScanner.needs(root, doc, loads),
   });
   warnings.push(...detection.warnings);
-  if (detection.mainSource === 'asked' && detection.main !== null) await options.remember?.(root, detection.main);
+  // a document named in [engines] that is not there: a typing mistake, or a file renamed by hand
+  const present = new Set(files.map((f) => pathKey(f.path)));
+  for (const f of Object.keys(settings.engines)) {
+    if (!present.has(pathKey(f))) warnings.push(`${PROJECT_FILE}: [engines] names ${JSON.stringify(f)}, which is not a file in the project`);
+  }
 
-  const { build, warnings: buildWarnings } = effectiveBuild(settings, options.programs(root) === true, options.outside?.(root) ?? []);
+  const { build, warnings: buildWarnings, wantsPrograms } = effectiveBuild(settings, options.programs(root) === true, options.outside?.(root) ?? [], options.figures?.() ?? true);
   warnings.push(...buildWarnings);
+
+  const runEngines = options.runEngines?.(root) ?? {};
 
   return {
     root,
@@ -62,8 +71,12 @@ export async function loadProject(folder: string, options: OpenOptions): Promise
     mainSource: detection.mainSource,
     engine: detection.engine,
     engineSource: detection.engineSource,
+    ...(detection.engineFound ? { engineFound: detection.engineFound } : {}),
+    askedEngines: askedEnginesOf(settings),
+    ...(Object.keys(runEngines).length > 0 ? { runEngines } : {}),
     build,
     wrap: settings.wrap,
     warnings,
+    ...(wantsPrograms ? { wantsPrograms } : {}),
   };
 }

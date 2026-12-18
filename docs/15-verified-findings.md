@@ -287,3 +287,20 @@ Modern, encoded through `.enc` files, is not. Preview mode's whole-font
 embedding (`04-engine-abi.md` §7.4) must deal with this.
 
 Not measured: a browser worker, several workers, memory.
+
+### 7.3 TikZ figure jobs (2026-12-18)
+
+A figure job (`19-tikz-externalisation.md` §3) of the made-up document of the
+TikZ tests (`core/test/integration/tikz-doc.ts`: one page, four pictures),
+timed by `FigureResult.ms` from the instance's creation to its result:
+
+| Engine | One job |
+| --- | --- |
+| pdfLaTeX | 225–234 ms |
+| XeLaTeX (xdvipdfmx included) | 316–328 ms |
+| LuaLaTeX | 377–403 ms |
+
+Each is a boot, TikZ's preamble and the whole document with the other
+pictures optimised away; a longer document costs its own length per job. The
+figures are byte-identical in `.md5` and `.dpth` to TeX Live 2025's, and drawn
+pixel for pixel the same (`tikz-native.test.ts`).

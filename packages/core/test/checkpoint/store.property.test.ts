@@ -25,6 +25,9 @@ type Op =
   | { t: 'freeze'; pick: number }
   | { t: 'freezeIdle'; keep: number }
   | { t: 'roundtrip'; pick: number }
+  | { t: 'compact' }
+  | { t: 'compress'; order: number[]; keep: number[]; spare: number[]; running: boolean }
+  | { t: 'freezeReady'; pick: number }
   | { t: 'audit' };
 
 const opArb: fc.Arbitrary<Op> = fc.oneof(
@@ -51,10 +54,27 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ t: fc.constant('freeze' as const), pick: fc.nat() }) },
   { weight: 1, arbitrary: fc.record({ t: fc.constant('freezeIdle' as const), keep: fc.integer({ min: 0, max: 3 }) }) },
   { weight: 1, arbitrary: fc.record({ t: fc.constant('roundtrip' as const), pick: fc.nat() }) },
+  { weight: 1, arbitrary: fc.constant({ t: 'compact' as const }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      t: fc.constant('compress' as const),
+      order: fc.array(fc.nat(), { maxLength: 12 }),
+      keep: fc.array(fc.nat(), { maxLength: 3 }),
+      spare: fc.array(fc.nat(), { maxLength: 2 }),
+      running: fc.boolean(),
+    }),
+  },
+  { weight: 3, arbitrary: fc.record({ t: fc.constant('freezeReady' as const), pick: fc.nat() }) },
   { weight: 1, arbitrary: fc.constant({ t: 'audit' as const }) },
 );
 
-interface Config { slabBytes: number; zeroExcess: boolean; maxColdRun: number }
+interface Config { slabBytes: number; zeroExcess: boolean; maxColdRun: number; capBytes?: number }
+
+/** compress()'s order from random keys: every live checkpoint, sorted by its key (missing keys last). */
+function orderOf(ids: number[], keys: number[]): number[] {
+  return ids.map((id, i) => ({ id, k: keys[i] ?? Number.MAX_SAFE_INTEGER })).sort((a, b) => a.k - b.k).map((x) => x.id);
+}
 
 /** What the random runs exercised; printed when CKPT_STATS is set, to check the generators reach every path. */
 const seen: Record<string, number> = {};
@@ -157,6 +177,30 @@ function interpret(ops: Op[], pages0: number, seed: number, cfg: Config): void {
         refs.set(nid, 1);
         break;
       }
+      case 'compress': {
+        const ids = [...refs.keys()];
+        const pick = (ks: number[]): number[] => ks.map((k) => ids[k % Math.max(1, ids.length)]!).filter((x) => x !== undefined);
+        const before = store.stats().coldCheckpoints;
+        store.compress({ order: orderOf(ids, op.order), keep: pick(op.keep), spare: pick(op.spare), running: op.running });
+        if (store.stats().coldCheckpoints > before) saw('compress:spare-froze');
+        if (store.stats().bytesReady > 0) saw('compress:ready');
+        break;
+      }
+      case 'freezeReady': {
+        const ids = [...refs.keys()];
+        if (ids.length === 0) break;
+        const id = ids[op.pick % ids.length]!;
+        const fold = store.thawPagesIfFrozen(id) > 0 && store.info(id).parent !== null && store.info(store.info(id).parent!).cold;
+        if (store.freezeReady(id)) saw(fold ? 'freezeReady:onto-cold' : 'freezeReady');
+        break;
+      }
+      case 'compact': {
+        const before = store.stats().slabs;
+        const n = store.compact();
+        if (n > 0) saw('compact:gave-back');
+        expect(store.stats().slabs).toBe(before - n);
+        break;
+      }
       case 'audit':
         store.audit();
         break;
@@ -172,7 +216,7 @@ function interpret(ops: Op[], pages0: number, seed: number, cfg: Config): void {
   // Release everything: reference counts return to zero, slabs to empty.
   for (const [id, r] of refs) for (let i = 0; i < r; i++) store.release(id);
   const s = store.stats();
-  expect(s).toMatchObject({ checkpoints: 0, pagesLive: 0, bytesLive: 0, bytesCold: 0, leaves: 0, coldCheckpoints: 0 });
+  expect(s).toMatchObject({ checkpoints: 0, pagesLive: 0, bytesLive: 0, bytesCold: 0, bytesReady: 0, leaves: 0, coldCheckpoints: 0 });
   expect(s.slabs).toBeLessThanOrEqual(2);       // slab 0 (the zero page) and at most one spare
   store.audit();                                 // every slot of every slab is free
 }
@@ -188,7 +232,9 @@ describe('checkpoint store (docs/06 §8)', () => {
         fc.record({
           slabBytes: fc.constantFrom(SMALL_SLAB, 1 << 20),
           zeroExcess: fc.boolean(),
-          maxColdRun: fc.constantFrom(1, 3, 15),
+          maxColdRun: fc.constantFrom(1, 3, 15, Infinity),
+          // a cap small enough that compress() works (pages of 4 KiB), or the default
+          capBytes: fc.constantFrom(undefined, 16 * PAGE, 128 * PAGE, 1024 * PAGE),
         }),
         (ops, pages, seed, cfg) => interpret(ops, pages, seed, cfg),
       ),
@@ -380,6 +426,78 @@ describe('checkpoint store (docs/06 §8)', () => {
         },
       ),
       { numRuns: runs(60) },
+    );
+  }, timeout);
+
+  it('compression in a worker thread: cold forms made while the store goes on, and every checkpoint restores exactly', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer(), fc.integer({ min: 20, max: 70 }), async (seed, steps) => {
+        let x = seed | 1;
+        const rnd = (): number => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; };
+        // A cap below one memory: compress() always works.
+        const store = new PagedCheckpointStore({ slabBytes: SMALL_SLAB, capBytes: 64 * PAGE, compressor: 'worker', maxColdRun: Infinity });
+        try {
+          let mem = initialMemory(200, seed);
+          const want = new Map<number, string>();
+          let base: number | null = null;
+          for (let step = 0; step < steps; step++) {
+            for (let k = 0, nm = 1 + Math.floor(rnd() * 8); k < nm; k++) {
+              applyMutation(mem, { kind: rnd() < 0.85 ? 'bytes' : 'zero', at: rnd(), len: 64, value: 0, seed: Math.floor(rnd() * 2 ** 31) }, new Set(), null);
+            }
+            if (rnd() < 0.05) mem = grow(mem, 1 + Math.floor(rnd() * 40));
+            base = store.take(mem, base);
+            want.set(base, digest(mem));
+            const ids = [...want.keys()];
+            if (rnd() < 0.4) {
+              const order = orderOf(ids, ids.map(() => Math.floor(rnd() * 1000)));
+              const spare = rnd() < 0.3 ? [ids[Math.floor(rnd() * ids.length)]!] : [];
+              store.compress({ order, spare, keep: [ids[Math.floor(rnd() * ids.length)]!], running: rnd() < 0.5 });
+              saw('worker:compress');
+            }
+            if (rnd() < 0.3) {
+              const id = ids[Math.floor(rnd() * ids.length)]!;
+              if (store.has(id) && store.freezeReady(id)) saw('worker:freezeReady');
+            }
+            if (rnd() < 0.15 && ids.length > 2) {
+              const victim = ids[1 + Math.floor(rnd() * (ids.length - 1))]!;
+              if (store.info(victim).cold) saw('worker:release-cold');
+              store.release(victim);
+              want.delete(victim);
+              if (victim === base) base = null;
+            }
+            if (rnd() < 0.12) {
+              const live = [...want.keys()];
+              const target = live[Math.floor(rnd() * live.length)]!;
+              if (store.info(target).cold) saw('worker:thaw');
+              mem = new Uint8Array(Math.max(mem.length, store.byteLength(target)));
+              store.restore(target, mem, null);
+              mem = mem.subarray(0, store.byteLength(target)).slice();
+              if (digest(mem) !== want.get(target)) throw new Error(`restore of ${target} at step ${step} is wrong`);
+              base = target;
+            }
+            if (rnd() < 0.08 && store.compact() > 0) saw('worker:compact');
+            // Let the thread's results land: all of them, or whatever has come back.
+            if (rnd() < 0.15) await store.compressed();
+            else if (rnd() < 0.3) await new Promise((r) => setImmediate(r));
+            if (step % 10 === 9) store.audit();
+          }
+          await store.compressed();
+          store.audit();
+          if (store.stats().coldCheckpoints > 0) saw('worker:cold-at-end');
+          for (const [id, d] of want) {
+            const m = new Uint8Array(store.byteLength(id));
+            store.restore(id, m, null);
+            if (digest(m) !== d) throw new Error(`checkpoint ${id} restores wrongly`);
+          }
+          for (const id of want.keys()) store.release(id);
+          await store.compressed();
+          expect(store.stats()).toMatchObject({ checkpoints: 0, pagesLive: 0, bytesLive: 0, bytesCold: 0, bytesReady: 0, leaves: 0, jobs: 0 });
+          store.audit();
+        } finally {
+          store.close();
+        }
+      }),
+      { numRuns: runs(15) },
     );
   }, timeout);
 });

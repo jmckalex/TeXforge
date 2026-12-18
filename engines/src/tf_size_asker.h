@@ -1,7 +1,7 @@
 /* tf_size_asker.h -- patch 0015: who asked for a file's size (docs/04-engine-abi.md
  * section 4.2, docs/05-vfs-and-journal.md section 5, level 1).
  *
- * Included once per engine, by the patched lib/texmfmp.c (pdfTeX) and
+ * Included once per engine, by the patched lib/texmfmp.c (pdfTeX, XeTeX) and
  * luatexdir/tex/expand.c (LuaTeX), after the engine has defined the accessors
  * listed below.  tf_sa_ask() describes a size request to the host through the
  * import tf_size_asker (tf_abi.h has the format) and returns the host's

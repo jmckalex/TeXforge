@@ -1,0 +1,85 @@
+# The preview
+
+The preview shows the pages TeX made. This section says how to read it, how to move around it, and how to go between a page and its source.
+
+## What the pages show {#what-the-pages-show}
+
+Every page in the preview is a page TeX made: for the text as it stands or, for a moment after an edit, for the text as it was. When you type, the engine goes back to just before the change and runs forward. Until it reaches a page again, that page’s image is from before the change. It is not wrong, only not yet confirmed, and for most edits it is exactly the page that will be confirmed a moment later, so TeXforge keeps showing it rather than leave the preview blank, and replaces it when the engine sends the page again. The status bar says *Up to date* when every page is current and the cross-references have settled.
+
+- **Provisional pages.** Some pages refer to things written only at the end of the document: pgf and TikZ, for one, write their transparency and pattern resources at `\end{document}`. Such a page is drawn as well as it can be until then, and sent again, complete, when the resources arrive.
+- **A failed run.** When a run stops on an error, the first page it could not replace keeps its last image and gets a red badge; hold the pointer over the badge to read TeX’s message.
+- **A steady picture.** A page’s new image replaces the old one only when it is completely drawn, so the preview never flashes white or shows half a page. When pages above the one you are reading grow or shrink, the preview keeps the line you were reading where it was.
+
+## Before the first page {#before-the-first-page}
+
+While the preview has no page to show yet, as when a project opens or another document is shown for the first time, it says what TeXforge is doing, under a turning circle: *Starting the typesetter*, *Preparing LaTeX for its first use*, *Preparing LuaLaTeX’s fonts for their first use*, *Making the font bbm10 with Metafont*, *Running BibTeX*, *Making TikZ figures*, *Typesetting*. The words are the status bar’s. A step that happens only once, such as preparing LaTeX the first time, says so and about how long it takes, and after five seconds the seconds are counted. The words go as the first page is drawn. A quick start shows none of this.
+
+![The preview while LaTeX is prepared for its first use: what is happening, how long it takes, and the seconds so far.](preview-progress)
+
+- **The run stops before its first page.** The preview says why, with the first error and where it is, and offers **Show Problems** and **Show Log** ([Errors and the log](#problems)). Fix the text and the page comes.
+- **No pages.** A document that makes no page says *No pages of output*. A project with no document to typeset says *No document to typeset* ([The main file](#the-main-file)).
+- **The engine’s process stops.** The preview says it is being started again. Your text is safe.
+- **Reduce Motion** (System Settings → Accessibility → Display) shows three still dots in place of the circle. VoiceOver reads the words as they change, but not the seconds.
+
+## References as you type {#references-as-you-type}
+
+LaTeX learns what a reference says from the `.aux` file, so on the command line a new reference shows `??` until the next run. TeXforge runs that next pass for you, in the background. For the page you are editing it does better: a reference to a label you have just written, or a citation of an entry not cited before (with BibTeX), comes right on that page within a fraction of a second, and the rest of the document follows a little later. Some changes wait for the ordinary passes, such as removing a label or a citation, and citations with biblatex and biber ([Bibliographies and indexes](#bibliographies)).
+
+## Page to source, and back {#page-to-source}
+
+- **From a page to the source:** ⌘-click anywhere on a page, and the editor opens the file, in a tab of its own if need be, at the line that made what you clicked. Edits made since the page was typeset are taken into account.
+- **From a link to its target’s source:** ⌘-click a link inside the document, such as a cross-reference or an entry of the table of contents, and the editor goes to the source of what it points to.
+- **From the source to the page:** [[Typeset → Show Cursor in Preview]] scrolls the preview to the cursor’s place and marks it briefly. With [[Typeset → Follow Cursor]] on (or **Follow** on the preview’s toolbar), the preview does this by itself as you type and as the cursor moves, so the page you are changing stays in view.
+
+These use SyncTeX, which the engine writes as TeXforge typesets. The source is matched by line, not by position in the line: a source line that runs across a page break, as a paragraph typed on one long line may, is shown on the first of its pages. Hard wrap avoids this.
+
+## The preview’s toolbar {#the-preview-toolbar}
+
+| Control | What it does |
+| --- | --- |
+| − and + | Zoom out and in. |
+| 100% | Shows the zoom; click for actual size. |
+| Width | Fit the page’s width to the pane. |
+| Page | Fit a whole page in the pane. |
+| Lock ↔ | Lock the horizontal position, so a zoomed page scrolls only up and down ([below](#horizontal-lock)). |
+| Two-up | Two pages side by side. |
+| Pages | Show or hide the page thumbnails. |
+| Follow | Keep the cursor’s place in view as you type. |
+| p. iv · 4 of 212 | The page at the top of the pane: its printed number, as the document sets it, and its position. |
+| Find | Search the typeset text ([below](#find-in-the-preview)). |
+
+## Zoom {#zoom}
+
+[[View → Zoom In]], [[View → Zoom Out]], [[View → Actual Size]], [[View → Fit Width]] and [[View → Fit Page]] do what the toolbar does. A pinch on the trackpad, or scrolling with ⌃ held, zooms around the pointer. While you zoom, the current images are scaled, and sharp ones replace them when you stop. With Fit Width or Fit Page chosen, the pages are fitted again whenever the pane changes size.
+
+## The horizontal lock {#horizontal-lock}
+
+On a small screen, a page zoomed wider than the pane scrolls sideways as easily as up and down, and a trackpad drifts. [[View → Lock Horizontal Scrolling]], or **Lock ↔** on the toolbar, fixes the horizontal position: the trackpad, the mouse wheel, the arrow keys and the scroll bar then move the pages only up and down. Links, find, thumbnails and Back and Forward keep the horizontal position too. A zoom still keeps the point under the pointer where it is, and the view is locked where that leaves it. The menu item is ticked while the lock is on.
+
+## Spreads and thumbnails {#spreads-and-thumbnails}
+
+- [[View → Two-Page Spread]] shows pages 1 and 2 side by side, then 3 and 4.
+- [[View → Two-Page Spread, First Page Alone]] lays the pages out as a printed book: page 1 by itself on the right, then 2 and 3, with odd pages on the right.
+- [[View → Page Thumbnails]] opens a strip of small pages beside the preview. The pages on screen are outlined, a click goes to a page, and a thumbnail is drawn again when its page changes. Thumbnails are drawn only when the preview has nothing else to do, so they do not slow typing.
+
+![The preview with its page thumbnails: the pages on screen are outlined.](preview)
+
+Fit Width and Fit Page fit the whole spread. The menu items are ticked while their layout is shown. The zoom, the layout, the strip and the lock are remembered for each project.
+
+## Links, Back and Forward {#links}
+
+Links inside the document are followed with a click: those that hyperref makes for the table of contents, cross-references, citations and footnotes, and links to a page. They go to the right place on the pages as they stand, even while you edit.
+
+After following a link, [[View → Go Back]] returns to where you were, and [[View → Go Forward]] goes forward again. These keys work while the preview has the keyboard, as it does after a click on a link; in the editor, ⌘[ and ⌘] indent instead.
+
+A link to a web address is never opened by itself: a click asks whether to open it in your browser, and a `mailto:` link whether to write an email. Only http, https and mailto links are opened at all.
+
+## Find in the preview {#find-in-the-preview}
+
+**Find** on the toolbar, or [[Edit → Find in Preview…]], searches the typeset text, not the source: what you read is what you search. It ignores case and accents, so *resume* finds *résumé*, and it finds a word that TeX hyphenated across a line break. Return goes to the next match and ⇧Return to the previous.
+
+The text of a page can be selected and copied, as in a PDF viewer.
+
+## The session inspector {#the-session-inspector}
+
+[[View → Session Inspector]] shows or hides a panel that shows what the preview holds and why: each page’s version and whether it is current, unconfirmed or provisional, and the messages from the engine as they arrive. It is there for the curious and for bug reports; you never need it.

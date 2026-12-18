@@ -9,6 +9,7 @@ import {
 } from '@codemirror/autocomplete';
 import type { EditorState, Extension } from '@codemirror/state';
 import { COMMANDS, ENVIRONMENTS } from './completions-data.ts';
+import { choiceCompletionSource } from './insert.ts';
 
 export interface Label {
   key: string;
@@ -165,7 +166,8 @@ export function fileSource(data: CompletionData): CompletionSource {
 
 export function texCompletion(data: CompletionData): Extension {
   return autocompletion({
-    override: [commandSource, environmentSource, referenceSource(data), citationSource(data), fileSource(data)],
+    // a snippet's choice first: while its field is current, its values are what completion offers
+    override: [choiceCompletionSource, commandSource, environmentSource, referenceSource(data), citationSource(data), fileSource(data)],
     activateOnTyping: true,
     icons: false,
   });

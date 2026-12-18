@@ -26,14 +26,46 @@ export const REQUIRED_APP_FILES = [
   'out/main.cjs',
   'out/preload.cjs',
   'out/core.cjs',
+  // TeXforge's own snippets (main/snippets.ts) and the script worker with QuickJS (docs/18)
+  'out/snippets/latex.snippets',
+  'out/renderer/script-worker.js',
+  'out/renderer/quickjs.wasm',
   // the symbol palette's window (main/palette.ts)
   'out/palette-preload.cjs',
   'out/renderer/palette.html',
   'out/renderer/palette.js',
   'out/renderer/palette.css',
+  // the bibliography panel's window (main/bib-panel.ts)
+  'out/bib-panel-preload.cjs',
+  'out/renderer/bib-panel.html',
+  'out/renderer/bib-panel.js',
+  'out/renderer/bib-panel.css',
+  // the report window (main/report.ts)
+  'out/report-preload.cjs',
+  'out/renderer/report.html',
+  'out/renderer/report.js',
+  'out/renderer/report.css',
+  // the Settings window (main/settings-window.ts) and Project Settings (main/project-settings-window.ts)
+  'out/settings-preload.cjs',
+  'out/renderer/settings.html',
+  'out/renderer/settings.js',
+  'out/renderer/settings.css',
+  'out/project-settings-preload.cjs',
+  'out/renderer/project-settings.html',
+  'out/renderer/project-settings.js',
+  'out/renderer/project-settings.css',
+  // the help's window (main/help.ts)
+  'out/renderer/help.html',
+  'out/renderer/help.js',
+  'out/renderer/help.css',
+  'out/renderer/help-images/window-light.png',
+  'out/renderer/help-images/window-dark.png',
   // workers: without them main would parse a bibliography, search a project or read git on its
-  // own thread, and the window would diff and count words on its
+  // own thread, the core would fill XeTeX's font cache and run dvips and Ghostscript on its, and
+  // the window would diff and count words on its
   'out/bib-worker.cjs',
+  'out/xetex-seed-worker.cjs',
+  'out/dvips-worker.cjs',
   'out/project-search-worker.cjs',
   'out/project-git-worker.cjs',
   'out/renderer/tools-worker.js',

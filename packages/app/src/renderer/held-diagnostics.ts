@@ -7,9 +7,20 @@
  * reaches them again, some milliseconds later. Shown as they come, every marker, underline and
  * Problems row after the edit would vanish and return with each keystroke. So, while a run is in
  * progress, a diagnostic that was shown and is missing from a newer list is kept (it stays mapped
- * through the edits made since, as any diagnostic is) until the run of the newest epoch has ended
- * (`Status` settled or failed), or until the list has its match again; then what is shown is the
- * session's list.
+ * through the edits made since, as any diagnostic is) until the list has its match again, or
+ * until the run of the newest epoch has passed it without reporting it again: then it is gone
+ * (the edit fixed it), and what is shown is the session's list. The run has passed it when
+ *
+ * - the page after the one it was reported on (`Diagnostic.page`, the pages shipped when it was
+ *   reported) is current in the newest epoch: the session sends what the run reported before a
+ *   page ahead of that page, and a source the edit pushed onto the next page is read before that
+ *   page ships; or
+ * - a page current in the newest epoch has typeset material of its file after its last line
+ *   (the page's `Sync`; TeX reads a file in order), which is usually the page that holds it; or
+ * - the run of the newest epoch has ended (`Status` settled or failed).
+ *
+ * A diagnostic with no page (a tool's) is kept until the run ends. Pages of an older epoch say
+ * nothing about the newest run.
  *
  * A new error is shown at once. A new warning (an overfull line, say) waits until it has been
  * reported for `warningDelayMs`: typing through a paragraph makes and unmakes such warnings with
@@ -23,14 +34,37 @@
  * No DOM here.
  */
 
-import type { Diagnostic, Diagnostics, Status } from '@texforge/protocol';
+import type { Diagnostic, Diagnostics, FileId, Invalidated, Page, Status, Sync, Version } from '@texforge/protocol';
 
 /** How many lines apart a shown diagnostic and a new one with the same message may be and still match. */
 const NEAR = 5;
 
+/** A line of a file as some version of it had it: a diagnostic's, or a page's (its `Sync` records). */
+export interface Place {
+  file?: FileId;
+  line?: number;
+  version?: Version;
+}
+
+/** How far the run of the newest epoch has come: from its `Invalidated`, `Page` and `Sync` messages. */
+interface RunProgress {
+  epoch: number;
+  /** Pages [0, current) are current in this epoch. */
+  current: number;
+  /** The versions each page sent in this epoch was typeset from (`Page.versions`), for its `Sync`. */
+  versions: Map<number, Record<FileId, Version>>;
+  /** For each file, the last line (now) of its material on a page current in this epoch. */
+  reach: Map<FileId, number>;
+}
+
+/** The `Sync` record layout (docs/03): x, y, width, height, depth, fileRef, line, column. */
+const SYNC_STRIDE = 8;
+const SYNC_FILE = 5;
+const SYNC_LINE = 6;
+
 export interface HoldOptions {
-  /** The line a diagnostic is at now (mapped through the edits made since its version). */
-  lineNow(d: Diagnostic): number | undefined;
+  /** The line a diagnostic (or a page's line) is at now (mapped through the edits made since its version). */
+  lineNow(p: Place): number | undefined;
   now?: () => number;
   /** How long a new warning must have been reported before it is shown (ms). */
   warningDelayMs?: number;
@@ -39,7 +73,7 @@ export interface HoldOptions {
 const normal = (message: string): string => message.replace(/\d+(?:\.\d+)?/g, '#');
 
 export class HeldDiagnostics {
-  readonly #lineNow: (d: Diagnostic) => number | undefined;
+  readonly #lineNow: (p: Place) => number | undefined;
   readonly #now: () => number;
   readonly #delay: number;
   /** The session's list, merged in run order as the protocol says. */
@@ -51,6 +85,9 @@ export class HeldDiagnostics {
   /** The newest epoch a list came from, and the newest whose run has ended. */
   #epoch = -1;
   #ended = -1;
+  #run: RunProgress = { epoch: -1, current: 0, versions: new Map(), reach: new Map() };
+  /** Something shown is kept that the session's list lacks (only then can the run's progress change what is shown). */
+  #holding = false;
 
   constructor(options: HoldOptions) {
     this.#lineNow = options.lineNow;
@@ -91,6 +128,48 @@ export class HeldDiagnostics {
     return this.#update();
   }
 
+  /**
+   * An `Invalidated`, `Page` or `Sync` message: how far the newest epoch's run has come (a kept
+   * diagnostic it has passed goes). Returns whether what is shown changed.
+   */
+  progress(m: Invalidated | Page | Sync): boolean {
+    const run = this.#run;
+    if (m.epoch < run.epoch) return false;
+    if (m.epoch > run.epoch) {
+      // A new epoch: its `Invalidated` comes first and says which pages are still current.
+      this.#run = { epoch: m.epoch, current: m.type === 'invalidated' ? m.from : 0, versions: new Map(), reach: new Map() };
+      if (m.type === 'invalidated') return this.#holding && this.#update();
+    }
+    const r = this.#run;
+    if (m.type === 'invalidated') return false;
+    if (m.type === 'page') {
+      // Pages go out in order within an epoch: those before it are current too.
+      r.current = Math.max(r.current, m.index + 1);
+      r.versions.set(m.index, m.versions);
+      return this.#holding && this.#update();
+    }
+    // The last line of each file the page has material from, as it is now.
+    const last = new Map<number, number>();
+    const recs = m.records;
+    for (let i = 0; i + SYNC_STRIDE <= recs.length; i += SYNC_STRIDE) {
+      const f = recs[i + SYNC_FILE]!;
+      const line = recs[i + SYNC_LINE]!;
+      if (line > (last.get(f) ?? 0)) last.set(f, line);
+    }
+    const versions = r.versions.get(m.index) ?? {};
+    let moved = false;
+    for (const [f, line] of last) {
+      const file = m.files[f];
+      if (file === undefined) continue;
+      const now = this.#lineNow({ file, line, version: versions[file] }) ?? line;
+      if (now > (r.reach.get(file) ?? 0)) {
+        r.reach.set(file, now);
+        moved = true;
+      }
+    }
+    return moved && this.#holding && this.#update();
+  }
+
   /** Time has passed: a waiting warning may be due. Returns whether what is shown changed. */
   tick(): boolean {
     return this.#update();
@@ -103,10 +182,29 @@ export class HeldDiagnostics {
     this.#pending.clear();
     this.#epoch = -1;
     this.#ended = -1;
+    this.#run = { epoch: -1, current: 0, versions: new Map(), reach: new Map() };
+    this.#holding = false;
   }
 
   #line(d: Diagnostic): number | undefined {
     return d.line === undefined ? undefined : (this.#lineNow(d) ?? d.line);
+  }
+
+  /**
+   * Whether a diagnostic shown and missing from the session's list is still kept: the run of the
+   * newest epoch has not passed it (see the top).
+   */
+  #kept(d: Diagnostic): boolean {
+    const r = this.#run;
+    // The newest list's run has not said how far it is.
+    if (r.epoch < this.#epoch) return true;
+    if (d.page !== undefined && r.current > d.page + 1) return false;
+    if (d.file === undefined || d.line === undefined) return true;
+    const reach = r.reach.get(d.file);
+    if (reach === undefined) return true;
+    const first = this.#line(d)!;
+    const last = d.lineTo !== undefined && d.lineTo > d.line ? (this.#lineNow({ file: d.file, line: d.lineTo, version: d.version }) ?? d.lineTo) : first;
+    return reach <= Math.max(first, last);
   }
 
   /**
@@ -156,9 +254,9 @@ export class HeldDiagnostics {
 
   /**
    * What to show: the session's list (less the warnings still waiting), with, while a run is in
-   * progress, what was shown and is missing from it, in the order shown so far: a diagnostic keeps
-   * its place, a matched one is replaced by the session's (its newer version), a new one goes where
-   * the session puts it relative to its neighbours.
+   * progress, what was shown and is missing from it and the run has not passed, in the order
+   * shown so far: a diagnostic keeps its place, a matched one is replaced by the session's (its
+   * newer version), a new one goes where the session puts it relative to its neighbours.
    */
   #update(): boolean {
     const running = this.#epoch > this.#ended;
@@ -185,16 +283,23 @@ export class HeldDiagnostics {
 
     const out: Diagnostic[] = [];
     let next = 0;
+    let holding = false;
+    const keep = (i: number) => {
+      if (matched[i] || !this.#kept(prev[i]!)) return;
+      out.push(prev[i]!);
+      holding = true;
+    };
     session.forEach((d, j) => {
       const k = toShown[j];
       if (k !== undefined && k >= next) {
         // the kept ones before it, in their places
-        if (running) for (let i = next; i < k; i++) if (!matched[i]) out.push(prev[i]!);
+        if (running) for (let i = next; i < k; i++) keep(i);
         next = k + 1;
       }
       if (k !== undefined || show.has(d)) out.push(d);
     });
-    if (running) for (let i = next; i < prev.length; i++) if (!matched[i]) out.push(prev[i]!);
+    if (running) for (let i = next; i < prev.length; i++) keep(i);
+    this.#holding = holding;
 
     const same = out.length === prev.length && out.every((d, i) => d === prev[i]);
     this.#shown = out;

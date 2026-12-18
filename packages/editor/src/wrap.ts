@@ -11,12 +11,14 @@
  */
 
 import {
-  ChangeSet, EditorSelection, EditorState, Facet, Prec, StateEffect, StateField, Transaction,
-  type ChangeDesc, type ChangeSpec, type Extension, type StateCommand, type TransactionSpec,
+  ChangeSet, EditorSelection, EditorState, Facet, Prec, RangeSetBuilder, StateEffect, StateField, Transaction,
+  type ChangeDesc, type ChangeSpec, type Extension, type StateCommand, type Text, type TransactionSpec,
 } from '@codemirror/state';
-import { EditorView, keymap, layer, RectangleMarker, type ViewUpdate } from '@codemirror/view';
 import {
-  formatChanges, formatParagraph, formatRange, resolveSettings, WrapIndex, type Change, type EditInfo, type TextEdit,
+  Decoration, EditorView, keymap, layer, RectangleMarker, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate,
+} from '@codemirror/view';
+import {
+  formatChanges, formatParagraph, formatRange, KEPT_BREAK, resolveSettings, WrapIndex, type Change, type EditInfo, type TextEdit,
   type WrapSettings,
 } from '@texforge/wrap';
 
@@ -274,22 +276,203 @@ export function newlineSpec(state: EditorState): TransactionSpec {
       const insert = '\n' + inner + '\n' + outer + '\\end{' + env + '}';
       return { changes: { from, to, insert }, range: EditorSelection.cursor(from + 1 + inner.length) };
     }
+    // a break typed inside a paragraph is kept (docs/09 §4.2): the line before it ends with the mark
+    const mark = idx !== null && keepsTypedBreak(state, idx, from) ? KEPT_BREAK : '';
+    // Return on an empty line ends the paragraph: the line before it then ends no kept break
+    const unmark = idx !== null && s.keepMarkedBreaks ? strayMarkBefore(state, from) : null;
     let indent: string | null = null;
     if (idx !== null) {
-      const sim = idx.update(text.slice(0, from) + '\n' + text.slice(to), [{ fromA: from, toA: to, fromB: from, toB: from + 1 }]);
-      indent = sim.indentationFor(from + 1);
+      const nl = mark + '\n';
+      const sim = idx.update(text.slice(0, from) + nl + text.slice(to), [{ fromA: from, toA: to, fromB: from, toB: from + nl.length }]);
+      indent = sim.indentationFor(from + nl.length);
     }
     indent ??= own;
-    return { changes: { from, to, insert: '\n' + indent }, range: EditorSelection.cursor(from + 1 + indent.length) };
+    const insert = mark + '\n' + indent;
+    const shift = unmark === null ? 0 : -1;
+    return {
+      changes: unmark === null ? { from, to, insert } : [{ from: unmark, to: unmark + 1 }, { from, to, insert }],
+      range: EditorSelection.cursor(from + shift + insert.length),
+    };
   });
   return { ...tr, scrollIntoView: true, userEvent: 'input' };
 }
+
+// ---------------------------------------------------------------- kept breaks (docs/09 §3.2, §4.2)
+
+const COMMENT_START = /(^|[^\\])(\\\\)*%/;
+
+/**
+ * Whether Return at `pos` makes a kept break: kept breaks are on, the line is one of a paragraph
+ * or an `\item`'s text, it has text before `pos` outside a comment, and it does not end with the
+ * mark already there.
+ */
+function keepsTypedBreak(state: EditorState, idx: WrapIndex, pos: number): boolean {
+  if (!state.facet(wrapSettings).keepMarkedBreaks) return false;
+  const line = state.doc.lineAt(pos);
+  const before = line.text.slice(0, pos - line.from);
+  if (before.trim() === '' || before.endsWith(KEPT_BREAK) || COMMENT_START.test(before)) return false;
+  const kind = idx.blockKindAt(pos);
+  return kind === 'text' || kind === 'item';
+}
+
+/** The mark ending the line above the blank line holding `pos`, or null. */
+function strayMarkBefore(state: EditorState, pos: number): number | null {
+  const line = state.doc.lineAt(pos);
+  if (line.number === 1 || line.text.trim() !== '') return null;
+  const above = state.doc.line(line.number - 1);
+  return above.text.endsWith(KEPT_BREAK) && above.text.trim() !== '' ? above.to - 1 : null;
+}
+
+/** The mark that ends the line at `pos`, if that line has text: its offset, or null. */
+function markOfLine(doc: Text, pos: number): number | null {
+  const line = doc.lineAt(pos);
+  return line.text.endsWith(KEPT_BREAK) && line.text.trim() !== '' ? line.to - 1 : null;
+}
+
+/**
+ * Edit → Keep Line Break: the break at the end of each cursor's line becomes kept (its line gets
+ * the mark), or, if it is kept, an ordinary break again. Not on the last line, a blank one, or one
+ * a blank line follows (there is no break in a paragraph to keep).
+ */
+export const toggleKeptBreak: StateCommand = ({ state, dispatch }) => {
+  const s = state.facet(wrapSettings);
+  if (!s.keepMarkedBreaks || s.mode === 'off') return false;
+  const changes: ChangeSpec[] = [];
+  const seen = new Set<number>();
+  for (const r of state.selection.ranges) {
+    const line = state.doc.lineAt(r.head);
+    if (seen.has(line.number) || line.number === state.doc.lines || line.text.trim() === '') continue;
+    if (state.doc.line(line.number + 1).text.trim() === '' && markOfLine(state.doc, line.from) === null) continue;
+    seen.add(line.number);
+    const mark = markOfLine(state.doc, line.from);
+    changes.push(mark === null ? { from: line.to, insert: KEPT_BREAK } : { from: mark, to: mark + 1 });
+  }
+  if (changes.length === 0) return false;
+  dispatch(state.update({ changes, userEvent: 'input.keep-break' }));
+  return true;
+};
+
+/**
+ * The mark stays at the end of its line. A deletion that takes the line break after it takes
+ * the mark too (Backspace at the start of the next line joins the lines as they were), and text
+ * typed just after it, at the end of the line, goes before it (`keptBreakInput`).
+ */
+const keptBreakFilter = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent('delete')) return tr;
+  const s = tr.startState.facet(wrapSettings);
+  if (!s.keepMarkedBreaks || s.mode === 'off') return tr;
+  const doc = tr.startState.doc;
+  const specs: ChangeSpec[] = [];
+  let widened = false;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    let from = fromA;
+    if (toA > fromA && doc.sliceString(fromA, fromA + 1) === '\n' && markOfLine(doc, fromA) === fromA - 1) {
+      from = fromA - 1;
+      widened = true;
+    }
+    specs.push({ from, to: toA, insert: inserted });
+  });
+  if (!widened) return tr;
+  const changes = tr.startState.changes(specs);
+  return {
+    changes,
+    selection: tr.startState.selection.map(changes),
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: tr.scrollIntoView,
+    effects: tr.effects,
+  };
+});
+
+const keptBreakInput = EditorView.inputHandler.of((view, from, to, text) => {
+  if (view.composing || from !== to || text.includes('\n') || view.state.selection.ranges.length !== 1) return false;
+  const s = view.state.facet(wrapSettings);
+  if (!s.keepMarkedBreaks || s.mode === 'off') return false;
+  const doc = view.state.doc;
+  if (doc.lineAt(from).to !== from || markOfLine(doc, from) !== from - 1) return false;
+  view.dispatch({ changes: { from: from - 1, insert: text }, selection: EditorSelection.cursor(from - 1 + text.length), userEvent: 'input.type', scrollIntoView: true });
+  return true;
+});
+
+class KeptBreakWidget extends WidgetType {
+  override eq(): boolean {
+    return true;
+  }
+
+  toDOM(): HTMLElement {
+    const el = document.createElement('span');
+    el.className = 'cm-tf-keptBreak';
+    el.textContent = '↵';
+    el.title = 'A kept line break: Rewrap leaves it (a tab ends the line; TeX ignores it)';
+    return el;
+  }
+
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+const keptBreakDeco = Decoration.replace({ widget: new KeptBreakWidget() });
+
+function keptBreakDecorations(view: EditorView): DecorationSet {
+  const s = view.state.facet(wrapSettings);
+  if (!s.keepMarkedBreaks || s.mode === 'off') return Decoration.none;
+  const b = new RangeSetBuilder<Decoration>();
+  const doc = view.state.doc;
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = doc.lineAt(pos);
+      const mark = markOfLine(doc, line.from);
+      if (mark !== null) b.add(mark, mark + 1, keptBreakDeco);
+      pos = line.to + 1;
+    }
+  }
+  return b.finish();
+}
+
+/** A kept break is shown: the tab that ends its line is drawn as ↵. */
+const keptBreakMarks = ViewPlugin.fromClass(class {
+  decorations: DecorationSet;
+
+  constructor(view: EditorView) {
+    this.decorations = keptBreakDecorations(view);
+  }
+
+  update(u: ViewUpdate): void {
+    if (u.docChanged || u.viewportChanged || u.startState.facet(wrapSettings) !== u.state.facet(wrapSettings)) this.decorations = keptBreakDecorations(u.view);
+  }
+}, { decorations: (v) => v.decorations });
+
+const keptBreakTheme = EditorView.baseTheme({
+  '.cm-tf-keptBreak': { color: 'var(--muted, #6b6b70)', opacity: '0.7', padding: '0 0.1em' },
+});
 
 export const wrapKeymap = [
   { key: 'Enter', run: insertNewlineTeX },
   { key: 'Alt-q', run: rewrapParagraph },
   { key: 'Shift-Alt-q', run: rewrapFile },
 ];
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '');
+
+/**
+ * Option-Q and Shift-Option-Q on a Mac. CodeMirror takes Option with a letter on a Mac for the
+ * character it types (Option-Q types œ) and does not look up `Alt-q`, so the keymap above never
+ * sees the key there: the page typed œ, and Electron then gave the key, unhandled, to the menu
+ * item (Edit → Rewrap Paragraph), which re-wrapped as well. The key is taken here, by the key
+ * code of its letter as CodeMirror reads Alt with other modifiers, and nothing is typed.
+ */
+export function isOptionQ(e: Pick<KeyboardEvent, 'altKey' | 'metaKey' | 'ctrlKey' | 'keyCode' | 'isComposing'>, mac = isMac): boolean {
+  return mac && e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode === 81;
+}
+
+const optionQ = EditorView.domEventHandlers({
+  keydown(e, view) {
+    if (!isOptionQ(e)) return false;
+    e.preventDefault();
+    (e.shiftKey ? rewrapFile : rewrapParagraph)(view);
+    return true;
+  },
+});
 
 // ---------------------------------------------------------------- the ruler
 
@@ -318,9 +501,13 @@ const rulerTheme = EditorView.baseTheme({
 
 // ---------------------------------------------------------------- the extension
 
-/** Hard wrap: the filter, the index, the commands and keys, the ruler. Settings go in `wrapSettings`. */
+/** Hard wrap: the filter, the index, the commands and keys, the ruler, kept breaks. Settings go in `wrapSettings`. */
 export function hardWrap(): Extension {
   // The filter runs after every other filter (CodeMirror runs the last in the facet's order first),
   // so it sees the user's change as the other filters left it (an environment renamed in pairs).
-  return [indexField, Prec.highest(wrapFilter), Prec.high(keymap.of(wrapKeymap)), rulerLayer, rulerTheme];
+  return [
+    indexField, Prec.highest(wrapFilter), Prec.highest(optionQ), Prec.high(keymap.of(wrapKeymap)), rulerLayer, rulerTheme,
+    // kept breaks: the filter runs before the wrap filter, which sees the deletion as widened
+    keptBreakFilter, keptBreakInput, keptBreakMarks, keptBreakTheme,
+  ];
 }

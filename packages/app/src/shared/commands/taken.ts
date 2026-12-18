@@ -25,6 +25,12 @@ export interface TakenKey {
 
 export const TAKEN_KEYS: readonly TakenKey[] = [
   {
+    key: 'Mod-/',
+    from: 'codemirror',
+    command: 'edit.toggle-comment',
+    why: 'the same key for the same command: CodeMirror’s comment toggle, now an item of the Edit menu that can be rebound',
+  },
+  {
     key: 'Cmd-w',
     platform: 'mac',
     from: 'macos',

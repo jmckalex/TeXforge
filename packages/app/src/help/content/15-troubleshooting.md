@@ -1,0 +1,63 @@
+# Troubleshooting
+
+## Common questions {#common-questions}
+
+**The status bar says *No TeX installation found*.** TeXforge needs TeX Live: on a Mac, install [MacTeX](https://www.tug.org/mactex/), then open the project again.
+
+**A package is missing.** The missing file is named in Problems. Install the package with TeX Live’s own manager (`tlmgr`, or TeX Live Utility on a Mac), then choose [[Typeset → Typeset from Scratch]], which looks at your TeX Live again.
+
+**Problems says a file “could not be read”.** The file is there, but its contents could not be had: its permissions do not let you read it, macOS keeps TeXforge out of the folder it is in, or a cloud service (iCloud Drive, Dropbox, OneDrive and the like) keeps it online and has not put it on this Mac. The problem says which, at the line that reads the file, and what to do. Meanwhile the document is typeset as if the file were empty, and a picture stops the run. Once the file can be read, the document is typeset again by itself. A file kept online is asked for in the background, without holding up typing, and the document is typeset again when it has come. A file of your TeX installation is read again after [[Typeset → Typeset from Scratch]].
+
+**The run stops with “LuaTeX is required to compile this document”.** The document, or a package it loads, uses iftex’s `\RequireLuaTeX` (or `\RequireXeTeX`, `\RequireTUTeX`), which stops any other engine on purpose; no file is missing. When TeXforge chose the engine itself, it typesets the document again with the one asked for, and a notice says so ([Choosing the engine from the menu](#engine-menu)); otherwise choose it in [[Typeset → Engine]]. `\RequireLuaHBTeX` asks for LuaLaTeX with HarfBuzz, which TeXforge does not have yet.
+
+**The preview looks out of date, or something seems stuck.** [[Typeset → Typeset from Scratch]] throws away everything typeset so far and starts again, keeping your text.
+
+**Citations show as their keys with biblatex.** biber runs only in a project you have allowed to run programs: use the notice’s **Allow for This Project…**, or [[Project → Allow Programs for This Project…]] ([Programs](#programs)).
+
+**A reference shows `??` for a while.** A new label or citation is resolved on the page you are typing within a fraction of a second; some changes, such as removing a citation or one with biblatex, wait for the next pass. The status bar says *Up to date* when everything has settled.
+
+**A file outside the project is not found.** If you have set `"outsideFiles": "ask"`, allow it from the notice that names it ([Confining projects](#confining-projects)).
+
+**Hard wrap does nothing in a file.** The editor’s header says why: wrap may be off for the project, or the file is one hard wrap leaves alone ([Files that are left alone](#files-left-alone)).
+
+**A line I broke on purpose was joined to the next.** Mark the break with [[Edit → Keep Line Break]] ([Kept line breaks](#kept-line-breaks)).
+
+**A key does nothing.** Commands that insert act only while the editor has the keyboard. If you gave a command a key that is taken, the Keyboard Shortcuts page says so.
+
+**The preview does not follow the cursor on a long line.** Matching is by line: a source line that runs across a page break is shown on its first page. Hard wrap avoids this.
+
+**LuaLaTeX says a font cannot be found.** Fonts are found by the names the font gives itself, which Font Book shows: the family (*Helvetica Neue*), the full name (*Helvetica Neue Bold*) or the PostScript name (*HelveticaNeue-Bold*). A font you have just installed is found after [[Typeset → Typeset from Scratch]], or when the project is opened again ([LuaLaTeX](#lualatex)).
+
+**XeLaTeX says a font cannot be found.** XeLaTeX finds fonts by the same names as LuaLaTeX, among the OpenType and TrueType fonts of your TeX trees and your Mac; a Type 1 font cannot be named. A font you have just installed is found after [[Typeset → Typeset from Scratch]], or when the project is opened again ([XeLaTeX](#xelatex)).
+
+**A font “exists only as Metafont source”.** A few fonts, such as `bbm` (blackboard bold), `eiad`, some Computer Modern extras and the LH Cyrillic fonts, come in TeX Live only as Metafont programs. When a document needs one, TeXforge makes its bitmaps (PK files), or its metrics (a TFM file), with its own copy of Metafont, as TeX Live’s `mktexpk` and `mktextfm` would: the status bar says so (for instance “Making the font bbm10 (Metafont)” when you point at it while TeX runs), as does the preview while it has no page yet, and typesetting goes on from where the font was needed. What it makes is kept in TeXforge’s data folder (on a Mac, `~/Library/Application Support/TeXforge/texmf-var/fonts`), so each font is made once; one that TeX Live has already made in its own font cache is used from there. If Metafont cannot make a font, Problems says so, with Metafont’s reason and the end of its output. Typesetting the document once with TeX Live itself, for instance `pdflatex main.tex` in Terminal in the project’s folder, shows whether TeX Live’s own Metafont can; TeXforge finds what that makes at its next run.
+
+**An error with `minted`.** minted needs shell escape: check that `shell-escape` in `.texforge.toml` is not `"off"`. A language TeXforge does not know is typeset without colour, with a warning in Problems ([Code listings](#code-listings)).
+
+**A TikZ figure is not saved in the project folder.** TeXforge saves a figure only where there is no file yet, or over a file it saved itself. A file it did not make, such as a figure `pdflatex` made earlier, stays as it is, and Problems names it: delete it once, and from then on TeXforge keeps it up to date. The folder TikZ’s `prefix` names must exist; TeXforge does not make it, and does not save into a folder that is hidden or leads out of the project ([TikZ figures](#tikz-figures)).
+
+**No output from a package that runs programs.** A program installed on your computer runs only in a project you have allowed to run programs, and a command of the document’s own only with `shell-escape = "full"` ([Shell escape](#shell-escape)). A program gets only the project files its command names. pythontex is not run at all: it runs between typesetting runs, and TeXforge runs only bibtex, biber and makeindex there.
+
+## What is not supported yet {#not-yet}
+
+- Links from one page to another in the preview of a DVI document ([DVI documents and PSTricks](#dvi)).
+- LuaLaTeX documents that need HarfBuzz ([LuaLaTeX](#lualatex)).
+- pythontex, and other programs that are run between typesetting runs, apart from bibtex, biber and makeindex.
+- Indexes made with xindy.
+- Installing a missing package from inside TeXforge.
+- A file of the project that is not open in the editor, when another program changes it, is not typeset again until you open it. Files that are open, or were opened and their tabs closed, files outside the project that the document reads, and a file that could not be read, are picked up at once.
+- Every time a project is opened, it is typeset from the beginning, and the open tabs of the last session are not restored.
+- A document that sets `\mag` gets wrong positions for links and for following the cursor.
+
+## Reporting a problem {#reporting-a-problem}
+
+A good report says what you did, what you expected and what happened, and comes with a small made-up document that shows it.
+
+[[Help → Report a Problem…]] gathers the rest and shows you all of it before anything leaves your computer: TeXforge’s version, your system, the TeX installation it found, the engine and where that choice came from, shell escape, and the messages of the errors shown in the window you chose it in. Write what happened, change or remove anything you like, then:
+
+- **Copy** puts the whole report on the clipboard, to paste into an issue, an e-mail or wherever you were asked to send it.
+- **Open in GitHub** opens a new issue on TeXforge’s GitHub page in your browser, with the title and the report filled in. Nothing is sent until you submit it there. A link has a length limit: if the report is too long for it, the details are shortened at the end and say so, never your own words; **Copy** still gives the whole report.
+
+The report leaves out your document’s text and the log, which quotes it. Your home folder is written `~`, and the project folder’s name and the names of its files are replaced by `<project>` and `<file 1>`, `<file 2>`… unless you tick **Include the project’s folder and file names**. The window keeps what you have written until you close it; choosing the command again brings it to the front as it is.
+
+If a log helps, the Log panel’s **Save Log As…** saves it to attach yourself: read it first, since it quotes lines of your document. The session inspector ([[View → Session Inspector]]) shows what the engine did.

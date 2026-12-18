@@ -93,7 +93,10 @@ for f in "${PATCHED[@]}"; do specs+=("$f=$(src_of "$f")"); done
 python3 "$ENG/scripts/apply-patches.py" --patches "$ENG/patches/luatex" --out "$B/src" "${specs[@]}"
 
 # ---- 2. compile what changed, with mp-tikz-wasm's recorded flags ----------------------------------
-COMMON="-O2 -w -fno-strict-aliasing -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -I$OUT/include"
+# The compiled sources' paths (__FILE__, in assertions' messages) are mapped to fixed ones, so
+# that the build id does not depend on where the build is made.
+PMAP="-ffile-prefix-map=$B=/tf/build/luatex -ffile-prefix-map=$ENG=/tf/engines"
+COMMON="-O2 -w -fno-strict-aliasing -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -I$OUT/include $PMAP"
 LIST="$OUT/compile-list.tsv"
 echo "==> compiling ${#PATCHED[@]} files (at most $JOBS at a time)"
 rm -f "$B"/obj/*.o
@@ -113,6 +116,7 @@ done
 for p in ${pids[@]+"${pids[@]}"}; do wait "$p"; done
 emcc -O2 -I"$ENG/src" -c -o "$B/obj/tf_glue.o" "$ENG/src/tf_glue.c"
 emcc -O2 -I"$ENG/src" -c -o "$B/obj/tf_glue_luatex.o" "$ENG/src/tf_glue_luatex.c"
+emcc -O2 -I"$ENG/src" -c -o "$B/obj/tf_system.o" "$ENG/src/tf_system.c"
 # tf_lua_gc.c reads the collector's state from lstate.h: compiled with lstate.c's own flags.
 lstate_flags="$(awk -F'\t' -v s="$LUA/lstate.c" '$2 == s { print $3 }' "$LIST")"
 [ -n "$lstate_flags" ] || { echo "error: $LUA/lstate.c is not in $LIST" >&2; exit 1; }
@@ -120,7 +124,7 @@ lstate_flags="$(awk -F'\t' -v s="$LUA/lstate.c" '$2 == s { print $3 }' "$LIST")"
 emcc $COMMON $lstate_flags -I"$LUA" -I"$ENG/src" -c -o "$B/obj/tf_lua_gc.o" "$ENG/src/tf_lua_gc.c"
 
 # ---- 3. link with mp-tikz-wasm's other objects ---------------------------------------------------
-# stub-nosystem is replaced: tf_glue_luatex.c defines system() (and popen()) to ask the host.
+# stub-nosystem is replaced: tf_system.c defines system() (and popen()) to ask the host.
 REPLACED="$(printf '%s\n' "${names[@]}" stub-nosystem | sed 's/.*/\/&.o$/' | paste -sd'|' -)"
 OBJS=$(ls "$OUT"/obj/*.o | grep -Ev "$REPLACED")
 want=$(( $(ls "$OUT"/obj/*.o | wc -l) - ${#names[@]} - 1 ))

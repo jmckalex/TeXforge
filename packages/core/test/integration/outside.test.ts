@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import * as mupdf from 'mupdf';
 import type { Diagnostic, OpenProject, PdfObject, SessionMessage } from '@texforge/protocol';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -177,6 +178,92 @@ async function open(proj: string, outside: OpenProject['settings']['outside'], o
 }
 
 const outsideDiags = (o: Opened) => o.diagnostics().filter((d) => d.needs === 'outside-file');
+
+/** A small PNG with an alpha channel (pdfTeX decodes it with libpng). */
+function png(width = 6, height = 4): Uint8Array {
+  const crc = (b: Uint8Array) => {
+    let c = ~0;
+    for (const x of b) {
+      c ^= x;
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return ~c >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 'latin1');
+    out.set(data, 8);
+    out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 6, 0, 0, 0], 8); // 8 bits, RGBA
+  const rows = Buffer.alloc(height * (1 + 4 * width));
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rows.set([200, 30 * x, 40 * y, 128 + 20 * x], y * (1 + 4 * width) + 1 + 4 * x);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', new Uint8Array())]);
+}
+
+// A file that lies directly in a folder above the project, beside the folder that leads down to
+// it: a letterhead's picture two folders up, named by its full path, and a preamble reached by
+// `../..`. (Such an entry was once mounted in the engine as a directory, whatever it was: the
+// picture was found and could not be read, "libpng: internal error".)
+describe('outside: files directly in the folders above the project', () => {
+  function letters(): { top: string; mid: string; proj: string } {
+    const top = path.join(scratch, `w${++n}`, 'Letters');
+    const mid = path.join(top, 'Undergraduate');
+    const proj = path.join(mid, 'A Student');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(top, 'logo.png'), png());
+    fs.writeFileSync(path.join(top, 'preamble.tex'), '\\newcommand{\\greeting}{Hello from two folders up}\n');
+    return { top, mid, proj };
+  }
+  const doc = (top: string) =>
+    `\\documentclass{article}\n\\usepackage{graphicx}\n\\input{../../preamble}\n\\begin{document}\n\\greeting.\n\n` +
+    `\\includegraphics[width=1cm]{${top}/logo.png} \\includegraphics[width=1cm]{../../logo.png}\n\n` +
+    `\\IfFileExists{../later.tex}{\\input{../later.tex}}{Nothing yet.}\n\\end{document}\n`;
+
+  it("'any': a picture by its full path and by ../.., a preamble by ../..; a file made there later is found", { timeout: 300_000 }, async () => {
+    const { top, mid, proj } = letters();
+    fs.writeFileSync(path.join(proj, 'main.tex'), doc(top));
+    const o = await open(proj, 'any', { watchOutside: { pollMs: 200 } });
+    try {
+      expect(o.session.conductor!.phase).toBe('settled');
+      expect(o.diagnostics().filter((d) => d.severity === 'error')).toEqual([]);
+      expect(o.texts().join('\n')).toContain('Hello from two folders up.');
+      // the text after the pictures: the run did not stop at either of them
+      expect(o.texts().join('\n')).toContain('Nothing yet.');
+      fs.writeFileSync(path.join(mid, 'later.tex'), 'Made after the engine started.\n');
+      await o.changed();
+      expect(o.texts().join('\n')).toContain('Made after the engine started.');
+    } finally {
+      o.session.dispose();
+    }
+  });
+
+  it('confined: not found and reported without a grant; read with the folder allowed', { timeout: 300_000 }, async () => {
+    const { top, proj } = letters();
+    const guarded = `\\documentclass{article}\n\\begin{document}\n\\IfFileExists{../../preamble.tex}{\\input{../../preamble}\\greeting.}{No preamble.}\n\\end{document}\n`;
+    fs.writeFileSync(path.join(proj, 'main.tex'), guarded);
+    const c = await open(proj, []);
+    try {
+      expect(c.session.conductor!.phase).toBe('settled');
+      expect(c.texts().join('\n')).toContain('No preamble.');
+      expect(outsideDiags(c).map((d) => d.message)).toEqual([expect.stringContaining(path.join(top, 'preamble.tex'))]);
+    } finally {
+      c.session.dispose();
+    }
+    const g = await open(proj, [top]);
+    try {
+      expect(g.texts().join('\n')).toContain('Hello from two folders up.');
+      expect(outsideDiags(g)).toEqual([]);
+    } finally {
+      g.session.dispose();
+    }
+  });
+});
 
 describe.skipIf(!latexmk)("outside: 'any' (the default the application sends)", () => {
   it.each([

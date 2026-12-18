@@ -1,6 +1,7 @@
 /**
- * Patches 0018 (inject) and 0019 (uses), docs/04 §2.5 and §2.6: the tests, written once for both
- * engines (aux-hooks.test.ts runs them on tfpdftex, luatex-aux-hooks.test.ts on tfluatex).
+ * Patches 0018 (inject) and 0019 (uses), docs/04 §2.5 and §2.6: the tests, written once for every
+ * engine (aux-hooks.test.ts runs them on tfpdftex, luatex-aux-hooks.test.ts on tfluatex,
+ * xetex-aux-hooks.test.ts on tfxetex).
  *
  * The documents mark the points the tests pause at with `\ifcsname tfmark@<name>\endcsname\fi`,
  * which expands to nothing (and enters no name in the hash), followed by \relax, so that the step
@@ -20,8 +21,9 @@ import { DirFs, TF_MODE_DEFAULT } from '../src/index.ts';
 import type { Files, Outputs } from './helpers.ts';
 import { ROOT, checkpoint, latexArgs, newEngine, newFs, restore, sha } from './helpers.ts';
 import { gcNow, luaArgs, newLuaEngine, newLuaFs } from './luatex-helpers.ts';
+import { newXeEngine, newXeFs, xeArgs } from './xetex-helpers.ts';
 
-export type Kind = 'pdftex' | 'luatex';
+export type Kind = 'pdftex' | 'luatex' | 'xetex';
 
 const BQ = '\u0060';
 const dec = new TextDecoder();
@@ -96,10 +98,10 @@ export interface Run {
 }
 
 export async function start(kind: Kind, files: Files, engineDir?: string): Promise<Run> {
-  const dfs = kind === 'pdftex' ? newFs(files) : newLuaFs(files);
+  const dfs = kind === 'pdftex' ? newFs(files) : kind === 'luatex' ? newLuaFs(files) : newXeFs(files);
   const opts = { mode: TF_MODE_DEFAULT, ...(engineDir ? { engineDir } : {}) };
-  const e = kind === 'pdftex' ? await newEngine(dfs, opts) : await newLuaEngine(dfs, opts);
-  e.boot(kind === 'pdftex' ? latexArgs() : luaArgs());
+  const e = kind === 'pdftex' ? await newEngine(dfs, opts) : kind === 'luatex' ? await newLuaEngine(dfs, opts) : await newXeEngine(dfs, opts);
+  e.boot(kind === 'pdftex' ? latexArgs() : kind === 'luatex' ? luaArgs() : xeArgs());
   return { e, dfs };
 }
 
@@ -263,7 +265,7 @@ export function defineAuxHookTests(kind: Kind, timeout: number): void {
       runToClock(r.e, 10n);
       expect(r.e.inject('{a')).toBe('unbalanced');
       expect(r.e.inject('a}{')).toBe('unbalanced');
-      if (kind === 'luatex') expect(r.e.inject(new Uint8Array([0x5c, 0x61, 0xff]))).toBe('not-utf8');
+      if (kind !== 'pdftex') expect(r.e.inject(new Uint8Array([0x5c, 0x61, 0xff]))).toBe('not-utf8');
       expect(r.e.inject('\\' + 'a'.repeat(5000))).toBe('name-too-long');
       expect(r.e.inject('')).toBe('ok');
       expect(r.e.inject('% only a comment\n\n   \n')).toBe('ok');

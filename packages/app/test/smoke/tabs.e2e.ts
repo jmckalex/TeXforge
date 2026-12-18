@@ -7,7 +7,11 @@
  *   files with the same base name are told apart; the unsaved mark comes and goes; closing saves
  *   first, and a save that fails keeps the tab and says why; next and previous tab by
  *   Ctrl+Tab / Ctrl+Shift+Tab and ⇧⌘] / ⇧⌘[; the strip from the keyboard; a middle click closes;
- *   ⌘W with two tabs closes one, with one the window.
+ *   the side bar's file list renames in place (an open file's tab keeps its unsaved text, and the
+ *   document typeset is typeset under its new name, `.texforge.toml`'s main and [engines] key
+ *   following it, or left as they were with a notice when the file cannot be changed safely),
+ *   makes folders and files, and moves to the Trash (a folder in the run's user data); ⌘W with
+ *   two tabs closes one, with one the window.
  *
  * Screenshots of the header (light, dark, overflowing) and of the change marks' gutter, at
  * device scale 2, go to TEXFORGE_SHOTS (default test/artifacts/).
@@ -17,7 +21,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -366,6 +370,209 @@ test('screenshots: the header in both schemes and overflowing; the change marks'
   // the first tab, shown again, is scrolled into view
   await tab('main.tex').click();
   assert.ok(await strip.evaluate((s) => s.scrollLeft < 20));
+});
+
+/** An entry of the side bar's file list (a file's or a folder's row). */
+const entry = (rel: string) => a.page.locator(`.sb-entry[data-path="${rel}"]`);
+/** What the file list's context menu picks next (main's seam: file-menu.ts), and the menus asked for. */
+const menuPicks = (label: string | null): Promise<void> =>
+  a.app.evaluate((_e, l) => {
+    const g = globalThis as unknown as { texforgeFileMenuSeam?: unknown; __fileMenus?: unknown[] };
+    g.__fileMenus ??= [];
+    g.texforgeFileMenuSeam = (r: unknown) => {
+      g.__fileMenus!.push(r);
+      return l;
+    };
+  }, label);
+const sentFiles = (from: number): Promise<Array<{ file: string; text?: string; deleted?: boolean }>> =>
+  a.page.evaluate((n) => (window as unknown as { __tf: { files: Array<{ changes: Array<{ file: string; text?: string; deleted?: boolean }> }> } }).__tf.files.slice(n).flatMap((m) => m.changes), from);
+const sentCount = (): Promise<number> => a.page.evaluate(() => (window as unknown as { __tf: { files: unknown[] } }).__tf.files.length);
+const exists = (rel: string): Promise<boolean> => stat(path.join(proj, rel)).then(() => true, () => false);
+
+test('the file list: rename in place (an open file keeps its unsaved text), New Folder, New File… in a folder, Move to Trash', async () => {
+  const p = a.page;
+  await writeFile(path.join(proj, 'draft.tex'), 'Draft text.\n');
+  await writeFile(path.join(proj, 'trash-me.tex'), 'Old notes.\n');
+  await a.clickMenu('show-files');
+  await entry('trash-me.tex').waitFor({ timeout: 10_000 });
+  await openFile('draft.tex');
+  await typeAt(1, ' UNSAVED');
+  await waitUntil('draft.tex unsaved', async () => (await tabs()).find((t) => t.file === 'draft.tex')?.dirty === true);
+  const order = await files();
+
+  // Return on its row: the name is typed in place, the part before the extension selected
+  await entry('draft.tex').focus();
+  await p.keyboard.press('Enter');
+  const input = p.getByTestId('rename-input');
+  await input.waitFor();
+  assert.equal(await input.inputValue(), 'draft.tex');
+  assert.deepEqual(await input.evaluate((e) => [(e as HTMLInputElement).selectionStart, (e as HTMLInputElement).selectionEnd]), [0, 5]);
+  // a name that is taken is refused, with the reason, and nothing changes; Esc leaves it
+  await p.keyboard.type('extra');
+  await p.keyboard.press('Enter');
+  await waitUntil('refused', async () => (await p.getByTestId('rename-error').count()) === 1, 5000);
+  assert.match(await p.getByTestId('rename-error').innerText(), /“extra\.tex” is already taken/);
+  assert.equal(await disk('extra.tex'), EXTRA);
+  await p.keyboard.press('Escape');
+  await waitUntil('back to its row', async () => (await input.count()) === 0, 5000);
+  assert.equal(await p.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['path']), 'draft.tex', 'the keyboard on its row');
+
+  // renamed: the tab keeps its place, its unsaved text and its undo; the session hears the old name is gone
+  const before = await sentCount();
+  await p.keyboard.press('Enter');
+  await input.waitFor();
+  await p.keyboard.type('final');
+  await p.keyboard.press('Enter');
+  await waitUntil('renamed', async () => (await files()).includes('final.tex'), 10_000);
+  assert.deepEqual(await files(), order.map((f) => (f === 'draft.tex' ? 'final.tex' : f)), 'in the same place among the tabs');
+  assert.equal(await active(), 'final.tex');
+  assert.equal((await tabs()).find((t) => t.file === 'final.tex')?.dirty, true, 'still unsaved');
+  assert.equal(await probe(p, (ed) => ed.text()), 'Draft text. UNSAVED\n');
+  assert.equal(await disk('final.tex'), 'Draft text.\n', 'on disk as it was saved');
+  assert.ok(!(await exists('draft.tex')));
+  await entry('final.tex').waitFor({ timeout: 5000 });
+  assert.equal(await entry('draft.tex').count(), 0);
+  // the old name is gone for the session, and the new name has the editor's text
+  await waitUntil('the session told', async () => {
+    const sent = await sentFiles(before);
+    return sent.some((c) => c.file === 'draft.tex' && c.deleted) && sent.some((c) => c.file === 'final.tex' && c.text === 'Draft text. UNSAVED\n');
+  }, 5000).catch(async (err: Error) => {
+    const log = (await a.log()).filter((r) => r.dir === 'out' && r.type === 'files').slice(-6);
+    throw new Error(`${err.message}: sent ${JSON.stringify(await sentFiles(before))}; log ${JSON.stringify(log)}`);
+  });
+  await sleep(800);
+  assert.equal(await p.locator('[data-testid="notice"][data-id^="disk:"]').count(), 0, 'not taken for a change made by another program');
+  await p.getByTestId('editor-text').focus();
+  await p.keyboard.press('Meta+z');
+  assert.equal(await probe(p, (ed) => ed.text()), 'Draft text.\n', 'its undo history came with it');
+  await p.keyboard.press('Meta+Shift+z');
+
+  // New Folder, on the list below its entries: `untitled folder`, its name ready to be typed
+  await menuPicks('New Folder');
+  await p.getByTestId('sidebar-files').dispatchEvent('contextmenu');
+  await input.waitFor({ timeout: 10_000 });
+  assert.equal(await input.getAttribute('data-path'), 'untitled folder');
+  assert.ok((await stat(path.join(proj, 'untitled folder'))).isDirectory());
+  await p.keyboard.type('figures');
+  await p.keyboard.press('Enter');
+  await entry('figures').waitFor({ timeout: 10_000 });
+  assert.ok((await stat(path.join(proj, 'figures'))).isDirectory(), 'made and renamed');
+  assert.ok(!(await exists('untitled folder')));
+
+  // New File… in that folder's menu: the panel starts there
+  await a.app.evaluate((_e, file) => {
+    const g = globalThis as unknown as { texforgePathSeam: (purpose: string, o: { defaultPath?: string }) => string | null; __newFileAt?: string };
+    const old = g.texforgePathSeam;
+    g.texforgePathSeam = (purpose, o) => {
+      if (purpose !== 'new-file') return old(purpose, o);
+      g.__newFileAt = o.defaultPath;
+      return file;
+    };
+  }, path.join(proj, 'figures', 'plot.tex'));
+  await menuPicks('New File…');
+  await entry('figures').click({ button: 'right' });
+  await waitUntil('figures/plot.tex open', async () => (await active()) === 'figures/plot.tex', 10_000);
+  const startedAt = await a.app.evaluate(() => (globalThis as unknown as { __newFileAt?: string }).__newFileAt);
+  assert.equal(path.dirname(startedAt ?? ''), path.join(proj, 'figures'));
+  const menus = await a.app.evaluate(() => (globalThis as unknown as { __fileMenus: Array<{ path: string; items: string[] }> }).__fileMenus);
+  assert.deepEqual(menus.at(-1), { path: 'figures', folder: true, items: ['New File…', 'New Folder', 'Rename', 'Move to Trash'] });
+
+  // Move to Trash, ⌘⌫ on a file not open: nothing asked; it goes to the run's own Trash, never the user's
+  const asked = (await a.prompts()).length;
+  const sentBefore = await sentCount();
+  await entry('trash-me.tex').focus();
+  await p.keyboard.press('Meta+Backspace');
+  await waitUntil('trash-me.tex gone', async () => !(await exists('trash-me.tex')) && (await entry('trash-me.tex').count()) === 0, 10_000);
+  assert.equal((await a.prompts()).length, asked, 'no question');
+  const trashed = await readdir(path.join(a.userData, 'Trash'));
+  assert.ok(trashed.some((f) => f.endsWith('-trash-me.tex')), 'in the run’s Trash folder');
+  await waitUntil('the session hears it is gone', async () => (await sentFiles(sentBefore)).some((c) => c.file === 'trash-me.tex' && c.deleted), 5000);
+
+  // an open file with unsaved changes: asked first; Cancel keeps everything
+  await menuPicks('Move to Trash');
+  await entry('final.tex').click({ button: 'right' });
+  await waitUntil('asked', async () => (await a.prompts()).length === asked + 1, 10_000);
+  const q = (await a.prompts()).at(-1)!;
+  assert.equal(q.purpose, 'trash');
+  assert.match(q.message, /Move “final\.tex” to the Trash\?/);
+  assert.match(q.detail ?? '', /unsaved changes/);
+  await sleep(300);
+  assert.ok(await exists('final.tex'), 'cancelled: still there');
+  assert.ok((await files()).includes('final.tex'));
+  await a.answer('trash', 0);
+  try {
+    await entry('final.tex').click({ button: 'right' });
+    await waitUntil('final.tex trashed, its tab closed', async () => !(await exists('final.tex')) && !(await files()).includes('final.tex'), 10_000);
+  } finally {
+    await a.answer('trash', null);
+  }
+
+  // a folder: its open files' tabs close (clean: nothing asked)
+  const n = (await a.prompts()).length;
+  await menuPicks('Move to Trash');
+  await entry('figures').click({ button: 'right' });
+  await waitUntil('figures trashed', async () => !(await exists('figures')) && !(await files()).includes('figures/plot.tex'), 10_000);
+  assert.equal((await a.prompts()).length, n);
+  await menuPicks(null);
+});
+
+test('renaming the document being typeset: it is typeset under its new name; .texforge.toml’s main and [engines] key follow', async () => {
+  const p = a.page;
+  const toml = path.join(proj, '.texforge.toml');
+  const settings = '# the paper’s settings\n[project]\nmain = "main.tex"   # the paper\n\n[engines]\n"main.tex" = "pdflatex"  # its own\n';
+  await writeFile(toml, settings);
+  await tab('main.tex').click();
+  await waitUntil('main.tex typeset, its engine from .texforge.toml', async () => {
+    const engine = p.getByTestId('status-engine');
+    return (await engine.getAttribute('data-document')) === 'main.tex' && /for this file/.test((await engine.getAttribute('title')) ?? '');
+  }, 10_000);
+  const from = await a.logLength();
+  await menuPicks('Rename');
+  await entry('main.tex').click({ button: 'right' });
+  const input = p.getByTestId('rename-input');
+  await input.waitFor();
+  await p.keyboard.type('paper');
+  await p.keyboard.press('Enter');
+  await waitUntil('renamed', async () => (await files()).includes('paper.tex') && (await exists('paper.tex')), 10_000);
+  await waitUntil('typeset as paper.tex', async () => (await p.getByTestId('status-engine').getAttribute('data-document')) === 'paper.tex', 10_000);
+  // a new session for it, which typesets it
+  await waitUntil('a session opened on paper.tex, and a page from it', async () => {
+    const log = await a.log(from);
+    const open = log.find((r) => r.dir === 'out' && r.type === 'open' && r.m['main'] === 'paper.tex');
+    return open !== undefined && log.some((r) => r.dir === 'in' && r.type === 'page' && r.slot === open.slot);
+  }, 120_000);
+  assert.equal(await p.locator('[data-testid="file-entry"][data-path="paper.tex"] .badge').innerText(), 'main', 'marked as the document typeset');
+  // the project file names it by its new name, each where it stood, its comments and the rest kept
+  await waitUntil('.texforge.toml follows', async () => (await disk('.texforge.toml')) !== settings, 10_000);
+  assert.equal(await disk('.texforge.toml'), settings.replace('main = "main.tex"', 'main = "paper.tex"').replace('"main.tex" = "pdflatex"', '"paper.tex" = "pdflatex"'));
+  await waitUntil('its engine still from .texforge.toml', async () => /^paper\.tex: pdfLaTeX \(from \.texforge\.toml, for this file\)/.test((await p.getByTestId('status-engine').getAttribute('title')) ?? ''), 10_000);
+  assert.equal(await p.locator('[data-testid=notice][data-id=rename-toml]').count(), 0, 'no notice');
+  await menuPicks(null);
+});
+
+test('a .texforge.toml that cannot be changed safely is left as it was, and a notice says it still names the old name', async () => {
+  const p = a.page;
+  const toml = path.join(proj, '.texforge.toml');
+  // a dotted key, which the TOML editor does not change
+  const byHand = 'project.main = "paper.tex"   # written by hand\n';
+  await writeFile(toml, byHand);
+  await waitUntil('read again', async () => !/for this file/.test((await p.getByTestId('status-engine').getAttribute('title')) ?? ''), 10_000);
+  await menuPicks('Rename');
+  await entry('paper.tex').click({ button: 'right' });
+  await p.getByTestId('rename-input').waitFor();
+  await p.keyboard.type('final');
+  await p.keyboard.press('Enter');
+  await waitUntil('renamed', async () => (await exists('final.tex')) && !(await exists('paper.tex')), 10_000);
+  const notice = p.locator('[data-testid=notice][data-id=rename-toml]');
+  await notice.waitFor({ state: 'visible', timeout: 10_000 });
+  assert.equal(await notice.getByTestId('notice-text').textContent(), '.texforge.toml still names paper.tex');
+  assert.match((await notice.getByTestId('notice-detail').textContent()) ?? '', /^TeXforge could not change it safely: project\.main is written in a form this cannot change .*change it by hand\.$/);
+  assert.equal(await disk('.texforge.toml'), byHand, 'byte for byte as it was');
+  assert.deepEqual((await readdir(proj)).filter((n) => n.endsWith('.tf-save')), [], 'no temporary file left');
+  await waitUntil('typeset as final.tex', async () => (await p.getByTestId('status-engine').getAttribute('data-document')) === 'final.tex', 10_000);
+  await notice.getByTestId('notice-close').click();
+  await rm(toml);
+  await menuPicks(null);
 });
 
 test('⌘W: with two tabs or more it closes the tab on screen, saving it first; with one, the window', async () => {

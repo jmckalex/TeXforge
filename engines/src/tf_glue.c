@@ -121,3 +121,10 @@ EM_JS(void, tf_page, (int index, int page_obj, int parent_obj, const tf_page_inf
 EM_JS(void, tf_dest, (const char *name, int len, int page_index, int x, int y), {
     Module['tfHost'].dest(name, len, page_index, x, y);
 });
+
+/* 0020: a page shipped as DVI in preview mode (pdfTeX only; the other engines never call it,
+ * so their modules do not import it). */
+EM_JS(void, tf_dvi_page, (int index, const unsigned char *pre, int pre_len,
+                          const unsigned char *page, int page_len), {
+    Module['tfHost'].dviPage(index, pre, pre_len, page, page_len);
+});

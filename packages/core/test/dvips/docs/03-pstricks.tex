@@ -1,0 +1,20 @@
+\documentclass{article}
+\usepackage{pstricks}
+\begin{document}
+A PSTricks picture on page one:
+
+\begin{pspicture}(0,0)(4,3)
+  \psframe[fillstyle=solid,fillcolor=yellow](0,0)(4,3)
+  \pscircle[linecolor=red,linewidth=2pt](2,1.5){1}
+  \psline{->}(0,0)(4,3)
+\end{pspicture}
+\newpage
+Page two has no picture.
+\newpage
+Page three draws again, with the headers page one brought in:
+
+\begin{pspicture}(0,0)(4,3)
+  \pspolygon[fillstyle=solid,fillcolor=green](0,0)(4,0)(2,3)
+  \psdots[dotsize=6pt](1,1)(2,2)(3,1)
+\end{pspicture}
+\end{document}

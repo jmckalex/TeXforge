@@ -1,0 +1,55 @@
+# The window
+
+A project’s window has a side bar on the left, the editor with its toolbar, the preview, and a status bar along the bottom. The Log panel opens under the editor and the preview when you ask for it.
+
+![A project’s window: the side bar with the project’s files, the editor and its toolbar, the preview, and the status bar.](window)
+
+## The side bar {#the-side-bar}
+
+The side bar has four tabs:
+
+- **Files**: the project’s folders and files ([The file explorer](#the-file-explorer)). [[View → Files]] shows it.
+- **Outline**: the document’s headings; a click goes to the heading, and the current section follows the cursor ([The outline](#the-outline)). [[View → Outline]] shows it.
+- **Problems**: TeX’s errors and warnings, each linked to its line, with their number on the tab ([Problems](#problems)). [[View → Problems]] shows it.
+- **Search**: Find in Project, which searches and replaces across the project’s files ([Find in Project](#find-in-project)). [[Edit → Find in Project]] shows it.
+
+[[View → Toggle Side Bar]] hides and shows it. To make it wider or narrower, drag its right edge. While the edge has the keyboard focus, the arrow keys move it by 10 pixels; a double click gives back the usual width. The side bar never takes more than half the window, and TeXforge remembers its width.
+
+## The editor and its toolbar {#the-editor-pane}
+
+The editor shows a tab for each open file ([Writing in the editor](#editor)). Above the text, a header shows the tabs, a warning about the file itself if it has one (mixed line endings, say), whether hard wrap is active and, if not, why not, a menu to change the wrap mode for this session, and the file’s encoding and line endings.
+
+Along the top of the pane, a toolbar inserts LaTeX’s constructs, opens the symbol palette, and at its right end shows the log with the number of errors and exports the PDF ([Inserting LaTeX](#inserting)). [[View → Hide Toolbar]] hides it.
+
+## The preview {#the-preview-pane}
+
+The typeset pages, in a column, or two side by side, with page thumbnails if you want them ([The preview](#preview)). The divider between the editor and the preview can be dragged. [[View → Swap Editor and Preview]] puts the preview on the left.
+
+- [[View → Focus Editor]] and [[View → Focus Preview]] move the keyboard between the two.
+- [[View → Night Preview]] draws the pages with their colours inverted, for a dark room. The pages themselves, and an exported PDF, are not changed.
+
+## The status bar {#the-status-bar}
+
+At the left, the status bar names the engine and says what it is doing:
+
+| It says | It means |
+| --- | --- |
+| *Preparing LaTeX for its first use…* | TeXforge is building LaTeX’s format from your TeX Live, once ([Getting started](#opening-a-project)). |
+| *Starting the typesetter…* | The engine is starting and reading the format. |
+| *Typesetting…* | The engine is running over the text. Hold the pointer over the words to see how many pages are current. |
+| *Updating cross-references (pass 2)…* | Another pass, because a pass changed a file a pass reads, such as the `.aux` or `.toc`. |
+| *Running BibTeX…*, *Running Biber…*, *Making the index…* | A tool between passes ([Bibliographies and indexes](#bibliographies)). |
+| *Up to date · 8 pages* | Every page shown is TeX’s output for the text as it stands, and the cross-references have settled. |
+| *pdfTeX stopped: …* | The run ended on an error, in the engine’s own words ([When a run stops](#when-a-run-stops)). |
+
+A keystroke’s quick typesetting does not change the words, so the status bar does not flicker as you type.
+
+At the right, the status bar counts the document’s words, and the words selected. A click opens a table of the words by section ([Word count](#word-count)).
+
+## The Log panel {#the-log-panel-in-brief}
+
+[[Typeset → Show Log]], or the log button at the right of the toolbar, opens TeX’s log and the other tools’ logs in a panel under the panes ([The Log panel](#the-log-panel)).
+
+## Appearance {#appearance}
+
+[[View → Appearance]] chooses [[View → Appearance → Light]], [[View → Appearance → Dark]] or [[View → Appearance → Follow the System]]. The editor follows it at once, with colours of its own for each: commands, environments and mathematics in lighter tones on the dark background, and a selection and search matches that stand out from it. [[View → Bigger Source Text]] and [[View → Smaller Source Text]] change the size of the editor’s text. Other preferences are in TeXforge’s settings file ([Settings](#settings)).

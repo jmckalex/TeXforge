@@ -17,6 +17,8 @@ export class Actor {
   readonly #clock: Clock;
   readonly #onError: (e: unknown) => void;
   #running = false;
+  /** A kick that came while a step was running: the loop takes another step before going idle. */
+  #kicked = false;
   #disposed = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
   /** Resolved whenever the loop goes idle. */
@@ -28,9 +30,18 @@ export class Actor {
     this.#onError = onError;
   }
 
-  /** Something may have become ready (a message arrived): make sure the loop is running. */
+  /**
+   * Something may have become ready (a message arrived): make sure the loop is running. While a
+   * step runs, the kick is remembered: that step may already have looked at what this kick is
+   * about, and report nothing to do, so the loop steps again rather than going idle with the
+   * message unseen (an export asked for as the session settled waited for the next message).
+   */
   kick(): void {
-    if (this.#disposed || this.#running) return;
+    if (this.#disposed) return;
+    if (this.#running) {
+      this.#kicked = true;
+      return;
+    }
     if (this.#timer) {
       clearTimeout(this.#timer);
       this.#timer = null;
@@ -56,8 +67,9 @@ export class Actor {
     try {
       for (;;) {
         if (this.#disposed) return;
+        this.#kicked = false;
         const r = await this.#step();
-        if (!r.busy) {
+        if (!r.busy && !this.#kicked) {
           this.#running = false;
           if (r.wakeAt !== undefined && !this.#disposed) {
             const ms = Math.max(1, r.wakeAt - this.#clock.now());

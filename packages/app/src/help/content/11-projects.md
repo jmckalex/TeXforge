@@ -1,0 +1,126 @@
+# Projects
+
+A project is a folder: its document (or documents: [More than one document](#several-documents)), the files they bring in with `\input` and `\include`, and the settings the project carries with it.
+
+## Multi-file documents {#multi-file-documents}
+
+Files brought in with `\input`, `\include` and the commands of packages such as import and subfiles are read from the project as TeX would read them, and so are local packages and classes, images and bibliographies. A file open in the editor is read as it stands there, saved or not. `\include` gives each chapter an `.aux` file of its own, as LaTeX always does, and `\includeonly` works as on the command line.
+
+Everything typed in any file of the project goes to the engine, which goes back to the first place the change makes a difference.
+
+The project folder stays clean: the `.aux`, `.toc`, `.log`, `.bbl` and `.ind` files are kept in memory or in TeXforge’s own data folder, not written into the project.
+
+## The file explorer {#the-file-explorer}
+
+The Files tab of the side bar ([[View → Files]]) shows the project as a tree of folders, with an icon for each kind of file. Click a file to edit it.
+
+- Each folder lists its folders first, then its files, by name.
+- Folders start closed; the folders holding the file you are editing open by themselves.
+- The document being typeset carries a small **main** badge.
+- Files that TeX and its tools make (`.aux`, `.log`, `.toc`, `.bbl`, `.synctex.gz` and the like) are dimmed. TeXforge does not write them, but a folder also built on the command line may hold them.
+- A symbolic link, and the contents of a linked folder, are shown with a small arrow ([Files outside the project](#files-outside-the-project)).
+
+Empty folders are shown too. The explorer does not remember which folders were open. Clicking a document of its own typesets it ([More than one document](#several-documents)).
+
+### Renaming, the Trash, new files and folders {#managing-files}
+
+Right-click a file or a folder for its menu, or the space below the list for the project’s own folder.
+
+- **Rename**, or Return on the selected file or folder, lets you type the new name in its row, as in Finder, with the name before the extension selected (from the keyboard, Space opens the selected file or folder). Return renames, Esc leaves the name as it was, and a click elsewhere renames too. A name that is taken, or one a file cannot have (with a slash or a colon in it, say), is refused, with the reason under the name.
+- A file open in a tab keeps its tab, its unsaved changes and its Undo under the new name, and the document being typeset is typeset under its new name, from the start. TeXforge does not change your sources: an `\input` of the old name finds nothing until you change it, as on the command line.
+- If the project’s `.texforge.toml` names what you renamed, or a document inside a renamed folder, as its main document (`[project] main`) or in its `[engines]` table, those names are changed to the new ones, each where it stands, with its comment and the rest of the file as they were ([The project file](#the-project-file)). If the file says it in a form TeXforge cannot change safely, such as a dotted key `project.main = …`, or is not valid TOML, it is left exactly as it was, and a notice says that it still names the old name, so that you can change it by hand.
+- **Move to Trash**, or ⌘⌫ on the selected file or folder, moves it to the Trash, from where Finder can put it back. Nothing is asked, as in Finder, unless a file in it is open with unsaved changes. Its tabs close.
+- A folder’s menu has **New File…**, which is [[File → New File…]] with its panel starting in that folder, and **New Folder**, which makes `untitled folder` there with its name ready to be typed.
+
+A file inside a linked folder that leads outside the project can be edited and saved, but not renamed or moved to the Trash from TeXforge; the link itself can.
+
+## The outline {#the-outline}
+
+The Outline tab ([[View → Outline]]) lists the document’s headings as its table of contents would, from the entries LaTeX writes for it, with chapters brought in by `\include` in their places. A click goes to the heading, opening its file in a tab if need be, and the current section follows the cursor. A document does not need `\tableofcontents` for this. Starred headings, such as `\section*`, make no contents entry and are not in the outline.
+
+## Find in Project {#find-in-project}
+
+[[Edit → Find in Project]] opens the side bar’s Search tab, which searches every text file of the project. Files open in the editor are searched as they stand there, saved or not. The search can be for plain text or a regular expression (in JavaScript’s syntax), with **Match Case** and **Whole Word**. Results are grouped by file, with the line around each match; a click opens the file at the match.
+
+![Find in Project: the matches in each file, with Replace in File beside each one.](find)
+
+With a replacement, each row shows what its match will become. **Replace** changes one match, **Replace in File** one file, and **Replace All…** every file, after a summary of what will change. In a regular expression’s replacement, `$1`, `$<name>` and `$&` stand for what was matched. A file open in the editor is changed through the editor, as one step of its Undo; a file that is not open is written by TeXforge, and the panel’s **Undo** takes back the last replacement. A match that has moved or changed since the search is left alone, and counted. Hard wrap does not refill the lines replacements change.
+
+Not searched, and the panel says so: what TeX and its tools make, binary files, files over 2 MiB, and files outside the project. At most 5,000 files and 10,000 matches are searched. Unsaved text in another window is not seen.
+
+## Changes from git {#changes-from-git}
+
+In a project kept in git, the editor’s gutter marks what you have changed since the last commit: a green bar for added lines, a blue bar for changed ones, and a small red wedge where lines were deleted. The marks follow your typing. Click a mark to see the old text, with **Revert This Change** to put it back, as one step of Undo.
+
+TeXforge reads the repository’s files itself and never runs git, so nothing a repository holds can make it run a program. It looks again every few seconds while the window is in front, when the window comes to the front, and when files change on disk, so a commit or a checkout made elsewhere shows within a moment. A file that is new, untracked or ignored has no marks, nor has a project that is not in a repository.
+
+[[View → Show Changes from Git]] turns the marks off and on.
+
+## Word count {#word-count}
+
+The status bar shows the document’s words: the main file and everything it brings in, open files as they stand in the editor. While text is selected it shows *n of N words*. A click, or [[Project → Word Count]], opens a table by section, with the cursor’s section marked, and the words in captions and in notes in columns of their own.
+
+Words are counted as texcount counts them with its default rules: running text and headings make the total; captions and footnotes are counted apart; mathematics, commands and their non-text arguments (labels, references, file names), comments, verbatim and the preamble are not counted. TeXforge carries its own version of texcount’s rules and does not run texcount.
+
+## The project file {#the-project-file}
+
+A project’s settings live in a file named `.texforge.toml` at the top of its folder. It is meant to be committed, so that everyone who works on the project gets the same main file, the same engine and the same line breaks. Every key is optional, and a project needs no file at all. [[Project → Project Settings…]] changes the file for you ([Project Settings](#project-settings)), or you can write it by hand.
+
+```
+[project]
+main   = "thesis.tex"
+engine = "pdflatex"
+
+[engines]
+"slides.tex"       = "lualatex"
+"figures/plot.tex" = "latex"
+
+[wrap]
+mode   = "sentence"
+column = 80
+
+[build]
+bibliography = "biber"
+```
+
+| Key | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `[project] main` | a file name, relative to the folder | found by itself | The document the project opens with ([Getting started](#the-main-file)); another one shown in a tab is typeset in its place. If the file does not exist, a warning says so and the main file is found as if the key were absent. |
+| `[project] engine` | `"pdflatex"`, `"lualatex"`, `"xelatex"`, `"latex"`, `"pdftex"`, `"luatex"`, `"xetex"` | `% !TeX program` in the document, else `"pdftex"` for plain TeX, else `"xelatex"`, `"lualatex"` or `"latex"` for a preamble that needs it, else `"pdflatex"` | The engine and format for every document of the project without an entry under `[engines]` ([Engines](#which-engines)). |
+| `[engines]` | a document’s path, in quotes, `=` one of the engines above | none | A document’s own engine, before `[project] engine` ([One engine per document](#engines-per-document)). |
+| `[wrap] mode` | `"fill"`, `"sentence"`, `"off"` | `"fill"` | Hard wrap ([Hard wrap](#wrap-modes)). |
+| `[wrap] column` | a whole number, 1 or more | `80` | The fill column, in characters (wide characters count as two), indentation included. |
+| `[wrap] indent` | a whole number, 0 or more | `2` | Spaces for each level of nesting. `0` leaves existing indentation as it is. |
+| `[wrap] overflow` | `"break"`, `"keep"` | `"break"` | Sentence mode: a sentence longer than the column continues on indented lines, or stays on one line. |
+| `[wrap] protect` | a list of environment names | `[]` | More environments never to rewrap ([What is never rewrapped](#never-rewrapped)). |
+| `[wrap] abbreviations` | a list of words with their stops, such as `"approx."` | `[]` | More abbreviations whose full stop does not end a sentence. |
+| `[build] bibliography` | `"auto"`, `"bibtex"`, `"biber"`, `"none"` | `"auto"` | The bibliography program ([biber](#biber)). |
+| `[build] shell-escape` | `"off"`, `"restricted"`, `"full"` | `"restricted"` | Which programs a document may run through `\write18`. `"restricted"`: TeX Live’s list of safe programs, those TeXforge has inside the app always, the others with permission to run programs; `"full"`: any command, with that permission ([Shell escape](#shell-escape)). |
+
+A key or table not in this list is reported in a warning and ignored; so is a value of the wrong kind, and the default is used instead. A file that is not valid TOML is reported with the line of the error, and the defaults are used. A mistake in the file never stops a project from opening.
+
+A change to the file applies as soon as it is saved, whoever saved it. The project’s `[wrap]` settings win over your own wrap settings.
+
+A project file cannot give a project permission to run programs or to read files outside its folder: those are yours to give ([Files outside the project and programs](#permissions)), and a key that tries is ignored, with a warning.
+
+### One engine per document {#engines-per-document}
+
+A project with several documents can typeset each with an engine of its own: a talk with LuaLaTeX beside a paper with pdfLaTeX. Each key under `[engines]` is a document’s path from the project’s folder, with `/` between folders and in quotes, since a file name has a dot (`"slides.tex"`, not `slides.tex`, which TOML reads as a table `slides` with a key `tex`). `./` at the start is allowed, and letters are compared as the Mac’s disk compares them, so `"Slides.tex"` names `slides.tex` too. A key that is not a `.tex` file in the project’s folder (an absolute path, one with `..`), a second key for the same document, and a value that is not an engine are reported in a warning and ignored; so is a key for a file the project does not have.
+
+[[Typeset → Engine]] writes or takes out the entry of the document the window typesets ([Choosing the engine from the menu](#engine-menu)), as Project Settings does.
+
+When you rename a document or a folder of them in the file list, its key in `[engines]` is renamed with it, its value and comment kept, and so is `[project] main` if it names the document ([Renaming, the Trash, new files and folders](#managing-files)). A document moved to the Trash keeps its key, which then names nothing until you take it out. A file renamed in the Finder or another program keeps its old key, which then names nothing.
+
+## Project Settings {#project-settings}
+
+[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, hard wrap, the bibliography program and shell escape, each with what it does. Only a project window has it. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
+
+![Project Settings](project-settings)
+
+A change applies at once, with nothing to confirm: the window typesets the document and engine chosen. It is written into `.texforge.toml` one line at a time, and everything else in the file stays as it is, its comments and order included; choosing *Not set* takes the line out. A project without the file gets one when a first value is set. A value that is not valid, such as a fill column of 0, is not written, and the window says why. When the file is changed by hand while the window is open, the window shows the change, and **Open .texforge.toml** opens the file in the editor.
+
+Below the project’s engine, each document of the project has an engine of its own to choose, written under `[engines]`. Its first choice, *As the project*, takes the document’s entry out, and says what applies instead. A project with more than six documents lists only those with an entry; **Add a file…** gives another document a row, and nothing is written until you choose its engine.
+
+Shell escape set to *Full* is what the project asks for, written in its file like any other setting; it gives nothing by itself. Full shell escape, like biber, runs programs on your computer, which only a project you have allowed may do ([Programs](#programs)). Until you allow it, the project is typeset with restricted shell escape, and the window says so, with **Allow Programs…** beside it.
+
+The end of the window shows what the project may run and read. Whether it may run programs is yours to decide, never the project file’s: **Allow Programs…** asks TeXforge’s own question, the same as [[Project → Allow Programs for This Project…]], and nothing is allowed unless you answer **Allow**; **Stop Allowing Programs** takes the permission back. Whether the project may read files outside its folder is your own setting `outsideFiles`, shown here and changed in [[TeXforge → Settings…]] ([Files outside the project and programs](#permissions)).

@@ -26,6 +26,8 @@ export const RESOURCE_OVERRIDES = [
   'MPTIKZ_DIR',
   'TEXFORGE_TEXMF',
   'TEXFORGE_LUATEX_VAR',
+  // the dvips route's PDF step on the computer's Ghostscript, a stand-in for tests (core's dvips/)
+  'TEXFORGE_DVIPS_PDF',
 ] as const;
 
 /** Removes the overrides from `env` and points the core at `<resourcesPath>/tex`; returns that. */

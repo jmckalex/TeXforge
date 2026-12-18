@@ -2,8 +2,12 @@
  * The window's API for the command registry and what hangs off it (docs/11 §5a, §11): running
  * a command that lives in main, the native menu's items for the command palette, file pickers
  * for Insert, Save Log As…, the document facts main needs for its menus and the symbol palette.
- * `window.texforge.commands` (preload.ts); main's side is main/commands-ipc.ts.
+ * `window.texforge.commands` (preload.ts); main's side is main/commands-ipc.ts (`sessionFacts`:
+ * main/report.ts).
  */
+
+import type { DocEngine } from './engine-menu.ts';
+import type { SessionFacts } from './report.ts';
 
 /** A native menu item, for the command palette. `ref` finds it again (indices from the menu bar). */
 export interface MenuItemInfo {
@@ -21,7 +25,7 @@ export interface DocFacts {
   packages: string[];
 }
 
-export type PickPurpose = 'graphics' | 'input' | 'include';
+export type PickPurpose = 'graphics' | 'input' | 'include' | 'code';
 
 export interface CommandsApi {
   /** Run a registry command whose `run` is `'main'` (any other id is refused). */
@@ -38,6 +42,10 @@ export interface CommandsApi {
   saveLog(suggestedName: string, text: string): Promise<boolean>;
   /** Tell main what the document loads (the Insert menu's \citep, the symbol palette's notes). */
   docFacts(facts: DocFacts): void;
+  /** Tell main the document typeset and its engine, as the status bar shows them (Typeset → Engine); null: none. */
+  docEngine(engine: DocEngine | null): void;
+  /** Answer main's `session-facts-wanted` (Help → Report a Problem…; shared/report.ts `SessionFacts`). */
+  sessionFacts(nonce: string, facts: SessionFacts | null): void;
 }
 
 export const COMMANDS_INVOKE = {
@@ -51,6 +59,8 @@ export const COMMANDS_INVOKE = {
 
 export const COMMANDS_SEND = {
   docFacts: 'commands:doc-facts',
+  docEngine: 'commands:doc-engine',
+  sessionFacts: 'commands:session-facts',
 } as const;
 
 /** The largest log text Save Log As… writes (a cut log is under 1 MiB; four logs together, with room). */

@@ -9,10 +9,10 @@ compiled to WebAssembly and run incrementally: after each keystroke the
 engine is rewound to a checkpoint just before the changed line and run
 forward again, so what is shown is exactly what a clean build would show.
 
-**Status:** 0.5.0. Built and tested on macOS (Apple silicon), with pdfLaTeX
-and LuaLaTeX. Signed and notarised disk images are attached to the
-repository's releases. The project's page, with a film of it at work and the
-documentation, is <https://jmckalex.org/software/TeXforge/>.
+**Status:** 0.7.0. Built and tested on macOS (Apple silicon), with pdfLaTeX,
+LuaLaTeX, XeLaTeX, and LaTeX through dvips. Signed and notarised disk images
+are on the project's page, <https://jmckalex.org/software/TeXforge/>, with a
+film of it at work and the documentation.
 
 ## Where to look
 

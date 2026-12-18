@@ -11,7 +11,8 @@ import path from 'node:path';
 
 import { ipcMain, session, shell, type IpcMainInvokeEvent } from 'electron';
 
-import { ASSIST_EVENT, ASSIST_INVOKE } from '../../shared/assist-api.ts';
+import { ASSIST_EVENT, ASSIST_INVOKE, type BibResult } from '../../shared/assist-api.ts';
+import type { BibPanelData } from '../../shared/bib-panel-api.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
 import { BibService } from './bib-service.ts';
@@ -37,14 +38,30 @@ interface Seams {
   texforgeBibTimings?: BibService['timings'];
 }
 
-export function registerAssist(ctx: AssistContext): BibService {
+/**
+ * The bibliography panel's view of a window's bibliographies (main/bib-panel.ts): the names its
+ * document gave in its last request, read again here, and a word when they may have changed.
+ */
+export interface BibPanelSource {
+  data(record: WindowRecord): Promise<BibPanelData>;
+  onChanged(listener: (windowId: number) => void): void;
+}
+
+export function registerAssist(ctx: AssistContext): { bibs: BibService; panel: BibPanelSource } {
   const { windows, settings, headless } = ctx;
   const saved = new Map<number, Set<string>>();
+  /** Per window: its project, the names its document gave last, and what they gave (to tell the panel of a change only). */
+  const named = new Map<number, { root: string; names: string[]; signature: string }>();
+  const panelListeners = new Set<(windowId: number) => void>();
+  const tellPanel = (id: number): void => {
+    for (const fn of panelListeners) fn(id);
+  };
   const bibs = new BibService({
     workerFile: ctx.workerFile,
     notify: (id, file) => {
       const r = windows.all().find((w) => w.id === id);
       if (r && !r.win.isDestroyed()) r.win.webContents.send(ASSIST_EVENT.bibChanged, file);
+      tellPanel(id);
     },
   });
   if (headless) (globalThis as Seams).texforgeBibTimings = bibs.timings;
@@ -62,10 +79,24 @@ export function registerAssist(ctx: AssistContext): BibService {
     ipcMain.handle(channel, async (event, ...args: unknown[]) => fn(sender(event), ...args));
   };
 
-  handle(ASSIST_INVOKE.bibs, (r, names, known) => {
+  const bibContext = (p: NonNullable<WindowRecord['project']>) => ({
+    root: p.root,
+    main: p.main,
+    outside: p.build.outside ?? 'any',
+    covers: (f: string) => windows.outside.covers(p.root, f),
+  });
+  const signature = (results: readonly BibResult[]): string =>
+    results.map((x) => `${x.path ?? x.name}|${x.status === 'same' ? 'ok' : x.status}|${x.stamp ?? ''}`).join('\n');
+  handle(ASSIST_INVOKE.bibs, async (r, names, known) => {
     const p = project(r);
-    const outside = p.build.outside ?? 'any';
-    return bibs.load(r.id, { root: p.root, main: p.main, outside, covers: (f) => windows.outside.covers(p.root, f) }, names, known);
+    const results = await bibs.load(r.id, bibContext(p), names, known);
+    const list = Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string').slice(0, 64) : [];
+    const before = named.get(r.id);
+    const sig = signature(results);
+    if (!before) r.win.once('closed', () => named.delete(r.id));
+    named.set(r.id, { root: p.root, names: list, signature: sig });
+    if (!before || before.root !== p.root || before.signature !== sig) tellPanel(r.id);
+    return results;
   });
   handle(ASSIST_INVOKE.describeDrop, (r, paths) => {
     const p = project(r);
@@ -101,5 +132,25 @@ export function registerAssist(ctx: AssistContext): BibService {
       applySpellcheck(session.defaultSession, on);
     }
   });
-  return bibs;
+
+  const panel: BibPanelSource = {
+    async data(record) {
+      const p = record.project;
+      const n = named.get(record.id);
+      if (!p || !n || n.root !== p.root) return { known: false, files: [], bibs: [] };
+      // nothing known: every file comes back parsed (from the cache when it has not changed)
+      const results = await bibs.load(record.id, bibContext(p), n.names, {});
+      const out: BibPanelData = { known: true, files: [], bibs: [] };
+      for (const x of results) {
+        const status = x.status === 'same' ? 'ok' : x.status;
+        out.files.push({ name: x.name, path: x.path, status, ...(x.message ? { message: x.message } : {}), ...(x.count !== undefined ? { count: x.count } : {}) });
+        if (x.status === 'ok' && x.packed) out.bibs.push(x.packed);
+      }
+      return out;
+    },
+    onChanged(listener) {
+      panelListeners.add(listener);
+    },
+  };
+  return { bibs, panel };
 }

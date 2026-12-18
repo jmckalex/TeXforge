@@ -23,6 +23,68 @@ export interface DiskSource {
   read(rel: string): Uint8Array | null;
   /** Names in a directory, or null if it is not one. */
   list(rel: string): string[] | null;
+  /**
+   * Why the last `read` of `rel` gave null though a file is there: the host's error code
+   * (`EACCES`, `EPERM`, `ETIMEDOUT` …, or `NOT_LOCAL`, a cloud provider's file not on this
+   * computer yet); null if it was read, or is not a file. `unreadableReason` words it. Optional: a
+   * source without it never fails so.
+   */
+  failure?(rel: string): string | null;
+}
+
+/** `DiskSource.failure` of a cloud provider's file whose bytes are not on this computer yet (NodeDisk). */
+export const NOT_LOCAL = 'NOT_LOCAL';
+
+/**
+ * The code of a read error that leaves a file there but unread, or null for one that means there
+ * is no file to read (`ENOENT`, `ENOTDIR`, `EISDIR`, a loop of links, a name too long).
+ */
+export function readFailureCode(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string') return 'EIO';
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR' || code === 'ELOOP' || code === 'ENAMETOOLONG' ? null : code;
+}
+
+/** Why a file cannot be read (`DiskSource.failure`), in plain words, for a message. */
+export function unreadableReason(code: string): string {
+  switch (code) {
+    case 'EACCES':
+      return "permission denied (the file's permissions do not let you read it)";
+    case 'EPERM':
+      return 'macOS did not allow TeXforge to read it (a protected folder, or a file only some programs may read)';
+    case NOT_LOCAL:
+      return 'it is kept online by a cloud service and is not on this computer yet';
+    case 'ETIMEDOUT':
+    case 'EDEADLK':
+    case 'ECANCELED':
+    case 'ENETDOWN':
+    case 'ENETUNREACH':
+    case 'EHOSTUNREACH':
+    case 'ENOTCONN':
+    case 'ESTALE':
+      return `it could not be fetched (${code}): it may be kept online by a cloud service, or be on a network disk that did not answer`;
+    case 'EIO':
+      return 'the disk reported an error while reading it (EIO)';
+    case 'EBUSY':
+    case 'EAGAIN':
+      return `it is busy or locked by another program (${code})`;
+    default:
+      return `the system refused to read it (${code})`;
+  }
+}
+
+/** What a reader of an unreadable file can do about it, in plain words (`DiskSource.failure`'s code). */
+export function unreadableHelp(code: string): string {
+  switch (code) {
+    case 'EACCES':
+      return "Give yourself permission to read it: in the Finder, File → Get Info, under Sharing & Permissions; or in Terminal, chmod u+r and the file's path.";
+    case 'EPERM':
+      return 'If it is in a protected folder (Desktop, Documents, Downloads, a removable or network volume, iCloud Drive), allow TeXforge in System Settings → Privacy & Security → Files and Folders, or Full Disk Access.';
+    case NOT_LOCAL:
+      return 'TeXforge has asked for it in the background, without waiting; the document is typeset again when it has come. To keep it on this computer, choose Download Now or Keep Downloaded in the Finder.';
+    default:
+      return "Make sure it can be opened in another program: download it in the Finder if it is kept online, or check the disk or the network connection.";
+  }
 }
 
 /** Writable storage: the cache tree `/v` (docs/04 §4.2). */
@@ -69,8 +131,16 @@ export class MemoryDisk implements WritableDisk {
     return null;
   }
 
+  /** Files that are there but cannot be read, with the host's error code (`failure`). For tests. */
+  readonly unreadable = new Map<string, string>();
+
   read(rel: string): Uint8Array | null {
+    if (this.unreadable.has(rel)) return null;
     return this.files.get(rel) ?? null;
+  }
+
+  failure(rel: string): string | null {
+    return this.files.has(rel) ? (this.unreadable.get(rel) ?? null) : null;
   }
 
   list(rel: string): string[] | null {
@@ -113,14 +183,53 @@ export class MemoryDisk implements WritableDisk {
 
 let tmpSerial = 0;
 
+export interface NodeDiskOptions {
+  writable?: boolean;
+  /**
+   * A file a cloud provider keeps online and has not put on this computer (macOS shows it with
+   * bytes but no blocks: iCloud Drive's, Dropbox's, OneDrive's placeholders): reading it would
+   * wait, perhaps long, for its download, so it is not read now but fetched in the background.
+   * Meanwhile `read` gives null and `failure` says `NOT_LOCAL`; this is called with its path when
+   * it has come, or failed to, so that the owner looks at it again (Session.outsideChanged).
+   * Without it such a file is read as any other.
+   */
+  onFetched?: (rel: string) => void;
+}
+
+/** A background fetch of a file not on this computer (`NodeDiskOptions.onFetched`), by the file's stamp then. */
+interface Fetch {
+  readonly stamp: string;
+  state: 'pending' | 'done' | 'failed';
+  code?: string;
+}
+
+/** Read one byte of `abs` off the main thread, which brings the whole file to this computer; null or the error code. */
+async function fetchFile(abs: string): Promise<string | null> {
+  let fh: fs.promises.FileHandle | null = null;
+  try {
+    fh = await fs.promises.open(abs, 'r');
+    await fh.read(Buffer.alloc(1), 0, 1, 0);
+    return null;
+  } catch (e) {
+    return readFailureCode(e) ?? 'ENOENT';
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
 /** A directory on the local file system. Writes are refused unless `writable`. */
 export class NodeDisk implements WritableDisk {
   readonly root: string;
   readonly writable: boolean;
+  /** The last read error of a file that is there, by path (`failure`). */
+  readonly #failures = new Map<string, string>();
+  readonly #onFetched: ((rel: string) => void) | null;
+  readonly #fetches = new Map<string, Fetch>();
 
-  constructor(root: string, options: { writable?: boolean } = {}) {
+  constructor(root: string, options: NodeDiskOptions = {}) {
     this.root = nodePath.resolve(root);
     this.writable = options.writable ?? false;
+    this.#onFetched = options.onFetched ?? null;
   }
 
   #abs(rel: string): string {
@@ -145,11 +254,47 @@ export class NodeDisk implements WritableDisk {
   read(rel: string): Uint8Array | null {
     const abs = this.#abs(rel);
     try {
+      if (this.#onFetched && this.#notLocal(rel, abs)) return null;
       const b = fs.readFileSync(abs);
+      this.#failures.delete(rel);
       return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-    } catch {
+    } catch (e) {
+      const code = readFailureCode(e);
+      if (code) this.#failures.set(rel, code);
+      else this.#failures.delete(rel);
       return null;
     }
+  }
+
+  failure(rel: string): string | null {
+    return this.#failures.get(rel) ?? null;
+  }
+
+  /**
+   * Whether `rel` is a file a cloud provider has not put on this computer, not to be read now
+   * (`NodeDiskOptions.onFetched`): bytes but no blocks, unless a fetch of it as it is now has
+   * already come (a file system that counts no blocks at all is then read as usual).
+   */
+  #notLocal(rel: string, abs: string): boolean {
+    const st = fs.statSync(abs, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.size === 0 || st.blocks > 0) return false;
+    const stamp = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`;
+    const known = this.#fetches.get(rel);
+    if (known?.stamp === stamp) {
+      if (known.state === 'done') return false;
+      this.#failures.set(rel, known.state === 'pending' ? NOT_LOCAL : (known.code ?? 'EIO'));
+      return true;
+    }
+    const f: Fetch = { stamp, state: 'pending' };
+    this.#fetches.set(rel, f);
+    this.#failures.set(rel, NOT_LOCAL);
+    void fetchFile(abs).then((code) => {
+      if (this.#fetches.get(rel) !== f) return;
+      f.state = code === null ? 'done' : 'failed';
+      if (code !== null) f.code = code;
+      this.#onFetched?.(rel);
+    });
+    return true;
   }
 
   list(rel: string): string[] | null {
@@ -193,9 +338,10 @@ export class NodeDisk implements WritableDisk {
     return this.#mutate(() => fs.mkdirSync(abs));
   }
 
+  /** A file, or an empty directory (the engine's rmdir comes here too: fontconfig's lock directories). */
   unlink(rel: string): boolean {
     const abs = this.#abs(rel);
-    return this.#mutate(() => fs.unlinkSync(abs));
+    return this.#mutate(() => (fs.lstatSync(abs).isDirectory() ? fs.rmdirSync(abs) : fs.unlinkSync(abs)));
   }
 
   rename(from: string, to: string): boolean {

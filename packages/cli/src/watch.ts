@@ -7,13 +7,15 @@ import { OUTSIDE_USAGE, outsideOf, parseArgs, projectEngine, resourcesOf } from 
 import { Printer } from './print.ts';
 
 export async function watch(argv: string[]): Promise<number> {
-  const a = parseArgs(argv, ['once', 'quiet', 'allow-native-programs', 'confine']);
+  const a = parseArgs(argv, ['once', 'quiet', 'allow-native-programs', 'confine', 'write-figures']);
   const target = a.positional[0];
   if (!target) {
     console.error(
-      'usage: tf watch <main.tex> [--root dir] [--once] [--quiet] [--engine pdflatex|pdftex|lualatex] [--bibliography auto|bibtex|biber|none] [--allow-native-programs] [--confine] [--allow-outside path]… [--resources dir]\n' +
-        '  --engine: default the project\'s (.texforge.toml [project] engine, else % !TeX program = …), else pdflatex\n' +
-        '  --allow-native-programs: let this run start programs installed on the computer (biber)\n' +
+      'usage: tf watch <main.tex> [--root dir] [--once] [--quiet] [--engine pdflatex|pdftex|lualatex] [--bibliography auto|bibtex|biber|none] [--shell-escape off|restricted|full] [--allow-native-programs] [--write-figures] [--confine] [--allow-outside path]… [--resources dir]\n' +
+        '  --engine: default the project\'s (.texforge.toml [engines] for this file, else [project] engine, else % !TeX program = …), else pdflatex\n' +
+        '  --shell-escape: default off (the application\'s default is restricted, TeX Live\'s list: latexminted, makeindex, …)\n' +
+        '  --allow-native-programs: let this run start programs installed on the computer (biber, shell escape\'s)\n' +
+        '  --write-figures: save TikZ\'s figures (\\tikzexternalize) into the project folder, as pdflatex would; needs --shell-escape restricted or full\n' +
         OUTSIDE_USAGE +
         '  --resources dir: a packaged resources directory (engine/, tools/, texdist/, texmf/); default the development layout\n' +
         '  TEXFORGE_TREE=builtin: the built-in tree even when TeX Live is installed',
@@ -35,12 +37,15 @@ export async function watch(argv: string[]): Promise<number> {
       },
       cacheDir: path.join(root, '.texforge'),
     },
-    { resources: resourcesOf(a) },
+    // TikZ's figures are made before the run goes on (docs/19 §4.4): no page is told with a picture in place of its figure.
+    { resources: resourcesOf(a), figureMode: 'wait' },
   );
   const engine = projectEngine(a, root, file);
   const bibliography = a.str('bibliography', 'auto') as 'auto' | 'bibtex' | 'biber' | 'none';
   const nativePrograms = a.has('allow-native-programs');
-  session.receive({ type: 'open', root, main, engine, settings: { shellEscape: 'off', bibliography, date: 'today', nativePrograms, outside: outsideOf(a) } });
+  const shellEscape = a.str('shell-escape', 'off') as 'off' | 'restricted' | 'full';
+  const figures = a.has('write-figures') ? ('write' as const) : ('memory' as const);
+  session.receive({ type: 'open', root, main, engine, settings: { shellEscape, bibliography, date: 'today', nativePrograms, outside: outsideOf(a), figures } });
   if (once) {
     const code = await finished;
     session.dispose();

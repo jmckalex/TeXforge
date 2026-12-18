@@ -1,5 +1,5 @@
 /**
- * The raster workers (docs/08 §3): two to four Web Workers, each with its own live MuPDF document.
+ * The raster workers (docs/08 §3): two Web Workers, each with its own live MuPDF document.
  * Every page has a home worker (its index modulo the number of workers), so that consecutive pages,
  * which are on screen together, are drawn in parallel, and a page's fonts stay loaded in the one
  * worker that draws it. Shared objects go to every worker.
@@ -23,10 +23,16 @@ export interface RasterPool {
   dispose(): void;
 }
 
-/** Two to four: a quarter of the logical processors, which leaves room for the core and the editor. */
+/**
+ * Two. Each worker holds a MuPDF instance (22 MB of WebAssembly memory once it has drawn) and its
+ * own copy of the shared objects (fonts): 50–60 MB of the window's process. What is drawn at a
+ * time is the pages on screen and a screen ahead, which two keep up with. Four (a quarter of the
+ * logical processors, as it was on Macs with 16 or more) made the window's process 100–120 MB
+ * larger and drew no faster: typing (key to pixel), scrolling the perf documents (120 frames a
+ * second, no page blank) and a cold jump were the same (handover/app-memory.md).
+ */
 export function defaultWorkerCount(): number {
-  const n = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 8;
-  return Math.min(4, Math.max(2, n >> 2));
+  return 2;
 }
 
 export class WorkerPool implements RasterPool {

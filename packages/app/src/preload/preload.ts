@@ -17,6 +17,7 @@ import {
 } from '../shared/api.ts';
 import { COMMANDS_INVOKE, COMMANDS_SEND } from '../shared/commands-api.ts';
 import { PROJECT_TOOLS_INVOKE } from '../shared/project-tools-api.ts';
+import { SCRIPTS_INVOKE, SCRIPTS_SEND } from '../shared/scripts-api.ts';
 import { assistApi, spellingApi } from './assist-preload.ts';
 
 type Listener = (payload: unknown) => void;
@@ -39,7 +40,7 @@ ipcRenderer.on(EVENT.app, (_event, name: string, payload: unknown) => {
 // A MessagePort cannot cross the context bridge; it is posted to the page's own window, which
 // is how Electron documents handing a port to a context-isolated page.
 ipcRenderer.on(EVENT.corePort, (event, info: Omit<CorePortMessage, 'type'>) => {
-  const message: CorePortMessage = { type: CORE_PORT_MESSAGE, generation: info.generation, core: info.core, reason: info.reason };
+  const message: CorePortMessage = { type: CORE_PORT_MESSAGE, generation: info.generation, core: info.core, reason: info.reason, slot: info.slot };
   window.postMessage(message, window.location.origin, event.ports);
 });
 
@@ -50,12 +51,21 @@ const api: TexforgeApi = {
     openRecent: (root) => ipcRenderer.invoke(INVOKE.projectOpenRecent, root),
     recent: () => ipcRenderer.invoke(INVOKE.projectRecent),
     files: () => ipcRenderer.invoke(INVOKE.projectFiles),
+    listing: () => ipcRenderer.invoke(INVOKE.projectListing),
+    fileMenu: (target) => ipcRenderer.invoke(INVOKE.projectFileMenu, target),
+    rename: (path, name) => ipcRenderer.invoke(INVOKE.projectRename, path, name),
+    trash: (path, unsaved) => ipcRenderer.invoke(INVOKE.projectTrash, path, unsaved),
+    newFolder: (parent) => ipcRenderer.invoke(INVOKE.projectNewFolder, parent),
+    newFile: (folder) => ipcRenderer.invoke(INVOKE.projectNewFile, folder),
     requestTrust: (kind) => ipcRenderer.invoke(INVOKE.projectRequestTrust, kind),
     outsideOptions: (p) => ipcRenderer.invoke(INVOKE.projectOutsideOptions, p),
     allowOutside: (p, scope) => ipcRenderer.invoke(INVOKE.projectAllowOutside, p, scope),
     outsideList: () => ipcRenderer.invoke(INVOKE.projectOutsideList),
     removeOutside: (p) => ipcRenderer.invoke(INVOKE.projectRemoveOutside, p),
     setWrapMode: (mode) => ipcRenderer.invoke(INVOKE.projectSetWrapMode, mode),
+    showDocument: (file) => ipcRenderer.invoke(INVOKE.projectShowDocument, file),
+    engineNeeds: (file, loads) => ipcRenderer.invoke(INVOKE.projectEngineNeeds, file, loads),
+    runEngine: (file, run) => ipcRenderer.invoke(INVOKE.projectRunEngine, file, run),
     exportDialog: () => ipcRenderer.invoke(INVOKE.projectExportDialog),
   },
   shell: {
@@ -64,6 +74,7 @@ const api: TexforgeApi = {
   },
   fs: {
     read: (path) => ipcRenderer.invoke(INVOKE.fsRead, path),
+    readBytes: (path) => ipcRenderer.invoke(INVOKE.fsReadBytes, path),
     write: (path, text, format, expect) => ipcRenderer.invoke(INVOKE.fsWrite, path, text, format, expect),
   },
   settings: {
@@ -71,7 +82,9 @@ const api: TexforgeApi = {
     set: (patch) => ipcRenderer.invoke(INVOKE.settingsSet, patch),
   },
   core: {
-    connect: () => ipcRenderer.send(SEND.coreConnect),
+    connect: (slot = 0) => ipcRenderer.send(SEND.coreConnect, slot),
+    disconnect: (slot) => ipcRenderer.send(SEND.coreDisconnect, slot),
+    show: (slot) => ipcRenderer.send(SEND.coreShow, slot),
   },
   window: {
     setDirty: (dirty) => ipcRenderer.send(SEND.windowSetDirty, dirty === true),
@@ -86,6 +99,8 @@ const api: TexforgeApi = {
     pickFile: (purpose) => ipcRenderer.invoke(COMMANDS_INVOKE.pickFile, purpose),
     saveLog: (name, text) => ipcRenderer.invoke(COMMANDS_INVOKE.saveLog, name, text),
     docFacts: (facts) => ipcRenderer.send(COMMANDS_SEND.docFacts, facts),
+    docEngine: (engine) => ipcRenderer.send(COMMANDS_SEND.docEngine, engine),
+    sessionFacts: (nonce, facts) => ipcRenderer.send(COMMANDS_SEND.sessionFacts, String(nonce), facts),
   },
   projectTools: {
     search: (request) => ipcRenderer.invoke(PROJECT_TOOLS_INVOKE.search, request),
@@ -99,6 +114,16 @@ const api: TexforgeApi = {
   },
   assist: assistApi,
   spelling: spellingApi,
+  scripts: {
+    load: () => ipcRenderer.invoke(SCRIPTS_INVOKE.load),
+    menu: (state) => ipcRenderer.send(SCRIPTS_SEND.menu, state),
+    openFolder: () => ipcRenderer.invoke(SCRIPTS_INVOKE.openFolder),
+    importDialog: () => ipcRenderer.invoke(SCRIPTS_INVOKE.importDialog),
+    write: (source, name, text, expect) => ipcRenderer.invoke(SCRIPTS_INVOKE.write, source, name, text, expect),
+  },
+  updates: {
+    answer: (version, choice) => ipcRenderer.invoke(INVOKE.updatesAnswer, version, choice),
+  },
   on<K extends keyof AppEvents>(event: K, listener: (payload: AppEvents[K]) => void): () => void {
     const set = listeners.get(event) ?? new Set<Listener>();
     listeners.set(event, set);

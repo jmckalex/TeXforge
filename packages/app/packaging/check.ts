@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 
 import { listAsar, readAsarHeaderText } from './asar.ts';
 import { makeInspectable, readFuses } from './fuses.ts';
-import { ENGINE_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, licenceFiles } from './resources.ts';
+import { ENGINE_FILES, GHOSTSCRIPT_FILES, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { APP_ID, ARCH, CATEGORY, MACHO_ARCH, PRODUCT_NAME, appBundle, packageVersion, repoRoot } from './identity.ts';
 import { capture } from './macos.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
@@ -345,12 +345,15 @@ function checkTexResources(app: string): void {
   const want = [
     ...ENGINE_FILES.map((f) => `engine/${f}`),
     ...TOOL_FILES.map((f) => `tools/${f}`),
+    ...METAFONT_FILES.map((f) => `tools/${f}`),
     ...TEXDIST_FILES.map((f) => `texdist/${f}`),
+    ...XETEX_FILES.map((f) => `xetex/${f}`),
+    ...GHOSTSCRIPT_FILES.map((f) => `ghostscript/${f}`),
     ...licenceFiles().map((l) => `licenses/${l.name}`),
     'licenses/README.txt',
   ];
   const missing = want.filter((f) => !existsSync(path.join(tex, f)) || statSync(path.join(tex, f)).size === 0);
-  check(missing.length === 0, `Resources/${TEX_DIR} holds the engines (pdfTeX, LuaTeX), BibTeX and makeindex, texdist's texmf.cnf and their licences (${want.length} files)`, missing.join('\n'));
+  check(missing.length === 0, `Resources/${TEX_DIR} holds the engines (pdfTeX, LuaTeX, XeTeX), BibTeX, makeindex, dvips, Metafont and GFtoPK with the Metafont base, Ghostscript, texdist's texmf.cnf, ICU's data and their licences (${want.length} files)`, missing.join('\n'));
   const extra = existsSync(tex) ? walk(tex).filter((f) => !f.link && !want.includes(f.rel)).map((f) => f.rel) : [];
   check(extra.length === 0, `Resources/${TEX_DIR} holds nothing else`, extra.slice(0, 20).join('\n'));
   check(!existsSync(path.join(tex, 'texmf')), 'no built-in tree in this beta (TeX Live is required; handover/packaging.md)');

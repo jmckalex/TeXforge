@@ -17,11 +17,20 @@ export interface BibEntry {
   names: string[];
   year: string;
   title: string;
+  /** The names are the editors' (the entry gives no authors). */
+  editors?: boolean;
+  /** Where it appeared: the journal, or the book or proceedings it is part of. */
+  container?: string;
+  /** Volume and number, pages, and the publisher, school or institution: "12(3), 45–67, MIT Press". */
+  details?: string;
 }
 
 /** A parsed bibliography, packed for the window. */
 export interface PackedBib {
-  /** Per entry `key \x01 authors \x01 year \x01 title`, one after another. */
+  /**
+   * Per entry `key \x01 authors \x01 year \x01 title \x01 names \x01 type \x01 container \x01
+   * details`, one after another (the last four for the bibliography panel: `detailsOf`).
+   */
   display: string;
   /** Per entry ` words… `: lower case, accents taken off, key parts, every name, year, title. */
   search: string;
@@ -125,10 +134,43 @@ export function authorsLine(names: readonly string[]): string {
   return `${real.slice(0, -1).join(', ')} & ${real[real.length - 1]}`;
 }
 
+/** A name as a person reads it, given names first: "von Neumann, John" → "John von Neumann". */
+export function readableName(raw: string): string {
+  const t = raw.trim();
+  if (/^\{[^{}]*\}$/.test(t)) return cleanTeX(t);
+  const parts: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '{') depth++;
+    else if (c === '}') depth--;
+    else if (c === ',' && depth === 0) {
+      parts.push(t.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  parts.push(t.slice(from).trim());
+  // "Last, First", "von Last, Jr, First"
+  const name = parts.length === 1 ? t : parts.length === 2 ? `${parts[1]} ${parts[0]}` : `${parts[2]} ${parts[0]}, ${parts[1]}`;
+  return cleanTeX(name);
+}
+
+const NAMES_SHOWN = 8;
+
+/** Every name, given names first: "Kurt Gödel, John von Neumann and The Vienna Circle"; past eight, "et al.". */
+export function namesLine(names: readonly string[]): string {
+  const real = names.filter((n) => n.trim().toLowerCase() !== 'others').map(readableName);
+  if (real.length === 0) return '';
+  if (real.length > NAMES_SHOWN || real.length < names.length) return `${real.slice(0, NAMES_SHOWN).join(', ')} et al.`;
+  if (real.length === 1) return real[0]!;
+  return `${real.slice(0, -1).join(', ')} and ${real[real.length - 1]}`;
+}
+
 // ---------------------------------------------------------------- the parser
 
 const MONTHS: Record<string, string> = { jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June', jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December' };
-const WANTED = new Set(['author', 'editor', 'year', 'date', 'title']);
+const WANTED = new Set(['author', 'editor', 'year', 'date', 'title', 'journal', 'journaltitle', 'booktitle', 'volume', 'number', 'pages', 'publisher', 'school', 'institution']);
 
 /** Skip a braced group starting at `i` (at `{`); the index after its `}`, or -1. */
 function skipBraces(text: string, i: number): number {
@@ -271,7 +313,27 @@ export function parseBib(text: string): BibEntry[] {
     if (type === 'string' || key === '') continue;
     const yearRaw = fields.get('year') ?? fields.get('date') ?? '';
     const year = /\d{4}/.exec(yearRaw)?.[0] ?? cleanTeX(yearRaw);
-    out.push({ key, type, names: splitNames(fields.get('author') ?? fields.get('editor') ?? ''), year, title: cleanTeX(fields.get('title') ?? '') });
+    const author = fields.get('author');
+    const names = splitNames(author ?? fields.get('editor') ?? '');
+    const field = (name: string): string => {
+      const v = fields.get(name);
+      return v === undefined ? '' : cleanTeX(v);
+    };
+    const container = field('journal') || field('journaltitle') || field('booktitle');
+    const volume = field('volume');
+    const number = field('number');
+    const issue = volume ? (number ? `${volume}(${number})` : volume) : number ? `no. ${number}` : '';
+    const details = [issue, field('pages'), field('publisher') || field('school') || field('institution')].filter(Boolean).join(', ');
+    out.push({
+      key,
+      type,
+      names,
+      year,
+      title: cleanTeX(fields.get('title') ?? ''),
+      ...(author === undefined && names.length > 0 ? { editors: true } : {}),
+      ...(container ? { container } : {}),
+      ...(details ? { details } : {}),
+    });
   }
   return out;
 }
@@ -301,7 +363,8 @@ export function packBib(entries: readonly BibEntry[]): PackedBib {
   let d = 0;
   let s = 0;
   entries.forEach((e, i) => {
-    const dRow = `${e.key}\x01${authorsLine(e.names)}\x01${e.year}\x01${e.title}`;
+    const names = namesLine(e.names) + (e.editors ? (e.names.length > 1 ? ' (eds.)' : ' (ed.)') : '');
+    const dRow = `${e.key}\x01${authorsLine(e.names)}\x01${e.year}\x01${e.title}\x01${names}\x01${e.type}\x01${e.container ?? ''}\x01${e.details ?? ''}`;
     const kw = [...new Set(keyWords(e.key).map(fold))];
     const nw = words(e.names.map(cleanTeX).join(' '));
     const tw = words(`${e.year} ${e.title}`);
@@ -322,6 +385,26 @@ export function packBib(entries: readonly BibEntry[]): PackedBib {
 export function rowOf(p: PackedBib, index: number): BibRow {
   const [key = '', authors = '', year = '', title = ''] = p.display.slice(p.dStarts[index]!, p.dStarts[index + 1]!).split('\x01');
   return { key, authors, year, title, index };
+}
+
+/** What the bibliography panel shows of an entry beyond its row: every name, the type, where it appeared. */
+export interface BibDetails {
+  /** "Kurt Gödel and John von Neumann", with " (ed.)" or " (eds.)" for editors. */
+  names: string;
+  /** The entry type in lower case: article, book, incollection… */
+  type: string;
+  container: string;
+  details: string;
+}
+
+export function detailsOf(p: PackedBib, index: number): BibDetails {
+  const [, , , , names = '', type = '', container = '', details = ''] = p.display.slice(p.dStarts[index]!, p.dStarts[index + 1]!).split('\x01');
+  return { names, type, container, details };
+}
+
+/** An entry's search row: its folded key, name, year and title words (what citation completion matches). */
+export function searchRowOf(p: PackedBib, index: number): string {
+  return p.search.slice(p.sStarts[index]!, p.sStarts[index + 1]!);
 }
 
 function entryAt(starts: Int32Array, count: number, pos: number): number {

@@ -22,17 +22,22 @@ import { Journal } from '../journal/journal.ts';
 import type { JournalSave, ReadSeq } from '../journal/journal.ts';
 import { scanLine } from '../journal/lines.ts';
 import { applyEdits, Content, EMPTY } from './content.ts';
+import { xxh64Hex } from './hash.ts';
 import type { DiskSource, WritableDisk } from './disk.ts';
-import { CachedTree, ProjectLayer } from './layers.ts';
+import { CachedTree, ProjectLayer, RecentBytes } from './layers.ts';
 import { Overlay, OverlayNode, Stream } from './overlay.ts';
 import type { OverlayMark, WriteBelowMark } from './overlay.ts';
 import { classify, normalize, parentPath, projectPath } from './paths.ts';
 import type { Mount } from './paths.ts';
 import type { OutsideAccess } from './outside.ts';
 
-/** docs/05 §1: `<jobname>.<ext>` for these is generated. Every `.aux` is generated too. */
+/**
+ * docs/05 §1: `<jobname>.<ext>` for these is generated. Every `.aux` is generated too. Not the
+ * tools' finished outputs that a project may ship (`.bbl`, `.ind`, `.gls`): those are read from
+ * the folder until a tool has produced one into a generation.
+ */
 export const GENERATED_EXTENSIONS: readonly string[] = [
-  'aux', 'toc', 'lof', 'lot', 'out', 'log', 'nav', 'snm', 'vrb', 'idx', 'ind', 'ilg', 'glo', 'gls',
+  'aux', 'toc', 'lof', 'lot', 'out', 'log', 'nav', 'snm', 'vrb', 'idx', 'ilg', 'glo',
   'glg', 'bcf', 'run.xml', 'blg', 'synctex', 'brf', 'fls', 'fdb_latexmk',
 ];
 
@@ -59,6 +64,12 @@ export interface VfsOptions {
   cache?: WritableDisk;
   /** The job name: `<jobname>.aux` and its siblings are generated. */
   jobname: string;
+  /**
+   * Other job names whose `<name>.aux` and siblings are generated too: a TikZ figure job's VFS
+   * (figures/job.ts) treats the main job's files as the main job's VFS does, so that a path the
+   * figure job reads resolves in it as in the main run.
+   */
+  otherJobs?: readonly string[];
   /** Added to GENERATED_EXTENSIONS (the project file can extend the set). */
   generatedExtensions?: readonly string[];
   /** `tf.now`, seconds since 1970. */
@@ -82,6 +93,14 @@ export interface VfsOptions {
   outside?: OutsideAccess;
   /** The engine asked for a path outside the project that `outside` does not allow (confined mode). */
   onOutsideMiss?: (path: string) => void;
+  /**
+   * The engine read a file that is there and could not be read (`DiskSource.failure`'s code: its
+   * permissions, a protected folder, a cloud provider's file not on this computer), which it is
+   * given as empty. Called at each handle's first read of it.
+   */
+  onUnreadable?: (path: string, code: string) => void;
+  /** Bytes of recently used font files the trees keep (layers.ts `RecentBytes`; default 64 MiB). */
+  recentFontBytes?: number;
 }
 
 type WorldTarget = { t: 'world'; layer: 'proj' | 'gen' | 'tree' | 'out'; path: string; key: FileKey; tree: number };
@@ -112,6 +131,8 @@ interface HandleRec {
   whole: boolean;
   /** A size entry exists for this handle. */
   sized: boolean;
+  /** Its file could not be read, and the VFS's owner was told (`VfsOptions.onUnreadable`). */
+  unreadable?: true;
 }
 
 /**
@@ -155,6 +176,11 @@ export interface WorldView {
    * path), the host path to report if it exists and is not allowed (confined mode), else null.
    */
   denied?(path: string): string | null;
+  /**
+   * For a path `read` gave null: why, if a file is there that could not be read (`DiskSource.failure`'s
+   * code), else null.
+   */
+  failure?(path: string): string | null;
   /** The project folder's host path, when files outside it can be read: tools mount /p there too. */
   root?: string;
 }
@@ -208,6 +234,9 @@ export class Vfs implements EngineFs, World {
   readonly trees: CachedTree[];
   readonly cache: WritableDisk | null;
   readonly jobname: string;
+  readonly #otherJobs: readonly string[];
+  /** Pending requests' keys (`recordPendingTool`) and the outputs held back from a candidate while they wait. */
+  readonly #heldBack = new Map<string, readonly string[]>();
   readonly overlay: Overlay;
   /** The state before anything was read or written: rolling back to it starts from scratch. */
   readonly initial: HostState;
@@ -226,6 +255,13 @@ export class Vfs implements EngineFs, World {
    */
   readonly #seen = new Set<string>();
   /**
+   * Engine paths of files found there and unreadable (`DiskSource.failure`): watched, whether in
+   * the project or not, so that the run that follows their becoming readable reads them
+   * (`outsideDiffers`, `outsideChanged`). Never forgotten: a path watched for nothing is harmless.
+   */
+  readonly #unreadable = new Set<string>();
+  #onUnreadable: ((path: string, code: string) => void) | null = null;
+  /**
    * Confined: project paths through a link out of the folder that may not be read, and the file
    * there to report, as first seen (the project's disk source hides it; `outsideDiffers` asks again).
    */
@@ -236,6 +272,12 @@ export class Vfs implements EngineFs, World {
   #gen: Generation;
   #now: number;
   #handles = new Map<number, HandleRec>();
+  /**
+   * The content a handle on a tree file reads, held while the handle is open (a tree keeps a
+   * font file's bytes only while recently used: two fonts read in turn must not be read again at
+   * every call). Not part of the handles saved with a mark, so that no saved state holds a font.
+   */
+  #pins = new Map<number, Content>();
   #nextHandle = 1;
   #invalidFrom: number | null = null;
   #invalidCause = '';
@@ -245,15 +287,18 @@ export class Vfs implements EngineFs, World {
 
   constructor(options: VfsOptions) {
     this.project = new ProjectLayer(options.project);
-    this.trees = (options.trees ?? []).map((t) => new CachedTree(t));
+    const recent = new RecentBytes(options.recentFontBytes);
+    this.trees = (options.trees ?? []).map((t) => new CachedTree(t, { recent }));
     this.#fingerprints = [...(options.treeFingerprints ?? this.trees.map(() => ''))];
     this.#outside = options.outside ?? null;
     this.#out = this.#outside ? new CachedTree(this.#outside.disk) : null;
     this.#rootSegs = this.#outside ? this.#outside.root.split('/').filter(Boolean) : null;
     this.#roots = this.#outside ? [...new Set([this.#outside.root, this.#outside.realRoot])] : [];
     this.#onMiss = options.onOutsideMiss ?? null;
+    this.#onUnreadable = options.onUnreadable ?? null;
     this.cache = options.cache ?? null;
     this.jobname = options.jobname;
+    this.#otherJobs = options.otherJobs ?? [];
     this.#generatedExt = new Set([...GENERATED_EXTENSIONS, ...(options.generatedExtensions ?? [])]);
     this.#promoteExclude = new Set(
       (options.promoteExclude ?? [`${options.jobname}.pdf`, `${options.jobname}.synctex`, `${options.jobname}.synctex.gz`]).map(
@@ -370,8 +415,11 @@ export class Vfs implements EngineFs, World {
     if (gen.everHeld(path)) return true;
     const rel = path.slice(3);
     if (rel.endsWith('.aux')) return true;
-    const j = this.jobname + '.';
-    return rel.startsWith(j) && this.#generatedExt.has(rel.slice(j.length));
+    for (const name of [this.jobname, ...this.#otherJobs]) {
+      const j = name + '.';
+      if (rel.startsWith(j) && this.#generatedExt.has(rel.slice(j.length))) return true;
+    }
+    return false;
   }
 
   /** Where `path` resolves in the world (no overlay), with generation `gen`. */
@@ -429,16 +477,47 @@ export class Vfs implements EngineFs, World {
     return r.layer === 'proj' || r.layer === 'gen' || r.layer === 'tree' || r.layer === 'out' ? this.#worldContent({ layer: r.layer, path }, gen) : null;
   }
 
+  /**
+   * Why the world's file at `path` (resolved to `layer`) is there and has no content: the
+   * `DiskSource.failure` its layer noted when it read the file, or null (read, or not read yet).
+   */
+  #failureOf(layer: 'proj' | 'gen' | 'tree' | 'out', path: string): string | null {
+    switch (layer) {
+      case 'proj':
+        return this.project.failure(path.slice(3));
+      case 'out':
+        return this.#out?.failure(path.slice(1)) ?? null;
+      case 'tree': {
+        const m = classify(path);
+        return m?.m === 't' ? (this.trees[m.tree]?.failure(m.rel) ?? null) : null;
+      }
+      case 'gen':
+        return null;
+    }
+  }
+
   #mtime(path: string, m: Mount | null): number {
     if (m?.m === 't') return this.trees[m.tree]?.mtime(m.rel) ?? 0;
     return this.#now;
   }
 
-  #worldStat(path: string, r: Resolution, gen: Generation = this.#gen): FileStat | null {
+  /**
+   * The world's stat of a path. A tree file's size is the disk's stat, so that a lookup or a stat
+   * does not read the file: a tree cannot change while its fingerprint stands, so it is the length
+   * of the bytes a read would give. With `probe` (a lookup, journalled as its kind alone), a file
+   * outside the project is not read either; its size, which no entry records, is the disk's.
+   * Everything else, and a full stat outside, is sized by its content (read whole), as the
+   * answers compared after a change are (`#answers`).
+   */
+  #worldStat(path: string, r: Resolution, gen: Generation = this.#gen, probe = false): FileStat | null {
     if (r.layer === 'absent') return null;
     const m = classify(path);
     if (r.layer === 'dir') return { kind: 'dir', size: 0, mtime: this.#mtime(path, m) };
-    return { kind: 'file', size: this.#contentOfResolution(path, r, gen)?.length ?? 0, mtime: this.#mtime(path, m) };
+    let size: number;
+    if (r.layer === 'tree' && m?.m === 't') size = this.trees[m.tree]?.size(m.rel) ?? 0;
+    else if (probe && r.layer === 'out' && m?.m === 'o') size = this.#out?.size(m.rel) ?? 0;
+    else size = this.#contentOfResolution(path, r, gen)?.length ?? 0;
+    return { kind: 'file', size, mtime: this.#mtime(path, m) };
   }
 
   /** The world's names in a directory (no overlay), or null if the world has no directory there. */
@@ -488,7 +567,9 @@ export class Vfs implements EngineFs, World {
         const p = this.#norm(path);
         const r = this.#resolve(p, gen);
         this.#see(p, classify(p), r);
-        return this.#contentOfResolution(p, r, gen)?.bytes ?? null;
+        const c = this.#contentOfResolution(p, r, gen);
+        if (!c && (r.layer === 'proj' || r.layer === 'out' || r.layer === 'tree') && this.#failureOf(r.layer, p) !== null) this.#unreadable.add(p);
+        return c?.bytes ?? null;
       },
       kind: (path) => {
         const p = this.#norm(path);
@@ -501,6 +582,11 @@ export class Vfs implements EngineFs, World {
       denied: (path) => {
         const p = this.#norm(path);
         return this.#denied(p, classify(p));
+      },
+      failure: (path) => {
+        const p = this.#norm(path);
+        const r = this.#resolve(p, gen);
+        return r.layer === 'proj' || r.layer === 'out' || r.layer === 'tree' ? this.#failureOf(r.layer, p) : null;
       },
       ...(this.#outside ? { root: this.#outside.root } : {}),
     };
@@ -526,7 +612,7 @@ export class Vfs implements EngineFs, World {
 
   /** How many paths `watched` has drawn from: it changes when there is more to watch. */
   get seenCount(): number {
-    return this.#seen.size;
+    return this.#seen.size + this.#unreadable.size;
   }
 
   /**
@@ -549,6 +635,13 @@ export class Vfs implements EngineFs, World {
         if (!a.inProject(host)) out.set(p, host);
       }
     }
+    // A file that could not be read, in the project too: the session hears when it can be. (A TeX
+    // tree's is read again by the next session: its tree is not watched.)
+    for (const p of this.#unreadable) {
+      const m = classify(p);
+      if (m?.m === 'o') out.set(p, p);
+      else if (m?.m === 'p' && m.rel !== '' && this.project.overrides.get(m.rel) === undefined) out.set(p, a.root + '/' + m.rel);
+    }
     return [...out].map(([path, host]) => ({ path, host }));
   }
 
@@ -570,7 +663,7 @@ export class Vfs implements EngineFs, World {
       if (this.overlay.dirs.has(p)) return { kind: 'dir', size: 0, mtime: this.#now };
     }
     const res = this.#resolve(p, this.#gen, m);
-    const st = this.#worldStat(p, res);
+    const st = this.#worldStat(p, res, this.#gen, reason === 'probe');
     if (m.m === 'p' || m.m === 't' || m.m === 'o') {
       const tree = m.m === 't' ? m.tree : undefined;
       this.#see(p, m, res);
@@ -728,14 +821,42 @@ export class Vfs implements EngineFs, World {
     const t = rec.target;
     if (t.t === 'overlay') return { bytes: t.node.stream.bytes, length: t.node.stream.length };
     if (t.t === 'cache') return { bytes: t.file.data.bytes, length: t.file.data.length };
-    const c = this.#worldContent(t);
+    const c = this.#handleContent(rec.id, t);
     return c ? { bytes: c.bytes, length: c.length } : { bytes: EMPTY, length: 0 };
+  }
+
+  /** A world file's current content for a handle: a tree file's is held while the handle is open. */
+  #handleContent(id: number, t: WorldTarget): Content | null {
+    if (t.layer !== 'tree') return this.#worldContent(t) ?? this.#unreadableRead(id, t);
+    const pinned = this.#pins.get(id);
+    if (pinned) return pinned;
+    const c = this.#worldContent(t);
+    if (c) this.#pins.set(id, c);
+    else this.#unreadableRead(id, t);
+    return c;
+  }
+
+  /**
+   * A handle read a world file that has no content: if it is there and could not be read, the
+   * engine is given it as empty (as before), the path is watched, and the owner is told, once per
+   * handle (`VfsOptions.onUnreadable`).
+   */
+  #unreadableRead(id: number, t: WorldTarget): null {
+    const rec = this.#handles.get(id);
+    if (!rec || rec.unreadable) return null;
+    const code = this.#failureOf(t.layer, t.path);
+    if (code === null) return null;
+    rec.unreadable = true;
+    this.#unreadable.add(t.path);
+    this.#onUnreadable?.(t.path, code);
+    return null;
   }
 
   close(handle: number): void {
     const rec = this.#handles.get(handle);
     if (!rec) return;
     this.#handles.delete(handle);
+    this.#pins.delete(handle);
     if (rec.target.t === 'cache' && rec.target.file.dirty) {
       this.cache?.write(rec.target.file.rel, rec.target.file.data.view());
       rec.target.file.dirty = false;
@@ -800,7 +921,7 @@ export class Vfs implements EngineFs, World {
     const t = rec.target;
     if (t.t === 'overlay') return t.node.stream.length;
     if (t.t === 'cache') return t.file.data.length;
-    const n = this.#worldContent(t)?.length ?? 0;
+    const n = this.#handleContent(rec.id, t)?.length ?? 0;
     if (rec.seq && !rec.sized) {
       this.journal.size(rec.path, rec.id, t.key, n);
       rec.sized = true;
@@ -931,6 +1052,54 @@ export class Vfs implements EngineFs, World {
       return { path: p, hash: this.#contentOfResolution(p, this.#resolve(p))?.hash ?? null };
     });
     this.journal.tool(command, ins, outputs.map((o) => this.#norm(o)));
+  }
+
+  /**
+   * A shell-escape request whose answer is not ready (a TikZ figure being made, docs/19 §4.1): a
+   * `tool` entry whose only input is `key`, which no change to the world touches. `toolChanged`
+   * invalidates it when the answer is ready.
+   */
+  recordPendingTool(command: string, key: string, holdBack: readonly string[] = []): void {
+    this.journal.tool(command, [{ path: key, hash: 'pending' }], []);
+    if (holdBack.length > 0) this.#heldBack.set(key, holdBack.map((p) => this.#norm(p)));
+  }
+
+  /** The keys of the pending requests the journal holds (`recordPendingTool`). */
+  get pendingTools(): string[] {
+    const out: string[] = [];
+    // A pending request's key is not a path (`figure:<name>`); every other tool input is.
+    for (const k of this.journal.toolInputPaths()) if (!k.startsWith('/') && this.hasPendingTool(k)) out.push(k);
+    return out;
+  }
+
+  /**
+   * This run's outputs for the rerun loop's candidate generation (docs/19 §4.6): `overlayOutputs`
+   * without the outputs held back for requests still pending (a TikZ figure's `.md5`, which must
+   * not reach the generation before its figure does).
+   */
+  candidateOutputs(): Array<[string, Uint8Array | null]> {
+    const out = this.overlayOutputs();
+    if (this.#heldBack.size === 0) return out;
+    const held = new Set<string>();
+    for (const [k, paths] of this.#heldBack) {
+      if (this.hasPendingTool(k)) for (const p of paths) held.add(p);
+      else this.#heldBack.delete(k);
+    }
+    return held.size === 0 ? out : out.filter(([p]) => !held.has(p));
+  }
+
+  /** Whether the journal holds a pending request for `key` (`recordPendingTool`). */
+  hasPendingTool(key: string): boolean {
+    return this.journal.firstTool(key, () => 'answered') !== undefined;
+  }
+
+  /** The answers to pending requests for `keys` are ready: their entries are invalid. */
+  toolChanged(keys: readonly string[]): Invalidation {
+    let best: { index: number; cause: string } | null = null;
+    for (const k of keys) best = Vfs.#min(best, this.journal.firstTool(k, () => 'answered'), `answer to ${k}`);
+    // A change to the world as the run sees it: the rerun loop counts its passes afresh.
+    if (best) this.#editCount++;
+    return this.#note(best);
   }
 
   // ================================================================== World
@@ -1120,8 +1289,14 @@ export class Vfs implements EngineFs, World {
       const st = tree.source.stat(rel);
       const k = tree.kind(rel);
       if ((st?.kind ?? null) !== k) out.push(p);
-      else if (k === 'file' && !sameBytes(tree.file(rel)?.bytes ?? EMPTY, tree.source.read(rel) ?? EMPTY)) out.push(p);
-      else if (k === 'dir' && [...(tree.list(rel) ?? [])].sort().join('/') !== [...(tree.source.list(rel) ?? [])].sort().join('/')) out.push(p);
+      else if (k === 'file') {
+        // Its bytes, and whether it could be read at all (an empty file made readable is a change:
+        // the run was told why it could not read it).
+        const had = tree.file(rel);
+        const now = tree.source.read(rel);
+        const fails = now ? null : (tree.source.failure?.(rel) ?? null);
+        if (!sameBytes(had?.bytes ?? EMPTY, now ?? EMPTY) || fails !== tree.failure(rel)) out.push(p);
+      } else if (k === 'dir' && [...(tree.list(rel) ?? [])].sort().join('/') !== [...(tree.source.list(rel) ?? [])].sort().join('/')) out.push(p);
     }
     return out;
   }
@@ -1131,7 +1306,7 @@ export class Vfs implements EngineFs, World {
     if (!a || changed.length === 0) return this.invalidation;
     const paths = new Set<string>();
     const dirs = new Set<string>();
-    const files = new Map<string, { key: FileKey; old: Content | null }>();
+    const files = new Map<string, { key: FileKey; old: Content | null; failure: string | null }>();
     for (const raw of changed) {
       const p = this.#norm(raw);
       const m = classify(p);
@@ -1146,7 +1321,7 @@ export class Vfs implements EngineFs, World {
         dirs.add(parentPath(x));
       }
       const r = this.#resolve(p);
-      if (r.layer === 'out' || r.layer === 'proj') files.set(p, { key: r.key, old: this.#worldContent({ layer: r.layer, path: p }) });
+      if (r.layer === 'out' || r.layer === 'proj') files.set(p, { key: r.key, old: this.#worldContent({ layer: r.layer, path: p }), failure: this.#failureOf(r.layer, p) });
     }
     const before = new Map<string, Answers>();
     for (const p of paths) if (this.journal.hasPath(p)) before.set(p, this.#answers(p));
@@ -1183,6 +1358,10 @@ export class Vfs implements EngineFs, World {
         const ch = describeChange(f.old.bytes, next.bytes);
         if (ch) best = Vfs.#min(best, this.journal.fileInvalidation(f.key, ch), `read of ${p} at byte ${ch.d}`);
       }
+      // A file that could not be read and now can (or the other way, or for another reason): the
+      // runs from its first opening were told something else, whatever its bytes.
+      const failure = r.layer === 'out' || r.layer === 'proj' ? this.#failureOf(r.layer, p) : null;
+      if (failure !== f.failure) best = Vfs.#min(best, this.journal.firstPath(p, 'open'), `${p} ${failure === null ? 'readable' : 'unreadable'}`);
       best = Vfs.#min(best, this.journal.firstTool(p, () => this.#worldHash(p)), `tool input ${p}`);
     }
     // An edit even if the engine read nothing that changed: a tool's input (a .bib) may have, and
@@ -1196,6 +1375,7 @@ export class Vfs implements EngineFs, World {
     if (this.#fingerprints[tree] === fingerprint) return this.invalidation;
     this.#fingerprints[tree] = fingerprint;
     this.trees[tree]?.clear();
+    this.#pins.clear();
     this.#editCount++;
     return this.#note(Vfs.#min(null, this.journal.firstTree(tree), `tree ${tree}`));
   }
@@ -1254,6 +1434,42 @@ export class Vfs implements EngineFs, World {
     return lo;
   }
 
+  /**
+   * What `path` is, as one string, for a TikZ figure job's record (figures/record.ts): `absent`,
+   * `dir`, or the content's hash; `list:` and the names for a directory's listing (`list`). With
+   * `overlay`, as the run sees it now (its outputs over the world, as a shell-escape program sees
+   * it: texdist `runView`); without, the world alone. Nothing is journalled.
+   */
+  identity(path: string, o: { overlay: boolean; list?: boolean }): string {
+    const p = this.#norm(path);
+    const ov = o.overlay && p.startsWith('/p/') && !this.#promoteExclude.has(p) ? this.overlay.paths : null;
+    if (o.list) {
+      const names = new Set(this.#worldList(p) ?? []);
+      let dir = names.size > 0 || kindOf(this.#resolve(p)) === 'dir';
+      if (ov) {
+        for (const [q, node] of ov) {
+          if (!q.startsWith(p + '/') || this.#promoteExclude.has(q)) continue;
+          const rest = q.slice(p.length + 1);
+          const first = rest.split('/')[0]!;
+          if (node === null && !rest.includes('/')) names.delete(first);
+          else if (node !== null) {
+            names.add(first);
+            dir = true;
+          }
+        }
+      }
+      return dir ? `list:${[...names].sort().join('/')}` : 'list:none';
+    }
+    if (ov?.has(p)) {
+      const node = ov.get(p);
+      return node ? xxh64Hex(node.stream.view()) : 'absent';
+    }
+    const r = this.#resolve(p);
+    const k = kindOf(r);
+    if (k === 'dir') return 'dir';
+    return this.#contentOfResolution(p, r)?.hash ?? 'absent';
+  }
+
   /** This run's final outputs under /p, for the next generation: bytes, or null for deleted. */
   overlayOutputs(): Array<[string, Uint8Array | null]> {
     const out: Array<[string, Uint8Array | null]> = [];
@@ -1304,6 +1520,7 @@ export class Vfs implements EngineFs, World {
     this.#invalidFrom = null;
     this.#invalidCause = '';
     this.#handles = new Map(state.handles.map((h) => [h.id, { ...h }]));
+    this.#pins.clear();
     this.#nextHandle = state.nextHandle;
     this.overlay.rollback(state.overlay);
     if (this.#serial > state.serial) this.#dead.push([state.serial + 1, this.#serial]);
@@ -1346,6 +1563,7 @@ export class Vfs implements EngineFs, World {
     this.journal.restore(t.journal);
     this.overlay.rollback(t.overlay);
     this.#handles = new Map(t.handles.map((h) => [h.id, { ...h }]));
+    this.#pins.clear();
     this.#nextHandle = t.nextHandle;
     this.#gen = t.gen;
     this.#invalidFrom = t.invalidFrom;

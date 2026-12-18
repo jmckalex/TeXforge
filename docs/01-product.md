@@ -57,15 +57,40 @@ The editor never blocks on any of this.
 
 ## 4. Projects
 
-A project is a folder. The main file is the one named in `.texforge.toml`, or
-the one a `% !TeX root = …` line points to, or the only file with
-`\documentclass` and `\begin{document}` (or, for plain TeX, the one chosen
-when asked). `\input` and `\include` files, bibliographies, images and local
-packages are found the way TeX finds them.
+A project is a folder, and it may hold more than one document. The window
+typesets one at a time: the one it opens with is named in `.texforge.toml`, or
+is the one shown last time, or the one a `% !TeX root = …` line points to, or a
+file that is a document of its own (`\documentclass` before
+`\begin{document}`, or plain TeX ending in `\bye`), preferring one named after
+the folder, then `main.tex`. Nothing is asked. Showing another document of its
+own in a tab typesets that one instead; a part of a document (a chapter, a
+`.bib`) leaves the document as it is. Whether a file is a document of its own
+is judged from its text (app `shared/standalone.ts`). `\input` and `\include`
+files, bibliographies, images and local packages are found the way TeX finds
+them.
 
 The engine is chosen by `.texforge.toml`, then by a `% !TeX program = …` line
-(`pdflatex`, `lualatex`, `pdftex`, `luatex`), then pdfLaTeX. Loading
-`fontspec` or `unicode-math` under pdfLaTeX produces an offer to switch.
+(`pdflatex`, `lualatex`, `xelatex`, `pdftex`, `luatex`, `xetex`), then pdfTeX
+for plain TeX, then XeLaTeX for a preamble that loads a package only XeTeX
+runs (xeCJK, bidi, ucharclasses…), then LuaLaTeX for one that loads another
+package pdfLaTeX cannot run (fontspec, polyglossia, unicode-math, luacode…;
+outside a test of the engine such as `\iftutex`), then pdfLaTeX. A preamble
+that XeLaTeX and LuaLaTeX both run is given LuaLaTeX. The class and packages
+the preamble loads are read as well, from the project folder or the TeX trees,
+and what they load in turn, three files deep (app `main/engine-scan.ts`): one
+that loads fontspec or luacode, uses `\directlua`, says `\RequireLuaTeX` or
+stops with an error under `\ifluatex … \else` chooses LuaLaTeX; one that says
+`\RequireXeTeX`, uses a XeTeX primitive or stops under `\ifxetex … \else`
+chooses XeLaTeX, named by the package of the preamble it comes through. Each
+file's reading is kept by path and modification time; the reads are
+asynchronous and a tree's `ls-R` is parsed once, in slices. What the scan cannot
+see is caught after a run: when pdfTeX, chosen automatically, stops with one of
+a short list of named messages that say LuaTeX or XeTeX is required (fontspec's,
+luacode's, iftex's `\Require…`, an undefined `\directlua`; app
+`shared/engine-fallback.ts`), the window typesets the document once more with
+that engine and says why; the switch is remembered, outside the project, for
+the next window, while the document's preamble stays as it was. An engine
+named in `.texforge.toml` or by a program line is never replaced.
 
 Files changed outside TeXforge (a `git checkout`, another editor, a script
 that regenerates a figure) are picked up and treated as edits.
@@ -108,7 +133,7 @@ What it must do in the first release; `09-editor.md` has the specification.
 - Problems beside the lines that caused them, including overfull boxes.
 - Find and replace across the project. Multiple cursors. Emacs and Vim key
   bindings as options.
-- Spelling, later.
+- Spelling, by the platform's checker, on running text only (`09-editor.md`).
 
 ## 6. Export
 
@@ -125,7 +150,11 @@ packed.
 ## 7. In scope for the first release
 
 - pdfTeX (plain TeX, e-TeX, LaTeX) and LuaTeX (plain, LuaLaTeX with OpenType
-  fonts through luaotfload's node mode), both in PDF mode.
+  fonts through luaotfload's node mode), both in PDF mode; XeTeX (plain,
+  XeLaTeX), its XDV made into PDF by xdvipdfmx, fonts found by name through
+  fontconfig; and `latex` (pdfTeX writing DVI) for PSTricks and other DVI
+  documents, each page made into PDF by dvips and Ghostscript
+  (`08-preview.md` §9).
 - Multi-file documents, `\include` and `\includeonly`, bibliographies through
   BibTeX and (with a TeX Live installed) biber, indexes through makeindex.
 - Images: PNG, JPEG and PDF.
@@ -138,15 +167,18 @@ packed.
 
 Each is discussed in `16-later-stages.md` unless noted.
 
-- **XeTeX.** No WebAssembly build exists in mp-tikz-wasm.
 - **LuaHBTeX.** The HarfBuzz renderer of `fontspec` (`Renderer=HarfBuzz`),
   needed for Arabic, Indic and other complex scripts. Node mode works.
-- **DVI workflows**: `latex` + `dvips`, PSTricks, `dvipdfmx`. The preview is
-  built on the PDF back end.
-- **Documents that need a program TeXforge cannot run.** `minted` needs
-  Python; biber needs a native binary. With a TeX Live installed and shell
-  escape allowed, they work through the host (`10-tex-distribution.md` §6).
-  Without one they do not.
+- **`dvipdfmx` for DVI documents**, and links between pages in the preview of
+  a DVI document (each page is a PDF of its own). DVI documents are typeset
+  with `latex`, `dvips` and Ghostscript (§7).
+- **Documents that need a program TeXforge cannot run.** biber and the
+  programs shell escape starts (TeX Live's restricted list beyond what
+  TeXforge has inside, anything under `full`) are native, run with the
+  project's grant (`10-tex-distribution.md` §6); without a TeX Live, TeX
+  Live's programs are missing. pythontex, which runs between passes, is not
+  run. `minted` works without any of it: TeXforge answers its `latexminted`
+  itself (`17-code-listings.md`).
 - **ConTeXt.** MkIV might run on the LuaTeX engine; LMTX needs LuaMetaTeX.
   Neither is tested or promised.
 - **Collaboration, cloud storage, a mobile version.** The core is JavaScript

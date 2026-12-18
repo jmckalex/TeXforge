@@ -31,6 +31,9 @@ this way; this file says how to read the rest and how to work.
 | `14-risks.md` | Risks and open questions |
 | `15-verified-findings.md` | Measurements |
 | `16-later-stages.md` | Early cut-off, page-tail reuse, TeX+, other engines |
+| `17-code-listings.md` | Program code: listings, minted, highlighting |
+| `18-scripting.md` | Snippets and scripts: the snippet language, JavaScript in QuickJS, commands, safety |
+| `19-tikz-externalisation.md` | TikZ externalisation: figure sub-jobs, exactness, the write into the project (design) |
 
 ## 2. Vocabulary
 

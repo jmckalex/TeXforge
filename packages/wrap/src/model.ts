@@ -4,7 +4,7 @@
 
 import type { Lex } from './lexer.ts';
 import type { Block, Scan } from './scan.ts';
-import type { WrapSettings } from './settings.ts';
+import { KEPT_BREAK, type WrapSettings } from './settings.ts';
 import { SentenceRules } from './sentence.ts';
 import { advance } from './width.ts';
 import {
@@ -68,7 +68,7 @@ function canonicalWidth(s: string, tabWidth: number): number {
 }
 
 export function buildModel(sc: Scan, block: Block, settings: WrapSettings, rules: SentenceRules): BlockModel {
-  return block.kind === 'comment' ? commentModel(sc, block, rules) : textModel(sc, block, settings, rules);
+  return block.kind === 'comment' ? commentModel(sc, block, settings, rules) : textModel(sc, block, settings, rules);
 }
 
 function levelsFor(sc: Scan, block: Block): BlockModel['level'] {
@@ -82,6 +82,7 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
   const { text, lexemes, lines } = sc;
   const first = lines[block.first]!;
   const last = lines[block.last]!;
+  const keepMarked = settings.keepMarkedBreaks;
   const words: Word[] = [];
   const gaps: Gap[] = [];
   const lineFirstWord: number[] = [];
@@ -139,6 +140,8 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
       if (nl >= 0) { forced = true; keepTrailing = true; }
     }
     if (p.k === 'cm' && nl >= 0) forced = true;
+    // a break the user marked as kept: the line ends with a tab (docs/09 §3.2)
+    if (keepMarked && nl > gapStart && text[nl - 1] === KEPT_BREAK) { forced = true; keepTrailing = true; }
     // \verb with a blank as delimiter: a line break after it would strip the closing blank
     if (p.k === 'verb' && !p.bad && /[ \t]$/.test(text.slice(p.s, p.e))) {
       other = true;
@@ -377,7 +380,7 @@ function argumentsEnd(text: string, lexemes: readonly Lex[], k: number, end: num
 
 const endsWithDoubleBackslashText = (s: string): boolean => /(?:^|[^\\])(?:\\\\)+\*?(?:\[[^\]]*\])?$/.test(s);
 
-function commentModel(sc: Scan, block: Block, rules: SentenceRules): BlockModel {
+function commentModel(sc: Scan, block: Block, settings: WrapSettings, rules: SentenceRules): BlockModel {
   const { text, lines } = sc;
   const words: Word[] = [];
   const gaps: Gap[] = [];
@@ -398,9 +401,11 @@ function commentModel(sc: Scan, block: Block, rules: SentenceRules): BlockModel 
       if (words.length > 0) {
         const nextWord = m[0];
         const nonProse = !PROSE_START_RE.test(nextWord) || TAG_WORD_RE.test(nextWord) || /^texforge:/i.test(nextWord);
+        // a break the user marked as kept: the line ends with a tab (docs/09 §3.2)
+        const kept = settings.keepMarkedBreaks && pendingNl > gapStart && text[pendingNl - 1] === KEPT_BREAK;
         gaps.push({
-          s: gapStart, e: s, nl: pendingNl, canBreak: pendingNl >= 0 || !nonProse, forced: false,
-          keepTrailing: false, sentenceEnd: false, startsSentence: false,
+          s: gapStart, e: s, nl: pendingNl, canBreak: (pendingNl >= 0 || !nonProse) && !kept, forced: kept,
+          keepTrailing: kept, sentenceEnd: false, startsSentence: false,
         });
       }
       words.push({ s, e });

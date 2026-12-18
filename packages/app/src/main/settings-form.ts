@@ -1,0 +1,205 @@
+/**
+ * The Settings window's form (main/settings-window.ts), made from the settings themselves: every
+ * entry of `defaultUserSettings()`, described by its entry in the help's SETTINGS_DOC (label, help
+ * text, and the `check` that test/help.test.ts holds to what main/settings.ts accepts). A setting
+ * added with its entry there appears here with a control for its type, in the section its path
+ * names. Left out: what TeXforge keeps for itself (`internal`), the keys of commands (the Keyboard
+ * Shortcuts page changes them), and `tree.choice`, which nothing reads yet.
+ *
+ * A value from the window is checked by `sanitizeUserSettings`, as the file is when it is read;
+ * a value it refuses is not written, and the window says why (`settingMessage`).
+ */
+
+import { SETTINGS_DOC, type SettingDoc } from '../help/settings-doc.ts';
+import type { Choice, FormControl, FormField, FormModel, FormSection, HelpPiece, SetResult } from '../shared/settings-window-api.ts';
+import { defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
+
+/** Settings the window leaves out: changed elsewhere, or read by nothing yet. */
+export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice']);
+
+/** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
+const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
+  { prefix: 'editor.', id: 'editor', title: 'Editor' },
+  { prefix: 'editor.wrap.', id: 'wrap', title: 'Hard Wrap' },
+  { prefix: 'ui.', id: 'window', title: 'Window' },
+  { prefix: 'snippets.', id: 'snippets', title: 'Snippets and Scripts' },
+  { prefix: '', id: 'general', title: 'General' },
+];
+
+const sectionOf = (path: string): string =>
+  SECTIONS.filter((s) => path.startsWith(s.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0]!.id;
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export function valueAt(o: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((v, k) => (isObj(v) ? v[k] : undefined), o);
+}
+
+/** `{ a: { b: value } }` for `a.b`. */
+export function objectWith(path: string, value: unknown): Obj {
+  const out: Obj = {};
+  let o = out;
+  const parts = path.split('.');
+  for (const k of parts.slice(0, -1)) o = o[k] = {} as Obj;
+  o[parts.at(-1)!] = value;
+  return out;
+}
+
+/** The settings' paths, as the help's test walks them: a documented path, else each leaf. */
+function settingPaths(): string[] {
+  const documented = new Set(SETTINGS_DOC.map((d) => d.path));
+  const out: string[] = [];
+  const walk = (o: Obj, prefix: string): void => {
+    for (const [k, v] of Object.entries(o)) {
+      const p = prefix ? `${prefix}.${k}` : k;
+      if (!documented.has(p) && isObj(v) && Object.keys(v).length > 0) walk(v, p);
+      else out.push(p);
+    }
+  };
+  walk(defaultUserSettings() as unknown as Obj, '');
+  return out;
+}
+
+/** `autosaveDelayMs` → `Autosave delay ms`, for a setting with no label of its own. */
+function labelFrom(path: string): string {
+  const words = path.split('.').at(-1)!.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const decimals = (n: number): number => (Number.isInteger(n) ? 0 : String(n).split('.')[1]?.length ?? 0);
+
+function controlFor(doc: SettingDoc | undefined, def: unknown): FormControl | null {
+  const c = doc?.check;
+  if (c && 'range' in c) {
+    const [min, max] = c.range;
+    const places = Math.max(decimals(min), decimals(max));
+    return { kind: 'number', min, max, step: c.integer || places === 0 ? 1 : 10 ** -places, integer: c.integer === true };
+  }
+  if (c && 'oneOf' in c) return { kind: 'choice', choices: c.oneOf.map((v): Choice => ({ value: v, label: doc?.choices?.[v] ?? labelFrom(v) })) };
+  if (c && 'boolean' in c) return { kind: 'toggle' };
+  if (c && 'text' in c) return { kind: 'text', maxLength: c.maxLength };
+  // undocumented, or documented without a check: by the default's type
+  if (typeof def === 'boolean') return { kind: 'toggle' };
+  if (typeof def === 'number') return { kind: 'number', step: Number.isInteger(def) ? 1 : 0.01, integer: false };
+  if (typeof def === 'string') return { kind: 'text' };
+  return null;
+}
+
+/** The help's inline Markdown as pieces the page draws: words, `code`, [[menu paths]], [links](#anchor). */
+export function helpPieces(md: string): HelpPiece[] {
+  const out: HelpPiece[] = [];
+  const re = /`([^`]+)`|\[\[([^\]]+)\]\]|\[([^\]]+)\]\(#([a-z0-9-]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+  let last = 0;
+  const text = (t: string): void => {
+    if (!t) return;
+    const prev = out.at(-1);
+    if (prev?.t === 'text') prev.text += t;
+    else out.push({ t: 'text', text: t });
+  };
+  for (const m of md.matchAll(re)) {
+    text(md.slice(last, m.index));
+    if (m[1] !== undefined) out.push({ t: 'code', text: m[1] });
+    else if (m[2] !== undefined) out.push({ t: 'menu', text: m[2] });
+    else if (m[3] !== undefined) out.push({ t: 'link', text: m[3], anchor: m[4]! });
+    else text(m[5] ?? m[6] ?? '');
+    last = m.index + m[0].length;
+  }
+  text(md.slice(last));
+  return out;
+}
+
+/** The fields of the window, without values. */
+export function settingFields(): Array<Omit<FormField, 'value'> & { section: string }> {
+  const docs = new Map(SETTINGS_DOC.map((d) => [d.path, d]));
+  const defaults = defaultUserSettings();
+  const out: Array<Omit<FormField, 'value'> & { section: string }> = [];
+  for (const path of settingPaths()) {
+    const doc = docs.get(path);
+    if (doc?.internal || NOT_IN_WINDOW.has(path)) continue;
+    const control = controlFor(doc, valueAt(defaults, path));
+    if (!control) continue;
+    out.push({
+      id: path,
+      label: doc?.label ?? labelFrom(path),
+      help: helpPieces(doc?.what ?? ''),
+      ...(control.kind === 'number' && doc ? { hint: plain(doc.values) } : {}),
+      control,
+      section: sectionOf(path),
+    });
+  }
+  return out;
+}
+
+const plain = (md: string): string => md.replace(/`([^`]*)`/g, '$1');
+
+/** The window's form for these settings. */
+export function settingsForm(s: Readonly<UserSettings>): FormModel {
+  const sections: FormSection[] = SECTIONS.map((x) => ({ id: x.id, title: x.title, fields: [] }));
+  for (const f of settingFields()) {
+    const { section, ...field } = f;
+    const v = valueAt(s, f.id);
+    const value = typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string' ? v : '';
+    sections.find((x) => x.id === section)!.fields.push({ ...field, value });
+  }
+  return { sections: sections.filter((x) => x.fields.length > 0) };
+}
+
+/** Why `value` is refused for `field`, in words for the window. */
+export function settingMessage(field: Pick<FormField, 'control'>, value: unknown): string {
+  const c = field.control;
+  const fmt = (n: number): string => n.toLocaleString('en-US', { maximumFractionDigits: 4 });
+  switch (c.kind) {
+    case 'number': {
+      const what = c.integer ? 'a whole number' : 'a number';
+      if (c.min !== undefined && c.max !== undefined) return `Enter ${what} from ${fmt(c.min)} to ${fmt(c.max)}.`;
+      return `Enter ${what}.`;
+    }
+    case 'choice':
+      return `Choose one of: ${c.choices.map((x) => x.label).join(', ')}.`;
+    case 'toggle':
+      return 'This is on or off.';
+    case 'text':
+    case 'list': {
+      if (typeof value !== 'string') return 'Enter text.';
+      if (c.kind === 'text' && c.maxLength !== undefined && value.length > c.maxLength) return `Enter at most ${c.maxLength} characters.`;
+      const refused = [...new Set(value.match(/[;{}<>\\]/g) ?? [])];
+      if (refused.length > 0) return `This cannot contain ${refused.join(' ')}.`;
+      return 'TeXforge cannot use this value.';
+    }
+  }
+}
+
+/** A number as typed in the window: what it says, or NaN. */
+function numberFrom(v: unknown): number {
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string' || !/^\s*[-+]?(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) return Number.NaN;
+  return Number(v);
+}
+
+/**
+ * Check a value from the window for the setting `id` as settings.json is checked when read: the
+ * value to write, or why not. Only settings the window shows may be set.
+ */
+export function checkSetting(id: string, raw: unknown): { ok: true; value: unknown } | { ok: false; message: string } {
+  const field = settingFields().find((f) => f.id === id);
+  if (!field) return { ok: false, message: 'This setting is not changed here.' };
+  const value = field.control.kind === 'number' ? numberFrom(raw) : raw;
+  if (field.control.kind === 'number' && Number.isNaN(value)) return { ok: false, message: settingMessage(field, raw) };
+  const { settings, problems } = sanitizeUserSettings(objectWith(id, value));
+  if (problems.some((p) => p === id || p.startsWith(`${id}.`))) return { ok: false, message: settingMessage(field, value) };
+  return { ok: true, value: valueAt(settings, id) };
+}
+
+/** Apply a checked value to the settings (a store's `update`). */
+export function applySetting(s: UserSettings, id: string, value: unknown): void {
+  const parts = id.split('.');
+  let o = s as unknown as Obj;
+  for (const k of parts.slice(0, -1)) {
+    if (!isObj(o[k])) o[k] = {};
+    o = o[k] as Obj;
+  }
+  o[parts.at(-1)!] = value;
+}
+
+export type { SetResult };

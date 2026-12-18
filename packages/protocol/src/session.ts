@@ -12,7 +12,8 @@ export type Version = number;
 /** Bumped at every rollback. */
 export type Epoch = number;
 
-export type EngineName = 'pdflatex' | 'lualatex' | 'pdftex' | 'luatex';
+/** `latex`: pdfTeX writing DVI, made into PDF by dvips and Ghostscript (PSTricks and other PostScript documents). */
+export type EngineName = 'pdflatex' | 'lualatex' | 'xelatex' | 'latex' | 'pdftex' | 'luatex' | 'xetex';
 
 export interface BuildSettings {
   shellEscape: 'off' | 'restricted' | 'full';
@@ -43,6 +44,13 @@ export interface BuildSettings {
    * Reading only, in both cases: nothing outside the project is ever written by the engine.
    */
   outside?: string[] | 'any';
+  /**
+   * TikZ's figures (`\tikzexternalize`, docs/19), made by TeXforge's own engine when shell escape
+   * is `restricted` or `full`. `'write'`: saved into the project folder beside the document, as
+   * pdflatex would, never over a file TeXforge did not make. `'memory'` or absent: kept in the
+   * session only. The application sends `'write'` unless the user has turned it off.
+   */
+  figures?: 'write' | 'memory';
 }
 
 // ---------------------------------------------------------------- client → session
@@ -172,6 +180,7 @@ export interface Diagnostic {
   lineTo?: number;
   /** The version of `file` that `line` refers to. */
   version?: Version;
+  /** The pages shipped when it was reported: the 0-based index of the page being made then. */
   page?: number;
   /** Position in run order (a journal index); what `Diagnostics.from` is compared with. */
   order?: number;

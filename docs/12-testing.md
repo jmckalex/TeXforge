@@ -72,10 +72,37 @@ the object and the journal entry before it.
   TeX fragments (including broken ones: unbalanced braces, a stray `\end`),
   file creation, deletion and renaming, edits to `.bib` files, with random
   pauses so that edits land at every phase of the conductor: mid-slice,
-  mid-pass, during a tool.
+  mid-pass, during a tool. In a document that externalises its TikZ
+  pictures, also the pictures as such: code changed, pictures added,
+  removed, copied and named.
 
 A failing script is minimised automatically (delete edits while it still
 fails) and kept as a regression test.
+
+**Shell escape and TikZ's figures** (`19-tikz-externalisation.md` §5.5, the
+owner's decision). A script says the level its session is opened with
+(`EditScript.shellEscape`, default `off`; `tf fuzz` takes `--shell-escape`,
+else the project's `[build] shell-escape`, else `off`). Above `off` the
+session has the distribution's runner and makes figures in wait mode, and
+each reference run gets the same runner, its figure requests answered by
+figure jobs of the reference's own, made afresh for each world; a run that
+asked for a figure not made yet is started again once its figures are made.
+Three things differ from the other documents:
+
+- no step check while a figure is pending in the session, which shows the
+  picture inline meanwhile (`tf fuzz` counts them as `figures`);
+- the reference's diagnostics are compared as the session shows them
+  (`FigureWork.shown`);
+- each settled state whose generation holds figures is also compared with a
+  clean run from that generation without its figure files, every figure made
+  anew (`anew`), where every such job made one: seeded with the session's
+  generation, the reference would take a stale figure in it as state.
+
+`compare.ts` is unchanged. The corpus document is `tikz-external`. TikZ's
+figures also have their own oracle,
+`core/test/integration/tikz-external.oracle.test.ts` (`19` §9.3), in
+background mode with the writer, and `tikz-native.test.ts` compares with TeX
+Live 2025 (`19` §9.4).
 
 ## 3. Preview fidelity
 
@@ -141,6 +168,7 @@ builds every document natively and checks it against its manifest.
 | `book-300` | generated: 300 pages, 12 `\include`d chapters, index, bibliography, hyperref |
 | `math` | amsmath displays, numbered equations, `\eqref`, cleveref |
 | `tikz` | pictures, a pgfplots axis, externalisation off |
+| `tikz-external` | `\tikzexternalize` at restricted shell escape: seven pictures made into `figures/`, one in the page head, one used twice; the fuzzer edits its pictures |
 | `beamer` | overlays: many pages per source frame |
 | `biblatex-biber`, `natbib-bibtex` | both bibliography routes |
 | `index-glossary` | makeindex with two indexes and a glossary |

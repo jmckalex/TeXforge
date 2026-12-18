@@ -12,6 +12,7 @@ import './extras.css';
 import type { Diagnostic, FileId, Request, SessionMessage } from '@texforge/protocol';
 import type { FileRead, InsertSpec } from '@texforge/editor';
 import { usepackageChange } from '@texforge/editor';
+import { SCRIPT_COMMAND_ID } from '@texforge/editor/snippets';
 
 import type { ProjectInfo, RendererSettings, TexforgeApi } from '../shared/api.ts';
 import { COMMANDS, settingFlag, titleOf, type Command } from '../shared/commands/index.ts';
@@ -28,6 +29,7 @@ import { LogSource } from './log-source.ts';
 import type { Notices } from './notices.ts';
 import type { EditorPane } from './panes.ts';
 import { Popover } from './popover.ts';
+import { ScriptsController } from './scripts/controller.ts';
 import { ShortcutsPage } from './shortcuts-page.ts';
 import { Toolbar } from './toolbar.ts';
 
@@ -64,6 +66,8 @@ export class ShellExtras {
   readonly #palette: CommandPalette;
   readonly #shortcuts: ShortcutsPage;
   readonly #prompt: NamePrompt;
+  /** Snippets and scripts (docs/18). */
+  readonly scripts: ScriptsController;
   #problems: readonly Diagnostic[] = [];
   #badge = 0;
   #badgeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -130,6 +134,22 @@ export class ShellExtras {
 
     host.api.on('run-command', ({ id, viaKey }) => void this.runner.run(id, viaKey ? 'menu-key' : 'menu'));
     host.api.on('symbol', (s) => this.#symbol(s.id, s.addPackage === true));
+    // the bibliography panel (main/bib-panel.ts): cite its keys; tell main the names again when it asks
+    host.api.on('cite', (c) => {
+      if (Array.isArray(c?.keys) && typeof c.command === 'string') this.#editor?.cite(c.keys, c.command);
+    });
+    host.api.on('bib-names-wanted', () => void this.#editor?.refreshBibliographies());
+    this.scripts = new ScriptsController({
+      api: host.api,
+      editor: host.editor,
+      notices: host.notices,
+      runner: this.runner,
+      settings: () => host.settings(),
+      project: () => host.project(),
+      packages: () => this.#packages,
+      askName: (title, label, suggestions) => this.#prompt.ask(title, label, suggestions),
+      addPackage: (name, options) => this.#addPackage(name, options),
+    });
     this.applySettings(host.settings());
   }
 
@@ -146,7 +166,18 @@ export class ShellExtras {
       this.logs.reset();
       this.#mainText = null;
       this.#packages = [];
+      this.scripts.projectChanged();
     }
+    this.toolbar.refresh();
+    this.#factsSoon(0);
+  }
+
+  /** The window shows another document, from its own session: its logs, its packages. */
+  documentChanged(): void {
+    this.logs.reset();
+    if (this.logPanel.open) this.logs.refresh();
+    this.#mainText = null;
+    this.#packages = [];
     this.toolbar.refresh();
     this.#factsSoon(0);
   }
@@ -158,15 +189,18 @@ export class ShellExtras {
       this.toolbar.element.hidden = !shown;
       if (shown) this.toolbar.layout();
     }
+    this.scripts?.applySettings(s);
     const keys = this.runner.applyKeys(s.keys);
-    const problems = keys.problems.map((p) => p.reason).join('\n');
+    // the keys of snippet files' commands are the scripts' notice (scripts/controller.ts)
+    const own = keys.problems.filter((p) => !SCRIPT_COMMAND_ID.test(p.id));
+    const problems = own.map((p) => p.reason).join('\n');
     if (problems !== this.#keyProblems) {
       this.#keyProblems = problems;
       if (problems) {
         this.#host.notices.show({
           id: 'keys',
           tone: 'warning',
-          text: `Some keys in settings.json were not applied: ${keys.problems.map((p) => p.reason).join('; ')}.`,
+          text: `Some keys in settings.json were not applied: ${own.map((p) => p.reason).join('; ')}.`,
           actions: [{ label: 'Keyboard Shortcuts…', run: () => this.#shortcuts.show() }],
         });
       } else this.#host.notices.close('keys');
@@ -208,6 +242,57 @@ export class ShellExtras {
    * this run's log index has arrived yet: the rows are drawn again on every run, and a button that
    * waited for the index would blink (e2e:blink). Without a place, Show in Log opens the engine log.
    */
+  /**
+   * The engine's log of the run that just ended (the stopped run's when `failed`), from the index
+   * the session sends after it (log-source.ts asks for one on every settled or failed status);
+   * null when it has not come within `timeoutMs`.
+   */
+  engineLog(failed: boolean, timeoutMs = 8000): Promise<string | null> {
+    const before = this.logs.index;
+    return new Promise((resolve) => {
+      let wanted: number | null = null;
+      let done = false;
+      const finish = (text: string | null): void => {
+        if (done) return;
+        done = true;
+        stop();
+        clearTimeout(timer);
+        if (wanted !== null) this.logs.unwant(wanted);
+        resolve(text);
+      };
+      const check = (): void => {
+        const index = this.logs.index;
+        if (!index || index === before) return;
+        const e = (failed ? index.logs.find((l) => l.failed && l.kind === 'engine') : undefined) ?? index.logs.find((l) => l.kind === 'engine' && !l.failed);
+        if (!e) return finish(null);
+        if (wanted !== e.num) {
+          if (wanted !== null) this.logs.unwant(wanted);
+          wanted = e.num;
+          this.logs.want(e.num);
+        }
+        const text = this.logs.current(e.num);
+        if (text !== null) finish(text);
+      };
+      const stop = this.logs.onChange(check);
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      check();
+    });
+  }
+
+  /**
+   * The Log panel, at the place of `d` in its log if the index has one; else the engine's log of
+   * the run that stopped (or the last run's); else the panel as it is.
+   */
+  showLog(d: Diagnostic | null): void {
+    const p = d ? this.logs.placeOf(d.order) : null;
+    if (p) this.logPanel.showAt(p.log, p.line);
+    else {
+      const failed = this.logs.index?.logs.find((l) => l.failed && l.kind === 'engine') ?? this.logs.index?.logs.find((l) => l.kind === 'engine');
+      if (failed) this.logPanel.showAt(failed.name, 1);
+      else this.logPanel.toggle(true);
+    }
+  }
+
   problemExtra(d: Diagnostic): HTMLElement | null {
     const exp = explain(d.message);
     const key = `${d.severity}|${d.message}|${d.file ?? ''}|${d.line ?? ''}`;
@@ -217,13 +302,7 @@ export class ShellExtras {
     const showLog = h('button', { class: 'problem-log', type: 'button', 'data-testid': 'problem-show-log' }, d.fatal ? 'Show Log' : 'Show in Log');
     showLog.addEventListener('click', (e) => {
       e.stopPropagation();
-      const p = this.logs.placeOf(d.order);
-      if (p) this.logPanel.showAt(p.log, p.line);
-      else {
-        const failed = this.logs.index?.logs.find((l) => l.failed && l.kind === 'engine') ?? this.logs.index?.logs.find((l) => l.kind === 'engine');
-        if (failed) this.logPanel.showAt(failed.name, 1);
-        else this.logPanel.toggle(true);
-      }
+      this.showLog(d);
     });
     const details = h('div', { class: 'problem-details', hidden: !open, 'data-testid': 'problem-details' });
     const fill = (): void => {
@@ -319,7 +398,7 @@ export class ShellExtras {
 
   #paletteEntries(): PaletteEntry[] {
     const s = this.#host.settings();
-    return COMMANDS.filter((c) => c.palette !== false && this.#visible(c)).map((c) => ({
+    return this.runner.commands.filter((c) => c.palette !== false && this.#visible(c)).map((c) => ({
       key: c.id,
       title: titleOf(c, s),
       path: c.menu ? [c.menu.menu, c.menu.submenu].filter(Boolean).join(' → ') : 'Toolbar',
@@ -350,8 +429,10 @@ export class ShellExtras {
     });
   }
 
-  /** Add `\usepackage{pkg}` to the main file's preamble, as an edit of that file (undoable there). */
-  async #addPackage(pkg: string): Promise<void> {
+  /** Add `\usepackage[options]{pkg}` to the main file's preamble, as an edit of that file (undoable there). */
+  async #addPackage(pkg: string, options = ''): Promise<void> {
+    // a script's `tf.ensurePackage` gives these: a package's name, options on one line
+    if (!/^[A-Za-z0-9@_.+-]{1,80}$/.test(pkg) || !/^[^\n{}\\]{0,200}$/.test(options)) throw new Error(`“${pkg}” is not a package name with options TeXforge can add`);
     const main = this.#host.project()?.main;
     const editor = this.#editor;
     if (!main || !editor) return;
@@ -369,8 +450,9 @@ export class ShellExtras {
       this.#host.notices.show({ id: `package-${pkg}`, tone: 'warning', text: `${main} has no \\documentclass line to put \\usepackage{${pkg}} after.`, timeoutMs: 8000 });
       return;
     }
-    editor.insertInto(main, change.from, change.insert);
-    this.#host.notices.show({ id: `package-${pkg}`, tone: 'info', text: `Added \\usepackage{${pkg}} to ${main}.`, timeoutMs: 5000 });
+    const line = options.trim() ? `\\usepackage[${options.trim()}]{${pkg}}` : `\\usepackage{${pkg}}`;
+    editor.insertInto(main, change.from, `\n${line}`);
+    this.#host.notices.show({ id: `package-${pkg}`, tone: 'info', text: `Added ${line} to ${main}.`, timeoutMs: 5000 });
     this.#factsSoon(0);
   }
 

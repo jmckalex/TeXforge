@@ -1,5 +1,6 @@
 /**
- * What the preview shows, remembered per project (zoom mode, spread, thumbnails): main's small
+ * What the preview shows, remembered per project (zoom mode, spread, thumbnails, the horizontal
+ * lock): main's small
  * store `project-view.json` beside the user settings, keyed by the project folder's real path.
  * Nothing in the project is written for it. (View → Show Changes from Git is a user setting,
  * `ui.gitMarks`, so that the menu shows it as a checkbox.)
@@ -33,6 +34,7 @@ export function sanitizeViewState(raw: unknown): ProjectViewState {
   if (r['spread'] === 'single' || r['spread'] === 'pairs' || r['spread'] === 'book') out.spread = r['spread'] as PreviewSpread;
   if (typeof r['thumbnails'] === 'boolean') out.thumbnails = r['thumbnails'];
   if (typeof r['firstAlone'] === 'boolean') out.firstAlone = r['firstAlone'];
+  if (typeof r['horizontalLock'] === 'boolean') out.horizontalLock = r['horizontalLock'];
   return out;
 }
 

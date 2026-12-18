@@ -5,11 +5,13 @@
 export { createEditorPane, TexEditorPane } from './pane.ts';
 export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, ProjectLike, UserWrap, WrapOverride } from './pane.ts';
 export { editorExtensions, keymapExtension, type EditorOptions, type KeymapName } from './setup.ts';
+export { followAppearance, pageIsDark } from './appearance.ts';
 export {
-  editKind, hardWrap, insertNewlineTeX, newlineSpec, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, rewrapSelection, wrapChangesFor,
+  editKind, hardWrap, insertNewlineTeX, isOptionQ, newlineSpec, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, rewrapSelection, toggleKeptBreak, wrapChangesFor,
   wrapIndexOf, wrapRuler, wrapSettings, wrapStatus, type WrapStatus,
 } from './wrap.ts';
 export { latex, latexLanguage, texFoldRange, envTagAt, matchingEnvTag, type EnvTag } from './latex.ts';
+export { codeHighlighting, codeRegions, type CodeRegion } from './code.ts';
 export { texCompletion, type CompletionData, type Label, type Citation } from './completion.ts';
 export { pairs, environmentRename } from './pairs.ts';
 export { DiagnosticStore, lintSpec, rangeOf } from './diagnostics.ts';
@@ -24,3 +26,15 @@ export { EDITOR_COMMANDS, type EditorCommandFn } from './commands.ts';
 export { normalKey, withoutKeys } from './released-keys.ts';
 export { assistExtensions, EditorAssist, recenter, tidyTableCommand, tidyTableSpec, type AssistApi, type AssistProbe } from './assist/index.ts';
 export * as projectTools from './project-tools/index.ts';
+export {
+  expandSnippet, findMatches, insertSnippet, scriptsSettled, snippetConfig, snippetSpec,
+  type ScriptHost, type SnippetCodeRequest, type SnippetCodeResult, type SnippetConfig,
+} from './snippets/editor.ts';
+export { describeCondition, describeFacts, explainAt, previewOf, snippetsHere, type Trace, type TraceRow } from './snippets/explain.ts';
+export { asOneStep, beginOneStep, endOneStep, oneStepSupport } from './snippets/one-step.ts';
+export {
+  currentRecording, keyEvent, keyName, macroScript, MacroRecorder, replay, replayOnLines, startRecording, stopRecording, typeText,
+  type MacroStep, type ReplayOptions,
+} from './snippets/macro.ts';
+export { contextFactsAt, environmentsAt, argumentAt } from './snippets/tex-context.ts';
+export { snippetDiagnostics, snippetFileEditing } from './snippets/file-editor.ts';

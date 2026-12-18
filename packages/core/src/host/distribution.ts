@@ -25,6 +25,10 @@ import { defaultResources, formatCacheDir, resourcesKey } from './resources.ts';
 import type { SessionResources } from './resources.ts';
 import type { EngineKind, FormatKind, TexTree } from './tree.ts';
 import { filterIndex, formatEngine, indexExcludes, MemoDisk, memoised } from './tree.ts';
+import { treeFontDirs, withXeTeXSupport } from './xetex-var.ts';
+import { metafontSourceOf } from './metafont.ts';
+import { onlyIndex } from './font-maker.ts';
+import type { FontTrees } from './font-maker.ts';
 
 export interface DistributionOptions {
   /** Where things are. Default: the development layout (resources.ts). */
@@ -33,7 +37,7 @@ export interface DistributionOptions {
   prefer?: 'auto' | 'builtin';
   /** BuildSettings.bibliography: which bibliography tool. Default 'auto'. */
   bibliography?: 'auto' | 'bibtex' | 'biber' | 'none';
-  /** BuildSettings.shellEscape (only /t/0's texmf.cnf changes; the engine has no shell escape yet). */
+  /** BuildSettings.shellEscape: /t/0's texmf.cnf (the engine's own check) and the runner `shellEscape` makes. */
   shellEscape?: 'off' | 'restricted' | 'full';
   /**
    * BuildSettings.nativePrograms: the user allowed this project to run programs installed on the
@@ -44,6 +48,14 @@ export interface DistributionOptions {
   formatCache?: string;
   /** The engine the trees are for: which directories its ls-R leaves out (tree.ts `indexExcludes`). Default pdfTeX. */
   engine?: EngineKind;
+  /**
+   * Mount the computer's font folders after the trees, named by OSFONTDIR (docs/10 §5), so that
+   * fontspec finds the fonts installed on the computer by name (XeTeX: through fontconfig's
+   * local.conf, xetex-var.ts). Default: for LuaTeX and XeTeX only (pdfTeX
+   * finds its fonts through its maps; its trees, and so its formats, stay as they were). A list:
+   * these folders instead of the platform's (tests).
+   */
+  systemFonts?: boolean | readonly string[];
 }
 
 export interface Distribution {
@@ -66,6 +78,21 @@ export interface Distribution {
    * with TeX Live, advice to run tlmgr.
    */
   onMissing(name: string, format: number | undefined, consent?: boolean): Promise<{ action: 'restart' | 'report'; message: string; package?: string }>;
+  /**
+   * The shell-escape runner over a session's VFS (docs/10 §6), for the level the session was
+   * opened with: what `EngineEvents.system` reaches. TeX Live's restricted list comes from the
+   * trees. The wasm tools, kpsewhich on the trees and the built-in latexminted run inside
+   * TeXforge; a program installed on the computer (the rest of the list natively, anything under
+   * `full`) runs only with the project's native-programs grant, the one biber needs. Without it
+   * `full` is `restricted`, and such a request is refused and heard by `listen.needsGrant`.
+   * `listen.diagnostic` hears each refusal and failure. Absent in stand-ins: no shell escape.
+   */
+  shellEscape?(
+    host: texdist.ShellEscapeHost,
+    level: 'off' | 'restricted' | 'full',
+    progname: string,
+    listen?: { diagnostic(message: string): void; needsGrant(command: string): void; figures?: texdist.FigureHook },
+  ): texdist.ShellEscapeRunner;
 }
 
 /**
@@ -76,7 +103,7 @@ export interface Distribution {
 function engineIndex(fingerprint: string, source: DiskSource, indexDir: string | null, engine: EngineKind): Uint8Array | null {
   const st = source.stat('ls-R');
   if (!st || st.kind !== 'file' || st.size < 1 << 20) return null;
-  const file = indexDir ? path.join(indexDir, `${fingerprint.replace(/[^A-Za-z0-9_.-]/g, '_')}${engine === 'pdftex' ? '' : `.${engine}`}.ls-R`) : null;
+  const file = indexDir ? path.join(indexDir, `${fingerprint.replace(/[^A-Za-z0-9_.-]/g, '_')}${engine === 'luatex' ? '.luatex' : ''}.ls-R`) : null;
   if (file) {
     try {
       return new Uint8Array(fs.readFileSync(file));
@@ -100,6 +127,22 @@ function engineIndex(fingerprint: string, source: DiskSource, indexDir: string |
   return filtered;
 }
 
+/** TeXforge's own font cache (docs/10 §1a): fonts it made with its Metafont, in TeX Live's layout. */
+export function ownFontCache(r: SessionResources): string {
+  return path.join(r.dataDir, 'texmf-var', 'fonts');
+}
+
+/** The own font cache, with its `pk` folder made (texdist font-caches.ts `FONT_REQUEST_DIR` is looked for in it). */
+function ownFontCacheMade(r: SessionResources): string {
+  const own = ownFontCache(r);
+  try {
+    fs.mkdirSync(path.join(own, 'pk'), { recursive: true });
+  } catch {
+    // A data folder that cannot be written: fonts are not made there either.
+  }
+  return own;
+}
+
 /** Where the engine's filtered ls-R files are kept (engineIndex). */
 export function engineIndexDir(r: SessionResources): string {
   return path.join(r.dataDir, 'texmf-var', 'ls-R');
@@ -108,13 +151,20 @@ export function engineIndexDir(r: SessionResources): string {
 /**
  * The TreeSet as core's TexTree: disks memoised per tree fingerprint for the life of the process,
  * a large tree's ls-R filtered for `engine` (engineIndex) when `indexDir` is given.
+ *
+ * The computer's font folders are not memoised: their fingerprint names the folder, not what is
+ * in it, and a font installed must be seen by the next session; and their files are large (all of
+ * them are read once, when the names database is made), which a memo would keep for the life of
+ * the process. Each session's VFS keeps what it reads, as for every tree.
  */
 export function treeOf(ts: TreeSet, formatConfig?: Record<string, Uint8Array>, indexDir: string | null = null, engine: EngineKind = 'pdftex'): TexTree {
   const disks = ts.trees.map((t) =>
-    memoised(`tree:${t.fingerprint}:${t.hostPath ?? t.enginePath}:${indexDir ? `filtered:${engine}` : 'whole'}`, () => {
-      const index = t.hasLsR && t.hostPath ? engineIndex(t.fingerprint, t.source, indexDir, engine) : null;
-      return index ? new MemoDisk(t.source, { 'ls-R': index }) : t.source;
-    }),
+    t.role === 'fonts'
+      ? t.source
+      : memoised(`tree:${t.fingerprint}:${t.hostPath ?? t.enginePath}:${indexDir ? `filtered:${engine === 'luatex' ? 'luatex' : 'pdftex'}` : 'whole'}`, () => {
+          const index = t.hasLsR && t.hostPath ? engineIndex(t.fingerprint, t.source, indexDir, engine) : null;
+          return index ? new MemoDisk(t.source, { 'ls-R': index }) : t.source;
+        }),
   );
   const kind = ts.kind === 'none' ? 'builtin' : ts.kind;
   const where = ts.texlive?.root ?? ts.trees.find((t) => t.role === 'builtin' || t.role === 'settings')?.hostPath ?? '(none)';
@@ -129,6 +179,46 @@ export function treeOf(ts: TreeSet, formatConfig?: Record<string, Uint8Array>, i
     treeSet: ts,
   };
   if (formatConfig && Object.keys(formatConfig).length > 0) tree.formatConfig = formatConfig;
+  const caches = [...ts.fontCaches.pk, ...ts.fontCaches.tfm];
+  if (caches.length > 0) tree.fontCaches = caches;
+  const texLive = ts.texLiveDirs;
+  if (texLive.length > 0) tree.texLiveDirs = texLive;
+  // Asked only after a font was missing: the trees' ls-R files are parsed then, once per set.
+  const sources = new Map<string, string | null>();
+  tree.metafontSource = (name) => {
+    let s = sources.get(name);
+    if (s === undefined) sources.set(name, (s = metafontSourceOf(name, (f) => ts.hasBasename(f))));
+    return s;
+  };
+  const own = ts.fontCaches.own;
+  if (own) tree.fontCache = own;
+  if (own && ts.kind !== 'none') {
+    let made: FontTrees | null = null;
+    tree.metafont = () =>
+      (made ??= {
+        // Metafont searches metafont/ and fonts/source/ only: their sections of each ls-R.
+        disks: ts.trees.map((t) => {
+          if (t.index === 0 || !t.hasLsR || t.role === 'fonts') return t.source;
+          return memoised(`metafont:${t.fingerprint}:${t.hostPath ?? t.enginePath}`, () => {
+            const lsr = t.source.read('ls-R');
+            return lsr ? new MemoDisk(t.source, { 'ls-R': onlyIndex(lsr, ['metafont', 'fonts/source']) }) : t.source;
+          });
+        }),
+        find: (name, under) => {
+          for (const t of ts.trees) {
+            if (t.index === 0 || t.role === 'fonts') continue;
+            const dir = ts.lsR(t.index)?.get(name)?.find((d) => under.some((u) => `${d}/`.startsWith(u)));
+            if (dir !== undefined) return dir ? `${dir}/${name}` : name;
+          }
+          return null;
+        },
+        cache: own,
+        env: ts.env,
+        source: (name) => tree.metafontSource!(name),
+      });
+  }
+  const fonts = ts.fontTrees;
+  if (fonts.length > 0) tree.systemFonts = { dirs: fonts.map((t) => t.hostPath!), fingerprint: () => ts.fontFiles().fingerprint };
   return tree;
 }
 
@@ -165,18 +255,19 @@ export function cachedDiscoveryHost(host: HostEnv, file: string): HostEnv {
   };
   return {
     ...host,
-    run(program, args) {
+    run(program, args, env) {
       let key: string;
       try {
         const real = fs.realpathSync(program);
         const st = fs.statSync(real);
-        key = JSON.stringify([program, real, st.size, st.mtimeMs, args, DISCOVERY_ENV.map((v) => host.env[v] ?? null)]);
+        // The variables passed to the program are part of what it answers (font-caches.ts).
+        key = JSON.stringify([program, real, st.size, st.mtimeMs, args, DISCOVERY_ENV.map((v) => host.env[v] ?? null), ...(env ? [env] : [])]);
       } catch {
-        return run(program, args);
+        return run(program, args, env);
       }
       const cache = load();
       if (key in cache) return cache[key]!;
-      const out = run(program, args);
+      const out = run(program, args, env);
       if (out !== null) {
         try {
           fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -227,16 +318,26 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
   const resources = o.resources ?? defaultResources();
   const prefer = o.prefer ?? (process.env.TEXFORGE_TREE === 'builtin' ? 'builtin' : 'auto');
   const host = cachedDiscoveryHost(texdist.nodeHost(), path.join(resources.dataDir, 'texmf-var', 'discovery.json'));
+  const engine = o.engine ?? 'pdftex';
   let ts = texdist.openTrees({
     host,
     prefer,
     builtinTree: resources.builtinTree,
     userTree: path.join(resources.dataDir, 'texmf-local'),
+    fontCache: ownFontCacheMade(resources),
     baseCnfFile: path.join(resources.texdistData, 'texmf-tl2025.cnf'),
+    ...(Array.isArray(o.systemFonts) ? { systemFonts: o.systemFonts } : (o.systemFonts ?? (engine === 'luatex' || engine === 'xetex')) ? { systemFonts: texdist.systemFontDirs(host) } : {}),
   });
   if (o.shellEscape && o.shellEscape !== 'restricted') ts = ts.withSettings({ shellEscape: o.shellEscape });
   if (ts.kind === 'none') throw new NoTexLive(ts.discovery.kind === 'none' ? ts.discovery.searched : []);
-  const tree = treeOf(ts, formatConfigOf(ts), engineIndexDir(resources), o.engine ?? 'pdftex');
+  let tree = treeOf(ts, formatConfigOf(ts), engineIndexDir(resources), engine);
+  // XeTeX: fontconfig's configuration for these trees and ICU's data, one more tree (xetex-var.ts).
+  if (engine === 'xetex') {
+    tree = withXeTeXSupport(tree, resources.xetexSupport, {
+      treeDirs: treeFontDirs(tree.disks, (i) => i === 0 || ts.trees[i]?.role === 'fonts'),
+      folders: ts.fontTrees.map((t) => ({ engine: t.enginePath, host: t.hostPath! })),
+    });
+  }
   const grant = texdist.nativeProgramsGrant({ nativePrograms: o.nativePrograms === true });
   const wasm = resources.toolDir ? new texdist.WasmTools(resources.toolDir, { env: ts.env }) : null;
   const { tools, notes } = texdist.sessionTools({ trees: ts, bibliography: o.bibliography ?? 'auto', wasm, grant });
@@ -252,6 +353,18 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
     resources,
     grant,
     project: (root) => new texdist.ConfinedDisk(root),
+    shellEscape: (h, level, progname, listen) =>
+      new texdist.ShellEscapeRunner({
+        host: h,
+        policy: { level, requested: level, commands: ts.shellEscapeCommands },
+        cnf: ts.engineCnf(progname),
+        binDir: ts.texlive?.binDir ?? null,
+        wasm,
+        grant,
+        progname,
+        ...(listen ? { onDiagnostic: (m: string) => listen.diagnostic(m), onNeedsGrant: (c: string) => listen.needsGrant(c) } : {}),
+        ...(listen?.figures ? { figures: listen.figures } : {}),
+      }),
     onMissing: async (name, format, consent = false) => {
       index ??= texdist.loadPackageIndex({ indexDir: path.join(resources.dataDir, 'index'), download: consent, tlpdb: ts.texlive?.tlpdb ?? null });
       const o2 = await texdist.onMissing(name, format, { trees: ts, index: await index, ...(consent ? {} : { consent: texdist.denyPackages }) });
@@ -279,7 +392,7 @@ export function resolveDistribution(o: DistributionOptions & { kinds?: FormatKin
   const resources = o.resources ?? defaultResources();
   // The trees are filtered for one engine: the first format's, unless given.
   const engine = o.engine ?? formatEngine(kinds[0] ?? 'latex');
-  const key = JSON.stringify([o.prefer ?? process.env.TEXFORGE_TREE ?? 'auto', o.bibliography ?? 'auto', o.shellEscape ?? 'restricted', o.nativePrograms === true, o.formatCache ?? '', kinds, engine, resourcesKey(resources)]);
+  const key = JSON.stringify([o.prefer ?? process.env.TEXFORGE_TREE ?? 'auto', o.bibliography ?? 'auto', o.shellEscape ?? 'restricted', o.nativePrograms === true, o.formatCache ?? '', kinds, engine, o.systemFonts ?? null, resourcesKey(resources)]);
   let p = resolved.get(key);
   if (!p) {
     p = (async () => {

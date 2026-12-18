@@ -14,7 +14,8 @@
  * all keeps identical re-sends from the viewer), soak (500 keys, memory every 50; mem.ts is the
  * long one), whyscroll (8 keys; prints every scroll of the viewer with its caller), anchor (prints
  * the scroll anchor after a forward search and the boxes of its source line). Default: s25..rerun.
- * The run directory of the document is emptied first.
+ * The run directory of the document is emptied first. PERF_CORES: navigator.hardwareConcurrency as
+ * the window sees it (builds before two fixed raster workers sized the pool from it).
  */
 import { createRequire } from 'node:module';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -58,6 +59,7 @@ const eapp = await electron.launch({
 });
 const page0 = await eapp.firstWindow();
 await eapp.context().addInitScript(PROBE);
+if (process.env.PERF_CORES) await eapp.context().addInitScript(`Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => ${Number(process.env.PERF_CORES)} })`);
 await page0.reload();
 await page0.getByTestId('app').waitFor({ state: 'attached' });
 const a = new (App as unknown as new (app: unknown, page: Page, userData: string) => App)(eapp, page0, userData);

@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { developmentResources } from '../../core/src/host/resources.ts';
 import { appDir, repoRoot } from './identity.ts';
 
 const LICENCE_FILES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENCE.md', 'License', 'license', 'COPYING', 'COPYING.md'];
@@ -134,6 +135,7 @@ export async function generateNotices(): Promise<string> {
 
   const mp = mptikzDir();
   const tl = path.join(mp, 'vendor', 'texlive-source');
+  const gsDir = developmentResources().ghostscriptDir ?? path.join(mp, 'dist', 'ghostscript-pdf');
   const tlFile = (rel: string): string => {
     const f = path.join(tl, rel);
     if (!existsSync(f)) throw new Error(`notices: ${f} is missing (the TeX Live source in mp-tikz-wasm's vendor/)`);
@@ -142,6 +144,8 @@ export async function generateNotices(): Promise<string> {
   const sourcesLock = read(path.join(repoRoot, 'engines', 'SOURCES.lock'));
   const tlTarball = /^#\s+(texlive-\S+-source\.tar\.xz)\s*\n#\s+sha256 ([0-9a-f]{64})/m.exec(sourcesLock);
   const mpCommit = /^# mp-tikz-wasm (\S+), commit ([0-9a-f]{40})/m.exec(sourcesLock);
+  const mfCommit = /branch `metafont` builds them, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
+  const dvipsCommit = /branch `dvips-prepare` builds it, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
 
   const packages = await bundledPackages();
   const out: string[] = [];
@@ -166,8 +170,9 @@ export async function generateNotices(): Promise<string> {
   p('  3. MuPDF (the preview renderer) and the libraries inside it');
   p('  4. npm packages bundled into the application');
   p('  5. File icons (Material Icon Theme) and their lookup table');
-  p('  6. The TeX programs (the typesetting engines and tools)');
-  p('  7. Licence texts');
+  p('  6. Program code highlighting (Pygments, latexminted)');
+  p('  7. The TeX programs (the typesetting engines and tools)');
+  p('  8. Licence texts');
 
   p(rule(`1. Electron ${electronVersion}`));
   p('https://www.electronjs.org/   MIT licence:');
@@ -188,7 +193,7 @@ export async function generateNotices(): Promise<string> {
   p(
     mupdfLicence === ownLicence
       ? 'Its licence file is identical to TeXforge\'s LICENSE, beside this file.'
-      : 'Its licence file is reproduced in section 7.',
+      : 'Its licence file is reproduced in section 8.',
   );
   p();
   p('MuPDF is in the preview\'s raster worker (renderer/raster-worker.js and');
@@ -248,7 +253,36 @@ export async function generateNotices(): Promise<string> {
   p('used under the GUST Font License, which is the LaTeX Project Public License,');
   p('version 1.3c or later.');
 
-  p(rule('6. The TeX programs (the typesetting engines and tools)'));
+  const codehlVendor = path.join(repoRoot, 'packages', 'codehl', 'vendor');
+  const codehlFile = (name: string): string => {
+    const f = path.join(codehlVendor, name);
+    if (!existsSync(f)) throw new Error(`notices: ${f} is missing`);
+    return read(f).trim();
+  };
+  p(rule('6. Program code highlighting (Pygments, latexminted)'));
+  p('TeXforge colours program code (minted, the editor) with its own package,');
+  p('@texforge/codehl, inside the JavaScript bundles. It contains material from two');
+  p('works, translated from Python to TypeScript:');
+  p();
+  p('- Pygments 2.19.1 (https://pygments.org/): its colour styles and standard');
+  p('  token names, as data, and its LaTeX formatter (pygments/formatters/latex.py)');
+  p('  and do_insertions, ported. BSD-2-Clause:');
+  p();
+  p(codehlFile('pygments-LICENSE'));
+  p();
+  p('- latexminted 0.6.0, the program minted 3 runs, whose commands TeXforge');
+  p('  answers itself: its protocol, options and messages, ported. TeXforge\'s');
+  p('  version is a modified one: it runs no Python, highlights with TeXforge\'s');
+  p('  tokenizer in place of Pygments\' lexers, and refuses custom lexers. The');
+  p('  changes are described at the head of packages/codehl/src/minted.ts in');
+  p('  TeXforge\'s source. This version is TeXforge\'s, not its author\'s: report');
+  p('  a problem with it to TeXforge, not to latexminted\'s maintainer, who does');
+  p('  not support it. The unmodified latexminted is on CTAN:');
+  p('  https://ctan.org/pkg/latexminted. The original\'s notice:');
+  p();
+  p(codehlFile('latexminted-LICENSE.txt'));
+
+  p(rule('7. The TeX programs (the typesetting engines and tools)'));
   p('TeXforge typesets with WebAssembly builds of these programs from TeX Live 2025,');
   p('with TeXforge\'s patches (engines/patches/ in TeXforge\'s source) and the glue');
   p('and build of mp-tikz-wasm. Each keeps its licence:');
@@ -260,25 +294,60 @@ export async function generateNotices(): Promise<string> {
   p('                       derived from FontForge (BSD-3-Clause), kpathsea, and');
   p('                       MetaPost\'s mplib (public domain; its avl.c is');
   p('                       LGPL-3.0-or-later)');
+  p('  XeTeX 0.999997       the X11 licence (SIL International, Jonathan Kew and');
+  p('                       others; below); it contains ICU 76.1 (Unicode License');
+  p('                       v3, below; its data, icudt76l.dat, ships beside it under');
+  p('                       the same licence), HarfBuzz (Old MIT, below), Graphite2');
+  p('                       (LGPL-2.1-or-later), TECkit (LGPL-2.1-or-later),');
+  p('                       FreeType (the FreeType License, below), fontconfig');
+  p('                       2.18.4 (MIT-style, below), expat 2.11.0 (MIT, below),');
+  p('                       pplib (permissive), libpng and zlib, and kpathsea');
+  p('  xdvipdfmx 20250205   GPL-2.0-or-later (the DVIPDFMx project), with libpaper');
+  p('                       1.1.29 (GPL-2.0, Yves Arrouye); linked into XeTeX\'s');
+  p('                       engine, which is therefore under the GPL');
   p('  kpathsea 6.4.1       LGPL-2.1-or-later (Karl Berry, Olaf Weber and others)');
   p('  the web2c library    public domain and GPL-2.0-or-later, as marked in its files');
   p('  BibTeX 0.99d         "available under the same terms as Donald Knuth\'s TeX');
   p('                       program" (Oren Patashnik)');
   p('  makeindex 2.17       the MakeIndex Distribution Notice, below (Pehong Chen,');
   p('                       Nelson Beebe and the TeX Live project)');
+  p('  dvips(k) 2025.1      the Dvips copyright (Tomas Rokicki, below) and');
+  p('                       GPL-2.0-or-later (Karl Berry\'s files, and writet1.c from');
+  p('                       pdfTeX), with kpathsea; distributed under the GPL');
+  p('  Metafont 2.71828182  Knuth\'s terms (mf.web, D. E. Knuth): "Unlimited copying');
+  p('                       and redistribution of this file are permitted as long as');
+  p('                       this file is not modified"; TeX Live\'s changes are in');
+  p('                       web2c\'s change files. With kpathsea and the web2c library');
+  p('  GFtoPK 2.4           Tomas Rokicki\'s, of Knuth and Rokicki\'s METAFONTware,');
+  p('                       which states no licence of its own and which TeX Live');
+  p('                       distributes on the same terms as Metafont; with kpathsea');
+  p('  the Metafont base    plain.mf (D. E. Knuth\'s plain base, unchanged under its');
+  p('                       name), modes.mf (Karl Berry: "not copyrighted and may be');
+  p('                       used freely"), mf.ini and cp227.tcx (public domain), and');
+  p('                       mf.base, dumped from them');
   p('  texmf.cnf (TeX Live 2025, as texmf-tl2025.cnf)   public domain');
   p();
+  p('mp-tikz-wasm makes its builds of Metafont and GFtoPK, which contain kpathsea,');
+  p('distributable under the LGPL (3.0 or later). TeXforge runs them to make the');
+  p('bitmaps (PK files) and metrics (TFM files) of fonts that TeX Live has only as');
+  p('Metafont source, into TeXforge\'s own data folder, as TeX Live\'s mktexpk and');
+  p('mktextfm would.');
+  p();
   p('Where they are in the application: Contents/Resources/tex, with engine/');
-  p('(tfpdftex.* and tfluatex.*: pdfTeX and LuaTeX with kpathsea and web2c), tools/');
-  p('(bibtex.* and makeindex.*), texdist/ (texmf-tl2025.cnf) and licenses/ (the');
-  p('licence texts that apply, with a README naming whose each is). The TeX tree');
-  p('itself (macros, fonts) is not shipped: TeXforge uses the TeX Live installed on');
-  p('the computer.');
+  p('(tfpdftex.*, tfluatex.* and tfxetex.*: pdfTeX, LuaTeX and XeTeX with');
+  p('xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*, dvips.*, mf.*');
+  p('and gftopk.*, and metafont/, the Metafont base and its sources), ghostscript/');
+  p('(gs.*: Ghostscript, section 7a), texdist/ (texmf-tl2025.cnf),');
+  p('xetex/ (icu/icudt76l.dat, ICU\'s data) and licenses/ (the licence texts that');
+  p('apply, with a README naming whose each is). The TeX tree itself (macros,');
+  p('fonts) is not shipped: TeXforge uses the TeX Live installed on the computer.');
   p();
   p('Complete corresponding source, as the GPL and the MakeIndex notice require:');
   if (tlTarball) p(`  ${tlTarball[1]}\n    (sha256 ${tlTarball[2]}),`);
   p('  from https://tug.org/texlive/ and its mirrors;');
   if (mpCommit) p(`  mp-tikz-wasm ${mpCommit[1]}, commit ${mpCommit[2]};`);
+  if (mfCommit) p(`  Metafont, GFtoPK and the Metafont base: mp-tikz-wasm\'s branch metafont,\n    commit ${mfCommit[1]};`);
+  if (dvipsCommit) p(`  dvips, with its patch patches/dvips/0001: mp-tikz-wasm\'s branch dvips-prepare,\n    commit ${dvipsCommit[1]};`);
   p('  TeXforge\'s engine patches, glue and build scripts: engines/ in TeXforge\'s');
   p('  source, which is offered under the AGPL with every copy of the application.');
   p();
@@ -288,21 +357,54 @@ export async function generateNotices(): Promise<string> {
   p();
   const notice = read(path.join(mp, 'NOTICE.md')).split('\n');
   for (const line of notice) {
-    if (/^\| (pdfTeX|LuaTeX|BibTeX|makeindex|MetaPost|`avl\.c`)/.test(line)) p(line);
+    if (/^\| (pdfTeX|LuaTeX|XeTeX|xdvipdfmx|BibTeX|makeindex|dvips \(|Metafont|MetaPost|`avl\.c`)/.test(line)) p(line);
   }
+  p(sub('dvips: the Dvips copyright'));
+  p(read(path.join(mp, 'licenses', 'COPYING.dvips')).trim());
   p(sub('Lua 5.3 (in LuaTeX)'));
   p(excerpt(tlFile('libs/lua53/lua53-src/src/lua.h'), /^\* Copyright \(C\) \d{4}-\d{4} Lua\.org/, /^\*{10,}\/\s*$/));
   p(sub('makeindex: MakeIndex Distribution Notice'));
   p(read(path.join(mp, 'licenses', 'COPYING.makeindex')).trim());
+  p(sub('XeTeX: the X11 licence'));
+  p(read(path.join(mp, 'licenses', 'COPYING.xetex')).trim());
+  p(sub('ICU (in XeTeX, and its data): Unicode License v3'));
+  p(read(path.join(mp, 'licenses', 'LICENSE.icu')).trim());
+  p(sub('HarfBuzz (in XeTeX)'));
+  p(read(path.join(mp, 'licenses', 'COPYING.harfbuzz')).trim());
+  p(sub('fontconfig (in XeTeX)'));
+  p(read(path.join(mp, 'licenses', 'COPYING.fontconfig')).trim());
+  p(sub('expat (in XeTeX)'));
+  p(read(path.join(mp, 'licenses', 'COPYING.expat')).trim());
+  p(sub('FreeType (in XeTeX): the FreeType License'));
+  p(read(tlFile('libs/freetype2/freetype-src/docs/FTL.TXT')).trim());
   p(sub('BibTeX'));
   p(excerpt(tlFile('texk/web2c/bibtex.web'), /^% This program is copyright/, /^\s*$/).replace(/^% ?/gm, ''));
 
-  p(rule('7. Licence texts'));
-  p(sub('GNU General Public License, version 2 (pdfTeX, LuaTeX, the web2c library)'));
+  p(rule('7a. Ghostscript (the dvips route\'s PDF step)'));
+  p('Ghostscript 10.08.0, Artifex Software, built to WebAssembly with the pdfwrite');
+  p('device by mp-tikz-wasm\'s Ghostscript port (its lean-pdf variant): ghostscript/');
+  p('gs.mjs and gs.wasm in Contents/Resources/tex. TeXforge runs it, as a separate');
+  p('program, to turn the PostScript dvips writes into PDF. GNU Affero General Public');
+  p('License, version 3 or later: its COPYING is identical to TeXforge\'s LICENSE,');
+  p('beside this file. Its LICENSE says which parts that covers:');
+  p();
+  p(read(path.join(gsDir, 'LICENSE')).trim());
+  p();
+  p('Its corresponding source, as mp-tikz-wasm describes it (SOURCE.md beside the');
+  p('module):');
+  p();
+  p(read(path.join(gsDir, 'SOURCE.md')).trim());
+  p();
+  p('mp-tikz-wasm\'s notice for it, reproduced from its NOTICE.md:');
+  p();
+  for (const line of notice) if (/^\| Ghostscript with `pdfwrite`/.test(line)) p(line);
+
+  p(rule('8. Licence texts'));
+  p(sub('GNU General Public License, version 2 (pdfTeX, LuaTeX, xdvipdfmx, libpaper, the web2c library)'));
   p('From the TeX Live source, texk/web2c/pdftexdir/COPYINGv2:');
   p();
   p(read(tlFile('texk/web2c/pdftexdir/COPYINGv2')).trim());
-  p(sub('GNU Lesser General Public License, version 2.1 (kpathsea)'));
+  p(sub('GNU Lesser General Public License, version 2.1 (kpathsea, TECkit, Graphite2)'));
   p('From the TeX Live source, texk/kpathsea/COPYING.LESSERv2:');
   p();
   p(read(tlFile('texk/kpathsea/COPYING.LESSERv2')).trim());
@@ -318,7 +420,7 @@ export async function generateNotices(): Promise<string> {
     p(sub('MuPDF\'s licence file'));
     p(mupdfLicence.trim());
   }
-  p(sub('GNU Affero General Public License, version 3 (TeXforge, MuPDF, jbig2dec, Extract)'));
+  p(sub('GNU Affero General Public License, version 3 (TeXforge, MuPDF, jbig2dec, Extract, Ghostscript)'));
   p('The file LICENSE beside this one.');
   p();
   return `${out.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;

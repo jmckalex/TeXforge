@@ -36,9 +36,10 @@ export interface HostEnv {
   path: nodePath.PlatformPath;
   /**
    * Run a program and return its standard output, or null if it could not be run or failed.
-   * Used only to ask `kpsewhich` during discovery. Absent: never run anything.
+   * Used only to ask `kpsewhich` during discovery. Absent: never run anything. The program sees
+   * PATH and `env` only (kpathsea's variables, when the answer depends on them).
    */
-  run?(file: string, args: readonly string[]): string | null;
+  run?(file: string, args: readonly string[], env?: Readonly<Record<string, string>>): string | null;
 }
 
 export const nodeFs: HostFs = {
@@ -91,8 +92,8 @@ export function nodeHost(options: { env?: Record<string, string | undefined>; al
     path: platform === 'win32' ? nodePath.win32 : nodePath.posix,
   };
   if (options.allowRun !== false) {
-    host.run = (file, args) => {
-      const r = spawnSync(file, [...args], { encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { PATH: process.env.PATH ?? '' } });
+    host.run = (file, args, env) => {
+      const r = spawnSync(file, [...args], { encoding: 'utf8', timeout: 10_000, windowsHide: true, env: { ...env, PATH: process.env.PATH ?? '' } });
       if (r.error || r.status !== 0) return null;
       return r.stdout;
     };

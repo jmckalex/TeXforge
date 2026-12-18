@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Errno } from '@texforge/protocol';
-import { NodeDisk } from '../../src/vfs/disk.ts';
+import { MemoryDisk, NodeDisk } from '../../src/vfs/disk.ts';
 import { CachedTree } from '../../src/vfs/layers.ts';
 import { OutsideAccess, realNearest, within } from '../../src/vfs/outside.ts';
 import type { OutsideSetting } from '../../src/vfs/outside.ts';
@@ -38,8 +38,8 @@ function world() {
   return { base, proj };
 }
 
-function vfsOf(proj: string, setting: OutsideSetting) {
-  const outside = new OutsideAccess(proj, setting);
+function vfsOf(proj: string, setting: OutsideSetting, texLive: string[] = []) {
+  const outside = new OutsideAccess(proj, setting, undefined, undefined, texLive);
   const misses: string[] = [];
   const vfs = new Vfs({ project: outside.project(new NodeDisk(proj)), jobname: 'main', outside, onOutsideMiss: (p) => misses.push(p) });
   return { vfs, outside, misses };
@@ -154,12 +154,17 @@ describe("outside: 'any'", () => {
 
   it("the engine's layout: the working directory is the project folder, every host path reaches the VFS", () => {
     const { base, proj } = world();
-    const { mounts, cwd } = new OutsideAccess(proj, 'any').engineLayout();
+    const { mounts, cwd, way } = new OutsideAccess(proj, 'any').engineLayout();
     expect(cwd).toBe(proj);
     expect(mounts.slice(0, 4)).toEqual(['/p', '/t', '/v', '/tmp']);
-    expect(mounts).toContain(proj);
-    expect(mounts).toContain(path.join(base, 'refs'));
-    expect(mounts).not.toContain(base); // on the way down: not mounted, its other entries are
+    // One mount for each top-level entry. The way down from there is a list of folders TFFS takes
+    // for directories; nothing beside it is mounted (a file there would be mounted as a directory).
+    expect(mounts.every((m) => m.split('/').length === 2)).toBe(true);
+    expect(way[0]).toBe('/' + proj.split('/')[1]);
+    expect(mounts).toContain(way[0]);
+    expect(way).toContain(base);
+    expect(way.at(-1)).toBe(proj);
+    expect(way.every((w, i) => i === 0 || path.dirname(w) === way[i - 1])).toBe(true);
     expect(mounts.some((m) => m === '/dev' || m === '/bin' || m === '/proc')).toBe(false);
   });
 });
@@ -196,6 +201,16 @@ describe('outside: a list (confined)', () => {
     expect(g.misses).toEqual([path.join(base, 'secret', 'key.tex')]);
   });
 
+  it("TeX Live's font caches are read whatever the setting, and never reported", () => {
+    const { base, proj } = world();
+    const bib = path.join(base, 'refs', 'all.bib');
+    const c = vfsOf(proj, [], [path.join(base, 'refs')]);
+    expect(readAll(c.vfs, bib)).toBe('line one\nline two\n');
+    expect(c.vfs.readdir(path.join(base, 'refs'))).toEqual(['all.bib']);
+    expect(c.vfs.open(path.join(base, 'secret', 'key.tex'), flags('r'))).toBe(-Errno.ENOENT);
+    expect(c.misses).toEqual([path.join(base, 'secret', 'key.tex')]);
+  });
+
   it('a file appearing where one may not be read is a change (the report depends on it)', () => {
     const { base, proj } = world();
     const c = vfsOf(proj, []);
@@ -211,6 +226,78 @@ describe('outside: a list (confined)', () => {
     c.vfs.rollback(c.vfs.initial);
     expect(c.vfs.open(later, flags('r'))).toBe(-Errno.ENOENT);
     expect(c.misses).toEqual([later]);
+  });
+});
+
+/** A normal user is refused a file with no permissions; root is not. */
+const asRoot = process.getuid?.() === 0;
+
+describe('a file that is there and cannot be read', () => {
+  it.skipIf(asRoot)('the engine is given it as empty and the owner told, once per handle; it is watched; made readable, the runs from its first opening are invalid', () => {
+    const { proj } = world();
+    const f = path.join(proj, 'secret.tex');
+    fs.writeFileSync(f, 'secret\n');
+    fs.chmodSync(f, 0o000);
+    const outside = new OutsideAccess(proj, 'any');
+    const told: Array<[string, string]> = [];
+    const vfs = new Vfs({ project: outside.project(new NodeDisk(proj)), jobname: 'main', outside, onUnreadable: (p, code) => told.push([p, code]) });
+    expect(readAll(vfs, '/p/main.tex')).toBe('main\n');
+    const before = vfs.journal.length;
+    expect(readAll(vfs, '/p/secret.tex')).toBe('');
+    expect(told).toEqual([['/p/secret.tex', 'EACCES']]);
+    expect(vfs.watched()).toContainEqual({ path: '/p/secret.tex', host: f });
+    // A tool is told why too (rerun.ts words it).
+    expect(vfs.view().read('/p/secret.tex')).toBeNull();
+    expect(vfs.view().failure?.('/p/secret.tex')).toBe('EACCES');
+    expect(vfs.view().failure?.('/p/main.tex')).toBeNull();
+    // Still unreadable: nothing changed.
+    expect(vfs.outsideDiffers(['/p/secret.tex'])).toEqual([]);
+    fs.chmodSync(f, 0o644);
+    expect(vfs.outsideDiffers(['/p/secret.tex', '/p/main.tex'])).toEqual(['/p/secret.tex']);
+    expect(vfs.outsideChanged(['/p/secret.tex'])?.journalIndex).toBe(before);
+    vfs.rollback(vfs.initial);
+    expect(readAll(vfs, '/p/secret.tex')).toBe('secret\n');
+    expect(told).toHaveLength(1);
+    expect(vfs.view().failure?.('/p/secret.tex')).toBeNull();
+  });
+
+  it.skipIf(asRoot)('an empty file made readable is a change too: the run was told it could not be read', () => {
+    const { proj } = world();
+    const f = path.join(proj, 'empty.tex');
+    fs.writeFileSync(f, '');
+    fs.chmodSync(f, 0o000);
+    const outside = new OutsideAccess(proj, 'any');
+    const vfs = new Vfs({ project: outside.project(new NodeDisk(proj)), jobname: 'main', outside, onUnreadable: () => {} });
+    const before = vfs.journal.length;
+    expect(readAll(vfs, '/p/empty.tex')).toBe('');
+    fs.chmodSync(f, 0o644);
+    expect(vfs.outsideDiffers(['/p/empty.tex'])).toEqual(['/p/empty.tex']);
+    expect(vfs.outsideChanged(['/p/empty.tex'])?.journalIndex).toBe(before);
+  });
+
+  it("a TeX tree's file: told the same, not watched (a tree is read again by the next session)", () => {
+    const tree = new MemoryDisk({ 'tex/latex/x/x.sty': 'x' });
+    tree.unreadable.set('tex/latex/x/x.sty', 'EPERM');
+    const told: Array<[string, string]> = [];
+    const vfs = new Vfs({ project: new MemoryDisk({ 'main.tex': 'main\n' }), trees: [tree], jobname: 'main', onUnreadable: (p, code) => told.push([p, code]) });
+    expect(readAll(vfs, '/t/0/tex/latex/x/x.sty')).toBe('');
+    expect(readAll(vfs, '/t/0/tex/latex/x/x.sty')).toBe('');
+    expect(told).toEqual([['/t/0/tex/latex/x/x.sty', 'EPERM'], ['/t/0/tex/latex/x/x.sty', 'EPERM']]);
+    expect(vfs.watched()).toEqual([]);
+  });
+
+  it.skipIf(asRoot)('confined: a file outside that may not be read is not read at all, and reported as outside, never as unreadable', () => {
+    const { base, proj } = world();
+    const key = path.join(base, 'secret', 'key.tex');
+    fs.chmodSync(key, 0o000);
+    const outside = new OutsideAccess(proj, []);
+    const misses: string[] = [];
+    const told: string[] = [];
+    const vfs = new Vfs({ project: outside.project(new NodeDisk(proj)), jobname: 'main', outside, onOutsideMiss: (p) => misses.push(p), onUnreadable: (p) => told.push(p) });
+    expect(readAll(vfs, key)).toBe(-Errno.ENOENT);
+    expect(misses).toEqual([realNearest(key)]);
+    expect(told).toEqual([]);
+    fs.chmodSync(key, 0o644);
   });
 });
 
@@ -236,7 +323,8 @@ describe('CachedTree.asRead', () => {
 describe('SyncTeX with the engine in the project folder at its host path', () => {
   it("names under the project folder are /p's", () => {
     const head = 'SyncTeX Version:1\nInput:1:/Users/me/paper/./doc.tex\nInput:2:/Users/me/refs/x.tex\nOutput:pdf\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n';
-    const sheet = '!100\n{1\n[1,9:0,0:6000000,6000000,0\n(1,5:100000,500000:3000000,50000,10000\nx1,5:200000,500000\nx2,6:400000,500000\n)\n]\n!50\n}1\n';
+    // A typeset line of a paragraph ended on line 7, with text of both files.
+    const sheet = '!100\n{1\n[1,9:0,0:6000000,6000000,0\n(1,7:100000,500000:3000000,50000,10000\nx1,5:200000,500000\nx2,6:400000,500000\n)\n]\n!50\n}1\n';
     const s = new SyncSplitter({ read: () => new TextEncoder().encode(head + sheet), root: '/Users/me/paper' });
     expect(s.page(0).files).toEqual(['/p/doc.tex', '/Users/me/refs/x.tex']);
   });

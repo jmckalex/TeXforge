@@ -140,7 +140,7 @@ extern void tf_diag(int kind, const char *msg, int len, int fd, int line,
 #define TF_INJ_NOT_PAUSED 1   /* not paused at a quiescent point: not sliced, before the first
                                  tf_run, or after the end */
 #define TF_INJ_UNBALANCED 2   /* a } without its {, or a { without its } */
-#define TF_INJ_NOT_UTF8   3   /* LuaTeX: the text is not UTF-8 */
+#define TF_INJ_NOT_UTF8   3   /* LuaTeX, XeTeX: the text is not UTF-8 */
 #define TF_INJ_TOO_LONG   4   /* a control sequence name longer than TF_INJ_NAME_MAX bytes */
 #define TF_INJ_NAME_MAX   4096
 
@@ -213,5 +213,12 @@ extern void tf_page(int index, int page_obj, int parent_obj, const tf_page_info 
  * `page_index` at (x, y): PDF coordinates in scaled points before \mag, from the page's
  * lower left corner (docs/04 §7.6). */
 extern void tf_dest(const char *name, int len, int page_index, int x, int y);
+
+/* 0020 (pdfTeX, a page shipped as DVI): page `index` (0-based) has been written to the DVI
+ * file; `page` is its bytes, bop to eop with the fnt_defs written in it, and with the first
+ * page `pre` is the DVI preamble (pre_len 0 otherwise).  The preamble and the pages, in
+ * order, are the DVI file up to its postamble.  Valid during the call only (docs/04 §7.10). */
+extern void tf_dvi_page(int index, const unsigned char *pre, int pre_len,
+                        const unsigned char *page, int page_len);
 
 #endif /* TF_ABI_H */

@@ -2,7 +2,7 @@
 // a long log (host/terminal.ts, session/logs.ts).
 import type { EngineInstance } from '@texforge/protocol';
 import { describe, expect, it } from 'vitest';
-import { Transcript, cleanLuatexError, crashOf, reasonFromTerminal, shorten } from '../../src/host/terminal.ts';
+import { Transcript, cleanLuatexError, crashOf, engineNeedWords, reasonFromTerminal, shorten, terminalReadOf } from '../../src/host/terminal.ts';
 import { LOG_HEAD, LOG_LIMIT, LOG_TAIL, bounded } from '../../src/session/logs.ts';
 
 /** An engine whose host state holds the lines begun (stdout, stderr), as engine-wasm's does. */
@@ -132,6 +132,36 @@ describe('why a run stopped', () => {
     expect(crashOf(new TypeError('x is undefined'))).toBeNull();
     expect(shorten('a'.repeat(200), 120)).toHaveLength(120);
     expect(shorten('a'.repeat(200), 120).endsWith('…')).toBe(true);
+  });
+});
+
+describe('a read from the terminal (TeX\'s fatal "cannot \\read from terminal in nonstop modes")', () => {
+  it("LaTeX's missing-file prompt names the file; iftex's box names the engine; nothing else is guessed", () => {
+    const prompt = ['', "! LaTeX Error: File `nosuch.sty' not found.", '', 'Type X to quit or <RETURN> to proceed,', 'or enter new name. (Default extension: sty)', '', 'Enter file name: '];
+    expect(terminalReadOf(prompt)).toEqual({ missing: 'nosuch.sty' });
+    expect(terminalReadOf(["! LaTeX Error: File `chapters/one two.tex' not found."])).toEqual({ missing: 'chapters/one two.tex' });
+    const box = ['(/t/0/tex/generic/iftex/iftex.sty)', '', ' ********************************************', ' * LuaTeX is required to compile this document.', ' * Sorry!', ' ********************************************'];
+    expect(terminalReadOf(box)).toEqual({ engine: 'LuaTeX' });
+    expect(terminalReadOf([' * LuaTeX or XeTeX is required to compile this document.'])).toEqual({ engine: 'LuaTeX or XeTeX' });
+    // The last one printed counts (a rollback leaves no earlier run's lines in a transcript).
+    expect(terminalReadOf(["! LaTeX Error: File `a.sty' not found.", ...box])).toEqual({ engine: 'LuaTeX' });
+    // A document that reads from the terminal itself, after a package was looked for in the
+    // project folder first (as kpathsea does for every one): no file is named.
+    expect(terminalReadOf(['(/t/0/tex/latex/amsmath/amsopn.sty)', 'Type your name: '])).toBeNull();
+  });
+
+  it("the words: the engine asked for, the one that ran, and TeXforge's engine for it", () => {
+    const lua = engineNeedWords('LuaTeX', 'pdfTeX', true);
+    expect(lua.message).toBe("LuaTeX is required to compile this document (iftex's \\RequireLuaTeX)");
+    expect(lua.help).toBe("The document, or a package it loads, asks for LuaTeX with iftex's \\RequireLuaTeX, and stops under any other engine; this run used pdfTeX. No file is missing. Typeset it with LuaLaTeX.");
+    expect(engineNeedWords('LuaTeX', 'pdfTeX', false).help).toMatch(/Typeset it with LuaTeX\.$/);
+    expect(engineNeedWords('XeTeX', 'LuaTeX', true).help).toMatch(/this run used LuaTeX\. No file is missing\. Typeset it with XeLaTeX\.$/);
+    expect(engineNeedWords('LuaTeX or XeTeX', 'pdfTeX', true)).toMatchObject({ message: "LuaTeX or XeTeX is required to compile this document (iftex's \\RequireTUTeX)" });
+    expect(engineNeedWords('LuaTeX or XeTeX', 'pdfTeX', true).help).toMatch(/Typeset it with LuaLaTeX or XeLaTeX\.$/);
+    expect(engineNeedWords('LuaHBTeX', 'LuaTeX', true).help).toMatch(/HarfBuzz \(LuaHBTeX\), which TeXforge does not have yet/);
+    expect(engineNeedWords('pTeX', 'pdfTeX', true).help).toMatch(/TeXforge has no pTeX, so this document cannot be typeset in TeXforge\.$/);
+    expect(engineNeedWords('MyTeX', 'pdfTeX', true)).toMatchObject({ message: 'MyTeX is required to compile this document' });
+    expect(engineNeedWords('MyTeX', 'pdfTeX', true).help).toMatch(/^The document, or a package it loads, says that MyTeX is required, /);
   });
 });
 

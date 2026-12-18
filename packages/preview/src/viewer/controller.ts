@@ -24,7 +24,7 @@ import type { FileId, Request, SessionMessage, View } from '@texforge/protocol';
 import type { TextLine, Tile } from '../raster/types.ts';
 import { PRIORITY, type FromWorker, type RenderRequest, type RenderTimings, type ToWorker } from '../worker/messages.ts';
 import { captureAnchor, restoreAnchor, type Anchor, type MapLine } from './anchor.ts';
-import { ByteCache, DEFAULT_CACHE_BYTES } from './cache.ts';
+import { ByteCache, screenCacheCap } from './cache.ts';
 import { findInPages, type FindHit } from './find.ts';
 import { deviceSize, displayToPage, pageRectToDisplay, pageToDisplay, type PageGeometry } from './geometry.ts';
 import { clampZoom, computeLayout, zoomFor, type Box, type Layout, type Spread, type ZoomMode } from './layout.ts';
@@ -90,6 +90,8 @@ export interface Surface {
   highlight(kind: 'cursor' | 'find' | 'find-current', marks: ReadonlyArray<{ index: number; rect: [number, number, number, number] }>, zoom: number, ms?: number): void;
   /** Calls back once the frame that shows the latest changes has been produced. */
   afterFrame(callback: () => void): void;
+  /** The horizontal lock: the user's own sideways scrolling off (true) or on again. */
+  lockHorizontal?(locked: boolean): void;
 }
 
 export interface ViewerOptions {
@@ -97,11 +99,14 @@ export interface ViewerOptions {
   surface: Surface;
   send(m: View | Request): void;
   mapLine?: MapLine;
+  /** The bitmap cache's cap; by default it follows the viewport (cache.ts `screenCacheCap`). */
   cacheBytes?: number;
   plan?: PlanOptions;
   zoom?: ZoomMode;
   spread?: Spread;
   follow?: boolean;
+  /** The horizontal lock (`setHorizontalLock`). */
+  horizontalLock?: boolean;
   /** How long the viewer waits after a pinch or a resize before drawing at the new scale (ms). */
   settleMs?: number;
 }
@@ -149,6 +154,15 @@ interface PageRecord {
 }
 
 const METRICS_KEPT = 2000;
+/** Places kept for Back (`followLink`); the oldest go first. */
+const HISTORY_LIMIT = 100;
+
+/** A place in the document: a page and a point on it, in points from its top left. */
+interface Place {
+  index: number;
+  x: number;
+  y: number;
+}
 /** A followed hit this far (display points) from the last one is a jump, and is marked. */
 const HIT_JUMP = 40;
 /** A smooth scroll of the viewer's that has not moved for this long (ms) has ended. */
@@ -172,6 +186,8 @@ export class ViewerController {
   readonly #plan: PlanOptions;
   readonly #settleMs: number;
   readonly #cache: ByteCache<number, Layer>;
+  /** The cap was given (cacheBytes); otherwise it follows the viewport's size. */
+  readonly #fixedCap: boolean;
   readonly #records = new Map<number, PageRecord>();
   readonly #pending = new Map<number, Pending>();
   readonly #textWaiters = new Map<number, Array<() => void>>();
@@ -179,6 +195,7 @@ export class ViewerController {
   #zoomMode: ZoomMode;
   #spread: Spread;
   #follow: boolean;
+  #hlock: boolean;
   #nextJob = 1;
   #nextLayer = 1;
   #nextRequest = 1;
@@ -202,6 +219,9 @@ export class ViewerController {
   #updateQueued = false;
   #lastViewSent = '';
   #destinations = new Map<string, Destination>();
+  /** Places left by following links, the latest last, and places `back` left (`followLink`). */
+  readonly #backPlaces: Place[] = [];
+  readonly #forwardPlaces: Place[] = [];
   /** The last forward hit shown: its page and top (display points). */
   #lastHit: { index: number; top: number } | null = null;
   #find: { query: string; hits: FindHit[]; current: number } | null = null;
@@ -220,7 +240,10 @@ export class ViewerController {
     this.#zoomMode = o.zoom ?? 'fit-width';
     this.#spread = o.spread ?? 'single';
     this.#follow = o.follow ?? true;
-    this.#cache = new ByteCache<number, Layer>(o.cacheBytes ?? DEFAULT_CACHE_BYTES, (_id, layer) => this.#evicted(layer));
+    this.#hlock = o.horizontalLock ?? false;
+    if (this.#hlock) this.#surface.lockHorizontal?.(true);
+    this.#fixedCap = o.cacheBytes !== undefined;
+    this.#cache = new ByteCache<number, Layer>(o.cacheBytes ?? this.#screenCap(), (_id, layer) => this.#evicted(layer));
     this.#layout = this.#computeLayout();
   }
 
@@ -240,6 +263,15 @@ export class ViewerController {
 
   get follow(): boolean {
     return this.#follow;
+  }
+
+  get horizontalLock(): boolean {
+    return this.#hlock;
+  }
+
+  #screenCap(): number {
+    const vp = this.#surface.viewport();
+    return screenCacheCap(vp.width, vp.height, this.#surface.dpr());
   }
 
   get cache(): ByteCache<number, Layer> {
@@ -327,7 +359,7 @@ export class ViewerController {
           this.#resourcesArrived(ev.objects, arrivedAt);
           break;
         case 'page': {
-          if (ev.resized) relayout = true;
+          if (ev.resized || this.#misplaced(ev.index)) relayout = true;
           if (ev.changed) this.#pageChanged(ev.index, arrivedAt);
           this.#refreshPage(ev.index);
           // A new version's links (a second pass adds hyperref's internal links to a page on screen).
@@ -480,6 +512,19 @@ export class ViewerController {
     this.#rezoom(around);
   }
 
+  /**
+   * The horizontal lock, for a zoomed page wider than the pane: the user scrolls only up and down
+   * (the wheel's and the trackpad's sideways part, the arrow keys and the scroll bar do nothing
+   * across), and the viewer's own moves (a link, a find hit, Back and Forward, a thumbnail) keep
+   * the horizontal position. A zoom still keeps the point under the pointer (or the middle) still,
+   * in both directions; the view is locked again where that leaves it.
+   */
+  setHorizontalLock(locked: boolean): void {
+    if (locked === this.#hlock) return;
+    this.#hlock = locked;
+    this.#surface.lockHorizontal?.(locked);
+  }
+
   setSpread(spread: Spread): void {
     this.#spread = spread;
     this.#rezoom();
@@ -533,6 +578,62 @@ export class ViewerController {
     return null;
   }
 
+  /**
+   * Follows an internal link: the place the view leaves is kept for `back`, as a browser keeps
+   * it (docs/08 §5), and what `forward` held is dropped.
+   */
+  followLink(index: number, x: number, y: number): void {
+    const here = this.#place();
+    if (here) {
+      this.#backPlaces.push(here);
+      if (this.#backPlaces.length > HISTORY_LIMIT) this.#backPlaces.shift();
+      this.#forwardPlaces.length = 0;
+    }
+    this.goTo(index, x, y);
+  }
+
+  get canGoBack(): boolean {
+    return this.#backPlaces.length > 0;
+  }
+
+  get canGoForward(): boolean {
+    return this.#forwardPlaces.length > 0;
+  }
+
+  /** Back to where the view was before the last link it followed; false if there is no such place. */
+  back(): boolean {
+    return this.#step(this.#backPlaces, this.#forwardPlaces);
+  }
+
+  /** Forward again to where `back` came from; false if there is no such place. */
+  forward(): boolean {
+    return this.#step(this.#forwardPlaces, this.#backPlaces);
+  }
+
+  #step(from: Place[], to: Place[]): boolean {
+    const p = from.pop();
+    if (!p) return false;
+    const here = this.#place();
+    if (here) to.push(here);
+    const count = this.#layout.count;
+    if (count === 0) return true;
+    const index = Math.min(p.index, count - 1);
+    const box = this.#layout.box(index);
+    const z = this.#layout.zoom;
+    this.#scrollTo(Math.max(0, box.y + p.y * z), this.#hlock ? null : Math.max(0, box.x + p.x * z), true, true);
+    return true;
+  }
+
+  /** Where the view is: the page at its top, and its top left on that page in points. */
+  #place(): Place | null {
+    if (this.#layout.count === 0) return null;
+    const vp = this.#surface.viewport();
+    const index = this.#layout.pageAt(vp.top);
+    const box = this.#layout.box(index);
+    const z = this.#layout.zoom;
+    return { index, x: (vp.left - box.x) / z, y: (vp.top - box.y) / z };
+  }
+
   /** Scrolls so that a display point of a page is near the top of the viewport. */
   goTo(index: number, x: number, y: number, smooth = true): void {
     if (index < 0 || index >= this.#layout.count) return;
@@ -540,7 +641,7 @@ export class ViewerController {
     const z = this.#layout.zoom;
     const vp = this.#surface.viewport();
     const top = Math.max(0, box.y + y * z - vp.height * 0.1);
-    const left = box.x + x * z < vp.left || box.x + x * z > vp.left + vp.width ? Math.max(0, box.x + x * z - vp.width / 2) : null;
+    const left = !this.#hlock && (box.x + x * z < vp.left || box.x + x * z > vp.left + vp.width) ? Math.max(0, box.x + x * z - vp.width / 2) : null;
     this.#scrollTo(top, left, smooth, true);
   }
 
@@ -775,6 +876,11 @@ export class ViewerController {
       this.#scheduleUpdate();
       return;
     }
+    // The pins from the viewport as it is now, not as it was at the last update (a scroll since,
+    // whose event has not come yet, may have brought a cached page on screen); then the new
+    // bitmap goes in pinned (it is not placed yet; the update after this unpins it if it is not
+    // near), and the cache trims what is left.
+    this.#protect(false);
     this.#cache.set(layer.id, layer, layer.bytes, true);
     if (p.metric) {
       p.metric.timings = m.timings;
@@ -956,6 +1062,20 @@ export class ViewerController {
       zoom = zoomFor(this.#zoomMode, vp, w > 0 ? { width: w, height: h } : { width: 595.28, height: 841.89 }, this.#spread);
     }
     return computeLayout({ count, size, zoom, dpr: this.#surface.dpr(), viewportWidth: vp.width, spread: this.#spread });
+  }
+
+  /**
+   * A page whose box was laid out for another size: it had not arrived (a neighbour's size, or
+   * A4), as when the page count comes before the pages (a kept document shown again replays its
+   * total first). Its bitmap would not fill the box: a blank strip along an edge, the rest cut.
+   */
+  #misplaced(index: number): boolean {
+    const held = this.model.page(index);
+    if (!held || index >= this.#layout.count) return false;
+    const box = this.#layout.box(index);
+    const dpr = this.#layout.dpr;
+    const d = deviceSize(held.geometry, this.#layout.scale);
+    return Math.abs(box.width * dpr - d.width) > 0.5 || Math.abs(box.height * dpr - d.height) > 0.5;
   }
 
   /** A page's size, or for a page not yet received the nearest received page's. */
@@ -1173,7 +1293,6 @@ export class ViewerController {
         rec.placed = false;
         rec.lastView = '';
         this.#surface.remove(i);
-        for (const l of rec.layers) this.#cache.pin(l.id, false);
       }
     }
     for (let i = lo; i <= hi; i++) {
@@ -1194,13 +1313,10 @@ export class ViewerController {
     if (visible) for (let i = visible.first; i <= visible.last; i++) this.#ensureVisible(i, wanted, settling, typing);
     if (ahead && !typing) for (let i = ahead.first; i <= ahead.last; i++) if (!visible || i < visible.first || i > visible.last) this.#ensureAhead(i, wanted, settling);
 
-    // Pins: what is on screen stays; the rest may be evicted, oldest first.
-    for (let i = lo; i <= hi; i++) {
-      const rec = this.#records.get(i);
-      const onScreen = visible !== null && i >= visible.first && i <= visible.last;
-      if (rec) for (const l of rec.layers) this.#cache.pin(l.id, onScreen);
-    }
-    this.#cache.trim();
+    // The cache: what is on screen or within a screen of it stays; the rest may be evicted,
+    // oldest first.
+    if (!this.#fixedCap) this.#cache.cap = screenCacheCap(vp.width, vp.height, layout.dpr);
+    this.#protect(true);
 
     // Requests no longer wanted (the page left, or the scale changed) are cancelled.
     const cancel = new Map<number, number[]>();
@@ -1241,6 +1357,41 @@ export class ViewerController {
   }
 
   #retained = '';
+
+  /**
+   * Pins the bitmaps the cache keeps whatever its cap, unpins the rest, then (with `trim`) evicts
+   * down to the cap. Kept: every bitmap of a page on screen (`update` completes those pages, so
+   * they would be drawn again at once), and every bitmap within a screen of the viewport, in any
+   * direction: the screen ahead is drawn before it comes on screen, and the one behind has just
+   * been shown and comes back at once if the scrolling turns. Recency alone does not do: going back
+   * over cached pages, the next ones to come on screen are the cache's oldest, and a page arriving
+   * ahead of them evicted the one about to show (the release gate's blank frames, 2026-12-18).
+   * When these do not fit the cap, the cap gives way to them; they are what `update` draws anyway
+   * (the screen ahead), or has just shown. From the viewport as it is now.
+   */
+  #protect(trim: boolean): void {
+    const layout = this.#layout;
+    const vp = this.#surface.viewport();
+    const visible = layout.range(vp.top, vp.top + vp.height);
+    // Within a screen of the viewport, layout coordinates.
+    const near: Tile = { x: vp.left - vp.width, y: vp.top - vp.height, width: 3 * vp.width, height: 3 * vp.height };
+    const range = layout.range(Math.max(0, near.y), near.y + near.height);
+    const z = layout.zoom;
+    for (const id of [...this.#cache.keys()]) {
+      const l = this.#cache.get(id)!;
+      let keep = false;
+      if (l.index < layout.count) {
+        if (visible && l.index >= visible.first && l.index <= visible.last) keep = true;
+        else if (range && l.index >= range.first && l.index <= range.last) {
+          const box = layout.box(l.index);
+          const k = z / l.scale; // device pixels at the layer's scale → CSS pixels now
+          keep = intersect({ x: box.x + l.rect.x * k, y: box.y + l.rect.y * k, width: l.rect.width * k, height: l.rect.height * k }, near) !== null;
+        }
+      }
+      this.#cache.pin(id, keep);
+    }
+    if (trim) this.#cache.trim();
+  }
 
   /** `typing`: keys are arriving; the visible part is drawn, the rest of the page waits. */
   #ensureVisible(index: number, wanted: Set<number>, settling: boolean, typing: boolean): void {

@@ -1,0 +1,20 @@
+\documentclass{article}
+\usepackage{fontspec}
+\setmainfont{EBGaramond-Regular.otf}[ItalicFont=EBGaramond-Italic.otf]
+\newfontfamily\classico{URWClassico-Regular.ttf}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\begin{document}
+a {\classico a} {\fontencoding{OT1}\fontfamily{cmr}\selectfont a} $a$ \includegraphics[width=1cm]{pic.png}
+\newpage
+\textit{The quick brown fox jumps over the lazy dog: 0123456789, ÀÉÎÕÜ çß æœ ﬁ ﬂ — “quoted” ‘single’.}
+THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG; the quick brown fox jumps over the lazy dog.
+
+{\classico THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789 àéîõü ç ß \& @ \# \% ¿¡ € £ ¥}
+
+{\fontencoding{OT1}\fontfamily{cmr}\selectfont The quick brown fox jumps over the lazy dog; 0123456789 \AE\OE\ss\ \& ? ! ``quote''.}
+
+$\forall\epsilon>0\,\exists\delta: |x-y|<\delta \Rightarrow \bigl|f(x)-f(y)\bigr|<\epsilon, \quad \mathbb{N}\subsetneq\mathbb{Z}, \quad \sqrt[3]{\frac{\partial^2 u}{\partial t^2}} \leq \prod_{i}\bigcup_j A_{ij}, \quad \heartsuit\clubsuit$
+\textcolor{red!70!black}{\includegraphics[width=2cm]{pic.png}} \includegraphics[width=2cm,angle=30]{pic.png}
+\end{document}

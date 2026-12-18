@@ -1,7 +1,8 @@
 /**
- * The renderer's end of the session: a MessagePort to the core, handed over by the preload
- * script with `window.postMessage` (a port cannot cross the context bridge). When the core is
- * restarted, a new port arrives and replaces the old one; the shell then reopens the project.
+ * The renderer's end of one session: a MessagePort to the core, handed over by the preload
+ * script with `window.postMessage` (a port cannot cross the context bridge). A window has one
+ * link per slot, a session for each document it keeps (document-sessions.ts). When the core is
+ * restarted, a new port arrives and replaces the old one; the session is then opened again.
  *
  * Epochs. A new session counts epochs from zero again. So that the panes can rely on epochs
  * only ever increasing (docs/03 §4–5), the link shifts every epoch of a new session past the
@@ -29,11 +30,16 @@ export class SessionLink {
   /** Messages sent while there was no port (dropped; the shell resynchronises on reconnect). */
   dropped = 0;
 
-  constructor(target: Window = window) {
+  /** Which of the window's sessions this link carries (`CorePortMessage.slot`). */
+  readonly slot: number;
+
+  constructor(target: Window = window, slot = 0) {
+    this.slot = slot;
     target.addEventListener('message', (ev: MessageEvent) => {
       if (ev.source !== target || ev.origin !== target.location.origin) return;
       const data = ev.data as Partial<CorePortMessage> | null;
       if (!data || data.type !== CORE_PORT_MESSAGE || ev.ports.length !== 1) return;
+      if ((data.slot ?? 0) !== slot) return;
       this.adopt(ev.ports[0]!, data as CorePortMessage);
     });
   }
@@ -54,6 +60,18 @@ export class SessionLink {
     }
     this.#port.postMessage(message);
     return true;
+  }
+
+  /** The lowest epoch a message from the current session, or from the next one, can carry. */
+  get base(): number {
+    if (this.#port) return this.#epochBase;
+    return this.#sessions === 0 ? 0 : this.#maxEpoch + 1;
+  }
+
+  /** Nothing more from the current port: its session is being replaced (another document). */
+  close(): void {
+    this.#port?.close();
+    this.#port = null;
   }
 
   /**

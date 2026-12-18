@@ -8,7 +8,7 @@ import type { EngineName } from '../../packages/protocol/src/session.ts';
 
 export type { EngineName };
 
-export const ENGINES: readonly EngineName[] = ['pdflatex', 'lualatex', 'pdftex', 'luatex'];
+export const ENGINES: readonly EngineName[] = ['pdflatex', 'lualatex', 'xelatex', 'latex', 'pdftex', 'luatex', 'xetex'];
 
 /** When the test suites run a document (docs/12 §9). */
 export type Schedule = 'commit' | 'nightly' | 'weekly';

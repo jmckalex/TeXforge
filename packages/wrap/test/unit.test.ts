@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   applyChanges, displayWidth, formatParagraph, formatRange, formatText, indentationFor, parseEditorconfig,
   parseWrapToml, resolveSettings, rewrapAfterEdit, scan, settingsFromEditorconfig, settingsFromWrapTable, tokenDifference,
-  type WrapSettings,
+  WrapIndex, type WrapSettings,
 } from '../src/index.ts';
 import { loadSettings } from '../src/node/settings.ts';
 
@@ -206,6 +206,40 @@ describe('fill, as you type', () => {
 
   it('does nothing in an unbalanced block', () => {
     expect(typeAt('aaaa bbbb cccc dddd|\n', ' {eeee', s)).toBe('aaaa bbbb cccc dddd {eeee\n');
+  });
+});
+
+describe('kept breaks: a line of a block that ends with a tab (keepMarkedBreaks)', () => {
+  const k = { column: 20, keepMarkedBreaks: true };
+  it('keeps the break after the tab, keeps the tab, and fills the rest', () => {
+    expect(fmt('aaaa bbbb\ncccc\t\ndddd eeee ffff gggg hhhh\n', k)).toBe('aaaa bbbb cccc\t\ndddd eeee ffff gggg\nhhhh\n');
+    expect(fmt('aaaa bbbb cccc\t\ndddd eeee ffff gggg\nhhhh\n', k)).toBe('aaaa bbbb cccc\t\ndddd eeee ffff gggg\nhhhh\n');
+  });
+
+  it('is off unless asked: the tab is a trailing blank like any other', () => {
+    expect(fmt('aaaa bbbb\ncccc\t\ndddd eeee ffff gggg hhhh\n', { column: 20 })).toBe('aaaa bbbb cccc dddd\neeee ffff gggg hhhh\n');
+  });
+
+  it('keeps one in a comment block and in an item', () => {
+    expect(fmt('% aaaa bbbb\t\n% cccc dddd\n', k)).toBe('% aaaa bbbb\t\n% cccc dddd\n');
+    expect(fmt('% aaaa bbbb\n% cccc dddd\n', k)).toBe('% aaaa bbbb cccc\n% dddd\n');
+    expect(fmt('\\begin{itemize}\n\\item aaaa\t\n  bbbb cccc\n\\end{itemize}\n', k)).toBe('\\begin{itemize}\n  \\item aaaa\t\n    bbbb cccc\n\\end{itemize}\n');
+  });
+
+  it('as you type: words go before the mark, a line that grows is broken before it, the next line is not pulled up', () => {
+    expect(typeAt('aaaa bbbb|\t\ncccc\n', ' xx', k)).toBe('aaaa bbbb xx\t\ncccc\n');
+    expect(typeAt('aaaa bbbb cccc|\t\ndddd\n', ' eeeeee', k)).toBe('aaaa bbbb cccc\neeeeee\t\ndddd\n');
+    const y = 'aaaa bbbb cccc\t\ndddd\n';
+    const at = y.indexOf(' cccc');
+    const z = y.slice(0, at) + y.slice(at + 5);
+    expect(applyChanges(z, rewrapAfterEdit(z, { ranges: [{ from: at, to: at }], kind: 'delete' }, k))).toBe('aaaa bbbb\t\ndddd\n');
+  });
+
+  it('tells the editor which lines are of a block', () => {
+    const t = '\\section{A}\naaa bbb\n\\begin{itemize}\n\\item ccc\n\\end{itemize}\n% ddd\n\n';
+    const idx = WrapIndex.build(t, k);
+    expect(['\\section', 'bbb', '\\item', '\\end', 'ddd'].map((n) => idx.blockKindAt(t.indexOf(n)))).toEqual([null, 'text', 'item', null, 'comment']);
+    expect(WrapIndex.build(t, { ...k, mode: 'off' }).blockKindAt(t.indexOf('bbb'))).toBeNull();
   });
 });
 

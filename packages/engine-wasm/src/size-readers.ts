@@ -75,10 +75,11 @@ export interface SizeKernel {
 }
 
 /**
- * Kernels whose hashes were taken from the formats the engines are built with: size-asker.test.ts
- * and luatex-size-asker.test.ts print `kernelOf` of a format they do not find here. A kernel not
- * listed here gets no narrowing: its requests are full stats, as before patch 0015. The hashes
- * depend on the engine only through its patch 0015 (how it hashes), not on its build.
+ * Kernels whose hashes were taken from the formats the engines are built with: size-asker.test.ts,
+ * luatex-size-asker.test.ts and xetex-size-asker.test.ts print `kernelOf` of a format they do not
+ * find here. A kernel not listed here gets no narrowing: its requests are full stats, as before
+ * patch 0015. The hashes depend on the engine only through its patch 0015 (how it hashes), not on
+ * its build.
  */
 export const KNOWN_KERNELS: Record<EngineKind, SizeKernel[]> = {
   pdftex: [
@@ -94,6 +95,13 @@ export const KNOWN_KERNELS: Record<EngineKind, SizeKernel[]> = {
       frames: { ne: '5f4ac0fa7cdedc54', aux: '0a531b04da027732', nne: '47ef152d2ee90adb' },
       named: { '__file_full_name_auxii:nn': 'e02bbbc0d1a2f30d' },
       lua: ['5fddac0a4b0de532', '84173ea91788c780', 'e8cd23fea3c2a005'],
+    },
+  ],
+  xetex: [
+    {
+      from: 'LaTeX 2025-06-01 patch level 1, expl3 2025-08-13 (TeX Live 2025), xelatex.fmt',
+      frames: { ne: '5f4ac0fa7cdedc54', aux: '0a531b04da027732', nne: '47ef152d2ee90adb' },
+      named: { '__file_full_name_auxii:nn': 'e4b033d88bc4af56' },
     },
   ],
 };

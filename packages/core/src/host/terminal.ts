@@ -158,8 +158,8 @@ export class Transcript {
 // ------------------------------------------------------------------ why a run stopped
 
 /** The engine's name for messages. */
-export function engineName(kind: 'pdftex' | 'luatex'): string {
-  return kind === 'luatex' ? 'LuaTeX' : 'pdfTeX';
+export function engineName(kind: 'pdftex' | 'luatex' | 'xetex'): string {
+  return kind === 'luatex' ? 'LuaTeX' : kind === 'xetex' ? 'XeTeX' : 'pdfTeX';
 }
 
 /**
@@ -198,6 +198,70 @@ export function reasonFromTerminal(lines: readonly string[]): { message: string;
     if (j >= 0) return { message: cleanLuatexError(l.slice(j + 2)), line: l.slice(j) };
   }
   return null;
+}
+
+/**
+ * What a run that stopped reading from the terminal was asking for (TeX's fatal error "***
+ * (cannot \read from terminal in nonstop modes)"), from the last lines it printed before:
+ * - LaTeX's missing-file prompt (`\@missingfileerror`): "! LaTeX Error: File `x.sty' not found.";
+ * - iftex's `\RequireLuaTeX` and its kin, which print "* LuaTeX is required to compile this
+ *   document." in a box of asterisks and then read from the terminal on purpose, to stop the run.
+ * Null when neither shows: nothing is guessed (a document may read from the terminal itself).
+ */
+export type TerminalRead = { missing: string } | { engine: string };
+
+export function terminalReadOf(lines: readonly string[]): TerminalRead | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    const f = /^! LaTeX Error: File `(.+?)' not found\./.exec(l);
+    if (f) return { missing: f[1]! };
+    const e = /^\s*\* (\S.*?) is required to compile this document\.\s*$/.exec(l);
+    if (e) return { engine: e[1]! };
+  }
+  return null;
+}
+
+/** iftex's commands, by the engine name its box prints (iftex.sty, `\IFTEX@Require`). */
+const IFTEX_REQUIRE: Readonly<Record<string, string>> = {
+  LuaTeX: '\\RequireLuaTeX',
+  LuaHBTeX: '\\RequireLuaHBTeX',
+  XeTeX: '\\RequireXeTeX',
+  'LuaTeX or XeTeX': '\\RequireTUTeX',
+  pdfTeX: '\\RequirePDFTeX',
+  eTeX: '\\RequireeTeX',
+  pTeX: '\\RequirepTeX',
+  upTeX: '\\RequireupTeX',
+  'pTeX-ng': '\\RequirepTeXng',
+  VTeX: '\\RequireVTeX',
+  Aleph: '\\RequireAlephTeX',
+  LuaMetaTeX: '\\RequireLuaMetaTeX',
+};
+
+/** The TeXforge engines that are what iftex asks for: for a LaTeX document, then for plain TeX. */
+const ENGINES_FOR: Readonly<Record<string, readonly [string, string]>> = {
+  LuaTeX: ['LuaLaTeX', 'LuaTeX'],
+  XeTeX: ['XeLaTeX', 'XeTeX'],
+  'LuaTeX or XeTeX': ['LuaLaTeX or XeLaTeX', 'LuaTeX or XeTeX'],
+  pdfTeX: ['pdfLaTeX', 'pdfTeX'],
+  eTeX: ['pdfLaTeX', 'pdfTeX'],
+};
+
+/**
+ * The words for a run stopped by iftex's `\Require…` (`what`: the engine its box names): the
+ * document needs another engine, and which of TeXforge's is it. `ran`: the engine of this run
+ * (`engineName`); `latex`: whether the document is a LaTeX one (LuaLaTeX rather than LuaTeX).
+ */
+export function engineNeedWords(what: string, ran: string, latex: boolean): { message: string; help: string } {
+  const macro = IFTEX_REQUIRE[what];
+  const message = `${what} is required to compile this document${macro ? ` (iftex's ${macro})` : ''}`;
+  const asks = macro ? `asks for ${what} with iftex's ${macro}` : `says that ${what} is required`;
+  let then: string;
+  const use = ENGINES_FOR[what];
+  if (use) then = `Typeset it with ${use[latex ? 0 : 1]}.`;
+  else if (what === 'LuaHBTeX') {
+    then = "It needs LuaTeX with HarfBuzz (LuaHBTeX), which TeXforge does not have yet: its LuaLaTeX has no HarfBuzz, so this document cannot be typeset in TeXforge.";
+  } else then = `TeXforge has no ${what}, so this document cannot be typeset in TeXforge.`;
+  return { message, help: `The document, or a package it loads, ${asks}, and stops under any other engine; this run used ${ran}. No file is missing. ${then}` };
 }
 
 /** What a JavaScript error out of the engine says about the crash, or null if it is not one. */

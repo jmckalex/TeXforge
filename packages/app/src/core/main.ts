@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 import type { SessionMessage } from '@texforge/protocol';
-import type { CoreControl, CoreReport } from '../shared/core-control.ts';
+import type { CoreControl, CoreReport, SessionMemoryReport } from '../shared/core-control.ts';
 import { Connection } from './connection.ts';
 import { SendDedup } from './dedup.ts';
 import { sessionFactory } from './session-factory.ts';
@@ -81,6 +81,13 @@ parentPort.on('message', (event) => {
     port.start();
   } else if (control.type === 'disconnect') {
     void drop(control.id);
+  } else if (control.type === 'memory') {
+    const sessions: SessionMemoryReport[] = [];
+    for (const [id, c] of connections) {
+      const m = c.memory();
+      if (m) sessions.push({ id, engine: m.engine, checkpoints: m.checkpoints });
+    }
+    report({ type: 'memory', sessions });
   }
 });
 

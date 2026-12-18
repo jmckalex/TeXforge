@@ -1,0 +1,672 @@
+# TeXforge's own LaTeX snippets (docs/18). They come before yours: a snippet of
+# yours with the same trigger wins, `clearsnippets mk dm` in your own file takes
+# those away, and the setting snippets.builtin switches all of these off.
+#
+# The mathematics ones expand as you type (option A), and only in mathematics.
+# The ones that start environments wait for Tab: at the start of a line in
+# prose, `item`, `eq` or `beg` would fire on "items", "equal" or "began".
+# Nothing expands as you type right after a backslash: `\cdot` stays itself.
+
+priority -50
+
+global js
+// A matrix or a grid of cells, each a field: rows × columns.
+function grid(rows, cols, cell) {
+  let n = 1;
+  const lines = [];
+  for (let i = 0; i < rows; i++) {
+    const row = [];
+    for (let j = 0; j < cols; j++) row.push(cell ? cell(n++) : '$' + n++);
+    lines.push('\t' + row.join(' & ') + (i < rows - 1 ? ' \\\\' : ''));
+  }
+  return lines.join('\n');
+}
+// The first label `prefix:N` that neither the project nor this file uses.
+function nextLabel(prefix) {
+  const used = new Set(tf.labels.map((l) => l.key));
+  for (const m of tf.doc.text.matchAll(/\\label\{([^}]*)\}/g)) used.add(m[1]);
+  let n = 1;
+  while (used.has(prefix + ':' + n)) n++;
+  return prefix + ':' + n;
+}
+// What a label in this environment is called.
+function labelPrefix() {
+  const env = (tf.context.env || '').replace(/\*$/, '');
+  const known = { equation: 'eq', align: 'eq', gather: 'eq', multline: 'eq', figure: 'fig', table: 'tab', theorem: 'thm', lemma: 'lem', proposition: 'prop', corollary: 'cor', definition: 'def', example: 'ex', remark: 'rem' };
+  return known[env] || (tf.context.section ? 'sec' : 'item');
+}
+endglobal
+
+# ---------------------------------------------------------------- into and out of mathematics
+
+context text
+snippet mk "inline mathematics" wA
+$${1}$$0
+endsnippet
+
+context text
+snippet dm "display mathematics" wA
+\[
+	${1:${VISUAL}}
+\]$0
+endsnippet
+
+context text
+snippet beg "environment" b
+\begin{${1:environment}}
+	${VISUAL}$0
+\end{$1}
+endsnippet
+
+context text
+snippet ali "align* environment" b
+\begin{align*}
+	${1:${VISUAL}}
+\end{align*}$0
+endsnippet
+
+context text
+snippet "ali(\d)" "align* with n lines" brA
+\begin{align*}
+`!js grid(+match[1], 1, (n) => '$' + (2 * n - 1) + ' &= $' + (2 * n))`
+\end{align*}$0
+endsnippet
+
+context text
+snippet eq "equation" b
+\begin{equation}
+	${1:${VISUAL}}
+	\label{${2:`!js nextLabel('eq')`}}
+\end{equation}$0
+endsnippet
+
+context text
+snippet enum "enumerate" b
+\begin{enumerate}
+	\item $0
+\end{enumerate}
+endsnippet
+
+context text
+snippet item "itemize" b
+\begin{itemize}
+	\item $0
+\end{itemize}
+endsnippet
+
+context env itemize enumerate description
+snippet - "an item" b
+\item $0
+endsnippet
+
+context text
+snippet "tab(\d)x(\d)" "tabular, rows × columns" brA
+\begin{tabular}{`!js 'l'.repeat(+match[2])`}
+`!js grid(+match[1], +match[2])`
+\end{tabular}$0
+endsnippet
+
+context text
+snippet fig "figure" b
+\begin{figure}[${1:htbp}]
+	\centering
+	\includegraphics[width=${2:0.8}\linewidth]{$3}
+	\caption{$4}
+	\label{fig:${5:${3/(?:.*\/)?([^.\/]*).*/$1/}}}
+\end{figure}$0
+endsnippet
+
+# ---------------------------------------------------------------- headings, with their labels
+
+context text
+snippet sec "section with its label" b
+\section{${1:Title}}\label{sec:${1/(\w+)|(\W+(?=\w))|\W+/(?1:\L$1\E)(?2:-)/g}}
+$0
+endsnippet
+
+context text
+snippet ssec "subsection with its label" b
+\subsection{${1:Title}}\label{sec:${1/(\w+)|(\W+(?=\w))|\W+/(?1:\L$1\E)(?2:-)/g}}
+$0
+endsnippet
+
+context text
+snippet sssec "subsubsection with its label" b
+\subsubsection{${1:Title}}\label{sec:${1/(\w+)|(\W+(?=\w))|\W+/(?1:\L$1\E)(?2:-)/g}}
+$0
+endsnippet
+
+snippet lbl "the next free label here" w
+\label{`!js nextLabel(labelPrefix())`}$0
+endsnippet
+
+# ---------------------------------------------------------------- Greek letters, by AUCTeX's keys
+# As in Emacs AUCTeX's LaTeX-math-mode: a backtick, then the letter's key.
+# `a is \alpha, `j \theta, `q \chi, `G \Gamma, `ve \varepsilon, `vf \varphi.
+# AUCTeX gives iota no key: `i is \in, and `I \infty. In mathematics a typed
+# backtick is not paired with a quote (editor/src/pairs.ts), so these can follow.
+
+context math
+snippet `a "\alpha" iA
+\alpha
+endsnippet
+
+context math
+snippet `b "\beta" iA
+\beta
+endsnippet
+
+context math
+snippet `g "\gamma" iA
+\gamma
+endsnippet
+
+context math
+snippet `d "\delta" iA
+\delta
+endsnippet
+
+context math
+snippet `e "\epsilon" iA
+\epsilon
+endsnippet
+
+context math
+snippet `z "\zeta" iA
+\zeta
+endsnippet
+
+context math
+snippet `h "\eta" iA
+\eta
+endsnippet
+
+context math
+snippet `j "\theta" iA
+\theta
+endsnippet
+
+context math
+snippet `k "\kappa" iA
+\kappa
+endsnippet
+
+context math
+snippet `l "\lambda" iA
+\lambda
+endsnippet
+
+context math
+snippet `m "\mu" iA
+\mu
+endsnippet
+
+context math
+snippet `n "\nu" iA
+\nu
+endsnippet
+
+context math
+snippet `x "\xi" iA
+\xi
+endsnippet
+
+context math
+snippet `p "\pi" iA
+\pi
+endsnippet
+
+context math
+snippet `r "\rho" iA
+\rho
+endsnippet
+
+context math
+snippet `s "\sigma" iA
+\sigma
+endsnippet
+
+context math
+snippet `t "\tau" iA
+\tau
+endsnippet
+
+context math
+snippet `u "\upsilon" iA
+\upsilon
+endsnippet
+
+context math
+snippet `f "\phi" iA
+\phi
+endsnippet
+
+context math
+snippet `q "\chi" iA
+\chi
+endsnippet
+
+context math
+snippet `y "\psi" iA
+\psi
+endsnippet
+
+context math
+snippet `w "\omega" iA
+\omega
+endsnippet
+
+context math
+snippet `G "\Gamma" iA
+\Gamma
+endsnippet
+
+context math
+snippet `D "\Delta" iA
+\Delta
+endsnippet
+
+context math
+snippet `J "\Theta" iA
+\Theta
+endsnippet
+
+context math
+snippet `L "\Lambda" iA
+\Lambda
+endsnippet
+
+context math
+snippet `X "\Xi" iA
+\Xi
+endsnippet
+
+context math
+snippet `P "\Pi" iA
+\Pi
+endsnippet
+
+context math
+snippet `S "\Sigma" iA
+\Sigma
+endsnippet
+
+context math
+snippet `U "\Upsilon" iA
+\Upsilon
+endsnippet
+
+context math
+snippet `F "\Phi" iA
+\Phi
+endsnippet
+
+context math
+snippet `Y "\Psi" iA
+\Psi
+endsnippet
+
+context math
+snippet `W "\Omega" iA
+\Omega
+endsnippet
+
+context math
+snippet `ve "\varepsilon" iA
+\varepsilon
+endsnippet
+
+context math
+snippet `vj "\vartheta" iA
+\vartheta
+endsnippet
+
+context math
+snippet `vp "\varpi" iA
+\varpi
+endsnippet
+
+context math
+snippet `vr "\varrho" iA
+\varrho
+endsnippet
+
+context math
+snippet `vs "\varsigma" iA
+\varsigma
+endsnippet
+
+context math
+snippet `vf "\varphi" iA
+\varphi
+endsnippet
+
+context math
+snippet `i "\in" iA
+\in
+endsnippet
+
+context math
+snippet `I "\infty" iA
+\infty
+endsnippet
+
+# ---------------------------------------------------------------- fractions
+
+context math
+snippet // "fraction" iA
+\frac{$1}{$2}$0
+endsnippet
+
+context math
+snippet "((?:\\[A-Za-z]+|[A-Za-z0-9.]+)(?:[_^](?:\{[^{}]*\}|[A-Za-z0-9]))*)/" "fraction of what is before" rA
+\frac{\1}{$1}$0
+endsnippet
+
+context math
+snippet "\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/" "fraction of a group in parentheses" rA
+\frac{\1}{$1}$0
+endsnippet
+
+# ---------------------------------------------------------------- sub- and superscripts
+
+context math
+snippet "([A-Za-z])(\d)" "subscript digit" rwA
+\1_\2
+endsnippet
+
+context math
+snippet "([A-Za-z])_(\d\d)" "subscript of two digits" rwA
+\1_{\2}
+endsnippet
+
+context math
+snippet __ "subscript" iA
+_{$1}$0
+endsnippet
+
+context math
+snippet ^^ "superscript" iA
+^{$1}$0
+endsnippet
+
+context math
+snippet sr "squared" iA
+^2
+endsnippet
+
+context math
+snippet cb "cubed" iA
+^3
+endsnippet
+
+context math
+snippet invs "inverse" iA
+^{-1}
+endsnippet
+
+context math
+snippet compl "complement" wA
+^{c}
+endsnippet
+
+# ---------------------------------------------------------------- accents after the letter
+
+context math
+snippet "([A-Za-z])(hat|bar|vec|dot|ddot|tilde|check|breve)" "accent after its letter: xhat" rwA
+\\2{\1}
+endsnippet
+
+context math
+snippet "(\\[A-Za-z]+|[A-Za-z0-9]+|\\[A-Za-z]+\{[^{}]*\})\.(hat|bar|vec|dot|ddot|tilde|check|breve|widehat|widetilde|overline|underline)" "accent after anything: x.hat" rA
+\\2{\1}
+endsnippet
+
+# ---------------------------------------------------------------- matrices
+
+context math
+snippet "([pbBvV]?)mat(\d)x(\d)" "matrix, rows × columns: bmat2x3" rA
+\begin{\1matrix}
+`!js grid(+match[2], +match[3])`
+\end{\1matrix}$0
+endsnippet
+
+context math
+snippet pmat "matrix in parentheses" w
+\begin{pmatrix}
+	${1:${VISUAL}}
+\end{pmatrix}$0
+endsnippet
+
+context math
+snippet bmat "matrix in brackets" w
+\begin{bmatrix}
+	${1:${VISUAL}}
+\end{bmatrix}$0
+endsnippet
+
+context math
+snippet case "cases" w
+\begin{cases}
+	${1:value} & \text{if } ${2:condition} \\
+	${3:value} & \text{otherwise}
+\end{cases}$0
+endsnippet
+
+# ---------------------------------------------------------------- delimiters that grow
+
+context math
+snippet lr( "\left( \right)" iA
+\left( ${1:${VISUAL}} \right)$0
+endsnippet
+
+context math
+snippet lr[ "\left[ \right]" iA
+\left[ ${1:${VISUAL}} \right]$0
+endsnippet
+
+context math
+snippet lr{ "\left\{ \right\}" iA
+\left\{ ${1:${VISUAL}} \right\}$0
+endsnippet
+
+context math
+snippet lr| "\left| \right|" iA
+\left| ${1:${VISUAL}} \right|$0
+endsnippet
+
+context math
+snippet lra "\left\langle \right\rangle" iA
+\left\langle ${1:${VISUAL}} \right\rangle$0
+endsnippet
+
+# ---------------------------------------------------------------- operators and the like
+
+context math
+snippet sum "sum" w
+\sum_{${1:i=1}}^{${2:n}} $0
+endsnippet
+
+context math
+snippet prod "product" w
+\prod_{${1:i=1}}^{${2:n}} $0
+endsnippet
+
+context math
+snippet int "integral" w
+\int_{${1:a}}^{${2:b}} ${3:f(x)} \,\mathrm{d}${4:x}$0
+endsnippet
+
+context math
+snippet lim "limit" w
+\lim_{${1:n} \to ${2:\infty}} $0
+endsnippet
+
+context math
+snippet sq "square root" wA
+\sqrt{${1:${VISUAL}}}$0
+endsnippet
+
+context math
+snippet tt "text in mathematics" wA
+\text{$1}$0
+endsnippet
+
+context math
+snippet set "set" w
+\{ ${1:${VISUAL}} \}$0
+endsnippet
+
+context math
+snippet norm "norm" w
+\lVert ${1:${VISUAL}} \rVert$0
+endsnippet
+
+context math
+snippet abs "absolute value" w
+\lvert ${1:${VISUAL}} \rvert$0
+endsnippet
+
+context math
+snippet ooo "infinity" iA
+\infty
+endsnippet
+
+context math
+snippet <= "less or equal" iA
+\le $0
+endsnippet
+
+context math
+snippet >= "greater or equal" iA
+\ge $0
+endsnippet
+
+context math
+snippet != "not equal" iA
+\neq $0
+endsnippet
+
+context math
+snippet -> "to" iA
+\to $0
+endsnippet
+
+context math
+snippet => "implies" iA
+\implies $0
+endsnippet
+
+context math
+snippet !> "maps to" iA
+\mapsto $0
+endsnippet
+
+context math
+snippet xx "times" iA
+\times $0
+endsnippet
+
+context math
+snippet ** "dot" iA
+\cdot $0
+endsnippet
+
+context math
+snippet ... "dots" iA
+\dots $0
+endsnippet
+
+context math
+snippet inn "in" wA
+\in $0
+endsnippet
+
+context math
+snippet notin "not in" wA
+\notin $0
+endsnippet
+
+context math
+snippet EE "exists" wA
+\exists $0
+endsnippet
+
+context math
+snippet AA "for all" wA
+\forall $0
+endsnippet
+
+context math
+snippet "(R|N|Z|Q|C)\1" "number sets: RR" rwA
+\mathbb{\1}
+endsnippet
+
+context math
+snippet "mc([A-Z])" "calligraphic letter: mcA" rwA
+\mathcal{\1}
+endsnippet
+
+# ---------------------------------------------------------------- commands
+
+key Mod-Alt-.
+menu Mathematics
+command grow-delimiters "Grow Delimiters"
+// The delimiters around the cursor one size larger: ( ) → \left( \right) → \bigl( \bigr) → … → \Biggl( \Biggr) → ( )
+growDelimiters(1);
+endcommand
+
+key Mod-Alt-,
+menu Mathematics
+command shrink-delimiters "Shrink Delimiters"
+growDelimiters(-1);
+endcommand
+
+key Mod-Alt-k
+menu Selection
+command selection-to-command "Wrap Selection in a Command…"
+const name = await tf.ask('Wrap the selection in which command?', 'emph');
+if (name) tf.selection.wrap('\\' + name.replace(/^\\/, '') + '{', '}');
+endcommand
+
+global js
+// Delimiter sizes, smallest first; a pair is found around the cursor, outermost size kept apart.
+const SIZES = [['', ''], ['\\left', '\\right'], ['\\bigl', '\\bigr'], ['\\Bigl', '\\Bigr'], ['\\biggl', '\\biggr'], ['\\Biggl', '\\Biggr']];
+const PAIRS = [['(', ')'], ['[', ']'], ['\\{', '\\}'], ['\\langle', '\\rangle'], ['\\lvert', '\\rvert'], ['\\lVert', '\\rVert'], ['|', '|']];
+function growDelimiters(step) {
+  const text = tf.doc.text;
+  const at = tf.cursor.offset;
+  const size = '(?:\\\\left|\\\\right|\\\\[bB]igg?[lr]?)?';
+  const open = new RegExp(size + '(\\(|\\[|\\\\\\{|\\\\langle|\\\\lvert|\\\\lVert)', 'g');
+  // the innermost opening delimiter before the cursor whose partner is after it
+  let best = null;
+  for (const m of text.slice(Math.max(0, at - 4000), at).matchAll(open)) {
+    const from = Math.max(0, at - 4000) + m.index;
+    const pair = PAIRS.find((p) => p[0] === m[1]);
+    const close = findClose(text, from + m[0].length, pair);
+    if (close && close.to >= at) best = { from, to: from + m[0].length, open: m[1], close, pair };
+  }
+  if (!best) return tf.message('No delimiters around the cursor');
+  const now = Math.max(0, SIZES.findIndex((s) => text.slice(best.from, best.to) === s[0] + best.open));
+  // round and round: after \Biggl( comes ( again
+  const next = SIZES[(now + step + SIZES.length) % SIZES.length];
+  // the closing one first: replacing the opening one moves what comes after it
+  tf.doc.replace(best.close.from, best.close.to, next[1] + best.pair[1]);
+  tf.doc.replace(best.from, best.to, next[0] + best.open);
+}
+// The closing partner of a pair opened before `i`, with its size command, skipping nested pairs.
+function findClose(text, i, pair) {
+  let depth = 0;
+  for (let k = i; k < text.length && k < i + 4000; k++) {
+    if (text.startsWith(pair[0], k) && pair[0] !== pair[1]) depth++;
+    else if (text.startsWith(pair[1], k)) {
+      if (depth === 0) {
+        const before = /(\\right|\\[bB]igg?r)$/.exec(text.slice(Math.max(0, k - 8), k));
+        return { from: k - (before ? before[1].length : 0), to: k + pair[1].length };
+      }
+      depth--;
+    }
+  }
+  return null;
+}
+endglobal

@@ -13,15 +13,17 @@
  *   Show Cursor in Preview ⇧⌘J · Follow Cursor ⇧⌘Y · Typeset from Scratch ⇧⌘R
  *   Preview zoom ⌘= ⌘- ⌘0 (actual size) ⌘9 (fit width) ⌘8 (fit page) · Editor text ⌥⌘= ⌥⌘-
  *   Side bar ⌥⌘B · Files ⇧⌘E · Outline ⇧⌘L · Problems ⇧⌘M · Focus editor ⌘1, preview ⌘2
- *   Settings ⌘, (opens settings.json, which applies when saved)
+ *   Settings ⌘, (the Settings window, settings-window.ts)
  */
 
-import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 
 import type { AutosaveMode, MenuCommand, ThemeChoice, WrapMode } from '../shared/api.ts';
 import type { CoreHost } from './core-host.ts';
-import { onRegistryMenuChanged, registryMenu } from './registry-menu.ts';
+import { onRegistryMenuChanged, registryMenu, type RegistryMenu } from './registry-menu.ts';
+import { onScriptMenuChanged, scriptMenuState } from './snippets.ts';
 import type { UserSettingsStore } from './settings.ts';
+import { openSettingsFile } from './settings-window.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface MenuContext {
@@ -31,6 +33,10 @@ export interface MenuContext {
   requestTrust: (record: WindowRecord, kind: 'programs') => Promise<boolean>;
   /** The user settings: the menu shows and changes some of them. Absent: those items are left out. */
   settings?: UserSettingsStore;
+  /** Check for Updates… (updates.ts). Absent: the item is left out. */
+  checkForUpdates?: (win: BrowserWindow | null) => void;
+  /** Settings…: the Settings window (settings-window.ts). Absent: Settings… opens settings.json itself. */
+  openSettings?: () => void;
 }
 
 /** Build the menu, set it, and build it again whenever what it shows changes. */
@@ -47,6 +53,7 @@ export function installMenu(ctx: MenuContext): void {
   };
   ctx.windows.onChanged(queue);
   onRegistryMenuChanged(queue);
+  onScriptMenuChanged(queue);
   set();
 }
 
@@ -92,13 +99,20 @@ export function buildMenu(ctx: MenuContext): Menu {
       x.editor.fontSize = Math.min(32, Math.max(8, x.editor.fontSize + step));
     });
 
+  const openSettings = (store: UserSettingsStore): void => (ctx.openSettings ? ctx.openSettings() : void openSettingsFile(store));
   const recent = s?.recentProjects ?? [];
+  // after About TeXforge: in the TeXforge menu on macOS, in the Help menu elsewhere
+  const check = ctx.checkForUpdates;
+  const updates: MenuItemConstructorOptions[] = check
+    ? [{ id: 'check-updates', label: 'Check for Updates…', click: (_item, win) => check(win instanceof BrowserWindow ? win : null) }]
+    : [];
   const template: MenuItemConstructorOptions[] = [];
   if (mac) {
     template.push({
       label: app.name,
       submenu: [
         { role: 'about' },
+        ...updates,
         { type: 'separator' },
         ...(settings
           ? [
@@ -106,7 +120,7 @@ export function buildMenu(ctx: MenuContext): Menu {
                 id: 'open-settings',
                 label: 'Settings…',
                 accelerator: 'Cmd+,',
-                click: () => void openSettingsFile(settings),
+                click: () => openSettings(settings),
               } satisfies MenuItemConstructorOptions,
               { type: 'separator' as const },
             ]
@@ -125,6 +139,12 @@ export function buildMenu(ctx: MenuContext): Menu {
     {
       label: 'File',
       submenu: [
+        {
+          id: 'new-file',
+          label: 'New File…',
+          accelerator: 'CmdOrCtrl+N',
+          click: (_item, win) => void ctx.windows.newFile(recordOf(win)),
+        },
         { id: 'new-window', label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => ctx.windows.create() },
         {
           id: 'open-folder',
@@ -233,6 +253,11 @@ export function buildMenu(ctx: MenuContext): Menu {
         command('zoom-fit-width', 'Fit Width', 'CmdOrCtrl+9'),
         command('zoom-fit-page', 'Fit Page', 'CmdOrCtrl+8'),
         { type: 'separator' },
+        // ⌘[ and ⌘] are shown, not registered: the preview takes them when it has the focus
+        // (after a link is clicked), and the editor keeps them for indenting
+        { ...command('go-back', 'Go Back', 'CmdOrCtrl+[', hasProject), registerAccelerator: false },
+        { ...command('go-forward', 'Go Forward', 'CmdOrCtrl+]', hasProject), registerAccelerator: false },
+        { type: 'separator' },
         { id: 'font-bigger', label: 'Bigger Source Text', accelerator: 'CmdOrCtrl+Alt+=', click: () => fontBy(1) },
         { id: 'font-smaller', label: 'Smaller Source Text', accelerator: 'CmdOrCtrl+Alt+-', click: () => fontBy(-1) },
         { type: 'separator' },
@@ -261,6 +286,19 @@ export function buildMenu(ctx: MenuContext): Menu {
             radio('wrap-fill', 'Fill to the Column', 'fill', focused?.project?.wrap.mode, setWrap),
             radio('wrap-sentence', 'One Sentence per Line', 'sentence', focused?.project?.wrap.mode, setWrap),
             radio('wrap-off', 'Off', 'off', focused?.project?.wrap.mode, setWrap),
+            ...(settings
+              ? [
+                  { type: 'separator' as const },
+                  {
+                    // a user setting (settings.json editor.wrap.keepBreaks), for every project
+                    id: 'wrap-keep-breaks',
+                    label: 'Keep Typed Line Breaks',
+                    type: 'checkbox' as const,
+                    checked: s?.editor.wrap.keepBreaks ?? true,
+                    click: () => void settings.update((x) => (x.editor.wrap = { ...x.editor.wrap, keepBreaks: !(x.editor.wrap.keepBreaks ?? true) })),
+                  },
+                ]
+              : []),
           ],
         },
         { type: 'separator' },
@@ -295,6 +333,7 @@ export function buildMenu(ctx: MenuContext): Menu {
         ...reg.items('Project'),
       ],
     },
+    { label: 'Scripts', submenu: scriptsMenu(ctx, reg, focused, recordOf) },
     { role: 'windowMenu' },
   );
   // macOS: a Help menu (with the system's search over every menu item) for the registry's Help items
@@ -322,9 +361,10 @@ export function buildMenu(ctx: MenuContext): Menu {
     template.push({
       label: 'Help',
       submenu: [
-        ...(settings ? [{ id: 'open-settings', label: 'Settings…', accelerator: 'Ctrl+,', click: () => void openSettingsFile(settings) }] : []),
+        ...(settings ? [{ id: 'open-settings', label: 'Settings…', accelerator: 'Ctrl+,', click: () => openSettings(settings) }] : []),
         { role: 'about' as const },
         { label: `TeXforge ${app.getVersion()}`, enabled: false },
+        ...updates,
         ...reg.items('Help'),
       ],
     });
@@ -332,20 +372,50 @@ export function buildMenu(ctx: MenuContext): Menu {
   return Menu.buildFromTemplate(reg.place(template));
 }
 
+const SOURCE_WORDS = { builtin: 'TeXforge’s own', user: 'yours', project: 'this project’s' } as const;
+
 /**
- * There is no settings window: the settings are a documented JSON file (docs/11 §4), applied as
- * soon as it is saved. This opens it in the system's editor for JSON, writing it first if the
- * defaults have never been saved.
+ * The Scripts menu (docs/18 §7): the registry's items, the commands the focused window's snippet
+ * files define (under their `menu` names), and the files in use, as that window last said
+ * (main/snippets.ts). A command's key is the window's (its editor's keymap): shown here, not
+ * registered, so that one key press is one run.
  */
-async function openSettingsFile(settings: UserSettingsStore): Promise<void> {
-  const { access } = await import('node:fs/promises');
-  const exists = await access(settings.file).then(
-    () => true,
-    () => false,
-  );
-  // The file shows every setting: made if there is none, completed if a later version added one.
-  if (!exists) await settings.update(() => undefined);
-  else await settings.complete();
-  const error = await shell.openPath(settings.file);
-  if (error) shell.showItemInFolder(settings.file);
+function scriptsMenu(ctx: MenuContext, reg: RegistryMenu, focused: WindowRecord | null, recordOf: (win: Electron.BaseWindow | undefined) => WindowRecord | null): MenuItemConstructorOptions[] {
+  const state = scriptMenuState(focused);
+  const items = reg.items('Scripts');
+  while (items[0]?.type === 'separator') items.shift();
+  for (const it of items) {
+    if (it.id === 'cmd:scripts.record-macro' && state?.recording) it.label = 'Stop Recording Macro';
+    if ((it.id === 'cmd:scripts.replay-macro' || it.id === 'cmd:scripts.replay-macro-times' || it.id === 'cmd:scripts.replay-macro-lines' || it.id === 'cmd:scripts.save-macro') && !state?.hasMacro) it.enabled = false;
+  }
+  if (!state) return items;
+  const run = (id: string) => (_item: Electron.MenuItem, win: Electron.BaseWindow | undefined) => {
+    const r = recordOf(win);
+    if (r) ctx.windows.send(r, 'run-command', { id, viaKey: false });
+  };
+  const commandItem = (c: (typeof state.commands)[number]): MenuItemConstructorOptions => ({
+    id: `script:${c.id}`,
+    label: c.title,
+    ...(c.accelerator ? { accelerator: c.accelerator, registerAccelerator: false } : {}),
+    click: run(c.id),
+  });
+  if (state.commands.length > 0) {
+    items.push({ type: 'separator' });
+    const subs = new Map<string, MenuItemConstructorOptions[]>();
+    for (const c of state.commands) {
+      if (!c.menu) continue;
+      if (!subs.has(c.menu)) subs.set(c.menu, []);
+      subs.get(c.menu)!.push(commandItem(c));
+    }
+    for (const [label, submenu] of subs) items.push({ label, submenu });
+    items.push(...state.commands.filter((c) => !c.menu).map(commandItem));
+  }
+  items.push({ type: 'separator' }, { id: 'scripts-files', label: 'Snippet Files in Use', enabled: false });
+  for (const f of state.files) {
+    const counts = [`${f.snippets} snippet${f.snippets === 1 ? '' : 's'}`, f.code > 0 ? `${f.code} with code` : '', f.problems > 0 ? `${f.problems} problem${f.problems === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+    items.push({ id: `scripts-file:${f.file}`, label: `${f.file} — ${SOURCE_WORDS[f.source]}, ${counts}`, enabled: false });
+  }
+  if (state.files.length === 0) items.push({ id: 'scripts-file:none', label: 'None', enabled: false });
+  if (state.projectOff > 0) items.push({ id: 'scripts-file:off', label: `This project’s snippet files (${state.projectOff}) are switched off in Settings`, enabled: false });
+  return items;
 }

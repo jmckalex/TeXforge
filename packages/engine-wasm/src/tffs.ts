@@ -3,6 +3,14 @@
  * (docs/04-engine-abi.md §4.2). Mounted at /p, /t, /v and /tmp; MEMFS keeps only the mount
  * points, /dev and the program's own path.
  *
+ * The way down (`way`): when the engine works in the project folder at its host path, TFFS is
+ * mounted at the top of that path and the folders from there down to the working directory are
+ * known to be directories: a lookup of one, and a getattr of one above the working directory,
+ * are answered here and never reach the VFS (the journal holds nothing about them, as when they
+ * were MEMFS directories). Every other name in them is looked up like any name: a file beside the
+ * way (`../preamble.tex`, a picture two folders up) is a file, and one made after the engine
+ * started is found.
+ *
  * Two departures from Emscripten's usual back ends, both for the journal's sake:
  *
  *  - Nodes are never cached. Emscripten keeps looked-up nodes in a name table and would then
@@ -22,6 +30,21 @@
  * handle is closed when the last of them is: musl's freopen() opens the new file, dup3()s it onto
  * the old descriptor and closes the new one, and Lua's loadfile freopen()s every precompiled
  * chunk (luaotfload's .luc caches).
+ *
+ * mmap (XeTeX's ICU maps its data file, icudt*.dat; FreeType maps every font file it opens): a
+ * private copy of the file's bytes, read through the VFS into memory from the engine's malloc,
+ * which munmap frees (Emscripten's emscripten_builtin_free is the same allocator's free). A shared
+ * writable mapping is refused (ENODEV): nothing would write it back.
+ *
+ * A read-only mapping of a whole TeX-tree file (`/t/…`) is shared while it lasts: a mapping of a
+ * file already mapped is the same copy (`allocated: false`, so Emscripten's munmap leaves it),
+ * counted, and the last munmap frees it (engine.ts wraps munmap to say so). FreeType maps a font
+ * file again for each face and size XeTeX loads, and xdvipdfmx again for each page: a 26 MB CJK
+ * collection was mapped 38 times in a two-page document, ten copies at once, 260 MiB of the
+ * instance's memory for good. A scan that maps and unmaps one file after another keeps no more
+ * than before. A tree file cannot change while the tree stands, and nothing writes a read-only
+ * mapping. The copies and their counts are host state (`mappings`): a restore puts back the list
+ * as it was when the checkpoint was taken, with the memory that holds them.
  */
 import type { EngineFs, FileStat, OpenFlags, StatReason } from '@texforge/protocol';
 import { Errno } from '@texforge/protocol';
@@ -38,6 +61,8 @@ const O_WRONLY = 1;
 const O_RDWR = 2;
 const O_CREAT = 0o100;
 const O_APPEND = 0o2000;
+const PROT_WRITE = 2;
+const MAP_SHARED = 1;
 
 /** Set by the engine through its imports just before the operation they describe. */
 export interface TffsHints {
@@ -62,6 +87,28 @@ export interface Tffs {
   detachedNode(): EmNode;
   /** After the stream table was rebuilt from a host state: the VFS handles of its streams, one per stream. */
   resetShared(handles: number[]): void;
+  /** The shared read-only mappings of tree files: path, address, length (host state). */
+  mappings(): TffsMapping[];
+  /** After a restore: the shared mappings as they were when the state was taken. */
+  setMappings(list: readonly TffsMapping[]): void;
+  /** A munmap of `ptr` succeeded: one mapping fewer of a shared copy (engine.ts wraps munmap). */
+  unmapped(ptr: number): void;
+}
+
+export interface TffsMapping {
+  path: string;
+  /** The copy in the engine's heap. */
+  ptr: number;
+  length: number;
+  /** Its mappings not yet unmapped. */
+  refs: number;
+}
+
+/** The engine's heap, for mmap: its malloc and its memory as it now is. */
+export interface TffsHeap {
+  malloc(bytes: number): number;
+  free(ptr: number): void;
+  bytes(): Uint8Array;
 }
 
 function join(dir: string, name: string): string {
@@ -88,8 +135,15 @@ function attr(node: EmNode, st: FileStat) {
   };
 }
 
-export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints): Tffs {
+export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints, way: readonly string[] = [], heap?: TffsHeap): Tffs {
+  /** The directories on the way down, the working directory (the last) included. */
+  const onTheWay = new Set(way);
+  /** Those above the working directory: nothing about them is asked of the VFS. */
+  const above = new Set(way.slice(0, -1));
+
   const err = (errno: number) => new FS.ErrnoError(errno);
+  /** Read-only whole-file mappings of tree files, one copy each while mapped (mmap below). */
+  const mapped = new Map<string, TffsMapping>();
   const check = (r: number) => {
     if (r < 0) throw err(-r);
     return r;
@@ -108,6 +162,7 @@ export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints): Tffs {
       const reason: StatReason = !hints.fullStat ? 'probe' : hints.digitsPath === node.tfPath ? 'digits' : 'full';
       hints.fullStat = false;
       hints.digitsPath = null;
+      if (above.has(node.tfPath!)) return attr(node, { kind: 'dir', size: 0, mtime: 0 });
       const st = fs.stat(node.tfPath!, reason);
       if (!st) throw err(Errno.ENOENT);
       return attr(node, st);
@@ -122,6 +177,7 @@ export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints): Tffs {
     },
     lookup(parent: EmNode, name: string) {
       const path = join(parent.tfPath!, name);
+      if (onTheWay.has(path)) return makeNode(parent, name, DIR_MODE, path);
       const st = fs.stat(path, 'probe');
       if (!st) throw err(Errno.ENOENT);
       return makeNode(parent, name, st.kind === 'dir' ? DIR_MODE : FILE_MODE, path);
@@ -153,6 +209,15 @@ export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints): Tffs {
       return ['.', '..', ...names];
     },
     symlink() {
+      throw err(Errno.EPERM);
+    },
+    /**
+     * No hard links: EPERM, what POSIX says for a file system without them. Without this node op
+     * Emscripten's FS.link answers EMLINK, and fontconfig, which takes its cache lock with link()
+     * and falls back to a lock directory only on EPERM, ENOTSUP or EACCES, would never write its
+     * cache (XeTeX; core's xetex-var.ts).
+     */
+    link() {
       throw err(Errno.EPERM);
     },
     readlink() {
@@ -219,6 +284,36 @@ export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints): Tffs {
       if (position < 0) throw err(Errno.EINVAL);
       return position;
     },
+    /** A private copy of `length` bytes from `position` (zeros past the end of the file). */
+    mmap(stream: EmStream, length: number, position: number, prot: number, flags: number) {
+      if (!heap) throw err(Errno.ENODEV);
+      if (prot & PROT_WRITE && flags & MAP_SHARED) throw err(Errno.ENODEV);
+      const h = handleOf(stream);
+      const path = stream.node?.tfPath;
+      const share = !(prot & PROT_WRITE) && position === 0 && path !== undefined && path.startsWith('/t/') && length === fs.size(h);
+      const m = share ? mapped.get(path) : undefined;
+      if (m && m.length === length) {
+        m.refs++;
+        return { ptr: m.ptr, allocated: false };
+      }
+      const ptr = heap.malloc(length);
+      if (!ptr) throw err(Errno.ENOMEM);
+      const into = heap.bytes().subarray(ptr, ptr + length);
+      into.fill(0);
+      for (let done = 0; done < length; ) {
+        const n = check(fs.read(h, into.subarray(done), position + done));
+        if (n === 0) break;
+        done += n;
+      }
+      if (share && !m) {
+        mapped.set(path, { path, ptr, length, refs: 1 });
+        return { ptr, allocated: false };
+      }
+      return { ptr, allocated: true };
+    },
+    msync() {
+      return 0;
+    },
     /** fstat: by handle, so that it also works on streams restored from a host state. */
     getattr(stream: EmStream) {
       const size = stream.tfHandle !== undefined && stream.tfHandle >= 0 ? fs.size(stream.tfHandle) : 0;
@@ -249,6 +344,24 @@ export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints): Tffs {
       shared.clear();
       for (const h of handles) shared.set(h, (shared.get(h) ?? 0) + 1);
       for (const [h, n] of shared) if (n < 2) shared.delete(h);
+    },
+    /** After a successful munmap (engine.ts): the last mapping of a shared copy frees it. */
+    unmapped(ptr: number) {
+      for (const m of mapped.values()) {
+        if (m.ptr !== ptr) continue;
+        if (--m.refs <= 0) {
+          mapped.delete(m.path);
+          heap?.free(ptr);
+        }
+        return;
+      }
+    },
+    mappings() {
+      return [...mapped.values()].map((m) => ({ ...m }));
+    },
+    setMappings(list) {
+      mapped.clear();
+      for (const m of list) mapped.set(m.path, { ...m });
     },
   };
 }

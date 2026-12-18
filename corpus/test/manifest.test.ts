@@ -39,7 +39,7 @@ describe('corpus manifests', () => {
     };
     expect(() => parseManifest(good, 'x')).not.toThrow();
     expect(() => parseManifest({ ...good, colour: 'red' }, 'x')).toThrow();
-    expect(() => parseManifest({ ...good, engine: 'xelatex' }, 'x')).toThrow();
+    expect(() => parseManifest({ ...good, engine: 'context' }, 'x')).toThrow();
     expect(() => parseManifest({ ...good, expect: { nonconvergent: true } }, 'x')).toThrow();
   });
 });

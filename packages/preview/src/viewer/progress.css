@@ -1,0 +1,187 @@
+/* What the preview shows while it has no page (progress.ts): over the pages' area, in the
+   shell's colours, so that it looks like the rest of the window in light and dark. */
+
+.tfv-body {
+  position: relative;
+}
+
+.tfv-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* a little above the middle, where the eye looks first */
+  padding: 24px 24px 12%;
+  background: var(--bg-side, #ececea);
+  color: var(--fg, #1c1c1e);
+  font: 13px/1.45 var(--ui, system-ui, sans-serif);
+  user-select: none;
+  cursor: default;
+  animation: tfv-progress-in 160ms ease-out;
+}
+
+.tfv-progress[hidden] {
+  display: none;
+}
+
+@keyframes tfv-progress-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.tfv-progress-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 340px;
+  text-align: center;
+}
+
+.tfv-progress p {
+  margin: 0;
+}
+
+.tfv-progress-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tfv-progress-note {
+  color: var(--muted, #6b6b70);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.tfv-progress-note[hidden] {
+  display: none;
+}
+
+/* the seconds: their line is always there, so that the words do not move when they appear */
+.tfv-progress-elapsed {
+  min-height: 1.45em;
+  color: var(--muted, #6b6b70);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tfv-progress:not([data-tone='busy']) .tfv-progress-elapsed {
+  display: none;
+}
+
+/* the indicator: a turning ring while busy, a mark for a failure, nothing for a quiet line */
+.tfv-progress-indicator {
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 6px;
+  flex: none;
+}
+
+.tfv-progress[data-tone='busy'] .tfv-progress-indicator {
+  border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, var(--muted, #6b6b70) 30%, transparent);
+  border-top-color: var(--accent, #2f6fde);
+  animation: tfv-progress-turn 0.9s linear infinite;
+}
+
+@keyframes tfv-progress-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tfv-progress[data-tone='error'] .tfv-progress-indicator {
+  border-radius: 50%;
+  background: var(--error, #c62828);
+  position: relative;
+}
+
+/* an exclamation mark, drawn: a bar and a dot */
+.tfv-progress[data-tone='error'] .tfv-progress-indicator::before,
+.tfv-progress[data-tone='error'] .tfv-progress-indicator::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 1.5px;
+  background: var(--bg-pane, #fff);
+}
+
+.tfv-progress[data-tone='error'] .tfv-progress-indicator::before {
+  top: 6px;
+  height: 9px;
+}
+
+.tfv-progress[data-tone='error'] .tfv-progress-indicator::after {
+  top: 17px;
+  height: 3px;
+}
+
+.tfv-progress[data-tone='quiet'] .tfv-progress-indicator {
+  display: none;
+}
+
+.tfv-progress-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tfv-progress-actions[hidden] {
+  display: none;
+}
+
+.tfv-progress-action {
+  font: 12px var(--ui, system-ui, sans-serif);
+  padding: 3px 12px;
+  border: 1px solid var(--line, #d4d4d1);
+  border-radius: 5px;
+  background: var(--bg-pane, #fff);
+  color: var(--fg, #1c1c1e);
+  cursor: default;
+}
+
+.tfv-progress-action:hover {
+  border-color: color-mix(in srgb, var(--accent, #2f6fde) 50%, var(--line, #d4d4d1));
+}
+
+.tfv-progress-action:focus-visible {
+  outline: 2px solid var(--accent, #2f6fde);
+  outline-offset: 1px;
+}
+
+/* read by VoiceOver, not seen */
+.tfv-progress-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Reduce Motion: a still indicator, three dots, and no fade */
+@media (prefers-reduced-motion: reduce) {
+  .tfv-progress {
+    animation: none;
+  }
+
+  .tfv-progress[data-tone='busy'] .tfv-progress-indicator {
+    animation: none;
+    border: 0;
+    border-radius: 0;
+    width: 30px;
+    background:
+      radial-gradient(circle at 5px 50%, var(--accent, #2f6fde) 3.5px, transparent 4px),
+      radial-gradient(circle at 15px 50%, color-mix(in srgb, var(--accent, #2f6fde) 65%, transparent) 3.5px, transparent 4px),
+      radial-gradient(circle at 25px 50%, color-mix(in srgb, var(--accent, #2f6fde) 35%, transparent) 3.5px, transparent 4px);
+  }
+}
