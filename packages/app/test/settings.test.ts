@@ -145,6 +145,57 @@ describe('user settings', () => {
     applyRendererPatch(patched, { snippets: { enabled: true } });
     expect(rendererView(patched).snippets?.enabled).toBe(true);
   });
+
+  it('soft wrap: on by default, a boolean, listed in the file, and the window sees it', async () => {
+    expect(defaultUserSettings().editor.softWrap).toBe(true);
+    expect(rendererView(defaultUserSettings()).editor.softWrap).toBe(true);
+    const bad = sanitizeUserSettings({ editor: { softWrap: 'yes' } });
+    expect(bad.settings.editor.softWrap).toBe(true);
+    expect(bad.problems).toEqual(['editor.softWrap']);
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.softWrap).toBe(true);
+    // off by hand in settings.json, or by the window (View → Soft Wrap writes it through main)
+    await writeFile(s.file, JSON.stringify({ version: 1, editor: { softWrap: false } }));
+    expect(rendererView((await UserSettingsStore.load(dir)).get()).editor.softWrap).toBe(false);
+    const patched = defaultUserSettings();
+    expect(applyRendererPatch(patched, { editor: { softWrap: false } })).toEqual([]);
+    expect(rendererView(patched).editor.softWrap).toBe(false);
+  });
+
+  it('reference previews: on by default, a boolean, listed in the file, and the window sees it', async () => {
+    expect(defaultUserSettings().editor.referencePreviews).toBe(true);
+    expect(rendererView(defaultUserSettings()).editor.referencePreviews).toBe(true);
+    const bad = sanitizeUserSettings({ editor: { referencePreviews: 'no' } });
+    expect(bad.settings.editor.referencePreviews).toBe(true);
+    expect(bad.problems).toEqual(['editor.referencePreviews']);
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.referencePreviews).toBe(true);
+    await writeFile(s.file, JSON.stringify({ version: 1, editor: { referencePreviews: false } }));
+    expect(rendererView((await UserSettingsStore.load(dir)).get()).editor.referencePreviews).toBe(false);
+    const patched = defaultUserSettings();
+    expect(applyRendererPatch(patched, { editor: { referencePreviews: false } })).toEqual([]);
+    expect(rendererView(patched).editor.referencePreviews).toBe(false);
+  });
+});
+
+describe('Tab re-indents', () => {
+  it('on by default, a boolean, listed in the file, and the window sees it', async () => {
+    expect(defaultUserSettings().editor.tabReindents).toBe(true);
+    expect(rendererView(defaultUserSettings()).editor.tabReindents).toBe(true);
+    const bad = sanitizeUserSettings({ editor: { tabReindents: 1 } });
+    expect(bad.settings.editor.tabReindents).toBe(true);
+    expect(bad.problems).toEqual(['editor.tabReindents']);
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.tabReindents).toBe(true);
+    await writeFile(s.file, JSON.stringify({ version: 1, editor: { tabReindents: false } }));
+    expect(rendererView((await UserSettingsStore.load(dir)).get()).editor.tabReindents).toBe(false);
+    const patched = defaultUserSettings();
+    expect(applyRendererPatch(patched, { editor: { tabReindents: false } })).toEqual([]);
+    expect(rendererView(patched).editor.tabReindents).toBe(false);
+  });
 });
 
 describe('.texforge.toml', () => {

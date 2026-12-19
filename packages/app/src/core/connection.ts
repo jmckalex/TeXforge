@@ -19,7 +19,7 @@ export interface Grant {
   cacheDir: string;
 }
 
-const CLIENT_TYPES = new Set(['open', 'files', 'view', 'settle', 'forward', 'inverse', 'export', 'resource', 'clear-cache']);
+const CLIENT_TYPES = new Set(['open', 'files', 'disk', 'view', 'settle', 'forward', 'inverse', 'export', 'resource', 'clear-cache']);
 
 export class Connection {
   readonly grant: Grant;

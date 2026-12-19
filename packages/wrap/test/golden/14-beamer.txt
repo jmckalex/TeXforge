@@ -14,22 +14,22 @@ settings: column=50
 === fill
 \begin{frame}{Title}
   \begin{itemize}
-    \item<1-> First point that is long enough to
-      wrap onto a second line here.
-      \uncover<2->{\item Second point.}
-      \only<3>{\item Third point.}
-      \pause
-    \item Fourth point.
+  \item<1-> First point that is long enough to
+    wrap onto a second line here.
+    \uncover<2->{\item Second point.}
+    \only<3>{\item Third point.}
+    \pause
+  \item Fourth point.
   \end{itemize}
 \end{frame}
 === sentence
 \begin{frame}{Title}
   \begin{itemize}
-    \item<1-> First point that is long enough to
-        wrap onto a second line here.
-      \uncover<2->{\item Second point.}
-      \only<3>{\item Third point.}
-      \pause
-    \item Fourth point.
+  \item<1-> First point that is long enough to
+      wrap onto a second line here.
+    \uncover<2->{\item Second point.}
+    \only<3>{\item Third point.}
+    \pause
+  \item Fourth point.
   \end{itemize}
 \end{frame}

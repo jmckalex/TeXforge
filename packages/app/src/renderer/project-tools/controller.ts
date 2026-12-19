@@ -17,7 +17,7 @@ import type { FileChange } from '@texforge/protocol';
 
 import type { ProjectInfo, RendererSettings, TexforgeApi } from '../../shared/api.ts';
 import type { Match } from '../../shared/project-search.ts';
-import type { PreviewZoom, ProjectViewState } from '../../shared/project-tools-api.ts';
+import type { PreviewPlace, PreviewZoom, ProjectViewState } from '../../shared/project-tools-api.ts';
 import type { PreviewHost } from '../panes.ts';
 import { toolsEditor, type ToolsEditor } from './editor-access.ts';
 import { FindPanel } from './find-panel.ts';
@@ -98,6 +98,8 @@ export class ProjectTools {
       ...(host.moved ? { moved: (...a: Parameters<NonNullable<EditorHost['moved']>>) => host.moved!(...a) } : {}),
       ...(host.notice ? { notice: (n: Parameters<NonNullable<EditorHost['notice']>>[0]) => host.notice!(n) } : {}),
       ...(host.closeTab ? { closeTab: (file: string) => host.closeTab!(file) } : {}),
+      ...(host.heldChanged ? { heldChanged: () => host.heldChanged!() } : {}),
+      ...(host.referencePreview ? { referencePreview: (r: Parameters<NonNullable<EditorHost['referencePreview']>>[0]) => host.referencePreview!(r) } : {}),
     };
   }
 
@@ -312,8 +314,11 @@ export class ProjectTools {
     if (!p || !this.#project) return;
     const root = this.#project.root;
     let saved: ProjectViewState = {};
+    let place: PreviewPlace | undefined;
     try {
-      saved = (await this.api.projectTools.viewState()).project;
+      const v = await this.api.projectTools.viewState();
+      saved = v.project;
+      place = v.place;
     } catch {
       return;
     }
@@ -330,6 +335,9 @@ export class ProjectTools {
     } finally {
       this.#applyingView = false;
     }
+    // Where the preview was when the project was last left (renderer/session-view.ts keeps it),
+    // after the zoom: when its page arrives, if the user has not scrolled by then.
+    if (place) p.restorePlace?.(place);
     // What the project did not keep stays as the pane had it; main took the defaults for the menu.
     const shown = p.viewState();
     if (shown.spread !== (saved.spread ?? 'single') || shown.thumbnails !== (saved.thumbnails ?? false) || shown.horizontalLock !== (saved.horizontalLock ?? false)) this.#previewChanged(shown);

@@ -17,6 +17,7 @@ A snippet expands in one of three ways:
 Then:
 
 - Tab and ⇧Tab move between the fields; the last Tab leaves the snippet where its body ends. Esc, or moving the cursor out, leaves the fields.
+- While a field is still empty, or still holds the text the snippet put in it, the errors TeX finds in the unfinished snippet are not marked: to TeX, `dm`’s empty line is a paragraph inside a display, and `beg` begins an environment called `environment`. Fill the fields and they go; leave the fields with one still unfilled and they show.
 - A field can hold another snippet: expanding inside a field nests the new fields in the old.
 - A field that appears twice is typed once: `\begin{align}` and `\end{align}` change together.
 - Each expansion is one step of Undo.

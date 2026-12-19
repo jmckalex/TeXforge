@@ -37,18 +37,23 @@ overflow = 'keep'
 protect = ["mytable",
   "other"]
 abbreviations = ["approx."]
+brace-indent = false
+item-indent = "hanging"
 bogus = 1
 [other]
 mode = "fill"
 `);
-    expect(r.settings).toEqual({ mode: 'sentence', column: 72, indent: 0, overflow: 'keep', protect: ['mytable', 'other'], abbreviations: ['approx.'] });
+    expect(r.settings).toEqual({
+      mode: 'sentence', column: 72, indent: 0, overflow: 'keep', protect: ['mytable', 'other'], abbreviations: ['approx.'],
+      braceIndent: false, itemIndent: 'hanging',
+    });
     expect(r.warnings.join()).toMatch(/bogus/);
   });
 
   it('warns about bad values and keeps the defaults', () => {
-    const r = parseWrapToml('[wrap]\nmode = "wide"\ncolumn = "80"\n');
+    const r = parseWrapToml('[wrap]\nmode = "wide"\ncolumn = "80"\nbrace-indent = "yes"\nitem-indent = "flush"\n');
     expect(r.settings).toEqual({});
-    expect(r.warnings).toHaveLength(2);
+    expect(r.warnings).toHaveLength(4);
   });
 
   it('reads a [wrap] table already parsed (by the app) as it reads the TOML text', () => {
@@ -77,15 +82,16 @@ indent_size = 8
 
   it('clamps nonsense', () => {
     expect(resolveSettings({ column: -3, indent: -1, mode: 'x' as 'fill' })).toMatchObject({ column: 80, indent: 2, mode: 'fill' });
+    expect(resolveSettings({ itemIndent: 'x' as 'nested' })).toMatchObject({ braceIndent: true, itemIndent: 'hanging' });
   });
 
   it('loads from disk: flags over .texforge.toml over .editorconfig over defaults', () => {
     const dir = mkdtempSync(join(tmpdir(), 'wrap-'));
     mkdirSync(join(dir, 'sub'));
-    writeFileSync(join(dir, '.texforge.toml'), '[wrap]\ncolumn = 60\n');
+    writeFileSync(join(dir, '.texforge.toml'), '[wrap]\ncolumn = 60\nbrace-indent = false\n');
     writeFileSync(join(dir, '.editorconfig'), 'root = true\n[*.tex]\nindent_size = 3\nmax_line_length = 99\n');
     const f = join(dir, 'sub', 'a.tex');
-    expect(loadSettings(f).settings).toMatchObject({ column: 60, indent: 3, mode: 'fill' });
+    expect(loadSettings(f).settings).toMatchObject({ column: 60, indent: 3, mode: 'fill', braceIndent: false, itemIndent: 'hanging' });
     expect(loadSettings(f, { column: 50, mode: 'sentence' }).settings).toMatchObject({ column: 50, indent: 3, mode: 'sentence' });
   });
 });
@@ -115,7 +121,8 @@ describe('the scanner', () => {
 
   it('never moves the \\end of a verbatim environment (TeX would see the blanks)', () => {
     const t = '\\begin{itemize}\n\\item x\n\\begin{verbatim}\n a\n\\end{verbatim}\n\\end{itemize}\n';
-    expect(fmt(t)).toBe('\\begin{itemize}\n  \\item x\n    \\begin{verbatim}\n a\n\\end{verbatim}\n\\end{itemize}\n');
+    expect(fmt(t)).toBe('\\begin{itemize}\n\\item x\n  \\begin{verbatim}\n a\n\\end{verbatim}\n\\end{itemize}\n');
+    expect(fmt(t, { itemIndent: 'nested' })).toBe('\\begin{itemize}\n  \\item x\n    \\begin{verbatim}\n a\n\\end{verbatim}\n\\end{itemize}\n');
   });
 
   it('takes protected environments from settings and from the file', () => {
@@ -223,7 +230,8 @@ describe('kept breaks: a line of a block that ends with a tab (keepMarkedBreaks)
   it('keeps one in a comment block and in an item', () => {
     expect(fmt('% aaaa bbbb\t\n% cccc dddd\n', k)).toBe('% aaaa bbbb\t\n% cccc dddd\n');
     expect(fmt('% aaaa bbbb\n% cccc dddd\n', k)).toBe('% aaaa bbbb cccc\n% dddd\n');
-    expect(fmt('\\begin{itemize}\n\\item aaaa\t\n  bbbb cccc\n\\end{itemize}\n', k)).toBe('\\begin{itemize}\n  \\item aaaa\t\n    bbbb cccc\n\\end{itemize}\n');
+    expect(fmt('\\begin{itemize}\n  \\item aaaa\t\nbbbb cccc\n\\end{itemize}\n', k)).toBe('\\begin{itemize}\n\\item aaaa\t\n  bbbb cccc\n\\end{itemize}\n');
+    expect(fmt('\\begin{itemize}\n\\item aaaa\t\n  bbbb cccc\n\\end{itemize}\n', { ...k, itemIndent: 'nested' })).toBe('\\begin{itemize}\n  \\item aaaa\t\n    bbbb cccc\n\\end{itemize}\n');
   });
 
   it('as you type: words go before the mark, a line that grows is broken before it, the next line is not pulled up', () => {
@@ -269,6 +277,138 @@ describe('sentence mode, as you type', () => {
   });
 });
 
+describe('brace indentation (docs/09 §4.1)', () => {
+  const s = { column: 30 };
+  it('indents the lines that begin inside a brace group, one level per brace; the text after it returns', () => {
+    expect(fmt('Text.\\footnote{A long footnote that the wrapper breaks across lines.} More text continues here.\n', s))
+      .toBe('Text.\\footnote{A long footnote\n  that the wrapper breaks\n  across lines.} More text\ncontinues here.\n');
+    expect(fmt('Some text\\footnote{A note with \\emph{an emphasised phrase that is long} and more.} End.\n', s))
+      .toBe('Some text\\footnote{A note with\n  \\emph{an emphasised phrase\n    that is long} and more.}\nEnd.\n');
+  });
+
+  it('takes a line that begins with closing braces back out by as many', () => {
+    expect(fmt('\\textbf{Bold text%\n} and then the rest of the paragraph.\n', s)).toBe('\\textbf{Bold text%\n} and then the rest of the\nparagraph.\n');
+    expect(fmt('\\textbf{Bold \\emph{text%\n}} and then the rest of the paragraph.\n', s)).toBe('\\textbf{Bold \\emph{text%\n}} and then the rest of the\nparagraph.\n');
+    expect(fmt('\\textbf{Bold \\emph{text%\n} more} and then the rest.\n', s)).toBe('\\textbf{Bold \\emph{text%\n  } more} and then the rest.\n');
+  });
+
+  it('adds to an item’s continuation and to a sentence’s', () => {
+    expect(fmt('\\begin{itemize}\n\\item An item\\footnote{With a note long enough to wrap.} and text.\n\\end{itemize}\n', { ...s, itemIndent: 'nested' }))
+      .toBe('\\begin{itemize}\n  \\item An item\\footnote{With\n      a note long enough to\n      wrap.} and text.\n\\end{itemize}\n');
+    expect(fmt('Text.\\footnote{The note has two sentences. This is the second one, which is long.} Then more.\n', { ...s, mode: 'sentence' }))
+      .toBe('Text.\\footnote{The note has\n    two sentences.\n  This is the second one,\n    which is long.}\nThen more.\n');
+  });
+
+  it('counts only braces: not \\{ or \\}, not in \\verb, a comment or an inline verbatim argument', () => {
+    expect(fmt('Text with \\verb|{| and \\{ and a comment % {\nthat goes on long enough to wrap.\n', { column: 20 }))
+      .toBe('Text with \\verb|{|\nand \\{ and a\ncomment % {\nthat goes on long\nenough to wrap.\n');
+    // fancyvrb's \Verb, also with its star, options and fvextra's braces (the owner's decision, 2026-12-19)
+    expect(fmt('Text with \\Verb|{| and \\Verb*[x=y]|}| and \\Verb{a  {b}} and words enough to wrap.\n', { column: 20 }))
+      .toBe('Text with \\Verb|{|\nand \\Verb*[x=y]|}|\nand \\Verb{a  {b}}\nand words enough to\nwrap.\n');
+    expect(scan('A \\Verb |{| b.\n', resolveSettings({})).lexemes.filter((l) => l.k === 'verb').map((l) => l.name)).toEqual(['Verb']);
+    expect(fmt('See \\url{http://a.b/{x}} and \\href{http://x/y}{a link text that is long} too.\n', { column: 20 }))
+      .toBe('See\n\\url{http://a.b/{x}}\nand\n\\href{http://x/y}{a\n  link text that is\n  long} too.\n');
+  });
+
+  it('is one tab per brace with tabs, `indent` spaces otherwise; nothing with indent = 0 or when off', () => {
+    const t = 'Text.\\footnote{A long footnote that the wrapper breaks across lines.} More.\n';
+    expect(fmt(t, { ...s, indentStyle: 'tab', indent: 1 })).toBe('Text.\\footnote{A long footnote\n\tthat the wrapper\n\tbreaks across lines.}\nMore.\n');
+    expect(fmt(t, { ...s, indent: 4 })).toBe('Text.\\footnote{A long footnote\n    that the wrapper breaks\n    across lines.} More.\n');
+    expect(fmt('  ' + t, { ...s, indent: 0 })).toBe('  Text.\\footnote{A long\n  footnote that the wrapper\n  breaks across lines.} More.\n');
+    expect(fmt(t, { ...s, braceIndent: false })).toBe('Text.\\footnote{A long footnote\nthat the wrapper breaks across\nlines.} More.\n');
+  });
+
+  it('leaves a block whose braces do not balance alone, and frozen lines as they are', () => {
+    const t = 'Text.\\footnote{A long footnote that runs\n\nover a blank line.} More.\n';
+    expect(fmt(t, s)).toBe(t);
+    const u = '\\newcommand{\\x}{%\nsome text%\n}\n';
+    expect(fmt(u, s)).toBe(u);
+  });
+
+  it('as you type, and for Return', () => {
+    expect(typeAt('Text.\\footnote{A long footnote that| goes} on.\n', ' really', s)).toBe('Text.\\footnote{A long footnote\n  that really goes} on.\n');
+    const u = 'Text.\\footnote{A long footnote\nthat goes on.} More.\n';
+    expect(indentationFor(u, u.indexOf('that'))).toBe('  ');
+    const v = 'Text.\\footnote{A long footnote\n}\n';
+    expect(indentationFor(v, v.indexOf('}\n'))).toBe('');
+    // a new blank line after a line that leaves a brace open (Return at its end)
+    const w = 'Text.\\footnote{A long footnote\n\n';
+    expect(indentationFor(w, w.indexOf('\n\n') + 1)).toBe('  ');
+    expect(indentationFor(w, w.indexOf('\n\n') + 1, { braceIndent: false })).toBe('');
+  });
+});
+
+describe('captions (docs/09 §3.2): a block of their own, filled like text', () => {
+  const s = { column: 30 };
+  const fig = (body: string): string => `\\begin{figure}\n${body}\n\\end{figure}\n`;
+
+  it('fills a caption, brace-indents its continuation, and never joins it with the lines around it', () => {
+    expect(fmt(fig('Before the caption.\n\\caption{A caption long enough to need a break.}\n\\label{fig:a}'), s))
+      .toBe(fig('  Before the caption.\n  \\caption{A caption long\n    enough to need a break.}\n  \\label{fig:a}'));
+    // a caption broken by hand is filled again; a short one is left as it is
+    expect(fmt(fig('\\caption{A\nshort\ncaption.}\nText after.'), s)).toBe(fig('  \\caption{A short caption.}\n  Text after.'));
+    expect(fmt(fig('\\caption{A caption long enough to wrap.}'), { ...s, braceIndent: false }))
+      .toBe(fig('  \\caption{A caption long\n  enough to wrap.}'));
+  });
+
+  it('takes the short form, the star, \\captionof, \\subcaption and the others', () => {
+    expect(fmt(fig('\\caption[Short]{The long form of it, which wraps.}'), s)).toBe(fig('  \\caption[Short]{The long\n    form of it, which wraps.}'));
+    expect(fmt(fig('\\caption*{A starred caption that wraps.}'), s)).toBe(fig('  \\caption*{A starred caption\n    that wraps.}'));
+    expect(fmt(fig('\\captionof{figure}{A caption made with captionof.}'), s))
+      .toBe(fig('  \\captionof{figure}{A caption\n    made with captionof.}'));
+    expect(fmt(fig('\\subcaption{A subcaption long enough to wrap.}'), s)).toBe(fig('  \\subcaption{A subcaption\n    long enough to wrap.}'));
+  });
+
+  it('breaks nothing between the command and its arguments, nor after them', () => {
+    // the text after the caption stays on its closing line, so the block keeps its last line
+    expect(fmt(fig('\\caption{A short one.} \\label{fig:a-long-label-name}'), s)).toBe(fig('  \\caption{A short\n    one.} \\label{fig:a-long-label-name}'));
+    expect(fmt(fig('\\caption [Short form] {The long form, which wraps.}'), s))
+      .toBe(fig('  \\caption [Short form] {The\n    long form, which wraps.}'));
+  });
+
+  it('splits its sentences in sentence mode', () => {
+    expect(fmt(fig('\\caption{The first sentence. The second one.}'), { ...s, mode: 'sentence' }))
+      .toBe(fig('  \\caption{The first sentence.\n    The second one.}'));
+  });
+
+  it('stays structural when its brace is not closed, a comment line comes first, or it is protected', () => {
+    const open = fig('\\caption{A caption being typed that is long\n\\label{fig:a}');
+    expect(fmt(open, s)).toBe(open.replace('\\caption', '  \\caption'));
+    const comment = fig('\\caption{A caption with a comment line in it\n% here\nand more.}');
+    expect(fmt(comment, s)).toBe(comment.replace('\\caption', '  \\caption'));
+    const table = '\\begin{tabular}{l}\n\\caption{A caption inside a protected region.}\\\\\n\\end{tabular}\n';
+    expect(fmt(table, s)).toBe(table);
+  });
+
+  it('as you type, for Return, and in the incremental index', () => {
+    expect(typeAt(fig('  \\caption{A caption that| wraps.}'), ' really', s)).toBe(fig('  \\caption{A caption that\n    really wraps.}'));
+    const t = fig('  \\caption{A caption\nthat wraps.}\n  Text.');
+    expect(indentationFor(t, t.indexOf('that'))).toBe('    ');
+    expect(WrapIndex.build(t, {}).indentationFor(t.indexOf('that'))).toBe('    ');
+    expect(WrapIndex.build(t, {}).blockKindAt(t.indexOf('that'))).toBe('text');
+    expect(scan(t, resolveSettings({})).blocks.map((b) => [b.first, b.last])).toEqual([[1, 2], [3, 3]]);
+  });
+});
+
+describe('items: hanging (the default, AUCTeX\'s) or nested', () => {
+  it('puts \\item at its list’s level, and its text and what follows it one level inside', () => {
+    expect(fmt('\\begin{itemize}\n\\item An item\\footnote{With a note long enough to wrap.} and text.\n\\begin{enumerate}\n\\item Inner item with text that wraps.\n\\end{enumerate}\n\\end{itemize}\n', { column: 30, itemIndent: 'hanging' }))
+      .toBe('\\begin{itemize}\n\\item An item\\footnote{With a\n    note long enough to wrap.}\n  and text.\n  \\begin{enumerate}\n  \\item Inner item with text\n    that wraps.\n  \\end{enumerate}\n\\end{itemize}\n');
+    const u = '\\begin{itemize}\n\\item a\n\n\\end{itemize}\n';
+    expect(indentationFor(u, u.indexOf('\n\n') + 1, { itemIndent: 'hanging' })).toBe('  ');
+    expect(indentationFor(u, u.indexOf('\\item'), { itemIndent: 'hanging' })).toBe('');
+  });
+
+  it('follows the setting in the incremental index', () => {
+    const t = '\\begin{itemize}\n\\item a\nb\n\\end{itemize}\n';
+    const idx = WrapIndex.build(t, {});
+    expect(idx.indentationFor(t.indexOf('b\n'))).toBe('  ');
+    const nested = idx.withSettings({ itemIndent: 'nested' });
+    expect(nested.indentationFor(t.indexOf('b\n'))).toBe('    ');
+    expect(nested.withSettings({ itemIndent: 'hanging' }).indentationFor(t.indexOf('b\n'))).toBe('  ');
+  });
+});
+
 describe('formatting on command', () => {
   const t = 'aaa\nbbb\n\nccc\nddd\n\neee\nfff\n';
   it('formats the paragraph at the cursor', () => {
@@ -285,11 +425,13 @@ describe('formatting on command', () => {
 
   it('tells the editor the indentation of a line', () => {
     const u = '\\begin{itemize}\n\\item a\nb\n\\end{itemize}\n';
-    expect(indentationFor(u, u.indexOf('b\n'))).toBe('    ');
-    expect(indentationFor(u, u.indexOf('\\item'))).toBe('  ');
+    expect(indentationFor(u, u.indexOf('b\n'))).toBe('  ');
+    expect(indentationFor(u, u.indexOf('\\item'))).toBe('');
+    expect(indentationFor(u, u.indexOf('b\n'), { itemIndent: 'nested' })).toBe('    ');
+    expect(indentationFor(u, u.indexOf('\\item'), { itemIndent: 'nested' })).toBe('  ');
     // a new blank line after Enter
     const v = '\\begin{itemize}\n\\item a\n\n\\end{itemize}\n';
-    expect(indentationFor(v, v.indexOf('\n\n') + 1)).toBe('    ');
+    expect(indentationFor(v, v.indexOf('\n\n') + 1)).toBe('  ');
     expect(indentationFor('\\begin{verbatim}\n\n\\end{verbatim}\n', 17)).toBeNull();
   });
 });
@@ -315,5 +457,25 @@ describe('tf-fmt', () => {
     expect(readFileSync(a, 'utf8')).toBe('one two\r\n');
     expect(run('--check', a).status).toBe(0);
     expect(run('--column', 'x', a).status).toBe(2);
+  });
+
+  it('indents inside braces unless told not to; items nested or hanging', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tf-fmt-'));
+    const a = join(dir, 'a.tex');
+    const t = 'Text.\\footnote{A long footnote that the wrapper breaks across lines.} More.\n';
+    writeFileSync(a, t);
+    run('--column', '30', a);
+    expect(readFileSync(a, 'utf8')).toBe('Text.\\footnote{A long footnote\n  that the wrapper breaks\n  across lines.} More.\n');
+    writeFileSync(join(dir, '.texforge.toml'), '[wrap]\nbrace-indent = false\n');
+    run('--column', '30', a);
+    expect(readFileSync(a, 'utf8')).toBe('Text.\\footnote{A long footnote\nthat the wrapper breaks across\nlines.} More.\n');
+    run('--column', '30', '--brace-indent', a);
+    expect(readFileSync(a, 'utf8')).toBe('Text.\\footnote{A long footnote\n  that the wrapper breaks\n  across lines.} More.\n');
+    writeFileSync(a, '\\begin{itemize}\n\\item One.\n\\end{itemize}\n');
+    run('--item-indent', 'hanging', a);
+    expect(readFileSync(a, 'utf8')).toBe('\\begin{itemize}\n\\item One.\n\\end{itemize}\n');
+    run('--item-indent=nested', a);
+    expect(readFileSync(a, 'utf8')).toBe('\\begin{itemize}\n  \\item One.\n\\end{itemize}\n');
+    expect(run('--item-indent', 'flat', a).status).toBe(2);
   });
 });

@@ -183,6 +183,28 @@ describe('the shortcut table in the docs', () => {
   });
 });
 
+describe('View → Soft Wrap', () => {
+  it('is a checkbox for editor.softWrap beside Typewriter Mode, with no default key, and its function switches the setting', async () => {
+    const c = commandById('view.soft-wrap')!;
+    const tw = commandById('view.typewriter')!;
+    expect(c).toMatchObject({ title: 'Soft Wrap', run: 'main', checked: 'editor.softWrap', project: false });
+    expect(c.menu).toEqual(tw.menu);
+    expect(COMMANDS.indexOf(c), 'just after Typewriter Mode').toBe(COMMANDS.indexOf(tw) + 1);
+    expect(c.key).toBeUndefined();
+    for (const platform of PLATFORMS) expect(resolveKeys(undefined, platform).byId.has('view.soft-wrap')).toBe(false);
+    const { MAIN_COMMANDS } = await import('../src/main/commands.ts');
+    const { defaultUserSettings } = await import('../src/main/settings.ts');
+    const s = defaultUserSettings();
+    const ctx = { settings: { update: async (fn: (x: typeof s) => void) => fn(s) } } as never;
+    expect(settingFlag(s, 'editor.softWrap'), 'on by default').toBe(true);
+    await MAIN_COMMANDS['view.soft-wrap']!(ctx, null);
+    expect(s.editor.softWrap).toBe(false);
+    expect(settingFlag(s, 'editor.softWrap')).toBe(false);
+    await MAIN_COMMANDS['view.soft-wrap']!(ctx, null);
+    expect(s.editor.softWrap).toBe(true);
+  });
+});
+
 describe('every command can run', () => {
   it('has its function, and no function is without its command', async () => {
     const { EDITOR_COMMANDS } = await import('@texforge/editor');

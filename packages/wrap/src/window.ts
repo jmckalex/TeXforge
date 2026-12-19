@@ -28,7 +28,7 @@ import {
   catcodeProblem, harvestEnvironments, HARVEST_KEY_RE, lexemeVerdict, predicatesFor, sameSnapshotState, walkLines,
   type Scan, type Snapshot,
 } from './scan.ts';
-import { resolveSettings, type WrapSettings } from './settings.ts';
+import { resolveSettings, type ItemIndent, type WrapSettings } from './settings.ts';
 
 /** One changed range: `[fromA, toA)` of the old text became `[fromB, toB)` of the new. */
 export interface TextEdit {
@@ -118,7 +118,7 @@ function blankLineEnd(text: string, pos: number): number {
  * Scan the lines from `from` (0 with `init` null, or a closed blank line with its snapshot)
  * to the first closed blank line after `minEnd`, or to the end of the text.
  */
-function scanWindow(text: string, preds: Preds, from: number, init: Snapshot | null, minEnd: number): Window {
+function scanWindow(text: string, preds: Preds, from: number, init: Snapshot | null, minEnd: number, items: ItemIndent): Window {
   const n = text.length;
   const startLex = init?.lex ?? INITIAL_LEX_STATE;
   let to = Math.min(n, Math.max(minEnd + 1, from) + 2048);
@@ -130,7 +130,7 @@ function scanWindow(text: string, preds: Preds, from: number, init: Snapshot | n
       const nl = text.indexOf('\n', Math.max(from, lastEnd - 1));
       coverEnd = nl < 0 ? n : nl;
     }
-    const w = walkLines(text, preds, run.lexemes, run.changes, from, coverEnd, init, true);
+    const w = walkLines(text, preds, run.lexemes, run.changes, from, coverEnd, init, true, items);
     const endSnap = w.snapshots.find((s) => s.pos > minEnd && s.pos > from) ?? null;
     if (endSnap === null && coverEnd < n) {
       // no closed blank line yet: lex further (to the end, if the walk stopped at \end{document})
@@ -223,14 +223,19 @@ export class WrapIndex {
     const controls = matchesIn(CONTROL_RE, text, 0, text.length);
     const harvest = harvestEnvironments(text, s.protect, candidates);
     const preds = predicatesFor(harvest);
-    const w = scanWindow(text, preds, 0, null, text.length);
+    const w = scanWindow(text, preds, 0, null, text.length, s.itemIndent);
     return new WrapIndex(text, s, preds, harvest.key, candidates, controls, w.facts, w.snaps.map((x) => x.pos), w.snaps.map(stateOf), w);
   }
 
-  /** The same index with other settings; rescanned only if the environments to protect differ. */
+  /**
+   * The same index with other settings; rescanned only if the environments to protect differ, or
+   * where `\item` lines go (the window's levels follow it; the snapshots do not).
+   */
   withSettings(settings?: Partial<WrapSettings>): WrapIndex {
     const s = resolveSettings(settings);
-    if (s.protect.join('\0') !== this.settings.protect.join('\0')) return WrapIndex.build(this.text, s);
+    if (s.protect.join('\0') !== this.settings.protect.join('\0') || s.itemIndent !== this.settings.itemIndent) {
+      return WrapIndex.build(this.text, s);
+    }
     return new WrapIndex(this.text, s, this.preds, this.harvestKey, this.candidates, this.controls, this.facts,
       this.snapPos, this.snapAt, this.window);
   }
@@ -258,7 +263,7 @@ export class WrapIndex {
     // the window: from the last snapshot whose blank line ends before the edit
     const si = this.startBefore(first.fromB);
     const from = si < 0 ? 0 : this.snapPos[si]!;
-    const w = scanWindow(text, this.preds, from, this.snapshot(si), last.toB);
+    const w = scanWindow(text, this.preds, from, this.snapshot(si), last.toB, this.settings.itemIndent);
 
     // the facts: before the window (a \catcode near the edit judged again), the window's,
     // after it (shifted) — valid only if the lexer meets the old text after the window in
@@ -361,7 +366,7 @@ export class WrapIndex {
     let w = this.window;
     if (w === null || !(w.end > to && (w.init === null ? w.from === 0 : blankLineEnd(this.text, w.from) < from))) {
       const si = this.startBefore(from);
-      w = scanWindow(this.text, this.preds, si < 0 ? 0 : this.snapPos[si]!, this.snapshot(si), to);
+      w = scanWindow(this.text, this.preds, si < 0 ? 0 : this.snapPos[si]!, this.snapshot(si), to, this.settings.itemIndent);
       this.window = w;
     }
     // Lines that had neither a class nor \begin{document} before them are protected by one

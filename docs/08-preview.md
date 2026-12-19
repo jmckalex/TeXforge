@@ -309,7 +309,8 @@ of anything visible is a failure):
   or a page has material of its file after its lines) or ends (docs/03 §4):
   a fixed error goes as the run passes it, not seconds later at the run's
   end. A new warning is shown once it has been reported for 500 ms, a new
-  error at once.
+  error at once. What the session reports for an insertion whose fields are
+  still being filled is held until they end unfilled (docs/09 §7).
 - *The status bar's words:* a busy state is shown after 400 ms and then
   stays at least 600 ms; the pages field is the document's page count, the
   pages already current are in its tooltip (that count starts again with
@@ -548,6 +549,19 @@ the whole table each time (docs/03, "Destinations"; from
 left). An external link asks first, in the pane; opening it needs the
 shell (only the main process can), so `PreviewHost` would need an
 `openExternal(url)`; without one the pane offers to copy the address.
+
+**Pictures of targets (2026-12-19).** The editor's previews of references
+(docs/09 §7, "Reference previews") come from the preview: `PreviewPane.peek`
+(`src/viewer/peek.ts`) finds the target by a destination, the sync records
+of the label's source lines, or a forward-search hit, chooses the part of the
+page (`src/viewer/crop.ts`), and has the page's home worker draw only that
+part at the picture's scale (`ViewerController.drawCrop`: a render request
+of its own job, whose answer the controller takes before the tile path and
+never caches; a timeout, a worker restart or disposal answers it with
+nothing). The bitmap is drawn on a small CPU canvas (as the pages' layers
+are; §4), cut to its ink, and closed; four finished pictures are kept and
+dropped when their page's epoch changes. Hovering a link in the preview
+itself does not show a picture yet.
 
 ## 6. Source and preview in step
 

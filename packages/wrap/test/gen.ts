@@ -21,9 +21,12 @@ export const atom: fc.Arbitrary<string> = fc.oneof(
   { weight: 6, arbitrary: fc.tuple(pick(['emph', 'textbf', 'textit', 'texttt', 'mbox']), fc.array(plainWord, { minLength: 1, maxLength: 3 })).map(([c, ws]) => `\\${c}{${ws.join(' ')}}`) },
   { weight: 4, arbitrary: pick(['\\foo', '\\LaTeX{}', '\\TeX', '\\ ', '~', '\\,', 'a~b', '\\%', '50\\%', '\\&', '\\$', '\\{', '\\}', '\\_', '\\ldots', '\\dots{}', '\\@', '\\/', '\\-', '{}', '\\relax', '\\hfill', '\\protect\\foo']) },
   { weight: 6, arbitrary: pick(['$x$', '$a + b = c$', '$x_1, \\ldots, x_n$', '\\(x^2\\)', '$\\text{a b}$', '$\\mbox{if $x$ then}$', '$a$$b$', '$f(x) = \\sum_{i=1}^{n} a_i x^i + \\int_0^1 g(t) \\, dt + \\frac{p}{q} - \\sqrt{2}$', '$a \\\\ b$', '$\\{x\\}$', '$100\\%$']) },
-  { weight: 4, arbitrary: pick(['\\verb|a  b|', '\\verb+%x+', '\\verb*|a b|', '\\verb!{!', '\\url{http://a.b/%7E}', '\\url|x y|', '\\href{http://x/%y}{link text}', '\\lstinline{a  b}', '\\lstinline[x]|y|', '\\path{a b}', '\\mintinline{c}{int  x;}']) },
+  { weight: 4, arbitrary: pick(['\\verb|a  b|', '\\verb+%x+', '\\verb*|a b|', '\\verb!{!', '\\url{http://a.b/%7E}', '\\url|x y|', '\\href{http://x/%y}{link text}', '\\lstinline{a  b}', '\\lstinline[x]|y|', '\\path{a b}', '\\mintinline{c}{int  x;}', '\\Verb|a  b|', '\\Verb*|a b|', '\\Verb[x=y]|{|', '\\Verb{a  b}', '\\Verb |}|', '\\spverb|a b|', '\\spverb*!{!']) },
   { weight: 4, arbitrary: pick(['\\label{sec:a b}', '\\cite{a, b}', '\\ref{x}', '\\cite[p.~5]{key}', '\\citep[see][ch. 2]{a,b}', '\\eqref{eq:1}', '\\autoref{a b}', '\\input{x}', '\\includegraphics[width=3cm]{a b}', '\\index{word}']) },
   { weight: 3, arbitrary: fc.array(fc.oneof(plainWord, capWord.map((w) => w + '.')), { minLength: 1, maxLength: 6 }).map((ws) => `\\footnote{${ws.join(' ')}}`) },
+  // groups over several lines, nested, for brace indentation: a line may begin inside them or with their `}`
+  { weight: 3, arbitrary: fc.tuple(pick(['\\footnote{', '\\emph{', '\\todo[inline]{', '{\\small ', '\\textbf{', '\\marginpar{']), fc.array(fc.tuple(fc.oneof(plainWord, capWord.map((w) => w + '.'), pick(['\\emph{a\nb}', '\\textbf{x \\emph{y\n  z}}', '$\\frac{a}{b}$', '\\cite{k}', '\\verb|{|', '\\{', '\\}'])), pick([' ', ' ', ' ', '\n', '\n  ', '\n    ', '%\n', '\t\n'])), { minLength: 1, maxLength: 10 }), pick(['}', '%\n}', '\n}', '\n}}{x}', '}.']))
+    .map(([open, ws, close]) => open + ws.map(([w, sp]) => w + sp).join('') + close) },
   { weight: 3, arbitrary: pick(['\\\\', '\\\\[2pt]', '\\\\*', '\\newline', '\\par', '\\noindent', '\\item', '\\item[x.]', '\\begin{small}', '\\end{small}', '\\[x\\]', '$$y$$', '\\begin{tabular}{l}a\\end{tabular}', '\\begin{verbatim}  v \\end{verbatim}']) },
   { weight: 1, arbitrary: pick(['{', '}', '$', '\\verb|x', '\\(', '[', ']', '^^', 'x^^41', '{\\obeylines a}', '{\\obeyspaces b  c}', '\\begin{x}', '\\end{x}', '\\section{T}']) },
   // shapes found by the real-world sweep
@@ -59,6 +62,9 @@ function element(depth: number): Gen {
     { weight: 20, arbitrary: fc.tuple(indent, paragraph).map(([i, p]) => i + p) },
     { weight: 6, arbitrary: fc.array(commentLine, { minLength: 1, maxLength: 4 }).map((ls) => ls.join('\n')) },
     { weight: 6, arbitrary: fc.tuple(indent, pick(['\\section{Introduction}', '\\subsection*{A long title here}', '\\label{x}', '\\noindent', '\\par', '\\vspace{1em}', '\\centering', '\\caption{A caption. With a sentence.}', '\\maketitle', '\\newpage', '\\[', '\\]', '$$', '\\label{a} Text after a label.', '\\noindent Text after noindent.', '\\section{Multi\n  line} title', '\\newcommand{\\x}{%\n  y%\n}'])).map(([i, s]) => i + s) },
+    // captions, a block of their own when their arguments close (docs/09 §3.2), structural when not
+    { weight: 3, arbitrary: fc.tuple(indent, pick(['\\caption', '\\caption*', '\\caption[Short form]', '\\caption[A\nshort]', '\\captionof{figure}', '\\subcaption', '\\caption ', '\\caption *', '\\captionbox{x}[1cm]']), paragraph, pick(['}', '}', '}\\label{fig:a}', '} \\label{b}', '}%\n', '} and text after', '\n}', '\n  }\\label{c}', '}{\\includegraphics{a}}', '']))
+      .map(([i, c, p, close]) => `${i}${c}{${p}${close}`) },
     { weight: 3, arbitrary: fc.tuple(indent, pick(['verbatim', 'lstlisting', 'comment', 'Verbatim', 'alltt']), verbatimBody, indent).map(([i, e, b, j]) => `${i}\\begin{${e}}\n${b}${j}\\end{${e}}`) },
     { weight: 3, arbitrary: fc.tuple(indent, pick(['equation', 'align*', 'tabular}{ll', 'tikzpicture', 'gather']), pick(['  a &= b \\\\\n  c &= d\n', 'x  =  y\n', '\n  z\n\n  w\n']), indent).map(([i, e, b, j]) => `${i}\\begin{${e}}\n${b}${j}\\end{${e.split('}')[0]}}`) },
     { weight: 2, arbitrary: fc.tuple(indent, pick(['\\[\n  a = b\n\\]', '$$\n  a  =  b\n$$', 'Text \\[ x \\] more text.', 'Before $$ y $$ after.', '\\[\n  x\n  \\] and text'])).map(([i, s]) => i + s) },
@@ -97,4 +103,6 @@ export const settingsArb = fc.record({
   indent: pick([2, 2, 0, 4, 1]),
   overflow: pick(['break', 'keep'] as const),
   indentStyle: pick(['space', 'space', 'space', 'tab'] as const),
+  braceIndent: pick([true, true, true, false]),
+  itemIndent: pick(['hanging', 'hanging', 'nested'] as const),
 });

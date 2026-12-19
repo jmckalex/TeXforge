@@ -198,10 +198,12 @@ export function structureOf(host: EngineHost): Structure {
     if (key!.endsWith('@cref') || key!.startsWith('tocindent')) continue;
     const v = args(value!, 0, 5).args;
     const l: Structure['labels'][number] = { key: key!, text: plainTitle(unbrace(v[0] ?? '')), page: plainTitle(unbrace(v[1] ?? '')) };
-    const anchor = v[3];
+    const anchor = v[3] ? unbrace(v[3]).trim() : '';
     if (anchor) {
       const k = /^([A-Za-z]+)[.*]/.exec(anchor);
       if (k) l.kind = k[1]!;
+      // the name of its destination (a hover preview of a reference finds the label's place by it)
+      l.anchor = anchor;
     }
     labels.push(l);
   }

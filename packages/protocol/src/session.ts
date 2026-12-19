@@ -80,6 +80,18 @@ export interface FilesChanged {
   changes: FileChange[];
 }
 
+/**
+ * Project files another program may have changed, made or deleted on disk, as the client's watcher
+ * of the project folder saw them (docs/03 §2). Only files the client has not sent: an edited file
+ * is the client's, and its changes come as `files`. The session reads again those it has read (or
+ * looked for, or whose folder it listed) and treats a difference as an edit; the others cost
+ * nothing, so the client need not know which files the document reads.
+ */
+export interface DiskChanged {
+  type: 'disk';
+  files: FileId[];
+}
+
 /** What the user is looking at. Drives priority only; never correctness. */
 export interface View {
   type: 'view';
@@ -98,7 +110,7 @@ export type Request =
   | { type: 'resource'; objects: number[] }
   | { type: 'clear-cache' };
 
-export type ClientMessage = OpenProject | FilesChanged | View | Request;
+export type ClientMessage = OpenProject | FilesChanged | DiskChanged | View | Request;
 
 // ---------------------------------------------------------------- session → client
 
@@ -217,7 +229,11 @@ export interface Status {
 export interface Structure {
   type: 'structure';
   outline: Array<{ level: number; title: string; page: number; file?: FileId; line?: number }>;
-  labels: Array<{ key: string; text: string; page: string; kind?: string }>;
+  /**
+   * From the `.aux` file's `\newlabel`s: the printed number, the printed page, and with hyperref
+   * the anchor (`equation.2.3`), the name of the label's destination, and its kind (`equation`).
+   */
+  labels: Array<{ key: string; text: string; page: string; kind?: string; anchor?: string }>;
   citations: Array<{ key: string; label?: string }>;
   /** Every project file the document reads. */
   inputs: FileId[];

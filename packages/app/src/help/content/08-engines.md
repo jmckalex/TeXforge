@@ -8,7 +8,7 @@ You do not start a build: the document is typeset when the project opens and aga
 
 - The engine keeps checkpoints as it runs. After a change it goes back to the latest checkpoint before the first place the change makes a difference and runs on from there. Editing chapter 7 of a book does not typeset chapters 1 to 6 again.
 - Passes, BibTeX, biber and makeindex run when they are needed, as latexmk would run them, and only the part of the document that read what they wrote is typeset again ([Bibliographies and indexes](#bibliographies)).
-- Files outside the project that the document reads, such as a shared `.bib`, are watched, and a change to one brings the pages up to date.
+- Files the document reads, in the project or outside it, are watched: when another program changes one, such as a `.bib` your reference manager exports, the pages are brought up to date ([Multi-file documents](#multi-file-documents)).
 - Images are included as usual: JPEG, PNG and PDF figures. When a figure is made again on disk, by a plotting script say, the document is typeset again from the page where it appears.
 
 [[Typeset → Typeset from Scratch]] throws away everything typeset so far (checkpoints, the `.aux`, `.toc`, `.bbl` and other files TeX wrote) and starts again from the first line, with the text as it stands in the editor. It also looks at your TeX Live again, so a package you have just installed is found. The prepared format and font caches are kept.

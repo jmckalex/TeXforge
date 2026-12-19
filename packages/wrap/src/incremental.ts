@@ -105,11 +105,12 @@ function sentenceAfterTyping(w: Wrapper, at: number, cursor: number): Change[] {
   if (j > 0) {
     const g = model.gaps[j - 1]!;
     if (g.nl < 0 && g.sentenceEnd) {
-      const d: Decision = { gap: j - 1, act: 'break', level: model.level.sent };
+      const level = model.level.sent + g.brace;
+      const d: Decision = { gap: j - 1, act: 'break', level };
       const c = minimalChange(text, g.s, g.e, gapText(text, g, d, ind));
       if (c) out.push(c);
       lineFirst = j;
-      startCol = ind.width(model.level.sent);
+      startCol = ind.width(level);
     }
   }
   // overflow = "break": a line grown past the column is broken (never joined)

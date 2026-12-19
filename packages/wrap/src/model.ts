@@ -32,6 +32,12 @@ export interface Gap {
   sentenceEnd: boolean;
   /** The word after the gap begins a sentence (sets the indentation after a forced break). */
   startsSentence: boolean;
+  /**
+   * Brace indentation (docs/09 §4.1): the levels a line beginning after this gap gets on top of
+   * its block's, one for each brace opened earlier in the block and still open, less the closing
+   * braces the line begins with. 0 when the setting is off, with `indent = 0`, and in comments.
+   */
+  brace: number;
 }
 
 export interface BlockModel {
@@ -93,6 +99,9 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
 
   let balanced = true;
   const frames: Frame[] = [];
+  /** Brace frames (not brackets) in `frames`. */
+  let braces = 0;
+  const braceIndent = settings.braceIndent && settings.indent > 0;
   let math = 0;
   let textMathDepth = 0;
   let unbreak = 0;
@@ -166,9 +175,17 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
     mathBlocked.push(inFormula && !other && !forced);
     structuralAfter.push(structuralNext);
     prevLexOfGap.push(p);
+    // the braces open before the next word, less the `}` it begins with (a line that begins by
+    // closing a group is at the level of what holds the group)
+    let brace = 0;
+    if (braceIndent && braces > 0) {
+      let closers = 0;
+      for (let j = nextIndex; j < to && lexemes[j]!.k === 'cb' && !lexemes[j]!.glue; j++) closers++;
+      brace = Math.max(0, braces - closers);
+    }
     gaps.push({
       s: gapStart, e: next.s, nl, canBreak: !inFormula && !other && !forced, forced, keepTrailing,
-      sentenceEnd: false, startsSentence: false,
+      sentenceEnd: false, startsSentence: false, brace,
     });
     if (inFormula) formulaGaps.push(gaps.length - 1);
   };
@@ -232,6 +249,7 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
           else if (bracket) kind = 'opt';
           else if (cmd !== null && PARAGRAPH_ARG_COMMANDS.has(cmd)) kind = 'para';
           frames.push({ kind, bracket, math, cmd });
+          if (!bracket) braces++;
           if (kind === 'unbreak') unbreak++;
           if (kind === 'opt') optDepth++;
           if (kind === 'textmath') { textMathDepth++; math = 0; }
@@ -244,6 +262,7 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
           if (bracket && (top === undefined || !top.bracket)) { chainAlive = false; break; } // running text
           if (top === undefined || top.bracket !== bracket) { balanced = false; chainAlive = false; break; }
           frames.pop();
+          if (!bracket) braces--;
           if (top.kind === 'unbreak') unbreak--;
           if (top.kind === 'opt') optDepth--;
           if (top.kind === 'textmath') { textMathDepth--; math = top.math; }
@@ -313,6 +332,15 @@ function textModel(sc: Scan, block: Block, settings: WrapSettings, rules: Senten
       mathBlocked[i] = false;
       if (g.nl >= 0) g.forced = true;
     }
+  }
+
+  // A caption's block (docs/09 §3.2) ends with the line on which the caption's arguments end, and
+  // begins with the command: no break between the command and its arguments, nor after them, so
+  // that the block keeps its first and last lines.
+  const cap = block.caption;
+  if (cap !== undefined) {
+    const between = new Set(cap.between);
+    for (const g of gaps) if (g.s >= cap.end || between.has(g.s)) g.canBreak = false;
   }
 
   // sentence ends
@@ -405,7 +433,7 @@ function commentModel(sc: Scan, block: Block, settings: WrapSettings, rules: Sen
         const kept = settings.keepMarkedBreaks && pendingNl > gapStart && text[pendingNl - 1] === KEPT_BREAK;
         gaps.push({
           s: gapStart, e: s, nl: pendingNl, canBreak: (pendingNl >= 0 || !nonProse) && !kept, forced: kept,
-          keepTrailing: kept, sentenceEnd: false, startsSentence: false,
+          keepTrailing: kept, sentenceEnd: false, startsSentence: false, brace: 0,
         });
       }
       words.push({ s, e });

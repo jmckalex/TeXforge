@@ -21,6 +21,7 @@ import { stepZoom, type Spread, type ZoomMode } from './viewer/layout.ts';
 import { ThumbnailStrip } from './viewer/layout/thumbnails.ts';
 import type { PreviewViewApi, PreviewViewState } from './viewer/layout/view-state.ts';
 import type { PageLink } from './viewer/links.ts';
+import { NIGHT_FILTER, Peek, type PeekAnswer, type PeekRequest } from './viewer/peek.ts';
 import { defaultWorkerCount, WorkerPool, type RasterPool } from './viewer/pool.ts';
 import { ProgressPanel, type PagesShown, type ProgressView } from './viewer/progress.ts';
 import { isMac, ViewerView } from './viewer/view.ts';
@@ -102,11 +103,25 @@ export interface PreviewPaneLike {
   hitTop(page: number, rect: readonly [number, number, number, number]): number | null;
   /** What to show while no page is: a spinner and words, a failure, a quiet line, or nothing (viewer/progress.ts). */
   progress?(view: ProgressView | null): void;
+  /**
+   * A picture of a reference's target, cut from its page, for a hover preview elsewhere (the
+   * editor's; viewer/peek.ts): found by a destination, the label's source lines or a forward-search
+   * hit; or why there is none.
+   */
+  peek?(request: PeekRequest): Promise<PeekAnswer>;
+  /** Where the view is: the page (0-based) at its top and the view's top left on it, in points; null with no page. */
+  place?(): { page: number; x: number; y: number } | null;
+  /**
+   * Go back to a place from an earlier session: at once if its page is there, else as soon as it
+   * arrives, unless the user scrolls or the viewer moves the view first.
+   */
+  restorePlace?(place: { page: number; x: number; y: number }): void;
 }
 
 export const RASTER_WORKER_FILE = 'raster-worker.js';
 export { viewStateOf, type PreviewViewApi, type PreviewViewState } from './viewer/layout/view-state.ts';
 export type { PagesShown, ProgressAction, ProgressView } from './viewer/progress.ts';
+export type { PeekAnswer, PeekPicture, PeekRequest } from './viewer/peek.ts';
 
 export function createPreviewPane(host: PreviewPaneHost, options: PreviewPaneOptions = {}): PreviewPaneLike {
   return new PreviewPane(host, options);
@@ -121,6 +136,8 @@ export interface ViewerDebug {
   readyWorkers(): number;
   /** Sends a message to the session through the shell, as the pane does (tests). */
   send(message: View | Request): void;
+  /** The hover previews' pictures (tests and measurements read how many are kept). */
+  peek: Peek;
 }
 
 function button(label: string, title: string, onClick: () => void, testId?: string): HTMLButtonElement {
@@ -157,6 +174,8 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
   #thumbsButton: HTMLButtonElement | null = null;
   readonly #viewListeners = new Set<(s: PreviewViewState) => void>();
   #lastViewKey = '';
+  /** Pictures of targets for hover previews (viewer/peek.ts). */
+  #peek: Peek | null = null;
 
   constructor(host: PreviewPaneHost, options: PreviewPaneOptions) {
     this.#host = host;
@@ -216,10 +235,11 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       horizontalLock: this.#options.horizontalLock,
     });
     this.#controller = controller;
+    this.#peek = new Peek(controller, { mapLine: this.#options.mapLine ?? this.#host.mapLine, dpr: () => this.#view.dpr() });
     this.#inspector = new Inspector(controller.model);
     this.#root.append(this.#inspector.element);
     this.#view.scroller.addEventListener('keydown', (ev) => this.#key(ev));
-    const debug: ViewerDebug = { controller, view: this.#view, metrics: controller.metrics, workers: size, readyWorkers: () => this.#ready, send: (m) => this.#host.send(m) };
+    const debug: ViewerDebug = { controller, view: this.#view, metrics: controller.metrics, workers: size, readyWorkers: () => this.#ready, send: (m) => this.#host.send(m), peek: this.#peek };
     Object.defineProperty(this.#root, 'texforgeViewer', { value: debug });
     this.#strip = new ThumbnailStrip({ pool: this.#pool, controller, pick: (i) => this.#controller.goTo(i, 0, 0) });
     body.prepend(this.#strip.element);
@@ -253,7 +273,10 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     // The arrival time first, and the controller before anything else: on the keystroke path the
     // page goes to its worker within this call.
     const arrivedAt = now();
+    const epoch = this.#controller.model.epoch;
     this.#controller.receive(message, arrivedAt);
+    // pictures of pages typeset again are not shown again
+    if (this.#controller.model.epoch !== epoch || message.type === 'page') this.#peek?.prune();
     if (message.type === 'page' || message.type === 'invalidated') this.#strip?.pageArrived();
     this.#inspector.receive(message);
     this.#queueToolbar();
@@ -324,6 +347,16 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     this.#controller.goTo(index, 0, 0);
   }
 
+  place(): { page: number; x: number; y: number } | null {
+    const p = this.#controller.place;
+    return p ? { page: p.index, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 } : null;
+  }
+
+  restorePlace(place: { page: number; x: number; y: number }): void {
+    this.#controller.restorePlace({ index: place.page, x: place.x, y: place.y });
+    this.#queueToolbar();
+  }
+
   async locate(index: number, text: string): Promise<boolean> {
     return (await this.#controller.locate(index, text, 'last')) !== null;
   }
@@ -348,7 +381,16 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     this.#progress.set(view);
   }
 
+  async peek(request: PeekRequest): Promise<PeekAnswer> {
+    if (!this.#peek) return { ok: false, reason: 'no-pages' };
+    const a = await this.#peek.peek(request);
+    // in the night theme (viewer.css `.night .tfv-layers`) the picture looks as the pages do
+    if (a.ok) a.canvas.style.filter = this.#root?.closest('.night') ? NIGHT_FILTER : '';
+    return a;
+  }
+
   dispose(): void {
+    this.#peek?.clear();
     this.#progress.dispose();
     this.#strip?.dispose();
     this.#viewListeners.clear();

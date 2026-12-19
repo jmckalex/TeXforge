@@ -207,6 +207,48 @@ export const rewrapFile: StateCommand = ({ state, dispatch }) => {
   return dispatchChanges(state, dispatch, formatChanges(state.doc.toString(), s));
 };
 
+/**
+ * Re-indent Lines, and Tab as AUCTeX's (docs/09 §6): each line a selection touches gets the
+ * indentation the wrap engine gives it there (`indentationFor`: its level, items and braces, as
+ * a rewrap would indent it, its line breaks kept); a cursor in a line's indentation moves to
+ * its text, any other position stays with the text. Lines the engine leaves alone (protected
+ * and verbatim regions, frozen lines; hard wrap off; a file the wrapper refuses) keep theirs.
+ * False when every line is such a line, so that Tab falls through to indenting by a unit.
+ * Not a typed edit: the hard-wrap filter leaves it as it is.
+ */
+export const reindentLines: StateCommand = ({ state, dispatch }) => {
+  if (state.facet(wrapSettings).mode === 'off') return false;
+  const idx = wrapIndexOf(state);
+  const doc = state.doc;
+  const want = new Map<number, string | null>();
+  for (const r of state.selection.ranges) {
+    const first = doc.lineAt(r.from).number;
+    let last = doc.lineAt(r.to).number;
+    // a selection that ends at the start of a line does not take that line
+    if (last > first && doc.line(last).from === r.to) last--;
+    for (let n = first; n <= last; n++) if (!want.has(n)) want.set(n, idx.indentationFor(doc.line(n).from));
+  }
+  if ([...want.values()].every((v) => v === null)) return false;
+  const changes: ChangeSpec[] = [];
+  for (const [n, ind] of want) {
+    if (ind === null) continue;
+    const line = doc.line(n);
+    const own = /^[ \t]*/.exec(line.text)![0];
+    if (own !== ind) changes.push({ from: line.from, to: line.from + own.length, insert: ind });
+  }
+  const set = state.changes(changes);
+  const ranges = state.selection.ranges.map((r) => {
+    if (!r.empty) return r.map(set);
+    const line = doc.lineAt(r.head);
+    const ind = want.get(line.number);
+    const own = /^[ \t]*/.exec(line.text)![0].length;
+    if (ind === null || ind === undefined || r.head - line.from > own) return r.map(set);
+    return EditorSelection.cursor(set.mapPos(line.from, -1) + ind.length);
+  });
+  dispatch(state.update({ changes: set, selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: 'indent', scrollIntoView: true }));
+  return true;
+};
+
 const BEGIN_AT_END = /\\begin\s*\{([^{}\\%]+)\}(?:\s*(?:\[[^\]\n]*\]|\{[^{}\n]*\}))*[ \t]*$/;
 
 /**
@@ -491,6 +533,9 @@ const rulerLayer = layer({
     const content = view.contentDOM.getBoundingClientRect();
     const lineLeft = first ? first.left : content.left;
     const left = lineLeft - base.left + view.scrollDOM.scrollLeft + s.column * view.defaultCharacterWidth;
+    // soft wrap: past the right edge of the text the ruler would only widen the scroller (lines
+    // break before the column there anyway)
+    if (view.lineWrapping && left > content.right - base.left + view.scrollDOM.scrollLeft) return [];
     return [new RectangleMarker('cm-tf-ruler', left, 0, null, Math.max(view.contentHeight, view.scrollDOM.clientHeight))];
   },
 });

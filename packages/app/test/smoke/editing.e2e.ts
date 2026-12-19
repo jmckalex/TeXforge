@@ -12,6 +12,21 @@
  *                break and fills the rest; text typed after the ↵ goes before it; Backspace at the
  *                start of the next line takes it; Edit → Keep Line Break marks and unmarks; Project →
  *                Hard Wrap → Keep Typed Line Breaks turns it off and on (settings.json).
+ *   tab          Tab re-indents as AUCTeX's does (editor.tabReindents, on by default): a mis-indented
+ *                \item goes to its list's level and the cursor from its indentation to its text; an
+ *                item's continuation goes one step in, the cursor staying with the text; with a
+ *                selection, every line it touches; Tab in an insertion's field still moves to the
+ *                next field; turned off (as the Settings window writes it), Tab indents by a unit,
+ *                at once, and turned on again re-indents.
+ *   braces       A long \footnote{…} typed in fill mode: its continuation lines go two spaces
+ *                deeper (brace indentation, on by default), the text after its `}` back at the
+ *                paragraph's level, the same as Rewrap Paragraph gives; a line inside it has the
+ *                soft wrap's hanging indent as wide as its own.
+ *   soft wrap    On by default: a long indented line takes several rows and nothing scrolls
+ *                sideways; its later rows start under its text (the hanging indent), a click in
+ *                that indent and ⌘← / ↓ work by rows; View → Soft Wrap turns it off (one row, a
+ *                sideways scroll, settings.json) and on again; the text is the same, and so is
+ *                the file once saved.
  *
  *   npm run e2e:editing -w @texforge/app
  */
@@ -57,6 +72,15 @@ async function option(key: string, code: string, keyCode: number, unmodified: st
   await cdp.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
 }
 
+/** A long, indented line: soft wrap shows it on several rows, each under its text. */
+const LONG_ITEM = `  \\item Soft wrap ${'shows this item on several rows of the pane, each row after the first under the text of the item, '.repeat(3).trim()}`;
+
+/** Lines for Tab to re-indent: a mis-indented \item, an item's continuation, a quotation. */
+const TAB_LINES = [
+  '\\begin{enumerate}', '      \\item Tab puts this item at the level of its list.', '\\item A second item', 'whose text goes on.', '\\end{enumerate}',
+  '', '\\begin{quote}', 'Quoted line one.', '        Quoted line two.', '\\end{quote}',
+].join('\n');
+
 const PARAGRAPH = [
   'The 1957 film is not only a famous courtroom drama,',
   'but a frequently cited example of how deliberation benefits group decisions. The film has a racial element to the deliberation, the film is silent as to the',
@@ -69,7 +93,7 @@ before(async () => {
   const paper = path.join(tmp, 'paper');
   const filler = Array.from({ length: 150 }, (_, i) => `Paragraph ${i + 1} of plain running text.`).join('\n\n');
   await mkdir(paper, { recursive: true });
-  await writeFile(path.join(paper, 'main.tex'), ['\\documentclass{article}', '\\begin{document}', PARAGRAPH, '', filler, '\\end{document}', ''].join('\n'));
+  await writeFile(path.join(paper, 'main.tex'), ['\\documentclass{article}', '\\begin{document}', PARAGRAPH, '', TAB_LINES, '', filler, '', '\\begin{itemize}', LONG_ITEM, '\\end{itemize}', '\\end{document}', ''].join('\n'));
   a = await App.launch({ userData: path.join(tmp, 'user-data'), settings: { editor: { autosave: 'off', wrap: { mode: 'fill', column: 80 }, spellcheck: false } } });
   await a.path('open-folder', paper);
   await a.clickMenu('open-folder');
@@ -232,4 +256,197 @@ test('a typed `$` pair is an inline formula, not `$$`; `$$` typed on purpose is 
   await ed(a.page, (e, x: number) => e.select(x, x + 4), at);
   await a.page.keyboard.press('Backspace');
   await waitUntil('back as it was', async () => (await text()) === start, 5000);
+});
+
+test('braces: a long footnote typed in fill mode is indented inside its braces, the text after it is not', async () => {
+  const p = a.page;
+  const start = await text();
+  const at = start.indexOf('Paragraph 9 of plain running text.') + 'Paragraph 9 of plain running text.'.length;
+  const note = 'The note runs on for long enough that the wrapper has to break it over several lines of the file, which it does at the column, as for any other text of the paragraph.';
+  const after = 'And the paragraph goes on after the note, with enough words to need a line of its own.';
+  await cursorAt(at);
+  // `{` closes itself, and the `}` typed at the end steps over the one it put there
+  await p.keyboard.type(` See the note.\\footnote{${note}} ${after}`);
+  await waitUntil('typed', async () => (await text()).includes('own.\n\nParagraph 10 '), 10_000);
+  const t = await text();
+  const from = t.lastIndexOf('\n', at) + 1;
+  const to = t.indexOf('\n\nParagraph 10 ');
+  const lines = t.slice(from, to).split('\n');
+  const open = lines.findIndex((l) => l.includes('\\footnote{'));
+  const close = lines.findIndex((l) => l.includes('}'));
+  assert.ok(open === 0 && close >= 2, `the note over several lines:\n${lines.join('\n')}`);
+  for (const l of lines.slice(1, close + 1)) assert.match(l, /^  \S/, `inside the note, two spaces deeper: ${JSON.stringify(l)}`);
+  assert.ok(close < lines.length - 1, 'the text after the note goes on to a line of its own');
+  for (const l of lines.slice(close + 1)) assert.match(l, /^\S/, `after the note, the paragraph's level: ${JSON.stringify(l)}`);
+  assert.ok(lines.every((l) => l.length <= 80), 'within the column');
+  assert.equal(rewrapped(t, at), t, 'as Rewrap Paragraph would leave it');
+  // soft wrap's hanging indent for a line inside the note: as wide as its two spaces
+  const inside = lines[1]!;
+  const hang = await p.getByTestId('editor-text').evaluate((el, l) => {
+    const line = [...el.querySelectorAll('.cm-line')].find((x) => x.textContent === l);
+    return line ? { hang: line.classList.contains('cm-tf-hang'), width: (line as HTMLElement).style.getPropertyValue('--tf-hang') } : null;
+  }, inside);
+  assert.deepEqual(hang, { hang: true, width: '2ch' });
+  // back as it was
+  await ed(p, (e, x: [number, number]) => e.select(x[0], x[1]), [at, to]);
+  await p.keyboard.press('Backspace');
+  await waitUntil('back as it was', async () => (await text()) === start, 5000);
+});
+
+test('Tab re-indents as AUCTeX does: the cursor to the text, every line of a selection; a field keeps Tab; off, the old Tab', async () => {
+  const p = a.page;
+  const start = await text();
+  const lineWith = (t: string, s: string): string => t.split('\n').find((l) => l.includes(s))!;
+  const setTab = async (on: boolean): Promise<void> => {
+    await p.evaluate((x) => (window as never as { texforge: { settings: { set(v: unknown): Promise<unknown> } } }).texforge.settings.set({ editor: { tabReindents: x } }), on);
+    await waitUntil('written to settings.json', async () => JSON.parse(await readFile(path.join(a.userData, 'settings.json'), 'utf8')).editor?.tabReindents === on, 5000);
+    await waitUntil('the pane has it', async () => (await ed(p, (e) => e.config().tabReindents)) === on, 5000);
+  };
+  assert.equal(await ed(p, (e) => e.config().tabReindents), true, 'on by default');
+
+  // a mis-indented \item, the cursor in its indentation: at its list's level, the cursor at its text
+  const item = start.indexOf('      \\item Tab puts');
+  await cursorAt(item + 2);
+  await p.keyboard.press('Tab');
+  await waitUntil('the item re-indented', async () => lineWith(await text(), 'Tab puts') === '\\item Tab puts this item at the level of its list.', 5000);
+  assert.equal(await cursor(), item, 'the cursor moved to the text');
+  // an item's continuation, the cursor in its text: one step in, the cursor with the text
+  let t = await text();
+  const cont = t.indexOf('whose text goes on.');
+  await cursorAt(cont + 'whose '.length);
+  await p.keyboard.press('Tab');
+  await waitUntil('the continuation re-indented', async () => lineWith(await text(), 'whose text') === '  whose text goes on.', 5000);
+  assert.equal(await cursor(), cont + 2 + 'whose '.length, 'the cursor stayed with the text');
+  // a selection over two lines of the quotation: both
+  t = await text();
+  await ed(p, (e, x: [number, number]) => e.select(x[0], x[1]), [t.indexOf('Quoted line one.') + 3, t.indexOf('Quoted line two.') + 6]);
+  await p.getByTestId('editor-text').focus();
+  await p.keyboard.press('Tab');
+  await waitUntil('both lines re-indented', async () => (await text()).includes('\\begin{quote}\n  Quoted line one.\n  Quoted line two.\n\\end{quote}'), 5000);
+
+  // in an insertion's fields Tab still moves to the next field
+  t = await text();
+  await cursorAt(t.indexOf('Quoted line two.') + 'Quoted line two.'.length);
+  await p.keyboard.type(' ');
+  await p.keyboard.press('Control+Meta+/');
+  await waitUntil('\\frac{}{}', async () => (await text()).includes('Quoted line two. \\frac{}{}'), 5000);
+  await p.keyboard.type('a');
+  await p.keyboard.press('Tab');
+  await p.keyboard.type('b');
+  await waitUntil('Tab went to the second field', async () => (await text()).includes('Quoted line two. \\frac{a}{b}\n'), 5000);
+  await p.keyboard.press('Escape');
+
+  // off, as the Settings window writes it: Tab indents by a unit, at once; on again, it re-indents
+  await setTab(false);
+  t = await text();
+  await cursorAt(t.indexOf('\\item Tab puts'));
+  await p.keyboard.press('Tab');
+  await waitUntil('off: indented by a unit', async () => lineWith(await text(), 'Tab puts') === '  \\item Tab puts this item at the level of its list.', 5000);
+  await setTab(true);
+  t = await text();
+  await cursorAt(t.indexOf('\\item Tab puts'));
+  await p.keyboard.press('Tab');
+  await waitUntil('on: at its list’s level again', async () => lineWith(await text(), 'Tab puts') === '\\item Tab puts this item at the level of its list.', 5000);
+
+  // back as it was, by Undo: each Tab is one step
+  await p.getByTestId('editor-text').focus();
+  for (let i = 0; i < 20 && (await text()) !== start; i++) {
+    await p.keyboard.press('Meta+z');
+    await sleep(100);
+  }
+  assert.equal(await text(), start, 'undone');
+});
+
+test('soft wrap: a long line on several rows under its text, no sideways scroll; View → Soft Wrap turns it off and on, the text unchanged', async () => {
+  const p = a.page;
+  const start = await text();
+  const from = start.indexOf(LONG_ITEM);
+  const to = from + LONG_ITEM.length;
+  /** The item's line and a one-row line beside it, the scroller, and where the item's rows start. */
+  const geometry = (): Promise<{ height: number; row: number; scrollWidth: number; clientWidth: number; hang: boolean; textX: number; rowX: number; row2: number; left: number; row2Y: number }> =>
+    p.getByTestId('editor-text').evaluate((el, [f, t]) => {
+      type Assist = { coords(pos: number): { x: number; y: number } | null };
+      const assist = (el as HTMLElement & { texforgeAssist: Assist }).texforgeAssist;
+      const lines = [...el.querySelectorAll('.cm-line')];
+      const item = lines.find((l) => (l.textContent ?? '').startsWith('  \\item Soft wrap'))!;
+      const one = lines.find((l) => l.textContent === '\\begin{itemize}')!;
+      const s = el.closest('.cm-scroller')!;
+      // the first position of the item's second row: the first whose row is lower than the text's
+      const text0 = assist.coords(f + 2)!;
+      let q = f + 2;
+      while (q < t && assist.coords(q)!.y <= text0.y + 2) q++;
+      const r2 = assist.coords(q)!;
+      return {
+        height: item.getBoundingClientRect().height, row: one.getBoundingClientRect().height, scrollWidth: s.scrollWidth, clientWidth: s.clientWidth,
+        hang: item.classList.contains('cm-tf-hang'), textX: text0.x, rowX: r2.x, row2: q, left: item.getBoundingClientRect().left, row2Y: r2.y,
+      };
+    }, [from, to] as const);
+
+  assert.equal((await a.menuItem('cmd:view.soft-wrap'))?.checked, true, 'on by default');
+  assert.equal(await ed(p, (e) => e.config().softWrap), true);
+  // scrolled to it: the line before it drawn too (the cursor's line is drawn wherever the view
+  // is); asked again while the window settles after opening, which can put the view back
+  const inView = (): Promise<boolean> =>
+    p.getByTestId('editor-text').evaluate((el) => [...el.querySelectorAll('.cm-line')].some((l) => l.textContent === '\\begin{itemize}'));
+  for (let i = 0; ; i++) {
+    await cursorAt(from + 2);
+    const shown = await waitUntil('the item in view', inView, 1500).then(() => true, () => false);
+    if (shown) break;
+    if (i === 4) throw new Error('the item never came into view');
+  }
+  // its first rows in the middle of the pane, so that the second row can be clicked
+  await p.getByTestId('editor-text').evaluate((el, x) => (el as HTMLElement & { texforgeAssist: { show(pos: number): void } }).texforgeAssist.show(x), from);
+  await sleep(300);
+  const on = await geometry();
+  assert.ok(on.height > 2.5 * on.row, `the item takes several rows (${on.height} against a row of ${on.row})`);
+  assert.ok(on.scrollWidth <= on.clientWidth, `nothing scrolls sideways (${on.scrollWidth} in ${on.clientWidth})`);
+  assert.ok(on.hang, 'the item has its hanging indent');
+  assert.ok(Math.abs(on.rowX - on.textX) < 1, `its second row starts under its text (${on.rowX} against ${on.textX})`);
+  assert.ok(on.row2 > from + 2 && on.row2 < to);
+
+  // a click in the indent of the second row puts the cursor at that row's start
+  await p.mouse.click(on.left + 3, on.row2Y);
+  await waitUntil('the cursor at the second row', async () => (await cursor()) === on.row2, 5000).catch(async (e: Error) => {
+    throw new Error(`${e.message}: the cursor at ${await cursor()}, the row at ${on.row2}, the line at ${from}; clicked ${on.left + 3},${on.row2Y}`);
+  });
+  // ⌘← goes to the row's start, then the line's (CodeMirror's: its text first, then its very
+  // start); ↓ moves by a row, not to the next line
+  await cursorAt(on.row2 + 4);
+  await p.keyboard.press('Meta+ArrowLeft');
+  assert.equal(await cursor(), on.row2, '⌘←: the start of the row');
+  await p.keyboard.press('Meta+ArrowLeft');
+  assert.equal(await cursor(), from + 2, `⌘← again: the start of the line's text (the row starts at ${on.row2})`);
+  await p.keyboard.press('Meta+ArrowLeft');
+  assert.equal(await cursor(), from, '⌘← a third time: the start of the line');
+  await cursorAt(from + 4);
+  await p.keyboard.press('ArrowDown');
+  const down = await cursor();
+  assert.ok(down > from + 4 && down < to, `↓ stays in the line, a row lower (${down})`);
+
+  // View → Soft Wrap: off, written to settings.json; the line is one row and scrolls sideways
+  await a.clickMenu('cmd:view.soft-wrap');
+  await waitUntil('written to settings.json', async () => JSON.parse(await readFile(path.join(a.userData, 'settings.json'), 'utf8')).editor?.softWrap === false, 5000);
+  await waitUntil('the editor follows', async () => (await ed(p, (e) => e.config().softWrap)) === false, 5000);
+  await waitUntil('the menu says off', async () => (await a.menuItem('cmd:view.soft-wrap'))?.checked === false, 5000);
+  await sleep(300);
+  const off = await geometry();
+  assert.ok(off.height < 1.5 * off.row, `one row (${off.height} against ${off.row})`);
+  assert.ok(off.scrollWidth > off.clientWidth, 'the line scrolls sideways');
+  assert.equal(off.hang, false, 'no hanging indent without soft wrap');
+  assert.equal(await text(), start, 'the text is as it was');
+
+  // on again
+  await a.clickMenu('cmd:view.soft-wrap');
+  await waitUntil('on in settings.json', async () => JSON.parse(await readFile(path.join(a.userData, 'settings.json'), 'utf8')).editor?.softWrap === true, 5000);
+  await waitUntil('the editor follows', async () => (await ed(p, (e) => e.config().softWrap)) === true, 5000);
+  await sleep(300);
+  const again = await geometry();
+  assert.ok(again.height > 2.5 * again.row && again.scrollWidth <= again.clientWidth && again.hang, 'wrapped again');
+  assert.equal(await text(), start, 'the text is as it was');
+
+  // saved: the file holds the text as it was, its long line whole
+  await a.clickMenu('save');
+  const file = path.join(tmp, 'paper', 'main.tex');
+  await waitUntil('saved', async () => (await readFile(file, 'utf8')) === start, 10_000);
+  assert.ok((await readFile(file, 'utf8')).includes(`\n${LONG_ITEM}\n`), 'the long line is one line in the file');
 });

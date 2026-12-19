@@ -96,6 +96,7 @@ export class StubSession implements SessionHost {
           }
         });
         break;
+      case 'disk': // the stub does not look at the disk again
       case 'view':
         break; // priority only; the stub has none
       case 'settle':

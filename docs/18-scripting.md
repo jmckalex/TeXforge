@@ -258,7 +258,9 @@ understood when importing: `context "math()"` → `math`, `"not math()"` →
 
 Mathematics, comments and verbatim come from the editor's LaTeX tokeniser
 (`editor/src/latex.ts`): its state at the cursor, the same that colours
-mathematics. Environments come from its `\begin`/`\end` tokens, so comments
+mathematics, except that the cursor's own line is never a blank line for
+being of spaces only (the indented empty line of `dm`'s field is mathematics;
+docs/09 §7). Environments come from its `\begin`/`\end` tokens, so comments
 and verbatim are skipped as the colouring skips them. Before
 `\begin{document}` is the same token. Packages come from the session's
 document facts.
@@ -284,6 +286,10 @@ constructs keep working as before:
   from where they were.
 - **Leaving.** Esc, or moving the cursor out of the current field, ends the
   fields; reaching `$0` ends them.
+- **Unfinished.** While a field is unfilled (empty, or still its default
+  text) the window does not show the errors the session finds in the
+  snippet's lines and the rest of their paragraph; they show if the fields
+  end with it unfilled (docs/09 §7, Diagnostics).
 
 ## 5. Expanding
 

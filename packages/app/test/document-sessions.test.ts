@@ -235,6 +235,34 @@ describe('DocumentSessions', () => {
     expect(a.sent.filter((m) => m.type === 'files')).toHaveLength(1);
   });
 
+  it('tells a hidden session of files changed on disk (`disk`) when shown, after its edits, once', () => {
+    const { sessions, links } = setup();
+    sessions.show(doc('a.tex'));
+    const a = links.get(0)!;
+    a.port();
+    sessions.show(doc('b.tex'));
+    const b = links.get(1)!;
+    b.port();
+    sessions.send({ type: 'disk', files: ['refs.bib', 'fig.png'] });
+    sessions.send({ type: 'files', changes: [{ file: 'shared.tex', version: 1, text: new Uint8Array([65]) }] });
+    sessions.send({ type: 'disk', files: ['refs.bib', 'chapter.tex'] });
+    expect(b.sent.filter((m) => m.type === 'disk')).toHaveLength(2);
+    expect(a.sent.filter((m) => m.type === 'disk' || m.type === 'files')).toHaveLength(0);
+    sessions.show(doc('a.tex'));
+    const told = a.sent.filter((m) => m.type === 'disk' || m.type === 'files').map((m) => m.type);
+    expect(told).toEqual(['files', 'disk']);
+    expect(a.sent.find((m) => m.type === 'disk')).toEqual({ type: 'disk', files: ['refs.bib', 'fig.png', 'chapter.tex'] });
+    sessions.show(doc('b.tex'));
+    sessions.show(doc('a.tex'));
+    expect(a.sent.filter((m) => m.type === 'disk')).toHaveLength(1);
+    // a session opened afresh reads the disk as it is: nothing kept for it
+    sessions.show(doc('b.tex'));
+    sessions.send({ type: 'disk', files: ['late.tex'] });
+    a.port('restart');
+    sessions.show(doc('a.tex'));
+    expect(a.sent.filter((m) => m.type === 'disk')).toHaveLength(1);
+  });
+
   it(`keeps at most ${KEPT_DOCUMENTS}: the one shown least recently goes, and its slot is used again`, () => {
     const { sessions, links, calls } = setup();
     for (let i = 0; i < KEPT_DOCUMENTS; i++) {

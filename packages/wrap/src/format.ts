@@ -68,13 +68,37 @@ export class Wrapper {
     return this.settings.indentStyle === 'tab' ? '\t'.repeat(l.level) : ' '.repeat(l.level * this.settings.indent);
   }
 
-  /** The level the first line of a run starting at `line` gets. */
+  /** The level the first line of a run starting at `line` gets (with its braces, docs/09 §4.1). */
   startLevel(model: BlockModel, line: number): number {
     const b = model.block;
     if (line === b.first) return model.level.first;
-    if (this.settings.mode === 'fill') return model.level.cont;
-    const w = model.lineFirstWord[line - b.first]!;
-    return model.gaps[w - 1]?.startsSentence ? model.level.sent : model.level.sentCont;
+    const g = model.gaps[model.lineFirstWord[line - b.first]! - 1];
+    const brace = g?.brace ?? 0;
+    if (this.settings.mode === 'fill') return model.level.cont + brace;
+    return (g?.startsSentence ? model.level.sent : model.level.sentCont) + brace;
+  }
+
+  /**
+   * Brace indentation for a blank line after line `x` (Return at the end of a line): the braces
+   * still open at the end of `x`, counted from the first line of its text or item block, or 0 if a
+   * brace there closes one opened before the block. As for the block's own lines, counted only
+   * outside comments, inline verbatim and one-line protected pieces, and only with `indent > 0`.
+   */
+  openBracesAfter(x: number): number {
+    const s = this.settings;
+    const line = this.sc.lines[x];
+    if (!s.braceIndent || s.indent === 0 || line === undefined || line.block < 0) return 0;
+    const b = this.sc.blocks[line.block]!;
+    if (b.kind === 'comment') return 0;
+    const lexemes = this.sc.lexemes;
+    let depth = 0;
+    for (let k = this.sc.lines[b.first]!.lexStart; k < line.lexEnd; k++) {
+      const l = lexemes[k]!;
+      if (l.glue) continue;
+      if (l.k === 'ob') depth++;
+      else if (l.k === 'cb' && --depth < 0) return 0;
+    }
+    return depth;
   }
 
   /** Changes that lay out lines `fromLine`..`toLine` of a block afresh. */
@@ -181,8 +205,9 @@ export function formatParagraph(text: string, pos: number, settings?: Partial<Wr
 /**
  * The indentation the line holding `pos` should have, or null if the wrapper leaves it
  * alone (protected and frozen lines, refused files, mode off). For the editor's Enter: a
- * new blank line gets the level of where it is (inside an item, one deeper than the item);
- * with `indent = 0` it copies the line above.
+ * new blank line gets the level of where it is (inside an item, one deeper than the item),
+ * and a level for each brace the paragraph above leaves open (`braceIndent`); with
+ * `indent = 0` it copies the line above.
  */
 export function indentationFor(text: string, pos: number, settings?: Partial<WrapSettings>): string | null {
   return indentationWith(new Wrapper(text, settings), pos);
@@ -199,7 +224,8 @@ export function indentationWith(w: Wrapper, pos: number): string | null {
       const above = x > 0 ? w.sc.lines[x - 1]! : null;
       return above === null ? '' : text.slice(above.start, above.content);
     }
-    return w.settings.indentStyle === 'tab' ? '\t'.repeat(l.level) : ' '.repeat(l.level * w.settings.indent);
+    const level = l.level + (x > 0 ? w.openBracesAfter(x - 1) : 0);
+    return w.settings.indentStyle === 'tab' ? '\t'.repeat(level) : ' '.repeat(level * w.settings.indent);
   }
   if (l.block >= 0) {
     const model = w.model(l.block);

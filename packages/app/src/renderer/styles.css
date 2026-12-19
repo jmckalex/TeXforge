@@ -836,3 +836,27 @@ button.primary {
 .sf-core[data-state='down'] {
   color: var(--warning);
 }
+
+/* The last session's pages are shown while the project is typeset again (last-pages.ts): a quiet mark while one is in view. */
+.preview-pane {
+  position: relative;
+}
+
+.last-session {
+  position: absolute;
+  right: 18px;
+  bottom: 12px;
+  z-index: 5;
+  padding: 2px 8px;
+  border-radius: 9px;
+  font: 11px var(--ui);
+  color: var(--muted);
+  background: var(--bg-pane);
+  border: 1px solid var(--line);
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.last-session[hidden] {
+  display: none;
+}

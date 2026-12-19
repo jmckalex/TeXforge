@@ -14,15 +14,19 @@ import { forEachDiagnostic } from '@codemirror/lint';
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
-import type { FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
+import type { Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
 import { settingsFromWrapTable, type WrapSettings } from '@texforge/wrap';
 import { FileBuffer } from './buffer.ts';
 import { describeFormat, type TextFormat } from './bytes.ts';
 import type { CompletionData } from './completion.ts';
 import { DiagnosticStore, lintSpec } from './diagnostics.ts';
+import { FieldHolds } from './field-hold.ts';
+import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
-  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, themeCompartment, wrapCompartment, wrapExtension, type KeymapName,
+  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, softWrapCompartment, themeCompartment, wrapCompartment, wrapExtension,
+  type KeymapName,
 } from './setup.ts';
+import { softWrap } from './soft-wrap.ts';
 import { primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, wrapStatus } from './wrap.ts';
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
@@ -31,6 +35,8 @@ import { EditorAssist, type AssistApi } from './assist/index.ts';
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
 import { insertSnippet, snippetConfig, type SnippetConfig } from './snippets/editor.ts';
 import { SnippetLibrary, type Snippet } from './snippets/library.ts';
+import { labelBlock, labelOffset, referencePreviewCompartment, referencePreviews, referencePreviewSource, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
+import { detailsOf, rowOf, type PackedBib } from './assist/bib.ts';
 
 /** The app's command keys (registry commands scoped to the editor), above the default keymap. */
 const commandKeysCompartment = new Compartment();
@@ -80,7 +86,44 @@ export interface EditorHost {
   closeTab?(file: FileId): void;
   /** Show a notice in the window's strip (editing assistance: a pasted image saved, Tidy Table's reason). */
   notice?(n: { id: string; tone: 'info' | 'warning' | 'error'; text: string; detail?: string; actions?: Array<{ label: string; run(): void; testId?: string }>; timeoutMs?: number }): void;
+  /**
+   * Diagnostics held while an insertion's fields were filled in are to be shown now (its fields
+   * ended with one unfilled; field-hold.ts): show the diagnostics again, asking `held` of each.
+   */
+  heldChanged?(): void;
+  /**
+   * A picture of a reference's target cut from the preview's page, for the hover preview over a
+   * `\ref` or a `\cite` (ref-preview.ts); or why there is none. Absent: previews say what the
+   * editor alone knows (a `.bib` entry, a label that is nowhere).
+   */
+  referencePreview?(request: ReferencePreviewRequest): Promise<ReferencePreviewAnswer>;
 }
+
+/** What the editor asks the shell for a hover preview of a reference (`EditorHost.referencePreview`). */
+export interface ReferencePreviewRequest {
+  kind: 'ref' | 'cite';
+  key: string;
+  /** Destination names to try, in order: the label's hyperref anchor (`equation.2.3`), `cite.<key>`. */
+  names: string[];
+  /** A citation's key: biblatex's destinations (`cite.0@<key>`) are found by it too. */
+  citeKey?: string;
+  /**
+   * Where the label is in the sources: the lines (1-based) of the environment around it or its
+   * heading, its own line, of `version` of the file (absent: as on disk), and its byte offset in
+   * what the session has (for a forward search).
+   */
+  source?: { file: FileId; from: number; to: number; line: number; version?: number; offset: number };
+  /** What the target is: an environment's or a heading's name, a hyperref anchor's kind, `cite`. */
+  what: string;
+  /** CSS pixels a point wanted; the most CSS pixels the picture may take. */
+  zoom: number;
+  maxWidth: number;
+  maxHeight: number;
+}
+
+export type ReferencePreviewAnswer =
+  | { ok: true; image: HTMLElement; width: number; height: number; page: number; pageLabel: string; cut: boolean; go(): void }
+  | { ok: false; reason: 'no-pages' | 'not-found' };
 
 /** Commands the shell's menus send to the editor. */
 export type EditorCommand = 'find' | 'rewrap-paragraph' | 'rewrap-file';
@@ -91,11 +134,22 @@ export interface UserWrap {
   column: number;
   /** Return inside a paragraph makes a kept break (docs/09 §4.2); absent: on. */
   keepBreaks?: boolean;
+  /** Brace indentation (docs/09 §4.1); absent: on. */
+  braceIndent?: boolean;
+  /** Where `\item` lines go; absent: `hanging` (AUCTeX's). */
+  itemIndent?: WrapSettings['itemIndent'];
 }
 
 /** The wrap settings a `UserWrap` stands for. */
 function userWrapSettings(w: UserWrap): Partial<WrapSettings> {
-  return { mode: w.mode, column: w.column, keepMarkedBreaks: w.keepBreaks ?? true };
+  return { mode: w.mode, column: w.column, keepMarkedBreaks: w.keepBreaks ?? true, braceIndent: w.braceIndent ?? true, itemIndent: w.itemIndent ?? 'hanging' };
+}
+
+/** Whether two `UserWrap`s stand for the same settings. */
+function sameUserWrap(a: UserWrap, b: UserWrap): boolean {
+  const x = userWrapSettings(a);
+  const y = userWrapSettings(b);
+  return x.mode === y.mode && x.column === y.column && x.keepMarkedBreaks === y.keepMarkedBreaks && x.braceIndent === y.braceIndent && x.itemIndent === y.itemIndent;
 }
 
 /** The part of the preload API (`window.texforge`) the pane uses; all of it optional. */
@@ -105,9 +159,11 @@ export interface PaneApi {
     files?(): Promise<Array<{ path: FileId }>>;
   };
   settings?: {
-    get(): Promise<{ editor: { fontSize: number; keymap: KeymapName; fontFamily?: string; wrap?: UserWrap } }>;
+    get(): Promise<{ editor: { fontSize: number; keymap: KeymapName; fontFamily?: string; wrap?: UserWrap; softWrap?: boolean; tabReindents?: boolean; referencePreviews?: boolean } }>;
   };
   on?(event: 'project', listener: (payload: ProjectLike) => void): () => void;
+  /** A project file's text (a label's source, for a reference's preview, when its file is not open). */
+  fs?: { read(path: string): Promise<{ text: string }> };
 }
 
 export interface ProjectLike {
@@ -128,14 +184,20 @@ export interface EditorProbe {
   setWrap(mode: WrapOverride): void;
   /** The cursor's 1-based line. */
   line(): number;
-  /** Settings in force: font size and family, keymap. */
-  config(): { fontSize: number; fontFamily: string; keymap: string };
+  /** Settings in force: font size and family, keymap, soft wrap, Tab, reference previews. */
+  config(): { fontSize: number; fontFamily: string; keymap: string; softWrap: boolean; tabReindents: boolean; referencePreviews: boolean };
+  /** Where a position is on the screen (client pixels, the middle of the character after it), scrolled into view; null if not drawn. */
+  coords(pos: number): Promise<{ x: number; y: number } | null>;
   /** The 1-based lines that carry a diagnostic now (mapped through edits), by severity. */
   marked(): Array<{ line: number; severity: string; message: string }>;
   /** Whether the file's buffer differs from the text on disk. */
   dirty(file?: FileId): boolean;
   /** The open files, in the order of their tabs. */
   tabs(): FileId[];
+  /** The selection on screen: its anchor and head offsets. */
+  selection(): { anchor: number; head: number };
+  /** Each open file's place (cursor, selection, the line at the top of its view), in tab order. */
+  places(): Array<{ file: FileId } & TabPlace>;
 }
 
 // ---------------------------------------------------------------- the pane
@@ -149,6 +211,12 @@ interface Entry {
   note: string | null;
   /** Where the view was scrolled when another file was shown. */
   scroll?: StateEffect<unknown>;
+  /** The line at the top of the view when another file was shown, or as a kept place gave it (`setPlace`). */
+  top?: { line: number; offset: number };
+  /** A kept place's top line, to scroll to when the file is next shown (in place of `scroll`). */
+  pendingTop?: { line: number; offset: number };
+  /** Diagnostics held while an insertion's fields are filled in (field-hold.ts). */
+  holds: FieldHolds;
 }
 
 export function createEditorPane(host: EditorHost, api?: PaneApi): TexEditorPane {
@@ -177,6 +245,10 @@ export class TexEditorPane {
   #keymap: KeymapName = 'default';
   #fontSize = 13;
   #fontFamily = '';
+  #softWrap = true;
+  /** Hover previews of references (`editor.referencePreviews`; ref-preview.ts). */
+  #referencePreviews = true;
+  #tabReindents = true;
   #viewTimer: ReturnType<typeof setTimeout> | null = null;
   #inverse: { file: FileId; line: number; version: number } | null = null;
   #unsubscribe: Array<() => void> = [];
@@ -297,6 +369,7 @@ export class TexEditorPane {
         saved: state.doc,
         stamp: read.stamp,
         note: read.format.mixedEol ? `mixed line endings; saving writes ${describeFormat(read.format).eol.split(' ')[0]}` : null,
+        holds: new FieldHolds(),
       };
       this.#entries.set(read.path, entry);
       if (!read.roundTrips) {
@@ -321,12 +394,18 @@ export class TexEditorPane {
     this.#stash();
     if (this.#active !== null) {
       const prev = this.#entries.get(this.#active);
-      if (prev) prev.scroll = this.#view.scrollSnapshot();
+      if (prev) {
+        prev.scroll = this.#view.scrollSnapshot();
+        prev.top = this.#topNow();
+      }
     }
     this.#active = file;
     this.#view.setState(entry.state);
-    // each file keeps its own scroll position; a file shown for the first time starts at its cursor
-    this.#view.dispatch({ effects: entry.scroll ?? EditorView.scrollIntoView(entry.state.selection.main.head, { y: 'nearest', x: 'nearest' }) });
+    // each file keeps its own scroll position; a file shown for the first time starts at its
+    // cursor, or where a kept place had its view (setPlace)
+    const pending = entry.pendingTop;
+    entry.pendingTop = undefined;
+    this.#view.dispatch({ effects: pending ? this.#scrollToTop(entry.state.doc, pending) : (entry.scroll ?? EditorView.scrollIntoView(entry.state.selection.main.head, { y: 'nearest', x: 'nearest' })) });
     this.#render();
     this.#host.changed();
     return true;
@@ -395,6 +474,8 @@ export class TexEditorPane {
       buffer.change(e.saved, ChangeSet.of([{ from: 0, to: e.saved.length, insert: doc }], e.saved.length), doc);
     }
     e.buffer = buffer;
+    // the new name's versions start afresh
+    e.holds.clear();
     const order = [...this.#entries];
     this.#entries.clear();
     for (const [file, entry] of order) this.#entries.set(file === from ? to : file, entry);
@@ -581,6 +662,76 @@ export class TexEditorPane {
     return doc.lineAt(Math.min(pos, doc.length)).number;
   }
 
+  /**
+   * Whether a diagnostic is held, not to be shown now: it was reported for text an insertion's
+   * fields were being filled in, on its lines (field-hold.ts). One that asks for something never is.
+   */
+  held(d: Diagnostic): boolean {
+    if (d.needs || d.file === undefined || d.line === undefined || d.version === undefined) return false;
+    const e = this.#entries.get(d.file);
+    if (!e || !e.holds.covers(d.version)) return false;
+    this.#stash();
+    const line = this.lineNow(d.file, d.line, d.version);
+    const lineTo = d.lineTo !== undefined && d.lineTo > d.line ? this.lineNow(d.file, d.lineTo, d.version) : line;
+    return e.holds.holds(e.state.doc, line, Math.max(line, lineTo), d.version);
+  }
+
+  /**
+   * Each open file's place, in the order of the tabs: its cursor and selection, and the line at
+   * the top of its view (the file on screen as it is now, the others as they were left), for
+   * opening the project again as it was left (app renderer/session-view.ts).
+   */
+  places(): Array<{ file: FileId } & TabPlace> {
+    this.#stash();
+    return [...this.#entries].map(([file, e]) => {
+      const doc = e.state.doc;
+      const sel = e.state.selection.main;
+      const top = file === this.#active ? this.#topNow() : (e.pendingTop ?? e.top);
+      return { file, anchor: placeOf(doc, sel.anchor), head: placeOf(doc, sel.head), ...(top ? { top } : {}) };
+    });
+  }
+
+  /**
+   * Put back a file's cursor, selection and the line at the top of its view, as `places` gave
+   * them in an earlier session; each is brought inside the text as it is now (places.ts). The
+   * move is not the user's: nothing follows it (no `moved`, no view message). False if the file is
+   * not open.
+   */
+  setPlace(file: FileId, place: TabPlace): boolean {
+    const e = this.#entries.get(file);
+    if (!e) return false;
+    this.#stash();
+    const doc = e.state.doc;
+    const selection = EditorSelection.single(offsetOf(doc, place.anchor), offsetOf(doc, place.head));
+    e.state = e.state.update({ selection }).state;
+    const top = place.top ? topLine(doc, place.top) : undefined;
+    if (file === this.#active && this.#view) {
+      this.#view.setState(e.state);
+      this.#view.dispatch({ effects: top ? this.#scrollToTop(doc, top) : EditorView.scrollIntoView(selection.main.head, { y: 'center' }) });
+    } else {
+      e.scroll = undefined;
+      e.top = top;
+      e.pendingTop = top;
+    }
+    return true;
+  }
+
+  /** The line at the top of the view on screen, and how far below that line's top the view's top edge is (pixels). */
+  #topNow(): { line: number; offset: number } | undefined {
+    const view = this.#view;
+    if (!view || view.state === this.#empty) return undefined;
+    const h = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+    if (!Number.isFinite(h)) return undefined;
+    const block = view.lineBlockAtHeight(Math.max(0, h));
+    return { line: view.state.doc.lineAt(block.from).number, offset: Math.round(Math.max(0, h - block.top)) };
+  }
+
+  /** Scroll so that the kept top line is at the top of the view, as far above it as it was. */
+  #scrollToTop(doc: Text, top: { line: number; offset: number }): StateEffect<unknown> {
+    const t = topLine(doc, top);
+    return EditorView.scrollIntoView(doc.line(t.line).from, { y: 'start', yMargin: -t.offset });
+  }
+
   /** Where the cursor is: the file, its byte offset in what the session has, and the line now. */
   cursorPosition(): { file: FileId; offset: number; line: number } | null {
     const e = this.#active === null ? undefined : this.#entries.get(this.#active);
@@ -660,7 +811,7 @@ export class TexEditorPane {
     this.#reconfigure(commandKeysCompartment.reconfigure(this.#commandKeys));
     if (released.join('\n') !== this.#released.join('\n')) {
       this.#released = [...released];
-      this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released)));
+      this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released, this.#tabReindents)));
     }
   }
 
@@ -788,7 +939,7 @@ export class TexEditorPane {
 
   /** The user's wrap defaults (settings.json); the project's `[wrap]` keys still win. */
   setUserWrap(wrap: UserWrap): void {
-    if (wrap.mode === this.#userWrap.mode && wrap.column === this.#userWrap.column && (wrap.keepBreaks ?? true) === (this.#userWrap.keepBreaks ?? true)) return;
+    if (sameUserWrap(wrap, this.#userWrap)) return;
     this.#userWrap = { ...wrap };
     this.setProjectWrap(this.#projectTable);
   }
@@ -808,6 +959,27 @@ export class TexEditorPane {
     this.#reconfigure(themeCompartment.reconfigure(fontTheme(px, this.#fontFamily)));
   }
 
+  /** Soft wrap (`editor.softWrap`): long lines shown wrapped at the pane's edge, in every open file and every file opened later. */
+  setSoftWrap(on: boolean): void {
+    if (on === this.#softWrap) return;
+    this.#softWrap = on;
+    this.#reconfigure(softWrapCompartment.reconfigure(softWrap(on)));
+  }
+
+  /** Hover previews of references (`editor.referencePreviews`), in every open file and every file opened later. */
+  setReferencePreviews(on: boolean): void {
+    if (on === this.#referencePreviews) return;
+    this.#referencePreviews = on;
+    this.#reconfigure(referencePreviewCompartment.reconfigure(referencePreviews(on)));
+  }
+
+  /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit; in every open file and every file opened later. */
+  setTabReindents(on: boolean): void {
+    if (on === this.#tabReindents) return;
+    this.#tabReindents = on;
+    this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released, on)));
+  }
+
   // ---------------------------------------------------------------- internals
 
   #wrapSettings(): Partial<WrapSettings> {
@@ -818,9 +990,12 @@ export class TexEditorPane {
     return [
       editorExtensions({
         wrap: this.#wrapSettings(), keymap: this.#keymap, fontSize: this.#fontSize, fontFamily: this.#fontFamily, completion: this.#completion, released: this.#released,
+        softWrap: this.#softWrap, tabReindents: this.#tabReindents,
+        referencePreviews: this.#referencePreviews,
         assist: { data: this.#assist.data(), typewriter: this.#assist.typewriterOn() },
       }),
       this.#assist.extensions(),
+      referencePreviewSource.of((ref) => this.#referencePreview(ref)),
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
       snippetsCompartment.of(snippetConfig.of(this.#snippets)),
@@ -852,13 +1027,18 @@ export class TexEditorPane {
     e.state = view.state;
     let changed = false;
     let moved = false;
+    let released = false;
     for (const tr of trs) {
       if (tr.selection) moved = true;
-      if (!tr.docChanged) continue;
-      changed = true;
-      const fc = e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
-      if (fc !== null) this.#sendFiles(fc);
+      if (tr.docChanged) {
+        changed = true;
+        const fc = e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
+        if (fc !== null) this.#sendFiles(fc);
+      }
+      if (e.holds.update(tr.docChanged ? tr.changes : null, tr.state, e.buffer.version)) released = true;
     }
+    if (repair !== null && e.holds.update(null, view.state, e.buffer.version)) released = true;
+    if (released) this.#host.heldChanged?.();
     if (changed) {
       e.note = e.buffer.problem ?? (e.buffer.format.mixedEol ? e.note : null);
       this.#render();
@@ -882,6 +1062,7 @@ export class TexEditorPane {
         e.state = this.#view.state;
         const fc = e.buffer.whole(e.state.doc);
         if (fc !== null) this.#sendFiles(fc);
+        if (e.holds.update(tr.changes, tr.state, e.buffer.version)) this.#host.heldChanged?.();
       } else this.#view.dispatch(spec);
       return;
     }
@@ -889,6 +1070,7 @@ export class TexEditorPane {
     e.state = tr.state;
     const fc = whole ? e.buffer.whole(tr.newDoc) : e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
     if (fc !== null) this.#sendFiles(fc);
+    if (e.holds.update(tr.changes, tr.state, e.buffer.version)) this.#host.heldChanged?.();
   }
 
   #scheduleView(): void {
@@ -922,6 +1104,96 @@ export class TexEditorPane {
     else e.state = e.state.update(spec).state;
   }
 
+  // ---------------------------------------------------------------- reference previews (ref-preview.ts)
+
+  /**
+   * What a hover over a reference shows: its target cut from the preview's page (the shell finds it
+   * by the label's hyperref destination, its source lines or a forward search), a citation's
+   * `.bib` entry as text when the bibliography is not typeset, or one line saying why there is
+   * nothing.
+   */
+  async #referencePreview(ref: ReferenceAt): Promise<ReferencePreview | null> {
+    const ask = this.#host.referencePreview?.bind(this.#host);
+    // the source text's size: about the size of the document's own text beside it
+    const size = { zoom: Math.min(2.4, Math.max(1, this.#fontSize / 10)), maxWidth: 560, maxHeight: 320 };
+    if (ref.kind === 'ref') {
+      const label = this.#structure?.labels.find((l) => l.key === ref.key);
+      const site = (await this.#assist.index.scans().catch(() => [])).flatMap((f) => f.labels).find((l) => l.key === ref.key);
+      if (!label && !site) return { kind: 'message', text: `No \\label{${ref.key}} in the project` };
+      const source = site ? await this.#labelSource(site.file, ref.key, site.line) : null;
+      const what = source?.kind || label?.kind || site?.kind || '';
+      if (!ask) return { kind: 'message', text: 'Not typeset yet' };
+      const a = await ask({ kind: 'ref', key: ref.key, names: label?.anchor ? [label.anchor] : [], what, ...size, ...(source ? { source: source.source } : {}) });
+      if (a.ok) return { kind: 'picture', image: a.image, caption: captionOf(label?.kind || what, label?.text, a.pageLabel), cut: a.cut, go: a.go };
+      return { kind: 'message', text: 'Not typeset yet' };
+    }
+    const cited = this.#structure?.citations.find((c) => c.key === ref.key);
+    const caption = (page: string): string => `${cited?.label ? `[${cited.label}] · ` : ''}page ${page}`;
+    let a = ask ? await ask({ kind: 'cite', key: ref.key, names: [`cite.${ref.key}`], citeKey: ref.key, what: 'cite', ...size }) : null;
+    if (a?.ok) return { kind: 'picture', image: a.image, caption: caption(a.pageLabel), cut: a.cut, go: a.go };
+    // no destination (no hyperref): the `.bib` entry as text
+    let entry = entryOf(this.#assist.index.current(), ref.key);
+    if (!entry) {
+      await this.#assist.index.refresh();
+      entry = entryOf(this.#assist.index.current(), ref.key);
+    }
+    if (entry) return { kind: 'entry', ...entry };
+    // no `.bib` either: a thebibliography written by hand, its `\bibitem` found on the page by its lines' records
+    const item = ask && cited ? await this.#bibitemSource(ref.key) : null;
+    if (ask && item) {
+      a = await ask({ kind: 'ref', key: ref.key, names: [], what: 'bibitem', ...size, source: item });
+      if (a.ok) return { kind: 'picture', image: a.image, caption: caption(a.pageLabel), cut: a.cut, go: a.go };
+    }
+    // in the bibliography, but nowhere to be found on the pages
+    if (cited?.label) return { kind: 'message', text: `Cited as [${cited.label}]` };
+    return { kind: 'message', text: a?.ok === false && a.reason === 'no-pages' ? 'Not typeset yet' : `No entry for ${ref.key} in the bibliography` };
+  }
+
+  /** The block a label belongs to (ref-preview.ts `labelBlock`), and its byte offset in what the session has. */
+  async #labelSource(file: FileId, key: string, line: number): Promise<{ kind: string; source: NonNullable<ReferencePreviewRequest['source']> } | null> {
+    const text = await this.#textOf(file);
+    if (text === null) return null;
+    const at = labelOffset(text, key, line);
+    if (at < 0) return null;
+    const b = labelBlock(text, at);
+    return { kind: b.kind, source: { file, from: b.from, to: b.to, line: b.line, ...this.#placeOf(file, text, at) } };
+  }
+
+  /** A citation's `\bibitem` in a source the document reads (by the last structure's inputs): its lines, up to the next entry. */
+  async #bibitemSource(key: string): Promise<NonNullable<ReferencePreviewRequest['source']> | null> {
+    const files = (this.#structure?.inputs ?? []).filter((f) => /\.(tex|ltx|bbl)$/i.test(f)).slice(0, 40);
+    const re = new RegExp(`\\\\bibitem\\s*(?:\\[[^\\]]*\\])?\\s*\\{\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}`);
+    for (const file of files) {
+      const text = await this.#textOf(file);
+      const m = text === null ? null : re.exec(text);
+      if (!text || !m) continue;
+      const lineOf = (pos: number): number => text.slice(0, pos).split('\n').length;
+      const next = /\\bibitem\b|\\end\s*\{thebibliography\}/g;
+      next.lastIndex = m.index + m[0].length;
+      const end = next.exec(text);
+      const line = lineOf(m.index);
+      // up to the line before the next entry's (when that starts its line)
+      const ownLine = end !== null && /^\s*$/.test(text.slice(text.lastIndexOf('\n', end.index - 1) + 1, end.index));
+      const to = end ? Math.max(line, lineOf(end.index) - (ownLine ? 1 : 0)) : line;
+      return { file, from: line, to, line, ...this.#placeOf(file, text, m.index) };
+    }
+    return null;
+  }
+
+  /** A file's text: an open file's as in the editor; another's as on disk; null if unreadable. */
+  async #textOf(file: FileId): Promise<string | null> {
+    const e = this.#entries.get(file);
+    if (e) return (file === this.#active && this.#view ? this.#view.state.doc : e.state.doc).toString();
+    return (await this.#api?.fs?.read(file).catch(() => null))?.text ?? null;
+  }
+
+  /** A position's byte offset in what the session has (an open file's sent text; another, as on disk), and the version of its lines. */
+  #placeOf(file: FileId, text: string, at: number): { offset: number; version?: number } {
+    const e = this.#entries.get(file);
+    if (e) return { offset: e.buffer.offset(e.buffer.toSent(at)), version: e.buffer.version };
+    return { offset: new TextEncoder().encode(text.slice(0, at)).length };
+  }
+
   async #projectFiles(): Promise<readonly string[]> {
     const now = Date.now();
     if (this.#files && now - this.#files.at < 5000) return this.#files.list;
@@ -948,6 +1220,9 @@ export class TexEditorPane {
         if (s.editor.keymap !== this.#keymap) this.setKeymap(s.editor.keymap);
         if (s.editor.fontSize !== this.#fontSize) this.setFontSize(s.editor.fontSize);
         if ((s.editor.fontFamily ?? '') !== this.#fontFamily) this.setFontFamily(s.editor.fontFamily ?? '');
+        this.setSoftWrap(s.editor.softWrap !== false);
+        this.setReferencePreviews(s.editor.referencePreviews !== false);
+        this.setTabReindents(s.editor.tabReindents !== false);
       }
     } catch {
       // no project yet, or no settings: the defaults stand
@@ -1011,7 +1286,17 @@ export class TexEditorPane {
       wrap: () => (this.#view && this.#view.state !== this.#empty ? wrapStatus(this.#view.state) : { mode: 'off', column: 0, active: false }),
       setWrap: (mode) => this.setWrapMode(mode),
       line: () => (this.#view ? this.#view.state.doc.lineAt(this.#view.state.selection.main.head).number : 0),
-      config: () => ({ fontSize: this.#fontSize, fontFamily: this.#fontFamily, keymap: this.#keymap }),
+      config: () => ({ fontSize: this.#fontSize, fontFamily: this.#fontFamily, keymap: this.#keymap, softWrap: this.#softWrap, tabReindents: this.#tabReindents, referencePreviews: this.#referencePreviews }),
+      coords: async (pos) => {
+        const v = this.#view;
+        if (!v) return null;
+        v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const a = v.coordsAtPos(pos, 1);
+        const b = v.coordsAtPos(Math.min(pos + 1, v.state.doc.length), -1);
+        if (!a) return null;
+        return { x: b && b.top === a.top ? (a.left + b.right) / 2 : a.left + 2, y: (a.top + a.bottom) / 2 };
+      },
       marked: () => {
         const v = this.#view;
         if (!v) return [];
@@ -1026,6 +1311,46 @@ export class TexEditorPane {
         return !doc.eq(e.saved);
       },
       tabs: () => this.tabs(),
+      selection: () => {
+        const r = this.#view?.state.selection.main;
+        return { anchor: r?.anchor ?? 0, head: r?.head ?? 0 };
+      },
+      places: () => this.places(),
     };
   }
+}
+
+/** What a hover preview says under a picture: `Equation (2) · page 3`, `Figure 1 · page 2`, `page 4`. */
+function captionOf(kind: string, number: string | undefined, page: string): string {
+  const k = kind.replace(/\*$/, '');
+  const word: Record<string, string> = { equation: 'Equation', align: 'Equation', gather: 'Equation', multline: 'Equation', AMS: 'Equation', figure: 'Figure', table: 'Table', subfigure: 'Figure', subtable: 'Table', part: 'Part', chapter: 'Chapter', section: 'Section', subsection: 'Section', subsubsection: 'Section', paragraph: 'Paragraph', Item: 'Item', item: 'Item', Hfootnote: 'Footnote', lstlisting: 'Listing', listing: 'Listing', algorithm: 'Algorithm' };
+  const name = word[k] ?? (/^[a-z]+$/i.test(k) && k !== 'page' ? k[0]!.toUpperCase() + k.slice(1) : '');
+  const equation = name === 'Equation';
+  const what = number ? (name ? `${name} ${equation ? `(${number})` : number}` : number) : name;
+  return what ? `${what} · page ${page}` : `page ${page}`;
+}
+
+/** A citation's entry in the bibliographies as text: who and when, the title, where it appeared. */
+function entryOf(bibs: readonly PackedBib[], key: string): { head: string; title: string; detail: string } | null {
+  for (const p of bibs) {
+    let at = p.display.indexOf(`${key}\x01`);
+    while (at >= 0) {
+      // an entry's start: the key is the first field
+      let lo = 0;
+      let hi = p.count - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (p.dStarts[mid]! <= at) lo = mid;
+        else hi = mid - 1;
+      }
+      if (p.dStarts[lo] === at) {
+        const row = rowOf(p, lo);
+        const more = detailsOf(p, lo);
+        const who = more.names || row.authors;
+        return { head: [who, row.year ? `(${row.year})` : ''].filter(Boolean).join(' '), title: row.title, detail: [more.container, more.details].filter(Boolean).join(', ') };
+      }
+      at = p.display.indexOf(`${key}\x01`, at + 1);
+    }
+  }
+  return null;
 }

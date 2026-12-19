@@ -4,10 +4,10 @@
 // implements them independently of the oracle.
 
 import { lex, sameLexState, INITIAL_LEX_STATE, type Lex, type LexRun, type LexState } from './lexer.ts';
-import type { WrapSettings } from './settings.ts';
+import type { ItemIndent, WrapSettings } from './settings.ts';
 import {
   VERBATIM_ENVS, VERBATIM_NAME_PATTERN, LAYOUT_ENVS, STATEMENT_COMMANDS, ALONE_COMMANDS, SHORTVERB_ON, SHORTVERB_OFF,
-  ITEM_COMMANDS, TEXT_IN_MATH_COMMANDS,
+  ITEM_COMMANDS, TEXT_IN_MATH_COMMANDS, CAPTION_COMMANDS,
 } from './tables.ts';
 
 export type LineKind =
@@ -45,6 +45,12 @@ export interface Block {
   kind: 'text' | 'item' | 'comment';
   first: number;
   last: number;
+  /**
+   * A caption's block (docs/09 §3.2), a text block of its own: `end`, the offset just after the
+   * caption's last argument, after which no line is broken (the block ends on that line);
+   * `between`, the offsets of the blank runs between the command and its arguments, where none is.
+   */
+  caption?: { end: number; between: readonly number[] };
 }
 
 export interface Scan {
@@ -262,10 +268,17 @@ interface Frame {
   item: boolean;
 }
 
-const levelOf = (stack: readonly Frame[], excludeTopItem: boolean): number => {
+/**
+ * The level of a line in the environments of `stack`. Nested items (the default): each frame that
+ * has had an `\item` adds a level, except the top one for an `\item` line itself. Hanging items
+ * (`itemIndent = "hanging"`, AUCTeX's layout): items add nothing, and an `\item` line is one level
+ * out from its list's contents, at the list's own level.
+ */
+const levelOf = (stack: readonly Frame[], itemLine: boolean, items: ItemIndent): number => {
   let level = stack.length - 1;
+  if (items === 'hanging') return itemLine ? Math.max(0, level - 1) : level;
   for (let k = 0; k < stack.length; k++) {
-    if (stack[k]!.item && !(excludeTopItem && k === stack.length - 1)) level++;
+    if (stack[k]!.item && !(itemLine && k === stack.length - 1)) level++;
   }
   return level;
 };
@@ -283,7 +296,7 @@ export function scan(text: string, settings: WrapSettings): Scan {
   const lexemes = lex(text, preds);
   const why = refusal(text, lexemes);
   if (why) return result(false, why, NO_LINES, [], lexemes);
-  const w = walkLines(text, preds, lexemes, NO_CHANGES, 0, text.length, null, false);
+  const w = walkLines(text, preds, lexemes, NO_CHANGES, 0, text.length, null, false, settings.itemIndent);
   return result(true, undefined, w.lines, w.blocks, lexemes);
 }
 
@@ -334,11 +347,12 @@ export interface Walk {
  * The scanner's walk over the lines from `from` (0, or the start of a closed blank line
  * whose state is `init`) to the line ending at `coverEnd`, given the lexemes from `from`
  * and the lexer's state changes. With `from` 0, `init` null and `coverEnd` the end of the
- * text, this is the whole scan.
+ * text, this is the whole scan. `items` places `\item` lines (`WrapSettings.itemIndent`); it
+ * changes only the lines' levels, never the state a snapshot keeps.
  */
 export function walkLines(
   text: string, preds: Pick<Scan, 'isVerbatimEnv' | 'isLayoutEnv'>, lexemes: Lex[], lexChanges: LexRun['changes'],
-  from: number, coverEnd: number, init: Snapshot | null, record: boolean,
+  from: number, coverEnd: number, init: Snapshot | null, record: boolean, items: ItemIndent,
 ): Walk {
   // lines and their lexemes (a lexeme belongs to the line where it starts)
   const lines: LineInfo[] = [];
@@ -451,10 +465,10 @@ export function walkLines(
     if (l && l.k === 'cw' && l.name === 'end' && l.env !== undefined && layout === null && display === null) {
       let j = stack.length - 1;
       while (j > 0 && stack[j]!.name !== l.env) j--;
-      levels[x] = j > 0 ? levelOf(stack.slice(0, j), false) : levelOf(stack, false);
+      levels[x] = j > 0 ? levelOf(stack.slice(0, j), false, items) : levelOf(stack, false, items);
     } else if (l && l.k === 'cw' && ITEM_COMMANDS.has(l.name!) && layout === null && display === null) {
-      levels[x] = levelOf(stack, true);
-    } else levels[x] = levelOf(stack, false);
+      levels[x] = levelOf(stack, true, items);
+    } else levels[x] = levelOf(stack, false, items);
     // off / on markers
     const line = lines[x]!;
     if (l && l.k === 'cm') {
@@ -655,6 +669,42 @@ export function walkLines(
   // a file with a class but no \begin{document} is all preamble
   if (sawClass && !inDocument) protect(0, lines.length - 1);
 
+  /**
+   * The last line of the caption block that line `x`, whose first lexeme `fl` is a caption
+   * command, begins, with the caption's arguments; or null if the line is not one (docs/09 §3.2):
+   * its arguments do not close, a line before they do is not one a text block could hold (blank,
+   * protected, frozen, a comment, an item, structural), or the lines' braces do not balance.
+   */
+  const captionBlock = (x: number, fl: number): { last: number; caption: NonNullable<Block['caption']> } | null => {
+    const args = captionArguments(text, lexemes, fl);
+    if (args === null) return null;
+    const last = lineOf(lexemes[args.last]!.s);
+    for (let y = x + 1; y <= last; y++) {
+      const ln = lines[y]!;
+      if (prot[y] !== 0 || y === structuralEndLine || ln.content === ln.end || text.slice(ln.start, ln.end).includes('^^')) return null;
+      const g = firstLex(y);
+      if (g < 0) return null;
+      const h = lexemes[g]!;
+      if (h.k === 'cm') return null;
+      if (h.k === 'cw' && (ITEM_COMMANDS.has(h.name!) || STATEMENT_COMMANDS.has(h.name!) ||
+          (ALONE_COMMANDS.has(h.name!) && aloneOnLine(text, lexemes, g, ln)))) return null;
+      if (h.k === 'cs' && (h.name === '[' || h.name === ']')) return null;
+      if (h.k === 'dol' && lexemes[g + 1]?.k === 'dol' && lexemes[g + 1]!.s === h.e) return null;
+    }
+    let depth = 0;
+    for (let k = lines[x]!.lexStart; k < lines[last]!.lexEnd; k++) {
+      const l = lexemes[k]!;
+      if (l.glue) continue;
+      if (l.k === 'ob') depth++;
+      else if (l.k === 'cb' && --depth < 0) return null;
+    }
+    if (depth !== 0) return null;
+    return { last, caption: { end: lexemes[args.last]!.e, between: args.between } };
+  };
+  /** Caption blocks by their first line, and the last line of each. */
+  const captions = new Map<number, NonNullable<Block['caption']>>();
+  const captionLast = new Set<number>();
+
   // kinds
   let continuation = 0; // brace depth carried by a structural line into the next ones
   for (let x = 0; x < lines.length; x++) {
@@ -700,6 +750,18 @@ export function walkLines(
     if (f.k === 'cw') {
       const name = f.name!;
       if (ITEM_COMMANDS.has(name)) { line.kind = 'item'; continue; }
+      const cap = CAPTION_COMMANDS.has(name) ? captionBlock(x, fl) : null;
+      if (cap !== null) {
+        // a caption: a text block of its own, from this line to the one its arguments end on
+        captions.set(x, cap.caption);
+        captionLast.add(cap.last);
+        for (let y = x; y <= cap.last; y++) {
+          lines[y]!.kind = 'text';
+          lines[y]!.level = levels[y]!;
+        }
+        x = cap.last;
+        continue;
+      }
       if (STATEMENT_COMMANDS.has(name) || (ALONE_COMMANDS.has(name) && aloneOnLine(text, lexemes, fl, line))) {
         line.kind = 'structural';
         const net = netBraces(lexemes, line);
@@ -718,10 +780,12 @@ export function walkLines(
   for (let x = 0; x < lines.length; x++) {
     const line = lines[x]!;
     const prev = x > 0 ? lines[x - 1]! : null;
-    if (line.kind === 'text' && cur !== null && (cur.kind === 'text' || cur.kind === 'item') && cur.last === x - 1) {
+    const caption = captions.get(x);
+    if (line.kind === 'text' && caption === undefined && cur !== null && (cur.kind === 'text' || cur.kind === 'item') &&
+        cur.last === x - 1 && !captionLast.has(x - 1)) {
       cur.last = x;
     } else if (line.kind === 'text' || line.kind === 'item') {
-      cur = { kind: line.kind, first: x, last: x };
+      cur = caption === undefined ? { kind: line.kind, first: x, last: x } : { kind: 'text', first: x, last: x, caption };
       blocks.push(cur);
     } else if (line.kind === 'comment' && line.prose) {
       if (cur !== null && cur.kind === 'comment' && cur.last === x - 1 && !line.tag &&
@@ -738,6 +802,60 @@ export function walkLines(
     line.block = blocks.length - 1;
   }
   return { lines, blocks, snapshots, stopped };
+}
+
+/**
+ * The arguments of the caption command at lexeme `k` (docs/09 §3.2): a `*`, then `[…]` and `{…}`
+ * groups, with only blanks between them on the command's line; a group may run over lines, and a
+ * bracket group ends at the first `]` outside braces, as LaTeX reads an optional argument. Null
+ * unless a `{…}` is read and every group read closes. `last` is the lexeme that closes the last
+ * group; `between`, the offsets of the blank runs before the groups.
+ */
+export function captionArguments(text: string, lexemes: readonly Lex[], k: number): { last: number; between: number[] } | null {
+  let last = -1;
+  let braced = false;
+  let star = false;
+  const between: number[] = [];
+  const blanks: number[] = [];
+  for (let j = k + 1; j < lexemes.length; j++) {
+    const l = lexemes[j]!;
+    if (l.k === 'ws') { blanks.push(l.s); continue; }
+    if (l.k === 'tx' && last < 0 && !star && text.slice(l.s, l.e) === '*') {
+      star = true;
+      between.push(...blanks);
+      blanks.length = 0;
+      continue;
+    }
+    if (l.k !== 'ob' && l.k !== 'obk') break;
+    // a group: to its closing lexeme
+    let depth = 0;
+    let i = j;
+    for (; i < lexemes.length; i++) {
+      const x = lexemes[i]!;
+      if (x.glue) continue;
+      if (x.k === 'nl' && blankFrom(text, x.e)) return null; // a caption's group never runs over a blank line
+      if (x.k === 'ob') depth++;
+      else if (x.k === 'cb') {
+        depth--;
+        if (l.k === 'ob' && depth === 0) break;
+        if (depth < 0) return null;
+      } else if (x.k === 'cbk' && l.k === 'obk' && depth === 0) break;
+    }
+    if (i >= lexemes.length) return null;
+    between.push(...blanks);
+    blanks.length = 0;
+    if (l.k === 'ob') braced = true;
+    last = i;
+    j = i;
+  }
+  return braced ? { last, between } : null;
+}
+
+/** Whether the line starting at `pos` is blank (or `pos` is the end of the text). */
+function blankFrom(text: string, pos: number): boolean {
+  let p = pos;
+  while (p < text.length && (text.charCodeAt(p) === 32 || text.charCodeAt(p) === 9)) p++;
+  return p >= text.length || text.charCodeAt(p) === 10;
 }
 
 function netBraces(lexemes: readonly Lex[], line: LineInfo): number {

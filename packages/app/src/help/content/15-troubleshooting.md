@@ -45,8 +45,6 @@
 - pythontex, and other programs that are run between typesetting runs, apart from bibtex, biber and makeindex.
 - Indexes made with xindy.
 - Installing a missing package from inside TeXforge.
-- A file of the project that is not open in the editor, when another program changes it, is not typeset again until you open it. Files that are open, or were opened and their tabs closed, files outside the project that the document reads, and a file that could not be read, are picked up at once.
-- Every time a project is opened, it is typeset from the beginning, and the open tabs of the last session are not restored.
 - A document that sets `\mag` gets wrong positions for links and for following the cursor.
 
 ## Reporting a problem {#reporting-a-problem}

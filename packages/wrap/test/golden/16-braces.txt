@@ -1,0 +1,417 @@
+# Brace indentation (docs/09 §4.1): a line that begins inside braces opened earlier in its
+# paragraph is indented one level per brace still open, less the closing braces it begins
+# with. Made-up cases compared with AUCTeX 14.0.7's indent-region and LaTeX-fill-paragraph at
+# its defaults (LaTeX-indent-level 2, TeX-brace-indent-level 2), column 60. Where AUCTeX
+# differs: `}}` at a line's start (AUCTeX goes back one level, TeXforge two); display
+# mathematics (protected); `\left`/`\right` (case 24: AUCTeX indents inside them). Items
+# (cases 8, 21, 25) are placed as AUCTeX places them, the default (17-hanging-items.txt). A caption is filled as AUCTeX fills it (case 4; more in
+# 18-captions.txt).
+settings: column=60
+=== input
+% case 1: a footnote in the middle of a line
+Text.\footnote{A long footnote that the wrapper breaks across lines, now visibly inside the footnote, and more.} More text continues at the paragraph's level and runs on for a while.
+
+% case 2: a footnote at the start of a line, after a line ending with a comment
+The claim is old and has been made many times before%
+\footnote{A long footnote that starts at the beginning of its own line and runs on past the column.}
+and the paragraph goes on after the note with more words.
+
+% case 3: nested braces, \emph inside \footnote
+Some text\footnote{A note with \emph{an emphasised phrase that is long enough to cross the line} and then more of the note after it.} and the end of the sentence.
+
+% case 4: \caption over several lines in a figure
+\begin{figure}
+\centering
+\caption{A caption that is long enough to need several lines when it is filled at sixty columns, and then some.}
+\end{figure}
+
+% case 5: \todo over several lines
+We prove the lemma first.\todo[inline]{Check whether the lemma still holds when the set is empty, and say so in the text.} Then the theorem follows.
+
+% case 6: a line beginning with a closing brace
+\textbf{Bold text that goes on for a while and then stops%
+} and then the rest of the paragraph continues with more words to fill it.
+
+% case 7: a line beginning with two closing braces
+\textbf{Bold with \emph{an emphasis that the author closes on the next line%
+}} and then the paragraph continues with more words after the braces.
+
+% case 8: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the item, long enough to wrap onto another line or two of text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% case 9: a comment line with braces between two lines of a paragraph
+Text before a comment line, with an open brace in the comment that is never closed.
+% a comment with a brace { that is never closed
+And the text after it, which goes on long enough to need another line.
+
+% case 10: a line ending with a comment that holds braces
+A line with a trailing comment % with { brace
+and the next line, long enough that the paragraph needs to be filled across lines.
+
+% case 11: \verb with a brace
+Text with \verb|{| in it and more text that goes on long enough to wrap around the column at sixty.
+
+% case 12: escaped braces
+The set \{a, b, c\} and the set \{d, e\} are disjoint, which the text says at some length here.
+
+% case 13: inline maths with braces
+The formula $\frac{a}{b} + \sqrt{c_{i}}$ holds, and so does $x^{2}$ for every value of the variable here.
+
+% case 14: a formula wider than the column, broken inside its braces
+Then $f(x) = g\bigl(\mathrm{name} + \sqrt{x_{1} + x_{2} + x_{3} + x_{4} + x_{5} + x_{6} + x_{7} + x_{8}}\bigr)$ follows.
+
+% case 15: \emph across a line in a plain paragraph
+A plain paragraph with \emph{an emphasised passage that runs across the end of the line} and then plain text.
+
+% case 16: a footnote inside a quotation
+\begin{quote}
+Quoted text with a note.\footnote{A footnote inside a quotation, which is long enough to be broken across lines.} The quotation goes on.
+\end{quote}
+
+% case 17: two footnotes in one paragraph
+One note here.\footnote{The first footnote, which is long enough to need a second line of its own.} Another there.\footnote{The second footnote, also long enough to need a second line.} The end.
+
+% case 18: \href with a long link text
+See \href{https://example.org/a/long/path}{the documentation of the package, which explains all of this at length} for more.
+
+% case 19: deep nesting
+Text \textbf{bold \emph{emphasised \textsc{small capitals that run on and on across the line} back} out} done.
+
+% case 20: a group with a size command
+{\small A group set in a smaller size, which goes on long enough to need several lines of text in the source.} Normal text again.
+
+% case 21: an item with a nested list
+\begin{enumerate}
+\item The first item, whose text is long enough to need a second line in the source.
+\begin{itemize}
+\item A nested item with a footnote.\footnote{Its note is long enough to need a line of its own too.}
+\end{itemize}
+\item The last item.
+\end{enumerate}
+
+% case 22: a footnote holding a citation
+A claim.\footnote{See \cite{knuth1984} and the discussion there, which goes on for a while about it.} Next.
+
+% case 23: display mathematics over several lines, with \left and \right
+The sum is
+\[
+\left( \sum_{i=1}^{n} a_i
++ \sum_{j=1}^{m} b_j
+\right)
+\]
+which ends the paragraph.
+
+% case 24: an inline formula with \left and \right, wider than the column
+Then $\left( a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + a_{11} \right)$ is the sum.
+
+% case 25: a footnote in an item, in a description list
+\begin{description}
+\item[Label] A described item whose text runs on.\footnote{With a note of its own that is long enough to wrap twice over the column.} And more after.
+\end{description}
+=== fill
+% case 1: a footnote in the middle of a line
+Text.\footnote{A long footnote that the wrapper breaks
+  across lines, now visibly inside the footnote, and more.}
+More text continues at the paragraph's level and runs on for
+a while.
+
+% case 2: a footnote at the start of a line, after a line
+% ending with a comment
+The claim is old and has been made many times before%
+\footnote{A long footnote that starts at the beginning of
+  its own line and runs on past the column.} and the
+paragraph goes on after the note with more words.
+
+% case 3: nested braces, \emph inside \footnote
+Some text\footnote{A note with \emph{an emphasised phrase
+    that is long enough to cross the line} and then more of
+  the note after it.} and the end of the sentence.
+
+% case 4: \caption over several lines in a figure
+\begin{figure}
+  \centering
+  \caption{A caption that is long enough to need several
+    lines when it is filled at sixty columns, and then
+    some.}
+\end{figure}
+
+% case 5: \todo over several lines
+We prove the lemma first.\todo[inline]{Check whether the
+  lemma still holds when the set is empty, and say so in the
+  text.} Then the theorem follows.
+
+% case 6: a line beginning with a closing brace
+\textbf{Bold text that goes on for a while and then stops%
+} and then the rest of the paragraph continues with more
+words to fill it.
+
+% case 7: a line beginning with two closing braces
+\textbf{Bold with \emph{an emphasis that the author closes
+    on the next line%
+}} and then the paragraph continues with more words after
+the braces.
+
+% case 8: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the
+    item, long enough to wrap onto another line or two of
+    text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% case 9: a comment line with braces between two lines of a
+% paragraph
+Text before a comment line, with an open brace in the
+comment that is never closed.
+% a comment with a brace { that is never closed
+And the text after it, which goes on long enough to need
+another line.
+
+% case 10: a line ending with a comment that holds braces
+A line with a trailing comment % with { brace
+and the next line, long enough that the paragraph needs to
+be filled across lines.
+
+% case 11: \verb with a brace
+Text with \verb|{| in it and more text that goes on long
+enough to wrap around the column at sixty.
+
+% case 12: escaped braces
+The set \{a, b, c\} and the set \{d, e\} are disjoint, which
+the text says at some length here.
+
+% case 13: inline maths with braces
+The formula $\frac{a}{b} + \sqrt{c_{i}}$ holds, and so does
+$x^{2}$ for every value of the variable here.
+
+% case 14: a formula wider than the column, broken inside
+% its braces
+Then $f(x) = g\bigl(\mathrm{name} + \sqrt{x_{1} + x_{2} +
+  x_{3} + x_{4} + x_{5} + x_{6} + x_{7} + x_{8}}\bigr)$
+follows.
+
+% case 15: \emph across a line in a plain paragraph
+A plain paragraph with \emph{an emphasised passage that runs
+  across the end of the line} and then plain text.
+
+% case 16: a footnote inside a quotation
+\begin{quote}
+  Quoted text with a note.\footnote{A footnote inside a
+    quotation, which is long enough to be broken across
+    lines.} The quotation goes on.
+\end{quote}
+
+% case 17: two footnotes in one paragraph
+One note here.\footnote{The first footnote, which is long
+  enough to need a second line of its own.} Another
+there.\footnote{The second footnote, also long enough to
+  need a second line.} The end.
+
+% case 18: \href with a long link text
+See \href{https://example.org/a/long/path}{the documentation
+  of the package, which explains all of this at length} for
+more.
+
+% case 19: deep nesting
+Text \textbf{bold \emph{emphasised \textsc{small capitals
+      that run on and on across the line} back} out} done.
+
+% case 20: a group with a size command
+{\small A group set in a smaller size, which goes on long
+  enough to need several lines of text in the source.}
+Normal text again.
+
+% case 21: an item with a nested list
+\begin{enumerate}
+\item The first item, whose text is long enough to need a
+  second line in the source.
+  \begin{itemize}
+  \item A nested item with a footnote.\footnote{Its note is
+      long enough to need a line of its own too.}
+  \end{itemize}
+\item The last item.
+\end{enumerate}
+
+% case 22: a footnote holding a citation
+A claim.\footnote{See \cite{knuth1984} and the discussion
+  there, which goes on for a while about it.} Next.
+
+% case 23: display mathematics over several lines,
+% with \left and \right
+The sum is
+\[
+\left( \sum_{i=1}^{n} a_i
++ \sum_{j=1}^{m} b_j
+\right)
+\]
+which ends the paragraph.
+
+% case 24: an inline formula with \left and \right, wider
+% than the column
+Then $\left( a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 +
+a_9 + a_{10} + a_{11} \right)$ is the sum.
+
+% case 25: a footnote in an item, in a description list
+\begin{description}
+\item[Label] A described item whose text runs
+  on.\footnote{With a note of its own that is long enough to
+    wrap twice over the column.} And more after.
+\end{description}
+=== sentence
+% case 1: a footnote in the middle of a line
+Text.\footnote{A long footnote that the wrapper breaks
+    across lines, now visibly inside the footnote, and
+    more.}
+More text continues at the paragraph's level and runs on for
+  a while.
+
+% case 2: a footnote at the start of a line, after a line
+% ending with a comment
+The claim is old and has been made many times before%
+  \footnote{A long footnote that starts at the beginning of
+    its own line and runs on past the column.} and the
+  paragraph goes on after the note with more words.
+
+% case 3: nested braces, \emph inside \footnote
+Some text\footnote{A note with \emph{an emphasised phrase
+      that is long enough to cross the line} and then more
+    of the note after it.} and the end of the sentence.
+
+% case 4: \caption over several lines in a figure
+\begin{figure}
+  \centering
+  \caption{A caption that is long enough to need several
+      lines when it is filled at sixty columns, and then
+      some.}
+\end{figure}
+
+% case 5: \todo over several lines
+We prove the lemma first.\todo[inline]{Check whether the
+    lemma still holds when the set is empty, and say so in
+    the text.}
+Then the theorem follows.
+
+% case 6: a line beginning with a closing brace
+\textbf{Bold text that goes on for a while and then stops%
+  } and then the rest of the paragraph continues with more
+  words to fill it.
+
+% case 7: a line beginning with two closing braces
+\textbf{Bold with \emph{an emphasis that the author closes
+      on the next line%
+  }} and then the paragraph continues with more words after
+  the braces.
+
+% case 8: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the
+      item, long enough to wrap onto another line or two of
+      text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% case 9: a comment line with braces between two lines of a
+% paragraph
+Text before a comment line, with an open brace in the
+  comment that is never closed.
+% a comment with a brace { that is never closed
+And the text after it, which goes on long enough to need
+  another line.
+
+% case 10: a line ending with a comment that holds braces
+A line with a trailing comment % with { brace
+  and the next line, long enough that the paragraph needs to
+  be filled across lines.
+
+% case 11: \verb with a brace
+Text with \verb|{| in it and more text that goes on long
+  enough to wrap around the column at sixty.
+
+% case 12: escaped braces
+The set \{a, b, c\} and the set \{d, e\} are disjoint, which
+  the text says at some length here.
+
+% case 13: inline maths with braces
+The formula $\frac{a}{b} + \sqrt{c_{i}}$ holds, and so does
+  $x^{2}$ for every value of the variable here.
+
+% case 14: a formula wider than the column, broken inside
+% its braces
+Then $f(x) = g\bigl(\mathrm{name} + \sqrt{x_{1} + x_{2} +
+    x_{3} + x_{4} + x_{5} + x_{6} + x_{7} + x_{8}}\bigr)$
+  follows.
+
+% case 15: \emph across a line in a plain paragraph
+A plain paragraph with \emph{an emphasised passage that runs
+    across the end of the line} and then plain text.
+
+% case 16: a footnote inside a quotation
+\begin{quote}
+  Quoted text with a note.\footnote{A footnote inside a
+      quotation, which is long enough to be broken across
+      lines.}
+  The quotation goes on.
+\end{quote}
+
+% case 17: two footnotes in one paragraph
+One note here.\footnote{The first footnote, which is long
+    enough to need a second line of its own.}
+Another there.\footnote{The second footnote, also long
+    enough to need a second line.}
+The end.
+
+% case 18: \href with a long link text
+See \href{https://example.org/a/long/path}{the documentation
+    of the package, which explains all of this at length}
+  for more.
+
+% case 19: deep nesting
+Text \textbf{bold \emph{emphasised \textsc{small capitals
+        that run on and on across the line} back} out} done.
+
+% case 20: a group with a size command
+{\small A group set in a smaller size, which goes on long
+    enough to need several lines of text in the source.}
+Normal text again.
+
+% case 21: an item with a nested list
+\begin{enumerate}
+\item The first item, whose text is long enough to need a
+    second line in the source.
+  \begin{itemize}
+  \item A nested item with a footnote.\footnote{Its note is
+        long enough to need a line of its own too.}
+  \end{itemize}
+\item The last item.
+\end{enumerate}
+
+% case 22: a footnote holding a citation
+A claim.\footnote{See \cite{knuth1984} and the discussion
+    there, which goes on for a while about it.}
+Next.
+
+% case 23: display mathematics over several lines,
+% with \left and \right
+The sum is
+\[
+\left( \sum_{i=1}^{n} a_i
++ \sum_{j=1}^{m} b_j
+\right)
+\]
+which ends the paragraph.
+
+% case 24: an inline formula with \left and \right, wider
+% than the column
+Then $\left( a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 +
+  a_9 + a_{10} + a_{11} \right)$ is the sum.
+
+% case 25: a footnote in an item, in a description list
+\begin{description}
+\item[Label] A described item whose text runs
+    on.\footnote{With a note of its own that is long enough
+      to wrap twice over the column.}
+  And more after.
+\end{description}

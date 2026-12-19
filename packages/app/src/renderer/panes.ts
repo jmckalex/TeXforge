@@ -12,9 +12,10 @@
  * them structurally, without importing `@texforge/app` (they depend on `protocol` only).
  */
 
-import type { FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
-import type { PagesShown, ProgressView } from '@texforge/preview/pane';
+import type { Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
+import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
 import type { FileRead, FileStamp } from '../shared/api.ts';
+import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 
 // ---------------------------------------------------------------- editor
@@ -44,7 +45,34 @@ export interface EditorHost {
   closeTab?(file: FileId): void;
   /** A notice in the window's strip (editing assistance: a pasted image saved, why Tidy Table left a table alone). */
   notice?(n: { id: string; tone: 'info' | 'warning' | 'error'; text: string; detail?: string; actions?: Array<{ label: string; run(): void; testId?: string }>; timeoutMs?: number }): void;
+  /** Diagnostics `held` while an insertion's fields were filled in are to be shown now (its fields ended with one unfilled). */
+  heldChanged?(): void;
+  /**
+   * A hover preview of a `\ref` or a `\cite` (editor ref-preview.ts): its target cut from the
+   * preview's page (the shell asks the preview, and if need be the session where the label is).
+   */
+  referencePreview?(request: ReferencePreviewRequest): Promise<ReferencePreviewAnswer>;
 }
+
+/** The editor's question for a hover preview (as `@texforge/editor`'s, written out here). */
+export interface ReferencePreviewRequest {
+  kind: 'ref' | 'cite';
+  key: string;
+  /** Destination names to try, in order (a label's hyperref anchor, `cite.<key>`). */
+  names: string[];
+  citeKey?: string;
+  /** The label's source: its block's lines, its own line, of `version`; its byte offset in what the session has. */
+  source?: { file: FileId; from: number; to: number; line: number; version?: number; offset: number };
+  /** An environment's or a heading's name, or a destination's kind. */
+  what: string;
+  zoom: number;
+  maxWidth: number;
+  maxHeight: number;
+}
+
+export type ReferencePreviewAnswer =
+  | { ok: true; image: HTMLElement; width: number; height: number; page: number; pageLabel: string; cut: boolean; go(): void }
+  | { ok: false; reason: 'no-pages' | 'not-found' };
 
 export type EditorCommand = 'find' | 'rewrap-paragraph' | 'rewrap-file';
 
@@ -64,8 +92,8 @@ export interface BufferState {
 export interface EditorPane {
   /** Build the editor inside `element`. Called once, before anything else. */
   mount(element: HTMLElement): void;
-  /** Open a file read from disk (or switch to it if it is already open). */
-  open(file: FileRead): void;
+  /** Open a file read from disk (or switch to it if it is already open); `show: false`, open its tab without showing it. */
+  open(file: FileRead, show?: boolean): void;
   /** Switch to an open buffer. False if it is not open. */
   show(file: FileId): boolean;
   /** The buffer on screen. */
@@ -116,14 +144,30 @@ export interface EditorPane {
   mapLine(file: FileId, line: number, from: Version | undefined, to: Version | undefined): number;
   /** The line now of line `line` of `version`. */
   lineNow(file: FileId, line: number, version: Version | undefined): number;
+  /**
+   * Whether a diagnostic is not to be shown now: the session reported it for text an insertion
+   * was being filled in, on that insertion's lines (editor field-hold.ts). The window leaves it
+   * out of everything it shows (markers, Problems, the error count) and keeps it in its list.
+   */
+  held(d: Diagnostic): boolean;
   /** The cursor: its file, byte offset in what the session has, and line now. */
   cursorPosition(): { file: FileId; offset: number; line: number } | null;
+  /** Each open file's cursor, selection and the line at the top of its view, in tab order (session-view.ts). */
+  places?(): TabView[];
+  /** Put back a file's cursor, selection and top line from an earlier session, brought inside its text; nothing follows the move. */
+  setPlace?(file: FileId, place: Omit<TabView, 'file'>): boolean;
   command(name: EditorCommand): boolean;
   // settings that apply at once (docs/11 §4)
   setFontSize(px: number): void;
   setFontFamily(family: string): void;
   setKeymap(name: 'default' | 'emacs' | 'vim'): void;
-  setUserWrap(wrap: { mode: 'fill' | 'sentence' | 'off'; column: number; keepBreaks?: boolean }): void;
+  setUserWrap(wrap: { mode: 'fill' | 'sentence' | 'off'; column: number; keepBreaks?: boolean; braceIndent?: boolean; itemIndent?: 'nested' | 'hanging' }): void;
+  /** Long lines shown wrapped at the pane's edge (`editor.softWrap`), in every open file and every file opened later. */
+  setSoftWrap(on: boolean): void;
+  /** Hover previews of references (`editor.referencePreviews`). */
+  setReferencePreviews(on: boolean): void;
+  /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit. */
+  setTabReindents(on: boolean): void;
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;
@@ -167,6 +211,12 @@ export interface PreviewPane {
   hitTop(page: number, rect: readonly [number, number, number, number]): number | null;
   /** What the pane shows while it has no page (preview-progress.ts): a spinner and words, a failure, a quiet line, or nothing. */
   progress?(view: ProgressView | null): void;
+  /** A picture of a reference's target cut from its page, for a hover preview in the editor (preview peek.ts). */
+  peek?(request: PeekRequest): Promise<PeekAnswer>;
+  /** Where the view is: the page at its top and the view's top left on it, in points (session-view.ts). */
+  place?(): PreviewPlace | null;
+  /** Go back to a place from an earlier session: at once if its page is there, else when it arrives, unless the user scrolls first. */
+  restorePlace?(place: PreviewPlace): void;
 }
 
 export type PreviewPaneFactory = (host: PreviewHost) => PreviewPane;

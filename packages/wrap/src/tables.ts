@@ -33,12 +33,25 @@ export const SECTIONING = new Set([
 ]);
 
 /**
+ * Captions (docs/09 §3.2): a line that begins with one of these, whose arguments close on it or on
+ * the lines after it, is a block of its own, filled like text, as AUCTeX fills a caption. These are
+ * AUCTeX's paragraph commands for captions: `caption` (`LaTeX-paragraph-commands-internal`) and
+ * those its caption, subcaption and bicaption styles add (`captionof`, `captionbox`, `subcaption`,
+ * `subcaptionbox`, the `bi…` forms). A caption line that is not such a block is a statement.
+ */
+export const CAPTION_COMMANDS: ReadonlySet<string> = new Set([
+  'caption', 'captionof', 'captionbox', 'subcaption', 'subcaptionbox', 'bicaption', 'bicaptionbox', 'bisubcaption',
+  'bisubcaptionbox',
+]);
+
+/**
  * Commands that make a line structural whenever the line begins with them: the line is
- * never broken, never joined to its neighbours, only re-indented.
+ * never broken, never joined to its neighbours, only re-indented. (A caption is one only when
+ * it is not a block of its own, see `CAPTION_COMMANDS`.)
  */
 export const STATEMENT_COMMANDS = new Set([
-  'begin', 'end', ...SECTIONING,
-  'caption', 'captionof', 'input', 'include', 'includeonly', 'bibliography', 'bibliographystyle',
+  'begin', 'end', ...SECTIONING, ...CAPTION_COMMANDS,
+  'input', 'include', 'includeonly', 'bibliography', 'bibliographystyle',
   'printbibliography', 'addbibresource', 'maketitle', 'tableofcontents', 'listoffigures',
   'listoftables', 'printindex', 'appendix', 'frontmatter', 'mainmatter', 'backmatter', 'newpage',
   'clearpage', 'cleardoublepage', 'documentclass', 'documentstyle', 'usepackage', 'RequirePackage',
@@ -77,7 +90,7 @@ export function isUnbreakableArgCommand(name: string): boolean {
 /** Commands whose braced arguments hold running text where sentences are split (§4.3). */
 export const PARAGRAPH_ARG_COMMANDS = new Set([
   'footnote', 'footnotetext', 'marginpar', 'marginnote', 'thanks', 'todo', 'sidenote', 'endnote',
-  'caption', 'parbox', 'fbox', 'framebox', 'colorbox', 'fcolorbox', 'textblock', 'tcbox',
+  ...CAPTION_COMMANDS, 'parbox', 'fbox', 'framebox', 'colorbox', 'fcolorbox', 'textblock', 'tcbox',
 ]);
 
 /** Commands whose braced argument is text even inside mathematics. */
@@ -103,6 +116,11 @@ export interface InlineVerbatim {
 
 export const INLINE_VERBATIM: ReadonlyMap<string, InlineVerbatim> = new Map([
   ['verb', { arg: 'delim', star: true, opt: false, pre: 0 }],
+  // spverbatim: \spverb is \verb with breakable spaces, read by \verb itself
+  ['spverb', { arg: 'delim', star: true, opt: false, pre: 0 }],
+  // fancyvrb: \Verb*[options]|…|, the delimiter read as an argument (blanks before it skipped);
+  // fvextra (which patches fancyvrb) also takes \Verb{…}. The owner's decision, 2026-12-19.
+  ['Verb', { arg: 'brace-or-delim', star: true, opt: true, pre: 0 }],
   ['lstinline', { arg: 'brace-or-delim', star: false, opt: true, pre: 0 }],
   ['mintinline', { arg: 'brace-or-delim', star: false, opt: true, pre: 1 }],
   ['mint', { arg: 'brace-or-delim', star: false, opt: true, pre: 1 }],

@@ -3,8 +3,10 @@
 // completion, pairs, diagnostics, keymaps, and the shell's editor pane.
 
 export { createEditorPane, TexEditorPane } from './pane.ts';
-export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, ProjectLike, UserWrap, WrapOverride } from './pane.ts';
+export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, ProjectLike, ReferencePreviewAnswer, ReferencePreviewRequest, UserWrap, WrapOverride } from './pane.ts';
+export { labelBlock, labelOffset, referenceAt, referencePreviews, REFERENCE_HOVER_MS, type LabelBlock, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
 export { editorExtensions, keymapExtension, type EditorOptions, type KeymapName } from './setup.ts';
+export { offsetOf, placeOf, topLine, type TabPlace, type TextPlace } from './places.ts';
 export { followAppearance, pageIsDark } from './appearance.ts';
 export {
   editKind, hardWrap, insertNewlineTeX, isOptionQ, newlineSpec, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, rewrapSelection, toggleKeptBreak, wrapChangesFor,

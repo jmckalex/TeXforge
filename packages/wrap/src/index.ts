@@ -3,7 +3,7 @@
 
 export type { Change } from './changes.ts';
 export { applyChanges, minimalChange } from './changes.ts';
-export type { WrapSettings, WrapMode, TomlResult, EditorconfigResult } from './settings.ts';
+export type { WrapSettings, WrapMode, ItemIndent, TomlResult, EditorconfigResult } from './settings.ts';
 export {
   DEFAULT_SETTINGS, KEPT_BREAK, resolveSettings, parseWrapToml, settingsFromWrapTable, parseEditorconfig, settingsFromEditorconfig,
 } from './settings.ts';

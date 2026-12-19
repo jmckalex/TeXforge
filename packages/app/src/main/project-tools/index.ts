@@ -2,8 +2,10 @@
  * Main's side of the project tools (handover/project-tools.md; shared/project-tools-api.ts):
  * Find in Project (a worker thread reads and matches the files), Replace in files not open
  * (written by main, inside the project only), the HEAD copy of a file for the change marks (read
- * from the repository by main itself, git/), the preview's view state per project, and a TeX
- * input outside the project for the word count (read-input.ts, under the outside rule).
+ * from the repository by main itself, git/), the preview's view state per project, the window
+ * as it was left in each project (its tabs and places, view-state.ts; the last session's pages,
+ * ../last-pages.ts), and a TeX input outside the project for the word count (read-input.ts,
+ * under the outside rule).
  *
  * Every handler identifies its window by the sender (our own page only) and checks every
  * argument. Nothing here runs a program: in particular git is never run (docs/11 §3, "Git").
@@ -11,11 +13,12 @@
 
 import path from 'node:path';
 
-import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, ipcMain, type IpcMainInvokeEvent } from 'electron';
 
 import { SEARCH_LIMITS, type ExpectedMatch, type ReplaceRequest, type SearchOptions, type SearchRequest, type SearchResponse } from '../../shared/project-search.ts';
-import { PROJECT_TOOLS_INVOKE, type GitHeadReply, type ReplaceReply, type UndoReplaceReply } from '../../shared/project-tools-api.ts';
+import { PROJECT_TOOLS_INVOKE, type GitHeadReply, type LastPages, type ReplaceReply, type SessionView, type UndoReplaceReply } from '../../shared/project-tools-api.ts';
 import { listProjectFiles, normalizeFileId } from '../files.ts';
+import { LastPagesStore } from '../last-pages.ts';
 import { checkRelative, isWithin } from '../paths.ts';
 import { realPathOf } from '../outside.ts';
 import { setMenuView } from '../registry-menu.ts';
@@ -25,13 +28,15 @@ import { GitHost } from './git-host.ts';
 import { readInput } from './read-input.ts';
 import { replaceInFile, undoReplace, type ReplaceDone } from './replace.ts';
 import { emptyResponse, SearchHost } from './search-host.ts';
-import { sanitizeViewState, ViewStateStore } from './view-state.ts';
+import { existingSessionView, sanitizeViewState, ViewStateStore } from './view-state.ts';
 
 export interface ProjectToolsContext {
   windows: WindowManager;
   settings: UserSettingsStore;
   /** Where `project-view.json` is kept (the user settings folder). */
   dir: string;
+  /** TeXforge's own data folder, where the last session's pages are kept (default: `dir`). */
+  dataDir?: string;
   /** out/project-search-worker.cjs */
   workerFile: string;
   /** out/project-git-worker.cjs (default: beside `workerFile`). */
@@ -94,10 +99,14 @@ function replaceRequest(raw: unknown): ReplaceRequest {
 
 // ---------------------------------------------------------------- the handlers
 
+/** How long quitting waits for the last session's pages to be written. */
+const QUIT_WAIT_MS = 3000;
+
 export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): void } {
   const { windows, settings } = ctx;
   const searches = new SearchHost(ctx.workerFile);
   const views = new ViewStateStore(ctx.dir);
+  const lastPages = new LastPagesStore(ctx.dataDir ?? ctx.dir);
   /** Undo for replaces in closed files: window id → path → what was there. */
   const undo = new Map<number, Map<string, ReplaceDone>>();
   /** The git reader, in its worker thread (git-host.ts, git-worker.ts). */
@@ -183,6 +192,31 @@ export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): voi
     if (p.project === undefined) return;
     views.set(record.project?.root ?? null, { project: p.project });
     setMenuView(record, sanitizeViewState(p.project));
+  });
+
+  // The window as it was left (renderer/session-view.ts) and the last session's pages (renderer/last-pages.ts).
+  handle(PROJECT_TOOLS_INVOKE.sessionView, async (record): Promise<SessionView | null> => {
+    const root = record.project?.root ?? null;
+    return root ? existingSessionView(root, views.getSession(root)) : null;
+  });
+  // (each for the project it was asked for: a window that has just been given another one may still ask for the last)
+  handle(PROJECT_TOOLS_INVOKE.setSessionView, (record, root, raw) => {
+    if (record.project && root === record.project.root) views.setSession(root, raw);
+  });
+  handle(PROJECT_TOOLS_INVOKE.lastPages, async (record): Promise<LastPages | null> => {
+    const root = record.project?.root;
+    return root ? lastPages.read(root) : null;
+  });
+  handle(PROJECT_TOOLS_INVOKE.saveLastPages, async (record, root, raw) => {
+    if (record.project && root === record.project.root) await lastPages.write(root, raw);
+  });
+  // pages kept as the last window closes are written before the app quits (for a moment at most)
+  let held = false;
+  app.on('will-quit', (event) => {
+    if (held || !lastPages.busy) return;
+    held = true;
+    event.preventDefault();
+    void Promise.race([lastPages.idle(), new Promise((r) => setTimeout(r, QUIT_WAIT_MS))]).finally(() => app.quit());
   });
 
   // A TeX input for the word count, outside the project only as the outside rule allows (read-input.ts).

@@ -176,7 +176,9 @@ before(async () => {
   await writeFile(path.join(project, '.texforge.toml'), PROJECT_TOML);
   await writeFile(path.join(tmp, 'secret.txt'), 'outside the project\n');
   // Autosave off: these steps check what an unsaved buffer does (the beta test covers autosave).
-  await writeFile(path.join(userData, 'settings.json'), JSON.stringify({ version: 1, editor: { autosave: 'off' } }));
+  // Soft wrap off: the hidden window is narrower than the fill column, and with soft wrap on the
+  // hard-wrap ruler past the pane's edge is not drawn (editor/src/wrap.ts); editing.e2e covers soft wrap.
+  await writeFile(path.join(userData, 'settings.json'), JSON.stringify({ version: 1, editor: { autosave: 'off', softWrap: false } }));
   await warmFormats();
   await symlink(path.join(tmp, 'secret.txt'), path.join(project, 'escape.tex'));
 

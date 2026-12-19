@@ -1,10 +1,10 @@
 /**
  * The editor's configuration: CodeMirror's basics, the LaTeX language, pairs, completion, hard
  * wrap and diagnostics, with compartments for what changes at run time (wrap settings, keymap,
- * font size).
+ * font size, soft wrap).
  */
 
-import { defaultKeymap, history, historyKeymap, indentWithTab, selectDocEnd, selectDocStart } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, selectDocEnd, selectDocStart } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { gotoLine, highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
@@ -13,7 +13,7 @@ import {
   keymap, lineNumbers, rectangularSelection, type Command, type KeyBinding,
 } from '@codemirror/view';
 import { emacs } from '@replit/codemirror-emacs';
-import { vim } from '@replit/codemirror-vim';
+import { getCM, vim } from '@replit/codemirror-vim';
 import type { WrapSettings } from '@texforge/wrap';
 import type { CompletionData } from './completion.ts';
 import { assistExtensions, type AssistOptions } from './assist/index.ts';
@@ -21,13 +21,15 @@ import { diagnosticsExtension } from './diagnostics.ts';
 import { latex } from './latex.ts';
 import { codeHighlighting } from './code.ts';
 import { pairs } from './pairs.ts';
-import { hardWrap, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
+import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
+import { softWrap } from './soft-wrap.ts';
 import { goToLine, goToLineSupport } from './goto-line.ts';
 import { insertSupport } from './insert.ts';
 import { snippetSupport } from './snippets/editor.ts';
 import { inputGuard } from './input-guard.ts';
 import { withoutKeys } from './released-keys.ts';
 import { followAppearance } from './appearance.ts';
+import { referencePreviewCompartment, referencePreviews } from './ref-preview.ts';
 
 export type KeymapName = 'default' | 'emacs' | 'vim';
 
@@ -42,9 +44,17 @@ export interface EditorOptions {
   released?: readonly string[];
   /** Editing assistance (assist/): the project's labels, bibliographies and environments; typewriter mode. */
   assist?: AssistOptions;
+  /** Long lines shown wrapped at the pane's edge, the text unchanged (soft-wrap.ts). Default on. */
+  softWrap?: boolean;
+  /** Hover previews of references and citations (ref-preview.ts). Default on. */
+  referencePreviews?: boolean;
+  /** Tab re-indents the line, as AUCTeX's does (`tabKey`); off, Tab indents by a unit. Default on. */
+  tabReindents?: boolean;
 }
 
 export const wrapCompartment = new Compartment();
+/** Soft wrap: `softWrap(on)` (soft-wrap.ts), CodeMirror's `lineWrapping` and the hanging indent, or nothing. */
+export const softWrapCompartment = new Compartment();
 export const keymapCompartment = new Compartment();
 export const themeCompartment = new Compartment();
 export const baseKeymapCompartment = new Compartment();
@@ -66,11 +76,30 @@ const MAC_HOME_END: readonly KeyBinding[] = [
   { mac: 'End', run: scrollToEdge(true), shift: selectDocEnd, preventDefault: true },
 ];
 
+/** Vim's normal or visual mode (not insert mode), where Tab keeps its old meaning. */
+function vimCommandMode(view: EditorView): boolean {
+  const v = getCM(view)?.state.vim;
+  return v !== null && v !== undefined && !v.insertMode;
+}
+
+/**
+ * Tab (docs/09 §6). With `reindent`, as AUCTeX's `indent-for-tab-command`: the line, or each
+ * line of the selection, gets the wrap engine's indentation (`reindentLines`), and where the
+ * engine leaves every line alone (verbatim, protected, hard wrap off) Tab indents by a unit, as
+ * before; in Vim's normal and visual modes too. Without, CodeMirror's `indentWithTab`. Shift-Tab
+ * indents less either way. Fields, snippets and the emulations bind Tab at a higher precedence
+ * and come first.
+ */
+export function tabKey(reindent: boolean): KeyBinding {
+  const run: Command = reindent ? (view) => (!vimCommandMode(view) && reindentLines(view)) || indentMore(view) : indentMore;
+  return { key: 'Tab', run, shift: indentLess };
+}
+
 /** CodeMirror's default, history and search keys and the editor's own, without the `released` ones. */
-export function baseKeymap(released: readonly string[] = []): Extension {
+export function baseKeymap(released: readonly string[] = [], tabReindents = true): Extension {
   // ⌥⌘G opens the editor's own Go to Line (goto-line.ts), not CodeMirror's bar at the foot
   const searchKeys = searchKeymap.map((b) => (b.run === gotoLine ? { ...b, run: goToLine } : b));
-  return keymap.of(withoutKeys([...MAC_HOME_END, ...defaultKeymap, ...historyKeymap, ...searchKeys, indentWithTab, { key: 'Mod-Alt-q', run: rewrapSelection }], released));
+  return keymap.of(withoutKeys([...MAC_HOME_END, ...defaultKeymap, ...historyKeymap, ...searchKeys, tabKey(tabReindents), { key: 'Mod-Alt-q', run: rewrapSelection }], released));
 }
 
 export function keymapExtension(name: KeymapName): Extension {
@@ -137,7 +166,11 @@ export function editorExtensions(o: EditorOptions): Extension {
     assistExtensions(o.completion, o.assist),
     wrapCompartment.of(wrapExtension(o.wrap, o.ruler ?? true)),
     hardWrap(),
+    // soft wrap: a view of long lines, the text unchanged (hard wrap above is what changes it)
+    softWrapCompartment.of(softWrap(o.softWrap ?? true)),
     diagnosticsExtension(),
+    // what a reference points to, typeset, when the pointer rests on it (ref-preview.ts)
+    referencePreviewCompartment.of(referencePreviews(o.referencePreviews ?? true)),
     // snippets' Tab comes before the fields' own, so that a trigger inside a field expands (docs/18)
     snippetSupport(),
     insertSupport(),
@@ -145,7 +178,7 @@ export function editorExtensions(o: EditorOptions): Extension {
     goToLineSupport(),
     // input the page carries out (typing, dictation, input methods) changes only where it was made
     inputGuard(),
-    baseKeymapCompartment.of(baseKeymap(o.released)),
+    baseKeymapCompartment.of(baseKeymap(o.released, o.tabReindents ?? true)),
     themeCompartment.of(fontTheme(o.fontSize, o.fontFamily)),
     baseTheme,
     // dark when the window is: the TeX colours for dark, CodeMirror's dark cursor and selection (appearance.ts)

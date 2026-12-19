@@ -219,11 +219,15 @@ export class ViewerController {
   #updateQueued = false;
   #lastViewSent = '';
   #destinations = new Map<string, Destination>();
+  /** Drawings asked for a hover preview (`drawCrop`), by job: answered once, never cached here. */
+  readonly #crops = new Map<number, { worker: number; done(bitmap: ImageBitmap | null): void }>();
   /** Places left by following links, the latest last, and places `back` left (`followLink`). */
   readonly #backPlaces: Place[] = [];
   readonly #forwardPlaces: Place[] = [];
   /** The last forward hit shown: its page and top (display points). */
   #lastHit: { index: number; top: number } | null = null;
+  /** A place from an earlier session to go back to once its page is laid out (`restorePlace`). */
+  #wantedPlace: Place | null = null;
   #find: { query: string; hits: FindHit[]; current: number } | null = null;
   #ownInverse = new Set<number>();
   readonly #missing = new Map<number, Set<number>>();
@@ -397,6 +401,16 @@ export class ViewerController {
     this.#destinations = new Map(Object.entries(names));
   }
 
+  /** A named destination as the session last placed it (page and point in page coordinates), or undefined. */
+  destination(name: string): Destination | undefined {
+    return this.#destinations.get(name);
+  }
+
+  /** Every named destination, for a lookup by a part of its name (biblatex's `cite.0@key`). */
+  destinations(): ReadonlyMap<string, Destination> {
+    return this.#destinations;
+  }
+
   // ---------------------------------------------------------------- worker messages
 
   workerMessage(m: FromWorker, worker: number): void {
@@ -404,6 +418,7 @@ export class ViewerController {
       if (m.type === 'bitmap') m.bitmap.close();
       return;
     }
+    if (this.#crops.size > 0 && this.#cropMessage(m)) return;
     switch (m.type) {
       case 'bitmap':
         this.#bitmap(m);
@@ -430,6 +445,11 @@ export class ViewerController {
 
   /** A worker was replaced: send it everything it held, and draw again what it was drawing. */
   workerRestarted(worker: number): void {
+    for (const [job, c] of [...this.#crops]) {
+      if (c.worker !== worker) continue;
+      this.#crops.delete(job);
+      c.done(null);
+    }
     const byEpoch = new Map<number, Array<{ num: number; bytes: Uint8Array }>>();
     for (const { epoch, obj } of this.model.store.versions()) {
       const list = byEpoch.get(epoch) ?? [];
@@ -488,6 +508,7 @@ export class ViewerController {
    */
   userScrolling(): void {
     this.#userScrollAt = performance.now();
+    this.#wantedPlace = null;
     if (!this.#smooth) return;
     this.#endSmooth();
     this.#expectedTop = null;
@@ -592,6 +613,69 @@ export class ViewerController {
     this.goTo(index, x, y);
   }
 
+  /**
+   * Follows a link to a part of a page shown elsewhere (a hover preview's crop): as `followLink`,
+   * Back included, and the part is marked for a moment. `rect` in display points.
+   */
+  showTarget(index: number, rect: readonly [number, number, number, number]): void {
+    if (index < 0 || index >= this.#layout.count) return;
+    this.followLink(index, rect[0], rect[1]);
+    this.#surface.highlight('cursor', [{ index, rect: [rect[0], rect[1], rect[2], rect[3]] }], this.#layout.zoom, 1200);
+  }
+
+  /**
+   * A drawing of part of a page for a hover preview (crop.ts): `rect` in display points at `scale`
+   * device pixels a point, made by the page's home worker as any tile is, and handed over as it is:
+   * the caller draws it where it shows it and closes it. Not cached, not counted in the bitmap cache.
+   * Null when the page is not held (or is an SVG page), or the drawing failed or was dropped.
+   */
+  drawCrop(index: number, rect: readonly [number, number, number, number], scale: number, timeoutMs = 8000): Promise<ImageBitmap | null> {
+    const held = this.model.page(index);
+    if (this.#disposed || !held || held.page.output.kind === 'svg') return Promise.resolve(null);
+    const tile = pixelRect(deviceSize(held.geometry, scale), rect[0] * scale, rect[1] * scale, rect[2] * scale, rect[3] * scale);
+    if (!tile) return Promise.resolve(null);
+    const rec = this.#record(index);
+    if (rec.sentVersion !== held.version) this.#sendPage(index, held);
+    const worker = this.#pool.home(index);
+    const job = this.#nextJob++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.#crops.delete(job)) resolve(null);
+      }, timeoutMs);
+      this.#crops.set(job, {
+        worker,
+        done: (bitmap) => {
+          clearTimeout(timer);
+          resolve(bitmap);
+        },
+      });
+      this.#pool.post(worker, { type: 'render', requests: [{ job, index, version: held.version, scale, rect: tile, list: false, priority: PRIORITY.visible }] });
+    });
+  }
+
+  /** A worker's answer to a `drawCrop` job: taken here (true), or not one (false). */
+  #cropMessage(m: FromWorker): boolean {
+    if (m.type === 'dropped') {
+      let mine = false;
+      for (const j of m.jobs) {
+        const c = this.#crops.get(j);
+        if (!c) continue;
+        this.#crops.delete(j);
+        c.done(null);
+        mine = true;
+      }
+      return mine && m.jobs.every((j) => !this.#pending.has(j));
+    }
+    if (m.type !== 'bitmap' && m.type !== 'error') return false;
+    const job = m.job;
+    const c = job === undefined ? undefined : this.#crops.get(job);
+    if (!c) return false;
+    this.#crops.delete(job!);
+    if (m.type === 'bitmap') c.done(m.bitmap);
+    else c.done(null);
+    return true;
+  }
+
   get canGoBack(): boolean {
     return this.#backPlaces.length > 0;
   }
@@ -611,6 +695,7 @@ export class ViewerController {
   }
 
   #step(from: Place[], to: Place[]): boolean {
+    this.#wantedPlace = null;
     const p = from.pop();
     if (!p) return false;
     const here = this.#place();
@@ -634,8 +719,41 @@ export class ViewerController {
     return { index, x: (vp.left - box.x) / z, y: (vp.top - box.y) / z };
   }
 
+  /**
+   * Where the view is: the page at its top, and the view's top left on that page in points (null
+   * with no page); a place still to be gone back to (`restorePlace`) while it is.
+   */
+  get place(): Place | null {
+    return this.#wantedPlace ? { ...this.#wantedPlace } : this.#place();
+  }
+
+  /**
+   * Go back to a place from an earlier session (the app keeps it per project): at once if its
+   * page is laid out, else as soon as it is. While the content below it is too short to bring the
+   * place to the top (later pages still to come), it is tried again as pages arrive. Given up when
+   * the user scrolls, or the viewer moves the view itself (a link, a forward-search hit, a page
+   * chosen).
+   */
+  restorePlace(p: Place): void {
+    this.#wantedPlace = { index: p.index, x: p.x, y: p.y };
+    this.#toWantedPlace();
+  }
+
+  #toWantedPlace(): void {
+    const p = this.#wantedPlace;
+    if (!p || p.index >= this.#layout.count) return;
+    const box = this.#layout.box(p.index);
+    const z = this.#layout.zoom;
+    const top = Math.max(0, box.y + p.y * z);
+    const vp = this.#surface.viewport();
+    // all the way only once the pages below make room for it
+    if (top <= Math.max(0, this.#layout.height - vp.height)) this.#wantedPlace = null;
+    this.#scrollTo(top, this.#hlock ? null : Math.max(0, box.x + p.x * z), false, true);
+  }
+
   /** Scrolls so that a display point of a page is near the top of the viewport. */
   goTo(index: number, x: number, y: number, smooth = true): void {
+    this.#wantedPlace = null;
     if (index < 0 || index >= this.#layout.count) return;
     const box = this.#layout.box(index);
     const z = this.#layout.zoom;
@@ -652,6 +770,7 @@ export class ViewerController {
    * so that typing in one place does not flash the mark with every key.
    */
   showHit(index: number, pageRect: readonly [number, number, number, number], smooth = true, mark: 'always' | 'jump' = 'always'): void {
+    this.#wantedPlace = null;
     const held = this.model.page(index);
     if (!held || index >= this.#layout.count) return;
     const r = pageRectToDisplay(held.geometry, pageRect);
@@ -753,6 +872,8 @@ export class ViewerController {
 
   dispose(): void {
     this.#disposed = true;
+    for (const c of this.#crops.values()) c.done(null);
+    this.#crops.clear();
     if (this.#settleTimer) clearTimeout(this.#settleTimer);
     if (this.#typingTimer) clearTimeout(this.#typingTimer);
     this.#endSmooth();
@@ -1097,6 +1218,7 @@ export class ViewerController {
     const all = old.scale !== this.#layout.scale || old.count !== this.#layout.count;
     for (const i of this.#records.keys()) this.#refreshPage(i, all);
     this.#restore();
+    this.#toWantedPlace();
   }
 
   #rezoom(around?: { x: number; y: number }): void {

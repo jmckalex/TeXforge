@@ -51,39 +51,21 @@ export async function watch(argv: string[]): Promise<number> {
     session.dispose();
     return code;
   }
-  // Follow the project on disk: whole new texts, one version per change seen.
-  const versions = new Map<string, number>();
-  const known = new Map<string, string>();
-  const ignored = /(^|\/)\.|\.(aux|log|toc|out|pdf|synctex(\.gz)?|fls|fdb_latexmk|lof|lot)$/;
+  // Follow the project on disk as the application does: the session is told which files changed
+  // (protocol `disk`), reads again those the document read, and gathers a burst into one change.
   const pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const flush = () => {
     timer = null;
-    const changes = [];
-    for (const rel of pending) {
-      const p = path.join(root, rel);
-      const version = (versions.get(rel) ?? 0) + 1;
-      if (!fs.existsSync(p)) {
-        if (!known.has(rel) && !versions.has(rel)) continue;
-        versions.set(rel, version);
-        known.delete(rel);
-        changes.push({ file: rel, version, deleted: true as const });
-        continue;
-      }
-      const bytes = fs.readFileSync(p);
-      const key = bytes.toString('latin1');
-      if (known.get(rel) === key) continue;
-      known.set(rel, key);
-      versions.set(rel, version);
-      changes.push({ file: rel, version, text: new Uint8Array(bytes) });
-    }
+    const files = [...pending];
     pending.clear();
-    if (changes.length > 0) session.receive({ type: 'files', changes });
+    if (files.length > 0) session.receive({ type: 'disk', files });
   };
   fs.watch(root, { recursive: true }, (_ev, name) => {
     if (!name) return;
     const rel = name.toString().split(path.sep).join('/');
-    if (ignored.test(rel)) return;
+    // dot folders and files (.git, the cache folder .texforge, editors' temporary files)
+    if (/(^|\/)\./.test(rel)) return;
     pending.add(rel);
     timer ??= setTimeout(flush, 20);
   });

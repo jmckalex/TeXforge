@@ -33,10 +33,11 @@ describe('Project Settings…', () => {
     const documented = [...src.matchAll(/^\| `\[(project|wrap|build)\] ([a-z-]+)` \|/gm)].map((m) => `${m[1]}.${m[2]}`).sort();
     expect(PROJECT_KEYS.map((k) => `${k.table}.${k.key}`).sort()).toEqual(documented);
     for (const k of PROJECT_KEYS) {
-      const sample = k.kind === 'choice' ? k.values![0]! : k.kind === 'integer' ? (k.min ?? 0) + 1 : k.kind === 'list' ? ['x'] : 'thesis.tex';
+      const sample = k.kind === 'choice' ? k.values![0]! : k.kind === 'integer' ? (k.min ?? 0) + 1 : k.kind === 'list' ? ['x'] : k.kind === 'boolean' ? true : 'thesis.tex';
       expect(readerWarnings(k, sample), `${k.table}.${k.key}`).toEqual([]);
       for (const v of k.values ?? []) expect(readerWarnings(k, v), `${k.table}.${k.key} = ${v}`).toEqual([]);
-      if (k.kind === 'choice') expect(readerWarnings(k, 'no-such-value').length, `${k.table}.${k.key} refuses others`).toBeGreaterThan(0);
+      if (k.kind === 'choice' || k.kind === 'boolean') expect(readerWarnings(k, 'no-such-value').length, `${k.table}.${k.key} refuses others`).toBeGreaterThan(0);
+      if (k.kind === 'boolean') expect(readerWarnings(k, false), `${k.table}.${k.key} = false`).toEqual([]);
     }
     // and a key that is not there is one the reader warns about
     expect(parseProjectToml('[project]\nmystery = 1\n').warnings.length).toBe(1);
@@ -63,6 +64,13 @@ describe('Project Settings…', () => {
     const mode = f.get('wrap.mode')!.control;
     expect(mode.kind === 'choice' && mode.choices[0]!.label).toBe('Not set: your setting (Fill to the column)');
     expect(projectForm({ text: '[wrap\n', documents: DOCS, info, user }).fileProblem).toMatch(/could not be read/);
+    // a boolean key: a popup, since "not set" is a value of its own
+    const brace = f.get('wrap.brace-indent')!;
+    expect(brace.value).toBe('');
+    expect(brace.control).toMatchObject({ kind: 'choice', choices: [{ value: '', label: 'Not set: your setting (Yes)' }, { value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }] });
+    expect(fields(projectForm({ text: '[wrap]\nbrace-indent = false\n', documents: DOCS, info, user }).model).get('wrap.brace-indent')!.value).toBe('false');
+    const items = f.get('wrap.item-indent')!.control;
+    expect(items.kind === 'choice' && items.choices[0]!.label).toBe('Not set: your setting (\\item at its list’s level (as AUCTeX))');
   });
 
   it('shell escape: exactly the values the reader takes; full without the permission says so, with Allow Programs…', () => {
@@ -125,6 +133,10 @@ describe('Project Settings…', () => {
     expect(ok(projectSet(FILE, 'wrap.column', ' 66 ', DOCS))).toBe(FILE.replace('column = 72', 'column = 66'));
     expect(ok(projectSet(FILE, 'wrap.column', '', DOCS))).toBe(FILE.replace('column = 72\n', ''));
     expect(ok(projectSet(FILE, 'wrap.abbreviations', 'approx., e.g.', DOCS))).toBe(`${FILE}abbreviations = ["approx.", "e.g."]\n`);
+    expect(ok(projectSet(FILE, 'wrap.brace-indent', 'false', DOCS))).toBe(`${FILE}brace-indent = false\n`);
+    expect(ok(projectSet(`${FILE}brace-indent = false\n`, 'wrap.brace-indent', true, DOCS))).toBe(`${FILE}brace-indent = true\n`);
+    expect(ok(projectSet(`${FILE}brace-indent = false\n`, 'wrap.brace-indent', '', DOCS))).toBe(FILE);
+    expect(ok(projectSet(FILE, 'wrap.item-indent', 'hanging', DOCS))).toBe(`${FILE}item-indent = "hanging"\n`);
     expect(ok(projectSet(FILE, 'build.bibliography', 'biber', DOCS))).toBe(`${FILE}\n[build]\nbibliography = "biber"\n`);
     // shell escape: each value written, changed, and removed (with its table) when emptied
     const BUILD = `${FILE}\n[build]  # how it is typeset\nbibliography = "biber"\n`;
@@ -152,6 +164,7 @@ describe('Project Settings…', () => {
     expect(projectSet(FILE, 'project.main', 'notes.txt', DOCS)).toEqual({ ok: false, message: 'Choose a document of the project.' });
     expect(projectSet('wrap.mode = "fill"\n', 'wrap.mode', 'off', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/was not changed: .*by hand/) });
     expect(projectMessage(PROJECT_KEYS.find((k) => k.key === 'protect')!)).toMatch(/separated by commas/);
+    expect(projectSet(FILE, 'wrap.brace-indent', 'maybe', DOCS)).toEqual({ ok: false, message: 'Choose Yes or No.' });
   });
 
   it('cannot write any key that would grant programs or files, nor shell escape beyond its values', () => {

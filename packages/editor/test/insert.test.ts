@@ -119,10 +119,17 @@ describe('blocks', () => {
     expect(s.doc.toString()).toBe('before\n    \\begin{quote}\n      one\n        two\n    \\end{quote}\nafter');
   });
 
-  it('make one \\item per selected line for lists', () => {
+  it('make one \\item per selected line for lists, where the wrapper puts \\item (itemIndent)', () => {
     const doc = 'apples\npears\n\nplums';
-    const s = run(make(doc, [0, doc.length]), env('itemize', '\t\\item ${1}', { items: true }));
-    expect(cursorMark(s)).toBe('\\begin{itemize}\n  \\item apples\n  \\item pears\n  \\item plums|\n\\end{itemize}');
+    const list = env('itemize', '\\item ${1}', { items: true });
+    // hanging, the default (AUCTeX's): \item at the list's level
+    expect(cursorMark(run(make(doc, [0, doc.length]), list))).toBe('\\begin{itemize}\n\\item apples\n\\item pears\n\\item plums|\n\\end{itemize}');
+    expect(cursorMark(run(make('  x', 3), list))).toBe('  x\n  \\begin{itemize}\n  \\item |\n  \\end{itemize}');
+    // nested: one unit inside, also from a template written either way
+    const nested = [...base(), wrapSettings.of({ itemIndent: 'nested' })];
+    expect(cursorMark(run(make(doc, [0, doc.length], nested), list))).toBe('\\begin{itemize}\n  \\item apples\n  \\item pears\n  \\item plums|\n\\end{itemize}');
+    expect(cursorMark(run(make('', 0, nested), env('enumerate', '\t\\item ${1}', { items: true })))).toBe('\\begin{enumerate}\n  \\item |\n\\end{enumerate}');
+    expect(cursorMark(run(make('', 0), env('enumerate', '\t\\item ${1}', { items: true })))).toBe('\\begin{enumerate}\n\\item |\n\\end{enumerate}');
   });
 
   it('a line construct starts a line when the cursor is after text', () => {

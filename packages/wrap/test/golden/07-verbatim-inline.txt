@@ -1,9 +1,14 @@
 # Inline verbatim and URLs are single words: never broken inside, blanks inside them
-# kept; a \verb whose delimiter is a space is never followed by a line break.
+# kept; a \verb whose delimiter is a space is never followed by a line break. fancyvrb's
+# \Verb (with its star and options, and fvextra's braced form) and spverbatim's \spverb are
+# inline verbatim too, so a brace inside one counts for nothing (the owner's decision,
+# 2026-12-19).
 settings: column=40
 === input
 Use \verb|a  b| or \verb+%x+ in running text, and \url{http://example.com/a%20b} for links,
 and \href{http://x.org/%7E}{the link text} too. Run \verb mp  \verb -tex=latex  on the file.
+
+With fancyvrb, \Verb|a  b| and \Verb*|x y| and \Verb[fontsize=\small]|{| and \Verb{c  d} are words, and so is \spverb|e  f| from spverbatim; the brace in \Verb|{| opens nothing.
 === fill
 Use \verb|a  b| or \verb+%x+ in running
 text, and \url{http://example.com/a%20b}
@@ -11,11 +16,25 @@ for links, and
 \href{http://x.org/%7E}{the link text}
 too. Run \verb mp  \verb -tex=latex  on
 the file.
+
+With fancyvrb, \Verb|a  b| and
+\Verb*|x y| and
+\Verb[fontsize=\small]|{| and
+\Verb{c  d} are words, and so is
+\spverb|e  f| from spverbatim; the brace
+in \Verb|{| opens nothing.
 === sentence
 Use \verb|a  b| or \verb+%x+ in running
   text, and
   \url{http://example.com/a%20b} for
   links, and \href{http://x.org/%7E}{the
-  link text} too.
+    link text} too.
 Run \verb mp  \verb -tex=latex  on the
   file.
+
+With fancyvrb, \Verb|a  b| and
+  \Verb*|x y| and
+  \Verb[fontsize=\small]|{| and
+  \Verb{c  d} are words, and so is
+  \spverb|e  f| from spverbatim; the
+  brace in \Verb|{| opens nothing.

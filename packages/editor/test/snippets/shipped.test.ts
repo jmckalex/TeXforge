@@ -105,6 +105,12 @@ describe('the shipped snippets', () => {
     expect(shown(typeIn(at('$|$'), ';a;c;Q;vq'))).toBe('$;a;c;Q;vq|$');
     // inside `mk`'s field, as typed
     expect(shown(typeIn(at('Let |'), 'mk`a'))).toBe('Let $\\alpha|$');
+    // inside `dm`'s field, an indented empty line until something is typed on it
+    expect(shown(typeIn(at('Then |'), 'dm`'))).toBe('Then \\[\n  `|\n\\]');
+    expect(shown(typeIn(at('Then |'), 'dm`a'))).toBe('Then \\[\n  \\alpha|\n\\]');
+    expect(shown(typeIn(at('Then |'), 'dm`a + `b'))).toBe('Then \\[\n  \\alpha + \\beta|\n\\]');
+    // and in the body of an equation, a line of spaces of its own
+    expect(shown(typeIn(at('\\begin{equation}\n  |\n\\end{equation}'), '`a'))).toBe('\\begin{equation}\n  \\alpha|\n\\end{equation}');
   });
 
   it('have every AUCTeX Greek key, and nothing else under a backtick', () => {

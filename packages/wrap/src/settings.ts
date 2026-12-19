@@ -4,6 +4,9 @@
 
 export type WrapMode = 'fill' | 'sentence' | 'off';
 
+/** Where an `\item` line sits: one level inside its list (`nested`), or at the list's own level (`hanging`). */
+export type ItemIndent = 'nested' | 'hanging';
+
 export interface WrapSettings {
   /** fill: greedy fill to `column`; sentence: one sentence per line; off: never change anything. */
   mode: WrapMode;
@@ -21,6 +24,18 @@ export interface WrapSettings {
   protect: readonly string[];
   /** Extra abbreviations whose full stop never ends a sentence, written with their stops: `"approx."`. */
   abbreviations: readonly string[];
+  /**
+   * Brace indentation (docs/09 §4.1): a line of a block that begins inside braces opened earlier in
+   * the block is indented one level more for each, and closing braces at its start take it back
+   * out by as many. Nothing with `indent = 0`.
+   */
+  braceIndent: boolean;
+  /**
+   * `hanging`, the default (AUCTeX's layout; the owner's decision, 2026-12-19): the `\item` line is
+   * at the list's own level, the rest one level inside. `nested`: an `\item` line is one level
+   * inside its list, its continuation lines and what follows it two.
+   */
+  itemIndent: ItemIndent;
   /**
    * A line of a block that ends with a tab (`KEPT_BREAK`) is hard at its end: the break after it
    * is kept, as one the user made (docs/09 §3.2). TeX ignores a tab at the end of a line. From
@@ -41,6 +56,8 @@ export const DEFAULT_SETTINGS: Readonly<WrapSettings> = Object.freeze({
   overflow: 'break',
   protect: [],
   abbreviations: [],
+  braceIndent: true,
+  itemIndent: 'hanging',
   keepMarkedBreaks: false,
 });
 
@@ -54,6 +71,8 @@ export function resolveSettings(partial?: Partial<WrapSettings>): WrapSettings {
   if (s.mode !== 'fill' && s.mode !== 'sentence' && s.mode !== 'off') s.mode = DEFAULT_SETTINGS.mode;
   if (s.overflow !== 'break' && s.overflow !== 'keep') s.overflow = DEFAULT_SETTINGS.overflow;
   if (s.indentStyle !== 'space' && s.indentStyle !== 'tab') s.indentStyle = 'space';
+  s.braceIndent = s.braceIndent !== false;
+  if (s.itemIndent !== 'nested' && s.itemIndent !== 'hanging') s.itemIndent = DEFAULT_SETTINGS.itemIndent;
   s.keepMarkedBreaks = s.keepMarkedBreaks === true;
   return s;
 }
@@ -220,6 +239,14 @@ export function settingsFromWrapTable(raw: Readonly<Record<string, unknown>>): T
       case 'abbreviations':
         if (Array.isArray(v) && v.every((x: unknown) => typeof x === 'string')) settings[key] = v as string[];
         else warnings.push(`${key}: expected an array of strings`);
+        break;
+      case 'brace-indent':
+        if (typeof v === 'boolean') settings.braceIndent = v;
+        else warnings.push('brace-indent: expected true or false');
+        break;
+      case 'item-indent':
+        if (v === 'nested' || v === 'hanging') settings.itemIndent = v;
+        else warnings.push('item-indent: expected "nested" or "hanging"');
         break;
       default:
         warnings.push(`unknown key ${key}`);

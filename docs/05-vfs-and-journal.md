@@ -15,7 +15,7 @@ Everything the engine can observe, in the order a path is resolved:
 | **Overlay** | Files this run has written (`.aux`, `.toc`, `.log`, the PDF, temporary files) | the engine writes; truncated on rollback |
 | **Generation** | The generated files the run takes as *input*: the previous completed run's outputs, and tool outputs (`.bbl`, `.ind`) | the rerun loop promotes a new one (§6) |
 | **Buffers** | Project files open in the editor, at their current text | every keystroke |
-| **Disk** | The rest of the project folder | a watcher reports it |
+| **Disk** | The rest of the project folder | a watcher reports it (the client's, as `disk`: docs/03 §2) |
 | **TeX trees** | `/t/<n>`, read-only | a package is installed |
 | **Cache tree** | `/v`: luaotfload's cache, the font-name database | the engine writes; not part of any generation |
 | **Clock** | `tf.now` | the day changes |

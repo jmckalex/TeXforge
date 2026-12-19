@@ -9,23 +9,21 @@ Quoted text inside the list, long enough to wrap onto more lines than one.
 \end{itemize}
 === fill
 \begin{itemize}
-	\item An item long enough to wrap so that
-		its continuation line is indented.
-		\begin{quote}
-			Quoted text inside the
-			list, long enough to wrap
-			onto more lines than one.
-		\end{quote}
+\item An item long enough to wrap so that its
+	continuation line is indented.
+	\begin{quote}
+		Quoted text inside the list, long
+		enough to wrap onto more lines
+		than one.
+	\end{quote}
 \end{itemize}
 === sentence
 \begin{itemize}
-	\item An item long enough to wrap so that
-			its continuation line is
-			indented.
-		\begin{quote}
-			Quoted text inside the
-				list, long enough
-				to wrap onto more
-				lines than one.
-		\end{quote}
+\item An item long enough to wrap so that its
+		continuation line is indented.
+	\begin{quote}
+		Quoted text inside the list, long
+			enough to wrap onto more
+			lines than one.
+	\end{quote}
 \end{itemize}

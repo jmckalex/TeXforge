@@ -23,8 +23,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { Page } from 'playwright-core';
+import { developmentResources } from '@texforge/core';
 import type { EditorProbe } from '@texforge/editor';
-import { App, sleep, waitUntil } from './harness.ts';
+import { App, REPO, sleep, waitUntil } from './harness.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(process.argv[2] ?? path.join(HERE, '../../src/help/images'));
@@ -370,6 +371,23 @@ async function run(proj: string, userData: string): Promise<void> {
     await settled();
   }
 
+  // a reference's preview: the pointer resting on \ref{tab:payoffs} shows the table, typeset
+  if (wanted('reference-preview')) {
+    const at = MAIN.indexOf('\\ref{tab:payoffs}') + '\\ref{tab:'.length;
+    const c = await probe(app().page, (ed, x: number) => ed.coords(x), at);
+    if (!c) throw new Error('the reference is not on screen');
+    await app().page.mouse.move(c.x, c.y, { steps: 2 });
+    const tip = app().page.locator('.cm-tooltip:has([data-testid="ref-preview"])');
+    await tip.waitFor({ state: 'visible', timeout: 15_000 });
+    await sleep(300);
+    const pane = await box('editor-pane');
+    const t = (await tip.boundingBox())!;
+    const top = Math.max(pane.y, c.y - 60);
+    await shoot('reference-preview', app().page, { x: pane.x, y: top, width: Math.max(pane.width, t.x + t.width + 16 - pane.x), height: Math.min(pane.y + pane.height, t.y + t.height + 20) - top });
+    await app().page.mouse.move(2, 2);
+    await tip.waitFor({ state: 'detached', timeout: 5000 });
+  }
+
   // the editor's find bar
   if (wanted('find-bar')) {
     await app().page.getByTestId('editor-text').focus();
@@ -620,6 +638,14 @@ async function firstOpen(proj: string, userData: string): Promise<void> {
   await shoot('preview-progress', app().page, { x: pane.x, y: pane.y, width: pane.width, height: Math.min(pane.height, words.y + words.height + 110 - pane.y) });
   await app().close();
   current = undefined;
+}
+
+// BibTeX is mp-tikz-wasm's (MPTIKZ_DIR, else a checkout beside the repository, which a worktree
+// under .claude/worktrees does not have). Without it the app leaves BibTeX out and says nothing:
+// the paper settles on one page, every citation `?`, and the pictures would show that.
+if (TYPESETS && !process.env.TEXFORGE_E2E_APP && !developmentResources(process.env, REPO).toolDir) {
+  console.error('BibTeX is not found (no bibtex.mjs in $MPTIKZ_DIR/dist or ../mp-tikz-wasm/dist): set MPTIKZ_DIR to a built mp-tikz-wasm checkout');
+  process.exit(1);
 }
 
 const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-help-shots-')));

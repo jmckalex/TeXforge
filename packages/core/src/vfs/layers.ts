@@ -4,9 +4,11 @@
  * and the TeX trees.
  *
  * Both read their storage lazily and keep what they read, so that the world changes only when
- * the VFS is told: through `World.apply` for the project (the editor, and the session's watcher
- * for files on disk), through `treeChanged` for a tree. Between those calls every answer is
- * stable, which is what makes a journal entry's answer comparable with the world's later.
+ * the VFS is told: through `World.apply` for the project's files the editor sends, through
+ * `outsideChanged` for its files on disk that another program changed (the client names them,
+ * protocol `disk`; vfs.ts `diskPaths`), through `treeChanged` for a tree. Between those calls
+ * every answer is stable, which is what makes a journal entry's answer comparable with the
+ * world's later.
  *
  * Two exceptions, for the TeX trees only, whose files cannot change while their fingerprint
  * stands (docs/05 §2): a file's size is the disk's stat of it, so that looking a file up or
@@ -209,6 +211,16 @@ export class CachedTree {
       },
       failure: (rel) => (this.#content.has(rel) || this.#fonts.has(rel) ? this.failure(rel) : (this.source.failure?.(rel) ?? null)),
     };
+  }
+
+  /** Whether this tree has looked at `rel` on its source: stated it (there or not), read it or listed it. */
+  looked(rel: string): boolean {
+    return this.#kinds.has(rel) || this.#content.has(rel) || this.#lists.has(rel) || this.#fonts.has(rel);
+  }
+
+  /** Whether this tree has read the listing of the directory `rel`. */
+  listed(rel: string): boolean {
+    return this.#lists.has(rel);
   }
 
   /** Forget what was read of one path (it changed on disk), and its directory's listing. */

@@ -1,0 +1,551 @@
+# Captions (docs/09 §3.2, §4.1): a line beginning with \caption, \caption*, \captionof,
+# \captionbox, \subcaption, \subcaptionbox or a \bi…caption form, whose arguments close on it or
+# on the lines after it, is a block of its own, filled like text: it is never joined with the
+# lines before or after it, and brace indentation applies to its continuation lines. No line is
+# broken between the command and its arguments, nor after them (case 19: text after the caption
+# stays on its closing line). Still structural, never filled: a caption whose brace is never
+# closed (case 24), one with a comment line before its end (case 17), one in a protected
+# region (case 16). Made-up cases compared with AUCTeX 14.0.7's LaTeX-fill-paragraph and
+# indent-region at its defaults, column 60: the fill agrees on cases 1-15, 18 and 20-22, and
+# AUCTeX's indent-region on AUCTeX's own breaks gives what TeXforge gives. Where AUCTeX
+# differs: it joins \centering and \includegraphics (case 1), indents a protected tabular's and
+# longtable's contents (cases 4, 16), fills a caption whose brace is not closed yet (case 24) and
+# indents the lines after a comment line inside one (case 17), joins the text after a caption's
+# closing brace with the next line (case 19), and breaks after a \\ inside a line (case 23).
+# In sentence mode a sentence's continuation inside a caption is one level deeper than AUCTeX's
+# brace level, as in a footnote (16-braces.txt).
+settings: column=60
+=== input
+% case 1: a long caption, \label on the next line
+
+\begin{figure}
+\centering
+\includegraphics{plot}
+\caption{A caption that is long enough to need several lines when it is filled at sixty columns, and then some.}
+\label{fig:one}
+\end{figure}
+
+% case 2: \label on the same line, after the closing brace
+
+\begin{figure}
+\centering
+\caption{The second caption, which is also long enough to need another line or two.}\label{fig:two}
+\end{figure}
+
+% case 3: a short caption and a long one
+
+\begin{figure}
+\caption[Short form]{The long form of the caption, which is the one that the figure shows under it.}
+\end{figure}
+
+% case 4: a starred caption
+
+\begin{table}
+\caption*{A starred caption that has no number and goes on for a while longer.}
+\begin{tabular}{ll}
+a & b \\
+\end{tabular}
+\end{table}
+
+% case 5: \captionof in a minipage
+
+\begin{minipage}{0.5\textwidth}
+\captionof{figure}{A caption made with captionof, outside a float, long enough to wrap.}
+\end{minipage}
+
+% case 6: maths in a caption
+
+\begin{figure}
+\caption{The function $f(x) = x^{2} + 1$ plotted against $x$ for values between zero and ten.}
+\end{figure}
+
+% case 7: nested braces across a line
+
+\begin{figure}
+\caption{A caption with \emph{an emphasised phrase that is long enough to cross the line} and more.}
+\end{figure}
+
+% case 8: a short caption that fits
+
+\begin{figure}
+\caption{Short.}
+\label{fig:short}
+\end{figure}
+
+% case 9: a label inside the caption's braces
+
+\begin{figure}
+\caption{A caption whose label is inside its braces, which some authors prefer.\label{fig:in}}
+\end{figure}
+
+% case 10: a caption broken by hand, badly indented
+
+\begin{figure}
+    \caption{A caption broken by hand
+ at odd places, with odd indentation
+          on every line.}
+\end{figure}
+
+% case 11: two sentences
+
+\begin{figure}
+\caption{The first sentence of the caption. The second sentence is longer and says more.}
+\end{figure}
+
+% case 12: \subcaption in a subfigure
+
+\begin{figure}
+\begin{subfigure}{0.4\textwidth}
+\subcaption{A subcaption that is long enough to need a second line here.}
+\end{subfigure}
+\end{figure}
+
+% case 13: text after the caption on the next lines
+
+\begin{figure}
+\caption{A caption.}
+Some text after the caption that is not a paragraph command.
+\end{figure}
+
+% case 14: a caption with a comment ending its first line
+
+\begin{figure}
+\caption{\label{fig:basic}%
+Illustration of the model, with enough words to need filling at sixty.}
+\end{figure}
+
+% case 15: a label after a blank on the closing line, the line too long
+
+\begin{figure}
+\caption{A caption that ends near the column and has a label after it.} \label{fig:e1}
+\end{figure}
+
+% case 16: a caption inside a longtable
+
+\begin{longtable}{ll}
+\caption{A longtable caption that is long enough to need a break at sixty columns.}\\
+a & b \\
+\end{longtable}
+
+% case 17: a comment line inside the caption
+
+\begin{figure}
+\caption{A caption with a comment line inside it, long enough to wrap
+% a comment
+and more words after the comment line.}
+\end{figure}
+
+% case 18: a short form broken over lines
+
+\begin{figure}
+\caption[A short form
+broken over lines]{The long form, which is long enough to need a break.}
+\end{figure}
+
+% case 19: text after the closing brace on its line
+
+\begin{figure}
+\caption{Short caption.} Some text after it on the same line that is long.
+Text on the next line.
+\end{figure}
+
+% case 20: text before the caption in the same paragraph
+
+\begin{figure}
+Some text before the caption that is long enough to need wrapping here.
+\caption{The caption after text, which is long enough to need wrapping too.}
+\end{figure}
+
+% case 21: a caption in the middle of a line of text
+
+Text with a caption \caption{in the middle of the line, which is long enough} and more.
+
+% case 22: a blank before the star and the argument
+
+\begin{figure}
+\caption *{A starred caption with a blank before its star, long enough to wrap.}
+\caption {A caption with a blank before its brace, long enough to wrap at sixty.}
+\end{figure}
+
+% case 23: a forced line break inside a caption
+
+\begin{figure}
+\caption{The first line of a caption with a forced break\\ and the second line, long enough.}
+\end{figure}
+
+% case 24: a caption whose brace is never closed
+
+\begin{figure}
+\caption{A caption still being typed, long enough to need a break somewhere
+\label{fig:e2}
+\end{figure}
+=== fill
+% case 1: a long caption, \label on the next line
+
+\begin{figure}
+  \centering
+  \includegraphics{plot}
+  \caption{A caption that is long enough to need several
+    lines when it is filled at sixty columns, and then
+    some.}
+  \label{fig:one}
+\end{figure}
+
+% case 2: \label on the same line, after the closing brace
+
+\begin{figure}
+  \centering
+  \caption{The second caption, which is also long enough to
+    need another line or two.}\label{fig:two}
+\end{figure}
+
+% case 3: a short caption and a long one
+
+\begin{figure}
+  \caption[Short form]{The long form of the caption, which
+    is the one that the figure shows under it.}
+\end{figure}
+
+% case 4: a starred caption
+
+\begin{table}
+  \caption*{A starred caption that has no number and goes on
+    for a while longer.}
+  \begin{tabular}{ll}
+a & b \\
+  \end{tabular}
+\end{table}
+
+% case 5: \captionof in a minipage
+
+\begin{minipage}{0.5\textwidth}
+  \captionof{figure}{A caption made with captionof, outside
+    a float, long enough to wrap.}
+\end{minipage}
+
+% case 6: maths in a caption
+
+\begin{figure}
+  \caption{The function $f(x) = x^{2} + 1$ plotted against
+    $x$ for values between zero and ten.}
+\end{figure}
+
+% case 7: nested braces across a line
+
+\begin{figure}
+  \caption{A caption with \emph{an emphasised phrase that is
+      long enough to cross the line} and more.}
+\end{figure}
+
+% case 8: a short caption that fits
+
+\begin{figure}
+  \caption{Short.}
+  \label{fig:short}
+\end{figure}
+
+% case 9: a label inside the caption's braces
+
+\begin{figure}
+  \caption{A caption whose label is inside its braces, which
+    some authors prefer.\label{fig:in}}
+\end{figure}
+
+% case 10: a caption broken by hand, badly indented
+
+\begin{figure}
+  \caption{A caption broken by hand at odd places, with odd
+    indentation on every line.}
+\end{figure}
+
+% case 11: two sentences
+
+\begin{figure}
+  \caption{The first sentence of the caption. The second
+    sentence is longer and says more.}
+\end{figure}
+
+% case 12: \subcaption in a subfigure
+
+\begin{figure}
+  \begin{subfigure}{0.4\textwidth}
+    \subcaption{A subcaption that is long enough to need a
+      second line here.}
+  \end{subfigure}
+\end{figure}
+
+% case 13: text after the caption on the next lines
+
+\begin{figure}
+  \caption{A caption.}
+  Some text after the caption that is not a paragraph
+  command.
+\end{figure}
+
+% case 14: a caption with a comment ending its first line
+
+\begin{figure}
+  \caption{\label{fig:basic}%
+    Illustration of the model, with enough words to need
+    filling at sixty.}
+\end{figure}
+
+% case 15: a label after a blank on the closing line, the
+% line too long
+
+\begin{figure}
+  \caption{A caption that ends near the column and has a
+    label after it.} \label{fig:e1}
+\end{figure}
+
+% case 16: a caption inside a longtable
+
+\begin{longtable}{ll}
+\caption{A longtable caption that is long enough to need a break at sixty columns.}\\
+a & b \\
+\end{longtable}
+
+% case 17: a comment line inside the caption
+
+\begin{figure}
+  \caption{A caption with a comment line inside it, long enough to wrap
+% a comment
+and more words after the comment line.}
+\end{figure}
+
+% case 18: a short form broken over lines
+
+\begin{figure}
+  \caption[A short form broken over lines]{The long form,
+    which is long enough to need a break.}
+\end{figure}
+
+% case 19: text after the closing brace on its line
+
+\begin{figure}
+  \caption{Short
+    caption.} Some text after it on the same line that is long.
+  Text on the next line.
+\end{figure}
+
+% case 20: text before the caption in the same paragraph
+
+\begin{figure}
+  Some text before the caption that is long enough to need
+  wrapping here.
+  \caption{The caption after text, which is long enough to
+    need wrapping too.}
+\end{figure}
+
+% case 21: a caption in the middle of a line of text
+
+Text with a caption \caption{in the middle of the line,
+  which is long enough} and more.
+
+% case 22: a blank before the star and the argument
+
+\begin{figure}
+  \caption *{A starred caption with a blank before its star,
+    long enough to wrap.}
+  \caption {A caption with a blank before its brace, long
+    enough to wrap at sixty.}
+\end{figure}
+
+% case 23: a forced line break inside a caption
+
+\begin{figure}
+  \caption{The first line of a caption with a forced
+    break\\ and the second line, long enough.}
+\end{figure}
+
+% case 24: a caption whose brace is never closed
+
+\begin{figure}
+  \caption{A caption still being typed, long enough to need a break somewhere
+\label{fig:e2}
+\end{figure}
+=== sentence
+% case 1: a long caption, \label on the next line
+
+\begin{figure}
+  \centering
+  \includegraphics{plot}
+  \caption{A caption that is long enough to need several
+      lines when it is filled at sixty columns, and then
+      some.}
+  \label{fig:one}
+\end{figure}
+
+% case 2: \label on the same line, after the closing brace
+
+\begin{figure}
+  \centering
+  \caption{The second caption, which is also long enough to
+      need another line or two.}\label{fig:two}
+\end{figure}
+
+% case 3: a short caption and a long one
+
+\begin{figure}
+  \caption[Short form]{The long form of the caption, which
+      is the one that the figure shows under it.}
+\end{figure}
+
+% case 4: a starred caption
+
+\begin{table}
+  \caption*{A starred caption that has no number and goes on
+      for a while longer.}
+  \begin{tabular}{ll}
+a & b \\
+  \end{tabular}
+\end{table}
+
+% case 5: \captionof in a minipage
+
+\begin{minipage}{0.5\textwidth}
+  \captionof{figure}{A caption made with captionof, outside
+      a float, long enough to wrap.}
+\end{minipage}
+
+% case 6: maths in a caption
+
+\begin{figure}
+  \caption{The function $f(x) = x^{2} + 1$ plotted against
+      $x$ for values between zero and ten.}
+\end{figure}
+
+% case 7: nested braces across a line
+
+\begin{figure}
+  \caption{A caption with \emph{an emphasised phrase that is
+        long enough to cross the line} and more.}
+\end{figure}
+
+% case 8: a short caption that fits
+
+\begin{figure}
+  \caption{Short.}
+  \label{fig:short}
+\end{figure}
+
+% case 9: a label inside the caption's braces
+
+\begin{figure}
+  \caption{A caption whose label is inside its braces, which
+      some authors prefer.\label{fig:in}}
+\end{figure}
+
+% case 10: a caption broken by hand, badly indented
+
+\begin{figure}
+  \caption{A caption broken by hand at odd places, with odd
+      indentation on every line.}
+\end{figure}
+
+% case 11: two sentences
+
+\begin{figure}
+  \caption{The first sentence of the caption.
+    The second sentence is longer and says more.}
+\end{figure}
+
+% case 12: \subcaption in a subfigure
+
+\begin{figure}
+  \begin{subfigure}{0.4\textwidth}
+    \subcaption{A subcaption that is long enough to need a
+        second line here.}
+  \end{subfigure}
+\end{figure}
+
+% case 13: text after the caption on the next lines
+
+\begin{figure}
+  \caption{A caption.}
+  Some text after the caption that is not a paragraph
+    command.
+\end{figure}
+
+% case 14: a caption with a comment ending its first line
+
+\begin{figure}
+  \caption{\label{fig:basic}%
+      Illustration of the model, with enough words to need
+      filling at sixty.}
+\end{figure}
+
+% case 15: a label after a blank on the closing line, the
+% line too long
+
+\begin{figure}
+  \caption{A caption that ends near the column and has a
+      label after it.} \label{fig:e1}
+\end{figure}
+
+% case 16: a caption inside a longtable
+
+\begin{longtable}{ll}
+\caption{A longtable caption that is long enough to need a break at sixty columns.}\\
+a & b \\
+\end{longtable}
+
+% case 17: a comment line inside the caption
+
+\begin{figure}
+  \caption{A caption with a comment line inside it, long enough to wrap
+% a comment
+and more words after the comment line.}
+\end{figure}
+
+% case 18: a short form broken over lines
+
+\begin{figure}
+  \caption[A short form broken over lines]{The long form,
+      which is long enough to need a break.}
+\end{figure}
+
+% case 19: text after the closing brace on its line
+
+\begin{figure}
+  \caption{Short
+      caption.} Some text after it on the same line that is long.
+  Text on the next line.
+\end{figure}
+
+% case 20: text before the caption in the same paragraph
+
+\begin{figure}
+  Some text before the caption that is long enough to need
+    wrapping here.
+  \caption{The caption after text, which is long enough to
+      need wrapping too.}
+\end{figure}
+
+% case 21: a caption in the middle of a line of text
+
+Text with a caption \caption{in the middle of the line,
+    which is long enough} and more.
+
+% case 22: a blank before the star and the argument
+
+\begin{figure}
+  \caption *{A starred caption with a blank before its star,
+      long enough to wrap.}
+  \caption {A caption with a blank before its brace, long
+      enough to wrap at sixty.}
+\end{figure}
+
+% case 23: a forced line break inside a caption
+
+\begin{figure}
+  \caption{The first line of a caption with a forced
+      break\\ and the second line, long enough.}
+\end{figure}
+
+% case 24: a caption whose brace is never closed
+
+\begin{figure}
+  \caption{A caption still being typed, long enough to need a break somewhere
+\label{fig:e2}
+\end{figure}

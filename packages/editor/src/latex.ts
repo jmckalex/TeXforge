@@ -86,6 +86,13 @@ export const dollarFields = Facet.define<readonly DollarField[], readonly Dollar
 /** The state `texStateAt` reads, while it tokenises (outside CodeMirror's parse). */
 let statedBy: EditorState | null = null;
 
+/**
+ * `texStateAt` is reading the line that holds its position: a line of spaces there is not a blank
+ * line, since it is being typed on (the empty field of `dm`, between `\[` and `\]`), and what is
+ * typed next makes it one that is not blank.
+ */
+let typingLine = false;
+
 /** Is the position between the `$` just read and the next a live empty field? */
 function dollarField(stream: StringStream, state: TexState): boolean {
   const editor = statedBy ?? ParseContext.get()?.state;
@@ -147,7 +154,7 @@ export const texParser: StreamParser<TexState> = {
       state.line++; // once a line: every call reads at least one character
       state.inlineVerb = null; // inline verbatim ends with its line (as the scanner reads it)
       state.envArg = state.envArg === 1 ? 1 : 0;
-      if (state.verb === null && /^[ \t]+$/.test(stream.string)) {
+      if (state.verb === null && !typingLine && /^[ \t]+$/.test(stream.string)) {
         endParagraph(state);
         stream.skipToEnd();
         return null;
@@ -315,7 +322,10 @@ export interface TexPosition {
  * The tokeniser's state at `pos`, as it coloured the text: from the state CodeMirror keeps at
  * the end of the parsed chunk before `pos` (StreamLanguage's `stateAfter`; at most a few lines
  * are tokenised again), else from 20,000 characters back. Used by snippets' contexts (docs/18
- * §3.4), so that a snippet sees mathematics where the editor colours it.
+ * §3.4), so that a snippet sees mathematics where the editor colours it. One difference: the
+ * position's own line is never a blank line for being of spaces only (an empty line already was
+ * not), so the indented empty line of `\[ … \]` being typed on is mathematics, as it is once a
+ * character is typed there. The colours keep TeX's rule, for that line too.
  */
 export function texStateAt(state: EditorState, pos: number): TexPosition {
   const tree = ensureSyntaxTree(state, pos, 30) ?? syntaxTree(state);
@@ -337,6 +347,7 @@ export function texStateAt(state: EditorState, pos: number): TexPosition {
   const tabSize = state.tabSize;
   // the tokeniser reads the fields of this state, not of a parse's
   const outer = statedBy;
+  const outerTyping = typingLine;
   statedBy = state;
   try {
     while (from <= pos) {
@@ -347,6 +358,7 @@ export function texStateAt(state: EditorState, pos: number): TexPosition {
       if (line.length === 0) {
         if (line.to < pos) texParser.blankLine!(st, 2);
       } else {
+        typingLine = line.to >= pos;
         const stream = new StringStream(line.text, tabSize, 2);
         while (stream.pos < end - line.from) {
           stream.start = stream.pos;
@@ -360,6 +372,7 @@ export function texStateAt(state: EditorState, pos: number): TexPosition {
     }
   } finally {
     statedBy = outer;
+    typingLine = outerTyping;
   }
   return { math: st.math, verbatim: st.verb !== null || st.inlineVerb !== null || token === 'verbatim', token };
 }

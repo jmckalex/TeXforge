@@ -11,6 +11,11 @@ changed comma as a changed paragraph, merges conflict on every concurrent
 edit, and `git blame` is useless. The remedy is real line breaks in the file,
 maintained by the editor.
 
+The editor's own soft wrap (§7, "Soft wrap") is something else: a view of
+lines longer than the pane, broken at its edge, that never changes the text.
+It complements hard wrap (a file from elsewhere, a line hard wrap leaves
+alone, a pane narrower than the column) and both may be on at once.
+
 Three guarantees:
 
 1. **It never changes the document.** The typeset output is the same before
@@ -31,6 +36,8 @@ through the repository:
 mode   = "fill"        # fill | sentence | off
 column = 80            # fill: the limit. sentence: lines longer than this may be broken (see §4.3)
 indent = 2             # spaces per nesting level; 0 = keep the existing indentation (§4.1)
+brace-indent = true    # one more level per brace open at a line's start (§4.1)
+item-indent = "hanging" # hanging | nested: where an \item line goes (§4.1)
 overflow = "break"     # sentence mode: break | keep, for a sentence longer than `column`
 protect = ["mytable"]  # extra environments never touched
 abbreviations = ["approx."]  # extra abbreviations whose full stop never ends a sentence
@@ -38,7 +45,9 @@ abbreviations = ["approx."]  # extra abbreviations whose full stop never ends a 
 
 The values above are the defaults, except that `protect` and `abbreviations`
 are empty. `mode = "off"` means the wrapper changes nothing at all, not even
-indentation.
+indentation. In the app the user's `editor.wrap` settings stand in for a key
+the project does not set (`editor.wrap.braceIndent`, `editor.wrap.itemIndent`
+for the two indentation keys), key by key (11-app-shell.md §4).
 
 An `.editorconfig` is honoured for `indent_size`, `indent_style`,
 `tab_width` and `max_line_length` (as `column`) when the project file does
@@ -122,7 +131,8 @@ pdfLaTeX: indenting `\end{verbatim}` changes the output, indenting
 | Kind | Is | Effect |
 | --- | --- | --- |
 | blank | only whitespace | ends a block; never created or removed |
-| structural | begins, after indentation, with a *statement* command (`\begin{`, `\end{`, a sectioning command, `\caption`, `\input`, `\include`, `\bibliography`, `\maketitle`, `\usepackage`, `\newcommand` and other definitions, `\title`, `\author`, `\frametitle`, …), or with `\[`, `\]` or `$$`, or consists only of an *alone* command and its arguments (`\label`, `\par`, `\noindent`, `\vspace`, `\centering`, `\index`, `\includegraphics`, `\pause`, `\only<…>{…}`, `\hline`, …) | ends the block before it; stands alone: never broken or joined, only re-indented |
+| structural | begins, after indentation, with a *statement* command (`\begin{`, `\end{`, a sectioning command, a caption that is not a caption block (below), `\input`, `\include`, `\bibliography`, `\maketitle`, `\usepackage`, `\newcommand` and other definitions, `\title`, `\author`, `\frametitle`, …), or with `\[`, `\]` or `$$`, or consists only of an *alone* command and its arguments (`\label`, `\par`, `\noindent`, `\vspace`, `\centering`, `\index`, `\includegraphics`, `\pause`, `\only<…>{…}`, `\hline`, …) | ends the block before it; stands alone: never broken or joined, only re-indented |
+| caption | begins with `\caption`, `\caption*`, `\captionof`, `\captionbox`, `\subcaption`, `\subcaptionbox` or a `\bi…caption` form, whose arguments close on it or on the lines after it | a text block of its own, to the line its arguments end on (below) |
 | item | begins with `\item` or `\bibitem` | begins an item block (below) |
 | comment | begins, after indentation, with `%` | prose comment lines form a comment block (below); other comment lines stand alone |
 | text | anything else | part of a text block |
@@ -131,16 +141,39 @@ The lists are in `packages/wrap/src/tables.ts`. A structural line that opens
 a brace it does not close (`\newcommand{\x}{%`) freezes the lines up to the
 one that closes it: they are left exactly as they are.
 
+A **caption block** is filled as AUCTeX fills a caption (its
+`LaTeX-paragraph-commands`: `caption`, and the caption, subcaption and
+bicaption styles' `captionof`, `captionbox`, `subcaption`, `subcaptionbox`
+and the `bi…` forms). It runs from the line the command begins to the line
+holding the end of its arguments (a `*`, then `[…]` and `{…}` groups with
+only blanks between them on the command's line; a group may run over lines,
+and a bracket group ends at the first `]` outside braces, as LaTeX reads an
+optional argument). It is never joined with the lines before or after it:
+the line before it ends its block, and an existing break before what follows
+(`\label`, `\end{figure}`) is kept. Inside it the rules of a text block apply,
+brace indentation (§4.1) and sentence splitting (§4.3) included. No line is
+broken between the command and its arguments, nor after them, so text after
+the closing brace (`} \label{fig:a}`) stays on that line and the block keeps
+its first and last lines. A caption line stays structural (and freezes the
+lines after it, as above) when its arguments never close, when a line before
+they close is one a text block could not hold (blank, protected, frozen, a
+comment, an item, structural), or when the lines' braces do not balance; a
+caption inside a protected region (§3.1) is protected. AUCTeX fills a caption
+whose brace is not closed yet and indents the lines after a comment line
+inside one; TeXforge leaves both alone (a caption being typed is filled once
+its brace is closed). Golden file `18-captions.txt` has the cases compared.
+
 `\item` begins a new block and is itself the first line of it: the item's
 text is filled, and continuation lines are indented one level deeper than
 the `\item`. Everything after an `\item` up to the next `\item` or the end of
-the list (paragraphs, nested environments) is one level deeper too. Only an
+the list (paragraphs, nested environments) is one level deeper too (where the
+`\item` line itself goes is `item-indent`, §4.1). Only an
 `\item` that begins a line counts; one inside a line (`\only<2>{\item …}`)
 stays where it is and does not indent what follows.
 
-Inside a block, no line is broken before a structural command, `\[`, `\]`,
-`$$` or a comment, and an existing line break before one is kept: the line
-would otherwise change kind on the next pass. For the same reason, in a line
+Inside a block, no line is broken before a structural command (a caption
+command included), `\[`, `\]`, `$$` or a comment, and an existing line break
+before one is kept: the line would otherwise change kind on the next pass. For the same reason, in a line
 that begins with an alone command (`\label{x} Text…`), the blanks from the
 command to just after its arguments are left as they are.
 
@@ -183,9 +216,11 @@ non-whitespace characters, and not:
 - after a `\\` in the middle of a line (with its `*` or `[…]`);
 - between a command and a `{` or `[` that follows it after blanks;
 - before a structural command, `\[`, `\]`, `$$` or a comment (§3.2);
-- inside inline verbatim and its delimiters: `\verb`, `\lstinline`,
-  `\mintinline`, `\mint`, `\url`, `\path`, `\nolinkurl`, `\href`'s first
-  argument, and short-verbatim characters (`\MakeShortVerb`,
+- inside inline verbatim and its delimiters: `\verb`, `\spverb`, fancyvrb's
+  `\Verb` (with its star and options, and fvextra's `\Verb{…}`; the owner's
+  decision, 2026-12-19), `\lstinline`, `\mintinline`, `\mint`, `\url`,
+  `\path`, `\nolinkurl`, `\href`'s first argument, and short-verbatim
+  characters (`\MakeShortVerb`,
   `\DefineShortVerb`, `\lstMakeShortInline`, and the `|` of the `ltxdoc`,
   `ltxguide`, `source2edoc` and `l3doc` classes from `\begin{document}` on);
 - after a `\verb` whose delimiter is a blank (`\verb mp `), whose closing
@@ -220,9 +255,67 @@ deleted.
 
 A line's indent is `indent ×` its nesting depth, where depth counts enclosing
 environments other than `document`. `\end{x}` aligns with its `\begin{x}`.
-Continuation lines of an `\item` are one level deeper than the `\item`.
-Sectioning commands do not indent. The contents of protected regions are not
+Continuation lines of an `\item` are one level deeper than the `\item`
+(where the `\item` line goes: **Items**, below). Sectioning commands do not
+indent. The contents of protected regions are not
 re-indented (§3.1), and environments inside them do not count.
+
+**Items** (`item-indent`). `"hanging"`, the default (the owner's decision,
+2026-12-19), is AUCTeX's layout (`LaTeX-item-indent` −2): the `\item` line is
+at the list's own level and everything else in the list, the item's text and
+anything nested in it, one level inside:
+
+```
+\begin{itemize}
+\item An item whose text runs on to
+  a second line.
+  \begin{enumerate}
+  \item A nested item.
+  \end{enumerate}
+\end{itemize}
+```
+
+`"nested"`, the layout before: an `\item` line is one level inside its list,
+its continuation lines and the rest of the item one deeper. Only the levels
+the scanner gives a line change; nothing else depends on the setting. Return,
+Tab (§6) and the Insert menu's list templates follow the setting (the shipped
+`item` and `enum` snippets are written for the default).
+Compared with AUCTeX 14.0.7 on nested lists, a `description` list, an item
+with a footnote, an `enumerate` inside an `itemize`, text before the first
+`\item` and `\bibitem` (golden `17-hanging-items.txt`), the hanging fill is
+AUCTeX's, line for line.
+
+**Braces** (`brace-indent`, on by default). A line of a text or item block
+that begins inside braces opened earlier in the same block is one level
+deeper for each brace still open, less the closing braces the line begins
+with: the second line of a `\footnote{…}` gets one more level, a line inside
+an `\emph{…}` inside it two, and the text after the `}` is back at the
+block's own level. This is AUCTeX's `TeX-brace-indent-level` (2, the same as
+`LaTeX-indent-level`). The braces counted are those of the block model: `{`
+and `}` (category 1 and 2) outside comments and inline verbatim, not `\{` or
+`\}`, not `[` `]`; braces in inline mathematics count. The count starts at
+the block's first line, so a group opened in an earlier paragraph, or on a
+structural line, counts nothing; a block whose braces do not balance is left
+alone (§3.3), and so is not brace-indented either. Structural,
+comment and frozen lines (§3.2) and protected regions keep their own
+indentation. Brace levels come on top of the item and sentence levels, in
+both modes, when typing (§6) and for a new line (`indentationFor`: a blank
+line gets the braces the lines above it leave open).
+
+A line beginning with several closing braces, `}}`, goes back by all of
+them, since its text is outside each; AUCTeX goes back by one only
+(`LaTeX-indent-calculate` takes one `TeX-brace-indent-level` off whatever
+follows). With `indent = 0` there is no brace indentation, since there is no
+step to add. Display mathematics is protected, so its contents are not
+indented by braces or by `\left`/`\right` as AUCTeX's are; inline
+mathematics wider than the column gets brace levels only, not AUCTeX's
+`LaTeX-left-right-indent-level`.
+
+Brace indentation is written only where the wrapper already writes a line
+break and an indentation: at a gap between two words of a block. No gap lies
+inside an argument whose spaces matter (inline verbatim is one word, §3.3;
+obeyed spaces and lines are protected), so the new spaces always land where
+TeX skips them, and the oracle (§5) holds unchanged.
 
 In sentence mode a sentence's continuation lines are one level deeper than
 the line it starts on: in a text block the sentence starts at the block's
@@ -390,13 +483,40 @@ blanks breakable) the two re-fills are identical.
   blanks after the cursor go. After `\begin{x}` and its arguments at the end
   of a line it also inserts `\end{x}` below, unless the environment is closed
   already.
+- **Tab re-indents**, as AUCTeX's `indent-for-tab-command` does
+  (`editor.tabReindents`, on by default; `reindentLines` in
+  `packages/editor/src/wrap.ts`): the cursor's line, or every line a
+  selection touches (not a last line the selection only reaches the start
+  of), gets `indentationFor`, the indentation a rewrap would give it with its
+  line breaks kept (levels, items, braces, sentence continuation). A cursor in
+  the indentation moves to the first non-blank; elsewhere it stays with the
+  text; a blank line gets the indentation of where it is. Lines the wrapper
+  leaves alone (protected and verbatim regions, frozen lines, a paragraph
+  whose braces do not balance, §3.3) keep theirs;
+  where every line is such a line, or hard wrap is off (`mode = "off"`
+  changes nothing, as for Re-wrap) or the file is refused (§3.0), Tab indents
+  by a unit, as it did before. Not a typed edit (user event `indent`): the
+  filter does not rewrap after it, and it is one undo step. Shift-Tab indents
+  less. Fields, snippets and Vim's normal and visual modes keep Tab (Vim's
+  insert mode and the Emacs keymap get the re-indent). *Edit → Re-indent
+  Lines* runs the same command, without the fallback. With the setting off,
+  Tab is CodeMirror's `indentWithTab`. Compared with AUCTeX 14.0.7's Tab on
+  made-up cases (a mis-indented `\item`, an environment's body, a footnote's
+  continuation, an `\end` line, a blank line in a list, a selection, an
+  item's continuation, a nested list, a description item, a caption's
+  continuation): the same indentation and the same cursor. Where they
+  differ: on a line inside verbatim AUCTeX does nothing, where TeXforge
+  indents by a unit; on a comment line AUCTeX moves the cursor past `% `,
+  TeXforge to the `%`.
 - Commands: re-wrap the paragraph (`Alt-Q`; with a selection, the lines it
   touches), the selection (`Mod-Alt-Q`), the file (`Shift-Alt-Q`). On a Mac,
   CodeMirror reads Option with a letter as the character it types (Option-Q
   types œ) and never looks up `Alt-q`, so the editor takes Option-Q and
   Shift-Option-Q itself, by the letter's key code, and types nothing; the
   menu item would otherwise re-wrap after the page had typed œ.
-- A dashed ruler at `column` in fill mode.
+- A dashed ruler at `column` in fill mode. With soft wrap on it is drawn only
+  while the column is inside the text's width: past it, it would only widen
+  the scroller.
 - CodeMirror's history makes the selection of a redo by mapping the
   selection before the event through its changes, and maps a range by moving
   its start forward and its end back. When the user typed over a selection
@@ -441,7 +561,8 @@ Offsets are UTF-16 code units, as in CodeMirror. Reading `.texforge.toml` and
 uses Node.
 
 ```
-tf fmt [--check] [--mode fill|sentence|off] [--column N] [--indent N] files…
+tf fmt [--check] [--mode fill|sentence|off] [--column N] [--indent N]
+       [--no-brace-indent] [--item-indent hanging|nested] files…
 ```
 
 `--check` exits non-zero if a file would change, for a pre-commit hook or CI.
@@ -470,6 +591,110 @@ Snippets page's editor has it too, with dark colours for snippet files
 docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4, Appearance: a
 keyword's colour follows View → Appearance).
 
+**Soft wrap** (2026-12-19; `editor/src/soft-wrap.ts`). The user setting
+`editor.softWrap` (default on; *View → Soft Wrap*) shows a line longer than
+the pane on several rows, broken at the pane's edge, without changing the
+text: the file, what the session gets, hard wrap, forward search (which works
+on lines and columns of the text) and the line numbers are as without it.
+It is CodeMirror's `EditorView.lineWrapping` in a compartment of every state
+(`softWrapCompartment`, setup.ts), reconfigured by the pane in every open
+buffer (`setSoftWrap`) and given to buffers opened later. Rows after the
+first start under the line's own text (a hanging indent, as VS Code's "same"
+wrapping indent): a view plugin gives each visible line that starts with
+spaces or tabs a line decoration with a left padding of its indentation's
+width (in `ch`, a tab to the next multiple of the tab size) and a text indent
+as negative, so its first row stays where it was. CodeMirror reads a line's
+padding and text indent together when it draws a selection, and their sum
+stays its own 6px. Descendants get `text-indent: 0`, since the property is
+inherited. Chromium measures tab stops from the line's padding edge, not from
+where the first row starts, so an indentation with a tab in it hangs by whole
+tab stops only (rounded down): `\t␣␣text` keeps its first row as it was and
+its later rows start at column 4, under the tab, not at column 6. With
+wrapping, ↑ and ↓ move by rows (CodeMirror's default), ⌘← and ⌘→ go to the
+row's start and end and, pressed again, to the line's (for ⌘←, as without
+soft wrap, the start of its text, then its very start); ⌃A and ⌃E go to the
+line's, as in a Mac text view; Emacs's C-n and C-p move by rows, Vim's `j`
+and `k` by lines and `gj` and `gk` by rows. `scrollIntoView` centres the
+cursor's row, so Ctrl-L and typewriter mode centre the row, not the whole
+line (the assist probe's `cursorPlace` measures the row).
+
+Cost, measured in the built app on a made-up 3,000-line document (1,871
+lines longer than 120 characters, 1.26 MB), hard wrap off, two runs each:
+typing in the middle of a 600-character line in the middle of the document,
+7.0 ms of main-thread work a key with soft wrap against 8.8 ms without
+(layout 1.0 against 1.3 ms), keydown to the next frame 5.8 ms median and
+10.2 ms at the 95th percentile against 6.1 and 10.4 ms. Scrolling the whole
+document 300 px a frame: 524,000 px tall wrapped against 58,000 px, 1.9 to
+2.2 ms of work a frame against 3.1 to 3.5 ms, the slowest frame 13.7 ms
+against 19.5 ms. A
+jump to the end and back took 11 to 17 ms either way. Wrapped, fewer lines
+are drawn at once, which is why it costs less.
+
+**Reference previews** (2026-12-19; `editor/src/ref-preview.ts`, preview
+`viewer/peek.ts` and `viewer/crop.ts`). The pointer resting 350 ms on a
+cross-reference (`\ref`, `\eqref`, `\cref`/`\Cref`, `\autoref`,
+`\pageref`, `\nameref`, `\vref`, cleveref's ranges, `\hyperref[…]`) or a
+citation (every command with `cite` in its name, natbib's and biblatex's,
+multicite groups included) shows its target as typeset, cut from the
+preview's page, in a CodeMirror `hoverTooltip`; for a list of keys, the key
+under the pointer, and on the command's name or options, its first key
+(`referenceAt`, a window of 600 characters around the position; comments
+skipped). It goes when the pointer leaves or a key is pressed anywhere in the
+window; a click shows the target in the preview as a followed link does
+(Back returns) and marks it for a moment. The user setting
+`editor.referencePreviews` (default on; *Reference previews* in the Settings
+window) puts the extension in or out of a compartment of every state.
+
+What is asked: for a label, its `Structure.labels` entry (the printed
+number, and with hyperref the anchor, the name of its destination, which
+`structureOf` now passes on) and its place in the sources from the project
+index (`LabelSite`), whose text gives the block around it (`labelBlock`: the
+innermost environment a label names, skipping `split`, `aligned`, `cases`,
+matrices, `tabular`, `center` and the like; the heading it follows with
+nothing but other labels between; the item of a list; else its own line).
+The editor sends the shell `EditorHost.referencePreview` with the anchor,
+the block's lines (of the buffer's version) and the label's byte offset; the
+shell asks the preview (`PreviewPane.peek`), and if the preview finds
+nothing, asks the session for a forward search from the label's offset (an
+id of its own, answered in `#receive` and never shown) and asks the preview
+again with the hit. The editor and the preview know nothing of each other.
+
+How the preview finds the part to cut (`chooseCrop`), best first: the sync
+records of the block's lines on the page (carried from the buffer's version
+to the page's by `mapLine`): an equation's are all on its `\end` line, an
+`align`'s likewise, a figure's are its picture and caption, a heading's its
+line, to which the text lines (MuPDF's) mostly within their height are added
+(a fraction's parts, the number at the margin), and for a heading the three
+rows after it. Then a destination's point: the first row of the anchor's
+column that the point is above or in the upper half of (hyperref puts an
+equation's a little above it, an `align` row's about 8 pt above it, a
+heading's at its top, a float's at its caption, a bibliography entry's 9 pt
+above it), with the rows close below it (an entry: up to the next entry's
+destination). An `align` row found by its destination is shown alone, since
+its records cannot tell its rows apart. Then a forward-search hit's rows.
+The rectangle is padded by 3 pt (less where another line is closer), drawn
+by the page's home worker at the picture's own scale (only that part:
+`ViewerController.drawCrop`, a job outside the bitmap cache, answered once),
+copied to a CPU-drawn canvas, its ink cut out (`inkBounds`: what is not
+white, so the glue of a centred float goes), and the worker's bitmap closed.
+The zoom is the editor's font size over 10 points (13 px text: 1.3), within
+560 × 320 CSS pixels: narrower to fit the width; a float or a display smaller
+to fit the height too (down to 0.55); anything else taller is cut, its foot
+fading. Four pictures are kept for hovering again, dropped when their page is
+typeset again. In the preview's night theme the picture has the pages'
+filter.
+
+Citations: the `cite.<key>` destination (biblatex's `cite.<n>@<key>`) when
+there is one; otherwise the `.bib` entry's authors, year, title and where it
+appeared, as text; with neither, a `\bibitem` of a source the document reads
+(a hand-written `thebibliography`), found by its lines' records. One line
+says why there is nothing: `Not typeset yet`, `No \label{…} in the project`,
+`No entry for … in the bibliography`. Measured on a made-up 30-page document
+with hyperref, a hundred hovers, 0.43 s each (350 ms of it the hover delay):
+the window's footprint (`phys_footprint`) 265 MB before and 235 MB after,
+the GPU process's 146 and 138 MB; four pictures kept. Unit: `ref-preview.test.ts`,
+`viewer-crop.test.ts`; e2e `hover`.
+
 **Language support.** A stream tokeniser (CodeMirror's `StreamLanguage`) for
 now; a Lezer grammar can replace it. It reads commands, environments,
 mathematics, comments and verbatim, and drives highlighting and bracket
@@ -490,6 +715,13 @@ second `$` steps over the closing one), pasted, or left by the cursor is `$$`.
 When such a field or pair ends with nothing typed, the document still holds
 `$$`; the colours stay as they were until the next edit on that line or above
 it, which reads it as display mathematics to the end of the paragraph.
+What is asked of the tokeniser's state at a position (`texStateAt`: snippets'
+contexts, the backtick's pairing) differs in one thing: the line holding the
+position is never a blank line for being of spaces only (an empty one already
+was not), since something is being typed there. So the indented empty line
+`dm` leaves between `\[` and `\]` is mathematics while the cursor is on it,
+as it is once a character is typed there; any other line of spaces still ends
+the mathematics, and the colours keep TeX's rule for every line.
 
 **Completion** (`src/assist/completion.ts`; handover/editor-assist.md). The list
 opens by itself only where it helps, and Return on any other line is a new line:
@@ -587,7 +819,8 @@ between paragraphs, but not the rows.
 
 **Pairs.** `{`, `[`, `$` close themselves; in text a backtick closes with a
 straight quote (TeX's quotes: `` `…' ``, ` ``…'' `), while in mathematics (as
-snippets' `context math` reads it) it is a lone backtick, so that the shipped
+snippets' `context math` reads it, the indented empty line of a display being
+typed on included) it is a lone backtick, so that the shipped
 Greek letters, AUCTeX's keys (`` `a `` for `\alpha`), can follow it
 (`pairs.ts` `quoteSpec`); `\begin{x}` gets its `\end{x}`
 from Enter (§6); renaming one of a matched pair renames the other, in the same
@@ -596,6 +829,34 @@ transaction.
 **Diagnostics.** From the session, as CodeMirror lint markers: the line is
 found in the version the diagnostic names and mapped through the changes made
 since.
+
+*While an insertion is being filled in* (`src/field-hold.ts`, 2026-12-18) its
+diagnostics are not shown. A construct or snippet just inserted is unfinished
+until its fields are filled: `dm` leaves `\[`, a line of spaces and `\]`,
+which TeX reads as a paragraph in display mathematics ("Missing $ inserted",
+"Display math should end with $$", "Bad math environment delimiter"), `beg`
+leaves `\begin{environment}`, `mk` leaves `$$`. Each set of fields carries its
+insertion (`Fields.origin`: an id, the ranges written, each stop's text as
+written; a stop holding the selection a snippet wraps holds the user's text,
+unfilled only when empty). While its fields are live and one stop before the
+last is unfilled (empty, or still holding that text), a diagnostic is held
+when it is on the insertion's lines or the rest of their paragraph, through
+the blank line that ends it (where TeX reports what an unfinished construct
+leaves open), and the session sent it for a version of the file
+(`Diagnostic.version`, the text its run read) in which a field was unfilled.
+When the fields end with a field unfilled and no edit (Escape, the last Tab,
+the cursor leaving), what was held is shown at once: the errors are true of the
+text. Once every field is filled, or when an edit ends the fields (an undo),
+what was reported before stays held, since it describes text that is gone, and
+what the session reports for the new text is shown as usual: a real error comes
+back with the next run, and nothing flashes up as the field is filled. The
+pane keeps a `FieldHolds` per file (versions are its buffer's; a rename clears
+it); the window leaves held diagnostics out of everything it shows, markers,
+Problems rows and the error count alike (`renderer/shell.ts`
+`#showDiagnostics`, after `held-diagnostics.ts`), and keeps them in its list;
+the pane's `heldChanged` asks for them to be shown again when a hold is let go.
+A diagnostic that asks for something (`needs`) is never held. Unit:
+`field-hold.test.ts`; e2e `insert` (`dm` with snippets on).
 
 **Input the page carries out** (`src/input-guard.ts`). No input changes text
 outside the lines it touches and the paragraph hard wrap may refill (a test

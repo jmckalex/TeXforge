@@ -16,7 +16,7 @@ The Insert menu holds the constructs you would otherwise type:
 - **Files:** `\input` and `\include`, from a file picker.
 - **Symbol:** the palette’s symbols again, in a submenu for each of its tabs, so the Help menu’s search finds a symbol by its name.
 
-An insertion wraps what is selected: select a word and choose Bold, and it becomes `\textbf{word}`. With nothing selected, the cursor lands in the first of the construct’s fields, the places still to be filled in. Fields are shown as olive pills: a pill holds a suggestion when the construct has one, such as the limits of an integral, and is empty otherwise. The current field is the darker pill, and typing replaces what it holds. Tab and ⇧Tab move between fields; Esc, or moving the cursor out of the current field, leaves them, and the pills go.
+An insertion wraps what is selected: select a word and choose Bold, and it becomes `\textbf{word}`. With nothing selected, the cursor lands in the first of the construct’s fields, the places still to be filled in. Fields are shown as olive pills: a pill holds a suggestion when the construct has one, such as the limits of an integral, and is empty otherwise. The current field is the darker pill, and typing replaces what it holds. Tab and ⇧Tab move between fields; Esc, or moving the cursor out of the current field, leaves them, and the pills go. While a field is still empty or holds its suggestion, the errors TeX finds in the unfinished construct are not marked (an empty Display Mathematics, `\[` and `\]` around an empty line, is a paragraph in a display to TeX); if you leave the fields with one unfilled, they show.
 
 ![An integral just inserted in a display. Its limits, the integrand and the variable are fields; the first, `a`, is the current one.](fields)
 

@@ -210,6 +210,37 @@ describe('TikZ figures saved into the project folder', () => {
     }
   });
 
+  it('told of changes on disk (`disk`): its own files change nothing; a figure deleted is made and saved again', { timeout: 600_000 }, async () => {
+    const dir = project({ 'main.tex': DOC });
+    const o = await openSession(dir, { cacheDir, settings: writing, options: wait });
+    try {
+      expect(o.client.phase).toBe('settled');
+      expect(files(dir)).toEqual(all);
+      const circle = fs.readFileSync(path.join(dir, 'figures/circle.pdf'));
+      const batches = o.session.conductor!.counts.batches;
+      // The watcher sees the writer's own files: they hold the generation's bytes.
+      const mark = o.messages.length;
+      expect(o.session.diskChanged(all.map((f) => `figures/${f}`))).toBe(0);
+      await o.quiet();
+      expect(o.messages.length).toBe(mark);
+      expect(o.session.conductor!.counts.batches).toBe(batches);
+      // Deleted by hand: the figure leaves the generation, is made again (its job's answer, the
+      // picture being the same) and saved (docs/19 §6.5).
+      fs.rmSync(path.join(dir, 'figures/circle.pdf'));
+      expect(o.session.diskChanged(['figures/circle.pdf'])).toBe(1);
+      o.client.sentChange();
+      await o.quiet();
+      expect(o.client.phase).toBe('settled');
+      expect(o.session.conductor!.counts.batches).toBe(batches + 1);
+      expect(files(dir)).toEqual(all);
+      expect(fs.readFileSync(path.join(dir, 'figures/circle.pdf')).equals(circle)).toBe(true);
+      expect(forms(o)).toBe(NAMES.length);
+      expect(errors(o)).toEqual([]);
+    } finally {
+      o.session.dispose();
+    }
+  });
+
   it('memory: nothing written', { timeout: 600_000 }, async () => {
     const dir = project({ 'main.tex': DOC });
     const o = await openSession(dir, { cacheDir, settings: { shellEscape: 'restricted', figures: 'memory' }, options: wait });

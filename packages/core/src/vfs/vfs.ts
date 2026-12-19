@@ -645,6 +645,41 @@ export class Vfs implements EngineFs, World {
     return [...out].map(([path, host]) => ({ path, host }));
   }
 
+  /**
+   * Project files another program may have changed on disk (FileIds, as the client's watcher saw
+   * them; protocol `disk`): the engine paths to look at again (`outsideDiffers`, then
+   * `outsideChanged`). That is each one the project's disk layer has looked at (read, stated,
+   * found absent, listed), and for a file it has not, the nearest folder above whose listing it
+   * read (a file came or went there). Left out: a file the client has sent (its buffer is the file,
+   * docs/03 §2), a generated path (never read from the disk; a TikZ figure's file is the conductor's,
+   * `FigureWork.droppedOnDisk`), and a path that is not the project's. Nothing is read here, so a
+   * file the document never looked at, however large, costs nothing.
+   */
+  diskPaths(files: readonly string[]): string[] {
+    if (!this.#outside) return [];
+    const out = new Set<string>();
+    const disk = this.project.disk;
+    for (const file of files) {
+      if (typeof file !== 'string') continue;
+      const p = projectPath(file);
+      const m = classify(p);
+      if (m?.m !== 'p' || m.rel === '' || this.isGenerated(p) || this.project.overrides.get(m.rel) !== undefined) continue;
+      if (disk.looked(m.rel)) {
+        out.add(p);
+        continue;
+      }
+      for (let d = parentPath(p); d.startsWith('/p/'); d = parentPath(d)) {
+        const rel = d.slice(3);
+        if (disk.listed(rel)) {
+          out.add(d);
+          break;
+        }
+        if (disk.looked(rel)) break;
+      }
+    }
+    return [...out];
+  }
+
   // ================================================================== EngineFs
 
   stat(path: string, reason: StatReason): FileStat | null {
@@ -1312,6 +1347,8 @@ export class Vfs implements EngineFs, World {
       const m = classify(p);
       if (m?.m !== 'o' && !(m?.m === 'p' && m.rel !== '' && this.project.overrides.get(m.rel) === undefined)) continue;
       paths.add(p);
+      // a folder that was listed: its names (a file came or went in it)
+      dirs.add(p);
       dirs.add(parentPath(p));
       const up: string[] = [];
       if (m.m === 'p') up.push(...ancestorsBelow(p, '/p'));

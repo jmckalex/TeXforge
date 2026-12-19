@@ -8,6 +8,8 @@ Files brought in with `\input`, `\include` and the commands of packages such as 
 
 Everything typed in any file of the project goes to the engine, which goes back to the first place the change makes a difference.
 
+Changes other programs make are picked up too, whether the file is open or not. A file open in the editor follows the disk if you have no unsaved changes to it, and offers *Keep Mine* or *Load from Disk* if you have. A file that is not open is read again when it changes, and the document is typeset again from the first page that read it: a `.bib` your reference manager exports (BibTeX or biber runs again), a figure a script makes again, a chapter edited in another editor, a data file read by pgfplots or `\inputminted`, a package or class kept in the project folder. A file the document asked for and did not find is read as soon as it appears; one deleted is reported missing by the next run. A save that writes a new file and renames it over the old one, as most editors and reference managers do, is seen like any other, and a burst of changes, such as a script writing ten figures, brings one run, a moment after the last. Files the document does not read cost nothing, however many the folder holds, and TeXforge’s own saves bring no second run.
+
 The project folder stays clean: the `.aux`, `.toc`, `.log`, `.bbl` and `.ind` files are kept in memory or in TeXforge’s own data folder, not written into the project.
 
 ## The file explorer {#the-file-explorer}
@@ -15,12 +17,12 @@ The project folder stays clean: the `.aux`, `.toc`, `.log`, `.bbl` and `.ind` fi
 The Files tab of the side bar ([[View → Files]]) shows the project as a tree of folders, with an icon for each kind of file. Click a file to edit it.
 
 - Each folder lists its folders first, then its files, by name.
-- Folders start closed; the folders holding the file you are editing open by themselves.
+- Folders start closed; the folders holding the file you are editing open by themselves, and the folders you opened are open again when the project is next opened.
 - The document being typeset carries a small **main** badge.
 - Files that TeX and its tools make (`.aux`, `.log`, `.toc`, `.bbl`, `.synctex.gz` and the like) are dimmed. TeXforge does not write them, but a folder also built on the command line may hold them.
 - A symbolic link, and the contents of a linked folder, are shown with a small arrow ([Files outside the project](#files-outside-the-project)).
 
-Empty folders are shown too. The explorer does not remember which folders were open. Clicking a document of its own typesets it ([More than one document](#several-documents)).
+Empty folders are shown too. Clicking a document of its own typesets it ([More than one document](#several-documents)).
 
 ### Renaming, the Trash, new files and folders {#managing-files}
 
@@ -33,6 +35,24 @@ Right-click a file or a folder for its menu, or the space below the list for the
 - A folder’s menu has **New File…**, which is [[File → New File…]] with its panel starting in that folder, and **New Folder**, which makes `untitled folder` there with its name ready to be typed.
 
 A file inside a linked folder that leads outside the project can be edited and saved, but not renamed or moved to the Trash from TeXforge; the link itself can.
+
+## Opening a project again {#opening-again}
+
+A project opens as you left it, whether from [[File → Open Folder…]], from [[File → Open Recent]] or when TeXforge starts:
+
+- the tabs that were open, in their order, with the same one in front;
+- in each file, the cursor or the selection, and the part of the file that was in view;
+- the document that was on screen, if the project has several, unless `.texforge.toml` names another as its main file ([The main file](#the-main-file));
+- the preview at the same page and place, with its zoom, layout, strip and lock;
+- the folders that were open in the file explorer.
+
+A tab whose file has been deleted, renamed or moved since, or is no longer in the project, is left out without a word. If another program changed a file while the project was closed, its cursor goes back to the same line and column, or as near as the file now allows. If no tab can be opened again, the main file opens, as for a new project.
+
+### The last session’s pages {#last-session-pages}
+
+A project is typeset from the beginning each time it is opened. Until its pages come, the preview shows the pages it had when the project was last open, so that you can read and scroll at once. While one of them is on screen, a small label in the preview’s corner says **From the last session**. Each page is replaced when the engine sends it again, without the preview going blank, and the label goes when none is left.
+
+They are not shown if the main file, the engine or a build setting has changed since (Project Settings, or `.texforge.toml` edited elsewhere), nor if what was kept cannot be read. TeXforge keeps them in its own data folder, never in the project: at most 64 MiB for one project, and 256 MiB for all projects together, those kept longest ago going first ([What TeXforge keeps for itself](#kept-by-texforge)).
 
 ## The outline {#the-outline}
 
@@ -91,6 +111,8 @@ bibliography = "biber"
 | `[wrap] mode` | `"fill"`, `"sentence"`, `"off"` | `"fill"` | Hard wrap ([Hard wrap](#wrap-modes)). |
 | `[wrap] column` | a whole number, 1 or more | `80` | The fill column, in characters (wide characters count as two), indentation included. |
 | `[wrap] indent` | a whole number, 0 or more | `2` | Spaces for each level of nesting. `0` leaves existing indentation as it is. |
+| `[wrap] brace-indent` | `true`, `false` | `true` | A line that begins inside braces, such as a footnote’s second line, is indented one step for each brace still open ([Lists and indentation](#lists-and-indentation)). |
+| `[wrap] item-indent` | `"hanging"`, `"nested"` | `"hanging"` | `\item` at the list’s own level with its text one step in, as AUCTeX does, or one step inside its list. |
 | `[wrap] overflow` | `"break"`, `"keep"` | `"break"` | Sentence mode: a sentence longer than the column continues on indented lines, or stays on one line. |
 | `[wrap] protect` | a list of environment names | `[]` | More environments never to rewrap ([What is never rewrapped](#never-rewrapped)). |
 | `[wrap] abbreviations` | a list of words with their stops, such as `"approx."` | `[]` | More abbreviations whose full stop does not end a sentence. |

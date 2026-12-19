@@ -26,7 +26,7 @@ These entries are written by TeXforge, and there is no need to change them by ha
 
 @generated(settings-internal)
 
-Your permissions for projects to run programs, and the files outside projects you have allowed them to read, are kept in files of their own beside `settings.json`, never in a project ([Files outside the project and programs](#permissions)). So are the time of the last automatic check for a newer version and a version you chose to skip, in `updates.json` ([Updates](#updates)).
+Your permissions for projects to run programs, and the files outside projects you have allowed them to read, are kept in files of their own beside `settings.json`, never in a project ([Files outside the project and programs](#permissions)). So are the time of the last automatic check for a newer version and a version you chose to skip, in `updates.json` ([Updates](#updates)); each project’s tabs, cursors, open folders and place in the preview, with the preview’s zoom and layout, in `project-view.json`; and the pages each project showed last, in the `last-pages` folder, at most 64 MiB for a project and 256 MiB in all ([Opening a project again](#opening-again)). Deleting `project-view.json` or the folder loses nothing but these.
 
 ## A project’s settings and yours {#project-and-user-settings}
 

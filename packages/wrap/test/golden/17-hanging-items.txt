@@ -1,0 +1,281 @@
+# Hanging items (itemIndent = "hanging", the default), AUCTeX's layout: `\item` at its list's
+# own level, its continuation lines and what follows it one level inside; brace indentation on
+# top.
+# With these settings AUCTeX 14.0.7's indentation of the same line breaks agrees. Lists 1-6
+# (nested lists, a description list, an item with a footnote, an enumerate inside an itemize,
+# text before the first item, \bibitem): AUCTeX's fill (indent-region, then
+# LaTeX-fill-paragraph, column 60) is the same as the fill below, line for line, and so is its
+# indentation of the input's own lines; in sentence mode TeXforge's sentence continuation is
+# one level deeper, as everywhere.
+settings: column=60 itemIndent=hanging
+=== input
+% case 8: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the item, long enough to wrap onto another line or two of text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% case 21: an item with a nested list
+\begin{enumerate}
+\item The first item, whose text is long enough to need a second line in the source.
+\begin{itemize}
+\item A nested item with a footnote.\footnote{Its note is long enough to need a line of its own too.}
+\end{itemize}
+\item The last item.
+\end{enumerate}
+
+% case 25: a footnote in an item, in a description list
+\begin{description}
+\item[Label] A described item whose text runs on.\footnote{With a note of its own that is long enough to wrap twice over the column.} And more after.
+\end{description}
+
+% list 1: nested lists
+\begin{itemize}
+\item First item with enough words to need a second line, and a third one too.
+\item Second item.
+  \begin{enumerate}
+  \item Nested item whose text is long enough to wrap onto another line.
+  \item[(b)] An item with a label. It has two sentences.
+  \end{enumerate}
+\item Third item.
+
+  A second paragraph inside the third item, also long enough to be broken.
+\end{itemize}
+
+% list 2: a description list with labels
+\begin{description}
+\item[Apples] A fruit that grows on trees in orchards, picked in the autumn months.
+\item[Pears] Another fruit. \item[Plums] A third one on the same line.
+\item[A label that is rather long] Text after a long label that also needs to wrap.
+\end{description}
+
+% list 3: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the item, long enough to wrap onto another line or two of text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% list 4: an enumerate inside an itemize, three deep
+\begin{itemize}
+\item Outer item whose text runs on to a second line at this column.
+  \begin{enumerate}
+  \item Middle item.
+    \begin{itemize}
+    \item Inner item, also long enough to wrap onto a second line here.
+    \end{itemize}
+  \item Another middle item.
+  \end{enumerate}
+\item Last outer item.
+\end{itemize}
+
+% list 5: text before the first item, and an item that begins with a group
+\begin{enumerate}
+  Some text before the first item, long enough to wrap onto another line.
+\item {\em Emphasised} start of an item that goes on for long enough to wrap.
+\end{enumerate}
+
+% list 6: a list inside a quote, with a bibitem list after it
+\begin{quote}
+  \begin{itemize}
+  \item An item in a quotation, with words enough for a second line.
+  \end{itemize}
+\end{quote}
+\begin{thebibliography}{9}
+\bibitem{key} A. Author, A title of a book that is long enough to wrap, Publisher, 2020.
+\end{thebibliography}
+=== fill
+% case 8: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the
+    item, long enough to wrap onto another line or two of
+    text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% case 21: an item with a nested list
+\begin{enumerate}
+\item The first item, whose text is long enough to need a
+  second line in the source.
+  \begin{itemize}
+  \item A nested item with a footnote.\footnote{Its note is
+      long enough to need a line of its own too.}
+  \end{itemize}
+\item The last item.
+\end{enumerate}
+
+% case 25: a footnote in an item, in a description list
+\begin{description}
+\item[Label] A described item whose text runs
+  on.\footnote{With a note of its own that is long enough to
+    wrap twice over the column.} And more after.
+\end{description}
+
+% list 1: nested lists
+\begin{itemize}
+\item First item with enough words to need a second line,
+  and a third one too.
+\item Second item.
+  \begin{enumerate}
+  \item Nested item whose text is long enough to wrap onto
+    another line.
+  \item[(b)] An item with a label. It has two sentences.
+  \end{enumerate}
+\item Third item.
+
+  A second paragraph inside the third item, also long enough
+  to be broken.
+\end{itemize}
+
+% list 2: a description list with labels
+\begin{description}
+\item[Apples] A fruit that grows on trees in orchards,
+  picked in the autumn months.
+\item[Pears] Another fruit. \item[Plums] A third one on the
+  same line.
+\item[A label that is rather long] Text after a long label
+  that also needs to wrap.
+\end{description}
+
+% list 3: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the
+    item, long enough to wrap onto another line or two of
+    text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% list 4: an enumerate inside an itemize, three deep
+\begin{itemize}
+\item Outer item whose text runs on to a second line at this
+  column.
+  \begin{enumerate}
+  \item Middle item.
+    \begin{itemize}
+    \item Inner item, also long enough to wrap onto a second
+      line here.
+    \end{itemize}
+  \item Another middle item.
+  \end{enumerate}
+\item Last outer item.
+\end{itemize}
+
+% list 5: text before the first item, and an item that
+% begins with a group
+\begin{enumerate}
+  Some text before the first item, long enough to wrap onto
+  another line.
+\item {\em Emphasised} start of an item that goes on for
+  long enough to wrap.
+\end{enumerate}
+
+% list 6: a list inside a quote, with a bibitem list after
+% it
+\begin{quote}
+  \begin{itemize}
+  \item An item in a quotation, with words enough for a
+    second line.
+  \end{itemize}
+\end{quote}
+\begin{thebibliography}{9}
+\bibitem{key} A. Author, A title of a book that is long
+  enough to wrap, Publisher, 2020.
+\end{thebibliography}
+=== sentence
+% case 8: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the
+      item, long enough to wrap onto another line or two of
+      text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% case 21: an item with a nested list
+\begin{enumerate}
+\item The first item, whose text is long enough to need a
+    second line in the source.
+  \begin{itemize}
+  \item A nested item with a footnote.\footnote{Its note is
+        long enough to need a line of its own too.}
+  \end{itemize}
+\item The last item.
+\end{enumerate}
+
+% case 25: a footnote in an item, in a description list
+\begin{description}
+\item[Label] A described item whose text runs
+    on.\footnote{With a note of its own that is long enough
+      to wrap twice over the column.}
+  And more after.
+\end{description}
+
+% list 1: nested lists
+\begin{itemize}
+\item First item with enough words to need a second line,
+    and a third one too.
+\item Second item.
+  \begin{enumerate}
+  \item Nested item whose text is long enough to wrap onto
+      another line.
+  \item[(b)] An item with a label.
+    It has two sentences.
+  \end{enumerate}
+\item Third item.
+
+  A second paragraph inside the third item, also long enough
+    to be broken.
+\end{itemize}
+
+% list 2: a description list with labels
+\begin{description}
+\item[Apples] A fruit that grows on trees in orchards,
+    picked in the autumn months.
+\item[Pears] Another fruit. \item[Plums] A third one on the
+    same line.
+\item[A label that is rather long] Text after a long label
+    that also needs to wrap.
+\end{description}
+
+% list 3: an item with a footnote
+\begin{itemize}
+\item An item with a footnote\footnote{The footnote of the
+      item, long enough to wrap onto another line or two of
+      text.} and more text after it.
+\item A second item.
+\end{itemize}
+
+% list 4: an enumerate inside an itemize, three deep
+\begin{itemize}
+\item Outer item whose text runs on to a second line at this
+    column.
+  \begin{enumerate}
+  \item Middle item.
+    \begin{itemize}
+    \item Inner item, also long enough to wrap onto a second
+        line here.
+    \end{itemize}
+  \item Another middle item.
+  \end{enumerate}
+\item Last outer item.
+\end{itemize}
+
+% list 5: text before the first item, and an item that
+% begins with a group
+\begin{enumerate}
+  Some text before the first item, long enough to wrap onto
+    another line.
+\item {\em Emphasised} start of an item that goes on for
+    long enough to wrap.
+\end{enumerate}
+
+% list 6: a list inside a quote, with a bibitem list after
+% it
+\begin{quote}
+  \begin{itemize}
+  \item An item in a quotation, with words enough for a
+      second line.
+  \end{itemize}
+\end{quote}
+\begin{thebibliography}{9}
+\bibitem{key} A. Author, A title of a book that is long
+    enough to wrap, Publisher, 2020.
+\end{thebibliography}

@@ -53,7 +53,7 @@ export interface InsertSpec {
   block?: true;
   /** At the start of a line (sectioning, `\item`): a line break is added before it if needed. */
   line?: true;
-  /** Selected lines become one `\item` each (itemize, enumerate, description). */
+  /** Selected lines become one `\item` each (itemize, enumerate, description); `\item` lines go where the wrapper puts them (`itemIndent`: at the list's level, or one unit in). */
   items?: true;
   /** The document should load this package; when it does not, the app offers the line. */
   package?: string;

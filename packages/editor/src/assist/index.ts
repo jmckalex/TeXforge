@@ -81,7 +81,7 @@ export interface AssistProbe {
   marked(): Array<{ from: number; to: number; word: string }>;
   spellcheck(): boolean;
   typewriter(): boolean;
-  /** Where the cursor's line is in the pane: 0 top, 0.5 middle, 1 bottom. */
+  /** Where the cursor's row is in the pane: 0 top, 0.5 middle, 1 bottom. */
   cursorPlace(): number;
   bibs(): Promise<{ count: number; problems: string[] }>;
   /** Window coordinates of a document position (for a drop there), or null. */
@@ -164,6 +164,9 @@ export class EditorAssist {
       cursorPlace: () => {
         const v = this.#view;
         if (!v) return -1;
+        // the cursor's row: a soft-wrapped line has several (its whole block only when not drawn)
+        const c = v.coordsAtPos(v.state.selection.main.head);
+        if (c) return ((c.top + c.bottom) / 2 - v.scrollDOM.getBoundingClientRect().top) / v.scrollDOM.clientHeight;
         const block = v.lineBlockAt(v.state.selection.main.head);
         const top = v.documentTop + block.top - v.scrollDOM.getBoundingClientRect().top;
         return (top + block.height / 2) / v.scrollDOM.clientHeight;

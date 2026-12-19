@@ -12,10 +12,14 @@
  * the kept messages. Their epochs are shifted past every epoch the panes have seen, so that
  * epochs only increase for the panes (docs/03 §4–5); the shift stays while the document is shown.
  *
+ * The first document a window shows may start with the pages its last session settled on
+ * (last-pages.ts, `preload`): delivered before its session says anything, at epochs below all of
+ * the session's, which is shifted past them, so that its pages replace them as they come.
+ *
  * The core runs every session on one thread, so a hidden session is not given the edits made
  * meanwhile: it would typeset in the background, slowing the shown one. The edits are kept, per
  * file, and sent when its document is shown again; the session then typesets from the first
- * change, as it does for an edit.
+ * change, as it does for an edit. So are the names of files changed on disk (`disk`).
  */
 
 import type { BuildSettings, ClientMessage, EngineName, FileChange, FileId, SessionMessage, View } from '@texforge/protocol';
@@ -73,6 +77,8 @@ interface Kept {
   unopened: boolean;
   /** Changes made while the document was hidden, per file, in order. */
   pending: Map<FileId, FileChange[]>;
+  /** Files changed on disk while the document was hidden (`disk`), told after `pending`. */
+  disk: Set<FileId>;
   /** When it was last shown (a count). */
   used: number;
   /** The first page in sight when it was hidden. */
@@ -91,6 +97,8 @@ export class DocumentSessions {
   #floor = -1;
   #clock = 0;
   readonly #wired = new Set<number>();
+  /** The document whose last session's pages were delivered before it was shown (`preload`). */
+  #preloaded: FileId | null = null;
 
   constructor(host: SessionsHost) {
     this.#host = host;
@@ -118,6 +126,7 @@ export class DocumentSessions {
       k.doc = doc;
       k.unopened = true;
       k.pending.clear();
+      k.disk.clear();
       this.#host.connect(k.slot);
       if (k === this.#shown) return;
     } else if (!k) k = this.#start(doc);
@@ -134,6 +143,35 @@ export class DocumentSessions {
   clear(): void {
     for (const k of [...this.#kept]) this.#drop(k);
     this.#shown = null;
+    this.#preloaded = null;
+  }
+
+  /**
+   * Show the pages the document's last session settled on (last-pages.ts `keptPages`) while its
+   * session typesets it from the beginning: only into panes that have been given nothing yet,
+   * and only for the document shown, if one is. Its session's epochs are shifted past them, so
+   * that its pages replace them. False if they were not shown.
+   */
+  preload(main: FileId, messages: readonly SessionMessage[]): boolean {
+    if (this.#floor >= 0 || messages.length === 0) return false;
+    const k = this.#shown;
+    if (k && (k.doc.main !== main || k.offset !== 0)) return false;
+    for (const m of messages) this.#deliverAs(m);
+    if (k) k.offset = this.#floor + 1;
+    else this.#preloaded = main;
+    return true;
+  }
+
+  /** The shown document's pages as its session has them (document-state.ts `replay`), with what it typesets; null without one. */
+  snapshot(): { doc: DocumentKey; messages: SessionMessage[] } | null {
+    const k = this.#shown;
+    if (!k || k.unopened || k.state.empty) return null;
+    return { doc: k.doc, messages: k.state.replay() };
+  }
+
+  /** The highest epoch the panes have been given (-1 before the first). */
+  get floor(): number {
+    return this.#floor;
   }
 
   /**
@@ -143,6 +181,7 @@ export class DocumentSessions {
   send(m: ClientMessage): boolean {
     const shown = this.#shown;
     if (m.type === 'files') for (const k of this.#kept) if (k !== shown && !k.unopened) this.#keep(k, m.changes);
+    if (m.type === 'disk') for (const k of this.#kept) if (k !== shown && !k.unopened) for (const f of m.files) k.disk.add(f);
     if (!shown || shown.unopened) return false;
     return shown.link.send(m);
   }
@@ -181,7 +220,7 @@ export class DocumentSessions {
       this.#wired.add(slot);
       link.on((e) => this.#event(slot, e));
     }
-    const k: Kept = { slot, doc, link, state: new DocumentState(), unopened: true, pending: new Map(), used: 0, top: null, offset: 0 };
+    const k: Kept = { slot, doc, link, state: new DocumentState(), unopened: true, pending: new Map(), disk: new Set(), used: 0, top: null, offset: 0 };
     this.#kept.push(k);
     this.#host.connect(slot);
     return k;
@@ -200,6 +239,7 @@ export class DocumentSessions {
     if (e.kind === 'connected') {
       k.unopened = true;
       k.pending.clear();
+      k.disk.clear();
       // a hidden session is opened when its document is shown
       if (k === this.#shown) this.#open(k, e.reason);
       return;
@@ -216,6 +256,7 @@ export class DocumentSessions {
     k.link.send({ type: 'open', root: d.root, main: d.main, engine: d.engine, settings: d.build });
     k.unopened = false;
     k.pending.clear();
+    k.disk.clear();
     // The session reads unedited files from disk (as version 0). Buffers that have been changed
     // since they were read go whole, at their current version.
     const changes = this.#host.buffers();
@@ -235,7 +276,11 @@ export class DocumentSessions {
     this.#shown = k;
     this.#host.shown(k.slot);
     const replay = k.state.replay();
+    const preloaded = this.#preloaded;
+    this.#preloaded = null;
     if (this.#floor < 0) k.offset = 0;
+    // the first document, over its last session's pages: they stay until its pages replace them
+    else if (preloaded === k.doc.main && replay.length === 0 && k.offset === 0) k.offset = this.#floor + 1;
     else {
       // Clear the panes at a new epoch, then show this document above it.
       let low = k.link.base;
@@ -286,6 +331,14 @@ export class DocumentSessions {
   }
 
   #flush(k: Kept): void {
+    this.#flushEdits(k);
+    if (k.disk.size === 0) return;
+    const files = [...k.disk];
+    k.disk.clear();
+    k.link.send({ type: 'disk', files });
+  }
+
+  #flushEdits(k: Kept): void {
     if (k.pending.size === 0) return;
     const changes: FileChange[] = [];
     for (const [file, list] of k.pending) {

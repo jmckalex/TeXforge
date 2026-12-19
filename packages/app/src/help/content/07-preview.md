@@ -12,7 +12,7 @@ Every page in the preview is a page TeX made: for the text as it stands or, for 
 
 ## Before the first page {#before-the-first-page}
 
-While the preview has no page to show yet, as when a project opens or another document is shown for the first time, it says what TeXforge is doing, under a turning circle: *Starting the typesetter*, *Preparing LaTeX for its first use*, *Preparing LuaLaTeX’s fonts for their first use*, *Making the font bbm10 with Metafont*, *Running BibTeX*, *Making TikZ figures*, *Typesetting*. The words are the status bar’s. A step that happens only once, such as preparing LaTeX the first time, says so and about how long it takes, and after five seconds the seconds are counted. The words go as the first page is drawn. A quick start shows none of this.
+While the preview has no page to show yet, as when a project opens or another document is shown for the first time, it says what TeXforge is doing, under a turning circle: *Starting the typesetter*, *Preparing LaTeX for its first use*, *Preparing LuaLaTeX’s fonts for their first use*, *Making the font bbm10 with Metafont*, *Running BibTeX*, *Making TikZ figures*, *Typesetting*. The words are the status bar’s. A step that happens only once, such as preparing LaTeX the first time, says so and about how long it takes, and after five seconds the seconds are counted. The words go as the first page is drawn. A quick start shows none of this, and a project opened again shows the pages of its last session instead ([The last session’s pages](#last-session-pages)).
 
 ![The preview while LaTeX is prepared for its first use: what is happening, how long it takes, and the seconds so far.](preview-progress)
 
@@ -64,7 +64,7 @@ On a small screen, a page zoomed wider than the pane scrolls sideways as easily 
 
 ![The preview with its page thumbnails: the pages on screen are outlined.](preview)
 
-Fit Width and Fit Page fit the whole spread. The menu items are ticked while their layout is shown. The zoom, the layout, the strip and the lock are remembered for each project.
+Fit Width and Fit Page fit the whole spread. The menu items are ticked while their layout is shown. The zoom, the layout, the strip and the lock are remembered for each project, and so is the place in the document ([Opening a project again](#opening-again)).
 
 ## Links, Back and Forward {#links}
 

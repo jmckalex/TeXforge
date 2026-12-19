@@ -27,6 +27,8 @@ export interface SidebarActions {
   tabChanged(tab: SidebarTab): void;
   /** More for a problem's row (extras.ts: Show in Log, the context, TeX's help, what to try). */
   problemExtra?(d: Diagnostic): HTMLElement | null;
+  /** A folder of the file list was opened or closed (the window's view is kept: session-view.ts). */
+  foldersChanged?(): void;
 }
 
 const EDITABLE = new Set(['tex', 'bib', 'text']);
@@ -110,6 +112,17 @@ export class Sidebar {
     this.#files = files;
     this.#folders = folders;
     this.#main = main;
+    this.#renderFiles();
+  }
+
+  /** The file list's open folders. */
+  openFolders(): string[] {
+    return [...this.#expanded].sort();
+  }
+
+  /** Open these folders of the file list (as the project was left). */
+  openFoldersAgain(folders: readonly string[]): void {
+    for (const f of folders) this.#expanded.add(f);
     this.#renderFiles();
   }
 
@@ -463,6 +476,7 @@ export class Sidebar {
   #toggleFolder(folder: string): void {
     if (!this.#expanded.delete(folder)) this.#expanded.add(folder);
     this.#renderFiles();
+    this.#actions.foldersChanged?.();
     // The row was drawn anew: keep the keyboard on it.
     this.#panels.get('files')!.querySelector<HTMLElement>(`[data-testid="folder-entry"][data-path="${CSS.escape(folder)}"]`)?.focus();
   }

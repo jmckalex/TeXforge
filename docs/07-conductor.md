@@ -273,6 +273,13 @@ it lists the project folder after every miss, so the first pass's new `.aux`
 invalidated everything back to boot. The `.log` is not promoted into the
 generation for the same reason (TeX probes it at boot).
 
+**As built (2026-12-19), step 4 only:** the window, not the core, shows the
+last session's pages while a project opened again is typeset from boot: the
+page messages its last settled run left (kept by the app per project, not
+bitmaps), marked stale and replaced as the new run sends each page
+(`11-app-shell.md` §5e). Steps 1–3 are not built; `handover/session-restore.md`
+weighs persisting checkpoints and recommends against it for now.
+
 ## 8. Slices and the countdown
 
 `tf.countdown` is adapted so that a slice takes about 2 ms: after each slice,

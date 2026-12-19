@@ -38,8 +38,16 @@ describe('the Settings window’s form', () => {
     expect(by.get('ui.theme')).toMatchObject({ value: 'dark', control: { kind: 'choice', choices: [{ value: 'system', label: 'Follow the system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }] } });
     expect(by.get('ui.gitMarks')).toMatchObject({ value: true, control: { kind: 'toggle' } });
     expect(by.get('editor.fontFamily')).toMatchObject({ value: '', control: { kind: 'text', maxLength: 200 } });
-    expect(model.sections.find((x) => x.id === 'wrap')!.fields.map((f) => f.id)).toEqual(['editor.wrap.mode', 'editor.wrap.column', 'editor.wrap.keepBreaks']);
+    expect(model.sections.find((x) => x.id === 'wrap')!.fields.map((f) => f.id)).toEqual(['editor.wrap.mode', 'editor.wrap.column', 'editor.wrap.keepBreaks', 'editor.wrap.braceIndent', 'editor.wrap.itemIndent']);
+    expect(by.get('editor.wrap.braceIndent')).toMatchObject({ value: true, control: { kind: 'toggle' } });
+    expect(by.get('editor.wrap.itemIndent')).toMatchObject({ value: 'hanging', control: { kind: 'choice' } });
+    // soft wrap is the editor's view, not hard wrap: in Editor, just before the Hard Wrap section,
+    // with Tab's re-indenting after it
+    const editor = model.sections.find((x) => x.id === 'editor')!.fields;
+    expect(editor.at(-2)).toMatchObject({ id: 'editor.softWrap', label: 'Soft wrap', value: true, control: { kind: 'toggle' } });
+    expect(editor.at(-1)).toMatchObject({ id: 'editor.tabReindents', label: 'Tab re-indents the line (as AUCTeX)', value: true, control: { kind: 'toggle' } });
     expect(model.sections.find((x) => x.id === 'general')!.fields.map((f) => f.id)).toEqual(['outsideFiles', 'tikzFigures', 'checkForUpdates']);
+    expect(by.get('editor.referencePreviews')).toMatchObject({ label: 'Reference previews', value: true, control: { kind: 'toggle' } });
   });
 
   it('gives each setting its help, with menu paths and links into the help', () => {
@@ -66,6 +74,9 @@ describe('the Settings window’s form', () => {
     expect(checkSetting('ui.split', '0.9')).toEqual({ ok: false, message: 'Enter a number from 0.15 to 0.85.' });
     expect(checkSetting('ui.theme', 'purple')).toEqual({ ok: false, message: 'Choose one of: Follow the system, Light, Dark.' });
     expect(checkSetting('ui.toolbar', 'yes')).toEqual({ ok: false, message: 'This is on or off.' });
+    expect(checkSetting('editor.softWrap', 'yes')).toEqual({ ok: false, message: 'This is on or off.' });
+    expect(checkSetting('editor.softWrap', false)).toEqual({ ok: true, value: false });
+    expect(checkSetting('editor.referencePreviews', 'on')).toEqual({ ok: false, message: 'This is on or off.' });
     expect(checkSetting('editor.fontFamily', '"Menlo"; color: red')).toEqual({ ok: false, message: 'This cannot contain ;.' });
     expect(checkSetting('editor.fontFamily', 'x'.repeat(201))).toEqual({ ok: false, message: 'Enter at most 200 characters.' });
     expect(checkSetting('editor.fontFamily', '  "Menlo", monospace ')).toEqual({ ok: true, value: '"Menlo", monospace' });

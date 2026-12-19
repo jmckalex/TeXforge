@@ -114,11 +114,26 @@ describe('settings that apply at once', () => {
     });
     expect(settings.editor.autosave).toBe('delay');
     expect(settings.editor.fontFamily).toBe('');
-    expect(settings.editor.wrap).toEqual({ mode: 'sentence', column: 80, keepBreaks: true });
+    expect(settings.editor.wrap).toEqual({ mode: 'sentence', column: 80, keepBreaks: true, braceIndent: true, itemIndent: 'hanging' });
     expect(settings.ui.theme).toBe('dark');
     expect(problems).toEqual(expect.arrayContaining(['editor.fontFamily', 'editor.wrap.column']));
     expect(sanitizeUserSettings({ editor: { autosave: false } }).settings.editor.autosave).toBe('off');
     expect(defaultUserSettings().editor.autosave).toBe('delay');
+    // soft wrap is a view of the text, on unless turned off
+    expect(defaultUserSettings().editor.softWrap).toBe(true);
+    expect(sanitizeUserSettings({ editor: { softWrap: false } }).settings.editor.softWrap).toBe(false);
+    expect(sanitizeUserSettings({ editor: { softWrap: 1 } }).problems).toEqual(['editor.softWrap']);
+    // hover previews of references, on unless turned off
+    expect(defaultUserSettings().editor.referencePreviews).toBe(true);
+    expect(sanitizeUserSettings({ editor: { referencePreviews: false } }).settings.editor.referencePreviews).toBe(false);
+    // Tab re-indents as AUCTeX's does, unless turned off
+    expect(defaultUserSettings().editor.tabReindents).toBe(true);
+    expect(sanitizeUserSettings({ editor: { tabReindents: false } }).settings.editor.tabReindents).toBe(false);
+    expect(sanitizeUserSettings({ editor: { tabReindents: 'no' } }).problems).toEqual(['editor.tabReindents']);
+    // brace indentation on, items hanging (AUCTeX's), unless chosen otherwise
+    const w = sanitizeUserSettings({ editor: { wrap: { braceIndent: false, itemIndent: 'nested' } } });
+    expect(w.settings.editor.wrap).toMatchObject({ braceIndent: false, itemIndent: 'nested' });
+    expect(sanitizeUserSettings({ editor: { wrap: { braceIndent: 'yes', itemIndent: 'flush' } } }).problems).toEqual(['editor.wrap.braceIndent', 'editor.wrap.itemIndent']);
   });
 
   it('are reloaded when settings.json is edited by hand, not after the store’s own writes', async () => {

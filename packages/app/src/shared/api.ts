@@ -188,7 +188,31 @@ export interface RendererSettings {
        * a tab, which TeX ignores, and rewrapping keeps that break (shown ↵; docs/09 §4.2).
        */
       keepBreaks: boolean;
+      /**
+       * Brace indentation: a line of a paragraph that begins inside braces (a footnote's second
+       * line) is indented one step more for each brace still open (docs/09 §4.1).
+       */
+      braceIndent: boolean;
+      /** `\item` at its list's own level (`hanging`, AUCTeX's; the default), or one step inside it (`nested`). */
+      itemIndent: 'nested' | 'hanging';
     };
+    /**
+     * View → Soft Wrap: a line longer than the editor is shown on several rows, broken at the
+     * pane's edge, its continuation rows indented as the line is. Only the view: the file's text
+     * is never changed (hard wrap, `wrap`, is what puts line breaks into it; docs/09 §7).
+     */
+    softWrap: boolean;
+    /**
+     * The pointer resting on a `\ref`, `\eqref`, `\cref` or a `\cite` shows what it points to,
+     * cut from the preview's page: the equation, the figure, the heading, the bibliography entry
+     * (docs/09 §7). Absent: on.
+     */
+    referencePreviews?: boolean;
+    /**
+     * Tab re-indents the cursor's line, or each line of the selection, to the indentation hard
+     * wrap gives it, as AUCTeX's Tab does (docs/09 §6). Off: Tab indents by one unit.
+     */
+    tabReindents: boolean;
     /** Edit → Spelling → Check Spelling While Typing (docs/09 §7). Absent: on on a Mac, off elsewhere (it downloads dictionaries there). */
     spellcheck?: boolean;
     /** View → Typewriter Mode: the cursor's line stays in the middle while typing. */

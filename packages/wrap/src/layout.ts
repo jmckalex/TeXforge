@@ -78,8 +78,8 @@ export function layoutRun(
   const breaksAtSentence = (i: number): boolean => opt.sentenceBreaks && gaps[i]!.sentenceEnd;
   const levelAfter = (i: number): number => {
     const g = gaps[i]!;
-    if (opt.mode === 'fill') return model.level.cont;
-    return g.sentenceEnd || (isForced(i) && g.startsSentence) ? model.level.sent : model.level.sentCont;
+    if (opt.mode === 'fill') return model.level.cont + g.brace;
+    return (g.sentenceEnd || (isForced(i) && g.startsSentence) ? model.level.sent : model.level.sentCont) + g.brace;
   };
   const glued = (i: number): boolean => !gaps[i]!.canBreak || !opt.byWidth;
   /** The column after the unit beginning with word j at column col (through gaps that do not break). */

@@ -1,9 +1,13 @@
 /**
  * The project tools' side of `window.texforge` (handover/project-tools.md): Find in Project,
- * Replace in files not open, the HEAD copy of a file for the change marks, and the preview's view
- * state remembered per project. Channels are handled in main/project-tools/index.ts, which checks
- * every argument; nothing here lets the page run a program or write outside the project.
+ * Replace in files not open, the HEAD copy of a file for the change marks, the preview's view
+ * state remembered per project, and the window as it was left (its tabs, places and the last
+ * session's pages, renderer/session-view.ts and last-pages.ts). Channels are handled in
+ * main/project-tools/index.ts, which checks every argument; nothing here lets the page run a
+ * program or write outside the project.
  */
+
+import type { BuildSettings, EngineName, FileId, SessionMessage } from '@texforge/protocol';
 
 import type { ReplaceRequest, SearchRequest, SearchResponse } from './project-search.ts';
 
@@ -16,6 +20,10 @@ export const PROJECT_TOOLS_INVOKE = {
   viewState: 'project-tools:view-state',
   setViewState: 'project-tools:set-view-state',
   readInput: 'project-tools:read-input',
+  sessionView: 'project-tools:session-view',
+  setSessionView: 'project-tools:set-session-view',
+  lastPages: 'project-tools:last-pages',
+  saveLastPages: 'project-tools:save-last-pages',
 } as const;
 
 /** The largest file `readInput` reads (a TeX input, for the word count). */
@@ -68,6 +76,63 @@ export interface ProjectViewState {
 
 export interface ToolsViewState {
   project: ProjectViewState;
+  /** Where the preview was when the project was last left (`SessionView.preview`), put back after the zoom. */
+  place?: PreviewPlace;
+}
+
+/** A place in a file's text: a 1-based line and a 0-based column (in UTF-16 units of the editor's text). */
+export interface TextPlace {
+  line: number;
+  column: number;
+}
+
+/**
+ * A tab as it was left: the cursor (`head`) and the other end of the selection (`anchor`), and
+ * the line at the top of its view with how far (pixels) the view's top edge was below that
+ * line's top.
+ */
+export interface TabView {
+  file: FileId;
+  anchor: TextPlace;
+  head: TextPlace;
+  top?: { line: number; offset: number };
+}
+
+/** Where the preview was: the page at the top of the view, and the view's top left on it in points. */
+export interface PreviewPlace {
+  page: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * The window as it was left, kept per project beside the preview's view (`project-view.json`)
+ * and given back when the project is opened again (renderer/session-view.ts): the editor's tabs
+ * in their order with their places, the one in front, the preview's place, and the file list's
+ * open folders.
+ */
+export interface SessionView {
+  tabs: TabView[];
+  active: FileId | null;
+  preview?: PreviewPlace;
+  folders?: string[];
+}
+
+/** What the last session's pages were typeset as: they are shown again only for the same (renderer/last-pages.ts). */
+export interface LastPagesDocument {
+  main: FileId;
+  engine: EngineName;
+  build: BuildSettings;
+}
+
+/**
+ * The pages the project's last session settled on, kept on disk in TeXforge's own data folder
+ * (main/last-pages.ts) and shown while a newly opened project is typeset from the beginning:
+ * an `invalidated` with the page count, the shared objects, then the pages, at epochs from 0.
+ */
+export interface LastPages {
+  doc: LastPagesDocument;
+  messages: SessionMessage[];
 }
 
 export interface ProjectToolsApi {
@@ -89,4 +154,12 @@ export interface ProjectToolsApi {
    * setting `outsideFiles` allows (by default, or under the project's grants).
    */
   readInput(name: string): Promise<ReadInputReply>;
+  /** The window as it was left in this project (tabs of files gone or now outside the project left out), or null. */
+  sessionView(): Promise<SessionView | null>;
+  /** Keep the window as it is now, for the next time the project is opened. */
+  setSessionView(root: string, view: SessionView): Promise<void>;
+  /** The pages the project's last session settled on, or null (none kept, or the file is damaged). */
+  lastPages(): Promise<LastPages | null>;
+  /** Keep the pages the session has settled on, for the next time the project is opened. */
+  saveLastPages(root: string, pages: LastPages): Promise<void>;
 }

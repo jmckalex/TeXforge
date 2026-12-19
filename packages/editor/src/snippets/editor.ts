@@ -11,7 +11,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { ChangeSet, EditorSelection, Facet, Prec, Transaction, type EditorState, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, ViewPlugin, type ViewUpdate } from '@codemirror/view';
-import { activeChoice, INSERT_EVENT, insertFields, mapFields, setFields, type Fields } from '../insert.ts';
+import { activeChoice, fieldsOrigin, INSERT_EVENT, insertFields, mapFields, setFields, type Fields } from '../insert.ts';
 import { testCondition, type ContextFacts } from './condition.ts';
 import { expandBody, type Expansion } from './expand.ts';
 import { macroRecording } from './macro.ts';
@@ -159,7 +159,7 @@ export function expansionOf(state: EditorState, s: Snippet, o: ExpandOptions): E
 export function snippetSpec(state: EditorState, s: Snippet, o: ExpandOptions): TransactionSpec {
   const e = expansionOf(state, s, o);
   const cfg = state.facet(snippetConfig);
-  return expansionSpec(state, e, o.from, o.to, e.live.length ? { file: s.file, globals: cfg.library.globalsOf(s) } : undefined);
+  return expansionSpec(state, e, o.from, o.to, e.live.length ? { file: s.file, globals: cfg.library.globalsOf(s) } : undefined, o.visual ?? '');
 }
 
 // ---------------------------------------------------------------- live code
@@ -218,12 +218,17 @@ const liveUpdater = ViewPlugin.fromClass(
   },
 );
 
-/** The transaction inserting an expansion over [from, to). Fields already live become its `outer`. */
-export function expansionSpec(state: EditorState, e: Expansion, from: number, to: number, owner?: { file: string; globals: GlobalCode[] }): TransactionSpec {
+/**
+ * The transaction inserting an expansion over [from, to). Fields already live become its `outer`.
+ * `visual`: the selection the expansion wraps (a stop holding it holds the user's text, not a
+ * suggestion: `FieldsOrigin.given`).
+ */
+export function expansionSpec(state: EditorState, e: Expansion, from: number, to: number, owner?: { file: string; globals: GlobalCode[] }, visual = ''): TransactionSpec {
   const changes = ChangeSet.of([{ from, to, insert: e.text }], state.doc.length);
   const abs = ([a, b]: [number, number]): [number, number] => [from + a, from + b];
   const before = state.field(insertFields, false) ?? null;
   const outer = before ? mapFields(before, changes) : null;
+  const mark = visual.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
   const stops = e.stops.map((s) => s.ranges.map(abs));
   const index = new Map(e.stops.map((s, i) => [s.n, i]));
   let fields: Fields | null = null;
@@ -236,6 +241,14 @@ export function expansionSpec(state: EditorState, e: Expansion, from: number, to
       live: e.live.map((l, i) => ({ range: abs(l.range), source: l.source, line: l.line, key: `${i}`, ...(owner ? { file: owner.file, globals: owner.globals } : {}) })),
       numbers: e.stops.map((s) => s.n),
       outer,
+      origin: fieldsOrigin(
+        [[from, from + e.text.length]],
+        e.stops.map((s) => {
+          const given = s.ranges[0] ? e.text.slice(s.ranges[0][0], s.ranges[0][1]) : '';
+          // (the selection's lines may have been indented again: its first line, trimmed)
+          return mark !== '' && given.includes(mark) ? null : given;
+        }),
+      ),
     };
   } else fields = outer;
   const first = stops[0]!;

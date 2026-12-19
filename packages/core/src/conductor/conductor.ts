@@ -405,7 +405,7 @@ export class Conductor {
   readonly #emit: ConductorOptions['emit'];
   readonly #delivered: ConductorOptions['delivered'];
   readonly #repositioning: ConductorOptions['repositioning'];
-  #pending: Array<{ changes: FileChange[]; received: number; outside?: string[]; figures?: string[] }> = [];
+  #pending: Array<{ changes: FileChange[]; received: number; outside?: string[]; figures?: string[]; disk?: FileId[] }> = [];
   #view: View = { type: 'view', pages: null, cursor: null, follow: true };
   /** The cursor's place as last heard, from a `view` or a `forward` request (#moveTo). */
   #place: { file: FileId; offset: number } | null = null;
@@ -606,6 +606,17 @@ export class Conductor {
     if (paths.length === 0) return;
     this.#lastReceived = this.clock.now();
     this.#pending.push({ changes: [], received: this.#lastReceived, outside: paths });
+  }
+
+  /**
+   * TikZ figures' files another program changed on disk (protocol `disk`; FileIds): a figure's
+   * file replaced with other bytes than the generation holds, or deleted, takes the figure out of
+   * the generation (docs/19 §6.5), as the same change sent as `files` does.
+   */
+  figureFilesOnDisk(files: FileId[]): void {
+    if (files.length === 0 || !this.#figures) return;
+    this.#lastReceived = this.clock.now();
+    this.#pending.push({ changes: [], received: this.#lastReceived, disk: files });
   }
 
   /** The client's view as last reported. */
@@ -859,13 +870,15 @@ export class Conductor {
     try {
       inv = host.apply(changes);
       // A TikZ figure's file deleted or replaced on disk: the figure leaves the generation.
+      const disk = batches.flatMap((b) => b.disk ?? []);
       const dropped = this.#figures?.droppedBy(changes, host.vfs.generation) ?? [];
+      if (disk.length > 0 && this.#figures) dropped.push(...this.#figures.droppedOnDisk(disk, host.vfs.generation, (f) => host.vfs.project.disk.source.read(f)));
       if (dropped.length > 0) inv = host.vfs.promote(host.vfs.generation.without(dropped));
       const outside = batches.flatMap((b) => b.outside ?? []);
       if (outside.length > 0) inv = host.outsideChanged(outside);
       // TikZ figures: a change stops the jobs given the world as it was; an answer ready sends
       // the run back to its request (figure-work.ts).
-      if (this.#figures && (changes.length > 0 || outside.length > 0)) this.#figures.changed();
+      if (this.#figures && (changes.length > 0 || outside.length > 0 || dropped.length > 0)) this.#figures.changed();
       const figures = batches.flatMap((b) => b.figures ?? []);
       if (figures.length > 0) inv = host.vfs.toolChanged(figures);
       // A page whose conversion looked there (a font's bitmap) is made again (#dviFrom).

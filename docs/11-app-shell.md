@@ -369,6 +369,22 @@ As built (M6):
   Typed Line Breaks*) is the user's alone: a line break typed inside a
   paragraph is marked with a tab at the end of its line and kept when the
   paragraph is rewrapped (09-editor.md §3.2, §4.2).
+- **Tab re-indents (2026-12-19).** `editor.tabReindents` (a boolean,
+  default `true`; *Tab re-indents the line (as AUCTeX)*, the last of the
+  Editor section): Tab gives the cursor's line, or every line of the
+  selection, the indentation hard wrap gives it, as AUCTeX's Tab does; off,
+  Tab is CodeMirror's indent by a unit (09-editor.md §6). The pane applies it
+  at once through the base keymap's compartment (`setTabReindents`). *Edit →
+  Re-indent Lines* (`edit.reindent-lines`, no key) runs the same command.
+- **Brace indentation and items (2026-12-19).** `editor.wrap.braceIndent`
+  (a boolean, default `true`; *Indent inside braces* in the Settings window)
+  and `editor.wrap.itemIndent` (`"hanging"`, AUCTeX's layout and the default
+  since the owner's decision of 2026-12-19, or `"nested"`; *Items*) are the
+  user's values of the `[wrap]` keys `brace-indent` and
+  `item-indent` (09-editor.md §2, §4.1); a project that sets a key wins over
+  them, key by key, as for the other wrap keys. Project Settings shows both,
+  `brace-indent` as a popup (*Not set*, *Yes*, *No*: not set is a value of
+  its own, so not a switch), the first of `PROJECT_KEYS`' kind `boolean`.
 - **The Settings window (2026-12-17).** *TeXforge → Settings…* (⌘,; *Help →
   Settings…*, Ctrl+, elsewhere) opens one window for the app
   (`main/settings-window.ts`, page `src/settings/`, its own preload and IPC,
@@ -504,10 +520,37 @@ As built (M6):
   turning it on downloads Chromium's dictionaries, as the item's description
   says) and `editor.typewriter` (View → Typewriter Mode, off by default). Both
   are remembered and apply at once (docs/09 §7).
+- **Soft wrap (2026-12-19):** `editor.softWrap` (a boolean, default `true`;
+  *View → Soft Wrap*, a checkbox, registry command `view.soft-wrap` with no
+  default key; *Soft wrap* in the Settings window). A line longer than the
+  editor is shown on several rows, broken at the pane's edge, the rows after
+  the first indented as the line is; it changes the view only, never the
+  text, and is independent of hard wrap (`editor.wrap`), which does change
+  it. The shell hands it to the pane (`setSoftWrap`), which reconfigures a
+  compartment in every open buffer; it applies at once in every window, and
+  when `settings.json` is edited by hand (docs/09 §7, "Soft wrap").
+- **Reference previews (2026-12-19):** `editor.referencePreviews` (a boolean,
+  default `true`; *Reference previews* in the Settings window, no menu item).
+  The pointer resting on a `\ref`, `\eqref`, `\cref` or a citation shows
+  its target cut from the preview's page. The shell hands it to the pane
+  (`setReferencePreviews`), which reconfigures a compartment in every open
+  buffer; and it answers the editor's `EditorHost.referencePreview` by asking
+  the preview (`PreviewPane.peek`) and, failing that, the session for a
+  forward search of its own (docs/09 §7, "Reference previews").
 - **Files changed on disk (app beta).** The project folder is watched. A file
   changed by another program is reloaded if its buffer has no unsaved
   changes, and offered (*Keep Mine* / *Load from Disk*) if it has; the session
   is told the new text either way, as it is of a file deleted or created.
+  A file whose tab was closed gets its new text sent whole (`#closedChanged`).
+  Any other file (never opened) is the session's: the window sends the names
+  (`disk`, docs/03 §2) and the session reads again those the document read,
+  so a `.bib` a reference manager exports, a figure a script makes again or a
+  chapter edited elsewhere brings the pages up to date from the first that
+  read it. The watcher is main's one recursive watch of the folder
+  (`main/watch.ts`); on a made-up project of 2,000 files the app's processes
+  together used 0.37–0.65 % of one core at idle (two runs of 60 s), and a script touching all
+  2,000 files gave one `disk` message and no run (main 100 ms of CPU, the
+  core 20 ms).
 - **The document typeset:** main chooses the one a project opens with
   (`main-file.ts`): `[project] main` in `.texforge.toml`, else the document
   shown last time in the folder, else the file that `% !TEX root` lines point
@@ -549,6 +592,11 @@ As built (M6):
   it will be on disk: its encoding, its line endings, a BOM counted. That is
   what the engine reads. `03-session-protocol.md` says "UTF-8", which is the
   same thing for a UTF-8 file.
+- **Session state (2026-12-19):** not in the cache but beside the user
+  settings, never in the project. The window as it was left (tabs, cursors,
+  the preview's place, the file list's open folders) is in
+  `project-view.json` with the preview's zoom and layout; the pages a project
+  showed last are in `last-pages/`, one file a project. Both in §5e.
 
 ## 5. The window
 
@@ -573,7 +621,7 @@ the app beta, the CodeMirror editor (`packages/editor`) and the MuPDF viewer
 (`packages/preview`); the placeholders are gone. The shell owns the
 session's life, saving, the side bar (files, outline, problems) and the status
 bar. The side bar's files are a tree of folders, closed until opened (or
-until the active file is in one), each row with the icon Clew's explorer
+until the active file is in one; the open ones are kept per project, §5e), each row with the icon Clew's explorer
 gives its name (`handover/file-icons.md`). Its entries can be renamed in
 their rows (Return, or the context menu, which main builds natively:
 `main/file-menu.ts`), moved to the Trash (⌘⌫; `shell.trashItem`, asking only
@@ -629,8 +677,8 @@ As built (app beta), what the shell joins up:
   Previous Tab are ⇧⌘] ⇧⌘[ (Ctrl+PageDown / PageUp elsewhere), and Ctrl+Tab
   / Ctrl+Shift+Tab everywhere (fixed, `FIXED_KEYS`). The tabs are a
   `tablist`: ←/→, Home, End move and show, Enter goes to the text, Delete
-  closes; a middle click closes. Open tabs are not kept across launches. To
-  the right: the version sent to the session, the wrap in force, the wrap
+  closes; a middle click closes. Open tabs come back when the project is
+  opened again (§5e). To the right: the version sent to the session, the wrap in force, the wrap
   mode for this session (a native `<select>`, drawn as the header's text),
   the encoding and line ending.
 - **Outline** from the session's `Structure`; a click goes to the heading.
@@ -811,6 +859,7 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
 | Typewriter Mode | View |  |
+| Soft Wrap | View |  |
 | Check Spelling While Typing | Edit → Spelling |  |
 | Find in Project | Edit | ⇧⌘F |
 | Fit Width | View | ⌘9 |
@@ -824,6 +873,7 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Show Changes from Git | View |  |
 | Word Count | Project |  |
 | Go to Line… | Edit | ⌘L |
+| Re-indent Lines | Edit |  |
 | Toggle Comment | Edit | ⌘/ |
 | Automatic | Typeset → Engine |  |
 | pdfLaTeX | Typeset → Engine |  |
@@ -1033,6 +1083,70 @@ reads them for the count (`projectTools.readInput`: read only, at most
 8 MB, outside the project only a TeX source by its name, `.tex`, `.sty`,
 `.bbl`…); one it refuses is not counted, and the table says which and why
 ("Some inputs were not counted: …"). Never a question.
+
+### 5e. Opening a project again
+
+As built (2026-12-19). A project opens as it was left, from Open Folder,
+Open Recent or at launch; there is no setting to turn it off (nothing found
+that someone would want to lose, and nothing of it is written in the
+project).
+
+**The window as it was left** (`renderer/session-view.ts`, main's
+`project-tools/view-state.ts`). Per project, in `project-view.json` under
+`session` beside the preview's zoom, spread, strip and lock (§5d,
+`docs/08-preview.md`): the tabs in their order, each with its anchor and head
+as line and column and the line at the top of its view (`{line, offset}` in
+pixels: `packages/editor/src/places.ts`, the pane's `places` and `setPlace`);
+the tab in front; the preview's place as the page at its top and the view's
+top left on it in points (`ViewerController.place`, `restorePlace`); the
+file list's open folders. Kept 600 ms after a change (a tab, the cursor, a
+scroll in either pane, a folder), when the window loses focus and when it
+closes, never twice the same; each request names its project root and main
+drops one for a project the window no longer has. Main checks what it is
+given and what it reads (`sanitizeSessionView`: relative paths inside the
+project, at most 64 tabs and 500 folders, numbers in range) and, when it is
+asked for the view, leaves out the tabs of files that are gone or no longer
+reachable under the link policy (`existingSessionView`). The window opens
+the remaining tabs in their order without showing them (so no document is
+switched to on the way), puts back each place, clamped to the text as it is
+now (a line past the end is the last line, a column past its end the end,
+never between the halves of a surrogate pair), shows the tab that was in
+front, and opens the main file only if no tab could be opened; a tab that
+cannot be read is dropped without a word. The document on screen is main's
+remembered one (`settings.projectMain`, §4), unless `.texforge.toml` names a
+main file; the front tab then chooses as ever (`#considerDocument`). The
+preview's place is put back by the project tools after the zoom, and kept
+wanted, while the pages below it are too few to bring it to the top, until
+they come or the user moves the view.
+
+**The last session's pages** (`renderer/last-pages.ts`, `main/last-pages.ts`).
+A project is typeset from the beginning when it opens; until its pages come
+the preview shows the pages its last session settled on. After a run of the
+shown document settles, its session's compacted messages
+(`DocumentState.replay`) are filtered to the shared objects and the newest
+page of each index (`keptPages`), epochs from 0, between an `invalidated`
+with the page count and one at the next epoch that marks them all stale.
+Sent to main 1.5 s after the first settled run, then at most every 20 s, and
+when the window closes, only when the pages changed; main writes them
+(magic, a JSON header with the document, the main file, engine and build
+settings and a SHA-256, then the byte arrays) to
+`<userData>/last-pages/<hash of the project key>.pages`, mode 0600, through a
+temporary file, and holds the quit for up to 3 s while a write is under way.
+Bounds: 64 MiB a project (more, and nothing is kept for it), 256 MiB in all
+(the files written least recently go first). On opening, they are shown only
+for the same main file, engine and build settings (`sameDocument`), and only
+into panes that have been given nothing (`DocumentSessions.preload`): the
+session's epochs are shifted past them, so each page replaces its old one as
+it comes, keeping its bitmap when the page is drawn the same (the preview's
+`samePageOutput`). A damaged or unreadable file is removed and nothing is
+shown. A label, *From the last session*, sits over the preview while one of
+those pages is in view (`LastSessionMark`); another document shown, or the
+project changed, clears it. No bitmap is kept for them: they are page
+messages, drawn by the viewer like any other.
+
+Not kept: typeset state (checkpoints) across launches
+(`handover/session-restore.md` weighs it); undo history; unsaved text (the
+window asks before it closes).
 
 ## 6. Licences
 

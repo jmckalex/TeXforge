@@ -123,12 +123,12 @@ export const INSERT_COMMANDS: Command[] = [
     detail: 'The symbol palette: click a symbol to insert it',
   },
 
-  ins('itemize', 'Itemize', env('itemize', '\t\\item ${1}', { items: true }), { ...lists, group: 'lists' }, { key: cc('u'), toolbar: { group: 'lists', icon: 'itemize', order: 1 } }),
-  ins('enumerate', 'Enumerate', env('enumerate', '\t\\item ${1}', { items: true }), { ...lists, group: 'lists' }, {
+  ins('itemize', 'Itemize', env('itemize', '\\item ${1}', { items: true }), { ...lists, group: 'lists' }, { key: cc('u'), toolbar: { group: 'lists', icon: 'itemize', order: 1 } }),
+  ins('enumerate', 'Enumerate', env('enumerate', '\\item ${1}', { items: true }), { ...lists, group: 'lists' }, {
     key: cc('o'),
     toolbar: { group: 'lists', icon: 'enumerate', order: 2 },
   }),
-  ins('description', 'Description', env('description', '\t\\item[${1:term}] ${2}', { items: true }), { ...lists, group: 'lists' }, {
+  ins('description', 'Description', env('description', '\\item[${1:term}] ${2}', { items: true }), { ...lists, group: 'lists' }, {
     toolbar: { group: 'lists', dropdown: true, order: 10 },
   }),
   ins('item', '\\item', { template: '\\item ${1}', line: true }, { ...lists, group: 'lists' }, { key: cc('i'), toolbar: { group: 'lists', dropdown: true, order: 11 } }),

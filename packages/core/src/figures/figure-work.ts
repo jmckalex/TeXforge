@@ -275,15 +275,32 @@ export class FigureWork {
    * if its `.md5` matches).
    */
   droppedBy(changes: readonly FileChange[], gen: Generation): string[] {
+    return this.#dropped(
+      changes.map((c) => ({ file: c.file, bytes: () => (c.deleted ? null : (c.text ?? undefined)) })),
+      gen,
+    );
+  }
+
+  /**
+   * The same for project files another program changed on disk (protocol `disk`), read with
+   * `read` (null: not there). Only a figure's file the generation holds is read. The writer's own
+   * files hold the generation's bytes and drop nothing.
+   */
+  droppedOnDisk(files: readonly string[], gen: Generation, read: (file: string) => Uint8Array | null): string[] {
+    return this.#dropped(files.map((file) => ({ file, bytes: () => read(file) })), gen);
+  }
+
+  /** `bytes`: the file's new bytes, null if it is gone, undefined if they are not known (an edit). */
+  #dropped(files: ReadonlyArray<{ file: string; bytes: () => Uint8Array | null | undefined }>, gen: Generation): string[] {
     const out = new Set<string>();
-    for (const c of changes) {
+    for (const c of files) {
       const m = /^(.*)\.(pdf|dpth|md5)$/.exec(c.file);
       if (!m || !this.#knows(m[1]!)) continue;
       const p = `/p/${c.file}`;
       const held = gen.get(p);
       if (!held) continue;
-      const same = !c.deleted && c.text !== undefined && sameBytes(c.text, held.bytes);
-      if (same) continue;
+      const now = c.bytes();
+      if (now && sameBytes(now, held.bytes)) continue;
       for (const x of ['pdf', 'dpth', 'md5']) out.add(`/p/${m[1]}.${x}`);
     }
     return [...out];

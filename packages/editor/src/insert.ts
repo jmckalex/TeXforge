@@ -25,6 +25,7 @@ import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '
 import { dollarFields, type DollarField } from './latex.ts';
 import type { Transform } from './snippets/body.ts';
 import { applyTransform } from './snippets/format.ts';
+import { wrapSettings } from './wrap.ts';
 
 /** Mirrors `InsertSpec` of the app's command registry (packages/app/src/shared/commands/types.ts). */
 export interface InsertSpec {
@@ -122,7 +123,10 @@ function planOne(state: EditorState, range: { from: number; to: number }, spec: 
   let { from, to } = range;
   const wrap = spec.wrap ?? 1;
   let fill: string | null = from < to ? doc.sliceString(from, to) : null;
-  let template = spec.template;
+  // a list's \item lines go where the wrapper puts them (`itemIndent`): at the list's level, as
+  // AUCTeX does, or one unit inside it
+  const item = spec.items && state.facet(wrapSettings).itemIndent === 'nested' ? '\t\\item' : '\\item';
+  let template = spec.items ? spec.template.replace(/^\t*\\item/gm, item) : spec.template;
   const startLine = doc.lineAt(from);
   let indent = /^[ \t]*/.exec(startLine.text)![0];
   let prefix = '';
@@ -154,7 +158,7 @@ function planOne(state: EditorState, range: { from: number; to: number }, spec: 
     if (spec.items && fill !== null) {
       const m = /^\\begin\{([^}]*)\}/.exec(template);
       const env = m ? m[1]! : 'itemize';
-      const items = fill.split('\n').filter((l) => l.trim() !== '').map((l) => `\t\\item ${l.trim()}`);
+      const items = fill.split('\n').filter((l) => l.trim() !== '').map((l) => `${item} ${l.trim()}`);
       template = `\\begin{${env}}\n${items.join('\n')}\${0}\n\\end{${env}}`;
       fill = null;
     }
@@ -181,8 +185,14 @@ function planOne(state: EditorState, range: { from: number; to: number }, spec: 
   return { from, to, insert: prefix + parsed.text + suffix, stops, first: 0 };
 }
 
-/** The transaction inserting `spec` at every selection range, or null when there is none to make. */
-export function insertTransaction(state: EditorState, spec: InsertSpec): TransactionSpec & { stops: Array<Array<[number, number]>> } {
+/**
+ * The transaction inserting `spec` at every selection range, with its stops, the ranges it writes
+ * (one per cursor) and the text it gives each stop.
+ */
+export function insertTransaction(
+  state: EditorState,
+  spec: InsertSpec,
+): TransactionSpec & { stops: Array<Array<[number, number]>>; spans: Array<[number, number]>; given: string[] } {
   const plans: Planned[] = [];
   for (const r of [...state.selection.ranges].sort((a, b) => a.from - b.from)) {
     const p = planOne(state, r, spec);
@@ -193,10 +203,12 @@ export function insertTransaction(state: EditorState, spec: InsertSpec): Transac
   let delta = 0;
   const changes: Array<{ from: number; to: number; insert: string }> = [];
   const perCursor: Array<Array<[number, number]>> = [];
+  const spans: Array<[number, number]> = [];
   const ranges = [];
   for (const p of plans) {
     const base = p.from + delta;
     changes.push({ from: p.from, to: p.to, insert: p.insert });
+    spans.push([base, base + p.insert.length]);
     const abs = p.stops.map(([a, b]) => [base + a, base + b] as [number, number]);
     perCursor.push(abs);
     const [a, b] = abs[p.first]!;
@@ -207,6 +219,8 @@ export function insertTransaction(state: EditorState, spec: InsertSpec): Transac
   const count = Math.max(0, ...perCursor.map((s) => s.length));
   const stops: Array<Array<[number, number]>> = [];
   for (let i = 0; i < count; i++) stops.push(perCursor.map((s) => s[Math.min(i, s.length - 1)]!));
+  const first = plans[0];
+  const given = first ? first.stops.map(([a, b]) => first.insert.slice(a, b)) : [];
   return {
     changes,
     selection: EditorSelection.create(ranges.length ? ranges : [EditorSelection.cursor(state.selection.main.head)]),
@@ -214,6 +228,8 @@ export function insertTransaction(state: EditorState, spec: InsertSpec): Transac
     userEvent: INSERT_EVENT,
     annotations: isolateHistory.of('full'),
     stops,
+    spans,
+    given,
   };
 }
 
@@ -244,6 +260,28 @@ export interface Fields {
   numbers?: number[];
   /** The fields this snippet was expanded inside. */
   outer?: Fields | null;
+  /** The insertion that made these fields (field-hold.ts holds its diagnostics while a field is unfilled). */
+  origin?: FieldsOrigin;
+}
+
+/**
+ * Where fields came from: one insertion (a construct at every cursor, or a snippet's expansion),
+ * the text it wrote (one range per cursor, mapped as the fields are), and each stop's text as it
+ * wrote it (empty, or a suggestion such as `environment`), by stop index: a stop that still holds
+ * it, or nothing, is unfilled. Null: the stop holds the user's own text (the selection a snippet
+ * wraps), and is unfilled only when empty.
+ */
+export interface FieldsOrigin {
+  id: number;
+  spans: Array<[number, number]>;
+  given: Array<string | null>;
+}
+
+let insertions = 0;
+
+/** The origin of fields an insertion is about to make. */
+export function fieldsOrigin(spans: Array<[number, number]>, given: Array<string | null>): FieldsOrigin {
+  return { id: ++insertions, spans, given };
 }
 
 export const setFields = StateEffect.define<Fields | null>();
@@ -270,6 +308,7 @@ export function mapFields(v: Fields, changes: ChangeSet): Fields {
     ...(v.transforms ? { transforms: v.transforms.filter((t) => !swallowed(changes, t.range[0], t.range[1])).map((t) => ({ ...t, range: inward(t.range) })) } : {}),
     ...(v.live ? { live: v.live.filter((l) => !swallowed(changes, l.range[0], l.range[1])).map((l) => ({ ...l, range: inward(l.range) })) } : {}),
     ...(v.outer ? { outer: mapFields(v.outer, changes) } : {}),
+    ...(v.origin ? { origin: { ...v.origin, spans: v.origin.spans.map(([a, b]) => [changes.mapPos(a, -1), changes.mapPos(b, 1)] as [number, number]) } } : {}),
   };
 }
 
@@ -542,8 +581,8 @@ export function insertSupport(): Extension {
 
 /** The whole insertion as one transaction spec, live fields included. */
 export function constructSpec(state: EditorState, spec: InsertSpec): TransactionSpec {
-  const { stops, ...tr } = insertTransaction(state, spec);
-  const live = stops.length > 1 ? { stops, active: 0 } : null;
+  const { stops, spans, given, ...tr } = insertTransaction(state, spec);
+  const live = stops.length > 1 ? { stops, active: 0, origin: fieldsOrigin(spans, given) } : null;
   return { ...tr, effects: setFields.of(live) };
 }
 

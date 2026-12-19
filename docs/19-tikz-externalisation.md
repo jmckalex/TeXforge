@@ -488,7 +488,8 @@ ordinary change on disk.
 ### 6.5 Figure files changed on disk
 
 Deleting or replacing a figure file during a session (by hand, by `git
-pull`) with other bytes than the generation holds removes that figure's three
+pull`; sent as `files`, or named in `disk` by the application's watcher,
+docs/03 §2) with other bytes than the generation holds removes that figure's three
 paths from the generation, as if no generation had held them
 (`Generation.without`), a change to the world like a promotion: what read
 them is invalidated, and the paths resolve to the disk again. The writer's

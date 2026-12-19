@@ -61,6 +61,12 @@ interface FilesChanged {
   }>;
 }
 
+/** Project files another program may have changed, made or deleted on disk. */
+interface DiskChanged {
+  type: 'disk';
+  files: FileId[];                    // as the client's watcher saw them; none it has sent
+}
+
 /** What the user is looking at. Drives priority only; never correctness. */
 interface View {
   type: 'view';
@@ -83,8 +89,29 @@ what the engine reads: UTF-8 for nearly every file, the file's own encoding
 otherwise. The editor converts.
 
 Only files the client edits are sent. Files on disk that the client has not
-opened are read and watched by the session itself; a change on disk to an open
-file is the client's to resolve and then report.
+opened are read by the session itself; a change on disk to an open file is the
+client's to resolve and then report.
+
+**Files changed on disk** (as built, 2026-12-19). The client watches the
+project folder anyway (for its open files and its file list), so it tells the
+session the names of the files another program changed that it has not sent
+(`disk`), without knowing which the document reads. The session looks again
+only at those it has looked at on the disk: read, stated, found absent, or in a
+folder whose names it listed (`Vfs.diskPaths`). Of those, one whose bytes or
+presence differ from what was read is a change to the world, as a file outside
+the project is (`outsideDiffers`, `outsideChanged`): the first journal entry it
+answers differently is invalid, and a tool's input (a `.bib`) is decided again
+by the rerun loop. A file the document never looked at is not read, however
+large; a file the client has sent is the client's; a generated path is never
+the disk's, except that a TikZ figure's file the generation holds, replaced or
+deleted, takes its figure out of the generation (docs/19 §6.5). Names are
+gathered until none has come for 250 ms, and at most 2 s after the first, so
+that a burst (a script writing ten figures, a save by rename) is one change.
+The application sends `disk` from main's watcher of the project folder (one
+recursive watch, the app's own saves recognised there); a hidden document's
+session gets the names when its document is shown, after its kept edits.
+`tf watch` sends `disk` for every change it sees. Files outside the project
+are still watched by the session itself (§ "Files outside the project").
 
 ## 3. Session to client
 

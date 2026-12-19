@@ -126,6 +126,12 @@ export interface SessionOptions {
    */
   watchOutside?: boolean | OutsideWatchOptions;
   /**
+   * Project files changed on disk (`disk` messages, docs/03 §2) are gathered until none has come
+   * for `quietMs`, and for at most `waitMs` after the first, then looked at together: a script
+   * writing ten figures, or a save by rename, is one change and one run. Default 250 and 2000.
+   */
+  diskGather?: { quietMs?: number; waitMs?: number };
+  /**
    * Forward search (asked, and following the cursor) puts first the place the cursor's column is
    * typeset in, when its line is typeset in several: a soft-wrapped paragraph, a line broken
    * across a page, a footnote (sync/search.ts, sync/column.ts). Default true; false: the first
@@ -260,6 +266,10 @@ export class Session implements SessionHost {
   readonly #figuresWarned = new Set<string>();
   /** What was last saved of each figure, so that an unchanged figure is not looked at again. */
   readonly #figuresSaved = new Map<string, Uint8Array>();
+  /** Project files changed on disk, heard and not yet looked at (#diskHeard). */
+  readonly #disk = new Set<FileId>();
+  #diskTimer: ReturnType<typeof setTimeout> | null = null;
+  #diskSince = 0;
 
   /** TikZ's figures, when shell escape is on (tests, the oracle). */
   get figures(): FigureWork | null {
@@ -303,6 +313,9 @@ export class Session implements SessionHost {
           this.#lines?.apply(m.changes);
           this.conductor.filesChanged(m.changes);
         } else this.#early.push(m);
+        break;
+      case 'disk':
+        this.#diskHeard(m.files);
         break;
       case 'view':
         if (this.conductor) this.conductor.view(m);
@@ -756,6 +769,65 @@ export class Session implements SessionHost {
     c.outsideChanged(changed);
     this.#actor?.kick();
     return changed.length;
+  }
+
+  /**
+   * Project files changed on disk, as the client's watcher saw them (protocol `disk`): gathered
+   * (SessionOptions.diskGather), then looked at again (`diskChanged`). Heard before anything was
+   * read, they change nothing: the disk is read as it is.
+   */
+  #diskHeard(files: unknown): void {
+    if (!Array.isArray(files) || this.#disposed) return;
+    for (const f of files) if (typeof f === 'string' && f !== '') this.#disk.add(f);
+    if (this.#disk.size === 0) return;
+    const quiet = this.options.diskGather?.quietMs ?? 250;
+    const wait = this.options.diskGather?.waitMs ?? 2000;
+    const now = Date.now();
+    if (this.#diskTimer === null) this.#diskSince = now;
+    else clearTimeout(this.#diskTimer);
+    this.#diskTimer = setTimeout(() => {
+      this.#diskTimer = null;
+      const heard = [...this.#disk];
+      this.#disk.clear();
+      this.diskChanged(heard);
+    }, Math.max(0, Math.min(quiet, this.#diskSince + wait - now)));
+    this.#diskTimer.unref?.();
+  }
+
+  /**
+   * Project files another program may have changed on disk (FileIds; `disk` messages after
+   * gathering, or a caller that drives the session itself). Of those the document looked at (vfs.ts
+   * `diskPaths`), the ones that really differ from what was read are applied as an edit, from the
+   * first journal entry they answer differently, as a file outside the project is
+   * (`outsideChanged`). A TikZ figure's file the generation holds, replaced with other bytes or
+   * deleted, takes its figure out of it (docs/19 §6.5). How many files changed is returned.
+   */
+  diskChanged(files: readonly FileId[]): number {
+    const host = this.host;
+    const c = this.conductor;
+    if (!host || !c || this.#disposed) return 0;
+    const figures: FileId[] = [];
+    for (const f of files) {
+      const m = /^(.*)\.(pdf|dpth|md5)$/.exec(f);
+      if (!m) continue;
+      // looked at again when next saved, as for a `files` change
+      this.#figuresSaved.delete(m[1]!);
+      figures.push(f);
+    }
+    const read = (f: string): Uint8Array | null => {
+      try {
+        return host.vfs.project.disk.source.read(f);
+      } catch {
+        return null;
+      }
+    };
+    const dropped = figures.length > 0 && this.#figureWork ? this.#figureWork.droppedOnDisk(figures, host.vfs.generation, read).length : 0;
+    if (dropped > 0) {
+      this.#changeCount++;
+      c.figureFilesOnDisk(figures);
+      this.#actor?.kick();
+    }
+    return this.outsideChanged(host.vfs.diskPaths(files)) + (dropped > 0 ? 1 : 0);
   }
 
   /**
@@ -1235,6 +1307,8 @@ export class Session implements SessionHost {
 
   dispose(): void {
     this.#disposed = true;
+    if (this.#diskTimer) clearTimeout(this.#diskTimer);
+    this.#diskTimer = null;
     this.#watcher?.dispose();
     this.#watcher = null;
     for (const e of this.#exports.splice(0)) e.job.dispose();

@@ -1,14 +1,16 @@
 /**
  * The editor's features on editor states (no DOM): the tokeniser and its agreement with the
  * wrap engine on verbatim regions, folding, environment matching and renaming, Enter after
- * `\begin{x}`, completion sources, diagnostics, which transactions the wrapper acts on, and
- * the re-wrap commands.
+ * `\begin{x}`, completion sources, diagnostics, which transactions the wrapper acts on, the
+ * re-wrap commands, Tab re-indenting as AUCTeX's does, and soft wrap's compartment and hanging
+ * indents.
  */
 
 import { CompletionContext, insertBracket, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
 import { history, redo, undo } from '@codemirror/commands';
 import { ensureSyntaxTree, StringStream } from '@codemirror/language';
 import { ChangeSet, EditorSelection, EditorState, Text, Transaction, type StateCommand } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import { environmentPredicates, formatChanges, formatParagraph, resolveSettings, applyChanges, type WrapSettings } from '@texforge/wrap';
 import { describe, expect, it } from 'vitest';
 import { FileBuffer } from '../src/buffer.ts';
@@ -20,8 +22,10 @@ import { dollarFields, envTagAt, latex, matchingEnvTag, texFoldRange, texParser,
 import { environmentRename, pairs, quoteSpec } from '../src/pairs.ts';
 import { contextFactsAt } from '../src/snippets/tex-context.ts';
 import {
-  editKind, hardWrap, isOptionQ, newlineSpec, repairSelection, rewrapFile, rewrapParagraph, toggleKeptBreak, wrapSettings, wrapStatus,
+  editKind, hardWrap, isOptionQ, newlineSpec, reindentLines, repairSelection, rewrapFile, rewrapParagraph, toggleKeptBreak, wrapSettings, wrapStatus,
 } from '../src/wrap.ts';
+import { editorExtensions, softWrapCompartment, tabKey } from '../src/setup.ts';
+import { hangColumns, hangingIndents, indentColumns, softWrap } from '../src/soft-wrap.ts';
 
 /** The token type of every character of every line, by the stream tokeniser. */
 function tokens(text: string): Array<Array<string | null>> {
@@ -56,6 +60,9 @@ describe('the tokeniser', () => {
     expect(t[1]![1]).toBe('math');
     expect(t[1]![17]).toBe('verbatim'); // the % inside \verb is no comment
     expect(t[1]![22]).toBe(null);
+    // fancyvrb's \Verb, as the wrap engine reads it (tables.ts): the % and the brace are verbatim
+    const v = tokens('a \\Verb*[x]|%{| b \\Verb{c%} d \\spverb|e%| f')[0]!;
+    expect([v.indexOf('verbatim'), v[13], v[25], v[27], v[39], v.at(-1)]).toEqual([12, 'verbatim', 'verbatim', null, 'verbatim', null]);
   });
 
   it('agrees with the wrap engine on which environments are verbatim', () => {
@@ -217,6 +224,41 @@ describe('pairs', () => {
     // but text inside mathematics has quotes, and after the formula it is text again
     expect(typed('$a \\text{say |} b$', '`')).toBe("$a \\text{say `|'} b$");
     expect(typed('$x$ and |', '`')).toBe("$x$ and `|'");
+  });
+
+  it('reads the indented empty line being typed on inside a display as mathematics (dm’s field), and no other line of spaces', () => {
+    // the line of spaces holding the cursor is not a blank line: something is being typed there
+    expect(typed('\\[\n  |\n\\]', '`')).toBe('\\[\n  `|\n\\]');
+    expect(typed('\\[\n\t|\n\\]', '`')).toBe('\\[\n\t`|\n\\]');
+    expect(typed('$$\n  |\n$$', '`')).toBe('$$\n  `|\n$$');
+    expect(typed('\\(\n  |\n\\)', '`')).toBe('\\(\n  `|\n\\)');
+    expect(typed('Let $\n  |\n$ be', '`')).toBe('Let $\n  `|\n$ be');
+    expect(typed('\\[ x = y\n  |\n\\]', '`')).toBe('\\[ x = y\n  `|\n\\]');
+    // in the middle of the spaces too, and at the line's start (as an empty line already was)
+    expect(typed('\\[\n  |  \n\\]', '`')).toBe('\\[\n  `|  \n\\]');
+    expect(typed('\\[\n|  \n\\]', '`')).toBe('\\[\n`|  \n\\]');
+    expect(typed('\\[\n|\n\\]', '`')).toBe('\\[\n`|\n\\]');
+    // any other line of spaces is still a blank line, which ends the mathematics, as in TeX
+    expect(typed('\\[ x\n  \nThen |', '`')).toBe("\\[ x\n  \nThen `|'");
+    expect(typed('$$ x\n \t \n  |\n$$', '`')).toBe("$$ x\n \t \n  `|'\n$$");
+    // and in text a line of spaces holding the cursor is text
+    expect(typed('Say\n  |\nmore', '`')).toBe("Say\n  `|'\nmore");
+  });
+
+  it('gives snippets’ contexts the same: mathematics on the line being typed on, the colours as TeX reads them', () => {
+    const state = (doc: string): EditorState => EditorState.create({ doc, extensions: [latex()] });
+    const s = state('Then\n\\[\n  \n\\]\nafter');
+    const field = s.doc.line(3);
+    expect(contextFactsAt(s, field.to).math).toBe('display');
+    expect(contextFactsAt(s, field.from + 1).math).toBe('display');
+    expect(contextFactsAt(s, s.doc.line(5).to).math).toBe(null);
+    expect(texStateAt(s, field.to).math).toBe('\\[');
+    // the highlighting still reads the line as TeX does: `\]` after it is not a delimiter of the display
+    const lines = tokens(s.doc.toString());
+    expect(lines[3]!.slice(0, 2)).toEqual(['escape', 'escape']);
+    // past the line, its spaces are a blank line again
+    const after = state('\\[\n  \nx\n\\]');
+    expect(contextFactsAt(after, after.doc.line(3).to).math).toBe(null);
   });
 
   it('renames the partner of a renamed environment, in one undo step', () => {
@@ -424,5 +466,146 @@ describe('kept breaks (docs/09 §4.2): Return inside a paragraph ends the line w
     expect(isOptionQ({ ...e, metaKey: true }, true)).toBe(false);
     expect(isOptionQ({ ...e, keyCode: 87 }, true)).toBe(false);
     expect(isOptionQ(e, false)).toBe(false);
+  });
+});
+
+describe('Tab re-indents (docs/09 §6), as AUCTeX’s indent-for-tab-command', () => {
+  // `|` marks the cursor, `[` `]` a selection
+  const at = (marked: string, settings: Partial<WrapSettings> = { mode: 'fill' }): EditorState => {
+    const a = marked.indexOf('[');
+    if (a >= 0) {
+      const b = marked.indexOf(']') - 1;
+      return EditorState.create({ doc: marked.replace('[', '').replace(']', ''), selection: EditorSelection.range(a, b), extensions: [wrapSettings.of(settings), hardWrap()] });
+    }
+    const c = marked.indexOf('|');
+    return EditorState.create({ doc: marked.replace('|', ''), selection: EditorSelection.cursor(c), extensions: [wrapSettings.of(settings), hardWrap()] });
+  };
+  const shown = (s: EditorState): string => {
+    const r = s.selection.main;
+    const d = s.doc.toString();
+    return r.empty ? d.slice(0, r.head) + '|' + d.slice(r.head) : d.slice(0, r.from) + '[' + d.slice(r.from, r.to) + ']' + d.slice(r.to);
+  };
+  const tab = (s: EditorState, reindent = true, vimMode?: { insertMode: boolean }): EditorState => {
+    let out = s;
+    const view = { state: s, dispatch: (tr: Transaction) => { out = tr.state; }, ...(vimMode ? { cm: { state: { vim: vimMode } } } : {}) };
+    expect(tabKey(reindent).run!(view as unknown as EditorView)).toBe(true);
+    return out;
+  };
+
+  it('puts a mis-indented \\item at its list’s level, the cursor from the indentation to the text', () => {
+    expect(shown(tab(at('\\begin{itemize}\n  | \\item One.\n\\end{itemize}\n')))).toBe('\\begin{itemize}\n|\\item One.\n\\end{itemize}\n');
+    expect(shown(tab(at('\\begin{itemize}\n\\item One.\n     \\item T|wo.\n\\end{itemize}\n')))).toBe('\\begin{itemize}\n\\item One.\n\\item T|wo.\n\\end{itemize}\n');
+    // nested items: one unit inside
+    expect(shown(tab(at('\\begin{itemize}\n|\\item One.\n\\end{itemize}\n', { itemIndent: 'nested' })))).toBe('\\begin{itemize}\n  |\\item One.\n\\end{itemize}\n');
+  });
+
+  it('indents an environment’s body, a footnote’s continuation and an \\end as a rewrap would, keeping the line breaks', () => {
+    expect(shown(tab(at('\\begin{quote}\nSome quoted| text.\n\\end{quote}\n')))).toBe('\\begin{quote}\n  Some quoted| text.\n\\end{quote}\n');
+    expect(shown(tab(at('Text.\\footnote{A note\n|that goes on.} More.\n')))).toBe('Text.\\footnote{A note\n  |that goes on.} More.\n');
+    expect(shown(tab(at('\\begin{quote}\n  Text.\n    \\end{q|uote}\n')))).toBe('\\begin{quote}\n  Text.\n\\end{q|uote}\n');
+    // a blank line gets the indentation of where it is, the cursor at its end
+    expect(shown(tab(at('\\begin{itemize}\n\\item One.\n|\n\\end{itemize}\n')))).toBe('\\begin{itemize}\n\\item One.\n  |\n\\end{itemize}\n');
+    // already right: nothing changes, the cursor still goes to the text
+    expect(shown(tab(at('\\begin{quote}\n | Text.\n\\end{quote}\n')))).toBe('\\begin{quote}\n  |Text.\n\\end{quote}\n');
+  });
+
+  it('re-indents every line of a selection, and only those', () => {
+    const s = tab(at('\\begin{itemize}\n[    \\item One\ntwo.\n      \\item Three.\n]\\end{itemize}\n    after\n'));
+    expect(s.doc.toString()).toBe('\\begin{itemize}\n\\item One\n  two.\n\\item Three.\n\\end{itemize}\n    after\n');
+    expect(s.sliceDoc(s.selection.main.from, s.selection.main.to)).toBe('\\item One\n  two.\n\\item Three.\n');
+  });
+
+  it('indents by a unit where the engine leaves the line alone: verbatim, hard wrap off; and Shift-Tab indents less', () => {
+    expect(shown(tab(at('\\begin{verbatim}\n|x\n\\end{verbatim}\n')))).toBe('\\begin{verbatim}\n  |x\n\\end{verbatim}\n');
+    expect(reindentLines({ state: at('\\begin{verbatim}\n|x\n\\end{verbatim}\n'), dispatch: () => undefined })).toBe(false);
+    expect(shown(tab(at('\\begin{quote}\n|x\n\\end{quote}\n', { mode: 'off' })))).toBe('\\begin{quote}\n  |x\n\\end{quote}\n');
+    // a selection over verbatim and text: the text's lines only
+    expect(tab(at('[\\begin{verbatim}\nx\n\\end{verbatim}\n    y\n]')).doc.toString()).toBe('\\begin{verbatim}\nx\n\\end{verbatim}\ny\n');
+    let out: EditorState | null = null;
+    const s = at('\\begin{quote}\n    |x\n\\end{quote}\n');
+    tabKey(true).shift!({ state: s, dispatch: (tr: Transaction) => { out = tr.state; } } as unknown as EditorView);
+    expect(shown(out!)).toBe('\\begin{quote}\n  |x\n\\end{quote}\n');
+  });
+
+  it('is the old Tab when turned off, and in Vim’s normal mode; Vim’s insert mode re-indents', () => {
+    const s = at('\\begin{quote}\n|x\n\\end{quote}\n');
+    const old = '\\begin{quote}\n  |x\n\\end{quote}\n';
+    expect(shown(tab(at('\\begin{quote}\n    |x\n\\end{quote}\n'), false))).toBe('\\begin{quote}\n      |x\n\\end{quote}\n');
+    expect(shown(tab(at('\\begin{quote}\n    |x\n\\end{quote}\n'), true, { insertMode: false }))).toBe('\\begin{quote}\n      |x\n\\end{quote}\n');
+    expect(shown(tab(at('\\begin{quote}\n    |x\n\\end{quote}\n'), true, { insertMode: true }))).toBe('\\begin{quote}\n  |x\n\\end{quote}\n');
+    expect(shown(tab(s))).toBe(old);
+  });
+
+  it('is not a typed edit: the wrapper does not rewrap after it, and it is one undo step', () => {
+    let s = EditorState.create({ doc: '\\begin{quote}\nA line that is long enough to wrap at twenty.\n\\end{quote}\n', selection: EditorSelection.cursor(15), extensions: [history(), wrapSettings.of({ mode: 'fill', column: 20 }), hardWrap()] });
+    s = tab(s);
+    expect(s.doc.toString()).toBe('\\begin{quote}\n  A line that is long enough to wrap at twenty.\n\\end{quote}\n');
+    let back: EditorState | null = null;
+    undo({ state: s, dispatch: (tr) => { back = tr.state; } });
+    expect(back!.doc.toString()).toBe('\\begin{quote}\nA line that is long enough to wrap at twenty.\n\\end{quote}\n');
+  });
+});
+
+describe('soft wrap (a view: the text never changes)', () => {
+  const completion: CompletionData = { labels: () => [], citations: () => [], files: () => [], current: () => null };
+  const stateWith = (doc: string, softWrapOn?: boolean): EditorState =>
+    EditorState.create({ doc, extensions: editorExtensions({ wrap: { mode: 'off' }, keymap: 'default', fontSize: 13, completion, ...(softWrapOn === undefined ? {} : { softWrap: softWrapOn }) }) });
+  /** Whether the state's content carries CodeMirror's `cm-lineWrapping` (EditorView.lineWrapping). */
+  const wraps = (s: EditorState): boolean => s.facet(EditorView.contentAttributes).some((a) => typeof a !== 'function' && a['class'] === 'cm-lineWrapping');
+
+  it('the compartment holds lineWrapping while the setting is on, nothing while it is off; the text stays', () => {
+    const doc = `\\begin{itemize}\n  \\item ${'a long item '.repeat(30)}\n\\end{itemize}\n`;
+    expect(wraps(stateWith(doc)), 'on by default').toBe(true);
+    const off = stateWith(doc, false);
+    expect(wraps(off)).toBe(false);
+    expect(softWrapCompartment.get(off)).toEqual([]);
+    const on = off.update({ effects: softWrapCompartment.reconfigure(softWrap(true)) }).state;
+    expect(wraps(on)).toBe(true);
+    const offAgain = on.update({ effects: softWrapCompartment.reconfigure(softWrap(false)) }).state;
+    expect(wraps(offAgain)).toBe(false);
+    for (const s of [on, offAgain]) expect(s.doc.toString()).toBe(doc);
+  });
+
+  it('measures indentation in columns, a tab to the next multiple of the tab size', () => {
+    expect(indentColumns('text', 4)).toBe(null);
+    expect(indentColumns('  \\item x', 4)).toBe(2);
+    expect(indentColumns('\tx', 4)).toBe(4);
+    expect(indentColumns('  \tx', 4)).toBe(4);
+    expect(indentColumns('\t  x', 4)).toBe(6);
+    expect(indentColumns('\t\tx', 8)).toBe(16);
+    expect(indentColumns('     ', 4), 'a line of spaces needs none').toBe(null);
+    expect(indentColumns('', 4)).toBe(null);
+  });
+
+  it('keeps the hanging indent of a line with a tab on whole tab stops (Chromium measures tab stops from the padding)', () => {
+    expect(hangColumns('  \\item x', 4)).toBe(2);
+    expect(hangColumns('\t\tx', 4)).toBe(8);
+    expect(hangColumns('  \tx', 4)).toBe(4);
+    expect(hangColumns('\t  x', 4), 'rounded down to the tab stop').toBe(4);
+    expect(hangColumns('      a & b\t\\\\', 4), 'a tab later in the line counts too').toBe(4);
+    expect(hangColumns('  a\tb', 4), 'less than one tab stop: none').toBe(null);
+    expect(hangColumns('  kept break,\t', 4), 'a tab ending the line does not count').toBe(2);
+  });
+
+  it('gives each indented line a hanging indent of its width, and leaves the others and lines begun before the range', () => {
+    const doc = ['\\begin{itemize}', '  \\item one', '\t\\item two', '', '    ', 'plain', '      deep', '\t  mixed'].join('\n');
+    const state = stateWith(doc);
+    const found: Array<{ line: number; style: string }> = [];
+    const decos = hangingIndents(state, [{ from: 0, to: doc.length }]);
+    for (let it = decos.iter(); it.value; it.next()) {
+      found.push({ line: state.doc.lineAt(it.from).number, style: String((it.value.spec as { attributes?: Record<string, string> }).attributes?.['style']) });
+    }
+    expect(found).toEqual([
+      { line: 2, style: '--tf-hang: 2ch' },
+      { line: 3, style: '--tf-hang: 4ch' },
+      { line: 7, style: '--tf-hang: 6ch' },
+      { line: 8, style: '--tf-hang: 4ch' },
+    ]);
+    // a visible range that starts inside a line (after a fold) leaves that line to its own start
+    const inside = state.doc.line(2).from + 4;
+    const partial = hangingIndents(state, [{ from: inside, to: doc.length }]);
+    const lines: number[] = [];
+    for (let it = partial.iter(); it.value; it.next()) lines.push(state.doc.lineAt(it.from).number);
+    expect(lines).toEqual([3, 7, 8]);
   });
 });

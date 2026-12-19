@@ -243,12 +243,13 @@ describe('the help and the code agree', () => {
     const src = await readFile(path.join(CONTENT_DIR, '11-projects.md'), 'utf8');
     const rows = [...src.matchAll(/^\| `\[(project|wrap|build)\] ([a-z-]+)` \| ([^|]*) \| ([^|]*) \|/gm)].map((m) => ({ table: m[1]!, key: m[2]!, values: m[3]!, def: m[4]! }));
     expect(rows.map((r) => `${r.table}.${r.key}`).sort()).toEqual(
-      ['build.bibliography', 'build.shell-escape', 'project.engine', 'project.main', 'wrap.abbreviations', 'wrap.column', 'wrap.indent', 'wrap.mode', 'wrap.overflow', 'wrap.protect'].sort(),
+      ['build.bibliography', 'build.shell-escape', 'project.engine', 'project.main', 'wrap.abbreviations', 'wrap.brace-indent', 'wrap.column', 'wrap.indent', 'wrap.item-indent', 'wrap.mode', 'wrap.overflow', 'wrap.protect'].sort(),
     );
     const sample = (r: (typeof rows)[number]): unknown[] => {
       const quoted = [...r.values.matchAll(/`"([^"]+)"`/g)].map((m) => m[1]!);
       if (/list/.test(r.values)) return [quoted.length > 0 ? quoted : ['x']];
       if (quoted.length > 0) return quoted;
+      if (r.values === '`true`, `false`') return [true, false];
       if (/whole number/.test(r.values)) return [3];
       return ['main.tex'];
     };
@@ -266,6 +267,8 @@ describe('the help and the code agree', () => {
     expect(def('column')).toBe(`\`${DEFAULT_SETTINGS.column}\``);
     expect(def('indent')).toBe(`\`${DEFAULT_SETTINGS.indent}\``);
     expect(def('overflow')).toBe(`\`${JSON.stringify(DEFAULT_SETTINGS.overflow)}\``);
+    expect(def('brace-indent')).toBe(`\`${DEFAULT_SETTINGS.braceIndent}\``);
+    expect(def('item-indent')).toBe(`\`${JSON.stringify(DEFAULT_SETTINGS.itemIndent)}\``);
     expect(def('bibliography')).toBe(`\`${JSON.stringify(defaultProjectSettings().build.bibliography)}\``);
     expect(def('shell-escape')).toBe(`\`${JSON.stringify(defaultProjectSettings().build.shellEscape)}\``);
   });

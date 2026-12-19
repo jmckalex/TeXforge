@@ -5,7 +5,7 @@ The editor is set up for LaTeX. Everything you type reaches the engine at once, 
 ## What it does as you type {#as-you-type}
 
 - **Highlighting and matching.** Commands, environments, mathematics, comments and verbatim text are highlighted. Brackets are matched, and so are `\begin{…}` and `\end{…}`: renaming one of a pair renames the other.
-- **Pairs.** `{`, `[` and `$` are closed for you. A backtick types TeX’s quotes, `` `' ``, with the cursor between them; a second backtick makes them double. In mathematics a backtick is only a backtick, so that `` `a `` can become `\alpha` ([The snippets that come with TeXforge](#shipped-snippets)).
+- **Pairs.** `{`, `[` and `$` are closed for you. A backtick types TeX’s quotes, `` `' ``, with the cursor between them; a second backtick makes them double. In mathematics a backtick is only a backtick, so that `` `a `` can become `\alpha` ([The snippets that come with TeXforge](#shipped-snippets)), on the empty line of a display you are typing on too.
 - **Environments.** Return after `\begin{itemize}` adds the matching `\end{itemize}` and puts the cursor on an indented line between them.
 - **Indentation.** Lines are indented as the project’s wrap settings say ([Hard wrap](#hard-wrap)).
 - **Problems on their lines.** TeX’s errors and warnings are marked in the gutter and underlined, and stay with their line as you edit above them ([Errors and the log](#problems)).
@@ -23,7 +23,7 @@ Opening a file from anywhere, the side bar, a row of Problems, the outline, Find
 - [[View → Next Tab]] and [[View → Previous Tab]] move between tabs, and so do ⌃⇥ and ⌃⇧⇥.
 - In the strip of tabs, the arrow keys, Home and End move between tabs, Return goes to the text, and Delete closes the tab.
 - A file whose tab you close is still part of the document: the engine goes on reading it, and a change another program makes to it is noticed.
-- Open tabs are not remembered from one launch to the next.
+- The tabs, with each file’s cursor and the part of it in view, come back when the project is opened again ([Opening a project again](#opening-again)).
 
 ## Completion {#completion}
 
@@ -36,6 +36,16 @@ A list of suggestions opens by itself where it helps, and nowhere else, so Retur
 - **After `\begin{`**: LaTeX’s environments, those of the packages the document loads that TeXforge knows, and those the document defines and uses. Choosing one writes its `\end` too. After `\end{`: the environments still open, innermost first.
 - **File names** of the project in `\input`, `\include`, `\includegraphics` and the bibliography commands.
 - **Command names** only when you ask, with ⌃Space.
+
+## Previews of references {#reference-previews}
+
+Rest the pointer on a reference, `\ref`, `\eqref`, `\cref`, `\autoref`, `\pageref` or one of their relatives, or on a citation such as `\cite`, `\citep` or `\textcite`, and after a moment what it points to appears below it, as it is typeset: an equation with its number, a figure or a table with its caption, a section’s heading and its first lines, a theorem, a bibliography entry. In a list of keys, it is the one under the pointer.
+
+![The pointer on `\ref{tab:payoffs}`: the table, cut from the preview’s page.](reference-preview)
+
+Click the picture to go there in the preview; [[View → Go Back]] returns. Moving the pointer away, or pressing a key, closes it.
+
+The picture is taken from the preview’s pages, so it shows the document as it was last typeset, in the preview’s colours. A label that has not been typeset yet says so, and so does a label that is nowhere in the project. Without the hyperref package a citation shows the authors, year and title of its `.bib` entry instead of the typeset entry, and an equation in an `align` shows the whole `align` (with hyperref, only its own line). To turn the previews off, use the **Reference previews** setting ([Settings](#settings-window)).
 
 ## Spelling {#spelling}
 
@@ -52,6 +62,14 @@ Right-click a marked word for suggestions, **Learn Spelling** and **Ignore Spell
 ## Centring the line, and typewriter mode {#typewriter-mode}
 
 [[View → Centre Cursor Line]] puts the cursor’s line in the middle of the pane, as in Emacs. [[View → Typewriter Mode]] keeps it there as you type and move with the keys; scrolling with the trackpad or the mouse is left alone until the next key.
+
+## Soft wrap {#soft-wrap}
+
+A line longer than the editor is wide is shown on as many rows as it needs, broken at the editor’s edge, so nothing is hidden off to the right. The rows after the first start under the line’s own text, so an indented `\item` or the body of an environment stays indented all the way down. Making the editor wider or narrower, by dragging the divider or resizing the window, breaks the rows again.
+
+Soft wrap changes only how lines are shown: the file keeps its lines exactly as they are, and TeX, git and other editors see no difference. [Hard wrap](#hard-wrap) is the other thing: it puts real line breaks into the file as you type. The two are independent and can both be on, as they are by default; a line hard wrap has filled to its column then shows on one row whenever the editor is wider than the column.
+
+On a soft-wrapped line, ↑ and ↓ move by rows, and ⌘← and ⌘→ go to the start and end of the row (pressed again, of the line), as in other Mac programs; ⌃A and ⌃E go to the start and end of the whole line. [[View → Soft Wrap]] turns it off and on for every window; long lines then scroll sideways instead.
 
 ## Tidy Table {#tidy-table}
 
@@ -101,7 +119,7 @@ Besides the menus’ keys ([Keyboard shortcuts](#shortcuts)), the editor has its
 | ⌥⌘[, ⌥⌘] | Fold, unfold. ⌃⌥[ and ⌃⌥] fold and unfold everything. |
 | ⌥⌘G | Go to a line, as [Go to Line…](#go-to-line) does. |
 | ⌃Space | Complete a command name. |
-| Tab, ⇧Tab | Indent, or move between the fields of an insertion ([Inserting LaTeX](#inserting)). |
+| Tab, ⇧Tab | Re-indent the line, as AUCTeX does ([Tab re-indents](#tab-reindents)); ⇧Tab indents less. Between the fields of an insertion they move from field to field ([Inserting LaTeX](#inserting)). |
 | ⌘Z, ⇧⌘Z | Undo, redo. A keystroke and the rewrap it caused are one step. |
 
 The Mac’s Emacs-style keys (⌃A, ⌃E, ⌃K and the others) work in the editor as in other Mac programs.

@@ -82,6 +82,8 @@ export function projectMessage(k: ProjectKey): string {
       return `Enter a whole number, ${k.min ?? 0} or more.`;
     case 'list':
       return `Enter words separated by commas, each at most ${MAX_WORD} characters.`;
+    case 'boolean':
+      return `Choose ${labelOf(k, 'true')} or ${labelOf(k, 'false')}.`;
   }
 }
 
@@ -92,6 +94,8 @@ function unsetText(k: ProjectKey, input: ProjectFormInput): string {
   if (id === 'project.engine') return 'from the document';
   if (id === 'wrap.mode') return `your setting (${labelOf(k, input.user.editor.wrap.mode)})`;
   if (id === 'wrap.column') return `${input.user.editor.wrap.column}, your setting`;
+  if (id === 'wrap.brace-indent') return `your setting (${labelOf(k, String(input.user.editor.wrap.braceIndent))})`;
+  if (id === 'wrap.item-indent') return `your setting (${labelOf(k, input.user.editor.wrap.itemIndent)})`;
   if (k.table === 'wrap') {
     const d = (DEFAULT_SETTINGS as unknown as Obj)[k.key];
     if (Array.isArray(d)) return d.length === 0 ? 'none' : d.join(', ');
@@ -137,6 +141,11 @@ function fieldFor(k: ProjectKey, raw: unknown, input: ProjectFormInput): FormFie
       };
     case 'list':
       return { ...base, control: { kind: 'list', placeholder: unset }, value: Array.isArray(raw) ? raw.join(', ') : '' };
+    case 'boolean': {
+      // a popup rather than a switch: "not set" (each person's own setting) is a value of its own
+      const choices = [{ value: '', label: `Not set: ${unset}` }, ...['true', 'false'].map((v) => ({ value: v, label: labelOf(k, v) }))];
+      return { ...base, control: { kind: 'choice', choices }, value: typeof raw === 'boolean' ? String(raw) : '' };
+    }
   }
 }
 
@@ -299,6 +308,12 @@ export function projectSet(text: string | null, id: string, raw: unknown, docume
       value = words.length > 0 ? words : undefined;
       break;
     }
+    case 'boolean':
+      if (typeof raw === 'boolean') value = raw;
+      else if (raw === '') value = undefined;
+      else if (raw === 'true' || raw === 'false') value = raw === 'true';
+      else return refuse();
+      break;
   }
   if (value !== undefined && readerWarnings(k, value).length > 0) return refuse();
   if (text === null && value === undefined) return { ok: true, text: null };

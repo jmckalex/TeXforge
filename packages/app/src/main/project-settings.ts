@@ -29,6 +29,8 @@ const BIBLIOGRAPHY = ['auto', 'bibtex', 'biber', 'none'] as const;
 const WRAP_MODES = ['fill', 'sentence', 'off'] as const;
 /** `[wrap] overflow`, which the wrap package reads (`settingsFromWrapTable`). */
 const WRAP_OVERFLOW = ['break', 'keep'] as const;
+/** `[wrap] item-indent`, likewise. */
+const WRAP_ITEM_INDENT = ['hanging', 'nested'] as const;
 
 /**
  * Every key of `.texforge.toml` that TeXforge reads, for Project Settings… (main/project-form.ts),
@@ -46,10 +48,10 @@ export interface ProjectKey {
   label: string;
   /** The help's inline Markdown. */
   help: string;
-  kind: 'file' | 'choice' | 'integer' | 'list';
+  kind: 'file' | 'choice' | 'integer' | 'list' | 'boolean';
   /** A choice's values: the readers' own lists. */
   values?: readonly string[];
-  /** The window's words for them (default: the value). */
+  /** The window's words for them (default: the value); for a boolean, for `true` and `false`. */
   labels?: Readonly<Record<string, string>>;
   min?: number;
 }
@@ -82,6 +84,23 @@ export const PROJECT_KEYS: readonly ProjectKey[] = [
   },
   { table: 'wrap', key: 'column', label: 'Fill column', kind: 'integer', min: 1, help: 'The fill column, in characters (wide characters count as two), indentation included.' },
   { table: 'wrap', key: 'indent', label: 'Indentation', kind: 'integer', min: 0, help: 'Spaces for each level of nesting. `0` leaves existing indentation as it is.' },
+  {
+    table: 'wrap',
+    key: 'brace-indent',
+    label: 'Indent inside braces',
+    kind: 'boolean',
+    labels: { true: 'Yes', false: 'No' },
+    help: 'A line that begins inside braces, such as a footnote’s second line, is indented one step for each brace still open ([Lists and indentation](#lists-and-indentation)). Not set: each person’s own setting.',
+  },
+  {
+    table: 'wrap',
+    key: 'item-indent',
+    label: 'Items',
+    kind: 'choice',
+    values: WRAP_ITEM_INDENT,
+    labels: { hanging: '\\item at its list’s level (as AUCTeX)', nested: '\\item one step inside its list' },
+    help: 'Where an `\\item` line goes: at the list’s own level with its text one step inside, as AUCTeX does, or one step inside its list. Not set: each person’s own setting.',
+  },
   {
     table: 'wrap',
     key: 'overflow',

@@ -268,11 +268,93 @@ test('keys insert with fields: the cursor in the first, Tab to the next and out'
   await a.page.keyboard.press('Tab');
   await a.page.keyboard.type(' done');
   await waitText('\\frac{a}{b} done', (t) => t.includes('\\frac{a}{b} done'));
-  // a block construct (⌃⌘U itemize) indents its body and keeps the text
+  // a block construct (⌃⌘U itemize) on lines of its own, its \item where the wrapper puts it: at
+  // the list's level, as AUCTeX does (itemIndent "hanging", the default)
   await a.page.keyboard.press('Enter');
   await a.page.keyboard.press('Control+Meta+u');
   const t = await waitText('itemize', (s) => s.includes('\\begin{itemize}'));
-  assert.match(t, /\\begin\{itemize\}\n[ \t]+\\item ?\n\\end\{itemize\}/);
+  assert.match(t, /(^|\n)([ \t]*)\\begin\{itemize\}\n\2\\item ?\n\2\\end\{itemize\}/);
+});
+
+test('a snippet being filled in is not flagged: dm’s empty field shows no errors until it ends empty; a lone backtick there', async () => {
+  // `\[`, a line of spaces, `\]` is a paragraph inside display mathematics to TeX: errors, true
+  // of the text, which the window holds while the field is being filled (editor field-hold.ts)
+  const DOC = ['\\documentclass{article}', '\\begin{document}', 'A sentence before the display.', '', 'And one after it.', '\\end{document}', ''].join('\n');
+  const setSnippets = (on: boolean): Promise<unknown> =>
+    a.page.evaluate((x) => (window as never as { texforge: { settings: { set(p: unknown): Promise<unknown> } } }).texforge.settings.set({ snippets: { enabled: x } }), on);
+  /** The error messages the session has sent since the log's entry `from` (what it reported, shown or not). */
+  const reported = (from: number): Promise<string[]> =>
+    a.page.evaluate((n) => {
+      const log = (window as never as { __tf: { log: Array<{ dir: string; type: string; m: { items?: Array<{ severity: string; message: string }> } }> } }).__tf.log;
+      return log.slice(n).flatMap((r) => (r.dir === 'in' && r.type === 'diagnostics' ? (r.m.items ?? []).filter((d) => d.severity === 'error').map((d) => d.message) : []));
+    }, from);
+  const logLength = (): Promise<number> => a.page.evaluate(() => (window as never as { __tf: { log: unknown[] } }).__tf.log.length);
+  const marked = (): Promise<Array<{ line: number; severity: string; message: string }>> => probe(a.page, (ed) => ed.marked());
+  const problemRows = (): Promise<number> => a.page.getByTestId('problem').count();
+  const badge = (): Promise<boolean> => a.page.getByTestId('log-badge').isVisible();
+  const DISPLAY_ERROR = /Missing \$ inserted|Display math should end with \$\$|Bad math environment delimiter/;
+
+  await setText(DOC);
+  await waitUntil('the document settled without errors', async () => (await phase()) === 'settled' && (await marked()).length === 0, 120_000);
+  await a.clickMenu('show-problems');
+  await setSnippets(true);
+  await waitUntil('snippets on', async () => (await settingsFile()).snippets?.enabled === true, 5000);
+
+  // dm on the empty line: errors reported, none shown (markers, Problems, the error count)
+  await select('display.\n', true);
+  let from = await logLength();
+  let e0 = await epoch();
+  await a.page.keyboard.type('dm');
+  await waitText('dm expanded, the cursor in its field', (t) => /display\.\n\\\[\n[ \t]+\n\\\]\nAnd one/.test(t));
+  await waitUntil('the session reported the display’s errors', async () => (await reported(from)).some((m) => DISPLAY_ERROR.test(m)), 60_000);
+  await waitUntil('the run settled', async () => (await phase()) === 'settled' && (await epoch()) > e0, 60_000);
+  await sleep(1200); // past the error count's own pause
+  assert.deepEqual(await marked(), [], 'no marker while the field is empty');
+  assert.equal(await problemRows(), 0, 'no Problems row while the field is empty');
+  assert.equal(await badge(), false, 'no error count while the field is empty');
+
+  // a backtick on the field's line is itself (mathematics), and `a is \alpha
+  await a.page.keyboard.type('`');
+  await waitText('a lone backtick', (t) => /\\\[\n[ \t]+`\n\\\]/.test(t));
+  e0 = await epoch();
+  await a.page.keyboard.type('a');
+  await waitText('`a is \\alpha', (t) => /\\\[\n[ \t]+\\alpha\n\\\]/.test(t));
+  await waitUntil('typeset with the field filled', async () => (await phase()) === 'settled' && (await epoch()) > e0, 60_000);
+  await sleep(1200);
+  assert.deepEqual(await marked(), [], 'no marker once filled');
+  assert.equal(await badge(), false, 'no error count once filled');
+  await a.page.keyboard.press('Tab');
+
+  // the same display left empty (Escape): what was held is shown at once, it is real
+  await setText(DOC);
+  await waitUntil('settled again', async () => (await phase()) === 'settled' && (await marked()).length === 0, 60_000);
+  await select('display.\n', true);
+  from = await logLength();
+  e0 = await epoch();
+  await a.page.keyboard.type('dm');
+  await waitText('dm expanded', (t) => /display\.\n\\\[\n[ \t]+\n\\\]\nAnd one/.test(t));
+  await waitUntil('reported again', async () => (await reported(from)).some((m) => DISPLAY_ERROR.test(m)), 60_000);
+  await waitUntil('settled', async () => (await phase()) === 'settled' && (await epoch()) > e0, 60_000);
+  assert.deepEqual(await marked(), [], 'held while the field is empty');
+  const pills = (): Promise<number> => a.page.locator('.cm-tf-field').count();
+  assert.ok((await pills()) > 0, 'the field is live');
+  await a.page.keyboard.press('Escape');
+  await waitUntil('shown once the fields end with the field empty', async () => (await marked()).some((m) => m.severity === 'error' && m.line >= 5 && m.line <= 6), 5000).catch(async (e: unknown) => {
+    const last = await a.page.evaluate(() => {
+      const log = (window as never as { __tf: { log: Array<{ dir: string; type: string; m: { items?: Array<{ severity: string; message: string; line?: number; version?: number }> } }> } }).__tf.log;
+      const d = log.filter((r) => r.dir === 'in' && r.type === 'diagnostics').slice(-3);
+      return d.map((r) => (r.m.items ?? []).map((x) => `${x.severity}:${x.line}@${x.version}:${x.message}`));
+    });
+    console.log(`  DEBUG pills ${await pills()}, completion ${await a.page.locator('.cm-tooltip-autocomplete').isVisible()}, marked ${JSON.stringify(await marked())}, focused ${JSON.stringify(await focused())}, last lists ${JSON.stringify(last)}, text ${JSON.stringify(await text())}`);
+    throw e;
+  });
+  await waitUntil('in Problems', async () => (await problemRows()) > 0, 5000);
+  await waitUntil('and counted', badge, 5000);
+
+  await setSnippets(false);
+  await waitUntil('snippets off', async () => (await settingsFile()).snippets?.enabled === false, 5000);
+  await setText(MAIN);
+  await waitUntil('settled on MAIN', async () => (await phase()) === 'settled' && (await marked()).length === 0, 60_000);
 });
 
 test('⌘I is Italic and ⌘E is Emphasis (taken on purpose from CodeMirror and macOS)', async () => {

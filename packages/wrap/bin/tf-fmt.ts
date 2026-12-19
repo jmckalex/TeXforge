@@ -2,7 +2,8 @@
 // tf-fmt: hard-wrap and indent TeX files (docs/09-editor.md §6).
 //
 //   node packages/wrap/bin/tf-fmt.ts [--check] [--mode fill|sentence|off] [--column N]
-//                                    [--indent N] [--quiet] files…
+//                                    [--indent N] [--no-brace-indent]
+//                                    [--item-indent nested|hanging] [--quiet] files…
 //
 // A file name `-` reads standard input and writes standard output. Settings come from the
 // nearest `.texforge.toml` (`[wrap]`) and `.editorconfig`, flags on top. Every result is
@@ -16,11 +17,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { formatText, scan, tokenDifference, type WrapSettings } from '../src/index.ts';
 import { loadSettings } from '../src/node/settings.ts';
 
-const USAGE = `usage: tf-fmt [--check] [--mode fill|sentence|off] [--column N] [--indent N] [--quiet] files…
+const USAGE = `usage: tf-fmt [--check] [--mode fill|sentence|off] [--column N] [--indent N]
+              [--no-brace-indent] [--item-indent nested|hanging] [--quiet] files…
   --check     report files that would change, change nothing; exit 1 if any
   --mode      fill (greedy, to the column), sentence (one sentence per line), off
   --column N  the fill column (display cells, counting indentation)
   --indent N  spaces per nesting level; 0 keeps the existing indentation
+  --no-brace-indent
+              no extra level for a line that begins inside braces (a footnote's
+              second line); --brace-indent turns it back on
+  --item-indent hanging|nested
+              \\item at its list's own level, its text one level in (hanging,
+              as AUCTeX; the default), or one level inside its list (nested)
   --quiet     print nothing but errors
   -           read standard input, write standard output`;
 
@@ -46,6 +54,14 @@ function parseArgs(argv: readonly string[]): Options | string {
         const v = value();
         if (v !== 'fill' && v !== 'sentence' && v !== 'off') return `--mode must be fill, sentence or off, not ${v}`;
         o.overrides.mode = v;
+        break;
+      }
+      case '--brace-indent': o.overrides.braceIndent = true; break;
+      case '--no-brace-indent': o.overrides.braceIndent = false; break;
+      case '--item-indent': {
+        const v = value();
+        if (v !== 'nested' && v !== 'hanging') return `--item-indent must be nested or hanging, not ${v}`;
+        o.overrides.itemIndent = v;
         break;
       }
       case '--column': case '--indent': {

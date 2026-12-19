@@ -73,9 +73,16 @@ export function defaultUserSettings(): UserSettings {
   return {
     version: 1,
     editor: {
-      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true },
+      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true, braceIndent: true, itemIndent: 'hanging' },
       // spelling: the system's checker on a Mac; elsewhere off until turned on (it downloads dictionaries)
       spellcheck: process.platform === 'darwin', typewriter: false,
+      // the pointer on a \ref or a \cite shows its target, cut from the preview's page (before
+      // softWrap: the Settings window lists the settings in this order, soft wrap and Tab last in Editor)
+      referencePreviews: true,
+      // soft wrap: long lines shown on several rows at the pane's edge; the text is not changed
+      softWrap: true,
+      // Tab re-indents the line to hard wrap's indentation, as AUCTeX's does
+      tabReindents: true,
     },
     // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
     // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
@@ -124,9 +131,14 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
       if (w.mode !== undefined) oneOf(w.mode, ['fill', 'sentence', 'off'] as const) ? (dst.editor.wrap = { ...dst.editor.wrap, mode: w.mode }) : problems.push('editor.wrap.mode');
       if (w.column !== undefined) num(w.column, 10, 1000) && Number.isInteger(w.column) ? (dst.editor.wrap = { ...dst.editor.wrap, column: w.column }) : problems.push('editor.wrap.column');
       if (w.keepBreaks !== undefined) typeof w.keepBreaks === 'boolean' ? (dst.editor.wrap = { ...dst.editor.wrap, keepBreaks: w.keepBreaks }) : problems.push('editor.wrap.keepBreaks');
+      if (w.braceIndent !== undefined) typeof w.braceIndent === 'boolean' ? (dst.editor.wrap = { ...dst.editor.wrap, braceIndent: w.braceIndent }) : problems.push('editor.wrap.braceIndent');
+      if (w.itemIndent !== undefined) oneOf(w.itemIndent, ['nested', 'hanging'] as const) ? (dst.editor.wrap = { ...dst.editor.wrap, itemIndent: w.itemIndent }) : problems.push('editor.wrap.itemIndent');
     }
     if (e.spellcheck !== undefined) typeof e.spellcheck === 'boolean' ? (dst.editor.spellcheck = e.spellcheck) : problems.push('editor.spellcheck');
     if (e.typewriter !== undefined) typeof e.typewriter === 'boolean' ? (dst.editor.typewriter = e.typewriter) : problems.push('editor.typewriter');
+    if (e.softWrap !== undefined) typeof e.softWrap === 'boolean' ? (dst.editor.softWrap = e.softWrap) : problems.push('editor.softWrap');
+    if (e.referencePreviews !== undefined) typeof e.referencePreviews === 'boolean' ? (dst.editor.referencePreviews = e.referencePreviews) : problems.push('editor.referencePreviews');
+    if (e.tabReindents !== undefined) typeof e.tabReindents === 'boolean' ? (dst.editor.tabReindents = e.tabReindents) : problems.push('editor.tabReindents');
   }
   const u = src.ui;
   if (isObj(u)) {

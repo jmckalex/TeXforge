@@ -19,6 +19,7 @@ const REGISTRY: readonly string[] = [
   // the editor
   'edit.tidy-table',
   'edit.keep-line-break',
+  'edit.reindent-lines',
   'edit.recenter',
   'edit.go-to-line',
   'edit.toggle-comment',

@@ -1019,6 +1019,34 @@ test('PSTricks: the latex route chosen by the preamble, named in the tooltip; it
   await closeWindow('pstricks');
 });
 
+test('a paper with a bibliography, opened for the first time: BibTeX runs, every citation is resolved, the references on their own page', async () => {
+  const dir = path.join(tmp, 'cited');
+  await mkdir(dir);
+  await writeFile(
+    path.join(dir, 'main.tex'),
+    '\\documentclass{article}\n\\usepackage{natbib}\n\\begin{document}\nConventions as equilibria \\citep{lewis1969}, after \\citet{nash1950}.\n\\newpage\n\\bibliographystyle{plainnat}\n\\bibliography{refs}\n\\end{document}\n',
+  );
+  await writeFile(
+    path.join(dir, 'refs.bib'),
+    '@book{lewis1969, author = {Lewis, David}, title = {Convention}, publisher = {Harvard University Press}, year = {1969}}\n' +
+      '@article{nash1950, author = {Nash, John F.}, title = {Equilibrium Points in n-Person Games}, journal = {PNAS}, volume = {36}, pages = {48--49}, year = {1950}}\n',
+  );
+  const w = await openInNewWindow(dir);
+  await waitUntil('up to date', async () => (await text(w, 'status-phase')) === 'Up to date', 120_000);
+  const log = await logOf(w);
+  const details = log.filter((r) => r.dir === 'in' && r.type === 'status').map((r) => String(r.m.detail ?? ''));
+  // in development BibTeX is mp-tikz-wasm's: without MPTIKZ_DIR (or a checkout beside the repository) it is left out
+  assert.ok(details.includes('running BibTeX'), `BibTeX ran (MPTIKZ_DIR set?); the status said: ${[...new Set(details)].join(' | ')}`);
+  const structure = log.filter((r) => r.dir === 'in' && r.type === 'structure').at(-1)?.m as { citations: Array<{ key: string; label?: string }> } | undefined;
+  assert.deepEqual(structure?.citations.filter((c) => !c.label).map((c) => c.key), [], 'every citation has its label');
+  assert.equal(await text(w, 'status-pages'), '2 pages');
+  const first = await viewer(w, async (v) => ((await v.controller.textOf(0)) ?? []).map((l) => l.text).join(' '));
+  assert.match(first, /\[Lewis, 1969\], after Nash \[1950\]/);
+  const second = await viewer(w, async (v) => ((await v.controller.textOf(1)) ?? []).map((l) => l.text).join(' '));
+  assert.match(second, /References.*Lewis/);
+  await closeWindow('cited');
+});
+
 test('the engine from what a preamble’s packages load, and from a run that says what it needs, remembered for the next window while the preamble stays; never over an engine asked for', async () => {
   const dir = path.join(tmp, 'needs');
   await mkdir(dir);

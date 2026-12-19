@@ -26,6 +26,7 @@ import {
   type TexforgeApi,
 } from '../shared/api.ts';
 import { isUnder, movedPath } from '../shared/file-names.ts';
+import type { LastPages, PreviewPlace, SessionView } from '../shared/project-tools-api.ts';
 import { mayFallBack, preambleKey, runNeedInLog, runNeedOf, type RunNeed } from '../shared/engine-fallback.ts';
 import { automaticEngine, ENGINE_NAMES } from '../shared/engine-menu.ts';
 import { sessionFactsOf } from '../shared/report.ts';
@@ -36,10 +37,13 @@ import { documentApiOf, type DocumentApi } from './document-api.ts';
 import { DocumentSessions } from './document-sessions.ts';
 import { fileBytes } from './edits.ts';
 import { HeldDiagnostics } from './held-diagnostics.ts';
+import { keptPages, LastPagesKeeper, LastSessionMark, sameDocument } from './last-pages.ts';
 import { Notices } from './notices.ts';
 import { currentSection, effectiveWrap, headingText, type CursorHit } from './outline.ts';
-import type { EditorPane, EditorPaneFactory, PreviewPane, PreviewPaneFactory } from './panes.ts';
+import type { PeekRequest } from '@texforge/preview/pane';
+import type { EditorPane, EditorPaneFactory, PreviewPane, PreviewPaneFactory, ReferencePreviewAnswer, ReferencePreviewRequest } from './panes.ts';
 import type { SessionLink } from './session-link.ts';
+import { restoreView, SessionViewKeeper, type RestoreHost } from './session-view.ts';
 import { ShellExtras } from './extras.ts';
 import { firstError, PreviewProgress } from './preview-progress.ts';
 import { Sidebar } from './sidebar.ts';
@@ -88,6 +92,8 @@ const REVEAL_QUIET_MS = 1000;
 
 /** The bytes a rename gives the session of files not open (#moved); past this, it reads them from disk. */
 const MOVED_BYTES = 64 * 1024 * 1024;
+/** How long a newly opened project's typesetting waits for its last session's pages to be read (last-pages.ts). */
+const LAST_PAGES_WAIT_MS = 300;
 
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 const REVEAL_LABEL = mac ? 'Show in Finder' : /Win/i.test(typeof navigator !== 'undefined' ? navigator.platform : '') ? 'Show in Explorer' : 'Show in Folder';
@@ -141,6 +147,8 @@ export class Shell {
   #cursorHit: CursorHit | null = null;
   /** Forward requests the shell makes to follow the cursor for the outline: answered quietly. */
   #quietForward = new Set<number>();
+  /** Forward searches for a reference's hover preview (#referencePreview), by id: answered here, never shown. */
+  #peekForward = new Map<number, (hit: { page: number; rect: [number, number, number, number] } | null) => void>();
   #quietTimer: ReturnType<typeof setTimeout> | null = null;
   /** Forward requests that follow a cursor move the user made (#followCursor): shown as the session's own follow. */
   #followForward = new Set<number>();
@@ -195,6 +203,14 @@ export class Shell {
   #outsideShown = '';
   /** The files the side bar lists (main's listing, as last asked for). */
   #listing: FileEntry[] = [];
+  /** The window as it was left, kept per project (session-view.ts); kept only once it has been put back. */
+  readonly #viewKeeper: SessionViewKeeper;
+  #viewRestored = false;
+  /** The preview's place as kept, until the preview has a place of its own to give. */
+  #restoredPreview: PreviewPlace | null = null;
+  /** The last session's pages: kept after a settled run, shown when the project is opened again (last-pages.ts). */
+  readonly #pagesKeeper: LastPagesKeeper;
+  readonly #lastSession = new LastSessionMark();
 
   constructor(api: TexforgeApi, links: (slot: number) => SessionLink, factories: ShellFactories) {
     this.#api = api;
@@ -232,6 +248,20 @@ export class Shell {
       top: () => this.#view.pages?.first ?? null,
       goTo: (page) => this.#preview.goToPage(page),
     });
+    this.#viewKeeper = new SessionViewKeeper({
+      current: () => {
+        const view = this.#currentView();
+        return view && this.#project ? { root: this.#project.root, view } : null;
+      },
+      save: (root, view) => this.#api.projectTools.setSessionView(root, view),
+    });
+    this.#pagesKeeper = new LastPagesKeeper({
+      snapshot: () => {
+        const s = this.#sessions.snapshot();
+        return s ? { root: s.doc.root, doc: { main: s.doc.main, engine: s.doc.engine, build: s.doc.build }, messages: s.messages } : null;
+      },
+      save: (root, pages) => this.#api.projectTools.saveLastPages(root, pages),
+    });
   }
 
   async start(root: HTMLElement): Promise<void> {
@@ -256,6 +286,12 @@ export class Shell {
     // Autosave when the window loses focus (docs/09 §7), if that is the mode.
     window.addEventListener('blur', () => {
       if (this.#settings.editor.autosave === 'focus') void this.#autosave();
+      this.#viewKeeper.flush();
+    });
+    // The window as it is left, and the pages a run settled on last, kept as it closes.
+    window.addEventListener('beforeunload', () => {
+      this.#viewKeeper.flush();
+      this.#pagesKeeper.flush();
     });
 
     const project = await this.#api.project.current();
@@ -276,6 +312,7 @@ export class Shell {
       fileMenu: (t) => void this.#fileMenu(t),
       rename: (path, name) => this.#renameEntry(path, name),
       trash: (t) => void this.#trashEntry(t.path),
+      foldersChanged: () => this.#viewKeeper.changed(),
     });
     this.#sidebar.select(this.#settings.ui.sidebarTab, false);
     this.#status = new StatusBar();
@@ -321,6 +358,7 @@ export class Shell {
       notice: (n) => this.#notices.show(n),
       closeTab: (file) => void this.#closeTab(file),
       cursor: (file, line) => {
+        this.#viewKeeper.changed();
         this.#cursor = { file, line };
         // (where the cursor rests, typing included: the session follows an edit itself)
         this.#followAt = this.#cursorPlace() ?? `${file}:${line}`;
@@ -328,12 +366,16 @@ export class Shell {
         this.#followCursorQuietly();
       },
       moved: (file, line) => this.#followCursor(file, line),
+      heldChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
+      referencePreview: (r) => this.#referencePreview(r),
     });
     this.#preview = this.#factories.preview({
       send: (m) => {
         if (m.type === 'view') {
           this.#view = { ...this.#view, pages: m.pages, follow: m.follow };
           this.#send(this.#view);
+          this.#lastSession.view(m.pages);
+          this.#viewKeeper.changed();
         } else this.#send(m);
       },
       reveal: (file, line, column) => void this.#revealFromPreview(file, line, column),
@@ -343,6 +385,9 @@ export class Shell {
     });
     this.#editor.mount(this.#editorEl);
     this.#preview.mount(this.#previewEl);
+    this.#previewEl.append(this.#lastSession.element);
+    // a scroll in either pane (no event crosses the editor's shadow root but these): the view is kept
+    for (const type of ['wheel', 'pointerup', 'keyup'] as const) this.#panes.addEventListener(type, () => this.#viewKeeper.changed(), { passive: true, capture: true });
     this.#extras = new ShellExtras({
       api: this.#api,
       editor: this.#editor,
@@ -385,6 +430,9 @@ export class Shell {
     this.#editor.setFontFamily(s.editor.fontFamily);
     this.#editor.setKeymap(s.editor.keymap);
     this.#editor.setUserWrap(s.editor.wrap);
+    this.#editor.setSoftWrap(s.editor.softWrap !== false);
+    this.#editor.setReferencePreviews(s.editor.referencePreviews !== false);
+    this.#editor.setTabReindents(s.editor.tabReindents !== false);
     if (before.editor.autosave !== s.editor.autosave || before.editor.autosaveDelayMs !== s.editor.autosaveDelayMs) {
       if (this.#autosaveTimer) clearTimeout(this.#autosaveTimer);
       this.#autosaveTimer = null;
@@ -741,11 +789,27 @@ export class Shell {
       return;
     }
     this.#sessions.clear();
+    this.#lastSession.clear();
+    this.#viewKeeper.reset();
+    this.#pagesKeeper.reset();
+    this.#viewRestored = false;
+    this.#restoredPreview = null;
+    // The window as it was left in the project, and the pages its last session settled on
+    // (session-view.ts, last-pages.ts), read while the file list is.
+    const root = info.root;
+    const kept = this.#api.projectTools.sessionView().catch(() => null);
+    const pages = info.main ? this.#api.projectTools.lastPages().catch(() => null) : Promise.resolve(null);
     this.#projectReady = (async () => {
       await this.#refreshFiles();
+      const view = await kept;
+      if (this.#project?.root !== root) return;
+      this.#restoredPreview = view?.preview ?? null;
+      const restored = await restoreView(view, this.#restoreHost(root));
+      if (this.#project?.root !== root) return;
+      this.#viewRestored = true;
       if (info.main) {
         this.#notices.close('no-main');
-        await this.#openFile(info.main);
+        if (!restored) await this.#openFile(info.main);
       } else {
         this.#notices.show({
           id: 'no-main',
@@ -756,7 +820,51 @@ export class Shell {
       }
     })();
     await this.#projectReady;
+    // The last session's pages are shown only before the session says anything: waited for a
+    // moment (they are usually read by now), shown when they come if it has said nothing yet.
+    const preloaded = pages.then((p) => this.#preloadLastPages(root, p));
+    await Promise.race([preloaded, new Promise((r) => setTimeout(r, LAST_PAGES_WAIT_MS))]);
     this.#typeset();
+  }
+
+  /** What the window needs to open the kept tabs again (session-view.ts `restoreView`). */
+  #restoreHost(root: string): RestoreHost {
+    return {
+      read: (file) => this.#api.fs.read(file).catch(() => null),
+      tabs: () => this.#editor.tabs(),
+      open: (read) => {
+        this.#editor.open(read, false);
+        this.#closedTexts.delete(read.path);
+      },
+      setPlace: (file, place) => void this.#editor.setPlace?.(file, place),
+      show: (file) => void this.#editor.show(file),
+      openFolders: (folders) => this.#sidebar.openFoldersAgain(folders),
+      current: () => this.#project?.root === root,
+    };
+  }
+
+  /** The window as it is now, to be kept for the project (session-view.ts); null until it has been put back. */
+  #currentView(): SessionView | null {
+    if (!this.#project || !this.#viewRestored) return null;
+    const tabs = this.#editor.places?.() ?? [];
+    const preview = this.#preview.place?.() ?? this.#restoredPreview;
+    const folders = this.#sidebar.openFolders();
+    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}) };
+  }
+
+  /**
+   * Show the pages the project's last session settled on while it is typeset from the beginning
+   * (last-pages.ts), if they were typeset as the document is now: the same main file, engine and
+   * build settings.
+   */
+  #preloadLastPages(root: string, pages: LastPages | null): void {
+    const p = this.#project;
+    if (!pages || !p?.main || p.root !== root) return;
+    if (!sameDocument(pages.doc, { main: p.main, engine: p.engine, build: p.build })) return;
+    const messages = keptPages(pages.messages);
+    const first = messages[0];
+    if (!first || first.type !== 'invalidated' || !this.#sessions.preload(p.main, messages)) return;
+    this.#lastSession.shown(first.total ?? 0, this.#sessions.floor);
   }
 
   /** Typeset the window's document: from its session, kept or new (document-sessions.ts). */
@@ -780,6 +888,7 @@ export class Shell {
     this.#notices.close('session-failed');
     this.#extras?.documentChanged();
     this.#progress.switched();
+    this.#lastSession.clear();
   }
 
   #send(m: ClientMessage): void {
@@ -788,6 +897,13 @@ export class Shell {
 
   #receive(m: SessionMessage): void {
     if ('epoch' in m && m.epoch > this.#epoch) this.#epoch = m.epoch;
+    const peek = m.type === 'forward' ? this.#peekForward.get(m.id) : undefined;
+    if (peek && m.type === 'forward') {
+      // the shell's own question, for a reference's hover preview: the preview is not moved
+      this.#peekForward.delete(m.id);
+      peek(m.hits[0] ?? null);
+      return;
+    }
     if (m.type === 'forward' && this.#quietForward.delete(m.id)) {
       // the shell's own question, for the outline: the preview is not moved
       this.#forwardHit(m.hits[0]);
@@ -803,10 +919,13 @@ export class Shell {
       m = kept;
     }
     this.#preview.receive(m);
+    this.#lastSession.receive(m);
     // Diagnostics reach the editor as the shell shows them (#showDiagnostics), not as they come.
     if (m.type !== 'diagnostics') this.#editor.receive(m);
     switch (m.type) {
       case 'status':
+        // the pages a run of the document as it is now settled on are kept (last-pages.ts)
+        if (m.phase === 'settled' && m.epoch > this.#epochAtChange) this.#pagesKeeper.settled();
         if (this.#diagnostics.status(m)) this.#showDiagnostics(m.epoch);
         this.#diagnosticsDue();
         this.#onStatus(m);
@@ -847,11 +966,6 @@ export class Shell {
     }
   }
 
-  /**
-   * Show the diagnostics as they are to be shown now: in the editor (markers, underlines) and in
-   * Problems, from one list, which keeps what the session's rollback leaves out until the run
-   * has passed it (held-diagnostics.ts).
-   */
   /** A new warning waits a moment before it is shown (held-diagnostics.ts): show it when it is due. */
   #diagnosticsDue(): void {
     if (this.#diagnosticsTimer) clearTimeout(this.#diagnosticsTimer);
@@ -865,8 +979,15 @@ export class Shell {
     }, due + 5);
   }
 
+  /**
+   * Show the diagnostics as they are to be shown now: in the editor (markers, underlines), in
+   * Problems and in the error count, from one list, which keeps what the session's rollback
+   * leaves out until the run has passed it (held-diagnostics.ts), less what the editor holds
+   * while an insertion's fields are filled in (editor field-hold.ts; it calls `heldChanged` when
+   * those are to be shown).
+   */
   #showDiagnostics(epoch: number): void {
-    const items = [...this.#diagnostics.shown];
+    const items = this.#diagnostics.shown.filter((d) => !this.#editor.held(d));
     this.#editor.receive({ type: 'diagnostics', epoch, from: 0, items });
     this.#sidebar.setSessionProblems(items, true);
     this.#extras?.problemsShown(items);
@@ -1111,6 +1232,48 @@ export class Shell {
   /** The outline has no source lines: where the cursor is on the pages tells its section. */
   #outlineByPage(): boolean {
     return this.#outline.length > 0 && !this.#outline.some((o) => o.file !== undefined && o.line !== undefined);
+  }
+
+  /**
+   * A hover preview of a reference (editor ref-preview.ts): the preview cuts the target from its
+   * page, found by its destination or the label's source lines; failing those, the session is asked
+   * where the label is (a forward search whose answer moves nothing) and the preview cuts there.
+   */
+  async #referencePreview(r: ReferencePreviewRequest): Promise<ReferencePreviewAnswer> {
+    const preview = this.#preview;
+    if (!preview.peek) return { ok: false, reason: 'no-pages' };
+    const s = r.source;
+    const request: PeekRequest = {
+      names: r.names,
+      kind: r.what,
+      zoom: r.zoom,
+      maxWidth: r.maxWidth,
+      maxHeight: r.maxHeight,
+      ...(r.citeKey ? { citeKey: r.citeKey } : {}),
+      ...(s ? { block: { file: s.file, from: s.from, to: s.to, line: s.line, ...(s.version !== undefined ? { version: s.version } : {}) } } : {}),
+    };
+    let a = await preview.peek(request);
+    if (!a.ok && a.reason === 'not-found' && s && this.#sessions.connected) {
+      const hit = await this.#forwardQuietly(s.file, s.offset);
+      if (hit && preview === this.#preview) a = await preview.peek({ ...request, hit });
+    }
+    if (!a.ok) return a;
+    return { ok: true, image: a.canvas, width: a.width, height: a.height, page: a.page, pageLabel: a.pageLabel, cut: a.cut, go: a.go };
+  }
+
+  /** Where the session puts a source position on the pages, asked without moving the preview; null after a while with no answer. */
+  #forwardQuietly(file: FileId, offset: number): Promise<{ page: number; rect: [number, number, number, number] } | null> {
+    const id = this.#nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.#peekForward.delete(id)) resolve(null);
+      }, 3000);
+      this.#peekForward.set(id, (hit) => {
+        clearTimeout(timer);
+        resolve(hit);
+      });
+      this.#send({ type: 'forward', file, offset, id });
+    });
   }
 
   /**
@@ -1449,6 +1612,7 @@ export class Shell {
       this.#api.window.setDirty(dirty);
     }
     if (dirty && this.#settings.editor.autosave === 'delay') this.#scheduleAutosave();
+    this.#viewKeeper.changed();
     const active = buffers.find((b) => b.file === this.#editor.active);
     this.#sidebar.setActive(active?.file ?? null);
     this.#considerDocument(active?.file ?? null);
@@ -1515,11 +1679,15 @@ export class Shell {
   /**
    * Files changed on disk by another program (main's watcher). A clean buffer follows the disk;
    * a modified one is offered the choice; either way the session hears of it (docs/03 §2: a
-   * change on disk to an open file is the client's to resolve and then report).
+   * change on disk to an open file is the client's to resolve and then report). A file never
+   * opened is the session's: it is told the names (`disk`), and reads again those the document
+   * read, whatever they are (a `.bib`, a figure, a chapter).
    */
   async #filesChanged(paths: FileId[], listing: boolean): Promise<void> {
-    if (listing) await this.#refreshFiles();
     const open = new Map(this.#editor.buffers().map((b) => [b.file, b]));
+    const disk = paths.filter((f) => !open.has(f) && !this.#closedTexts.has(f));
+    if (disk.length > 0) this.#send({ type: 'disk', files: disk });
+    if (listing) await this.#refreshFiles();
     for (const file of paths) {
       const b = open.get(file);
       if (!b) {
