@@ -363,10 +363,10 @@ As built (M6):
 - **Settings apply at once (app beta).** `settings.json` is watched; a change
   made by hand or by another window reaches every window without a restart.
   `.texforge.toml` is watched too, and its `[wrap]` table wins over the
-  user's own wrap setting, key by key. *View → Wrap* writes the project's
+  user's own wrap setting, key by key. *Project → Wrap* writes the project's
   wrap mode to its `.texforge.toml`, changing that one key.
-  `editor.wrap.keepBreaks` (default `true`; *Project → Hard Wrap → Keep
-  Typed Line Breaks*) is the user's alone: a line break typed inside a
+  `editor.wrap.keepBreaks` (default `true`; *Project → Wrap → Keep
+  Typed Line Breaks*, enabled in the hard modes only) is the user's alone: a line break typed inside a
   paragraph is marked with a tab at the end of its line and kept when the
   paragraph is rewrapped (09-editor.md §3.2, §4.2).
 - **Tab re-indents (2026-12-19).** `editor.tabReindents` (a boolean,
@@ -520,15 +520,28 @@ As built (M6):
   turning it on downloads Chromium's dictionaries, as the item's description
   says) and `editor.typewriter` (View → Typewriter Mode, off by default). Both
   are remembered and apply at once (docs/09 §7).
-- **Soft wrap (2026-12-19):** `editor.softWrap` (a boolean, default `true`;
-  *View → Soft Wrap*, a checkbox, registry command `view.soft-wrap` with no
-  default key; *Soft wrap* in the Settings window). A line longer than the
-  editor is shown on several rows, broken at the pane's edge, the rows after
-  the first indented as the line is; it changes the view only, never the
-  text, and is independent of hard wrap (`editor.wrap`), which does change
-  it. The shell hands it to the pane (`setSoftWrap`), which reconfigures a
-  compartment in every open buffer; it applies at once in every window, and
-  when `settings.json` is edited by hand (docs/09 §7, "Soft wrap").
+- **Wrapping, one choice (2026-12-19, for 0.7.2):** `editor.wrap.mode` is
+  `"fill"`, `"sentence"` (hard wrap) or `"soft"` (`"off"`, its earlier name,
+  read as soft and left as written in the file); `[wrap] mode` in
+  `.texforge.toml` takes the same values and wins. `editor.wrap.column` is
+  hard wrap's column and soft wrap's bound. `editor.softWrap`, the switch of
+  earlier versions (*View → Soft Wrap*), is ignored without a word and kept
+  in the file as written; the menu item is gone. *Project → Wrap*: radio items
+  *Hard Wrap: Fill to the Column*, *Hard Wrap: One Sentence per Line*, *Soft
+  Wrap* (ids `wrap-fill`, `wrap-sentence`, `wrap-soft`; checked at the mode in
+  force, the project's else the user's), then *Fill Column…* (`wrap-column`:
+  Project Settings with the keyboard at `wrap.column`) and *Keep Typed Line
+  Breaks*. The Settings window's section is *Wrapping*, and so is Project
+  Settings'. The editor header's menu shows the mode in force and its source
+  (Settings, the project, this session) and sets it for the session.
+  `editor.wrapChoice` (internal, absent by default): the first time hard wrap
+  breaks a typed line while the user's own fill applies (no project mode, no
+  session choice) the pane asks once, in a notice, *Keep Hard Wrap* (`"hard"`)
+  or *Switch to Soft Wrap* (`"soft"`, and `editor.wrap.mode = "soft"`); the
+  store records `"set"` when the mode changes before it was asked. Switching
+  a file to soft wrap, by any of the three, offers in a notice to unwrap the
+  file shown (and the paragraph the question marked); never silently
+  (docs/09 §4.2, §7).
 - **Reference previews (2026-12-19):** `editor.referencePreviews` (a boolean,
   default `true`; *Reference previews* in the Settings window, no menu item).
   The pointer resting on a `\ref`, `\eqref`, `\cref` or a citation shows
@@ -859,7 +872,6 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
 | Typewriter Mode | View |  |
-| Soft Wrap | View |  |
 | Check Spelling While Typing | Edit → Spelling |  |
 | Find in Project | Edit | ⇧⌘F |
 | Fit Width | View | ⌘9 |
@@ -874,6 +886,7 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Word Count | Project |  |
 | Go to Line… | Edit | ⌘L |
 | Re-indent Lines | Edit |  |
+| Unwrap Paragraphs | Edit |  |
 | Toggle Comment | Edit | ⌘/ |
 | Automatic | Typeset → Engine |  |
 | pdfLaTeX | Typeset → Engine |  |
@@ -1241,6 +1254,27 @@ As built (packaging, stages 1 and 2; `handover/packaging.md`):
   or a JSON feed for Squirrel); then the download in the background, the
   signature's check against the running app's designated requirement, and
   the swap on quit.
+- **Windows and Linux** (experimental; `handover/win-linux.md`), built on a
+  Mac by `npm run package:win` and `package:linux` (`packaging/other.ts`,
+  `package-other.ts`) from the same staging as the Mac's (the same
+  `app.asar` and `resources/tex`, the same fuses), and checked by
+  `package:check-other` without running them (`check-other.ts`: the bundles,
+  the fuses, Electron's version and architecture, `resources/tex`, the
+  notices; each artifact unpacked again and compared with the unpacked
+  folder byte for byte):
+
+  | System | Artifacts |
+  | --- | --- |
+  | Windows x64 | NSIS installer (per user, no elevation, `%LOCALAPPDATA%\Programs\TeXforge`) and a zip; **unsigned** (no certificate): SmartScreen warns. The exe's icon and version resources are written by electron-builder's resedit; the asar integrity resource is checked against `app.asar`'s header. No `.tex` association (it would take the default from an installed TeX editor). |
+  | Linux x64, arm64 | AppImage, `.deb` (in `/opt/TeXforge`, `/usr/bin/texforge`, an AppArmor profile for user namespaces on Ubuntu 24.04 and later) and `.tar.gz`. The desktop entry offers `text/x-tex`; the window class is `texforge`. Electron does not check asar integrity on Linux. |
+
+  Chromium's sandbox stays on: the AppImage's desktop entry does not pass
+  `--no-sandbox`, and a packaged build on Windows or Linux refuses that switch
+  (`release-guard.ts`), so an AppImage on a system that refuses user
+  namespaces (whose launcher adds the switch) does not start; the `.deb` is
+  the package for those systems. Programs installed on the computer (biber,
+  `full` shell escape) are refused on Windows (docs/10 §6). Nothing has run on
+  a real Windows or Linux system yet.
 
 ## 8. The command line
 

@@ -90,6 +90,7 @@ const api: TexforgeApi = {
     setDirty: (dirty) => ipcRenderer.send(SEND.windowSetDirty, dirty === true),
     closeAfterSave: () => ipcRenderer.send(SEND.windowCloseAfterSave),
     close: () => ipcRenderer.send(SEND.windowClose),
+    openHelp: (anchor) => ipcRenderer.send(SEND.windowOpenHelp, anchor),
   },
   commands: {
     run: (id) => ipcRenderer.invoke(COMMANDS_INVOKE.run, id),

@@ -7,8 +7,8 @@
 import { describe, it, vi } from 'vitest';
 import fc from 'fast-check';
 import {
-  applyChanges, formatChanges, formatParagraph, formatRange, formatText, rewrapAfterEdit, tokenDifference, Wrapper, type Change,
-  type WrapSettings,
+  applyChanges, formatChanges, formatParagraph, formatRange, formatText, rewrapAfterEdit, tokenDifference, unwrap, unwrapSettings,
+  Wrapper, type Change, type WrapSettings,
 } from '../src/index.ts';
 import { doc, settingsArb } from './gen.ts';
 
@@ -223,5 +223,50 @@ describe('whole-file changes', () => {
         if (changes[i]!.from < changes[i - 1]!.to) throw new Error('overlap');
       }
     }), params(Math.ceil(RUNS / 4)));
+  });
+});
+
+describe('unwrapping (Unwrap Paragraphs)', () => {
+  it('is never refused by the oracle, is idempotent, keeps every word, and joins every line a fill with a wide column joins', () => {
+    fc.assert(fc.property(doc, settingsArb, (text, s) => {
+      const r = unwrap(text, null, s);
+      if (r.refused?.kind === 'oracle') throw new Error(`refused\n${r.refused.difference.context}\n--- input\n${text}`);
+      if (r.refused) return;
+      const once = applyChanges(text, r.changes);
+      assertEquivalent(text, once, unwrapSettings(s), 'unwrap');
+      // idempotent where a fill is: a fill that is not (a caption whose optional argument goes over
+      // two lines inside an item, found 2026-12-19, an open fill bug) is not unwrap's to mend
+      const wideFill = formatText(text, unwrapSettings(s));
+      const again = unwrap(once, null, s);
+      if (again.changes.length > 0 && formatText(wideFill, unwrapSettings(s)) === wideFill) {
+        throw new Error(`not idempotent\n--- input\n${text}\n--- once\n${once}`);
+      }
+      if (words(once).join('\u0001') !== words(text).join('\u0001')) throw new Error(`words changed\n${text}\n---\n${once}`);
+      // a fill to any column of the unwrapped text has no more lines than one of the original
+      const wide = { ...s, mode: 'fill' as const, column: 200 };
+      if (formatText(once, wide).split('\n').length > formatText(text, wide).split('\n').length) {
+        throw new Error(`unwrapped text fills to more lines\n--- input\n${text}\n--- once\n${once}`);
+      }
+    }), params());
+  });
+
+  it('on a selection or a paragraph is equivalent and touches no line outside it', () => {
+    fc.assert(fc.property(doc, settingsArb, fc.nat(), fc.nat(), (text, s, i, j) => {
+      const a = i % (text.length + 1);
+      const b = j % (text.length + 1);
+      for (const range of [{ from: Math.min(a, b), to: Math.max(a, b) }, { from: a, to: a }]) {
+        const r = unwrap(text, [range], s);
+        if (r.refused?.kind === 'oracle') throw new Error(`refused\n${r.refused.difference.context}\n--- input\n${text}`);
+        if (r.refused) continue;
+        assertEquivalent(text, applyChanges(text, r.changes), unwrapSettings(s), 'unwrap a range');
+        if (range.from === range.to) continue;
+        const first = lineIndex(text, range.from);
+        let last = lineIndex(text, range.to);
+        if (last > first && text[range.to - 1] === '\n') last--;
+        for (const x of touchedLines(text, r.changes)) {
+          if (x < first || x > last) throw new Error(`line ${x} outside ${first}-${last} changed\n${text}`);
+        }
+      }
+    }), params(Math.ceil(RUNS / 2)));
   });
 });

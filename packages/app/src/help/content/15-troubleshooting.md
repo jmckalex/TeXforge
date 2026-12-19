@@ -18,7 +18,9 @@
 
 **A file outside the project is not found.** If you have set `"outsideFiles": "ask"`, allow it from the notice that names it ([Confining projects](#confining-projects)).
 
-**Hard wrap does nothing in a file.** The editor’s header says why: wrap may be off for the project, or the file is one hard wrap leaves alone ([Files that are left alone](#files-left-alone)).
+**My paragraph is broken into many numbered lines.** That is hard wrap: TeXforge puts real line breaks into the file as you type, so that lines end before the fill column, and each line has its own number in the gutter. TeX joins the lines again, so the typeset text is the same. To keep each paragraph on one line, as most other editors do, choose soft wrap: [[Project → Wrap → Soft Wrap]] for the project, or *Wrapping* in Settings for every project ([Wrapping: hard or soft](#wrap-modes)). [[Edit → Unwrap Paragraphs]] joins lines already broken.
+
+**Hard wrap does nothing in a file.** The editor’s header says why: the project may use soft wrap, or the file is one hard wrap leaves alone and the header says *paused* ([Files that are left alone](#files-left-alone)).
 
 **A line I broke on purpose was joined to the next.** Mark the break with [[Edit → Keep Line Break]] ([Kept line breaks](#kept-line-breaks)).
 
@@ -46,6 +48,26 @@
 - Indexes made with xindy.
 - Installing a missing package from inside TeXforge.
 - A document that sets `\mag` gets wrong positions for links and for following the cursor.
+
+## Windows and Linux {#windows-linux}
+
+The Windows and Linux builds are made and checked on a Mac, and have not yet been run on Windows or Linux. What follows is what is known; please report anything else ([Reporting a problem](#reporting-a-problem)).
+
+**Windows:**
+
+- The installer is not signed, so Windows warns that it is from an unknown publisher (*Windows protected your PC*). *More info*, then *Run anyway*, installs it for you alone, without asking for an administrator. The zip holds the same program, to run from any folder.
+- Programs installed on your computer are not run, whatever you allow: biber, and the commands of `shell-escape = "full"` (the project is typeset with `"restricted"`). BibTeX, makeindex, kpsewhich, latexminted and TikZ’s figures work, since TeXforge runs them itself. For a biblatex bibliography, use `backend=bibtex`.
+- A document reads files in its project folder and in TeX Live, but not other files by a full path such as `C:\Users\…\refs.bib`: copy them into the project.
+- PostScript figures, and other documents that go through dvips, may fail.
+- TeXforge does not make itself the program for `.tex` files. Use *Open with* on a `.tex` file, or open its folder from TeXforge.
+- Settings are in `%APPDATA%\TeXforge`; formats, caches and the last session’s pages in `%LOCALAPPDATA%\TeXforge`, which can be deleted.
+
+**Linux:**
+
+- The `.deb` is the package to use on Ubuntu and Debian. The AppImage does not start where the system does not let programs make user namespaces (Ubuntu 24.04 and later): TeXforge does not run without Chromium’s sandbox. The `.deb` installs a profile that allows it. The `.tar.gz` needs user namespaces too.
+- TeX Live from its own installer, or from the distribution’s packages (`texlive-full`, or a smaller set with `texlive-latex-extra`), is found by itself.
+- biber and `shell-escape = "full"` work in a project you allow to run programs, as on a Mac.
+- Settings are in `~/.config/TeXforge`; formats, caches and the last session’s pages in `~/.local/share/texforge`, which can be deleted.
 
 ## Reporting a problem {#reporting-a-problem}
 

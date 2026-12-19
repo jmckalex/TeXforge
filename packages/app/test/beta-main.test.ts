@@ -30,7 +30,7 @@ const until = async (cond: () => boolean, ms = 3000): Promise<void> => {
   }
 };
 
-describe('Project → Hard Wrap edits one key of .texforge.toml', () => {
+describe('Project → Wrap edits one key of .texforge.toml', () => {
   it('replaces the value in place, keeping the comment and the rest of the file', () => {
     const text = '[project]\nmain = "a.tex"\n\n[wrap]\n  mode = "fill"   # fill | sentence | off\ncolumn = 72\n';
     const out = setWrapModeInToml(text, 'sentence');
@@ -39,18 +39,23 @@ describe('Project → Hard Wrap edits one key of .texforge.toml', () => {
   });
 
   it('adds the key under an existing table, or the table at the end', () => {
-    expect(setWrapModeInToml('[wrap]\ncolumn = 60\n', 'off')).toBe('[wrap]\nmode = "off"\ncolumn = 60\n');
+    expect(setWrapModeInToml('[wrap]\ncolumn = 60\n', 'soft')).toBe('[wrap]\nmode = "soft"\ncolumn = 60\n');
     expect(setWrapModeInToml('[project]\nmain = "a.tex"\n', 'fill')).toBe('[project]\nmain = "a.tex"\n\n[wrap]\nmode = "fill"\n');
     expect(setWrapModeInToml('', 'sentence')).toBe('[wrap]\nmode = "sentence"\n');
   });
 
   it('keeps CRLF line endings', () => {
-    expect(setWrapModeInToml('[wrap]\r\nmode = "fill"\r\n', 'off')).toBe('[wrap]\r\nmode = "off"\r\n');
+    expect(setWrapModeInToml('[wrap]\r\nmode = "fill"\r\n', 'soft')).toBe('[wrap]\r\nmode = "soft"\r\n');
   });
 
   it('refuses forms it does not edit rather than damage the file', () => {
-    expect(() => setWrapModeInToml('wrap.mode = "fill"\n', 'off')).toThrow(/by hand/);
-    expect(() => setWrapModeInToml('wrap = { mode = "fill" }\n', 'off')).toThrow(/by hand/);
+    expect(() => setWrapModeInToml('wrap.mode = "fill"\n', 'soft')).toThrow(/by hand/);
+    expect(() => setWrapModeInToml('wrap = { mode = "fill" }\n', 'soft')).toThrow(/by hand/);
+  });
+
+  it('reads "off", soft wrap’s earlier name, as soft, and replaces it when the mode is set', () => {
+    expect(parseProjectToml('[wrap]\nmode = "off"\n')).toMatchObject({ settings: { wrap: { mode: 'soft' } }, warnings: [] });
+    expect(setWrapModeInToml('[wrap]\nmode = "off"\n', 'fill')).toBe('[wrap]\nmode = "fill"\n');
   });
 });
 
@@ -119,10 +124,10 @@ describe('settings that apply at once', () => {
     expect(problems).toEqual(expect.arrayContaining(['editor.fontFamily', 'editor.wrap.column']));
     expect(sanitizeUserSettings({ editor: { autosave: false } }).settings.editor.autosave).toBe('off');
     expect(defaultUserSettings().editor.autosave).toBe('delay');
-    // soft wrap is a view of the text, on unless turned off
-    expect(defaultUserSettings().editor.softWrap).toBe(true);
-    expect(sanitizeUserSettings({ editor: { softWrap: false } }).settings.editor.softWrap).toBe(false);
-    expect(sanitizeUserSettings({ editor: { softWrap: 1 } }).problems).toEqual(['editor.softWrap']);
+    // editor.softWrap, the switch before wrapping became one choice: ignored, without a word
+    expect('softWrap' in defaultUserSettings().editor).toBe(false);
+    expect(sanitizeUserSettings({ editor: { softWrap: false } })).toMatchObject({ settings: { editor: { wrap: { mode: 'fill' } } }, problems: [] });
+    expect('softWrap' in sanitizeUserSettings({ editor: { softWrap: 1 } }).settings.editor).toBe(false);
     // hover previews of references, on unless turned off
     expect(defaultUserSettings().editor.referencePreviews).toBe(true);
     expect(sanitizeUserSettings({ editor: { referencePreviews: false } }).settings.editor.referencePreviews).toBe(false);

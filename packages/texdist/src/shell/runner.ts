@@ -18,7 +18,7 @@ import type { Cnf } from '../cnf.ts';
 import { findOnPath, findProgramIn } from '../discover.ts';
 import { nodeHost } from '../platform.ts';
 import type { NativeGrant } from '../tools/native.ts';
-import { isNativeGrant, nativeEnv, runNativeSync } from '../tools/native.ts';
+import { isNativeGrant, nativeEnv, nativeProgramsUnavailable, runNativeSync } from '../tools/native.ts';
 import type { ToolWorld, WasmTools } from '../tools/wasm.ts';
 import { isFigureEngine, parseFigureRequest } from './figure.ts';
 import type { FigureRequest } from './figure.ts';
@@ -242,8 +242,10 @@ export class ShellEscapeRunner {
     const verdict = decide(command, this.options.policy);
     const out: ShellEscapeOutcome = { verdict, status: -1, stdout: new Uint8Array(0), outputs: [], replayed: false, ranBy: null, diagnostics: [] };
     if (!verdict.allow) {
-      this.#say(out, `shell escape refused: ${verdict.message}`);
-      if (verdict.reason === 'needs-grant') this.options.onNeedsGrant?.(command);
+      // Where no native program is started (Windows), no grant would help: say so, offer none.
+      const unavailable = verdict.reason === 'needs-grant' ? nativeProgramsUnavailable() : null;
+      this.#say(out, unavailable ? `shell escape refused: ${verdict.name ?? 'the command'} ${unavailable}` : `shell escape refused: ${verdict.message}`);
+      if (verdict.reason === 'needs-grant' && !unavailable) this.options.onNeedsGrant?.(command);
       return out;
     }
     const view = runView(this.options.host);
@@ -290,13 +292,16 @@ export class ShellEscapeRunner {
       outputs = [...r.outputs];
       out.ranBy = 'wasm';
     } else {
-      const program = this.#program(verdict, fullShell);
+      const unavailable = nativeProgramsUnavailable();
+      const program = unavailable ? null : this.#program(verdict, fullShell);
       if (!program) {
         if (runner === 'wasm') {
           out.retryable = true;
           if (wasm) wasm.poolSize++;
           void wasm?.prepare(verdict.name as 'bibtex' | 'makeindex').catch(() => undefined);
           this.#say(out, `shell escape: ${verdict.name}.wasm was not ready; the run will be repeated`);
+        } else if (unavailable) {
+          this.#say(out, `shell escape: ${verdict.name} ${unavailable}`);
         } else {
           this.#say(
             out,

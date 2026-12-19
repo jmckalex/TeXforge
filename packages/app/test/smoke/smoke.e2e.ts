@@ -176,9 +176,10 @@ before(async () => {
   await writeFile(path.join(project, '.texforge.toml'), PROJECT_TOML);
   await writeFile(path.join(tmp, 'secret.txt'), 'outside the project\n');
   // Autosave off: these steps check what an unsaved buffer does (the beta test covers autosave).
-  // Soft wrap off: the hidden window is narrower than the fill column, and with soft wrap on the
-  // hard-wrap ruler past the pane's edge is not drawn (editor/src/wrap.ts); editing.e2e covers soft wrap.
-  await writeFile(path.join(userData, 'settings.json'), JSON.stringify({ version: 1, editor: { autosave: 'off', softWrap: false } }));
+  // The first-wrap question answered (as the harness does): typing below breaks lines, and its
+  // notice is tested in editing.e2e. The wrap ruler is checked below with the window made wider
+  // than the fill column: past the pane's edge it is not drawn (editor/src/wrap.ts).
+  await writeFile(path.join(userData, 'settings.json'), JSON.stringify({ version: 1, editor: { autosave: 'off', wrapChoice: 'hard' } }));
   await warmFormats();
   await symlink(path.join(tmp, 'secret.txt'), path.join(project, 'escape.tex'));
 
@@ -285,7 +286,7 @@ test('open a folder: status messages arrive from the session, and real pages', a
   assert.match(await text('editor-format'), /UTF-8 · CRLF/);
   assert.equal(await text('status-engine'), 'pdfLaTeX');
   assert.equal(await attr('status-engine', 'data-engine'), 'pdflatex');
-  assert.equal(await text('status-wrap'), 'wrap: sentence');
+  assert.equal(await text('status-wrap'), 'hard wrap: sentences');
 
   // The real session: it boots (opening the distribution, perhaps building the format), then
   // typesets, settles the cross-references, and is settled. Nothing failed.
@@ -458,11 +459,31 @@ test('hard wrap in fill mode: one files message per keystroke carries the wrap; 
   await waitUntil('wrap.tex in the editor', async () => (await activeTab()).file === 'wrap.tex');
   assert.equal(await editorText(), WRAP_TEXT);
   // The project says sentence mode; switch this session to fill (the column stays the project's).
+  const shownMode = (): Promise<string> => page.getByTestId('editor-wrap-mode').evaluate((e) => (e as HTMLSelectElement).selectedOptions[0]?.textContent ?? '');
   assert.equal(await attr('editor-wrap', 'data-mode'), 'sentence');
+  assert.equal(await shownMode(), 'Hard wrap: one sentence per line (project)');
   await page.getByTestId('editor-wrap-mode').selectOption('fill');
   await waitUntil('fill mode', async () => (await attr('editor-wrap', 'data-mode')) === 'fill');
-  assert.equal(await text('editor-wrap'), 'fill 72');
-  await waitUntil('the ruler at the fill column', async () => (await page.locator('.cm-tf-ruler').count()) === 1, 3000);
+  assert.equal(await shownMode(), 'Hard wrap at 72 (this session)');
+  assert.equal(await attr('editor-wrap', 'data-column'), '72');
+  assert.equal(await text('editor-wrap'), '', 'not paused');
+  // The ruler: not drawn while the pane is narrower than the column (lines break at its edge),
+  // drawn at the column once the window is wide enough
+  const narrow = await page.getByTestId('editor-text').evaluate((e) => e.getBoundingClientRect().width);
+  const size = await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentSize());
+  if (narrow < 72 * 9) assert.equal(await page.locator('.cm-tf-ruler').count(), 0, 'no ruler past the pane’s edge');
+  await app!.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 820), Math.max(size[0]!, 1280) + 1200);
+  await waitUntil('the ruler at the fill column', async () => (await page.locator('.cm-tf-ruler').count()) === 1, 5000);
+  const ruler = await page.locator('.cm-tf-ruler').evaluate((e) => (e as HTMLElement).getBoundingClientRect().left);
+  const textLeft = await page.locator('.cm-line').first().evaluate((e) => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft));
+  // a character's width, from the first line's text (measured, not changed: CodeMirror watches its DOM)
+  const ch = await page.locator('.cm-line').first().evaluate((e) => {
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    return r.getBoundingClientRect().width / Math.max(1, (e.textContent ?? '').length);
+  });
+  assert.ok(Math.abs(ruler - textLeft - 72 * ch) < 2 * ch, `ruler at column 72: ${ruler - textLeft}px, ${ch}px a character`);
+  await app!.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), size);
 
   await page.getByTestId('editor-text').focus();
   await editorCursorAt(1, 'A short first line.'.length + 1);

@@ -7,11 +7,11 @@
  */
 
 import { CompletionContext, insertBracket, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
-import { history, redo, undo } from '@codemirror/commands';
+import { history, redo, selectAll, undo } from '@codemirror/commands';
 import { ensureSyntaxTree, StringStream } from '@codemirror/language';
 import { ChangeSet, EditorSelection, EditorState, Text, Transaction, type StateCommand } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { environmentPredicates, formatChanges, formatParagraph, resolveSettings, applyChanges, type WrapSettings } from '@texforge/wrap';
+import { environmentPredicates, formatChanges, formatParagraph, resolveSettings, applyChanges, type UnwrapResult, type WrapSettings } from '@texforge/wrap';
 import { describe, expect, it } from 'vitest';
 import { FileBuffer } from '../src/buffer.ts';
 import {
@@ -22,10 +22,11 @@ import { dollarFields, envTagAt, latex, matchingEnvTag, texFoldRange, texParser,
 import { environmentRename, pairs, quoteSpec } from '../src/pairs.ts';
 import { contextFactsAt } from '../src/snippets/tex-context.ts';
 import {
-  editKind, hardWrap, isOptionQ, newlineSpec, reindentLines, repairSelection, rewrapFile, rewrapParagraph, toggleKeptBreak, wrapSettings, wrapStatus,
+  editKind, hardWrap, hardWrapBroke, isOptionQ, newlineSpec, reindentLines, repairSelection, rewrapFile, rewrapParagraph, setWrapMark, toggleKeptBreak, unwrapParagraphs, unwrapReport,
+  wrapMarkField, wrapSettings, wrapStatus,
 } from '../src/wrap.ts';
-import { editorExtensions, softWrapCompartment, tabKey } from '../src/setup.ts';
-import { hangColumns, hangingIndents, indentColumns, softWrap } from '../src/soft-wrap.ts';
+import { editorExtensions, tabKey, wrapCompartment, wrapExtension } from '../src/setup.ts';
+import { hangColumns, hangingIndents, indentColumns, itemStepOf } from '../src/soft-wrap.ts';
 
 /** The token type of every character of every line, by the stream tokeniser. */
 function tokens(text: string): Array<Array<string | null>> {
@@ -407,6 +408,74 @@ describe('the wrapper acts on user edits only', () => {
   });
 });
 
+describe('Unwrap Paragraphs and the first-wrap mark (docs/09 §4.2)', () => {
+  const doc = [
+    'One two three four', 'five six seven.', '',
+    'Kept % note', 'after the comment', 'and more\\\\', 'next line', '',
+    '\\begin{itemize}', '\\item First item', '  goes on', '\\item Second', '\\end{itemize}', '',
+  ].join('\n');
+  const make = (selection: EditorSelection, mode: 'fill' | 'soft' = 'fill', report?: (r: UnwrapResult) => void) =>
+    EditorState.create({ doc, selection, extensions: [EditorState.allowMultipleSelections.of(true), history(), wrapSettings.of({ mode, column: 20 }), hardWrap(), ...(report ? [unwrapReport.of(report)] : [])] });
+
+  it('joins the paragraph at the cursor, whatever the mode, as one step of Undo, and reports it', () => {
+    const reports: UnwrapResult[] = [];
+    for (const mode of ['fill', 'soft'] as const) {
+      const s = run(unwrapParagraphs, make(EditorSelection.single(3), mode, (r) => reports.push(r)));
+      expect(s.doc.toString().split('\n').slice(0, 3)).toEqual(['One two three four five six seven.', '', 'Kept % note']);
+      expect(run(undo, s).doc.toString(), mode).toBe(doc);
+    }
+    expect(reports.map((r) => [r.joined, r.paragraphs])).toEqual([[1, 1], [1, 1]]);
+  });
+
+  it('joins each cursor’s paragraph and a selection’s lines; breaks after a comment, \\\\ and items stay', () => {
+    const lines = doc.split('\n');
+    const at = (line: number) => lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+    const multi = run(unwrapParagraphs, make(EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(at(11))], 1)));
+    expect(multi.doc.toString()).toBe(doc.replace('four\nfive', 'four five').replace('First item\n  goes on', 'First item goes on'));
+    const all = run(selectAll, make(EditorSelection.single(0)));
+    const out = run(unwrapParagraphs, all).doc.toString();
+    expect(out).toContain('Kept % note\nafter the comment and more\\\\\nnext line\n');
+    expect(out).toContain('\\item First item goes on\n\\item Second\n');
+  });
+
+  it('reports a file hard wrap leaves alone, and nothing to join, without changing the text', () => {
+    const reports: UnwrapResult[] = [];
+    const refused = EditorState.create({ doc: '\\catcode`\\|=13\na\nb\n', extensions: [wrapSettings.of({ mode: 'fill' }), hardWrap(), unwrapReport.of((r) => reports.push(r))] });
+    let changed = false;
+    unwrapParagraphs({ state: refused, dispatch: () => { changed = true; } });
+    const flat = EditorState.create({ doc: 'one line\n', extensions: [wrapSettings.of({ mode: 'fill' }), hardWrap(), unwrapReport.of((r) => reports.push(r))] });
+    unwrapParagraphs({ state: flat, dispatch: () => { changed = true; } });
+    expect(changed).toBe(false);
+    expect(reports[0]!.refused?.kind).toBe('file');
+    expect(reports[1]).toMatchObject({ joined: 0, changes: [] });
+  });
+
+  it('marks a typed edit hard wrap broke with where the new line starts; not a paste, not a deletion', () => {
+    const base = 'aaa bbb ccc ddd eee fff ggg hhh\n';
+    const s = EditorState.create({ doc: base, selection: EditorSelection.cursor(31), extensions: [history(), wrapSettings.of({ mode: 'fill', column: 20 }), hardWrap()] });
+    const typed = s.update({ changes: { from: 31, insert: 'x' }, userEvent: 'input.type' });
+    const wrapped = typed.state;
+    expect(wrapped.doc.toString()).toBe('aaa bbb ccc ddd eee\nfff ggg hhhx\n');
+    // the filter's own transaction carries it: find it among the ones the update made
+    const marked = typed.annotation(hardWrapBroke);
+    expect(marked).toBe(20);
+    const pasted = s.update({ changes: { from: 31, insert: 'x' }, userEvent: 'input.paste' });
+    expect(pasted.annotation(hardWrapBroke)).toBeUndefined();
+    const short = EditorState.create({ doc: 'a b\n', selection: EditorSelection.cursor(3), extensions: [wrapSettings.of({ mode: 'fill', column: 20 }), hardWrap()] });
+    expect(short.update({ changes: { from: 3, insert: 'c' }, userEvent: 'input.type' }).annotation(hardWrapBroke), 'no break').toBeUndefined();
+  });
+
+  it('keeps the marked line through edits, and drops it on request', () => {
+    let s = EditorState.create({ doc: 'one\ntwo\nthree\n', extensions: [wrapSettings.of({ mode: 'fill' }), hardWrap()] });
+    s = s.update({ effects: setWrapMark.of(4) }).state;
+    expect(s.field(wrapMarkField)).toBe(4);
+    s = s.update({ changes: { from: 0, insert: 'zero\n' } }).state;
+    expect(s.doc.lineAt(s.field(wrapMarkField)!).text).toBe('two');
+    s = s.update({ effects: setWrapMark.of(null) }).state;
+    expect(s.field(wrapMarkField)).toBeNull();
+  });
+});
+
 describe('kept breaks (docs/09 §4.2): Return inside a paragraph ends the line with a tab, which rewrapping keeps', () => {
   const on = { mode: 'fill' as const, column: 20, keepMarkedBreaks: true };
   const make = (doc: string, at: number, settings: Partial<WrapSettings> = on): EditorState =>
@@ -518,7 +587,7 @@ describe('Tab re-indents (docs/09 §6), as AUCTeX’s indent-for-tab-command', (
   it('indents by a unit where the engine leaves the line alone: verbatim, hard wrap off; and Shift-Tab indents less', () => {
     expect(shown(tab(at('\\begin{verbatim}\n|x\n\\end{verbatim}\n')))).toBe('\\begin{verbatim}\n  |x\n\\end{verbatim}\n');
     expect(reindentLines({ state: at('\\begin{verbatim}\n|x\n\\end{verbatim}\n'), dispatch: () => undefined })).toBe(false);
-    expect(shown(tab(at('\\begin{quote}\n|x\n\\end{quote}\n', { mode: 'off' })))).toBe('\\begin{quote}\n  |x\n\\end{quote}\n');
+    expect(shown(tab(at('\\begin{quote}\n|x\n\\end{quote}\n', { mode: 'soft' })))).toBe('\\begin{quote}\n  |x\n\\end{quote}\n');
     // a selection over verbatim and text: the text's lines only
     expect(tab(at('[\\begin{verbatim}\nx\n\\end{verbatim}\n    y\n]')).doc.toString()).toBe('\\begin{verbatim}\nx\n\\end{verbatim}\ny\n');
     let out: EditorState | null = null;
@@ -546,24 +615,25 @@ describe('Tab re-indents (docs/09 §6), as AUCTeX’s indent-for-tab-command', (
   });
 });
 
-describe('soft wrap (a view: the text never changes)', () => {
+describe('long lines on screen (soft wrap is a view: the text never changes)', () => {
   const completion: CompletionData = { labels: () => [], citations: () => [], files: () => [], current: () => null };
-  const stateWith = (doc: string, softWrapOn?: boolean): EditorState =>
-    EditorState.create({ doc, extensions: editorExtensions({ wrap: { mode: 'off' }, keymap: 'default', fontSize: 13, completion, ...(softWrapOn === undefined ? {} : { softWrap: softWrapOn }) }) });
+  const stateWith = (doc: string, wrap: Partial<WrapSettings> = { mode: 'soft' }): EditorState =>
+    EditorState.create({ doc, extensions: editorExtensions({ wrap, keymap: 'default', fontSize: 13, completion }) });
   /** Whether the state's content carries CodeMirror's `cm-lineWrapping` (EditorView.lineWrapping). */
   const wraps = (s: EditorState): boolean => s.facet(EditorView.contentAttributes).some((a) => typeof a !== 'function' && a['class'] === 'cm-lineWrapping');
+  /** The editor's attributes from soft wrap's bound: its class and the column. */
+  const bound = (s: EditorState): Record<string, string> =>
+    Object.assign({}, ...s.facet(EditorView.editorAttributes).filter((a) => typeof a !== 'function' && (a['class'] === 'cm-tf-bounded' || a['style']?.includes('--tf-column'))));
 
-  it('the compartment holds lineWrapping while the setting is on, nothing while it is off; the text stays', () => {
+  it('draws long lines on several rows in every mode; soft wrap bounds the rows at the fill column; the text stays', () => {
     const doc = `\\begin{itemize}\n  \\item ${'a long item '.repeat(30)}\n\\end{itemize}\n`;
-    expect(wraps(stateWith(doc)), 'on by default').toBe(true);
-    const off = stateWith(doc, false);
-    expect(wraps(off)).toBe(false);
-    expect(softWrapCompartment.get(off)).toEqual([]);
-    const on = off.update({ effects: softWrapCompartment.reconfigure(softWrap(true)) }).state;
-    expect(wraps(on)).toBe(true);
-    const offAgain = on.update({ effects: softWrapCompartment.reconfigure(softWrap(false)) }).state;
-    expect(wraps(offAgain)).toBe(false);
-    for (const s of [on, offAgain]) expect(s.doc.toString()).toBe(doc);
+    for (const mode of ['fill', 'sentence', 'soft'] as const) expect(wraps(stateWith(doc, { mode, column: 60 })), mode).toBe(true);
+    expect(bound(stateWith(doc, { mode: 'soft', column: 60 }))).toEqual({ class: 'cm-tf-bounded', style: '--tf-column: 60ch' });
+    expect(bound(stateWith(doc, { mode: 'fill', column: 60 })), 'hard wrap: rows break at the pane’s edge').toEqual({});
+    // a change of mode or column (the header's menu, the settings) moves the bound with it
+    const soft = stateWith(doc, { mode: 'fill', column: 60 }).update({ effects: wrapCompartment.reconfigure(wrapExtension({ mode: 'soft', column: 72 })) }).state;
+    expect(bound(soft)).toEqual({ class: 'cm-tf-bounded', style: '--tf-column: 72ch' });
+    expect(soft.doc.toString()).toBe(doc);
   });
 
   it('measures indentation in columns, a tab to the next multiple of the tab size', () => {
@@ -587,6 +657,24 @@ describe('soft wrap (a view: the text never changes)', () => {
     expect(hangColumns('  kept break,\t', 4), 'a tab ending the line does not count').toBe(2);
   });
 
+  it('hangs an \\item line’s later rows one indentation step further, where its continuation lines go', () => {
+    expect(hangColumns('\\item A long item', 4, 2)).toBe(2);
+    expect(hangColumns('  \\item A long item', 4, 2)).toBe(4);
+    expect(hangColumns('    \\item[(a)] A long item', 4, 4), '\\item[…] too, by the step given').toBe(8);
+    expect(hangColumns('  \\item', 4, 2), 'an \\item alone on its line').toBe(4);
+    expect(hangColumns('  \\itemsep=2pt', 4, 2), 'another command').toBe(2);
+    expect(hangColumns('  \\items', 4, 2)).toBe(2);
+    expect(hangColumns('  text \\item more', 4, 2), 'only as the line’s first token').toBe(2);
+    expect(hangColumns('text \\item more', 4, 2)).toBe(null);
+    expect(hangColumns('\t\\item x', 4, 2), 'a tab: still whole tab stops (6 rounded down)').toBe(4);
+    expect(hangColumns('  \\item x', 4), 'no step: as any indented line').toBe(2);
+    // the step: the wrap settings' indentation (a tab, or 2 where indent is 0)
+    expect(itemStepOf(stateWith(''))).toBe(2);
+    expect(itemStepOf(stateWith('', { mode: 'soft', indent: 4 }))).toBe(4);
+    expect(itemStepOf(stateWith('', { mode: 'soft', indent: 0 }))).toBe(2);
+    expect(itemStepOf(stateWith('', { mode: 'soft', indentStyle: 'tab' }))).toBe(4);
+  });
+
   it('gives each indented line a hanging indent of its width, and leaves the others and lines begun before the range', () => {
     const doc = ['\\begin{itemize}', '  \\item one', '\t\\item two', '', '    ', 'plain', '      deep', '\t  mixed'].join('\n');
     const state = stateWith(doc);
@@ -596,7 +684,8 @@ describe('soft wrap (a view: the text never changes)', () => {
       found.push({ line: state.doc.lineAt(it.from).number, style: String((it.value.spec as { attributes?: Record<string, string> }).attributes?.['style']) });
     }
     expect(found).toEqual([
-      { line: 2, style: '--tf-hang: 2ch' },
+      // \item lines: their indentation and one step (2), a tab's on whole tab stops
+      { line: 2, style: '--tf-hang: 4ch' },
       { line: 3, style: '--tf-hang: 4ch' },
       { line: 7, style: '--tf-hang: 6ch' },
       { line: 8, style: '--tf-hang: 4ch' },

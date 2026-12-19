@@ -36,7 +36,7 @@ export type { PreparedRunResult, PreparedVia } from './tools/prepared.ts';
 export { bibtexFingerprint, bibtexTool } from './tools/bibtex.ts';
 export { indexJobs, makeindexFingerprint, makeindexTool } from './tools/makeindex.ts';
 export { BIBER_NEEDS_GRANT, biberFingerprint, biberTool } from './tools/biber.ts';
-export { isNativeGrant, nativeProgramsGrant, NativeProgramsRefused, nativeSpawns, runNative, runNativeSync } from './tools/native.ts';
+export { isNativeGrant, nativeProgramsGrant, NativeProgramsRefused, nativeProgramsUnavailable, NativeProgramsUnavailable, nativeSpawns, runNative, runNativeSync } from './tools/native.ts';
 export type { NativeGrant, NativeRunRequest, NativeRunResult } from './tools/native.ts';
 export { contentHash, fingerprintOf, normalizePath } from './hash.ts';
 

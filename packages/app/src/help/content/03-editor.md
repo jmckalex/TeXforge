@@ -7,7 +7,7 @@ The editor is set up for LaTeX. Everything you type reaches the engine at once, 
 - **Highlighting and matching.** Commands, environments, mathematics, comments and verbatim text are highlighted. Brackets are matched, and so are `\begin{…}` and `\end{…}`: renaming one of a pair renames the other.
 - **Pairs.** `{`, `[` and `$` are closed for you. A backtick types TeX’s quotes, `` `' ``, with the cursor between them; a second backtick makes them double. In mathematics a backtick is only a backtick, so that `` `a `` can become `\alpha` ([The snippets that come with TeXforge](#shipped-snippets)), on the empty line of a display you are typing on too.
 - **Environments.** Return after `\begin{itemize}` adds the matching `\end{itemize}` and puts the cursor on an indented line between them.
-- **Indentation.** Lines are indented as the project’s wrap settings say ([Hard wrap](#hard-wrap)).
+- **Indentation.** Lines are indented as the project’s wrap settings say ([Wrapping: hard or soft](#hard-wrap)).
 - **Problems on their lines.** TeX’s errors and warnings are marked in the gutter and underlined, and stay with their line as you edit above them ([Errors and the log](#problems)).
 - **Changes since the last commit.** In a project kept in git, the gutter marks the lines you have changed ([Changes from git](#changes-from-git)).
 - **Folding.** Environments, sections and blocks of comment lines can be folded away (⌥⌘[ and ⌥⌘]; see the keys below).
@@ -63,13 +63,9 @@ Right-click a marked word for suggestions, **Learn Spelling** and **Ignore Spell
 
 [[View → Centre Cursor Line]] puts the cursor’s line in the middle of the pane, as in Emacs. [[View → Typewriter Mode]] keeps it there as you type and move with the keys; scrolling with the trackpad or the mouse is left alone until the next key.
 
-## Soft wrap {#soft-wrap}
+## Long lines {#long-lines}
 
-A line longer than the editor is wide is shown on as many rows as it needs, broken at the editor’s edge, so nothing is hidden off to the right. The rows after the first start under the line’s own text, so an indented `\item` or the body of an environment stays indented all the way down. Making the editor wider or narrower, by dragging the divider or resizing the window, breaks the rows again.
-
-Soft wrap changes only how lines are shown: the file keeps its lines exactly as they are, and TeX, git and other editors see no difference. [Hard wrap](#hard-wrap) is the other thing: it puts real line breaks into the file as you type. The two are independent and can both be on, as they are by default; a line hard wrap has filled to its column then shows on one row whenever the editor is wider than the column.
-
-On a soft-wrapped line, ↑ and ↓ move by rows, and ⌘← and ⌘→ go to the start and end of the row (pressed again, of the line), as in other Mac programs; ⌃A and ⌃E go to the start and end of the whole line. [[View → Soft Wrap]] turns it off and on for every window; long lines then scroll sideways instead.
+A line longer than the editor is wide is shown on as many rows as it needs, so nothing is hidden off to the right. Whether TeXforge also puts line breaks into the file as you type (hard wrap) or leaves the lines as you type them (soft wrap) is one choice, for each project ([Wrapping: hard or soft](#hard-wrap)).
 
 ## Tidy Table {#tidy-table}
 

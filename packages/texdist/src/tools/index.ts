@@ -10,6 +10,7 @@ import { biberTool } from './biber.ts';
 import { bibtexTool } from './bibtex.ts';
 import { makeindexTool } from './makeindex.ts';
 import type { NativeGrant } from './native.ts';
+import { nativeProgramsUnavailable } from './native.ts';
 import { WasmTools } from './wasm.ts';
 
 export interface SessionToolsOptions {
@@ -48,6 +49,7 @@ export function sessionTools(options: SessionToolsOptions): SessionTools {
   if (mode === 'auto' || mode === 'biber') {
     const program = biberProgram(options.trees);
     if (!program) notes.push('biber: not available (it comes with a TeX Live installation)');
+    else if (nativeProgramsUnavailable()) notes.push('biber: not run: TeXforge does not run programs installed on the computer on Windows yet');
     else if (!options.grant) notes.push('biber: not run: this project has not been allowed to run programs installed on the computer');
     tools.push(
       biberTool({

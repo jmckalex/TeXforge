@@ -36,6 +36,16 @@ export function readFuses(app: string): string {
   return bin.subarray(at, at + length).toString('latin1');
 }
 
+/**
+ * The fuses of any binary holding a fuse wire: on Windows the executable (TeXforge.exe), on Linux
+ * the program (texforge), where Electron keeps it (other.ts, check-other.ts).
+ */
+export function readFusesIn(file: string): string {
+  const bin = readFileSync(file);
+  const { at, length } = wireAt(bin);
+  return bin.subarray(at, at + length).toString('latin1');
+}
+
 /** Sets one fuse in the app's framework binary (which invalidates its signature: re-sign). */
 export function setFuse(app: string, index: number, on: boolean): void {
   const file = frameworkBinary(app);

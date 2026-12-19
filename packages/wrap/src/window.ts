@@ -325,7 +325,7 @@ export class WrapIndex {
 
   /** `rewrapAfterEdit(this.text, edit, this.settings)`, scanning only the window around the edit. */
   rewrapAfterEdit(edit: EditInfo): Change[] {
-    if (this.settings.mode === 'off' || edit.ranges.length === 0 || !this.accepted) return [];
+    if (this.settings.mode === 'soft' || edit.ranges.length === 0 || !this.accepted) return [];
     let from = Infinity;
     let to = -Infinity;
     for (const r of edit.ranges) {
@@ -337,7 +337,7 @@ export class WrapIndex {
 
   /** `indentationFor(this.text, pos, this.settings)`, scanning only the window around `pos`. */
   indentationFor(pos: number): string | null {
-    if (this.settings.mode === 'off' || !this.accepted) return null;
+    if (this.settings.mode === 'soft' || !this.accepted) return null;
     const lineStart = this.text.lastIndexOf('\n', pos - 1) + 1;
     const prevStart = lineStart >= 2 ? this.text.lastIndexOf('\n', lineStart - 2) + 1 : 0;
     return indentationWith(this.wrapper(prevStart, pos), pos);
@@ -349,7 +349,7 @@ export class WrapIndex {
    * structural, protected), or the wrapper does not act here at all.
    */
   blockKindAt(pos: number): 'text' | 'item' | 'comment' | null {
-    if (this.settings.mode === 'off' || !this.accepted) return null;
+    if (this.settings.mode === 'soft' || !this.accepted) return null;
     const w = this.wrapper(pos, pos);
     if (!w.active) return null;
     const line = w.sc.lines[w.lineOf(pos)]!;

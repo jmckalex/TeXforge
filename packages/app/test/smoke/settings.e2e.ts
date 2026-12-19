@@ -114,7 +114,7 @@ test('Settings…: ⌘,; a change goes to settings.json and the project window a
   assert.equal(shape.api, 'object', 'its own preload');
   assert.equal(shape.texforge, 'undefined', 'not the project window’s API');
   assert.equal(shape.process, 'undefined');
-  assert.deepEqual(shape.sections, ['Editor', 'Hard Wrap', 'Window', 'Snippets and Scripts', 'General']);
+  assert.deepEqual(shape.sections, ['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'General']);
   assert.equal(shape.labelled, true, 'every control has its label');
   assert.equal(shape.title, 'Settings');
   assert.equal(await p.getByTestId('setting-tree.choice').count(), 0, 'tree.choice is not offered');
@@ -190,7 +190,7 @@ test('Project Settings…: the engine and the main document go into .texforge.to
   }));
   assert.equal(shape.api, 'object');
   assert.equal(shape.settingsWindow, 'undefined', 'not the Settings window’s API');
-  assert.deepEqual(shape.sections, ['Document', 'Hard Wrap', 'Typesetting', 'Programs and Files']);
+  assert.deepEqual(shape.sections, ['Document', 'Wrapping', 'Typesetting', 'Programs and Files']);
   assert.equal(shape.title, 'moonbase — Project Settings');
   assert.equal(await p.getByTestId('setting-wrap.mode').inputValue(), 'fill');
   const mains = await p.getByTestId('setting-project.main').locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
@@ -225,9 +225,18 @@ test('Project Settings…: the engine and the main document go into .texforge.to
   await waitUntil('66 written', async () => (await toml()).includes('column = 66'), 5000);
   assert.equal(await toml(), before.replace('mode = "fill"   # as the others write\n', 'mode = "fill"   # as the others write\ncolumn = 66\n'));
 
-  // edited by hand: the window shows it
+  // edited by hand: the window shows it; "off", soft wrap's earlier name, shows as soft wrap
   await writeFile(path.join(project, '.texforge.toml'), (await toml()).replace('mode = "fill"', 'mode = "sentence"'));
   await waitUntil('the window shows sentence', async () => (await p.getByTestId('setting-wrap.mode').inputValue()) === 'sentence', 10_000);
+  await writeFile(path.join(project, '.texforge.toml'), (await toml()).replace('mode = "sentence"', 'mode = "off"'));
+  await waitUntil('the window shows soft wrap', async () => (await p.getByTestId('setting-wrap.mode').inputValue()) === 'soft', 10_000);
+  assert.deepEqual(await p.getByTestId('setting-wrap.mode').locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value)), ['', 'fill', 'sentence', 'soft']);
+  await writeFile(path.join(project, '.texforge.toml'), (await toml()).replace('mode = "off"', 'mode = "sentence"'));
+  await waitUntil('sentence again', async () => (await p.getByTestId('setting-wrap.mode').inputValue()) === 'sentence', 10_000);
+
+  // Project → Wrap → Fill Column…: the window, the keyboard at the fill column
+  await a.clickMenu('wrap-column');
+  await waitUntil('the fill column focused', async () => (await p.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['setting'] ?? null)) === 'wrap.column', 5000);
 
   // Open .texforge.toml: in the project window's editor
   await p.getByTestId('project-settings-open-file').click();

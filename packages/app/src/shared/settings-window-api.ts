@@ -108,6 +108,8 @@ export interface ProjectSettingsState {
   /** The file cannot be read as TOML: shown, and nothing can be changed until it is mended. */
   fileProblem?: string;
   mac: boolean;
+  /** A setting to give the keyboard focus to, once (Project → Wrap → Fill Column…: `wrap.column`). */
+  focus?: string;
 }
 
 export interface ProjectSettingsApi {

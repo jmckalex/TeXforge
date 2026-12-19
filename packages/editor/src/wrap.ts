@@ -11,15 +11,16 @@
  */
 
 import {
-  ChangeSet, EditorSelection, EditorState, Facet, Prec, RangeSetBuilder, StateEffect, StateField, Transaction,
+  Annotation, ChangeSet, EditorSelection, EditorState, Facet, Prec, RangeSetBuilder, StateEffect, StateField, Transaction,
   type ChangeDesc, type ChangeSpec, type Extension, type StateCommand, type Text, type TransactionSpec,
 } from '@codemirror/state';
+import { isolateHistory } from '@codemirror/commands';
 import {
   Decoration, EditorView, keymap, layer, RectangleMarker, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate,
 } from '@codemirror/view';
 import {
-  formatChanges, formatParagraph, formatRange, KEPT_BREAK, resolveSettings, WrapIndex, type Change, type EditInfo, type TextEdit,
-  type WrapSettings,
+  formatChanges, formatParagraph, formatRange, KEPT_BREAK, resolveSettings, unwrap, WrapIndex, type Change, type EditInfo, type TextEdit,
+  type UnwrapResult, type WrapSettings,
 } from '@texforge/wrap';
 
 // ---------------------------------------------------------------- settings
@@ -29,7 +30,7 @@ export const wrapSettings = Facet.define<Partial<WrapSettings>, WrapSettings>({
   combine: (values) => resolveSettings(Object.assign({}, ...values)),
 });
 
-/** Show the ruler at the fill column. */
+/** Show the ruler at the fill column (in every mode: hard wrap's column, or soft wrap's bound). */
 export const wrapRuler = Facet.define<boolean, boolean>({ combine: (v) => v.length === 0 || v[v.length - 1]! });
 
 // ---------------------------------------------------------------- the index
@@ -91,7 +92,7 @@ export interface WrapStatus {
 
 export function wrapStatus(state: EditorState): WrapStatus {
   const s = state.facet(wrapSettings);
-  if (s.mode === 'off') return { mode: s.mode, column: s.column, active: false };
+  if (s.mode === 'soft') return { mode: s.mode, column: s.column, active: false };
   const idx = wrapIndexOf(state);
   const reason = idx.reason;
   return reason === undefined ? { mode: s.mode, column: s.column, active: true } : { mode: s.mode, column: s.column, active: false, reason };
@@ -115,12 +116,12 @@ export function editKind(tr: Transaction): EditInfo['kind'] | null {
  * The wrap engine's changes for a user transaction, and the index after it; null when the
  * wrapper does not act. Exported for tests: the filter is this, appended to the transaction.
  */
-export function wrapChangesFor(tr: Transaction): { changes: Change[]; index: WrapIndex } | null {
+export function wrapChangesFor(tr: Transaction): { changes: Change[]; index: WrapIndex; kind: EditInfo['kind'] } | null {
   if (!tr.docChanged) return null;
   const kind = editKind(tr);
   if (kind === null) return null;
   const settings = tr.startState.facet(wrapSettings);
-  if (settings.mode === 'off') return null;
+  if (settings.mode === 'soft') return null;
   const v = tr.startState.field(indexField, false);
   if (v === undefined) return null;
   const text = tr.newDoc.toString();
@@ -133,7 +134,25 @@ export function wrapChangesFor(tr: Transaction): { changes: Change[]; index: Wra
   const ranges: Array<{ from: number; to: number }> = [];
   tr.changes.iterChanges((_fa, _ta, fb, tb) => ranges.push({ from: fb, to: tb }));
   const changes = index.rewrapAfterEdit({ ranges, kind, cursor: tr.newSelection.main.head });
-  return { changes, index };
+  return { changes, index, kind };
+}
+
+/**
+ * On a transaction in which hard wrap put a line break into the text being typed (not a paste, not
+ * a deletion): where the line it began starts, in the transaction's new document. The pane asks
+ * then, once, whether the user wants hard wrap or soft (the first-wrap question).
+ */
+export const hardWrapBroke = Annotation.define<number>();
+
+/** Where the first line break among the wrap's changes ends, in the document after them; -1 for none. */
+function brokeAt(set: ChangeSet): number {
+  let at = -1;
+  set.iterChanges((_fa, _ta, fromB, _tb, inserted) => {
+    if (at >= 0) return;
+    const i = inserted.toString().indexOf('\n');
+    if (i >= 0) at = fromB + i + 1;
+  });
+  return at;
 }
 
 const wrapFilter = EditorState.transactionFilter.of((tr) => {
@@ -141,7 +160,11 @@ const wrapFilter = EditorState.transactionFilter.of((tr) => {
   if (r === null) return tr;
   if (r.changes.length === 0) return [tr, { effects: setIndex.of({ index: r.index, pending: null }) }];
   const set = ChangeSet.of(r.changes, r.index.text.length);
-  return [tr, { changes: set, sequential: true, effects: setIndex.of({ index: r.index, pending: set.desc }) }];
+  const at = r.kind === 'type' ? brokeAt(set) : -1;
+  return [tr, {
+    changes: set, sequential: true, effects: setIndex.of({ index: r.index, pending: set.desc }),
+    ...(at >= 0 ? { annotations: hardWrapBroke.of(at) } : {}),
+  }];
 });
 
 /**
@@ -186,7 +209,7 @@ function merged(lists: Change[][]): Change[] {
 /** Re-wrap the paragraph at each cursor (docs/09 §4.2, Alt-Q); with a selection, the lines it touches. */
 export const rewrapParagraph: StateCommand = ({ state, dispatch }) => {
   const s = state.facet(wrapSettings);
-  if (s.mode === 'off') return false;
+  if (s.mode === 'soft') return false;
   const text = state.doc.toString();
   return dispatchChanges(state, dispatch, merged(state.selection.ranges.map((r) =>
     r.empty ? formatParagraph(text, r.head, s) : formatRange(text, r.from, r.to, s))));
@@ -195,7 +218,7 @@ export const rewrapParagraph: StateCommand = ({ state, dispatch }) => {
 /** Re-wrap the lines each selection touches. */
 export const rewrapSelection: StateCommand = ({ state, dispatch }) => {
   const s = state.facet(wrapSettings);
-  if (s.mode === 'off') return false;
+  if (s.mode === 'soft') return false;
   const text = state.doc.toString();
   return dispatchChanges(state, dispatch, merged(state.selection.ranges.map((r) => formatRange(text, r.from, r.to, s))));
 };
@@ -203,9 +226,69 @@ export const rewrapSelection: StateCommand = ({ state, dispatch }) => {
 /** Re-wrap the whole file. */
 export const rewrapFile: StateCommand = ({ state, dispatch }) => {
   const s = state.facet(wrapSettings);
-  if (s.mode === 'off') return false;
+  if (s.mode === 'soft') return false;
   return dispatchChanges(state, dispatch, formatChanges(state.doc.toString(), s));
 };
+
+/**
+ * What Unwrap Paragraphs did, for the pane to tell the user: the wrap package's result (lines
+ * joined, paragraphs, or why nothing was changed). Given by the pane, which knows where the mode
+ * in force comes from and has the window's notices.
+ */
+export const unwrapReport = Facet.define<(r: UnwrapResult) => void, ((r: UnwrapResult) => void) | null>({ combine: (v) => v[0] ?? null });
+
+/**
+ * Edit → Unwrap Paragraphs (docs/09 §4.2, Emacs's unfill): the paragraph at each cursor, or the
+ * lines each selection touches, joined into one line each, as a fill with no column limit joins
+ * them (`unwrap` of the wrap package, whatever the mode): breaks after a comment, `\\`, a kept
+ * break, blank lines, `\item`, `\begin` and `\end` lines and protected regions stay. The result
+ * is checked with the oracle and refused whole if it would change what TeX reads. One step of
+ * Undo; not a typed edit, so hard wrap does not act on it. Always true: what it did (or why
+ * nothing) goes to `unwrapReport`.
+ */
+export const unwrapParagraphs: StateCommand = (target) => unwrapIn(target, target.state.selection.ranges.map((x) => ({ from: x.from, to: x.to })));
+
+/** The whole document unwrapped (`unwrapParagraphs` over all of it), as one step of Undo. */
+export const unwrapDocument: StateCommand = (target) => unwrapIn(target, null);
+
+/** The paragraph at a position unwrapped (the line the first-wrap question marked). */
+export const unwrapAt = (pos: number): StateCommand => (target) => unwrapIn(target, [{ from: pos, to: pos }]);
+
+function unwrapIn({ state, dispatch }: Parameters<StateCommand>[0], ranges: Array<{ from: number; to: number }> | null): boolean {
+  const r = unwrap(state.doc.toString(), ranges, state.facet(wrapSettings));
+  if (r.changes.length > 0) {
+    dispatch(state.update({ changes: r.changes as ChangeSpec[], userEvent: 'rewrap.unwrap', annotations: isolateHistory.of('full'), scrollIntoView: ranges !== null }));
+  }
+  state.facet(unwrapReport)?.(r);
+  return true;
+}
+
+// ---------------------------------------------------------------- the first-wrap mark
+
+/** Mark the line at a position (the line hard wrap just began), or take the mark away (null). */
+export const setWrapMark = StateEffect.define<number | null>();
+
+/** The line marked while the first-wrap question is shown, mapped through the edits since. */
+export const wrapMarkField = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setWrapMark)) return e.value === null ? null : Math.min(e.value, tr.newDoc.length);
+    return value === null || !tr.docChanged ? value : tr.changes.mapPos(value, 1);
+  },
+  provide: (f) => EditorView.decorations.compute([f], (state) => {
+    const at = state.field(f);
+    return at === null ? Decoration.none : Decoration.set([wrapMarkDeco.range(state.doc.lineAt(at).from)]);
+  }),
+});
+
+const wrapMarkDeco = Decoration.line({ class: 'cm-tf-wrapMark', attributes: { title: 'Hard wrap began this line' } });
+
+const wrapMarkTheme = EditorView.baseTheme({
+  '.cm-line.cm-tf-wrapMark': {
+    backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 14%, transparent)',
+    boxShadow: 'inset 3px 0 0 var(--accent, #2f6fde)',
+  },
+});
 
 /**
  * Re-indent Lines, and Tab as AUCTeX's (docs/09 §6): each line a selection touches gets the
@@ -217,7 +300,7 @@ export const rewrapFile: StateCommand = ({ state, dispatch }) => {
  * Not a typed edit: the hard-wrap filter leaves it as it is.
  */
 export const reindentLines: StateCommand = ({ state, dispatch }) => {
-  if (state.facet(wrapSettings).mode === 'off') return false;
+  if (state.facet(wrapSettings).mode === 'soft') return false;
   const idx = wrapIndexOf(state);
   const doc = state.doc;
   const want = new Map<number, string | null>();
@@ -294,7 +377,7 @@ export const insertNewlineTeX: StateCommand = ({ state, dispatch }) => {
 /** The transaction of `insertNewlineTeX`. */
 export function newlineSpec(state: EditorState): TransactionSpec {
   const s = state.facet(wrapSettings);
-  const idx = s.mode === 'off' ? null : wrapIndexOf(state);
+  const idx = s.mode === 'soft' ? null : wrapIndexOf(state);
   const text = idx?.text ?? '';
   const unit = s.indentStyle === 'tab' ? '\t' : ' '.repeat(Math.max(1, s.indent || 2));
   const tr = state.changeByRange((range) => {
@@ -378,7 +461,7 @@ function markOfLine(doc: Text, pos: number): number | null {
  */
 export const toggleKeptBreak: StateCommand = ({ state, dispatch }) => {
   const s = state.facet(wrapSettings);
-  if (!s.keepMarkedBreaks || s.mode === 'off') return false;
+  if (!s.keepMarkedBreaks || s.mode === 'soft') return false;
   const changes: ChangeSpec[] = [];
   const seen = new Set<number>();
   for (const r of state.selection.ranges) {
@@ -402,7 +485,7 @@ export const toggleKeptBreak: StateCommand = ({ state, dispatch }) => {
 const keptBreakFilter = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !tr.isUserEvent('delete')) return tr;
   const s = tr.startState.facet(wrapSettings);
-  if (!s.keepMarkedBreaks || s.mode === 'off') return tr;
+  if (!s.keepMarkedBreaks || s.mode === 'soft') return tr;
   const doc = tr.startState.doc;
   const specs: ChangeSpec[] = [];
   let widened = false;
@@ -428,7 +511,7 @@ const keptBreakFilter = EditorState.transactionFilter.of((tr) => {
 const keptBreakInput = EditorView.inputHandler.of((view, from, to, text) => {
   if (view.composing || from !== to || text.includes('\n') || view.state.selection.ranges.length !== 1) return false;
   const s = view.state.facet(wrapSettings);
-  if (!s.keepMarkedBreaks || s.mode === 'off') return false;
+  if (!s.keepMarkedBreaks || s.mode === 'soft') return false;
   const doc = view.state.doc;
   if (doc.lineAt(from).to !== from || markOfLine(doc, from) !== from - 1) return false;
   view.dispatch({ changes: { from: from - 1, insert: text }, selection: EditorSelection.cursor(from - 1 + text.length), userEvent: 'input.type', scrollIntoView: true });
@@ -457,7 +540,7 @@ const keptBreakDeco = Decoration.replace({ widget: new KeptBreakWidget() });
 
 function keptBreakDecorations(view: EditorView): DecorationSet {
   const s = view.state.facet(wrapSettings);
-  if (!s.keepMarkedBreaks || s.mode === 'off') return Decoration.none;
+  if (!s.keepMarkedBreaks || s.mode === 'soft') return Decoration.none;
   const b = new RangeSetBuilder<Decoration>();
   const doc = view.state.doc;
   for (const { from, to } of view.visibleRanges) {
@@ -527,15 +610,15 @@ const rulerLayer = layer({
   },
   markers(view: EditorView) {
     const s = view.state.facet(wrapSettings);
-    if (s.mode !== 'fill' || !view.state.facet(wrapRuler)) return [];
+    if (!view.state.facet(wrapRuler)) return [];
     const base = view.scrollDOM.getBoundingClientRect();
     const first = view.coordsAtPos(view.viewport.from, 1);
     const content = view.contentDOM.getBoundingClientRect();
     const lineLeft = first ? first.left : content.left;
     const left = lineLeft - base.left + view.scrollDOM.scrollLeft + s.column * view.defaultCharacterWidth;
-    // soft wrap: past the right edge of the text the ruler would only widen the scroller (lines
-    // break before the column there anyway)
-    if (view.lineWrapping && left > content.right - base.left + view.scrollDOM.scrollLeft) return [];
+    // a pane narrower than the column: lines are drawn wrapped at its edge, and a ruler past it
+    // would only widen the scroller
+    if (left > content.right - base.left + view.scrollDOM.scrollLeft) return [];
     return [new RectangleMarker('cm-tf-ruler', left, 0, null, Math.max(view.contentHeight, view.scrollDOM.clientHeight))];
   },
 });
@@ -552,6 +635,7 @@ export function hardWrap(): Extension {
   // so it sees the user's change as the other filters left it (an environment renamed in pairs).
   return [
     indexField, Prec.highest(wrapFilter), Prec.highest(optionQ), Prec.high(keymap.of(wrapKeymap)), rulerLayer, rulerTheme,
+    wrapMarkField, wrapMarkTheme,
     // kept breaks: the filter runs before the wrap filter, which sees the deletion as widened
     keptBreakFilter, keptBreakInput, keptBreakMarks, keptBreakTheme,
   ];

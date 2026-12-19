@@ -107,6 +107,13 @@ export interface LaunchOptions {
   userData: string;
   /** settings.json to start with (merged over nothing: the app fills the rest with defaults). */
   settings?: Record<string, unknown>;
+  /**
+   * Leave the first-wrap question unanswered (`editor.wrapChoice` absent), for the tests of it.
+   * Otherwise the harness answers it deliberately (`"hard"`, the default's own way) in every
+   * settings.json it writes, and in a new user data folder, so that hard wrap breaking a typed
+   * line never puts its notice over another test's window.
+   */
+  askWrap?: boolean;
   env?: Record<string, string>;
   /** Copy TEXFORGE_E2E_FORMATS into the user data (skip the first-use format build). */
   warmFormats?: boolean;
@@ -134,7 +141,13 @@ export class App {
 
   static async launch(o: LaunchOptions): Promise<App> {
     await mkdir(o.userData, { recursive: true });
-    if (o.settings) await writeFile(path.join(o.userData, 'settings.json'), JSON.stringify({ version: 1, ...o.settings }));
+    const settingsFile = path.join(o.userData, 'settings.json');
+    const answered = (s: Record<string, unknown>): Record<string, unknown> => {
+      const editor = (s.editor ?? {}) as Record<string, unknown>;
+      return o.askWrap || 'wrapChoice' in editor ? s : { ...s, editor: { ...editor, wrapChoice: 'hard' } };
+    };
+    if (o.settings) await writeFile(settingsFile, JSON.stringify({ version: 1, ...answered(o.settings) }));
+    else if (!o.askWrap && !existsSync(settingsFile)) await writeFile(settingsFile, JSON.stringify({ version: 1, ...answered({}) }));
     const warm = process.env.TEXFORGE_E2E_FORMATS;
     if (o.warmFormats && warm && existsSync(warm)) await cp(warm, path.join(o.userData, 'texmf-var', 'formats'), { recursive: true });
     const app = await electron.launch({

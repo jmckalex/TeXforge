@@ -2,6 +2,8 @@
 // Every function returns changes to the given text; `formatText` applies them.
 
 import { applyChanges, minimalChange, sortChanges, type Change } from './changes.ts';
+import { tokenDifference } from './check.ts';
+import type { Difference } from './oracle.ts';
 import { buildModel, type BlockModel } from './model.ts';
 import { scan, type Scan } from './scan.ts';
 import { resolveSettings, type WrapSettings } from './settings.ts';
@@ -27,7 +29,7 @@ export class Wrapper {
   }
 
   get active(): boolean {
-    return this.settings.mode !== 'off' && this.sc.accepted;
+    return this.settings.mode !== 'soft' && this.sc.accepted;
   }
 
   model(block: number): BlockModel {
@@ -165,6 +167,23 @@ export class Wrapper {
     }
     return sortChanges(out);
   }
+
+  /** The lines a selection [from, to] touches (a selection ending at a line's start leaves that line out). */
+  selectionLines(from: number, to: number): [number, number] {
+    const a = this.lineOf(Math.min(from, to));
+    let z = this.lineOf(Math.max(from, to));
+    if (to !== from && z > a && this.sc.lines[z]!.start === Math.max(from, to)) z--;
+    return [a, z];
+  }
+
+  /** The lines of the paragraph (block) holding `pos`, or its own line outside a block. */
+  paragraphLines(pos: number): [number, number] {
+    const x = this.lineOf(pos);
+    const l = this.sc.lines[x]!;
+    if (l.block < 0) return [x, x];
+    const b = this.sc.blocks[l.block]!;
+    return [b.first, b.last];
+  }
 }
 
 /** Changes that format the whole text. */
@@ -183,23 +202,96 @@ export function formatText(text: string, settings?: Partial<WrapSettings>): stri
 export function formatRange(text: string, from: number, to: number, settings?: Partial<WrapSettings>): Change[] {
   const w = new Wrapper(text, settings);
   if (!w.active) return [];
-  const a = w.lineOf(Math.min(from, to));
-  let z = w.lineOf(Math.max(from, to));
-  if (to > from && z > a && w.sc.lines[z]!.start === Math.max(from, to)) z--;
-  return w.rangeChanges(a, z);
+  return w.rangeChanges(...w.selectionLines(from, to));
 }
 
 /** Changes that format the paragraph (block) holding `pos`, or re-indent its line. */
 export function formatParagraph(text: string, pos: number, settings?: Partial<WrapSettings>): Change[] {
   const w = new Wrapper(text, settings);
   if (!w.active) return [];
-  const x = w.lineOf(pos);
-  const l = w.sc.lines[x]!;
-  if (l.block >= 0) {
-    const b = w.sc.blocks[l.block]!;
-    return w.rangeChanges(b.first, b.last);
+  return w.rangeChanges(...w.paragraphLines(pos));
+}
+
+// ---------------------------------------------------------------- unwrapping (docs/09 §4.2)
+
+/** The column unwrapping fills to: none that a line could reach. */
+export const NO_COLUMN = Number.MAX_SAFE_INTEGER;
+
+/**
+ * The settings unwrapping formats with (Emacs's unfill): fill, whatever the mode, with no column
+ * limit. Everything else stays as given (indentation, braces, items, kept breaks, protected
+ * environments), so the lines are joined and indented as a fill would join and indent them.
+ */
+export function unwrapSettings(settings?: Partial<WrapSettings>): Partial<WrapSettings> {
+  return { ...settings, mode: 'fill', column: NO_COLUMN };
+}
+
+export interface UnwrapResult {
+  /** The changes, sorted and non-overlapping; none when nothing is to be joined or the result was refused. */
+  changes: Change[];
+  /** Line breaks taken out. */
+  joined: number;
+  /** Paragraphs (blocks) that lost a line break. */
+  paragraphs: number;
+  /**
+   * Why nothing was changed: the file is one hard wrap leaves alone (the scanner refuses it,
+   * docs/09 §3.0), or the result would change what TeX reads (the oracle found a difference).
+   */
+  refused?: { kind: 'file'; reason: string } | { kind: 'oracle'; difference: Difference };
+}
+
+/** Where some text is to be unwrapped: an empty range is the paragraph holding it, any other the lines it touches. */
+export interface UnwrapRange {
+  from: number;
+  to: number;
+}
+
+/**
+ * Unwrap Paragraphs (docs/09 §4.2): each paragraph's lines joined into one line, as a fill with no
+ * column limit joins them (`unwrapSettings`). `ranges`: for an empty range, the paragraph holding
+ * it; for any other, the lines it touches (as `formatRange`); null, the whole text. Every break a
+ * fill keeps stays: after a line that ends with a comment, `\\` or a control space, or a kept
+ * break (↵, with `keepMarkedBreaks`); before `\item` and structural commands; blank lines,
+ * `\begin` and `\end` lines, protected regions and frozen lines are left as they are. The first
+ * line of a paragraph keeps the indentation a fill gives it, and the continuation indentation goes
+ * with the line breaks.
+ *
+ * The result is checked as the wrapper's own output is, with the oracle (`tokenDifference`): a
+ * result that would change what TeX reads is refused whole, with the difference.
+ */
+export function unwrap(text: string, ranges: readonly UnwrapRange[] | null, settings?: Partial<WrapSettings>): UnwrapResult {
+  const st = unwrapSettings(settings);
+  const w = new Wrapper(text, st);
+  if (!w.sc.accepted) return { changes: [], joined: 0, paragraphs: 0, refused: { kind: 'file', reason: w.sc.reason ?? 'refused' } };
+  const spans = ranges === null
+    ? [[0, w.sc.lines.length - 1] as [number, number]]
+    : ranges.map((r) => (r.from === r.to ? w.paragraphLines(r.from) : w.selectionLines(r.from, r.to))).sort((x, y) => x[0] - y[0]);
+  // overlapping and touching spans become one, so that no line is laid out twice
+  const merged: Array<[number, number]> = [];
+  for (const [a, z] of spans) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && a <= last[1] + 1) last[1] = Math.max(last[1], z);
+    else merged.push([a, z]);
   }
-  return w.rangeChanges(x, x);
+  const changes = sortChanges(merged.flatMap(([a, z]) => w.rangeChanges(a, z)));
+  if (changes.length === 0) return { changes, joined: 0, paragraphs: 0 };
+  const difference = tokenDifference(text, applyChanges(text, changes), st);
+  if (difference !== null) return { changes: [], joined: 0, paragraphs: 0, refused: { kind: 'oracle', difference } };
+  const newlines = (s: string): number => s.split('\n').length - 1;
+  let joined = 0;
+  const blocks = new Set<number>();
+  for (const c of changes) {
+    const n = newlines(text.slice(c.from, c.to)) - newlines(c.insert);
+    if (n <= 0) continue;
+    joined += n;
+    blocks.add(w.sc.lines[w.lineOf(c.from)]!.block);
+  }
+  return { changes, joined, paragraphs: blocks.size };
+}
+
+/** The whole text unwrapped (`unwrap` over all of it), or the text itself if the result was refused. */
+export function unwrapText(text: string, settings?: Partial<WrapSettings>): string {
+  return applyChanges(text, unwrap(text, null, settings).changes);
 }
 
 /**

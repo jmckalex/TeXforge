@@ -284,6 +284,14 @@ async function run(proj: string, userData: string): Promise<void> {
   // the whole window: side bar, editor, preview
   await shoot('window');
 
+  // the editor's header: the tabs, and the wrap menu with the way of wrapping in force
+  if (wanted('header')) {
+    const pane = await box('editor-pane');
+    const head = await app().page.locator('.ed-header').first().boundingBox();
+    if (!head) throw new Error('no editor header');
+    await shoot('header', app().page, { x: pane.x, y: head.y, width: pane.width, height: head.height + 46 });
+  }
+
   // the preview with its page strip
   if (wanted('preview')) {
     await app().clickMenu('cmd:view.thumbnails');

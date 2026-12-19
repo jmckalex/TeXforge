@@ -108,8 +108,8 @@ bibliography = "biber"
 | `[project] main` | a file name, relative to the folder | found by itself | The document the project opens with ([Getting started](#the-main-file)); another one shown in a tab is typeset in its place. If the file does not exist, a warning says so and the main file is found as if the key were absent. |
 | `[project] engine` | `"pdflatex"`, `"lualatex"`, `"xelatex"`, `"latex"`, `"pdftex"`, `"luatex"`, `"xetex"` | `% !TeX program` in the document, else `"pdftex"` for plain TeX, else `"xelatex"`, `"lualatex"` or `"latex"` for a preamble that needs it, else `"pdflatex"` | The engine and format for every document of the project without an entry under `[engines]` ([Engines](#which-engines)). |
 | `[engines]` | a document’s path, in quotes, `=` one of the engines above | none | A document’s own engine, before `[project] engine` ([One engine per document](#engines-per-document)). |
-| `[wrap] mode` | `"fill"`, `"sentence"`, `"off"` | `"fill"` | Hard wrap ([Hard wrap](#wrap-modes)). |
-| `[wrap] column` | a whole number, 1 or more | `80` | The fill column, in characters (wide characters count as two), indentation included. |
+| `[wrap] mode` | `"fill"`, `"sentence"`, `"soft"` | `"fill"` | Hard wrap, filling lines to the column or one sentence per line, or soft wrap, which puts no line breaks in ([Wrapping: hard or soft](#wrap-modes)). `"off"`, the name soft wrap had before 0.7.2, is read as `"soft"`. |
+| `[wrap] column` | a whole number, 1 or more | `80` | The fill column, in characters (wide characters count as two), indentation included: where hard wrap breaks lines, and where soft wrap starts a new row on screen. |
 | `[wrap] indent` | a whole number, 0 or more | `2` | Spaces for each level of nesting. `0` leaves existing indentation as it is. |
 | `[wrap] brace-indent` | `true`, `false` | `true` | A line that begins inside braces, such as a footnote’s second line, is indented one step for each brace still open ([Lists and indentation](#lists-and-indentation)). |
 | `[wrap] item-indent` | `"hanging"`, `"nested"` | `"hanging"` | `\item` at the list’s own level with its text one step in, as AUCTeX does, or one step inside its list. |
@@ -135,7 +135,7 @@ When you rename a document or a folder of them in the file list, its key in `[en
 
 ## Project Settings {#project-settings}
 
-[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, hard wrap, the bibliography program and shell escape, each with what it does. Only a project window has it. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
+[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, wrapping, the bibliography program and shell escape, each with what it does. Only a project window has it. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
 
 ![Project Settings](project-settings)
 

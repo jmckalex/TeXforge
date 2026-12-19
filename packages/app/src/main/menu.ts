@@ -37,6 +37,8 @@ export interface MenuContext {
   checkForUpdates?: (win: BrowserWindow | null) => void;
   /** Settings…: the Settings window (settings-window.ts). Absent: Settings… opens settings.json itself. */
   openSettings?: () => void;
+  /** Project Settings… with the focus on one setting (Project → Wrap → Fill Column…). Absent: the item is left out. */
+  openProjectSettings?: (record: WindowRecord, focus: string) => void;
 }
 
 /** Build the menu, set it, and build it again whenever what it shows changes. */
@@ -90,6 +92,9 @@ export function buildMenu(ctx: MenuContext): Menu {
   });
   const setTheme = (theme: ThemeChoice) => void settings?.update((x) => (x.ui.theme = theme));
   const setAutosave = (mode: AutosaveMode) => void settings?.update((x) => (x.editor.autosave = mode));
+  // the wrap mode in force in the focused window: its project's [wrap] mode ("off" read as soft), else the user's
+  const table = focused?.project?.wrap.table ?? {};
+  const wrapNow: WrapMode | undefined = table.mode === 'off' ? 'soft' : table.mode === 'fill' || table.mode === 'sentence' || table.mode === 'soft' ? table.mode : s?.editor.wrap.mode;
   const setWrap = (mode: WrapMode, win: Electron.BaseWindow | undefined) => {
     const r = recordOf(win);
     if (r?.project) void ctx.windows.setWrapMode(r, mode);
@@ -279,21 +284,34 @@ export function buildMenu(ctx: MenuContext): Menu {
       label: 'Project',
       submenu: [
         {
+          // wrapping, one choice of hard or soft (docs/09 §4): written into the project's
+          // .texforge.toml; checked, the mode in force (the project's, else the user's)
           id: 'wrap-mode',
-          label: 'Hard Wrap',
+          label: 'Wrap',
           enabled: hasProject,
           submenu: [
-            radio('wrap-fill', 'Fill to the Column', 'fill', focused?.project?.wrap.mode, setWrap),
-            radio('wrap-sentence', 'One Sentence per Line', 'sentence', focused?.project?.wrap.mode, setWrap),
-            radio('wrap-off', 'Off', 'off', focused?.project?.wrap.mode, setWrap),
+            radio('wrap-fill', 'Hard Wrap: Fill to the Column', 'fill', wrapNow, setWrap),
+            radio('wrap-sentence', 'Hard Wrap: One Sentence per Line', 'sentence', wrapNow, setWrap),
+            radio('wrap-soft', 'Soft Wrap', 'soft', wrapNow, setWrap),
+            { type: 'separator' as const },
+            ...(ctx.openProjectSettings
+              ? [{
+                  id: 'wrap-column',
+                  label: 'Fill Column…',
+                  click: (_item: Electron.MenuItem, win: Electron.BaseWindow | undefined) => {
+                    const r = recordOf(win);
+                    if (r?.project) ctx.openProjectSettings?.(r, 'wrap.column');
+                  },
+                }]
+              : []),
             ...(settings
               ? [
-                  { type: 'separator' as const },
                   {
-                    // a user setting (settings.json editor.wrap.keepBreaks), for every project
+                    // a user setting (settings.json editor.wrap.keepBreaks), for every project; hard wrap's only
                     id: 'wrap-keep-breaks',
                     label: 'Keep Typed Line Breaks',
                     type: 'checkbox' as const,
+                    enabled: wrapNow !== 'soft',
                     checked: s?.editor.wrap.keepBreaks ?? true,
                     click: () => void settings.update((x) => (x.editor.wrap = { ...x.editor.wrap, keepBreaks: !(x.editor.wrap.keepBreaks ?? true) })),
                   },

@@ -534,7 +534,7 @@ export function tidyTable(text: string, pos: number, options: TidyOptions = {}):
     if (diff === null) return { ok: false, env, reason: 'Tidy Table would have changed more than blank space; nothing was changed.' };
     changes.push(...diff);
   }
-  if (changes.length > 0 && options.wrap && options.wrap.mode !== 'off') {
+  if (changes.length > 0 && options.wrap && options.wrap.mode !== 'soft') {
     // hard wrap must leave the lines tidied as they are, in both modes (only those: the
     // formatter may have its own views on the indentation of the \begin and \end lines, which
     // Tidy Table does not touch)

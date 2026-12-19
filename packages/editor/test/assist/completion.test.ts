@@ -122,7 +122,7 @@ describe('environments', () => {
   });
 
   it('accepting writes the \\end with the cursor between, indented by the project, as one undo step; through the real wrap filter', () => {
-    for (const [wrap, inner] of [[{ mode: 'fill' as const, column: 60, indent: 2 }, '  '], [{ mode: 'sentence' as const, column: 60, indent: 4 }, '    '], [{ mode: 'off' as const, indent: 3 }, '   ']] as const) {
+    for (const [wrap, inner] of [[{ mode: 'fill' as const, column: 60, indent: 2 }, '  '], [{ mode: 'sentence' as const, column: 60, indent: 4 }, '    '], [{ mode: 'soft' as const, indent: 3 }, '   ']] as const) {
       const state = stateAt('Text.\n\\begin{ite|}', editorExtensions({ wrap, keymap: 'default', fontSize: 13, completion: data }));
       const from = state.doc.toString().indexOf('ite');
       const tr = environmentTransaction(state, 'itemize', from, from + 3);

@@ -17,7 +17,7 @@ The side bar has four tabs:
 
 ## The editor and its toolbar {#the-editor-pane}
 
-The editor shows a tab for each open file ([Writing in the editor](#editor)). Above the text, a header shows the tabs, a warning about the file itself if it has one (mixed line endings, say), whether hard wrap is active and, if not, why not, a menu to change the wrap mode for this session, and the file’s encoding and line endings.
+The editor shows a tab for each open file ([Writing in the editor](#editor)). Above the text, a header shows the tabs, a warning about the file itself if it has one (mixed line endings, say), a menu with the way of wrapping in force and where it comes from, in which another can be chosen for this session ([Wrapping: hard or soft](#wrap-modes)), *paused* when hard wrap leaves the file alone, and the file’s encoding and line endings.
 
 Along the top of the pane, a toolbar inserts LaTeX’s constructs, opens the symbol palette, and at its right end shows the log with the number of errors and exports the PDF ([Inserting LaTeX](#inserting)). [[View → Hide Toolbar]] hides it.
 

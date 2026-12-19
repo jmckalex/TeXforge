@@ -78,13 +78,6 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     check: { boolean: true },
   },
   {
-    path: 'editor.softWrap',
-    label: 'Soft wrap',
-    values: '`true`, `false`',
-    what: 'Show a line longer than the editor on several rows, broken at its edge. Only how lines are shown changes, never the file: hard wrap is what puts line breaks into the file, and both can be on at once ([Soft wrap](#soft-wrap)). [[View → Soft Wrap]] sets it.',
-    check: { boolean: true },
-  },
-  {
     path: 'editor.tabReindents',
     label: 'Tab re-indents the line (as AUCTeX)',
     values: '`true`, `false`',
@@ -93,24 +86,24 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
   },
   {
     path: 'editor.wrap.mode',
-    label: 'Hard wrap',
-    choices: { fill: 'Fill to the column', sentence: 'One sentence per line', off: 'Off' },
-    values: '`"fill"`, `"sentence"`, `"off"`',
-    what: 'Hard wrap for a project whose `.texforge.toml` does not choose (see [Hard wrap](#hard-wrap)). The project’s `[wrap]` table wins, key by key.',
-    check: { oneOf: ['fill', 'sentence', 'off'] },
+    label: 'Wrapping',
+    choices: { fill: 'Hard wrap: fill to the column', sentence: 'Hard wrap: one sentence per line', soft: 'Soft wrap' },
+    values: '`"fill"`, `"sentence"`, `"soft"`',
+    what: 'Hard wrap puts line breaks into the file as you type, filling each line to the fill column or ending one at each sentence; soft wrap puts none in and shows a long line on several rows ([Wrapping: hard or soft](#wrap-modes)). For a project whose `.texforge.toml` does not choose: the project’s `[wrap]` table wins, key by key. `"off"`, the name soft wrap had before 0.7.2, is read as `"soft"`.',
+    check: { oneOf: ['fill', 'sentence', 'soft'] },
   },
   {
     path: 'editor.wrap.column',
     label: 'Fill column',
     values: 'a whole number from 10 to 1000',
-    what: 'The fill column, in characters, for a project that does not set its own.',
+    what: 'The fill column, in characters, for a project that does not set its own: where hard wrap breaks lines, and where soft wrap starts a new row on screen (or the pane’s edge, if that comes first).',
     check: { range: [10, 1000], integer: true },
   },
   {
     path: 'editor.wrap.keepBreaks',
     label: 'Keep typed line breaks',
     values: '`true`, `false`',
-    what: 'Keep the line breaks you type inside a paragraph, marked ↵, when the paragraph is rewrapped ([Kept line breaks](#kept-line-breaks)). [[Project → Hard Wrap → Keep Typed Line Breaks]] sets it.',
+    what: 'With hard wrap, keep the line breaks you type inside a paragraph, marked ↵, when the paragraph is rewrapped ([Kept line breaks](#kept-line-breaks)). [[Project → Wrap → Keep Typed Line Breaks]] sets it.',
     check: { boolean: true },
   },
   {
@@ -277,4 +270,12 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
   { path: 'projectMain', values: '', what: 'The main file you chose, for each project in which TeXforge had to ask.', internal: true },
   { path: 'palette', values: '', what: 'The symbol palette’s place and size, its tab, and the symbols used last.', internal: true, optional: true },
   { path: 'bibPanel', values: '', what: 'The bibliography panel’s place and size, and the citation command chosen last.', internal: true, optional: true },
+  {
+    path: 'editor.wrapChoice',
+    values: '`"hard"`, `"soft"`, `"set"`',
+    what: 'Your answer when TeXforge asked, the first time hard wrap broke a line you were typing, whether to keep hard wrap or switch to soft wrap (`"set"`: you had chosen a mode yourself, so it never asked). Present, the question is not asked again ([Wrapping: hard or soft](#wrap-modes)).',
+    check: { oneOf: ['hard', 'soft', 'set'] },
+    internal: true,
+    optional: true,
+  },
 ];

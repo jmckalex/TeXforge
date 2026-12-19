@@ -1,7 +1,7 @@
 /**
  * The editor's configuration: CodeMirror's basics, the LaTeX language, pairs, completion, hard
- * wrap and diagnostics, with compartments for what changes at run time (wrap settings, keymap,
- * font size, soft wrap).
+ * wrap, long lines on screen and diagnostics, with compartments for what changes at run time
+ * (wrap settings, keymap, font size).
  */
 
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, selectDocEnd, selectDocStart } from '@codemirror/commands';
@@ -22,7 +22,7 @@ import { latex } from './latex.ts';
 import { codeHighlighting } from './code.ts';
 import { pairs } from './pairs.ts';
 import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
-import { softWrap } from './soft-wrap.ts';
+import { screenWrap } from './soft-wrap.ts';
 import { goToLine, goToLineSupport } from './goto-line.ts';
 import { insertSupport } from './insert.ts';
 import { snippetSupport } from './snippets/editor.ts';
@@ -44,8 +44,6 @@ export interface EditorOptions {
   released?: readonly string[];
   /** Editing assistance (assist/): the project's labels, bibliographies and environments; typewriter mode. */
   assist?: AssistOptions;
-  /** Long lines shown wrapped at the pane's edge, the text unchanged (soft-wrap.ts). Default on. */
-  softWrap?: boolean;
   /** Hover previews of references and citations (ref-preview.ts). Default on. */
   referencePreviews?: boolean;
   /** Tab re-indents the line, as AUCTeX's does (`tabKey`); off, Tab indents by a unit. Default on. */
@@ -53,8 +51,6 @@ export interface EditorOptions {
 }
 
 export const wrapCompartment = new Compartment();
-/** Soft wrap: `softWrap(on)` (soft-wrap.ts), CodeMirror's `lineWrapping` and the hanging indent, or nothing. */
-export const softWrapCompartment = new Compartment();
 export const keymapCompartment = new Compartment();
 export const themeCompartment = new Compartment();
 export const baseKeymapCompartment = new Compartment();
@@ -166,8 +162,8 @@ export function editorExtensions(o: EditorOptions): Extension {
     assistExtensions(o.completion, o.assist),
     wrapCompartment.of(wrapExtension(o.wrap, o.ruler ?? true)),
     hardWrap(),
-    // soft wrap: a view of long lines, the text unchanged (hard wrap above is what changes it)
-    softWrapCompartment.of(softWrap(o.softWrap ?? true)),
+    // long lines on several rows in every mode, bounded by the fill column in soft mode (soft-wrap.ts)
+    screenWrap(),
     diagnosticsExtension(),
     // what a reference points to, typeset, when the pointer rests on it (ref-preview.ts)
     referencePreviewCompartment.of(referencePreviews(o.referencePreviews ?? true)),

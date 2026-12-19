@@ -20,7 +20,7 @@ export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice'
 /** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
 const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: 'editor.', id: 'editor', title: 'Editor' },
-  { prefix: 'editor.wrap.', id: 'wrap', title: 'Hard Wrap' },
+  { prefix: 'editor.wrap.', id: 'wrap', title: 'Wrapping' },
   { prefix: 'ui.', id: 'window', title: 'Window' },
   { prefix: 'snippets.', id: 'snippets', title: 'Snippets and Scripts' },
   { prefix: '', id: 'general', title: 'General' },

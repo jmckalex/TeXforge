@@ -429,8 +429,7 @@ export class Shell {
     this.#editor.setFontSize(s.editor.fontSize);
     this.#editor.setFontFamily(s.editor.fontFamily);
     this.#editor.setKeymap(s.editor.keymap);
-    this.#editor.setUserWrap(s.editor.wrap);
-    this.#editor.setSoftWrap(s.editor.softWrap !== false);
+    this.#editor.setUserWrap(s.editor.wrap, s.editor.wrapChoice);
     this.#editor.setReferencePreviews(s.editor.referencePreviews !== false);
     this.#editor.setTabReindents(s.editor.tabReindents !== false);
     if (before.editor.autosave !== s.editor.autosave || before.editor.autosaveDelayMs !== s.editor.autosaveDelayMs) {
@@ -452,7 +451,9 @@ export class Shell {
   #showWrap(): void {
     if (!this.#project) return;
     const w = effectiveWrap(this.#project.wrap, this.#settings.editor.wrap);
-    this.#status.set('wrap', `wrap: ${w.mode}${w.mode === 'fill' ? ` ${w.column}` : ''}`, 'Hard wrap (Project → Hard Wrap; the project’s .texforge.toml, else your settings)', { 'data-mode': w.mode, 'data-column': String(w.column) });
+    const text = w.mode === 'soft' ? 'soft wrap' : w.mode === 'sentence' ? 'hard wrap: sentences' : `hard wrap: ${w.column}`;
+    const from = w.project ? 'set by the project’s .texforge.toml' : 'your setting (Settings → Wrapping)';
+    this.#status.set('wrap', text, `Wrapping: ${from}. Project → Wrap changes it for the project.`, { 'data-mode': w.mode, 'data-column': String(w.column) });
   }
 
   #wireSplitter(splitter: HTMLElement): void {

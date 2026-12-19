@@ -44,6 +44,7 @@ function show(s: ProjectSettingsState): void {
   openFile.disabled = !s.fileExists;
   openFile.title = s.fileExists ? '' : 'The file is made when a setting is first changed here.';
   form.render(s.model, { disabled: s.fileProblem !== undefined });
+  if (s.focus && root.dataset.ready !== undefined) form.control(s.focus)?.focus();
 }
 
 closeOnCommandW(() => api.close());
@@ -52,5 +53,5 @@ void api.state().then((s) => {
   document.documentElement.dataset.platform = s.mac ? 'mac' : 'other';
   show(s);
   root.dataset.ready = '';
-  form.first()?.focus();
+  ((s.focus ? form.control(s.focus) : null) ?? form.first())?.focus();
 });

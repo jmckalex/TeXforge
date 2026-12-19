@@ -1,0 +1,85 @@
+# Unwrap Paragraphs (tf-fmt --unwrap): each paragraph's lines joined into one, as a fill with no
+# column limit joins them. The breaks a fill keeps stay: after a comment, \\ and a control space;
+# blank lines; \begin, \end and \item lines; verbatim. A footnote over several lines becomes part
+# of its paragraph's line, and the continuation indentation goes with the line breaks.
+settings: column=60
+=== input
+\begin{document}
+Before turning to the formal results, it helps to distinguish three
+ways in which a population can come to coordinate on a
+convention.\footnote{The distinction goes back at least to Lewis,
+  although he did not put it quite this way.}
+\begin{enumerate}
+\item The first is by explicit agreement, where the members of the
+  population discuss the options and settle on one of
+  them.\footnote{Agreement of this kind presupposes a shared language,
+    which is itself a convention.}
+\item The second is by precedent, where each new interaction copies
+  whatever was done the last time.
+\end{enumerate}
+A line ending in a comment % kept
+stays where it is, and so does a forced\\
+break. The \verb|a  b| inline verbatim
+joins with the text around it.
+
+\begin{verbatim}
+keep
+  these lines
+\end{verbatim}
+\begin{quote}
+  Quoted text that was filled
+  to the column.
+\end{quote}
+Each route predicts something different about how robust the
+resulting convention will be.
+\end{document}
+=== fill
+\begin{document}
+Before turning to the formal results, it helps to
+distinguish three ways in which a population can come to
+coordinate on a convention.\footnote{The distinction goes
+  back at least to Lewis, although he did not put it quite
+  this way.}
+\begin{enumerate}
+\item The first is by explicit agreement, where the members
+  of the population discuss the options and settle on one of
+  them.\footnote{Agreement of this kind presupposes a shared
+    language, which is itself a convention.}
+\item The second is by precedent, where each new interaction
+  copies whatever was done the last time.
+\end{enumerate}
+A line ending in a comment % kept
+stays where it is, and so does a forced\\
+break. The \verb|a  b| inline verbatim joins with the text
+around it.
+
+\begin{verbatim}
+keep
+  these lines
+\end{verbatim}
+\begin{quote}
+  Quoted text that was filled to the column.
+\end{quote}
+Each route predicts something different about how robust the
+resulting convention will be.
+\end{document}
+=== unwrap
+\begin{document}
+Before turning to the formal results, it helps to distinguish three ways in which a population can come to coordinate on a convention.\footnote{The distinction goes back at least to Lewis, although he did not put it quite this way.}
+\begin{enumerate}
+\item The first is by explicit agreement, where the members of the population discuss the options and settle on one of them.\footnote{Agreement of this kind presupposes a shared language, which is itself a convention.}
+\item The second is by precedent, where each new interaction copies whatever was done the last time.
+\end{enumerate}
+A line ending in a comment % kept
+stays where it is, and so does a forced\\
+break. The \verb|a  b| inline verbatim joins with the text around it.
+
+\begin{verbatim}
+keep
+  these lines
+\end{verbatim}
+\begin{quote}
+  Quoted text that was filled to the column.
+\end{quote}
+Each route predicts something different about how robust the resulting convention will be.
+\end{document}

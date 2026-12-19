@@ -22,7 +22,7 @@ import { formatById } from '../kpse.ts';
 import { bcfSources, projectRelative, renameBcfSources, text, toolPath } from './aux.ts';
 import { formatMessage, parseBiberLog } from './logs.ts';
 import type { NativeGrant } from './native.ts';
-import { isNativeGrant, nativeEnv, runNative } from './native.ts';
+import { isNativeGrant, nativeEnv, nativeProgramsUnavailable, runNative } from './native.ts';
 
 type Tool = generation.Tool;
 type ToolContext = generation.ToolContext;
@@ -90,6 +90,16 @@ export const BIBER_NEEDS_GRANT = {
     'The bibliography needs biber, a program installed on this computer. This project has not been allowed to run programs, so its citations stay unresolved until it is.',
 } as const;
 
+/**
+ * What a document that needs biber is told where TeXforge starts no native program
+ * (`nativeProgramsUnavailable`: Windows). No `needs`: no grant would help, so none is offered.
+ */
+export const BIBER_UNAVAILABLE = {
+  severity: 'warning',
+  message:
+    'The bibliography needs biber, a program installed on this computer, and TeXforge does not run such programs on Windows yet, so its citations stay unresolved. biblatex with backend=bibtex works: TeXforge runs BibTeX itself.',
+} as const;
+
 export function biberTool(options: BiberToolOptions): Tool {
   return {
     name: 'biber',
@@ -104,6 +114,7 @@ export function biberTool(options: BiberToolOptions): Tool {
           ],
         };
       }
+      if (nativeProgramsUnavailable()) return { outputs: [], diagnostics: [BIBER_UNAVAILABLE] };
       if (!isNativeGrant(options.grant)) return { outputs: [], diagnostics: [BIBER_NEEDS_GRANT] };
       const bcfBytes = ctx.read(`/p/${job}.bcf`);
       if (!bcfBytes) return { outputs: [], diagnostics: [] };

@@ -13,7 +13,7 @@
 
 import path from 'node:path';
 
-import { FileGrantStore, projectKey, type GrantStore } from '@texforge/texdist';
+import { FileGrantStore, nativeProgramsUnavailable, projectKey, type GrantStore } from '@texforge/texdist';
 import type { BrowserWindow } from 'electron';
 
 import { ask } from './prompt.ts';
@@ -41,8 +41,31 @@ export function programsQuestion(name: string, root: string): { message: string;
   };
 }
 
+/**
+ * What is said instead of the question where TeXforge starts no program installed on the computer
+ * (Windows: texdist `nativeProgramsUnavailable`), or null where the question is asked.
+ */
+export function programsUnavailableNotice(platform: NodeJS.Platform = process.platform): { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number } | null {
+  if (!nativeProgramsUnavailable(platform)) return null;
+  return {
+    message: 'TeXforge does not run programs installed on the computer on Windows yet.',
+    detail:
+      'biber and the programs of full shell escape are not started on Windows, whatever a project is allowed. ' +
+      'BibTeX, makeindex, kpsewhich, latexminted and TikZ’s figures work: TeXforge runs them itself. ' +
+      'For a biblatex bibliography, use backend=bibtex.',
+    buttons: ['OK'],
+    defaultId: 0,
+    cancelId: 0,
+  };
+}
+
 /** Ask, and on Allow store the grant. True if the project may now run programs. */
 export async function askToAllowPrograms(grants: GrantStore, headless: boolean, win: BrowserWindow | null, project: { name: string; root: string }): Promise<boolean> {
+  const unavailable = programsUnavailableNotice();
+  if (unavailable) {
+    await ask(headless, 'trust-programs', win, { type: 'info', ...unavailable });
+    return false;
+  }
   if (grants.isGranted(project.root)) return true;
   const answer = await ask(headless, 'trust-programs', win, { type: 'warning', ...programsQuestion(project.name, projectKey(project.root)) });
   if (answer !== 0) return false;

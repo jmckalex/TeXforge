@@ -27,6 +27,8 @@ export interface IpcContext {
   settings: UserSettingsStore;
   core: CoreHost;
   requestTrust: (record: WindowRecord, kind: TrustKind) => Promise<boolean>;
+  /** Open the help at a section (the help window is made after the IPC; absent: nothing). */
+  openHelp?: (anchor: string) => void;
 }
 
 function isTextFormat(v: unknown): v is TextFormat {
@@ -124,7 +126,7 @@ export function registerIpc(ctx: IpcContext): void {
   });
 
   handle(INVOKE.projectSetWrapMode, async (r, mode) => {
-    if (mode !== 'fill' && mode !== 'sentence' && mode !== 'off') throw new Error('refused: unknown wrap mode');
+    if (mode !== 'fill' && mode !== 'sentence' && mode !== 'soft') throw new Error('refused: unknown wrap mode');
     projectRoot(r);
     await windows.setWrapMode(r, mode);
   });
@@ -240,6 +242,10 @@ export function registerIpc(ctx: IpcContext): void {
   on(SEND.coreShow, (r, _event, raw) => {
     const slot = slotOf(raw);
     if (slot !== null) core.show(r.id, slot);
+  });
+  // a notice's "About Wrapping": the help at one of its sections (an anchor, nothing else)
+  on(SEND.windowOpenHelp, (_r, _event, anchor) => {
+    if (typeof anchor === 'string' && /^[a-z0-9-]{1,80}$/.test(anchor)) ctx.openHelp?.(anchor);
   });
   on(SEND.windowSetDirty, (r, _event, dirty) => {
     r.dirty = dirty === true;

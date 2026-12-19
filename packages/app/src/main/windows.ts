@@ -580,7 +580,7 @@ export class WindowManager {
   }
 
   /** Project → Wrap Mode: the one key in `.texforge.toml`, then the window's settings again. */
-  async setWrapMode(record: WindowRecord, mode: 'fill' | 'sentence' | 'off'): Promise<void> {
+  async setWrapMode(record: WindowRecord, mode: 'fill' | 'sentence' | 'soft'): Promise<void> {
     const root = record.project?.root;
     if (!root) return;
     try {

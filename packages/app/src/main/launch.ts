@@ -17,6 +17,7 @@
 
 import { statSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface Launch {
   headless: boolean;
@@ -27,20 +28,37 @@ export interface Launch {
 /**
  * Folders named on the command line. In development argv is [electron, …switches, appPath,
  * …args]; packaged it is [app, …switches, …args]. Anything starting with '-' is a switch.
+ *
+ * Off the Mac a file opened with TeXforge (Explorer's Open With, a Linux desktop's) arrives here,
+ * not as macOS's `open-file` event: a file names the folder holding it, as `open-file` does in
+ * main.ts, and a Linux desktop may pass it as a `file://` address (`%U` in a .desktop entry).
+ * On the Mac only folders count, as before.
  */
-export function foldersFromArgv(argv: readonly string[], packaged: boolean, cwd: string = process.cwd()): string[] {
+export function foldersFromArgv(argv: readonly string[], packaged: boolean, cwd: string = process.cwd(), platform: NodeJS.Platform = process.platform): string[] {
   const positional = argv.slice(1).filter((a) => !a.startsWith('-'));
   if (!packaged) positional.shift(); // the app path
   const out: string[] = [];
   for (const a of positional) {
-    const abs = path.resolve(cwd, a);
+    let name = a;
+    // Linux only: on Windows a file:// address with a host would become a network (UNC) path.
+    if (platform === 'linux' && /^file:\/\//i.test(a)) {
+      try {
+        name = fileURLToPath(a);
+      } catch {
+        continue; // a file:// address of another host: ignore
+      }
+    }
+    const abs = path.resolve(cwd, name);
     try {
-      if (statSync(abs).isDirectory()) out.push(abs);
+      const st = statSync(abs);
+      if (st.isDirectory()) out.push(abs);
+      else if (platform !== 'darwin' && st.isFile()) out.push(path.dirname(abs));
     } catch {
       /* not a folder: ignore */
     }
   }
-  return out;
+  // two files of one folder open it once
+  return platform === 'darwin' ? out : [...new Set(out)];
 }
 
 export function readLaunch(argv: readonly string[], env: NodeJS.ProcessEnv, packaged: boolean): Launch {

@@ -591,7 +591,7 @@ function assertInPlace(where: string, before: string, from: number, to: number, 
   assert.equal(blankLines(after), blankLines(u), `${where}: no blank line came or went`);
 }
 
-test('input stays where it was made: lines inserted by the page in a long file (dictation, input methods), wrap off, fill and sentence', async () => {
+test('input stays where it was made: lines inserted by the page in a long file (dictation, input methods), soft wrap, fill and sentence', async () => {
   const p = a.page;
   const el = p.getByTestId('editor-text');
   await writeFile(path.join(paper, 'long.tex'), LONG);
@@ -621,7 +621,7 @@ test('input stays where it was made: lines inserted by the page in a long file (
   assert.deepEqual(await el.evaluate((e) => [e.getAttribute('spellcheck'), e.getAttribute('autocorrect')]), ['false', 'off']);
 
   // the reported case, exactly: wrap off, the end of the file on screen, two \input lines inserted at \end{document}
-  await setWrap('off');
+  await setWrap('soft');
   const t0 = await text(p);
   const at = t0.lastIndexOf('\\end{document}');
   await el.focus();
@@ -656,7 +656,7 @@ test('input stays where it was made: lines inserted by the page in a long file (
     seed = (seed * 48271) % 2147483647;
     return seed % k;
   };
-  for (const mode of ['off', 'fill', 'sentence']) {
+  for (const mode of ['soft', 'fill', 'sentence']) {
     await setWrap(mode);
     for (let i = 0; i < 6; i++) {
       const before = await text(p);

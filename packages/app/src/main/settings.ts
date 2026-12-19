@@ -77,10 +77,8 @@ export function defaultUserSettings(): UserSettings {
       // spelling: the system's checker on a Mac; elsewhere off until turned on (it downloads dictionaries)
       spellcheck: process.platform === 'darwin', typewriter: false,
       // the pointer on a \ref or a \cite shows its target, cut from the preview's page (before
-      // softWrap: the Settings window lists the settings in this order, soft wrap and Tab last in Editor)
+      // tabReindents: the Settings window lists the settings in this order, Tab last in Editor)
       referencePreviews: true,
-      // soft wrap: long lines shown on several rows at the pane's edge; the text is not changed
-      softWrap: true,
       // Tab re-indents the line to hard wrap's indentation, as AUCTeX's does
       tabReindents: true,
     },
@@ -128,7 +126,9 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     const w = e.wrap;
     if (w !== undefined && !isObj(w)) problems.push('editor.wrap');
     if (isObj(w)) {
-      if (w.mode !== undefined) oneOf(w.mode, ['fill', 'sentence', 'off'] as const) ? (dst.editor.wrap = { ...dst.editor.wrap, mode: w.mode }) : problems.push('editor.wrap.mode');
+      // "off", soft wrap's name before 0.7.2, is read as soft (the file is not rewritten for it)
+      if (w.mode === 'off') dst.editor.wrap = { ...dst.editor.wrap, mode: 'soft' };
+      else if (w.mode !== undefined) oneOf(w.mode, ['fill', 'sentence', 'soft'] as const) ? (dst.editor.wrap = { ...dst.editor.wrap, mode: w.mode }) : problems.push('editor.wrap.mode');
       if (w.column !== undefined) num(w.column, 10, 1000) && Number.isInteger(w.column) ? (dst.editor.wrap = { ...dst.editor.wrap, column: w.column }) : problems.push('editor.wrap.column');
       if (w.keepBreaks !== undefined) typeof w.keepBreaks === 'boolean' ? (dst.editor.wrap = { ...dst.editor.wrap, keepBreaks: w.keepBreaks }) : problems.push('editor.wrap.keepBreaks');
       if (w.braceIndent !== undefined) typeof w.braceIndent === 'boolean' ? (dst.editor.wrap = { ...dst.editor.wrap, braceIndent: w.braceIndent }) : problems.push('editor.wrap.braceIndent');
@@ -136,7 +136,8 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     }
     if (e.spellcheck !== undefined) typeof e.spellcheck === 'boolean' ? (dst.editor.spellcheck = e.spellcheck) : problems.push('editor.spellcheck');
     if (e.typewriter !== undefined) typeof e.typewriter === 'boolean' ? (dst.editor.typewriter = e.typewriter) : problems.push('editor.typewriter');
-    if (e.softWrap !== undefined) typeof e.softWrap === 'boolean' ? (dst.editor.softWrap = e.softWrap) : problems.push('editor.softWrap');
+    // editor.softWrap, a switch before 0.7.2 (wrapping is now one choice, editor.wrap.mode): ignored
+    if (e.wrapChoice !== undefined) oneOf(e.wrapChoice, ['hard', 'soft', 'set'] as const) ? (dst.editor.wrapChoice = e.wrapChoice) : problems.push('editor.wrapChoice');
     if (e.referencePreviews !== undefined) typeof e.referencePreviews === 'boolean' ? (dst.editor.referencePreviews = e.referencePreviews) : problems.push('editor.referencePreviews');
     if (e.tabReindents !== undefined) typeof e.tabReindents === 'boolean' ? (dst.editor.tabReindents = e.tabReindents) : problems.push('editor.tabReindents');
   }
@@ -272,7 +273,11 @@ export function settingsToWrite(raw: unknown, s: Readonly<UserSettings>): Record
     }
     return out;
   };
-  return merge(raw, structuredClone(s) as unknown as Record<string, unknown>, '');
+  const out = merge(raw, structuredClone(s) as unknown as Record<string, unknown>, '');
+  // "off", soft wrap's name before 0.7.2, stays as written while the mode is still soft
+  const held = isObj(raw) && isObj(raw.editor) && isObj(raw.editor.wrap) ? raw.editor.wrap.mode : undefined;
+  if (held === 'off' && s.editor.wrap.mode === 'soft') ((out.editor as Record<string, unknown>).wrap as Record<string, unknown>).mode = 'off';
+  return out;
 }
 
 // ---------------------------------------------------------------- the store
@@ -323,9 +328,15 @@ export class UserSettingsStore {
     return this.#settings;
   }
 
-  /** Change the settings and write them (atomically; writes are serialised). */
+  /**
+   * Change the settings and write them (atomically; writes are serialised). A change of the wrap
+   * mode made before the first-wrap question was asked makes the question needless
+   * (`editor.wrapChoice = "set"`): the user has chosen.
+   */
   update(change: (s: UserSettings) => void): Promise<void> {
+    const mode = this.#settings.editor.wrap.mode;
     change(this.#settings);
+    if (this.#settings.editor.wrap.mode !== mode && this.#settings.editor.wrapChoice === undefined) this.#settings.editor.wrapChoice = 'set';
     const whole = settingsToWrite(this.#raw, this.#settings);
     const snapshot = JSON.stringify(whole, null, 2) + '\n';
     this.#written = snapshot;

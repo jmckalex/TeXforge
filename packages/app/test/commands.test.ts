@@ -183,25 +183,24 @@ describe('the shortcut table in the docs', () => {
   });
 });
 
-describe('View → Soft Wrap', () => {
-  it('is a checkbox for editor.softWrap beside Typewriter Mode, with no default key, and its function switches the setting', async () => {
-    const c = commandById('view.soft-wrap')!;
-    const tw = commandById('view.typewriter')!;
-    expect(c).toMatchObject({ title: 'Soft Wrap', run: 'main', checked: 'editor.softWrap', project: false });
-    expect(c.menu).toEqual(tw.menu);
-    expect(COMMANDS.indexOf(c), 'just after Typewriter Mode').toBe(COMMANDS.indexOf(tw) + 1);
-    expect(c.key).toBeUndefined();
-    for (const platform of PLATFORMS) expect(resolveKeys(undefined, platform).byId.has('view.soft-wrap')).toBe(false);
+describe('wrapping is one choice (Project → Wrap), and Unwrap Paragraphs is in the Edit menu', () => {
+  it('has no View → Soft Wrap switch any more', async () => {
+    expect(commandById('view.soft-wrap')).toBeUndefined();
     const { MAIN_COMMANDS } = await import('../src/main/commands.ts');
-    const { defaultUserSettings } = await import('../src/main/settings.ts');
-    const s = defaultUserSettings();
-    const ctx = { settings: { update: async (fn: (x: typeof s) => void) => fn(s) } } as never;
-    expect(settingFlag(s, 'editor.softWrap'), 'on by default').toBe(true);
-    await MAIN_COMMANDS['view.soft-wrap']!(ctx, null);
-    expect(s.editor.softWrap).toBe(false);
-    expect(settingFlag(s, 'editor.softWrap')).toBe(false);
-    await MAIN_COMMANDS['view.soft-wrap']!(ctx, null);
-    expect(s.editor.softWrap).toBe(true);
+    expect(MAIN_COMMANDS['view.soft-wrap']).toBeUndefined();
+  });
+
+  it('Unwrap Paragraphs: an editor command beside the rewrap commands, with no default key, allowed to scripts', async () => {
+    const c = commandById('edit.unwrap-paragraphs')!;
+    expect(c).toMatchObject({ title: 'Unwrap Paragraphs', run: 'editor', menu: { menu: 'Edit', after: 'rewrap-file' } });
+    expect(c.key).toBeUndefined();
+    for (const platform of PLATFORMS) expect(resolveKeys(undefined, platform).byId.has('edit.unwrap-paragraphs')).toBe(false);
+    const reindent = commandById('edit.reindent-lines')!;
+    expect(COMMANDS.indexOf(c), 'just after Re-indent Lines').toBe(COMMANDS.indexOf(reindent) + 1);
+    const { EDITOR_COMMANDS } = await import('@texforge/editor');
+    expect(typeof EDITOR_COMMANDS['edit.unwrap-paragraphs']).toBe('function');
+    const { scriptMayRun } = await import('../src/shared/commands/script-allowed.ts');
+    expect(scriptMayRun('edit.unwrap-paragraphs')).toBe(true);
   });
 });
 

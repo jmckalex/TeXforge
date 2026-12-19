@@ -146,21 +146,43 @@ describe('user settings', () => {
     expect(rendererView(patched).snippets?.enabled).toBe(true);
   });
 
-  it('soft wrap: on by default, a boolean, listed in the file, and the window sees it', async () => {
-    expect(defaultUserSettings().editor.softWrap).toBe(true);
-    expect(rendererView(defaultUserSettings()).editor.softWrap).toBe(true);
-    const bad = sanitizeUserSettings({ editor: { softWrap: 'yes' } });
-    expect(bad.settings.editor.softWrap).toBe(true);
-    expect(bad.problems).toEqual(['editor.softWrap']);
+  it('wrapping, one choice: fill, sentence or soft; "off" read as soft; editor.softWrap ignored and left in the file', async () => {
+    expect(defaultUserSettings().editor.wrap.mode).toBe('fill');
+    expect(sanitizeUserSettings({ editor: { wrap: { mode: 'soft' } } })).toMatchObject({ settings: { editor: { wrap: { mode: 'soft' } } }, problems: [] });
+    expect(sanitizeUserSettings({ editor: { wrap: { mode: 'off' } } })).toMatchObject({ settings: { editor: { wrap: { mode: 'soft' } } }, problems: [] });
+    expect(sanitizeUserSettings({ editor: { wrap: { mode: 'none' } } }).problems).toEqual(['editor.wrap.mode']);
+    // the switch of earlier versions: no problem reported, nothing read, kept in the file as written
+    const old = sanitizeUserSettings({ editor: { softWrap: false, wrap: { mode: 'fill' } } });
+    expect(old.problems).toEqual([]);
+    expect('softWrap' in rendererView(old.settings).editor).toBe(false);
+    await writeFile(path.join(dir, 'settings.json'), JSON.stringify({ version: 1, editor: { softWrap: false, wrap: { mode: 'off', column: 72 } } }));
     const s = await UserSettingsStore.load(dir);
-    await s.update(() => undefined);
-    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.softWrap).toBe(true);
-    // off by hand in settings.json, or by the window (View → Soft Wrap writes it through main)
-    await writeFile(s.file, JSON.stringify({ version: 1, editor: { softWrap: false } }));
-    expect(rendererView((await UserSettingsStore.load(dir)).get()).editor.softWrap).toBe(false);
+    expect(s.get().editor.wrap).toMatchObject({ mode: 'soft', column: 72 });
+    expect(await s.complete(), 'a file that only lacks settings is completed').toBe(true);
+    const written = JSON.parse(await readFile(s.file, 'utf8'));
+    expect(written.editor.softWrap).toBe(false);
+    expect(written.editor.wrap.mode, '"off" is not rewritten while the mode is soft').toBe('off');
+    await s.update((x) => (x.editor.wrap = { ...x.editor.wrap, mode: 'fill' }));
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.wrap.mode).toBe('fill');
+  });
+
+  it('the first-wrap question’s outcome: internal, absent by default, and "set" once the user changes the mode', async () => {
+    expect(defaultUserSettings().editor.wrapChoice).toBeUndefined();
+    expect(sanitizeUserSettings({ editor: { wrapChoice: 'hard' } }).settings.editor.wrapChoice).toBe('hard');
+    expect(sanitizeUserSettings({ editor: { wrapChoice: 'maybe' } }).problems).toEqual(['editor.wrapChoice']);
     const patched = defaultUserSettings();
-    expect(applyRendererPatch(patched, { editor: { softWrap: false } })).toEqual([]);
-    expect(rendererView(patched).editor.softWrap).toBe(false);
+    expect(applyRendererPatch(patched, { editor: { wrap: { mode: 'soft' }, wrapChoice: 'soft' } })).toEqual([]);
+    expect(rendererView(patched).editor).toMatchObject({ wrap: { mode: 'soft' }, wrapChoice: 'soft' });
+    const s = await UserSettingsStore.load(dir);
+    await s.update((x) => (x.editor.fontSize = 14));
+    expect(s.get().editor.wrapChoice, 'another change: still not asked').toBeUndefined();
+    await s.update((x) => (x.editor.wrap = { ...x.editor.wrap, mode: 'sentence' }));
+    expect(s.get().editor.wrapChoice).toBe('set');
+    await s.update((x) => {
+      x.editor.wrap = { ...x.editor.wrap, mode: 'fill' };
+    });
+    expect(s.get().editor.wrapChoice, 'an answer is kept').toBe('set');
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.wrapChoice).toBe('set');
   });
 
   it('reference previews: on by default, a boolean, listed in the file, and the window sees it', async () => {
@@ -273,6 +295,19 @@ describe('trust', () => {
     expect(allowed.build.nativePrograms).toBe(true);
     expect(allowed.wantsPrograms).toBeUndefined();
     expect(effectiveBuild(parseProjectToml('[build]\nshell-escape = "restricted"\n').settings, false).wantsPrograms).toBeUndefined();
+  });
+
+  it('Windows: full is restricted whatever the grant, with a reason, and no grant is asked for', () => {
+    for (const programs of [false, true]) {
+      const r = effectiveBuild(full, programs, [], true, 'win32');
+      expect(r.build.shellEscape).toBe('restricted');
+      expect(r.build.nativePrograms).toBe(false);
+      expect(r.wantsPrograms).toBeUndefined();
+      expect(r.warnings[0]).toMatch(/does not run such programs on Windows yet/);
+    }
+    // Linux is as macOS: the grant decides.
+    expect(effectiveBuild(full, true, [], true, 'linux').build.shellEscape).toBe('full');
+    expect(effectiveBuild(full, false, [], true, 'linux').wantsPrograms).toMatch(/asks for full shell escape/);
   });
 
   it('a grant does not raise what the project asks for', () => {

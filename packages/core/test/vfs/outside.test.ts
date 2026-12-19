@@ -167,6 +167,13 @@ describe("outside: 'any'", () => {
     expect(way.every((w, i) => i === 0 || path.dirname(w) === way[i - 1])).toBe(true);
     expect(mounts.some((m) => m === '/dev' || m === '/bin' || m === '/proc')).toBe(false);
   });
+
+  it('Windows: the engine stays in /p, and nothing of the host is mounted (a host path is not a POSIX one)', () => {
+    const { proj } = world();
+    expect(new OutsideAccess(proj, 'any').engineLayout('win32')).toEqual({ mounts: ['/p', '/t', '/v', '/tmp'], cwd: '/p', way: [] });
+    // Linux is as macOS: the host's top level, the project's own path.
+    expect(new OutsideAccess(proj, 'any').engineLayout('linux').cwd).toBe(proj);
+  });
 });
 
 describe('outside: a list (confined)', () => {

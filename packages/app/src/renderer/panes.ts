@@ -14,7 +14,7 @@
 
 import type { Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
-import type { FileRead, FileStamp } from '../shared/api.ts';
+import type { FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 
@@ -161,9 +161,8 @@ export interface EditorPane {
   setFontSize(px: number): void;
   setFontFamily(family: string): void;
   setKeymap(name: 'default' | 'emacs' | 'vim'): void;
-  setUserWrap(wrap: { mode: 'fill' | 'sentence' | 'off'; column: number; keepBreaks?: boolean; braceIndent?: boolean; itemIndent?: 'nested' | 'hanging' }): void;
-  /** Long lines shown wrapped at the pane's edge (`editor.softWrap`), in every open file and every file opened later. */
-  setSoftWrap(on: boolean): void;
+  /** The user's wrapping settings (`editor.wrap`), and the first-wrap question's outcome (`editor.wrapChoice`; absent: not asked). */
+  setUserWrap(wrap: { mode: WrapMode; column: number; keepBreaks?: boolean; braceIndent?: boolean; itemIndent?: 'nested' | 'hanging' }, choice?: WrapChoice): void;
   /** Hover previews of references (`editor.referencePreviews`). */
   setReferencePreviews(on: boolean): void;
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit. */

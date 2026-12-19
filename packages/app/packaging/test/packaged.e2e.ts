@@ -1134,6 +1134,11 @@ describe('release build (fuses as shipped), no debugger', { concurrency: false }
     await stopAll(bundle);
   });
 
+  // A copy re-signed by the test is a new binary to the system: an Intel build under Rosetta is
+  // translated again before its first instruction, about 21 s on a busy Apple silicon Mac in 0.7.1's
+  // test (1.4 s for arm64). The wait ends as soon as the copy is up, so a long one costs nothing.
+  const FRESH_COPY_START = 120_000;
+
   test('inspect arguments off: --inspect opens no debugger (control: the one-fuse test copy does)', async () => {
     const h = start(exe, ['--inspect=0'], env(path.join(tmp, 'ud-inspect')), tmp);
     await new Promise((r) => setTimeout(r, 6000));
@@ -1146,7 +1151,7 @@ describe('release build (fuses as shipped), no debugger', { concurrency: false }
     bundles.push(copy);
     makeInspectable(copy, sourceApp);
     const c = start(path.join(copy, 'Contents', 'MacOS', 'TeXforge'), ['--inspect=0'], env(path.join(tmp, 'ud-inspect-control')), tmp);
-    await waitUntil('control: the test copy opens a debugger', () => /Debugger listening/.test(c.output()), 20_000);
+    await waitUntil('control: the test copy opens a debugger', () => /Debugger listening/.test(c.output()), FRESH_COPY_START);
     report['release.inspect'] = { releaseDebugger: false, testCopyDebugger: true };
     await stopAll(copy);
   });
@@ -1178,7 +1183,7 @@ describe('release build (fuses as shipped), no debugger', { concurrency: false }
     assert.match(seal.stderr, /app\.asar|sealed resource|modified/i, seal.stderr);
     const resealed = reseal(copy, sourceApp);
     const h = start(path.join(copy, 'Contents', 'MacOS', 'TeXforge'), [], env(path.join(tmp, 'ud-tampered')), tmp);
-    await waitUntil('the tampered copy exits', () => h.exited() !== null, 20_000).catch(() => undefined);
+    await waitUntil('the tampered copy exits', () => h.exited() !== null, FRESH_COPY_START).catch(() => undefined);
     const exited = h.exited();
     await stopAll(copy);
     assert.notEqual(exited, null, `the tampered copy, sealed again, kept running: ${h.output().slice(-1000)}`);

@@ -61,7 +61,7 @@ export const FUSES = [
 /** The fuse the packaged smoke test turns back on in its copy, so that Playwright can drive it. */
 export const INSPECT_FUSE = 3;
 
-function electronFuses(): Record<string, boolean> {
+export function electronFuses(): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const f of FUSES) if (f.option) out[f.option] = f.on;
   return out;

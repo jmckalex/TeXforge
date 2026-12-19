@@ -41,10 +41,15 @@
     "package:dmg": "node packaging/package.ts --dmg",
     "package:dist": "node packaging/package.ts --dmg --sign --notarize",
     "package:check": "node packaging/check.ts",
+    "package:win": "node packaging/package-other.ts --win",
+    "package:linux": "node packaging/package-other.ts --linux",
+    "package:check-other": "node packaging/check-other.ts",
     "smoke:packaged": "node --test --test-concurrency=1 --test-timeout=1800000 packaging/test/packaged.e2e.ts",
     "test:packaging": "node --test packaging/test/packaging.test.ts",
+    "test:packaging-other": "node --test packaging/test/other.test.ts",
     "notices": "node packaging/notices.ts",
-    "icon": "node packaging/make-icon.ts"
+    "icon": "node packaging/make-icon.ts",
+    "icon:ico": "node packaging/make-icon.ts --ico"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",

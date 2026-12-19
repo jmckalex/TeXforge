@@ -6,7 +6,8 @@ This help describes the version you are running. Keys are given as they are on a
 
 ## What you need {#what-you-need}
 
-- **A TeX Live installation.** TeXforge reads LaTeX’s packages and fonts from it, and brings no TeX tree of its own. On a Mac, [MacTeX](https://www.tug.org/mactex/) installs TeX Live. Without it, the status bar reads *No TeX installation found*, and a notice says what to install.
+- **A TeX Live installation.** TeXforge reads LaTeX’s packages and fonts from it, and brings no TeX tree of its own. On a Mac, [MacTeX](https://www.tug.org/mactex/) installs TeX Live. On Windows and Linux, [TeX Live’s installer](https://www.tug.org/texlive/) puts it in `C:\texlive\2025` or `/usr/local/texlive/2025`, where TeXforge looks; on Linux the distribution’s TeX Live packages work too. MiKTeX is not supported. Without TeX Live, the status bar reads *No TeX installation found*, and a notice says what to install.
+- **On Windows or Linux:** those builds are new and have not yet been tried on those systems. See [Windows and Linux](#windows-linux) for what to expect.
 - Nothing else. TeXforge finds TeX Live’s files the way TeX Live’s own programs do, and runs its own builds of the engines, BibTeX and makeindex.
 
 ## Opening a project {#opening-a-project}

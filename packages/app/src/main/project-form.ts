@@ -32,7 +32,7 @@ import type { UserSettings } from './settings.ts';
 import { helpPieces } from './settings-form.ts';
 import { setTomlValue, TomlEditRefused, tomlValue, type TomlValue } from './toml-edit.ts';
 
-const TITLES: Record<ProjectKey['table'], string> = { project: 'Document', wrap: 'Hard Wrap', build: 'Typesetting' };
+const TITLES: Record<ProjectKey['table'], string> = { project: 'Document', wrap: 'Wrapping', build: 'Typesetting' };
 const MAX_LIST = 200;
 const MAX_WORD = 200;
 
@@ -107,6 +107,8 @@ function unsetText(k: ProjectKey, input: ProjectFormInput): string {
 
 function fieldFor(k: ProjectKey, raw: unknown, input: ProjectFormInput): FormField {
   const id = idOf(k);
+  // "off", the earlier name of soft wrap, is still read (the file is left as it is)
+  if (id === 'wrap.mode' && raw === 'off') raw = 'soft';
   const help = helpPieces(k.help);
   const unset = unsetText(k, input);
   let problem: string | undefined;

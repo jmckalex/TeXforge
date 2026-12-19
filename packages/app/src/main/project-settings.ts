@@ -16,6 +16,7 @@ import path from 'node:path';
 import { parse, TomlError } from 'smol-toml';
 
 import type { BuildSettings } from '@texforge/protocol';
+import { nativeProgramsUnavailable } from '@texforge/texdist';
 import type { AskedEngines, WrapSummary } from '../shared/api.ts';
 import { ASKED_ENGINES, ENGINE_LABELS, engineKey, pathKey, type AskedEngine } from '../shared/standalone.ts';
 import { renameTomlKey, setTomlValue, TomlEditRefused } from './toml-edit.ts';
@@ -26,7 +27,8 @@ export const PROJECT_FILE = '.texforge.toml';
 export const ENGINES: readonly AskedEngine[] = ASKED_ENGINES;
 const SHELL_ESCAPE = ['off', 'restricted', 'full'] as const;
 const BIBLIOGRAPHY = ['auto', 'bibtex', 'biber', 'none'] as const;
-const WRAP_MODES = ['fill', 'sentence', 'off'] as const;
+/** `[wrap] mode`: hard wrap (`fill`, `sentence`) or soft wrap; `"off"`, its earlier name for soft, is read as `soft`. */
+const WRAP_MODES = ['fill', 'sentence', 'soft'] as const;
 /** `[wrap] overflow`, which the wrap package reads (`settingsFromWrapTable`). */
 const WRAP_OVERFLOW = ['break', 'keep'] as const;
 /** `[wrap] item-indent`, likewise. */
@@ -76,13 +78,13 @@ export const PROJECT_KEYS: readonly ProjectKey[] = [
   {
     table: 'wrap',
     key: 'mode',
-    label: 'Hard wrap',
+    label: 'Wrapping',
     kind: 'choice',
     values: WRAP_MODES,
-    labels: { fill: 'Fill to the column', sentence: 'One sentence per line', off: 'Off' },
-    help: 'Hard wrap for everyone working on the project ([Hard wrap](#wrap-modes)). Not set: each person’s own setting.',
+    labels: { fill: 'Hard wrap: fill to the column', sentence: 'Hard wrap: one sentence per line', soft: 'Soft wrap' },
+    help: 'Wrapping for everyone working on the project: hard wrap puts line breaks into the files, soft wrap only shows long lines on several rows ([Wrapping: hard or soft](#wrap-modes)). Not set: each person’s own setting.',
   },
-  { table: 'wrap', key: 'column', label: 'Fill column', kind: 'integer', min: 1, help: 'The fill column, in characters (wide characters count as two), indentation included.' },
+  { table: 'wrap', key: 'column', label: 'Fill column', kind: 'integer', min: 1, help: 'The fill column, in characters (wide characters count as two), indentation included: where hard wrap breaks lines, and where soft wrap starts a new row on screen.' },
   { table: 'wrap', key: 'indent', label: 'Indentation', kind: 'integer', min: 0, help: 'Spaces for each level of nesting. `0` leaves existing indentation as it is.' },
   {
     table: 'wrap',
@@ -201,7 +203,8 @@ export function parseProjectToml(text: string): { settings: ProjectFileSettings;
   if (wrap !== undefined && !isObj(wrap)) bad('wrap', wrap, 'a table');
   if (isObj(wrap)) {
     s.wrap.table = wrap;
-    if (wrap.mode !== undefined) oneOf(wrap.mode, WRAP_MODES) ? (s.wrap.mode = wrap.mode) : bad('wrap.mode', wrap.mode, WRAP_MODES.join(' | '));
+    if (wrap.mode === 'off') s.wrap.mode = 'soft';
+    else if (wrap.mode !== undefined) oneOf(wrap.mode, WRAP_MODES) ? (s.wrap.mode = wrap.mode) : bad('wrap.mode', wrap.mode, WRAP_MODES.join(' | '));
     if (wrap.column !== undefined) {
       if (typeof wrap.column === 'number' && Number.isInteger(wrap.column) && wrap.column >= 1) s.wrap.column = wrap.column;
       else bad('wrap.column', wrap.column, 'a positive integer');
@@ -369,16 +372,23 @@ export function effectiveBuild(
   programs: boolean,
   outside: readonly string[] | 'any' = [],
   figures = true,
+  platform: NodeJS.Platform = process.platform,
 ): { build: BuildSettings; warnings: string[]; wantsPrograms?: string } {
   const warnings: string[] = [];
   let shellEscape = file.build.shellEscape;
   let wantsPrograms: string | undefined;
-  if (shellEscape === 'full' && !programs) {
+  if (shellEscape === 'full' && nativeProgramsUnavailable(platform)) {
+    // Windows: no program installed on the computer is started, grant or not (texdist
+    // nativeProgramsUnavailable), so no grant is offered either.
+    shellEscape = 'restricted';
+    warnings.push(`${PROJECT_FILE} asks for full shell escape, which runs programs installed on the computer; TeXforge does not run such programs on Windows yet, so the project is typeset with "restricted"`);
+  } else if (shellEscape === 'full' && !programs) {
     shellEscape = 'restricted';
     warnings.push(`${PROJECT_FILE} asks for full shell escape, which needs this project to be allowed to run programs (Project menu); using "restricted"`);
     wantsPrograms = `${PROJECT_FILE} asks for full shell escape. Until you allow it, the project is typeset with restricted shell escape, which refuses any command not on TeX Live’s list.`;
   }
-  const build: BuildSettings = { shellEscape, bibliography: file.build.bibliography, date: 'today', nativePrograms: programs };
+  const nativePrograms = programs && !nativeProgramsUnavailable(platform);
+  const build: BuildSettings = { shellEscape, bibliography: file.build.bibliography, date: 'today', nativePrograms };
   // Files outside the project: anything (the user setting `outsideFiles: allow`, the default), or
   // what the user allowed (outside.ts); from main, never the project.
   if (outside === 'any') build.outside = 'any';

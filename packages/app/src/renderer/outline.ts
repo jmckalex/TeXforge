@@ -8,7 +8,7 @@
  */
 
 import type { FileId, Structure } from '@texforge/protocol';
-import type { WrapSummary } from '../shared/api.ts';
+import type { WrapMode, WrapSummary } from '../shared/api.ts';
 
 export type OutlineEntry = Structure['outline'][number];
 
@@ -62,10 +62,13 @@ export function headingText(title: string): { full: string; bare: string } {
   return { full, bare };
 }
 
-/** The wrap settings in force: each key the project's `[wrap]` table sets, else the user's default. */
-export function effectiveWrap(project: Pick<WrapSummary, 'table'> | null, user: { mode: 'fill' | 'sentence' | 'off'; column: number }): { mode: 'fill' | 'sentence' | 'off'; column: number } {
+/**
+ * The wrap settings in force: each key the project's `[wrap]` table sets, else the user's default
+ * (`"off"`, soft wrap's earlier name, read as `soft`); `project`: whether the mode is the project's.
+ */
+export function effectiveWrap(project: Pick<WrapSummary, 'table'> | null, user: { mode: WrapMode; column: number }): { mode: WrapMode; column: number; project: boolean } {
   const t = project?.table ?? {};
-  const mode = t.mode === 'fill' || t.mode === 'sentence' || t.mode === 'off' ? t.mode : user.mode;
+  const own = t.mode === 'off' ? 'soft' : t.mode === 'fill' || t.mode === 'sentence' || t.mode === 'soft' ? t.mode : null;
   const column = typeof t.column === 'number' && t.column >= 1 ? t.column : user.column;
-  return { mode, column };
+  return { mode: own ?? user.mode, column, project: own !== null };
 }

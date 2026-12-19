@@ -62,6 +62,8 @@ export class ProjectSettingsManager {
   readonly #shown = new Map<number, ProjectInfo | null>();
   /** Project window id → documents given an engine row with *Add a file…* (project-form.ts), while the window is open. */
   readonly #added = new Map<number, Set<string>>();
+  /** Project window id → the setting to focus when its form is next sent (`open`'s `focus`). */
+  readonly #focus = new Map<number, string>();
   /** One change at a time: each reads the file the last one wrote. */
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -109,10 +111,16 @@ export class ProjectSettingsManager {
     return w && !w.isDestroyed() ? w : null;
   }
 
-  /** Open the project window's settings, or bring them to the front. Nothing without a project. */
-  open(record: WindowRecord): BrowserWindow | null {
+  /**
+   * Open the project window's settings, or bring them to the front, with the keyboard focus on
+   * the setting `focus` (a field's id, such as `wrap.column`) if given. Nothing without a project.
+   */
+  open(record: WindowRecord, focus?: string): BrowserWindow | null {
     if (!record.project) return null;
+    if (focus) this.#focus.set(record.id, focus);
+    else this.#focus.delete(record.id);
     const existing = this.of(record);
+    if (existing && focus) void this.#push(record);
     if (existing) {
       if (!this.#o.windows.headless) {
         existing.show();
@@ -222,7 +230,9 @@ export class ProjectSettingsManager {
     const [text, documents] = await Promise.all([readWhole(p.root, PROJECT_FILE).catch(() => null), this.#documents(p.root)]);
     const added = [...(this.#added.get(parent.id) ?? [])];
     const { model, fileProblem } = projectForm({ text, documents, info: p, user: this.#o.settings.get(), added });
-    return { model, name: p.name, fileExists: text !== null, ...(fileProblem ? { fileProblem } : {}), mac: process.platform === 'darwin' };
+    const focus = this.#focus.get(parent.id);
+    this.#focus.delete(parent.id);
+    return { model, name: p.name, fileExists: text !== null, ...(fileProblem ? { fileProblem } : {}), mac: process.platform === 'darwin', ...(focus ? { focus } : {}) };
   }
 
   async #push(parent: WindowRecord): Promise<void> {

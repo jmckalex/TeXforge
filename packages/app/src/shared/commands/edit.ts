@@ -29,6 +29,15 @@ export const EDIT_COMMANDS: Command[] = [
     detail: 'Give the cursor’s line, or every line of the selection, the indentation hard wrap gives it, as AUCTeX’s Tab does',
   },
   {
+    // Emacs's unfill; no default key. The whole file: Select All first (or, switching to soft
+    // wrap, the notice's Unwrap button)
+    id: 'edit.unwrap-paragraphs',
+    title: 'Unwrap Paragraphs',
+    run: 'editor',
+    menu: { menu: 'Edit', after: 'rewrap-file' },
+    detail: 'Join the lines of the paragraph at the cursor, or of each paragraph in the selection, into one line; breaks after a comment or \\\\, kept breaks, items and environments stay',
+  },
+  {
     id: 'edit.toggle-comment',
     title: 'Toggle Comment',
     run: 'editor',

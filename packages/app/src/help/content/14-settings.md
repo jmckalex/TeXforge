@@ -4,7 +4,7 @@ Your own preferences are kept in TeXforge’s settings file, `settings.json`, in
 
 ## The Settings window {#settings-window}
 
-[[TeXforge → Settings…]] (on Windows and Linux, Help → Settings…) opens the Settings window: the settings in the table below, by section (Editor, Hard Wrap, Window, Snippets and Scripts, General), each with what it does. All but `tree.choice`, which changes nothing yet, and your keys for commands, which the Keyboard Shortcuts page changes ([Changing a key](#changing-a-key)).
+[[TeXforge → Settings…]] (on Windows and Linux, Help → Settings…) opens the Settings window: the settings in the table below, by section (Editor, Wrapping, Window, Snippets and Scripts, General), each with what it does. All but `tree.choice`, which changes nothing yet, and your keys for commands, which the Keyboard Shortcuts page changes ([Changing a key](#changing-a-key)).
 
 ![The Settings window](settings)
 

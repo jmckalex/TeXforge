@@ -8,7 +8,9 @@
  * runs here without a grant (docs/03, "Programs outside the sandbox"): a `NativeGrant`, which only
  * `nativeProgramsGrant` makes, from `BuildSettings.nativePrograms` (the user's per-project
  * permission, kept outside the project by the application). Both runners throw
- * `NativeProgramsRefused` without one, whoever calls them, before anything is created or started.
+ * `NativeProgramsRefused` without one, whoever calls them, before anything is created or started;
+ * on a platform where the containment below is not there (Windows: `nativeProgramsUnavailable`)
+ * they throw `NativeProgramsUnavailable`, grant or not.
  * The policy (shell/policy.ts) further decides which programs, with which arguments, may run.
  * Here we also make sure that nothing a program leaves behind is taken in except plain files
  * inside the scratch directory: a symbolic link it creates is refused, not followed.
@@ -52,7 +54,37 @@ export class NativeProgramsRefused extends Error {
   }
 }
 
+/**
+ * Why programs installed on the computer are never started on this platform, whatever the grant,
+ * or null where they may be (with the grant). The containment the grant relies on is the same
+ * code on macOS and Linux (POSIX: a program and all it starts are one process group, killed
+ * whole at the time limit; arguments passed without a shell). On Windows it is not there yet: a
+ * program stopped at the time limit leaves the programs it started running (no process group),
+ * `full`'s commands would go through cmd.exe, whose quoting the runner does not do, and none of
+ * it has been tried on Windows. Until it is, Windows refuses (handover/win-linux.md).
+ */
+export function nativeProgramsUnavailable(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform === 'win32') return NATIVE_PROGRAMS_UNAVAILABLE_WINDOWS;
+  return null;
+}
+
+/** The reason `nativeProgramsUnavailable` gives on Windows, the end of a sentence naming the program. */
+export const NATIVE_PROGRAMS_UNAVAILABLE_WINDOWS =
+  'is a program installed on this computer, and TeXforge does not run such programs on Windows yet (BibTeX, makeindex, kpsewhich, latexminted and TikZ’s figures, which TeXforge runs itself, work)';
+
+/** A native program was asked for on a platform where none is started (`nativeProgramsUnavailable`). */
+export class NativeProgramsUnavailable extends Error {
+  readonly program: string;
+  constructor(program: string, why: string) {
+    super(`refusing to start ${program}: it ${why}`);
+    this.name = 'NativeProgramsUnavailable';
+    this.program = program;
+  }
+}
+
 function requireGrant(req: NativeRunRequest): void {
+  const unavailable = nativeProgramsUnavailable();
+  if (unavailable) throw new NativeProgramsUnavailable(req.program, unavailable);
   if (!isNativeGrant(req.grant)) throw new NativeProgramsRefused(req.program);
 }
 

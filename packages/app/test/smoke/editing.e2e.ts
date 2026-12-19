@@ -11,7 +11,7 @@
  *   kept breaks  Return inside a paragraph ends the line with a tab, drawn ↵; Option-Q keeps that
  *                break and fills the rest; text typed after the ↵ goes before it; Backspace at the
  *                start of the next line takes it; Edit → Keep Line Break marks and unmarks; Project →
- *                Hard Wrap → Keep Typed Line Breaks turns it off and on (settings.json).
+ *                Wrap → Keep Typed Line Breaks turns it off and on (settings.json).
  *   tab          Tab re-indents as AUCTeX's does (editor.tabReindents, on by default): a mis-indented
  *                \item goes to its list's level and the cursor from its indentation to its text; an
  *                item's continuation goes one step in, the cursor staying with the text; with a
@@ -22,11 +22,18 @@
  *                deeper (brace indentation, on by default), the text after its `}` back at the
  *                paragraph's level, the same as Rewrap Paragraph gives; a line inside it has the
  *                soft wrap's hanging indent as wide as its own.
- *   soft wrap    On by default: a long indented line takes several rows and nothing scrolls
- *                sideways; its later rows start under its text (the hanging indent), a click in
- *                that indent and ⌘← / ↓ work by rows; View → Soft Wrap turns it off (one row, a
- *                sideways scroll, settings.json) and on again; the text is the same, and so is
- *                the file once saved.
+ *   long lines   In every mode a long line takes several rows and nothing scrolls sideways; an
+ *                \item line's later rows start one step in from it (the hanging indent), a click
+ *                in that indent and ⌘← / ↓ work by rows; soft wrap from the header's menu bounds
+ *                the rows at the fill column in a pane wider than it, and offers to unwrap the
+ *                file; the text is the same, and so is the file once saved.
+ *   unwrap       Edit → Unwrap Paragraphs joins the paragraph at the cursor, then a selection's
+ *                lines, each one step of Undo; with hard wrap on its notice says typing breaks
+ *                them again and offers soft wrap, which offers to unwrap the whole file.
+ *   question     The first time hard wrap breaks a typed line, a notice asks once: Keep Hard Wrap
+ *                is remembered (editor.wrapChoice) and not asked again; Switch to Soft Wrap sets
+ *                editor.wrap.mode and offers to unwrap the paragraph just wrapped; never asked in a
+ *                project that sets its mode, nor once the user has changed the mode.
  *
  *   npm run e2e:editing -w @texforge/app
  */
@@ -176,7 +183,7 @@ test('kept breaks: Return marks the break (↵), Option-Q keeps it, typing and B
   assert.equal(await a.page.locator('.cm-tf-keptBreak').count(), 0);
 });
 
-test('Edit → Keep Line Break, and Project → Hard Wrap → Keep Typed Line Breaks', async () => {
+test('Edit → Keep Line Break, and Project → Wrap → Keep Typed Line Breaks', async () => {
   const firstLine = async (): Promise<string> => (await text()).split('\n').find((l) => l.startsWith('The 1957'))!;
   await cursorAt((await text()).indexOf('The 1957'));
   await a.clickMenu('cmd:edit.keep-line-break');
@@ -357,7 +364,7 @@ test('Tab re-indents as AUCTeX does: the cursor to the text, every line of a sel
   assert.equal(await text(), start, 'undone');
 });
 
-test('soft wrap: a long line on several rows under its text, no sideways scroll; View → Soft Wrap turns it off and on, the text unchanged', async () => {
+test('long lines: several rows in every mode, an item’s one step in, no sideways scroll; soft wrap bounds them at the fill column, the text unchanged', async () => {
   const p = a.page;
   const start = await text();
   const from = start.indexOf(LONG_ITEM);
@@ -382,8 +389,10 @@ test('soft wrap: a long line on several rows under its text, no sideways scroll;
       };
     }, [from, to] as const);
 
-  assert.equal((await a.menuItem('cmd:view.soft-wrap'))?.checked, true, 'on by default');
-  assert.equal(await ed(p, (e) => e.config().softWrap), true);
+  // hard wrap (the settings' fill mode): its long lines are drawn on several rows too; there is
+  // no switch of soft wrap apart from the mode any more
+  assert.equal((await ed(p, (e) => e.wrap())).mode, 'fill');
+  assert.equal(await a.menuItem('cmd:view.soft-wrap'), null, 'no View → Soft Wrap');
   // scrolled to it: the line before it drawn too (the cursor's line is drawn wherever the view
   // is); asked again while the window settles after opening, which can put the view back
   const inView = (): Promise<boolean> =>
@@ -401,7 +410,14 @@ test('soft wrap: a long line on several rows under its text, no sideways scroll;
   assert.ok(on.height > 2.5 * on.row, `the item takes several rows (${on.height} against a row of ${on.row})`);
   assert.ok(on.scrollWidth <= on.clientWidth, `nothing scrolls sideways (${on.scrollWidth} in ${on.clientWidth})`);
   assert.ok(on.hang, 'the item has its hanging indent');
-  assert.ok(Math.abs(on.rowX - on.textX) < 1, `its second row starts under its text (${on.rowX} against ${on.textX})`);
+  // an \item line's rows hang one indentation step (two columns) in from its \item, as hard wrap
+  // indents an item's continuation lines
+  const ch = await p.getByTestId('editor-text').evaluate((el, f) => {
+    type Assist = { coords(pos: number): { x: number; y: number } | null };
+    const assist = (el as HTMLElement & { texforgeAssist: Assist }).texforgeAssist;
+    return assist.coords(f + 3)!.x - assist.coords(f + 2)!.x;
+  }, from);
+  assert.ok(Math.abs(on.rowX - on.textX - 2 * ch) < 1, `its second row starts two columns in from \\item (${on.rowX} against ${on.textX}, ${ch} a column)`);
   assert.ok(on.row2 > from + 2 && on.row2 < to);
 
   // a click in the indent of the second row puts the cursor at that row's start
@@ -423,25 +439,46 @@ test('soft wrap: a long line on several rows under its text, no sideways scroll;
   const down = await cursor();
   assert.ok(down > from + 4 && down < to, `↓ stays in the line, a row lower (${down})`);
 
-  // View → Soft Wrap: off, written to settings.json; the line is one row and scrolls sideways
-  await a.clickMenu('cmd:view.soft-wrap');
-  await waitUntil('written to settings.json', async () => JSON.parse(await readFile(path.join(a.userData, 'settings.json'), 'utf8')).editor?.softWrap === false, 5000);
-  await waitUntil('the editor follows', async () => (await ed(p, (e) => e.config().softWrap)) === false, 5000);
-  await waitUntil('the menu says off', async () => (await a.menuItem('cmd:view.soft-wrap'))?.checked === false, 5000);
+  // soft wrap for this session (the header's menu): in a pane wider than the fill column the rows
+  // break at the column, not at the pane's edge; the text is unchanged
+  const size = await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentSize());
+  await a.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 820), size[0]! + 1400);
+  await sleep(500);
+  /** The rightmost a character of the item reaches, from its line's left edge, in columns. */
+  const reach = (): Promise<number> =>
+    p.getByTestId('editor-text').evaluate((el, [f, t]) => {
+      type Assist = { coords(pos: number): { x: number; y: number } | null };
+      const assist = (el as HTMLElement & { texforgeAssist: Assist }).texforgeAssist;
+      const w = assist.coords(f + 3)!.x - assist.coords(f + 2)!.x;
+      const x0 = assist.coords(f)!.x;
+      let max = 0;
+      for (let q = f; q < t; q += 3) max = Math.max(max, assist.coords(q)?.x ?? 0);
+      return (max - x0) / w;
+    }, [from, to] as const);
+  await p.getByTestId('editor-text').evaluate((el, x) => (el as HTMLElement & { texforgeAssist: { show(pos: number): void } }).texforgeAssist.show(x), from);
   await sleep(300);
-  const off = await geometry();
-  assert.ok(off.height < 1.5 * off.row, `one row (${off.height} against ${off.row})`);
-  assert.ok(off.scrollWidth > off.clientWidth, 'the line scrolls sideways');
-  assert.equal(off.hang, false, 'no hanging indent without soft wrap');
+  const hardReach = await reach();
+  assert.ok(hardReach > 100, `hard wrap: a line it cannot break reaches the pane’s edge (${hardReach} columns)`);
+  await p.getByTestId('editor-wrap-mode').selectOption('soft');
+  await waitUntil('soft wrap in force', async () => (await ed(p, (e) => e.wrap())).mode === 'soft', 5000);
+  // switching to soft wrap offers to unwrap the file shown (its paragraphs have line breaks)
+  const offer = p.locator('[data-testid="notice"][data-id="wrap-soft"]');
+  await offer.waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await offer.innerText(), /Soft wrap is on/);
+  assert.equal(await offer.getByTestId('wrap-unwrap-file').innerText(), 'Unwrap main.tex');
+  await offer.getByTestId('wrap-leave').click();
+  await offer.waitFor({ state: 'detached', timeout: 5000 });
+  await sleep(300);
+  const softReach = await reach();
+  assert.ok(softReach <= 81 && softReach > 60, `soft wrap: rows end by the fill column, 80 (${softReach} columns)`);
   assert.equal(await text(), start, 'the text is as it was');
-
-  // on again
-  await a.clickMenu('cmd:view.soft-wrap');
-  await waitUntil('on in settings.json', async () => JSON.parse(await readFile(path.join(a.userData, 'settings.json'), 'utf8')).editor?.softWrap === true, 5000);
-  await waitUntil('the editor follows', async () => (await ed(p, (e) => e.config().softWrap)) === true, 5000);
+  // back to the settings' mode, and the window's size
+  await p.getByTestId('editor-wrap-mode').selectOption('project');
+  await waitUntil('hard wrap again', async () => (await ed(p, (e) => e.wrap())).mode === 'fill', 5000);
+  await a.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), size);
   await sleep(300);
   const again = await geometry();
-  assert.ok(again.height > 2.5 * again.row && again.scrollWidth <= again.clientWidth && again.hang, 'wrapped again');
+  assert.ok(again.height > 2.5 * again.row && again.scrollWidth <= again.clientWidth && again.hang, 'still on several rows');
   assert.equal(await text(), start, 'the text is as it was');
 
   // saved: the file holds the text as it was, its long line whole
@@ -449,4 +486,166 @@ test('soft wrap: a long line on several rows under its text, no sideways scroll;
   const file = path.join(tmp, 'paper', 'main.tex');
   await waitUntil('saved', async () => (await readFile(file, 'utf8')) === start, 10_000);
   assert.ok((await readFile(file, 'utf8')).includes(`\n${LONG_ITEM}\n`), 'the long line is one line in the file');
+});
+
+test('Edit → Unwrap Paragraphs: the paragraph at the cursor, then a selection, one step of Undo each; with hard wrap on, the notice offers soft wrap, which offers the whole file', async () => {
+  const p = a.page;
+  const notice = (id: string) => p.locator(`[data-testid="notice"][data-id="${id}"]`);
+  const start = await text();
+  const lines = start.split('\n');
+  // the paragraph at the cursor (as the tests before left it): its lines joined, one blank between
+  const first = lines.findIndex((l) => l.startsWith('The 1957'));
+  let last = first;
+  while (lines[last + 1] !== '' && !lines[last + 1]!.startsWith('\\begin')) last++;
+  assert.ok(last > first, 'the paragraph is on several lines');
+  const joined = lines.slice(first, last + 1).map((l) => l.trim()).join(' ');
+  await cursorAt(start.indexOf('famous'));
+  await a.clickMenu('cmd:edit.unwrap-paragraphs');
+  await waitUntil('unwrapped', async () => (await text()) !== start, 5000);
+  assert.equal(await text(), [...lines.slice(0, first), joined, ...lines.slice(last + 1)].join('\n'));
+  const told = notice('wrap-unwrap');
+  await told.waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await told.innerText(), new RegExp(`Unwrapped 1 paragraph \\(${last - first} line breaks? taken out\\)\\. Hard wrap is on, so typing in them will break their lines again\\.`));
+  assert.equal(await told.getByTestId('unwrap-switch-soft').count(), 1, 'offers soft wrap');
+  await p.keyboard.press('Meta+z');
+  await waitUntil('one step of Undo', async () => (await text()) === start, 5000);
+
+  // a selection: the lines it touches, no others
+  const i = lines.findIndex((l) => l.includes('A second item'));
+  assert.ok(lines[i + 1]!.includes('whose text goes on.'));
+  const from = start.indexOf('A second item');
+  await ed(p, (e, x: [number, number]) => e.select(x[0], x[1]), [from, start.indexOf('goes on.') + 3]);
+  await p.getByTestId('editor-text').focus();
+  await a.clickMenu('cmd:edit.unwrap-paragraphs');
+  await waitUntil('the selection unwrapped', async () => (await text()) !== start, 5000);
+  const after = (await text()).split('\n');
+  assert.equal(after[i], '\\item A second item whose text goes on.');
+  assert.deepEqual([...after.slice(0, i), ...after.slice(i + 1)], [...lines.slice(0, i), ...lines.slice(i + 2)], 'no other line changed');
+  await p.keyboard.press('Meta+z');
+  await waitUntil('undone', async () => (await text()) === start, 5000);
+
+  // the notice's Switch to Soft Wrap: the user's mode; then the offer to unwrap the whole file
+  await cursorAt(start.indexOf('famous'));
+  await a.clickMenu('cmd:edit.unwrap-paragraphs');
+  await told.getByTestId('unwrap-switch-soft').waitFor({ state: 'visible', timeout: 5000 });
+  const unwrappedOne = await text();
+  await told.getByTestId('unwrap-switch-soft').click();
+  await waitUntil('soft wrap in settings.json', async () => JSON.parse(await readFile(path.join(a.userData, 'settings.json'), 'utf8')).editor?.wrap?.mode === 'soft', 5000);
+  await waitUntil('soft wrap in force', async () => (await ed(p, (e) => e.wrap())).mode === 'soft', 5000);
+  const offer = notice('wrap-soft');
+  await offer.waitFor({ state: 'visible', timeout: 5000 });
+  await offer.getByTestId('wrap-unwrap-file').click();
+  await waitUntil('the file unwrapped', async () => (await text()) !== unwrappedOne, 5000);
+  const whole = await text();
+  assert.ok(whole.includes('Quoted line one. Quoted line two.'), 'another paragraph joined');
+  // (lines are indented as a fill indents them: the item at its list's level)
+  assert.ok(whole.includes(`\n${LONG_ITEM.trim()}\n`), 'the long item on its one line');
+  await notice('wrap-unwrap').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await notice('wrap-unwrap').innerText(), /^Unwrapped \d+ paragraphs? \(\d+ line breaks? taken out\)\.$/m, 'with soft wrap: no warning');
+  await p.getByTestId('editor-text').focus();
+  await p.keyboard.press('Meta+z');
+  await waitUntil('the whole file undone in one step', async () => (await text()) === unwrappedOne, 5000);
+  await p.keyboard.press('Meta+z');
+  await waitUntil('and the paragraph', async () => (await text()) === start, 5000);
+  // back to hard wrap for what follows
+  await p.evaluate(() => (window as unknown as { texforge: { settings: { set(x: unknown): Promise<unknown> } } }).texforge.settings.set({ editor: { wrap: { mode: 'fill' } } }));
+  await waitUntil('hard wrap again', async () => (await ed(p, (e) => e.wrap())).mode === 'fill', 5000);
+});
+
+/** A line a little shorter than the fill column: typing a few words at its end makes hard wrap break it. */
+const SHORT_OF_COLUMN = 'A line of running text that stops a little short of the fill column.';
+
+/** An app of its own, the first-wrap question not answered (askWrap), on a small paper; `toml`: its .texforge.toml. */
+async function unasked(name: string, toml?: string): Promise<App> {
+  const dir = path.join(tmp, name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'main.tex'), ['\\documentclass{article}', '\\begin{document}', SHORT_OF_COLUMN, '', '\\end{document}', ''].join('\n'));
+  if (toml) await writeFile(path.join(dir, '.texforge.toml'), toml);
+  const app = await App.launch({ userData: path.join(tmp, `user-data-${name}`), askWrap: true, settings: { editor: { autosave: 'off', spellcheck: false } } });
+  await app.path('open-folder', dir);
+  await app.clickMenu('open-folder');
+  await waitUntil('main.tex on screen', async () => (await ed(app.page, (e) => e.file()).catch(() => null)) === 'main.tex', 60_000);
+  return app;
+}
+
+/** Type words at the end of a line until hard wrap has broken it (the text has one line more). */
+async function typeUntilBroken(app: App, needle: string, words: string): Promise<void> {
+  const t = await ed(app.page, (e) => e.text());
+  const lines = t.split('\n').length;
+  await ed(app.page, (e, x: number) => e.select(x), t.indexOf(needle) + needle.length);
+  await app.page.getByTestId('editor-text').focus();
+  await app.page.keyboard.type(words, { delay: 15 });
+  await waitUntil('hard wrap broke the line', async () => (await ed(app.page, (e) => e.text())).split('\n').length > lines, 5000);
+}
+
+const settingsOf = async (app: App): Promise<{ editor: { wrap: { mode: string }; wrapChoice?: string } }> => JSON.parse(await readFile(path.join(app.userData, 'settings.json'), 'utf8'));
+
+test('the first-wrap question: asked once; Keep Hard Wrap is remembered and not asked again', async () => {
+  const app = await unasked('question-keep');
+  try {
+    const q = app.page.locator('[data-testid="notice"][data-id="wrap-question"]');
+    await typeUntilBroken(app, 'fill column.', ' And a few more words.');
+    await q.waitFor({ state: 'visible', timeout: 5000 });
+    assert.match(await q.innerText(), /Hard wrap just started a new line/);
+    assert.equal(await ed(app.page, (e) => e.wrapMark()), 4, 'the line hard wrap began is marked');
+    assert.equal(await q.getByTestId('wrap-about').count(), 1, 'a way to the help');
+    await q.getByTestId('wrap-keep-hard').click();
+    await waitUntil('remembered', async () => (await settingsOf(app)).editor.wrapChoice === 'hard', 5000);
+    assert.equal((await settingsOf(app)).editor.wrap.mode, 'fill');
+    assert.equal(await ed(app.page, (e) => e.wrapMark()), null, 'the mark gone');
+    await typeUntilBroken(app, 'more words.', ' Then still more words, enough to need yet another line at the fill column.');
+    await sleep(1000);
+    assert.equal(await q.count(), 0, 'not asked again');
+  } finally {
+    await app.close();
+  }
+});
+
+test('the first-wrap question: Switch to Soft Wrap sets the mode and offers to unwrap the paragraph just wrapped', async () => {
+  const app = await unasked('question-soft');
+  try {
+    const q = app.page.locator('[data-testid="notice"][data-id="wrap-question"]');
+    await typeUntilBroken(app, 'fill column.', ' And a few more words.');
+    await q.getByTestId('wrap-switch-soft').click();
+    await waitUntil('soft wrap in settings.json', async () => {
+      const s = await settingsOf(app);
+      return s.editor.wrap.mode === 'soft' && s.editor.wrapChoice === 'soft';
+    }, 5000);
+    await waitUntil('soft wrap in force', async () => (await ed(app.page, (e) => e.wrap())).mode === 'soft', 5000);
+    const offer = app.page.locator('[data-testid="notice"][data-id="wrap-soft"]');
+    await offer.getByTestId('wrap-unwrap-marked').click();
+    await waitUntil('the paragraph on one line again', async () => (await ed(app.page, (e) => e.text())).includes(`${SHORT_OF_COLUMN} And a few more words.\n`), 5000);
+    assert.equal(await ed(app.page, (e) => e.wrapMark()), null);
+    // soft wrap: typing breaks nothing
+    const before = (await ed(app.page, (e) => e.text())).split('\n').length;
+    await app.page.keyboard.type(' Typing on with soft wrap puts no line break into the file, however long the line.', { delay: 5 });
+    await sleep(300);
+    assert.equal((await ed(app.page, (e) => e.text())).split('\n').length, before);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the first-wrap question: not asked in a project that sets its mode, nor once the user has changed the mode', async () => {
+  const app = await unasked('question-project', '[wrap]\nmode = "fill"\n');
+  try {
+    const q = app.page.locator('[data-testid="notice"][data-id="wrap-question"]');
+    await typeUntilBroken(app, 'fill column.', ' And a few more words.');
+    await sleep(1000);
+    assert.equal(await q.count(), 0, 'the project chose');
+    assert.equal((await settingsOf(app)).editor.wrapChoice, undefined, 'nothing remembered');
+    // the user changes the mode (as the Settings window does) and back: that is a choice made
+    const set = (mode: string) => app.page.evaluate((m) => (window as unknown as { texforge: { settings: { set(x: unknown): Promise<unknown> } } }).texforge.settings.set({ editor: { wrap: { mode: m } } }), mode);
+    await set('sentence');
+    await set('fill');
+    await waitUntil('the choice recorded', async () => (await settingsOf(app)).editor.wrapChoice === 'set', 5000);
+    // the project no longer sets the mode: the user's setting decides, and still no question
+    await writeFile(path.join(tmp, 'question-project', '.texforge.toml'), '[wrap]\ncolumn = 80\n');
+    await waitUntil('the project’s mode gone', async () => !(await app.page.getByTestId('editor-wrap-mode').evaluate((e) => (e as HTMLSelectElement).selectedOptions[0]?.textContent ?? '')).includes('project'), 5000);
+    await typeUntilBroken(app, 'more words.', ' Then still more words, enough to need yet another line at the fill column.');
+    await sleep(1000);
+    assert.equal(await q.count(), 0, 'the user chose');
+  } finally {
+    await app.close();
+  }
 });

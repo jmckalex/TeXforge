@@ -3,6 +3,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -25,6 +26,22 @@ describe('foldersFromArgv', () => {
   it('packaged, every positional argument is a candidate; relative paths resolve against cwd', () => {
     expect(foldersFromArgv(['TeXforge', '.'], true, dir)).toEqual([dir]);
     expect(foldersFromArgv(['TeXforge', '/no/such/folder'], true)).toEqual([]);
+  });
+
+  it('macOS: a file is dropped (Finder sends files as open-file events)', () => {
+    expect(foldersFromArgv(['TeXforge', path.join(dir, 'file.tex')], true, dir, 'darwin')).toEqual([]);
+  });
+
+  it('Windows and Linux: a file opens its folder, each folder once', () => {
+    const file = path.join(dir, 'file.tex');
+    for (const platform of ['linux', 'win32'] as const) expect(foldersFromArgv(['texforge', file, dir], true, dir, platform)).toEqual([dir]);
+  });
+
+  it("Linux: a file:// URL (a desktop entry's %U) is a path; on Windows it is not taken (a host would make it a network path)", () => {
+    const url = pathToFileURL(path.join(dir, 'file.tex')).href;
+    expect(foldersFromArgv(['texforge', url], true, dir, 'linux')).toEqual([dir]);
+    expect(foldersFromArgv(['texforge', 'file:///no/such/file.tex', 'file://host/%%'], true, dir, 'linux')).toEqual([]);
+    expect(foldersFromArgv(['texforge', url], true, dir, 'win32')).toEqual([]);
   });
 });
 

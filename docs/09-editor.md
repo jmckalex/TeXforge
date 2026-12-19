@@ -11,10 +11,14 @@ changed comma as a changed paragraph, merges conflict on every concurrent
 edit, and `git blame` is useless. The remedy is real line breaks in the file,
 maintained by the editor.
 
-The editor's own soft wrap (§7, "Soft wrap") is something else: a view of
-lines longer than the pane, broken at its edge, that never changes the text.
-It complements hard wrap (a file from elsewhere, a line hard wrap leaves
-alone, a pane narrower than the column) and both may be on at once.
+Wrapping is one choice (2026-12-19, for 0.7.2): hard wrap, this document's
+subject, which puts line breaks into the file (`fill` or `sentence`), or soft
+wrap (`soft`; §7, "Long lines on screen"), which puts none in and shows a long
+line on several rows, bounded by the fill column. In every mode a line longer
+than the pane is drawn on several rows, so that nothing scrolls sideways (a
+line hard wrap cannot break, a file it leaves alone, a pane narrower than the
+column). *Edit → Unwrap Paragraphs* (§4.2) joins a paragraph's lines, for a
+file brought from hard wrap to soft.
 
 Three guarantees:
 
@@ -44,8 +48,10 @@ abbreviations = ["approx."]  # extra abbreviations whose full stop never ends a 
 ```
 
 The values above are the defaults, except that `protect` and `abbreviations`
-are empty. `mode = "off"` means the wrapper changes nothing at all, not even
-indentation. In the app the user's `editor.wrap` settings stand in for a key
+are empty. `mode = "soft"` means the wrapper changes nothing at all, not even
+indentation, and the editor wraps long lines on screen only. `"off"`, its name
+before 0.7.2, is read as `"soft"` without a warning (here and in the user's
+`editor.wrap.mode`), and no file is rewritten for it. In the app the user's `editor.wrap` settings stand in for a key
 the project does not set (`editor.wrap.braceIndent`, `editor.wrap.itemIndent`
 for the two indentation keys), key by key (11-app-shell.md §4).
 
@@ -493,7 +499,7 @@ blanks breakable) the two re-fills are identical.
   text; a blank line gets the indentation of where it is. Lines the wrapper
   leaves alone (protected and verbatim regions, frozen lines, a paragraph
   whose braces do not balance, §3.3) keep theirs;
-  where every line is such a line, or hard wrap is off (`mode = "off"`
+  where every line is such a line, or soft wrap is chosen (`mode = "soft"`
   changes nothing, as for Re-wrap) or the file is refused (§3.0), Tab indents
   by a unit, as it did before. Not a typed edit (user event `indent`): the
   filter does not rewrap after it, and it is one undo step. Shift-Tab indents
@@ -514,9 +520,9 @@ blanks breakable) the two re-fills are identical.
   types œ) and never looks up `Alt-q`, so the editor takes Option-Q and
   Shift-Option-Q itself, by the letter's key code, and types nothing; the
   menu item would otherwise re-wrap after the page had typed œ.
-- A dashed ruler at `column` in fill mode. With soft wrap on it is drawn only
-  while the column is inside the text's width: past it, it would only widen
-  the scroller.
+- A dashed ruler at `column` in every mode (hard wrap's column, soft wrap's
+  bound), drawn only while the column is inside the text's width: past it,
+  lines break at the pane's edge and the ruler would only widen the scroller.
 - CodeMirror's history makes the selection of a redo by mapping the
   selection before the event through its changes, and maps a range by moving
   its start forward and its end back. When the user typed over a selection
@@ -561,9 +567,32 @@ Offsets are UTF-16 code units, as in CodeMirror. Reading `.texforge.toml` and
 uses Node.
 
 ```
-tf fmt [--check] [--mode fill|sentence|off] [--column N] [--indent N]
-       [--no-brace-indent] [--item-indent hanging|nested] files…
+tf fmt [--check] [--mode fill|sentence|soft] [--column N] [--indent N]
+       [--no-brace-indent] [--item-indent hanging|nested] [--unwrap] files…
 ```
+
+`--mode soft` (or `off`, its earlier name) changes nothing. `--unwrap` joins
+each paragraph's lines into one, whatever the mode: the wrap package's
+`unwrap`, a fill with no column limit (`unwrapSettings`, `NO_COLUMN`), so it
+keeps every break a fill keeps (after a comment, `\\`, a control space or a
+blank-delimited `\verb`, kept-break tabs when `keepMarkedBreaks` is on, blank
+lines, structural and `\item` lines, protected regions) and indents as a fill
+does. Its result is checked with the oracle and refused whole if it differs
+(golden file `20-unwrap.txt`; properties in `properties.test.ts`: never
+refused on generated text, equivalent, idempotent where a wide fill is, no
+more lines than a wide fill gives, a selection touches only its lines).
+
+**Unwrap Paragraphs** (*Edit*, registry `edit.unwrap-paragraphs`, no key;
+`editor/src/wrap.ts` `unwrapParagraphs`): `unwrap` over the paragraph at each
+cursor or the lines of each selection, in one transaction (user event
+`rewrap.unwrap`, so the filter leaves it, one undo step), whatever the mode.
+The whole file: Select All first, or the offer made on switching to soft
+wrap (`unwrapDocument`); no command of its own. What it did, or why nothing
+(the file refused; the oracle's difference; nothing to join), goes to the
+pane through the `unwrapReport` facet, which shows it in a notice; with hard
+wrap in force the notice says that typing will break the lines again and
+offers *Switch to Soft Wrap* (the user's setting) or *Soft Wrap for This
+Session* (when the project or the session sets the mode).
 
 `--check` exits non-zero if a file would change, for a pre-commit hook or CI.
 Until `tf` exists, `node packages/wrap/bin/tf-fmt.ts` is the same command. It
@@ -591,19 +620,26 @@ Snippets page's editor has it too, with dark colours for snippet files
 docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4, Appearance: a
 keyword's colour follows View → Appearance).
 
-**Soft wrap** (2026-12-19; `editor/src/soft-wrap.ts`). The user setting
-`editor.softWrap` (default on; *View → Soft Wrap*) shows a line longer than
-the pane on several rows, broken at the pane's edge, without changing the
-text: the file, what the session gets, hard wrap, forward search (which works
-on lines and columns of the text) and the line numbers are as without it.
-It is CodeMirror's `EditorView.lineWrapping` in a compartment of every state
-(`softWrapCompartment`, setup.ts), reconfigured by the pane in every open
-buffer (`setSoftWrap`) and given to buffers opened later. Rows after the
-first start under the line's own text (a hanging indent, as VS Code's "same"
-wrapping indent): a view plugin gives each visible line that starts with
-spaces or tabs a line decoration with a left padding of its indentation's
-width (in `ch`, a tab to the next multiple of the tab size) and a text indent
-as negative, so its first row stays where it was. CodeMirror reads a line's
+**Long lines on screen** (2026-12-19; `editor/src/soft-wrap.ts`; one wrap
+mode for 0.7.2). In every mode a line longer than the pane is shown on several
+rows without changing the text: the file, what the session gets, hard wrap,
+forward search (which works on lines and columns of the text) and the line
+numbers are as without it. It is CodeMirror's `EditorView.lineWrapping` in
+every state (`screenWrap()`, setup.ts; the switch `editor.softWrap` and its
+compartment are gone). In soft mode the rows are bounded by the fill column
+(VS Code's `wordWrap: "bounded"`): an `editorAttributes` facet computed from
+`wrapSettings` gives the editor the class `cm-tf-bounded` and `--tf-column`,
+and each line a right padding of `max(2px, 100% − 7px − column)`, so its text
+box is the column wide while the line's box, and the active line's colour,
+spans the pane; a pane narrower than the column breaks rows at its edge.
+Rows after the first start under the line's own text (a hanging indent, as
+VS Code's "same" wrapping indent): a view plugin gives each visible line that
+starts with spaces or tabs a line decoration with a left padding of its
+indentation's width (in `ch`, a tab to the next multiple of the tab size) and
+a text indent as negative, so its first row stays where it was. An `\item`
+line (the line's first token, `\item[…]` too) hangs one indentation step
+more (`indent` of the wrap settings, a tab for `indentStyle = "tab"`, 2 where
+`indent` is 0), where hard wrap puts an item's continuation lines. CodeMirror reads a line's
 padding and text indent together when it draws a selection, and their sum
 stays its own 6px. Descendants get `text-indent: 0`, since the property is
 inherited. Chromium measures tab stops from the line's padding edge, not from

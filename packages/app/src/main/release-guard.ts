@@ -51,6 +51,20 @@ export function fuseIsOn(binary: string, index: number): boolean | null {
   }
 }
 
+/**
+ * Windows and Linux: a release build does not run without Chromium's sandbox. --no-sandbox turns
+ * it off for every process, the windows' renderers included; an AppImage's launcher adds it by
+ * itself where the system refuses user namespaces (Ubuntu 24.04 and later, without the .deb's
+ * AppArmor profile). macOS is not checked (its launchers never add the switch).
+ */
+export const NO_SANDBOX_SWITCH = 'no-sandbox';
+export const UNSANDBOXED_REFUSAL =
+  'TeXforge does not run without Chromium\'s sandbox, and it was started with --no-sandbox. An AppImage adds that switch by itself where the system does not let programs make user namespaces (Ubuntu 24.04 and later): install the .deb instead, which installs an AppArmor profile that allows them.';
+
+export function refuseUnsandboxed(hasSwitch: (name: string) => boolean, platform: NodeJS.Platform = process.platform): boolean {
+  return platform !== 'darwin' && hasSwitch(NO_SANDBOX_SWITCH);
+}
+
 /** Whether this start must be refused: a debugging switch, and no inspect fuse to allow it. */
 export function refuseDebugging(hasSwitch: (name: string) => boolean, execPath: string): boolean {
   if (!DEBUG_SWITCHES.some((s) => hasSwitch(s))) return false;

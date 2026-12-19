@@ -2,13 +2,18 @@
 // defaults, plus pure parsers for that table and for `.editorconfig`. Reading the files
 // from disk is in `node/settings.ts`, so that this module stays usable in a browser.
 
-export type WrapMode = 'fill' | 'sentence' | 'off';
+/**
+ * fill and sentence are hard wrap: line breaks put into the file. soft puts none in (the editor
+ * wraps long lines on screen). `"off"`, the earlier name of soft, is read as soft wherever a mode
+ * is read (`resolveSettings`, `[wrap] mode`).
+ */
+export type WrapMode = 'fill' | 'sentence' | 'soft';
 
 /** Where an `\item` line sits: one level inside its list (`nested`), or at the list's own level (`hanging`). */
 export type ItemIndent = 'nested' | 'hanging';
 
 export interface WrapSettings {
-  /** fill: greedy fill to `column`; sentence: one sentence per line; off: never change anything. */
+  /** fill: greedy fill to `column`; sentence: one sentence per line; soft: never change anything (no line breaks put in). */
   mode: WrapMode;
   /** Fill: the limit, in display cells, counting the indentation. Sentence: lines longer than this may be broken. */
   column: number;
@@ -68,7 +73,8 @@ export function resolveSettings(partial?: Partial<WrapSettings>): WrapSettings {
   if (!Number.isFinite(s.indent) || s.indent < 0) s.indent = DEFAULT_SETTINGS.indent;
   s.indent = Math.floor(s.indent);
   if (!Number.isFinite(s.tabWidth) || s.tabWidth < 1) s.tabWidth = DEFAULT_SETTINGS.tabWidth;
-  if (s.mode !== 'fill' && s.mode !== 'sentence' && s.mode !== 'off') s.mode = DEFAULT_SETTINGS.mode;
+  if ((s.mode as string) === 'off') s.mode = 'soft';
+  if (s.mode !== 'fill' && s.mode !== 'sentence' && s.mode !== 'soft') s.mode = DEFAULT_SETTINGS.mode;
   if (s.overflow !== 'break' && s.overflow !== 'keep') s.overflow = DEFAULT_SETTINGS.overflow;
   if (s.indentStyle !== 'space' && s.indentStyle !== 'tab') s.indentStyle = 'space';
   s.braceIndent = s.braceIndent !== false;
@@ -220,8 +226,10 @@ export function settingsFromWrapTable(raw: Readonly<Record<string, unknown>>): T
   for (const [key, v] of Object.entries(raw)) {
     switch (key) {
       case 'mode':
-        if (v === 'fill' || v === 'sentence' || v === 'off') settings.mode = v;
-        else warnings.push(`mode: expected "fill", "sentence" or "off"`);
+        // "off", the earlier name of soft, is read as soft, without a warning
+        if (v === 'fill' || v === 'sentence' || v === 'soft') settings.mode = v;
+        else if (v === 'off') settings.mode = 'soft';
+        else warnings.push(`mode: expected "fill", "sentence" or "soft"`);
         break;
       case 'column':
         if (typeof v === 'number' && v >= 1) settings.column = v;

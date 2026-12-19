@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   applyChanges, displayWidth, formatParagraph, formatRange, formatText, indentationFor, parseEditorconfig,
   parseWrapToml, resolveSettings, rewrapAfterEdit, scan, settingsFromEditorconfig, settingsFromWrapTable, tokenDifference,
-  WrapIndex, type WrapSettings,
+  unwrap, unwrapText, WrapIndex, type WrapSettings,
 } from '../src/index.ts';
 import { loadSettings } from '../src/node/settings.ts';
 
@@ -153,8 +153,12 @@ describe('the scanner', () => {
     expect(fmt('{\\obeylines $x\n\ny}\n$a$$b$\n\n  z\n')).toBe('{\\obeylines $x\n\ny}\n$a$$b$\n\n  z\n');
   });
 
-  it('does nothing in mode off', () => {
-    expect(fmt('a\nb\n', { mode: 'off' })).toBe('a\nb\n');
+  it('does nothing in soft mode; "off", its earlier name, is read as soft', () => {
+    expect(fmt('a\nb\n', { mode: 'soft' })).toBe('a\nb\n');
+    expect(resolveSettings({ mode: 'off' as never }).mode).toBe('soft');
+    expect(fmt('a\nb\n', { mode: 'off' as never })).toBe('a\nb\n');
+    expect(parseWrapToml('[wrap]\nmode = "off"\n')).toEqual({ settings: { mode: 'soft' }, warnings: [] });
+    expect(settingsFromWrapTable({ mode: 'soft' })).toEqual({ settings: { mode: 'soft' }, warnings: [] });
   });
 
   it('reads a comment line holding a Unicode line or paragraph separator (an editor keeps them in the line)', () => {
@@ -247,7 +251,7 @@ describe('kept breaks: a line of a block that ends with a tab (keepMarkedBreaks)
     const t = '\\section{A}\naaa bbb\n\\begin{itemize}\n\\item ccc\n\\end{itemize}\n% ddd\n\n';
     const idx = WrapIndex.build(t, k);
     expect(['\\section', 'bbb', '\\item', '\\end', 'ddd'].map((n) => idx.blockKindAt(t.indexOf(n)))).toEqual([null, 'text', 'item', null, 'comment']);
-    expect(WrapIndex.build(t, { ...k, mode: 'off' }).blockKindAt(t.indexOf('bbb'))).toBeNull();
+    expect(WrapIndex.build(t, { ...k, mode: 'soft' }).blockKindAt(t.indexOf('bbb'))).toBeNull();
   });
 });
 
@@ -436,6 +440,82 @@ describe('formatting on command', () => {
   });
 });
 
+describe('unwrapping (Unwrap Paragraphs, docs/09 §4.2)', () => {
+  const un = (t: string, s: Partial<WrapSettings> = {}): string => unwrapText(t, s);
+
+  it('joins a paragraph into one line, keeping its first line’s indentation and dropping the continuation indentation', () => {
+    const t = 'One two\nthree four.\\footnote{A note\n  over two lines.} Five\nsix.\n\nNext paragraph\nhere.\n';
+    expect(un(t)).toBe('One two three four.\\footnote{A note over two lines.} Five six.\n\nNext paragraph here.\n');
+    // in an environment: the body keeps its level, the \begin and \end lines stay
+    const e = '\\begin{quote}\n  Quoted text\n  over lines.\n\\end{quote}\n';
+    expect(un(e)).toBe('\\begin{quote}\n  Quoted text over lines.\n\\end{quote}\n');
+    const r = unwrap(t, null);
+    expect(r).toMatchObject({ joined: 4, paragraphs: 2 });
+    expect(r.refused).toBeUndefined();
+  });
+
+  it('keeps the breaks a fill keeps: after a comment, \\\\ and a control space; blank lines; \\item lines', () => {
+    expect(un('a % note\nb\nc\n')).toBe('a % note\nb c\n');
+    expect(un('a\\\\\nb\nc\n')).toBe('a\\\\\nb c\n');
+    expect(un('a\\\\[2pt]\nb\n')).toBe('a\\\\[2pt]\nb\n');
+    expect(un('a\\ \nb\n')).toBe('a\\ \nb\n');
+    const list = '\\begin{itemize}\n\\item First item,\n  on two lines.\n\\item Second,\n  also.\n  \\begin{enumerate}\n  \\item Nested\n    item.\n  \\end{enumerate}\n\\end{itemize}\n';
+    expect(un(list)).toBe('\\begin{itemize}\n\\item First item, on two lines.\n\\item Second, also.\n  \\begin{enumerate}\n  \\item Nested item.\n  \\end{enumerate}\n\\end{itemize}\n');
+  });
+
+  it('keeps a kept break (↵, a tab ending the line) when kept breaks are on', () => {
+    const t = 'Roses are red,\t\nviolets\nare blue.\n';
+    expect(un(t, { keepMarkedBreaks: true })).toBe('Roses are red,\t\nviolets are blue.\n');
+    expect(un(t, { keepMarkedBreaks: false })).toBe('Roses are red, violets are blue.\n');
+  });
+
+  it('leaves verbatim alone and joins around inline verbatim', () => {
+    const t = 'Text with \\verb|a  b|\ninline.\n\\begin{verbatim}\nkeep\n  these\n\\end{verbatim}\n';
+    expect(un(t)).toBe('Text with \\verb|a  b| inline.\n\\begin{verbatim}\nkeep\n  these\n\\end{verbatim}\n');
+    // a \verb delimited by a blank keeps its line break (joining would change its text)
+    expect(un('x \\verb a\nb\n')).toBe('x \\verb a\nb\n');
+  });
+
+  it('joins whatever the mode says: in sentence and soft settings too', () => {
+    expect(un('a\nb\n', { mode: 'sentence' })).toBe('a b\n');
+    expect(un('a\nb\n', { mode: 'soft' })).toBe('a b\n');
+  });
+
+  it('acts on the paragraph at a cursor, or on the lines a selection touches', () => {
+    const t = 'aaa\nbbb\n\nccc\nddd\neee\n\nfff\nggg\n';
+    expect(applyChanges(t, unwrap(t, [{ from: t.indexOf('ddd'), to: t.indexOf('ddd') }]).changes)).toBe('aaa\nbbb\n\nccc ddd eee\n\nfff\nggg\n');
+    // ddd and eee only; a selection ending at a line's start leaves that line out
+    expect(applyChanges(t, unwrap(t, [{ from: t.indexOf('ddd'), to: t.indexOf('eee') + 1 }]).changes)).toBe('aaa\nbbb\n\nccc\nddd eee\n\nfff\nggg\n');
+    expect(applyChanges(t, unwrap(t, [{ from: t.indexOf('ccc'), to: t.indexOf('eee') }]).changes)).toBe('aaa\nbbb\n\nccc ddd\neee\n\nfff\nggg\n');
+    // several cursors, two of them in one paragraph
+    const many = [t.indexOf('aaa'), t.indexOf('ccc'), t.indexOf('eee'), t.indexOf('ggg')].map((p) => ({ from: p, to: p }));
+    expect(applyChanges(t, unwrap(t, many).changes)).toBe('aaa bbb\n\nccc ddd eee\n\nfff ggg\n');
+  });
+
+  it('leaves alone a file hard wrap leaves alone, and says why', () => {
+    const r = unwrap('\\catcode`\\|=13\na\nb\n', null);
+    expect(r.changes).toEqual([]);
+    expect(r.refused).toMatchObject({ kind: 'file' });
+  });
+
+  it('throws away a result the oracle finds would change what TeX reads', () => {
+    // A known disagreement between the scanner and the oracle (docs/09 §5; next-session.md): `[`
+    // declared a short-verb character, read around \item[…]. If it is ever mended, this test needs
+    // another case where they disagree.
+    const t = '\\documentclass{article}\n\\usepackage{shortvrb}\n\\MakeShortVerb{\\[}\n\\begin{document}\n\\item[a\nb] c\nd\n\\end{document}\n';
+    const r = unwrap(t, null);
+    expect(r.changes).toEqual([]);
+    expect(r.refused?.kind).toBe('oracle');
+    expect(unwrapText(t)).toBe(t);
+  });
+
+  it('is idempotent and changes nothing in an unwrapped text', () => {
+    const t = 'One two\nthree.\n\n\\begin{itemize}\n\\item a\n  b\n\\end{itemize}\n';
+    const once = un(t);
+    expect(unwrap(once, null)).toEqual({ changes: [], joined: 0, paragraphs: 0 });
+  });
+});
+
 describe('tf-fmt', () => {
   const bin = join(import.meta.dirname, '..', 'bin', 'tf-fmt.ts');
   const run = (...args: string[]): { status: number | null; stdout: string; stderr: string } => {
@@ -477,5 +557,20 @@ describe('tf-fmt', () => {
     run('--item-indent=nested', a);
     expect(readFileSync(a, 'utf8')).toBe('\\begin{itemize}\n  \\item One.\n\\end{itemize}\n');
     expect(run('--item-indent', 'flat', a).status).toBe(2);
+  });
+
+  it('unwraps with --unwrap, whatever the mode, and reads --mode soft (and off) as no hard wrap', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tf-fmt-'));
+    const a = join(dir, 'a.tex');
+    const t = 'One\ntwo % c\nthree\nfour\n\n\\begin{itemize}\n\\item a\n  b\n\\end{itemize}\n';
+    writeFileSync(a, t);
+    expect(run('--mode', 'soft', a).status).toBe(0);
+    expect(run('--mode', 'off', a).status).toBe(0);
+    expect(readFileSync(a, 'utf8')).toBe(t);
+    expect(run('--check', '--unwrap', a).status).toBe(1);
+    writeFileSync(join(dir, '.texforge.toml'), '[wrap]\nmode = "soft"\n');
+    expect(run('--unwrap', a).status).toBe(0);
+    expect(readFileSync(a, 'utf8')).toBe('One two % c\nthree four\n\n\\begin{itemize}\n\\item a b\n\\end{itemize}\n');
+    expect(run('--check', '--unwrap', a).status).toBe(0);
   });
 });

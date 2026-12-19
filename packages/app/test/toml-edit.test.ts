@@ -41,7 +41,7 @@ describe('setTomlValue', () => {
     expect(out).toBe(FILE.replace('main   = "thesis.tex"   # the document\n', 'main   = "thesis.tex"   # the document\nengine = "lualatex"\n'));
     const col = setTomlValue(FILE, 'wrap', 'column', 72);
     expect(col).toBe(FILE.replace('    "algorithm",\n  ]\n', '    "algorithm",\n  ]\n  column = 72\n'));
-    // or first, as Project → Hard Wrap does
+    // or first, as Project → Wrap does
     expect(setTomlValue('[wrap]\ncolumn = 60\n', 'wrap', 'mode', 'off', { first: true })).toBe('[wrap]\nmode = "off"\ncolumn = 60\n');
     // aligned keys line up
     expect(setTomlValue('[project]\nmain     = "a.tex"\n', 'project', 'engine', 'xelatex')).toBe('[project]\nmain     = "a.tex"\nengine   = "xelatex"\n');

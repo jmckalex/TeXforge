@@ -29,7 +29,7 @@ import { editorExtensions } from '../src/setup.ts';
 import { document, Rand, settings } from './session.ts';
 
 const RUNS = Number(process.env['EDITOR_RUNS'] ?? 60);
-const MODES: Array<WrapSettings['mode']> = ['off', 'fill', 'sentence'];
+const MODES: Array<WrapSettings['mode']> = ['soft', 'fill', 'sentence'];
 
 const completion = { labels: () => [], citations: () => [], files: () => [], current: () => null };
 
@@ -111,7 +111,7 @@ describe('no input changes text outside its lines and the paragraph hard wrap ma
       for (let run = 0; run < RUNS; run++) {
         const r = new Rand(7000 + run * 31 + MODES.indexOf(mode));
         const doc = document(r, { latin1Only: false });
-        const wrap = mode === 'off' ? { mode: 'off' as const, column: 80 } : settings(r, mode);
+        const wrap = mode === 'soft' ? { mode: 'soft' as const, column: 80 } : settings(r, mode);
         for (const kind of KINDS) {
           const from = r.int(doc.length + 1);
           const deleting = kind.name === 'deleted';
@@ -144,7 +144,7 @@ describe('no input changes text outside its lines and the paragraph hard wrap ma
       }
       expect(checked + renames).toBe(RUNS * KINDS.length);
       // hard wrap did act where it may (one-line typing in sentence mode, pastes and deletions in fill mode)
-      if (mode === 'off') expect(refilled).toBe(0);
+      if (mode === 'soft') expect(refilled).toBe(0);
       else expect(refilled).toBeGreaterThan(RUNS / 10);
     });
   }

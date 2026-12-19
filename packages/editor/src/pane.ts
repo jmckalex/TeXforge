@@ -15,7 +15,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
-import { settingsFromWrapTable, type WrapSettings } from '@texforge/wrap';
+import { settingsFromWrapTable, unwrap, type UnwrapResult, type WrapSettings } from '@texforge/wrap';
 import { FileBuffer } from './buffer.ts';
 import { describeFormat, type TextFormat } from './bytes.ts';
 import type { CompletionData } from './completion.ts';
@@ -23,11 +23,14 @@ import { DiagnosticStore, lintSpec } from './diagnostics.ts';
 import { FieldHolds } from './field-hold.ts';
 import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
-  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, softWrapCompartment, themeCompartment, wrapCompartment, wrapExtension,
+  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, themeCompartment, wrapCompartment, wrapExtension,
   type KeymapName,
 } from './setup.ts';
-import { softWrap } from './soft-wrap.ts';
-import { primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, wrapStatus } from './wrap.ts';
+import {
+  hardWrapBroke, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, setWrapMark, unwrapAt, unwrapDocument, unwrapReport, wrapMarkField,
+  wrapSettings as wrapSettingsFacet, wrapStatus,
+} from './wrap.ts';
+import { headerChoices, headerTitle, questionText, softSwitchText, unwrapOutcome, WRAP_HELP_ANCHOR, type WrapSource } from './wrap-choice.ts';
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
 import { citeSpec } from './cite.ts';
@@ -84,8 +87,15 @@ export interface EditorHost {
    * saves unsaved changes first, then calls `close`. Absent, the pane closes the tab at once.
    */
   closeTab?(file: FileId): void;
-  /** Show a notice in the window's strip (editing assistance: a pasted image saved, Tidy Table's reason). */
-  notice?(n: { id: string; tone: 'info' | 'warning' | 'error'; text: string; detail?: string; actions?: Array<{ label: string; run(): void; testId?: string }>; timeoutMs?: number }): void;
+  /**
+   * Show a notice in the window's strip (editing assistance: a pasted image saved, Tidy Table's
+   * reason; wrapping's question and offers). An action closes the notice unless `closes` is false;
+   * `onClose`: the user closed it with its close button.
+   */
+  notice?(n: {
+    id: string; tone: 'info' | 'warning' | 'error'; text: string; detail?: string;
+    actions?: Array<{ label: string; run(): void; closes?: boolean; testId?: string }>; timeoutMs?: number; onClose?: () => void;
+  }): void;
   /**
    * Diagnostics held while an insertion's fields were filled in are to be shown now (its fields
    * ended with one unfilled; field-hold.ts): show the diagnostics again, asking `held` of each.
@@ -128,7 +138,7 @@ export type ReferencePreviewAnswer =
 /** Commands the shell's menus send to the editor. */
 export type EditorCommand = 'find' | 'rewrap-paragraph' | 'rewrap-file';
 
-/** The user's defaults for hard wrap; each key the project's `[wrap]` table sets wins. */
+/** The user's wrapping defaults (`editor.wrap`); each key the project's `[wrap]` table sets wins. */
 export interface UserWrap {
   mode: WrapSettings['mode'];
   column: number;
@@ -159,8 +169,12 @@ export interface PaneApi {
     files?(): Promise<Array<{ path: FileId }>>;
   };
   settings?: {
-    get(): Promise<{ editor: { fontSize: number; keymap: KeymapName; fontFamily?: string; wrap?: UserWrap; softWrap?: boolean; tabReindents?: boolean; referencePreviews?: boolean } }>;
+    get(): Promise<{ editor: { fontSize: number; keymap: KeymapName; fontFamily?: string; wrap?: UserWrap; wrapChoice?: WrapChoice; tabReindents?: boolean; referencePreviews?: boolean } }>;
+    /** Change the user's settings (the first-wrap question's answer, Switch to Soft Wrap). */
+    set?(patch: { editor: { wrap?: { mode: WrapSettings['mode'] }; wrapChoice?: WrapChoice } }): Promise<unknown>;
   };
+  /** Open the help at a section (a notice's About Wrapping). */
+  window?: { openHelp?(anchor: string): void };
   on?(event: 'project', listener: (payload: ProjectLike) => void): () => void;
   /** A project file's text (a label's source, for a reference's preview, when its file is not open). */
   fs?: { read(path: string): Promise<{ text: string }> };
@@ -171,6 +185,9 @@ export interface ProjectLike {
 }
 
 export type WrapOverride = 'project' | WrapSettings['mode'];
+
+/** What became of the first-wrap question (`editor.wrapChoice`): answered, or not needed (`set`: the user chose a mode another way). */
+export type WrapChoice = 'hard' | 'soft' | 'set';
 
 /** What the pane exposes on its content element as `texforgeEditor`, for the smoke test. */
 export interface EditorProbe {
@@ -184,8 +201,10 @@ export interface EditorProbe {
   setWrap(mode: WrapOverride): void;
   /** The cursor's 1-based line. */
   line(): number;
-  /** Settings in force: font size and family, keymap, soft wrap, Tab, reference previews. */
-  config(): { fontSize: number; fontFamily: string; keymap: string; softWrap: boolean; tabReindents: boolean; referencePreviews: boolean };
+  /** Settings in force: font size and family, keymap, Tab, reference previews. */
+  config(): { fontSize: number; fontFamily: string; keymap: string; tabReindents: boolean; referencePreviews: boolean };
+  /** The line the first-wrap question marks (1-based), or null. */
+  wrapMark(): number | null;
   /** Where a position is on the screen (client pixels, the middle of the character after it), scrolled into view; null if not drawn. */
   coords(pos: number): Promise<{ x: number; y: number } | null>;
   /** The 1-based lines that carry a diagnostic now (mapped through edits), by severity. */
@@ -242,10 +261,17 @@ export class TexEditorPane {
   #projectTable: Partial<WrapSettings> = {};
   #userWrap: UserWrap = { mode: 'fill', column: 80 };
   #override: WrapOverride = 'project';
+  /** The mode last put in force, to tell a switch to soft wrap. */
+  #mode: WrapSettings['mode'] = 'fill';
+  /** The first-wrap question's outcome (`editor.wrapChoice`); undefined: not asked. */
+  #wrapChoice: WrapChoice | undefined = undefined;
+  /** The settings are loaded: a change of mode from now on is the user's (and may be offered an unwrap). */
+  #wrapReady = false;
+  /** The first-wrap question was shown in this window (it is not shown twice, answered or not). */
+  #asked = false;
   #keymap: KeymapName = 'default';
   #fontSize = 13;
   #fontFamily = '';
-  #softWrap = true;
   /** Hover previews of references (`editor.referencePreviews`; ref-preview.ts). */
   #referencePreviews = true;
   #tabReindents = true;
@@ -303,16 +329,13 @@ export class TexEditorPane {
     const problem = span('ed-problem', 'editor-problem');
     const wrap = span('ed-version ed-wrap', 'editor-wrap');
     const format = span('ed-format', 'editor-format');
+    // wrapping: the mode in force and where it comes from; its options are written by #renderWrap
     const select = doc.createElement('select');
     select.className = 'ed-wrap-mode';
     select.dataset['testid'] = 'editor-wrap-mode';
-    select.title = 'Hard wrap for this session (the project sets it in .texforge.toml)';
-    for (const [value, label] of [['project', 'wrap: project'], ['fill', 'wrap: fill'], ['sentence', 'wrap: sentence'], ['off', 'wrap: off']] as const) {
-      const o = doc.createElement('option');
-      o.value = value;
-      o.textContent = label;
-      select.append(o);
-    }
+    select.setAttribute('aria-label', 'Wrapping');
+    this.#modeSelect = select;
+    this.#fillWrapSelect();
     select.addEventListener('change', () => this.setWrapMode(select.value as WrapOverride));
     // the native select, drawn as the header's text (styles.css), with a chevron of its own
     const selectBox = doc.createElement('span');
@@ -328,7 +351,6 @@ export class TexEditorPane {
     this.#root = root;
     this.#els = { version, problem, wrap, format };
     this.#tabs = tabs;
-    this.#modeSelect = select;
     // CodeMirror styles itself with style sheets it makes at run time. In a document it adds a
     // <style> element, which the app's CSP (style-src 'self') refuses; in a shadow root it
     // adopts constructed style sheets, which the CSP allows. So the view lives in one.
@@ -924,24 +946,37 @@ export class TexEditorPane {
 
   // ---------------------------------------------------------------- settings at run time
 
-  /** Override the project's wrap mode for this session ('project' restores it). */
+  /** Choose the wrap mode for this session, over the project's and the user's ('project' restores theirs). */
   setWrapMode(mode: WrapOverride): void {
     this.#override = mode;
-    if (this.#modeSelect && this.#modeSelect.value !== mode) this.#modeSelect.value = mode;
-    this.#reconfigure(wrapCompartment.reconfigure(wrapExtension(this.#wrapSettings())));
+    this.#applyWrap();
   }
 
   setProjectWrap(settings: Partial<WrapSettings>): void {
     this.#projectTable = settings;
     this.#projectWrap = { ...userWrapSettings(this.#userWrap), ...settings };
-    this.#reconfigure(wrapCompartment.reconfigure(wrapExtension(this.#wrapSettings())));
+    this.#applyWrap();
   }
 
-  /** The user's wrap defaults (settings.json); the project's `[wrap]` keys still win. */
-  setUserWrap(wrap: UserWrap): void {
+  /**
+   * The user's wrap defaults (settings.json; the project's `[wrap]` keys still win), and what
+   * became of the first-wrap question (`editor.wrapChoice`).
+   */
+  setUserWrap(wrap: UserWrap, choice?: WrapChoice): void {
+    this.#wrapChoice = choice ?? this.#wrapChoice;
     if (sameUserWrap(wrap, this.#userWrap)) return;
     this.#userWrap = { ...wrap };
     this.setProjectWrap(this.#projectTable);
+  }
+
+  /** Unwrap the paragraph the first-wrap question marked (after Switch to Soft Wrap); false if there is no mark. */
+  unwrapMarked(): boolean {
+    const view = this.#view;
+    const at = view && view.state !== this.#empty ? view.state.field(wrapMarkField, false) : null;
+    if (!view || at === null || at === undefined) return false;
+    unwrapAt(at)(view);
+    this.#clearWrapMark();
+    return true;
   }
 
   setFontFamily(family: string): void {
@@ -957,13 +992,6 @@ export class TexEditorPane {
   setFontSize(px: number): void {
     this.#fontSize = px;
     this.#reconfigure(themeCompartment.reconfigure(fontTheme(px, this.#fontFamily)));
-  }
-
-  /** Soft wrap (`editor.softWrap`): long lines shown wrapped at the pane's edge, in every open file and every file opened later. */
-  setSoftWrap(on: boolean): void {
-    if (on === this.#softWrap) return;
-    this.#softWrap = on;
-    this.#reconfigure(softWrapCompartment.reconfigure(softWrap(on)));
   }
 
   /** Hover previews of references (`editor.referencePreviews`), in every open file and every file opened later. */
@@ -986,16 +1014,149 @@ export class TexEditorPane {
     return this.#override === 'project' ? this.#projectWrap : { ...this.#projectWrap, mode: this.#override };
   }
 
+  /** Where the mode in force comes from. */
+  #wrapSource(): WrapSource {
+    return this.#override !== 'project' ? 'session' : this.#projectTable.mode !== undefined ? 'project' : 'user';
+  }
+
+  /** Put the wrap settings in force in every open file; on a switch to soft wrap, offer to unwrap the file shown. */
+  #applyWrap(): void {
+    const before = this.#mode;
+    this.#reconfigure(wrapCompartment.reconfigure(wrapExtension(this.#wrapSettings())));
+    this.#mode = this.#wrapSettings().mode ?? 'fill';
+    this.#fillWrapSelect();
+    if (this.#mode !== 'soft' || before === 'soft' || !this.#wrapReady) return;
+    this.#offerUnwrap();
+  }
+
+  /** The header's menu: the mode as set and this session's choices, with the choice in force selected. */
+  #fillWrapSelect(): void {
+    const select = this.#modeSelect;
+    if (!select) return;
+    const doc = select.ownerDocument;
+    const column = this.#wrapSettings().column ?? 80;
+    const setMode = this.#projectWrap.mode ?? 'fill';
+    const groups = new Map<string, HTMLOptGroupElement>();
+    for (const c of headerChoices(setMode, column, this.#projectTable.mode !== undefined)) {
+      let g = groups.get(c.group);
+      if (!g) groups.set(c.group, (g = doc.createElement('optgroup'))).get(c.group)!.label = c.group;
+      const o = doc.createElement('option');
+      o.value = c.value;
+      o.textContent = c.label;
+      g!.append(o);
+    }
+    select.replaceChildren(...groups.values());
+    select.value = this.#override;
+    select.title = headerTitle(this.#mode, column, this.#wrapSource());
+  }
+
+  /** Open the help at its section on wrapping. */
+  #wrapHelp(): { label: string; run(): void; closes: false; testId: string } {
+    return { label: 'About Wrapping', run: () => this.#api?.window?.openHelp?.(WRAP_HELP_ANCHOR), closes: false, testId: 'wrap-about' };
+  }
+
+  #clearWrapMark(): void {
+    const view = this.#view;
+    if (view && view.state !== this.#empty && view.state.field(wrapMarkField, false) !== null) view.dispatch({ effects: setWrapMark.of(null) });
+    for (const e of this.#entries.values()) {
+      if (e.state.field(wrapMarkField, false)) e.state = e.state.update({ effects: setWrapMark.of(null) }).state;
+    }
+  }
+
+  /**
+   * Hard wrap began a new line in typed text (`hardWrapBroke`; at: where that line starts): the
+   * first time, ask whether the user wants hard wrap or soft. Only while the user's own setting
+   * decides (no project mode, no session choice), its mode is the default fill, and the question
+   * was never answered or made needless (`editor.wrapChoice`); once in a window.
+   */
+  #maybeAsk(at: number): TransactionSpec | null {
+    if (!this.#wrapReady || this.#asked || this.#wrapChoice !== undefined || this.#wrapSource() !== 'user' || this.#userWrap.mode !== 'fill') return null;
+    if (!this.#host.notice || !this.#api?.settings?.set) return null;
+    this.#asked = true;
+    const column = this.#wrapSettings().column ?? 80;
+    const words = questionText(column);
+    const answer = (choice: 'hard' | 'soft'): void => {
+      this.#wrapChoice = choice;
+      if (choice === 'hard') this.#clearWrapMark();
+      void this.#api?.settings?.set?.(choice === 'soft' ? { editor: { wrap: { mode: 'soft' }, wrapChoice: 'soft' } } : { editor: { wrapChoice: 'hard' } });
+    };
+    this.#host.notice({
+      id: 'wrap-question', tone: 'info', ...words,
+      actions: [
+        { label: 'Keep Hard Wrap', run: () => answer('hard'), testId: 'wrap-keep-hard' },
+        { label: 'Switch to Soft Wrap', run: () => answer('soft'), testId: 'wrap-switch-soft' },
+        this.#wrapHelp(),
+      ],
+      // closed unanswered: not asked again in this window, asked again in the next
+      onClose: () => this.#clearWrapMark(),
+    });
+    return { effects: setWrapMark.of(at) };
+  }
+
+  /**
+   * Soft wrap came into force (the user's setting, the project's, the header's menu): offer to
+   * unwrap the file shown, and the paragraph the first-wrap question marked. Never without asking;
+   * nothing when the file has no line to join.
+   */
+  #offerUnwrap(): void {
+    const view = this.#view;
+    const file = this.#active;
+    if (!view || view.state === this.#empty || file === null || !this.#host.notice) return;
+    const lines = unwrap(view.state.doc.toString(), null, view.state.facet(wrapSettingsFacet)).joined;
+    if (lines === 0) {
+      this.#clearWrapMark();
+      return;
+    }
+    const marked = view.state.field(wrapMarkField, false) ?? null;
+    const name = file.slice(file.lastIndexOf('/') + 1);
+    const done = (): void => this.#clearWrapMark();
+    this.#host.notice({
+      id: 'wrap-soft', tone: 'info', ...softSwitchText(lines),
+      actions: [
+        ...(marked !== null ? [{ label: 'Unwrap That Paragraph', run: () => void this.unwrapMarked(), testId: 'wrap-unwrap-marked' }] : []),
+        {
+          label: `Unwrap ${name}`, testId: 'wrap-unwrap-file',
+          run: () => {
+            done();
+            if (this.#active === file && this.#view) unwrapDocument(this.#view);
+          },
+        },
+        { label: 'Leave As It Is', run: done, testId: 'wrap-leave' },
+      ],
+      onClose: done,
+    });
+  }
+
+  /** What Unwrap Paragraphs did, told: and with hard wrap on, that typing will break the lines again, with a way to soft wrap. */
+  #unwrapped(r: UnwrapResult): void {
+    if (!this.#host.notice) return;
+    const hard = this.#mode !== 'soft';
+    const o = unwrapOutcome(r, hard);
+    const source = this.#wrapSource();
+    const done = r.changes.length > 0 && !r.refused;
+    const actions: Array<{ label: string; run(): void; closes?: boolean; testId?: string }> = [];
+    if (done && hard) {
+      if (source === 'user' && this.#api?.settings?.set) {
+        actions.push({ label: 'Switch to Soft Wrap', run: () => void this.#api?.settings?.set?.({ editor: { wrap: { mode: 'soft' } } }), testId: 'unwrap-switch-soft' });
+      } else {
+        actions.push({ label: 'Soft Wrap for This Session', run: () => this.setWrapMode('soft'), testId: 'unwrap-session-soft' });
+      }
+      actions.push(this.#wrapHelp());
+    }
+    this.#host.notice({ id: 'wrap-unwrap', ...o, actions, ...(actions.length === 0 ? { timeoutMs: o.tone === 'info' ? 5000 : 12000 } : {}) });
+  }
+
   #extensions() {
     return [
       editorExtensions({
         wrap: this.#wrapSettings(), keymap: this.#keymap, fontSize: this.#fontSize, fontFamily: this.#fontFamily, completion: this.#completion, released: this.#released,
-        softWrap: this.#softWrap, tabReindents: this.#tabReindents,
+        tabReindents: this.#tabReindents,
         referencePreviews: this.#referencePreviews,
         assist: { data: this.#assist.data(), typewriter: this.#assist.typewriterOn() },
       }),
       this.#assist.extensions(),
       referencePreviewSource.of((ref) => this.#referencePreview(ref)),
+      unwrapReport.of((r) => this.#unwrapped(r)),
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
       snippetsCompartment.of(snippetConfig.of(this.#snippets)),
@@ -1024,6 +1185,14 @@ export class TexEditorPane {
     if (!e || view.state === this.#empty) return;
     const repair = repairSelection(view.state);
     if (repair !== null) view.update([view.state.update(repair)]);
+    // hard wrap began a line in typed text: where it starts now, for the first-wrap question
+    let broke: number | null = null;
+    for (const tr of trs) {
+      if (broke !== null && tr.docChanged) broke = tr.changes.mapPos(broke, 1);
+      broke = tr.annotation(hardWrapBroke) ?? broke;
+    }
+    const mark = broke === null ? null : this.#maybeAsk(Math.min(broke, view.state.doc.length));
+    if (mark) view.update([view.state.update(mark)]);
     e.state = view.state;
     let changed = false;
     let moved = false;
@@ -1215,18 +1384,19 @@ export class TexEditorPane {
     try {
       const [p, s] = await Promise.all([api.project?.current() ?? null, api.settings?.get() ?? null]);
       if (s?.editor.wrap) this.#userWrap = { ...s.editor.wrap };
+      this.#wrapChoice = s?.editor.wrapChoice ?? this.#wrapChoice;
       project(p);
       if (s) {
         if (s.editor.keymap !== this.#keymap) this.setKeymap(s.editor.keymap);
         if (s.editor.fontSize !== this.#fontSize) this.setFontSize(s.editor.fontSize);
         if ((s.editor.fontFamily ?? '') !== this.#fontFamily) this.setFontFamily(s.editor.fontFamily ?? '');
-        this.setSoftWrap(s.editor.softWrap !== false);
         this.setReferencePreviews(s.editor.referencePreviews !== false);
         this.setTabReindents(s.editor.tabReindents !== false);
       }
     } catch {
       // no project yet, or no settings: the defaults stand
     }
+    this.#wrapReady = true;
   }
 
   #render(): void {
@@ -1264,9 +1434,12 @@ export class TexEditorPane {
     const els = this.#els;
     if (!els || !this.#view || this.#view.state === this.#empty) return;
     const s = wrapStatus(this.#view.state);
-    els.wrap.textContent = s.mode === 'off' ? 'no wrap' : s.active ? `${s.mode} ${s.column}` : `${s.mode} ${s.column} (paused)`;
-    els.wrap.title = s.reason ? `Hard wrap is paused in this file: ${s.reason}` : '';
+    // the menu beside it says the mode; this says only that hard wrap is paused in this file
+    const paused = s.mode !== 'soft' && !s.active;
+    els.wrap.textContent = paused ? 'paused' : '';
+    els.wrap.title = s.reason ? `Hard wrap is paused in this file: ${s.reason}. Long lines are shown on several rows.` : '';
     els.wrap.dataset['mode'] = s.mode;
+    els.wrap.dataset['column'] = String(s.column);
     els.wrap.dataset['active'] = String(s.active);
   }
 
@@ -1283,10 +1456,14 @@ export class TexEditorPane {
         return Math.min(l.to, l.from + column - 1);
       },
       cursor: () => this.#view?.state.selection.main.head ?? 0,
-      wrap: () => (this.#view && this.#view.state !== this.#empty ? wrapStatus(this.#view.state) : { mode: 'off', column: 0, active: false }),
+      wrap: () => (this.#view && this.#view.state !== this.#empty ? wrapStatus(this.#view.state) : { mode: 'soft', column: 0, active: false }),
       setWrap: (mode) => this.setWrapMode(mode),
       line: () => (this.#view ? this.#view.state.doc.lineAt(this.#view.state.selection.main.head).number : 0),
-      config: () => ({ fontSize: this.#fontSize, fontFamily: this.#fontFamily, keymap: this.#keymap, softWrap: this.#softWrap, tabReindents: this.#tabReindents, referencePreviews: this.#referencePreviews }),
+      config: () => ({ fontSize: this.#fontSize, fontFamily: this.#fontFamily, keymap: this.#keymap, tabReindents: this.#tabReindents, referencePreviews: this.#referencePreviews }),
+      wrapMark: () => {
+        const at = this.#view && this.#view.state !== this.#empty ? this.#view.state.field(wrapMarkField, false) : null;
+        return at === null || at === undefined ? null : this.#view!.state.doc.lineAt(at).number;
+      },
       coords: async (pos) => {
         const v = this.#view;
         if (!v) return null;

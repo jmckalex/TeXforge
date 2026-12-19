@@ -121,10 +121,15 @@ export class OutsideAccess {
    * Names the engine's own file system keeps (/p, /t, /v, /tmp, /dev, /proc, /bin) hide host
    * entries of that name at the top. If the project folder's path starts with one, the real path
    * is tried; failing that, the engine stays in /p (a climbing name then does not leave /p).
+   *
+   * Windows: a host path (`C:\Users\…`) is not a path of the engine's POSIX file system, so the
+   * engine stays in /p and nothing of the host is mounted: files outside the project are not
+   * reached by name there (handover/win-linux.md).
    */
-  engineLayout(): { mounts: string[]; cwd: string; way: string[] } {
-    const reserved = new Set(['p', 't', 'v', 'tmp', 'dev', 'proc', 'bin']);
+  engineLayout(platform: NodeJS.Platform = process.platform): { mounts: string[]; cwd: string; way: string[] } {
     const mounts = ['/p', '/t', '/v', '/tmp'];
+    if (platform === 'win32') return { mounts, cwd: '/p', way: [] };
+    const reserved = new Set(['p', 't', 'v', 'tmp', 'dev', 'proc', 'bin']);
     let top: string[] = [];
     try {
       top = fs.readdirSync('/').sort();

@@ -57,7 +57,7 @@ export interface RunSwitch {
 }
 
 export interface WrapSummary {
-  mode: 'fill' | 'sentence' | 'off';
+  mode: WrapMode;
   column: number;
   /** The `[wrap]` table as written, for the editor's own parser (`@texforge/wrap`). */
   table: Record<string, unknown>;
@@ -164,7 +164,17 @@ export type WriteResult =
  * typing has paused for `autosaveDelayMs`; or when the window loses focus.
  */
 export type AutosaveMode = 'off' | 'delay' | 'focus';
-export type WrapMode = 'fill' | 'sentence' | 'off';
+/**
+ * Wrapping, one choice (docs/09 §4): hard wrap, filling lines to the column (`fill`) or one sentence
+ * per line (`sentence`), which puts line breaks into the file; or soft wrap (`soft`), which puts
+ * none in and shows long lines on several rows. `"off"`, an earlier name, is read as `soft`.
+ */
+export type WrapMode = 'fill' | 'sentence' | 'soft';
+/**
+ * What became of the first-wrap question (`editor.wrapChoice`, internal): answered (`hard`, `soft`),
+ * or not needed because the user chose a mode another way (`set`). Absent: not asked yet.
+ */
+export type WrapChoice = 'hard' | 'soft' | 'set';
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
 /** The part of the user settings the renderer may read and change. */
@@ -177,14 +187,15 @@ export interface RendererSettings {
     autosave: AutosaveMode;
     autosaveDelayMs: number;
     /**
-     * Hard wrap for projects whose `.texforge.toml` does not say: each key the project's `[wrap]`
-     * table sets wins over this (docs/11 §4).
+     * Wrapping for projects whose `.texforge.toml` does not say: each key the project's `[wrap]`
+     * table sets wins over this (docs/11 §4). `column` is where hard wrap breaks lines, and where
+     * soft wrap draws them on a new row (or the pane's edge, if that comes first).
      */
     wrap: {
       mode: WrapMode;
       column: number;
       /**
-       * Project → Hard Wrap → Keep Typed Line Breaks: Return inside a paragraph ends the line with
+       * Project → Wrap → Keep Typed Line Breaks: Return inside a paragraph ends the line with
        * a tab, which TeX ignores, and rewrapping keeps that break (shown ↵; docs/09 §4.2).
        */
       keepBreaks: boolean;
@@ -196,12 +207,8 @@ export interface RendererSettings {
       /** `\item` at its list's own level (`hanging`, AUCTeX's; the default), or one step inside it (`nested`). */
       itemIndent: 'nested' | 'hanging';
     };
-    /**
-     * View → Soft Wrap: a line longer than the editor is shown on several rows, broken at the
-     * pane's edge, its continuation rows indented as the line is. Only the view: the file's text
-     * is never changed (hard wrap, `wrap`, is what puts line breaks into it; docs/09 §7).
-     */
-    softWrap: boolean;
+    /** The first-wrap question's outcome (internal; absent: not asked yet). */
+    wrapChoice?: WrapChoice;
     /**
      * The pointer resting on a `\ref`, `\eqref`, `\cref` or a `\cite` shows what it points to,
      * cut from the preview's page: the equation, the figure, the heading, the bibliography entry
@@ -435,7 +442,7 @@ export interface TexforgeApi {
     /** Forget one of those (no question: it only takes a right away). The window gets a `project` event. */
     removeOutside(path: string): Promise<boolean>;
     /**
-     * Set the project's hard-wrap mode in its `.texforge.toml` (the one key, the rest of the file
+     * Set the project's wrap mode in its `.texforge.toml` (the one key, the rest of the file
      * untouched). The window then gets a `project` event with the new settings.
      */
     setWrapMode(mode: WrapMode): Promise<void>;
@@ -502,6 +509,8 @@ export interface TexforgeApi {
     closeAfterSave(): void;
     /** Close the window as File → Close Window does (asking first about unsaved changes). */
     close(): void;
+    /** Open the help at a section (its anchor, such as `wrapping`). */
+    openHelp(anchor: string): void;
   };
   /** The command registry's side of main (shared/commands-api.ts). */
   commands: CommandsApi;
@@ -568,6 +577,7 @@ export const SEND = {
   windowSetDirty: 'window:set-dirty',
   windowCloseAfterSave: 'window:close-after-save',
   windowClose: 'window:close',
+  windowOpenHelp: 'window:open-help',
 } as const;
 
 /** main → renderer. */

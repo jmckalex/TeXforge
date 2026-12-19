@@ -56,13 +56,14 @@ describe('Project Settings…', () => {
   it('shows what the file says, what applies when it says nothing, and a value it ignores', () => {
     const m = projectForm({ text: '[wrap]\ncolumn = 0\nindent = 4\nprotect = ["forest", "tikzcd"]\n', documents: DOCS, info, user }).model;
     const f = fields(m);
-    expect(m.sections.map((s) => s.title)).toEqual(['Document', 'Hard Wrap', 'Typesetting', 'Programs and Files']);
+    expect(m.sections.map((s) => s.title)).toEqual(['Document', 'Wrapping', 'Typesetting', 'Programs and Files']);
     expect(f.get('wrap.indent')!.value).toBe(4);
     expect(f.get('wrap.protect')!.value).toBe('forest, tikzcd');
     expect(f.get('wrap.column')).toMatchObject({ value: '', problem: '.texforge.toml has column = 0, which is ignored. Enter a whole number, 1 or more.' });
     expect(f.get('wrap.column')!.control).toMatchObject({ kind: 'number', min: 1, integer: true, placeholder: '80, your setting' });
     const mode = f.get('wrap.mode')!.control;
-    expect(mode.kind === 'choice' && mode.choices[0]!.label).toBe('Not set: your setting (Fill to the column)');
+    expect(mode.kind === 'choice' && mode.choices[0]!.label).toBe('Not set: your setting (Hard wrap: fill to the column)');
+    expect(mode.kind === 'choice' && mode.choices.map((c) => c.value)).toEqual(['', 'fill', 'sentence', 'soft']);
     expect(projectForm({ text: '[wrap\n', documents: DOCS, info, user }).fileProblem).toMatch(/could not be read/);
     // a boolean key: a popup, since "not set" is a value of its own
     const brace = f.get('wrap.brace-indent')!;
@@ -162,7 +163,7 @@ describe('Project Settings…', () => {
     expect(projectSet(FILE, 'project.engine', 'context', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/^Choose one of: pdfLaTeX, LuaLaTeX, XeLaTeX/) });
     expect(projectSet(FILE, 'project.main', '../elsewhere.tex', DOCS)).toEqual({ ok: false, message: 'Choose a document of the project.' });
     expect(projectSet(FILE, 'project.main', 'notes.txt', DOCS)).toEqual({ ok: false, message: 'Choose a document of the project.' });
-    expect(projectSet('wrap.mode = "fill"\n', 'wrap.mode', 'off', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/was not changed: .*by hand/) });
+    expect(projectSet('wrap.mode = "fill"\n', 'wrap.mode', 'soft', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/was not changed: .*by hand/) });
     expect(projectMessage(PROJECT_KEYS.find((k) => k.key === 'protect')!)).toMatch(/separated by commas/);
     expect(projectSet(FILE, 'wrap.brace-indent', 'maybe', DOCS)).toEqual({ ok: false, message: 'Choose Yes or No.' });
   });

@@ -611,12 +611,12 @@ test('item 6 · settings apply at once: settings.json by hand, .texforge.toml by
     return c.fontSize === 17 && c.fontFamily === 'Menlo' && c.keymap === 'emacs';
   }, 5000);
   assert.equal(await a.page.locator('.cm-content').first().evaluate((el) => getComputedStyle(el).fontSize), '17px');
-  await waitUntil('user wrap in force', async () => (await text(a.page, 'status-wrap')) === 'wrap: fill 60', 5000);
+  await waitUntil('user wrap in force', async () => (await text(a.page, 'status-wrap')) === 'hard wrap: 60', 5000);
   await waitUntil('dark', async () => (await a.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)) === 'dark' && (await background(a.page)) === DARK_BG, 5000);
 
   // .texforge.toml written by another program: the project's wrap mode wins, its column is the user's.
   await writeFile(path.join(beta, '.texforge.toml'), '[wrap]\nmode = "sentence"\n');
-  await waitUntil('project wrap in force', async () => (await text(a.page, 'status-wrap')) === 'wrap: sentence', 5000);
+  await waitUntil('project wrap in force', async () => (await text(a.page, 'status-wrap')) === 'hard wrap: sentences', 5000);
   assert.equal((await probe(a.page, (ed) => ed.wrap())).mode, 'sentence');
 
   // back to ordinary settings for the steps after
@@ -698,11 +698,12 @@ test('item 4 · commands and menus', async () => {
     throw err;
   });
 
-  // Project → Hard Wrap: the one key in .texforge.toml
-  await a.clickMenu('wrap-off');
-  await waitUntil('wrap off in the file', async () => /mode = "off"/.test(await readFile(path.join(beta, '.texforge.toml'), 'utf8')), 3000);
-  await waitUntil('wrap off in force', async () => (await text(a.page, 'status-wrap')) === 'wrap: off', 3000);
-  await waitUntil('menu shows it', async () => (await a.menuItem('wrap-off'))?.checked === true, 3000);
+  // Project → Wrap: the one key in .texforge.toml
+  await a.clickMenu('wrap-soft');
+  await waitUntil('soft wrap in the file', async () => /mode = "soft"/.test(await readFile(path.join(beta, '.texforge.toml'), 'utf8')), 3000);
+  await waitUntil('soft wrap in force', async () => (await text(a.page, 'status-wrap')) === 'soft wrap', 3000);
+  await waitUntil('menu shows it', async () => (await a.menuItem('wrap-soft'))?.checked === true, 3000);
+  assert.equal((await a.menuItem('wrap-keep-breaks'))?.enabled, false, 'Keep Typed Line Breaks: hard wrap’s only');
 
   // Appearance: the window, and the editor's TeX colours with it (EditorView.darkTheme, editor/src/appearance.ts)
   const keywordColour = (): Promise<string | null> => a.page.locator('.cm-content').first().evaluate((el) => {

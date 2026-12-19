@@ -1,6 +1,6 @@
 /**
  * Editing assistance (docs/09 §7 "Assistance"; handover/editor-assist.md): Tidy Table, the
- * recentre, typewriter mode and soft wrap, spell checking. The editor's functions are in
+ * recentre, typewriter mode, spell checking. The editor's functions are in
  * packages/editor/src/assist/ (`ASSIST_EDITOR_COMMANDS`), main's in main/assist/
  * (`ASSIST_MAIN_COMMANDS`).
  *
@@ -43,16 +43,6 @@ export const ASSIST_COMMANDS: Command[] = [
     checked: 'editor.typewriter',
     project: false,
     detail: 'Keep the cursor’s line in the middle of the editor while typing',
-  },
-  {
-    // no default key: the usual ones are taken (⌥⌘W closes all windows on a Mac; ⌥Z types Ω)
-    id: 'view.soft-wrap',
-    title: 'Soft Wrap',
-    run: 'main',
-    menu: { menu: 'View', group: 'typewriter', after: 'font-smaller' },
-    checked: 'editor.softWrap',
-    project: false,
-    detail: 'Show long lines wrapped at the editor’s edge; the file’s text is not changed (hard wrap is what breaks lines in the file)',
   },
   {
     id: 'spelling.toggle',

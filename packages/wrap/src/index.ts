@@ -7,7 +7,8 @@ export type { WrapSettings, WrapMode, ItemIndent, TomlResult, EditorconfigResult
 export {
   DEFAULT_SETTINGS, KEPT_BREAK, resolveSettings, parseWrapToml, settingsFromWrapTable, parseEditorconfig, settingsFromEditorconfig,
 } from './settings.ts';
-export { formatText, formatChanges, formatRange, formatParagraph, indentationFor, Wrapper } from './format.ts';
+export { formatText, formatChanges, formatRange, formatParagraph, indentationFor, Wrapper, unwrap, unwrapText, unwrapSettings, NO_COLUMN } from './format.ts';
+export type { UnwrapResult, UnwrapRange } from './format.ts';
 export type { EditInfo } from './incremental.ts';
 export { rewrapAfterEdit } from './incremental.ts';
 export type { TextEdit } from './window.ts';

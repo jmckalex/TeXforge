@@ -28,15 +28,21 @@ import { SettingsWindow } from './settings-window.ts';
 import { ProjectSettingsManager } from './project-settings-window.ts';
 import { setMainCommandContext } from './registry-menu.ts';
 import { lockResources } from './packaged-resources.ts';
-import { refuseDebugging } from './release-guard.ts';
+import { refuseDebugging, refuseUnsandboxed, UNSANDBOXED_REFUSAL } from './release-guard.ts';
 import { UserSettingsStore } from './settings.ts';
 import { registerUpdates } from './updates.ts';
 import { WindowManager } from './windows.ts';
 import { engineScanner } from './engine-scan.ts';
 import { memorySwitches } from './chromium-switches.ts';
+import { coreDataDir } from './data-dir.ts';
 
 // A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
 if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
+// Windows and Linux: nor does it run without Chromium's sandbox (release-guard.ts).
+if (app.isPackaged && refuseUnsandboxed((s) => app.commandLine.hasSwitch(s))) {
+  console.error(`texforge: ${UNSANDBOXED_REFUSAL}`);
+  process.exit(1);
+}
 // Packaged: the core's engine, tools and data come from Contents/Resources/tex only (no override).
 if (app.isPackaged) lockResources(process.env, process.resourcesPath);
 const launch = readLaunch(process.argv, process.env, app.isPackaged);
@@ -102,14 +108,16 @@ if (!app.requestSingleInstanceLock()) {
     handleAppScheme(path.join(__dirname, 'renderer'));
 
     const userData = app.getPath('userData');
+    // the core's data: userData on a Mac; off it, the platform's local data folder (data-dir.ts)
+    const dataDir = coreDataDir({ platform: process.platform, userData, userDataGiven: launch.userData !== null, env: process.env, home: os.homedir() });
     // the per-user tree the session reads, for what a preamble's packages need (engine-scan.ts)
-    engineScanner.configure({ dataDir: userData });
+    engineScanner.configure({ dataDir });
     const settings = await UserSettingsStore.load(userData);
     for (const p of settings.loadProblems) console.warn(`texforge settings: ${p}`);
 
     const coreHost = new CoreHost({
       modulePath: path.join(__dirname, 'core.cjs'),
-      dataDir: userData,
+      dataDir,
       broadcast: (state) => windows?.broadcast('core-state', state),
       log: (line) => console.log(`texforge: ${line}`),
       budget: sessionBudget(os.totalmem()),
@@ -127,7 +135,8 @@ if (!app.requestSingleInstanceLock()) {
 
     const trust = (record: Parameters<typeof requestTrust>[2], kind: Parameters<typeof requestTrust>[3]) =>
       requestTrust(wm, settings, record, kind);
-    registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust });
+    let helpWindow: HelpWindow | null = null;
+    registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
     const assist = registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs') });
     // the command registry's main side: the symbol palette, the bibliography panel, main's commands, their IPC (docs/11 §5a–b)
@@ -135,6 +144,7 @@ if (!app.requestSingleInstanceLock()) {
     const bibPanel = new BibPanelManager({ windows: wm, settings, preload: path.join(__dirname, 'bib-panel-preload.cjs'), devTools: !app.isPackaged, source: assist.panel });
     // Help → TeXforge Help: the help's own window (help.ts; the page is made by src/help/build.ts)
     const help = new HelpWindow({ headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
+    helpWindow = help;
     // Help → Report a Problem…: the facts for a bug report, which the user sends (report.ts)
     const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
@@ -143,19 +153,24 @@ if (!app.requestSingleInstanceLock()) {
     setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, projectSettings });
     registerCommandIpc({ windows: wm, palette, bibPanel });
     // Find in Project, change marks from git, the preview's view per project (handover/project-tools.md)
-    registerProjectTools({ windows: wm, settings, dir: path.dirname(settings.file), workerFile: path.join(__dirname, 'project-search-worker.cjs') });
+    // The last session's pages are a cache: with the core's data (data-dir.ts), out of Windows' roaming profile.
+    registerProjectTools({ windows: wm, settings, dir: path.dirname(settings.file), dataDir, workerFile: path.join(__dirname, 'project-search-worker.cjs') });
     // snippet files, TeXforge's own, the user's and the project's, watched; the Scripts menu (docs/18)
     registerSnippets({ windows: wm, userDir: path.join(path.dirname(settings.file), 'snippets'), builtinFile: path.join(__dirname, 'snippets', 'latex.snippets'), headless: launch.headless });
     // About TeXforge (the app menu): version, licence, and where the notices are (docs/11 §6).
     const notices = app.isPackaged ? process.resourcesPath : 'the repository';
+    const credits = `Free software under the GNU AGPL, version 3 or later (LICENSE). Third-party components and their licences: NOTICES and LICENSES.chromium.html, in ${notices}.`;
     app.setAboutPanelOptions({
       applicationName: 'TeXforge',
       applicationVersion: app.getVersion(),
-      credits: `Free software under the GNU AGPL, version 3 or later (LICENSE). Third-party components and their licences: NOTICES and LICENSES.chromium.html, in ${notices}.`,
+      credits,
+      // Help → About on Linux: its panel shows no credits, so the same words go in its copyright line
+      // (Windows' message box shows the credits; macOS's panel as ever)
+      ...(process.platform === 'linux' ? { copyright: credits } : {}),
     });
     // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
     const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });
-    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open() });
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open(), openProjectSettings: (r, focus) => void projectSettings.open(r, focus) });
 
     coreHost.start();
     if (launch.folders.length > 0) {

@@ -97,6 +97,11 @@ export class SettingsForm {
     }
   }
 
+  /** The control of the setting `id`, if the form has it. */
+  control(id: string): HTMLElement | null {
+    return (this.#rows.get(id)?.control as HTMLElement | undefined) ?? null;
+  }
+
   /** The first control, for the keyboard. */
   first(): HTMLElement | null {
     return this.#rows.values().next().value?.control ?? null;

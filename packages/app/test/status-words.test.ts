@@ -196,8 +196,9 @@ describe('outline', () => {
   });
 
   it('the project’s wrap keys win over the user’s', () => {
-    expect(effectiveWrap({ table: { mode: 'sentence' } }, { mode: 'fill', column: 72 })).toEqual({ mode: 'sentence', column: 72 });
-    expect(effectiveWrap({ table: {} }, { mode: 'off', column: 72 })).toEqual({ mode: 'off', column: 72 });
-    expect(effectiveWrap(null, { mode: 'fill', column: 100 })).toEqual({ mode: 'fill', column: 100 });
+    expect(effectiveWrap({ table: { mode: 'sentence' } }, { mode: 'fill', column: 72 })).toEqual({ mode: 'sentence', column: 72, project: true });
+    expect(effectiveWrap({ table: {} }, { mode: 'soft', column: 72 })).toEqual({ mode: 'soft', column: 72, project: false });
+    expect(effectiveWrap({ table: { mode: 'off', column: 60 } }, { mode: 'fill', column: 72 }), '"off": soft wrap’s earlier name').toEqual({ mode: 'soft', column: 60, project: true });
+    expect(effectiveWrap(null, { mode: 'fill', column: 100 })).toEqual({ mode: 'fill', column: 100, project: false });
   });
 });

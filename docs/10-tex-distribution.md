@@ -21,6 +21,16 @@ In order, the first that exists:
    the fonts made from Metafont there are found as §1a says);
    `TEXMFHOME` is kept. MiKTeX's layout is different enough (and installs on
    demand itself) to be a later addition.
+
+   As built, per platform (texdist `discover.ts`, tested with made-up
+   layouts only off macOS): macOS `/Library/TeX/texbin`, then
+   `/usr/local/texlive/<year>` and `~/texlive/<year>`, newest first;
+   Windows `%SystemDrive%\texlive\<year>` and `%USERPROFILE%\texlive\<year>`,
+   and `kpsewhich.exe` on the `PATH` (`PATHEXT` honoured, paths compared
+   without case); Linux `/usr/local/texlive/<year>`, `~/texlive/<year>`,
+   `/opt/texlive/<year>`, and a distribution's packages when `/usr/bin` has
+   kpsewhich and `/usr/share/texlive` or `/usr/share/texmf` exists. MiKTeX
+   is not supported.
 3. **The built-in tree.** A base set shipped with the app (the contents of
    mp-tikz-wasm's bundles: LaTeX, TikZ, pgfplots, the common fonts, the
    LuaLaTeX stack), extended on demand (§4) into a per-user directory.
@@ -510,6 +520,19 @@ not what biber opens: a `.bcf` naming an absolute path is reported as
 outside the project and not copied, but biber itself would still try to read
 it. That is why there is no half-way grant.
 
+**As built: per platform.** macOS and Linux run the same code: a native
+program starts detached, in its own process group, and the time limit kills
+the group whole. Windows has no tested counterpart (killing the program
+leaves its children; `full` goes through `cmd.exe` with quoting never
+checked), so there `nativeProgramsUnavailable()` refuses every native start,
+grant or not: `runNative`/`runNativeSync` throw `NativeProgramsUnavailable`,
+biber reports a warning without `needs` (no grant would help, so none is
+offered; `backend=bibtex` works), `full` is typeset as `restricted` with a
+reason, and the shell-escape runner says so without asking for a grant.
+BibTeX, makeindex, kpsewhich, latexminted and TikZ's figures are TeXforge's
+own and work everywhere. Not yet run on a real Windows or Linux system
+(`handover/win-linux.md`).
+
 ## 6a. DVI documents: dvips and Ghostscript
 
 A document that needs PostScript (PSTricks, EPS figures through graphicx's
@@ -703,5 +726,11 @@ macOS: `~/Library/Application Support/TeXforge`; Windows: `%LOCALAPPDATA%\TeXfor
 (settings in `%APPDATA%\TeXforge`); Linux: `$XDG_DATA_HOME/texforge` (settings in
 `$XDG_CONFIG_HOME/texforge`). `TEXFORGE_DATA_DIR` and `TEXFORGE_CONFIG_DIR` override
 them.
+
+As built, the app's settings are in Electron's `userData`, which is
+`%APPDATA%\TeXforge` on Windows and `$XDG_CONFIG_HOME/TeXforge` (capital
+letters, the product's name) on Linux; the core's data (above) and the last
+session's pages are in `%LOCALAPPDATA%\TeXforge` and `$XDG_DATA_HOME/texforge`
+(main's `data-dir.ts`). On macOS both are `~/Library/Application Support/TeXforge`.
 
 Everything under `texmf-var` and `cache` can be deleted at any time.
