@@ -669,6 +669,32 @@
   border-color: var(--muted);
 }
 
+/* a quick fix: the row's first button, in the accent colour (docs/09 §7 "Quick fixes") */
+.problem-buttons {
+  flex-wrap: wrap;
+}
+
+.problem-fix,
+.problem-fix-more {
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-fix:hover,
+.problem-fix-more:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
 .problem-details {
   margin-top: 4px;
   user-select: text;

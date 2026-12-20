@@ -34,7 +34,10 @@ describe('DocumentState', () => {
     s.record({ type: 'diagnostics', epoch: 1, from: 0, items: [{ severity: 'warning', kind: 'latex', message: 'one', order: 1 }] });
     s.record({ type: 'diagnostics', epoch: 1, from: 5, items: [{ severity: 'warning', kind: 'latex', message: 'two', order: 5 }] });
     s.record({ type: 'structure', outline: [], labels: [], citations: [], inputs: ['a.tex'] });
+    s.record({ type: 'names', engine: 'pdftex', names: [{ name: 'old', kind: 'command', origin: 'preamble', how: 'macro' }], internal: [] });
+    s.record({ type: 'names', engine: 'pdftex', names: [{ name: 'vect', kind: 'command', origin: 'preamble', how: 'macro', args: 'm' }], internal: [] });
     s.record({ type: 'forward', id: 3, hits: [] });
+    s.record({ type: 'definition', id: 4, name: 'vect', definition: null });
     s.record({ type: 'status', phase: 'settled', epoch: 1, current: 2, total: 2 });
 
     const r = s.replay();
@@ -51,7 +54,9 @@ describe('DocumentState', () => {
     expect(d[0]).toMatchObject({ from: 0, items: [{ message: 'one' }, { message: 'two' }] });
     expect(r.filter((m) => m.type === 'status')).toEqual([{ type: 'status', phase: 'settled', epoch: 1, current: 2, total: 2 }]);
     expect(r.filter((m) => m.type === 'structure')).toHaveLength(1);
-    expect(r.some((m) => m.type === 'forward')).toBe(false);
+    expect(r.some((m) => m.type === 'forward' || m.type === 'definition')).toBe(false);
+    // the newest list of defined names (editor completion's)
+    expect(r.filter((m) => m.type === 'names').map((m) => (m as { names: Array<{ name: string }> }).names[0]!.name)).toEqual(['vect']);
     // the invalidation that made page 1 stale stays while an older page is kept
     expect(r.filter((m) => m.type === 'invalidated')).toHaveLength(2);
   });

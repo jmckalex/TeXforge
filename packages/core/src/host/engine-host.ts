@@ -30,6 +30,7 @@
  */
 import type {
   CheckpointId,
+  ContextLevel,
   EngineDiagnostic,
   EngineEvents,
   EngineFs,
@@ -64,7 +65,7 @@ import { FONT_REQUEST_DIR } from '@texforge/texdist';
 import { lastBitmapAsked, metafontFailure, metafontMessage, missingFontOf, nativeCommand, pkRequestOf } from './metafont.ts';
 import type { MissingFont } from './metafont.ts';
 import { defaultResources } from './resources.ts';
-import { Transcript, cleanLuatexError, crashOf, engineName, engineNeedWords, reasonFromTerminal, shorten, terminalReadOf } from './terminal.ts';
+import { CONTEXT_LINES, Transcript, cleanLuatexError, crashOf, errorContextOf, engineName, engineNeedWords, pipeInputOf, pipeInputWords, reasonFromTerminal, shorten, terminalReadOf } from './terminal.ts';
 import type { TranscriptMark, TranscriptSave } from './terminal.ts';
 import { AuxState } from './aux-state.ts';
 import type { AuxSave, AuxTrack } from './aux-state.ts';
@@ -177,6 +178,11 @@ export interface DiagRecord {
   needs?: 'native-programs';
   /** 'unreadable': the engine path of the file (`path` is where the project asked for it). */
   unreadable?: string;
+  /**
+   * A TeX error's context as the terminal showed it (`errorContextOf`), taken once TeX has
+   * printed it (`EngineHost.#takeContexts`): the error hook runs before show_context.
+   */
+  context?: ContextLevel[];
 }
 
 export type CheckpointKind = 'boot' | 'preamble' | 'page' | 'time' | 'line' | 'edit';
@@ -246,6 +252,12 @@ export interface HostCheckpoint {
   /** For line checkpoints: the line it precedes. */
   line?: { path: string; offset: number };
   lastUsed: number;
+  /**
+   * A checkpoint of a saved session read back (persist/): the engine's `tf.now` in its memory, when
+   * it may differ from this host's. A restore tells the engine this host's (patch 0005 `setNow`);
+   * only a checkpoint taken before the document read the clock is restored on another day.
+   */
+  now?: number;
 }
 
 export type EngineStatus = 'none' | 'ready' | 'finished' | 'dead';
@@ -321,7 +333,19 @@ export interface EngineHostOptions {
    * pass without a journal entry or a page. Default 50,000,000 (≈ 30 s of pdfTeX).
    */
   loopLimit?: number;
+  /**
+   * LuaTeX: luaotfload looked for a face's cache in /v and did not find it (`face`, the cache's
+   * name; `file`, the font file it looked at just before, or null). True: the cache is made
+   * elsewhere (host/prepare.ts), so the run stops at once rather than build it in this thread
+   * (`takeFaceStop`; the conductor takes the run again from before the miss when it is made).
+   * Absent or false: the run builds it, as luaotfload does.
+   */
+  faceMiss?: (face: string, file: string | null) => boolean;
 }
+
+/** A face's cache in LuaTeX's cache tree /v (luatex-var.ts): `fonts/otl/<face>.luc`. */
+export const FACE_CACHE_PATH = /^texmf-var\/luatex-cache\/generic\/fonts\/otl\/([^/]+)\.luc$/;
+const FONT_PROGRAM = /\.(otf|ttf|ttc|otc|dfont)$/i;
 
 const DEFAULT_BOX: [number, number, number, number] = [0, 0, 612, 792];
 const latin1 = new TextDecoder('latin1');
@@ -379,10 +403,18 @@ export class EngineHost {
   #pdfMark = 0;
   /** Fatal errors of a read from the terminal (`#terminalRead`): their records, whatever the timeline. */
   readonly #terminalReads = new WeakSet<DiagRecord>();
+  /**
+   * TeX errors whose context is still to be read from the terminal: TeX prints it after the
+   * error hook has run (show_context, in error()), so it is taken at the next error or at the
+   * slice's end (`#takeContexts`). Each record, with the terminal's count of lines then.
+   */
+  #contexts: Array<{ r: DiagRecord; line: number }> = [];
   /** /v paths the run looked for and did not find, with the journal length then (cacheInvalidation). */
   readonly #cacheMisses = new Map<string, number>();
   /** Of those, the ones the run then wrote and has not removed again. */
   readonly #cacheBuilt = new Map<string, number>();
+  /** A face's cache was missing and is made elsewhere (`faceMiss`): the run stops at the next poll. */
+  #faceStop: { face: string; file: string | null; index: number } | null = null;
   #lastBox: [number, number, number, number] = DEFAULT_BOX;
   #base: CheckpointId | null = null;
   #pollCount = 0;
@@ -513,6 +545,8 @@ export class EngineHost {
   #recordCache(base: WritableDisk): WritableDisk {
     const miss = (rel: string) => {
       if (!this.#cacheMisses.has(rel)) this.#cacheMisses.set(rel, this.journalLength);
+      const face = this.options.faceMiss ? FACE_CACHE_PATH.exec(rel)?.[1] : undefined;
+      if (face && !this.#faceStop && this.options.faceMiss!(face, this.#lastFontProgram())) this.#faceStop = { face, file: this.#lastFontProgram(), index: this.journalLength };
     };
     return {
       stat: (rel) => {
@@ -545,6 +579,27 @@ export class EngineHost {
         return ok;
       },
     };
+  }
+
+  /**
+   * The font program the run looked at last (luaotfload's `otf.load` stats it just before it looks
+   * for its cache): an engine path, or null if none is among the last entries.
+   */
+  #lastFontProgram(): string | null {
+    const j = this.vfs.journal.entries;
+    for (let i = j.length - 1; i >= Math.max(0, j.length - 64); i--) {
+      const e = j[i]!;
+      const p = e.kind === 'stat' || e.kind === 'probe' || e.kind === 'open' ? e.path : null;
+      if (p && FONT_PROGRAM.test(p)) return p;
+    }
+    return null;
+  }
+
+  /** The face whose cache is made elsewhere, which stopped the run (`faceMiss`), once; null if none. */
+  takeFaceStop(): { face: string; file: string | null; index: number } | null {
+    const f = this.#faceStop;
+    this.#faceStop = null;
+    return f;
   }
 
   /**
@@ -620,6 +675,7 @@ export class EngineHost {
   }
 
   #diagnostic(d: EngineDiagnostic): void {
+    this.#takeContexts();
     const message = this.kind === 'luatex' && d.kind === 'fatal' ? cleanLuatexError(d.message) : d.message;
     const r: DiagRecord = {
       kind: d.kind,
@@ -637,11 +693,24 @@ export class EngineHost {
       this.#terminalReads.add(r);
       this.#terminalRead(r, this.terminal.last(40, this.engine));
     }
+    if (d.kind === 'fatal' && /file error in nonstop mode/.test(d.help)) this.#pipeInput(r, this.terminal.last(40, this.engine));
     if (d.kind === 'error' || d.kind === 'fatal') {
       const f = missingFontOf(message);
       if (f) this.#metafont(r, f);
+      this.#contexts.push({ r, line: this.terminal.count });
     }
     this.diagnostics.push(r);
+  }
+
+  /** The contexts of the errors reported since the last call, from the terminal (`#contexts`). */
+  #takeContexts(): void {
+    if (this.#contexts.length === 0) return;
+    for (const { r, line } of this.#contexts) {
+      if (line > this.terminal.count) continue;
+      const c = errorContextOf(this.terminal.from(line, CONTEXT_LINES, this.engine));
+      if (c.length > 0) r.context = c;
+    }
+    this.#contexts = [];
   }
 
   /**
@@ -706,7 +775,26 @@ export class EngineHost {
     r.help = w.help;
   }
 
+  /**
+   * TeX stopped on a file it could not open in nonstop mode: when that "file" was a pipe
+   * (`\\input|"command"`, terminal.ts `pipeInputOf`), which TeXforge's engines never open, the
+   * record says so instead of "Emergency stop" (kept as `logText`). XeLaTeX with TeX Live 2021's
+   * l3backend-xetex.def is the case met: it runs `extractbb --version`.
+   */
+  #pipeInput(r: DiagRecord, lines: readonly string[]): void {
+    const pipe = pipeInputOf(lines);
+    if (!pipe) return;
+    const format = this.options.format ?? 'latex';
+    const latex = format !== 'plain' && format !== 'xetex';
+    const ran = latex ? { pdftex: 'pdfLaTeX', luatex: 'LuaLaTeX', xetex: 'XeLaTeX' }[this.kind] : engineName(this.kind);
+    const w = pipeInputWords(pipe, ran);
+    if (r.logText === undefined) r.logText = r.message;
+    r.message = w.message;
+    r.help = `${w.help}\n\n${r.help}`;
+  }
+
   #poll(): 'continue' | 'abort' {
+    if (this.#faceStop) return 'abort';
     const c = this.clockNow;
     if (c !== this.#pollClock) {
       this.#pollClock = c;
@@ -718,6 +806,11 @@ export class EngineHost {
 
   // ------------------------------------------------------------------ boot
 
+  /** The engine's environment. With files outside the project, HOME is the user's: kpathsea expands `~/refs` with it. */
+  #engineEnv(): Record<string, string> {
+    return { ...texEnvironment(this.options.now, this.options.tree), ...(this.options.outside ? { HOME: this.options.outside.home } : {}), ...(this.kind === 'luatex' ? LUATEX_ENV : {}), ...this.options.env };
+  }
+
   /** A new instance of the engine, not yet booted or restored. */
   #newEngine(): ReturnType<EngineFactory> {
     return this.#factory({
@@ -725,13 +818,32 @@ export class EngineHost {
       fs: this.kind === 'xetex' ? fontconfigView(this.host.fs) : this.host.fs,
       events: this.#events(),
       now: this.options.now,
-      // With files outside the project, HOME is the user's: kpathsea expands `~/refs` with it.
-      env: { ...texEnvironment(this.options.now, this.options.tree), ...(this.options.outside ? { HOME: this.options.outside.home } : {}), ...(this.kind === 'luatex' ? LUATEX_ENV : {}), ...this.options.env },
+      env: this.#engineEnv(),
       mode: TF_MODE_DEFAULT | (this.preview ? TfMode.PREVIEW : 0),
       engineDir: this.options.engineDir ?? defaultResources().engineDir,
       kind: this.kind,
       ...(this.#layout ?? {}),
       print: (line) => this.terminal.push(line),
+    });
+  }
+
+  /**
+   * A new instance of this host's engine (the same build, environment, mounts and working
+   * directory) over another file system and other events, never booted: for a reader of this
+   * host's checkpoints (names/job.ts), which copies one in (`store.copyInto`, then the instance's
+   * `setHostState`). It shares nothing with this host's instance, its VFS or its terminal.
+   */
+  sideInstance(fs: EngineFs, events: Partial<EngineEvents>, print?: (line: string) => void): ReturnType<EngineFactory> {
+    return this.#factory({
+      fs,
+      events,
+      now: this.options.now,
+      env: this.#engineEnv(),
+      mode: TF_MODE_DEFAULT | (this.preview ? TfMode.PREVIEW : 0),
+      engineDir: this.options.engineDir ?? defaultResources().engineDir,
+      kind: this.kind,
+      ...(this.#layout ?? {}),
+      print: print ?? (() => {}),
     });
   }
 
@@ -744,9 +856,11 @@ export class EngineHost {
     this.#heldClock = null;
     this.#dropHeldMemory();
     this.terminal.reset();
+    this.#contexts = [];
     this.stopReason = null;
     this.vfs.rollback(this.vfs.initial);
     this.#forgetCacheMisses(0);
+    this.#faceStop = null;
     this.#pdfView = EMPTY;
     this.#dviHanded.clear();
     this.objects.rollback(this.#objects0);
@@ -792,6 +906,8 @@ export class EngineHost {
       this.#stopped((e as EngineExitError).status);
     } else if (e instanceof EngineAbortError || (e as { type?: string })?.type === 'abort') {
       this.death = { why: 'abort' };
+      // Stopped for a face's cache made elsewhere: not the document's doing, nothing to say.
+      if (this.#faceStop) return;
       this.#pushStop('watchdog', 'the document seems to be in an endless loop: the run was stopped (no return to the main loop)', 'stopped: the document seems to be in an endless loop');
     } else {
       const crash = crashOf(e);
@@ -1011,6 +1127,8 @@ export class EngineHost {
         }
       },
     );
+    // what TeX printed of the slice's last errors after reporting them
+    this.#takeContexts();
     if (this.aux.enabled) {
       this.aux.take(e);
       this.aux.scan(this.vfs, this.clockNow);
@@ -1281,6 +1399,36 @@ export class EngineHost {
     this.totals.renewals++;
   }
 
+  /**
+   * A timeline of a saved session read back (persist/), in place of booting: a new instance, set up
+   * as `boot` sets one up (its memory comes with the first checkpoint restored, which holds what
+   * boot wrote into it), and the timeline put back as `restoreTimeline` puts one back. The engine is
+   * not run until a checkpoint is restored. The timeline's owner must be this host (persist/ reads
+   * it back for this host and its VFS).
+   */
+  async adopt(t: HostTimeline): Promise<void> {
+    const engine = await this.#newEngine();
+    this.engine?.dispose();
+    this.engine = engine;
+    this.#dropHeldMemory();
+    this.terminal.reset();
+    this.#dviHanded.clear();
+    this.aux.reset();
+    this.aux.enabled = false;
+    this.host.rerun.judge = null;
+    if (this.auxWanted && engine.hasAuxHooks && engine.setUsePrefixes) {
+      this.aux.enabled = true;
+      this.aux.luatex = this.kind === 'luatex';
+      this.host.rerun.judge = (old, next) => {
+        const j = this.aux.judge(old, next, this.vfs);
+        this.#settleShift = j?.shift ?? null;
+        return j;
+      };
+    }
+    this.restoreTimeline(t);
+    this.#pdfView = this.vfs.overlayFile(this.pdfPath) ?? EMPTY;
+  }
+
   /** Make the engine and the timeline what they were at `cp` (full copy, version 1). */
   restore(cp: HostCheckpoint): number {
     const e = this.engine;
@@ -1291,7 +1439,9 @@ export class EngineHost {
       this.store.restore(cp.id, new Uint8Array(e.memory.buffer), null);
       this.host.timeline.rollback(cp.vfs);
       this.#forgetCacheMisses(cp.journalIndex);
+      this.#faceStop = null;
       e.setHostState(cp.engine);
+      if (cp.now !== undefined && cp.now !== this.options.now) e.setNow(BigInt(this.options.now));
       e.ctl.event = 0;
       this.#dviHanded.clear();
       this.aux.restored(cp.aux, cp.clock, Number(e.ctl.clock));
@@ -1300,6 +1450,7 @@ export class EngineHost {
       if (cp.sync) this.sync.rollback(cp.sync);
       this.terminal.truncate(cp.terminal);
     });
+    this.#contexts = [];
     this.totals.restores++;
     this.totals.restoreMs += ms;
     this.pages.length = cp.pages;
@@ -1430,6 +1581,7 @@ export class EngineHost {
     if (t.objects) this.objects.restore(t.objects);
     if (t.sync) this.sync.restore(t.sync);
     this.terminal.restore(t.terminal);
+    this.#contexts = [];
     this.host.rerun.restore(t.rerun);
     this.aux.restore(t.aux);
     this.pages.length = 0;

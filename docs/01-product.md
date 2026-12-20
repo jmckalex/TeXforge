@@ -115,6 +115,7 @@ indent = 2
 [build]
 shell-escape = "restricted"  # off | restricted | full (asked once per project)
 bibliography = "auto"        # auto | bibtex | biber | none
+index-style  = "house.ist"   # makeindex style for the main index (optional)
 ```
 
 ## 5. The editor
@@ -156,7 +157,8 @@ packed.
   documents, each page made into PDF by dvips and Ghostscript
   (`08-preview.md` §9).
 - Multi-file documents, `\include` and `\includeonly`, bibliographies through
-  BibTeX and (with a TeX Live installed) biber, indexes through makeindex.
+  BibTeX, biber and CSL styles (biblify, `10-tex-distribution.md` §6), indexes
+  through makeindex.
 - Images: PNG, JPEG and PDF.
 - TikZ, pgfplots, beamer, hyperref, and whatever else is in the TeX tree: they
   are macro packages and need no support of their own.
@@ -172,8 +174,9 @@ Each is discussed in `16-later-stages.md` unless noted.
 - **`dvipdfmx` for DVI documents**, and links between pages in the preview of
   a DVI document (each page is a PDF of its own). DVI documents are typeset
   with `latex`, `dvips` and Ghostscript (§7).
-- **Documents that need a program TeXforge cannot run.** biber and the
-  programs shell escape starts (TeX Live's restricted list beyond what
+- **Documents that need a program TeXforge cannot run.** The biber installed
+  with TeX Live (for a biblatex other than 3.21) and the programs shell escape
+  starts (TeX Live's restricted list beyond what
   TeXforge has inside, anything under `full`) are native, run with the
   project's grant (`10-tex-distribution.md` §6); without a TeX Live, TeX
   Live's programs are missing. pythontex, which runs between passes, is not

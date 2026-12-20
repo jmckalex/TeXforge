@@ -117,8 +117,11 @@ function firstInvalid(o: Opened, mark: number): number {
 
 const batches = (o: Opened) => o.session.conductor!.counts.batches;
 
+// A checkpoint after every page: what is typeset again starts at the page that read the file,
+// whatever the engine's speed (by default a page is not followed by one within 50 ms of engine time
+// of the last, and these pages are quicker than that).
 async function opened(dir: string): Promise<Opened> {
-  const o = await openSession(dir, { cacheDir, options: { watchOutside: false } });
+  const o = await openSession(dir, { cacheDir, options: { watchOutside: false, conductor: { pageSpacingMs: 0 } } });
   expect(o.client.phase, JSON.stringify(o.client.diagnostics)).toBe('settled');
   expect(texts(o)).toHaveLength(4);
   return o;

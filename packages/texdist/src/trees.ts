@@ -20,7 +20,7 @@ import { FilesDisk } from './hash.ts';
 import { Cnf, shellEscapeCommands } from './cnf.ts';
 import { FIGURE_ENGINES } from './shell/figure.ts';
 import { ConfinedDisk } from './confined-disk.ts';
-import { findTexLive } from './discover.ts';
+import { findTexLive, hostPath } from './discover.ts';
 import { findFontCaches, fontCacheEnv, NO_FONT_CACHES, withOwnFontCache } from './font-caches.ts';
 import type { FontCaches } from './font-caches.ts';
 import type { Discovery, FoundTree, TexLiveInstall, TreeRole } from './discover.ts';
@@ -422,6 +422,32 @@ function readText(host: HostEnv, p: string): string | null {
   return b ? new TextDecoder().decode(b) : null;
 }
 
+/** The variables naming an installation's own trees (not the user's TEXMFHOME, TEXMFVAR, TEXMFCONFIG). */
+export const INSTALLATION_TREE_VARS = ['TEXMFDIST', 'TEXMFMAIN', 'TEXMFLOCAL', 'TEXMFSYSVAR', 'TEXMFSYSCONFIG', 'TEXMFDEBIAN'] as const;
+
+/**
+ * Where a file of a TeX Live tree may lead by symbolic link and still be read: TEXMFROOT and the
+ * installation's own trees, as its texmf.cnf names them (INSTALLATION_TREE_VARS, expanded as
+ * kpathsea does, and the trees of TEXMF but the user's). Debian and Ubuntu link a tree's ls-R,
+ * `language.dat` and `fmtutil.cnf` into TEXMFSYSVAR (/var/lib/texmf), outside TEXMFROOT; with
+ * only TEXMFROOT allowed, those were refused and nothing of the distribution's TeX Live was found,
+ * not even latex.ltx. Nothing else is added: not the user's trees, and not a folder fewer than two
+ * levels down (`/`, `/usr`, `/var`, `/etc`), whatever a texmf.cnf says. Reading only: the trees
+ * are read-only disks.
+ */
+export function installationRoots(host: HostEnv, texlive: TexLiveInstall): string[] {
+  const out = [texlive.root];
+  const add = (p: string) => {
+    if (!host.path.isAbsolute(p)) return;
+    const n = host.path.normalize(p).replace(/[/\\]+$/, '');
+    const levels = n.slice(host.path.parse(n).root.length).split(/[/\\]+/).filter(Boolean);
+    if (levels.length >= 2 && !out.includes(n)) out.push(n);
+  };
+  for (const t of texlive.trees) if (t.role !== 'home') add(t.path);
+  for (const v of INSTALLATION_TREE_VARS) for (const e of texlive.cnf.path(v)) if (e.dir) add(hostPath(host, e.dir));
+  return out;
+}
+
 /** The bundled TeX Live 2025 texmf.cnf: the base for trees that bring none. */
 export function bundledBaseCnf(file: string = baseCnfFile()): CnfBase {
   return { label: 'TeX Live 2025 texmf.cnf (bundled)', text: fs.readFileSync(file, 'utf8') };
@@ -460,8 +486,9 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
     kind = 'texlive';
     texlive = discovery.texlive;
     const stamp = tlpdbStamp(host, texlive);
+    const own = installationRoots(host, texlive);
     for (const t of texlive.trees as FoundTree[]) {
-      add(t.role, t.path, hashParts('tl', treeContentFingerprint(host, t.path), stamp), t.hasLsR, t.dbOnly, [texlive.root]);
+      add(t.role, t.path, hashParts('tl', treeContentFingerprint(host, t.path), stamp), t.hasLsR, t.dbOnly, own);
     }
     for (const f of texlive.cnfFiles) {
       const text = readText(host, f);

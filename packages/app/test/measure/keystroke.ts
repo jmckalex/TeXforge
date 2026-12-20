@@ -13,20 +13,46 @@
  * core (t2−t1), session (t3−t2), IPC back (t4−t3), viewer (t5−t4). All times are
  * performance.timeOrigin + performance.now() of their process (one clock on one machine).
  *
- *   node packages/app/test/measure/keystroke.ts [article|book] [keys=120] [gap-ms=300]
+ *   node packages/app/test/measure/keystroke.ts [article|book|fontspec|article-lua|article-xe|one] [keys=120] [gap-ms=300]
+ *
+ * fontspec is LuaLaTeX (corpus/fontspec, typing on its first page); article-lua is the article
+ * under LuaLaTeX (its first line made `% !TeX program = lualatex`), typing where article types;
+ * article-xe is the article under XeLaTeX (`% !TeX program = xelatex`, and fontspec loaded, so
+ * that its text is in Latin Modern OpenType).
+ * MEASURE_AT=<fraction> types at that fraction of the file instead (0.1: the first page). one is a
+ * made-up one-page article (pdfLaTeX): every key there runs again through the start of the body,
+ * where pdfTeX reads its font map.
  *
  * The app must be built (npm run build -w @texforge/app). The format cache is taken from
  * TEXFORGE_E2E_FORMATS if set (else the first run builds it, which is not measured).
  */
 
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { App, REPO, sleep, waitUntil, type Recorded } from '../smoke/harness.ts';
 
-const which = (process.argv[2] ?? 'article') as 'article' | 'book';
+const which = (process.argv[2] ?? 'article') as 'article' | 'book' | 'fontspec' | 'article-lua' | 'article-xe' | 'one';
+
+/** `one`: a short article, all on its first page. */
+const ONE_PAGE = String.raw`\documentclass{article}
+\begin{document}
+\section{One page}
+
+Typing on a page that is the first one the engine ships means that everything the first shipout
+does is done again after each key. The words do not matter; there should simply be enough of them
+to fill a few lines of a paragraph, so that the line breaks and the interword glue are real.
+
+Another paragraph follows, again of ordinary prose, with nothing special in it at all, so that a
+line in the middle of the file is a line of text and the cursor can be put there by the test.
+It goes on for a while longer so that the paragraph has several lines and some interword glue.
+
+Third and last, a paragraph ends the page, and the document, with a few more words of the same
+kind as the ones above, to give the page a little more weight before the end is reached.
+\end{document}
+`;
 const KEYS = Number(process.argv[3] ?? 120);
 const GAP = Number(process.argv[4] ?? 300);
 
@@ -60,7 +86,20 @@ async function main(): Promise<void> {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-measure-')));
   const userData = path.join(tmp, 'user-data');
   const project = path.join(tmp, which);
-  await cp(path.join(REPO, which === 'article' ? 'corpus/article' : 'corpus/.cache/book-300'), project, { recursive: true });
+  const source = which === 'book' ? 'corpus/.cache/book-300' : which === 'fontspec' ? 'corpus/fontspec' : 'corpus/article';
+  if (which === 'one') {
+    await mkdir(project, { recursive: true });
+    await writeFile(path.join(project, 'main.tex'), ONE_PAGE);
+  } else await cp(path.join(REPO, source), project, { recursive: true });
+  if (which === 'article-lua') {
+    const main = path.join(project, 'main.tex');
+    await writeFile(main, '% !TeX program = lualatex\n' + (await readFile(main, 'utf8')));
+  }
+  if (which === 'article-xe') {
+    const main = path.join(project, 'main.tex');
+    const text = (await readFile(main, 'utf8')).replace(/^(\\documentclass.*)$/m, '$1\n\\usepackage{fontspec}');
+    await writeFile(main, '% !TeX program = xelatex\n' + text);
+  }
   const traceFile = path.join(tmp, 'core-trace.jsonl');
   const app = await App.launch({
     userData,
@@ -112,8 +151,9 @@ async function main(): Promise<void> {
         return out.join(' | ');
       });
 
-    // Where to type: article, a paragraph on page 3; book, the middle of chapter 8.
-    let file = which === 'article' ? 'main.tex' : 'chapters/ch08.tex';
+    // Where to type: article, a paragraph on page 3; book, the middle of chapter 8; fontspec, a
+    // paragraph on page 1.
+    let file = which === 'book' ? 'chapters/ch08.tex' : 'main.tex';
     if (which === 'book') {
       await app.clickMenu('show-files');
       if (!(await p.locator(`[data-testid="file-entry"][data-path="${file}"]`).isVisible())) await p.locator('[data-testid="folder-entry"][data-path="chapters"]').click();
@@ -121,7 +161,8 @@ async function main(): Promise<void> {
       await waitUntil('chapter shown', async () => (await p.locator('[data-testid="editor-tab"][aria-selected="true"]').getAttribute('data-file')) === file);
     }
     const text = (await readFile(path.join(project, file), 'utf8')).split('\n');
-    const start = which === 'article' ? Math.floor(text.length * 0.45) : Math.floor(text.length * 0.5);
+    const at = Number(process.env.MEASURE_AT ?? (which === 'fontspec' ? 0.3 : which === 'book' ? 0.5 : 0.45));
+    const start = Math.floor(text.length * at);
     let line = start;
     while (line < text.length && !/^[A-Z][a-z]+ [a-z]/.test(text[line - 1] ?? '')) line++;
     const editor = p.getByTestId('editor-text');

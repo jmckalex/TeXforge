@@ -1,0 +1,4 @@
+heading_prefix "{\\bfseries\\hfil "
+heading_suffix "\\hfil}\\nopagebreak\n \\indexspace\n"
+headings_flag 1
+delim_0 " \\dotfill "

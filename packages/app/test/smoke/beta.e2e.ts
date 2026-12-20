@@ -1125,32 +1125,46 @@ test('the engine from what a preamble’s packages load, and from a run that say
   await closeWindow('needs');
 });
 
-test('XeTeX’s font list: prepared in the background after launch, with no document open; the next launch finds it made', async () => {
-  // A second app with user data of its own: the tests otherwise leave this off (headless).
+test('what each engine needs once: prepared in the background after launch, with no document open; the next launch finds it made', async () => {
+  // A second app with user data of its own: the tests otherwise leave this off (headless). A busy
+  // test machine is not quiet: each item waits a second at most.
   const data = path.join(tmp, 'fonts-user-data');
-  const env = { TEXFORGE_PREPARE_FONTS: '1', TEXFORGE_PREPARE_FONTS_MS: '200' };
-  const root = path.join(data, 'texmf-var', 'xetex');
-  const made = async (): Promise<string[]> => {
+  const env = { TEXFORGE_PREPARE: '1', TEXFORGE_PREPARE_MS: '200', TEXFORGE_PREPARE_WAIT_MS: '1000' };
+  const manifests = async (engine: 'xetex' | 'luatex'): Promise<string[]> => {
+    const root = path.join(data, 'texmf-var', engine);
     const keys = await readdir(root).catch(() => [] as string[]);
     const out: string[] = [];
-    for (const k of keys) if (await readFile(path.join(root, k, 'texforge-xetex-var.json')).then(() => true, () => false)) out.push(k);
+    for (const k of keys) if (await readFile(path.join(root, k, `texforge-${engine}-var.json`)).then(() => true, () => false)) out.push(k);
     return out;
+  };
+  const formats = async (): Promise<string[]> => {
+    const root = path.join(data, 'texmf-var', 'formats');
+    const keys = (await readdir(root).catch(() => [] as string[])).filter((k) => !k.startsWith('.'));
+    const names: string[] = [];
+    for (const k of keys) for (const f of await readdir(path.join(root, k)).catch(() => [] as string[])) if (f.endsWith('.fmt')) names.push(f);
+    return names.sort();
   };
   const b = await App.launch({ userData: data, env });
   try {
-    await waitUntil('the font list made', async () => (await made()).length === 1, 240_000);
+    await waitUntil('the formats, the font list and LuaLaTeX’s font cache made', async () => (await manifests('xetex')).length === 1 && (await manifests('luatex')).length === 1 && (await formats()).length === 4, 300_000);
   } finally {
     await b.close();
   }
-  const [key] = await made();
-  const stamp = (await stat(path.join(root, key!, 'texforge-xetex-var.json'))).mtimeMs;
-  console.log(`  font list: ${key}`);
-  // Launched again: the list is found made, nothing is made again (the manifest is not rewritten)
+  assert.deepEqual(await formats(), ['latex.fmt', 'lualatex.fmt', 'pdflatex.fmt', 'xelatex.fmt']);
+  const [xe] = await manifests('xetex');
+  const [lua] = await manifests('luatex');
+  const xeFile = path.join(data, 'texmf-var', 'xetex', xe!, 'texforge-xetex-var.json');
+  const luaFile = path.join(data, 'texmf-var', 'luatex', lua!, 'texforge-luatex-var.json');
+  const stamps = [(await stat(xeFile)).mtimeMs, (await stat(luaFile)).mtimeMs];
+  console.log(`  font list: ${xe}; LuaLaTeX's font cache: ${lua}`);
+  // Launched again: everything is found made, nothing is made again (no manifest is rewritten)
   const c = await App.launch({ userData: data, env });
   try {
-    await sleep(3000);
-    assert.deepEqual(await made(), [key]);
-    assert.equal((await stat(path.join(root, key!, 'texforge-xetex-var.json'))).mtimeMs, stamp);
+    await sleep(8000);
+    assert.deepEqual(await manifests('xetex'), [xe]);
+    assert.deepEqual(await manifests('luatex'), [lua]);
+    assert.deepEqual([(await stat(xeFile)).mtimeMs, (await stat(luaFile)).mtimeMs], stamps);
+    assert.equal((await formats()).length, 4);
   } finally {
     await c.close();
   }
@@ -1159,8 +1173,9 @@ test('XeTeX’s font list: prepared in the background after launch, with no docu
 test('gate 6 · programs: not allowed by default; the notice; Allow stores the grant outside the project and reopens; Stop removes it; nothing else can grant', async () => {
   const biber = path.join(tmp, 'biblatex-biber');
   await cp(path.join(REPO, 'corpus/biblatex-biber'), biber, { recursive: true });
-  // the project tries to allow itself
-  await writeFile(path.join(biber, '.texforge.toml'), '[build]\nnative-programs = true\nnativePrograms = true\nshell-escape = "full"\n');
+  // the project tries to allow itself; it asks for the biber installed with TeX Live (TeXforge's
+  // own needs no permission), which, like full shell escape, runs only with the grant
+  await writeFile(path.join(biber, '.texforge.toml'), '[build]\nnative-programs = true\nnativePrograms = true\nshell-escape = "full"\nbiber = "native"\n');
   const grants = path.join(userData, 'shell-escape-grants.json');
   const grantKeys = async (): Promise<string[]> => Object.keys(JSON.parse(await readFile(grants, 'utf8').catch(() => '{"grants":{}}')).grants ?? {});
 

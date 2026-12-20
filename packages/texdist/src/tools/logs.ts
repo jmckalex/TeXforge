@@ -37,6 +37,12 @@ export function parseBibtexLog(blg: string): ToolMessage[] {
       out.push(m);
       continue;
     }
+    // A capacity exceeded (`Sorry---you've exceeded BibTeX's function-call depth 100000`): fatal.
+    const sorry = /^Sorry---(.*)$/.exec(l);
+    if (sorry) {
+      out.push({ severity: 'error', message: sorry[1]! });
+      continue;
+    }
     const e = /^(.*?)---(?:line (\d+) of file (.+)|while reading file (.+)|entry "([^"]*)")$/.exec(l);
     if (!e) continue;
     let message = e[1] || (lines[i - 1] ?? '');

@@ -34,7 +34,7 @@ describe('programsUnavailableNotice', () => {
     expect(programsUnavailableNotice('linux')).toBeNull();
     const n = programsUnavailableNotice('win32')!;
     expect(n.message).toMatch(/does not run programs installed on the computer on Windows yet/);
-    expect(n.detail).toMatch(/backend=bibtex/);
+    expect(n.detail).toMatch(/BibTeX, biber, makeindex/);
     expect(n.buttons).toEqual(['OK']);
   });
 });

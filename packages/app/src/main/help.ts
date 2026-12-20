@@ -11,6 +11,7 @@
 import { BrowserWindow, nativeTheme, shell } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
+import { windowIcon } from './linux-icon.ts';
 
 export const HELP_PAGE = 'help.html';
 
@@ -48,6 +49,7 @@ export class HelpWindow {
       return existing;
     }
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       width: 1000,
       height: 760,
       minWidth: 560,

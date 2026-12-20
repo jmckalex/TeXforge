@@ -242,7 +242,7 @@ bibliography = "auto"        # auto | bibtex | biber | none
       engine: 'lualatex',
       engines: {},
       wrap: { mode: 'sentence', column: 80, table: { mode: 'sentence', column: 80, indent: 2 } },
-      build: { shellEscape: 'restricted', bibliography: 'auto' },
+      build: { shellEscape: 'restricted', bibliography: 'auto', biber: 'builtin' },
     });
   });
 
@@ -271,6 +271,31 @@ shell-escape = "full"
       const { settings, warnings } = parseProjectToml(`[project]\nengine = "${engine}"\n`);
       expect(settings.engine).toBe(engine);
       expect(warnings).toEqual([]);
+    }
+  });
+
+  it('[build] index-style: a file name or a path inside the project, which reaches the session; anything else ignored, with why', () => {
+    for (const v of ['house.ist', 'house', 'styles/house.ist']) {
+      const { settings, warnings } = parseProjectToml(`[build]\nindex-style = "${v}"\n`);
+      expect(warnings).toEqual([]);
+      expect(settings.build.indexStyle).toBe(v);
+      expect(effectiveBuild(settings, false).build.indexStyle).toBe(v);
+    }
+    expect(effectiveBuild(parseProjectToml('').settings, false).build).not.toHaveProperty('indexStyle');
+    const cases: Array<[string, RegExp]> = [
+      ['"/Users/me/house.ist"', /index-style = "\/Users\/me\/house\.ist" is an absolute path: name a file in the project or the TeX trees; ignored/],
+      ['"../shared/house.ist"', /is a parent directory \(\.\.\)/],
+      ['"~/house.ist"', /is a path in a home directory/],
+      ['"styles\\\\house.ist"', /write the path with “\/”/],
+      ['"-o"', /makeindex would read as an option/],
+      ['""', /is not a file name/],
+      ['3', /build\.index-style = 3 is not valid \(expected a file name/],
+    ];
+    for (const [v, why] of cases) {
+      const { settings, warnings } = parseProjectToml(`[build]\nindex-style = ${v}\n`);
+      expect(settings.build.indexStyle, v).toBeUndefined();
+      expect(warnings, v).toHaveLength(1);
+      expect(warnings[0], v).toMatch(why);
     }
   });
 
@@ -308,6 +333,22 @@ describe('trust', () => {
     // Linux is as macOS: the grant decides.
     expect(effectiveBuild(full, true, [], true, 'linux').build.shellEscape).toBe('full');
     expect(effectiveBuild(full, false, [], true, 'linux').wantsPrograms).toMatch(/asks for full shell escape/);
+  });
+
+  it('[build] biber: TeXforge’s own by default; the installed one when asked, which still needs the grant; on Windows, TeXforge’s own', () => {
+    expect(parseProjectToml('').settings.build.biber).toBe('builtin');
+    expect(effectiveBuild(parseProjectToml('').settings, true).build.biber).toBeUndefined();
+    const native = parseProjectToml('[build]\nbiber = "native"\n');
+    expect(native.warnings).toEqual([]);
+    // Asking for the installed biber allows nothing: nativePrograms comes from the grant only.
+    const denied = effectiveBuild(native.settings, false, [], true, 'darwin');
+    expect(denied.build).toMatchObject({ biber: 'native', nativePrograms: false });
+    expect(denied.warnings).toEqual([]);
+    expect(effectiveBuild(native.settings, true, [], true, 'linux').build).toMatchObject({ biber: 'native', nativePrograms: true });
+    const win = effectiveBuild(native.settings, true, [], true, 'win32');
+    expect(win.build.biber).toBeUndefined();
+    expect(win.warnings[0]).toMatch(/biber installed on this computer.*TeXforge’s own biber is used/);
+    expect(parseProjectToml('[build]\nbiber = "perl"\n').warnings[0]).toMatch(/build\.biber/);
   });
 
   it('a grant does not raise what the project asks for', () => {

@@ -70,7 +70,7 @@ export function nativeProgramsUnavailable(platform: NodeJS.Platform = process.pl
 
 /** The reason `nativeProgramsUnavailable` gives on Windows, the end of a sentence naming the program. */
 export const NATIVE_PROGRAMS_UNAVAILABLE_WINDOWS =
-  'is a program installed on this computer, and TeXforge does not run such programs on Windows yet (BibTeX, makeindex, kpsewhich, latexminted and TikZ’s figures, which TeXforge runs itself, work)';
+  'is a program installed on this computer, and TeXforge does not run such programs on Windows yet (BibTeX, biber, makeindex, kpsewhich, latexminted and TikZ’s figures, which TeXforge runs itself, work)';
 
 /** A native program was asked for on a platform where none is started (`nativeProgramsUnavailable`). */
 export class NativeProgramsUnavailable extends Error {

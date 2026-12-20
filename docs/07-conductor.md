@@ -236,8 +236,9 @@ When no target is pending, in this order:
    checkpoint before the first use of a changed name, not from page 1, and a
    checkpoint made under an older `.aux` is brought up to date when restored;
    when no changed name was used there is no pass.
-4. **Housekeeping** when settled and idle: compress cold checkpoints, persist
-   `boot`, `preamble` and the cursor's checkpoint, trim to the cap.
+4. **Housekeeping** when settled and idle: compress cold checkpoints, trim to
+   the cap; after 3 s of quiet, save the session's typesetting (every
+   checkpoint, a slice at a time: `06-checkpoints.md` §7).
 
 Operations that cannot be sliced are placed where a delay costs nothing: a
 checkpoint take right after a page ships (the renderer is busy anyway); a
@@ -273,12 +274,24 @@ it lists the project folder after every miss, so the first pass's new `.aux`
 invalidated everything back to boot. The `.log` is not promoted into the
 generation for the same reason (TeX probes it at boot).
 
-**As built (2026-12-19), step 4 only:** the window, not the core, shows the
+**As built (2026-12-19), step 4:** the window, not the core, shows the
 last session's pages while a project opened again is typeset from boot: the
 page messages its last settled run left (kept by the app per project, not
 bitmaps), marked stale and replaced as the new run sends each page
-(`11-app-shell.md` §5e). Steps 1–3 are not built; `handover/session-restore.md`
-weighs persisting checkpoints and recommends against it for now.
+(`11-app-shell.md` §5e).
+
+**As built (2026-12-19), steps 1–3, saved typesetting** (`06-checkpoints.md`
+§7): the session saved at rest is read back in place of the boot
+(`Session.#adopt`), its checkpoints cold in the store and the engine held
+finished. `Conductor.adopt(saved, checkpoints, {settle, upTo})` sets the
+checkpoints, preamble, spacing, rerun decision and what the run read, opens a
+new epoch and delivers the pages before `upTo` (for the `latex` route, the DVI
+pages are converted again up to it: `#dviLimit`); with nothing invalid it is
+settled at once (destinations, `#settled`), otherwise `reapply` runs the
+change from the latest good checkpoint as any edit does. The status bar is a
+warm session's (*Up to date*); the window's last-session pages are replaced by
+the live ones as they come. Not saved (a fresh run next time): a session not
+settled, a failed phase, a pass kept or waiting, figure or DVI jobs out.
 
 ## 8. Slices and the countdown
 
@@ -288,7 +301,20 @@ and to `[64, 65536]`. Around a target the slice is shortened to 1 ms so that
 the page is sent the moment it ships.
 
 `tf.watch` is on only while the `preamble` checkpoint is being sought (§3, as
-built), since it adds a test to every quiescent point.
+built), since it adds a test to every quiescent point. An edit to the
+preamble takes the `preamble` checkpoint away; after the restore that
+follows, if there is none, the line is found again and watched for, so the
+next run makes a new one (2026-12-19; the defined names, docs/03 "Defined
+names", are listed from it). An edit at the checkpoint's own line (text
+added at the end of the preamble) restores to the checkpoint itself and so
+does not take it away: the conductor keeps the byte offset the line began
+at, and when the text there no longer begins with `\begin{document}` the
+checkpoint becomes an ordinary one (`line`) and the line is sought again.
+An edit that comes ahead of the engine while the line is watched for (one
+made during the boot) finds the line again too, so the watch does not wait
+at a line that has moved. The offset is saved with the preamble for saved
+typesetting (absent from older saves: the checkpoint is then taken as
+still good).
 
 **As built (M4).** On a virtual clock (tests, the fuzzer) slice times come
 from a cost model, so a replay is a function of its script. A slice also

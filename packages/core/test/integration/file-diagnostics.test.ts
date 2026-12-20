@@ -76,6 +76,20 @@ describe("iftex's engine requirement", () => {
   });
 });
 
+describe("a pipe (\\input|\"command\"), which TeXforge's engines never open", () => {
+  it('the stop says so, not "Emergency stop"; no file is said to be missing', { timeout: 300_000 }, async () => {
+    const r = await open(project('pipe-input', { 'main.tex': '\\documentclass{article}\n\\begin{document}\nBefore.\n\\input|"kpsewhich --version"\n\\end{document}\n' }));
+    const items = r.diagnostics();
+    expect(items.filter((d) => d.kind === 'file')).toEqual([]);
+    const stop = items.find((d) => d.fatal)!;
+    expect(stop).toMatchObject({ severity: 'error', kind: 'tex', message: '\\input| is not run: the document reads the output of `kpsewhich`', file: 'main.tex', line: 4 });
+    expect(stop.help).toMatch(/^The document, or a package it loads, reads the output of `kpsewhich --version` with \\input\|/);
+    expect(stop.help).toMatch(/file error in nonstop mode/);
+    expect(r.status().detail).toBe('pdfTeX stopped: \\input| is not run: the document reads the output of `kpsewhich`');
+    r.session.dispose();
+  });
+});
+
 describe('a file that is there but cannot be read', () => {
   it.skipIf(asRoot)('\\input: an error naming it and why, at the line that reads it; read once it can be', { timeout: 300_000 }, async () => {
     const dir = project('unreadable-input', { 'main.tex': '\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\input{secret}\n\nAfter.\n\\end{document}\n', 'secret.tex': 'Secret words.\n' });

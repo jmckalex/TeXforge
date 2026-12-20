@@ -11,7 +11,7 @@
  * then the shell's own bookkeeping.
  */
 
-import type { ClientMessage, Diagnostic, FileChange, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
+import type { ClientMessage, Definition, Diagnostic, FileChange, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
 import {
   SIDEBAR_WIDTH,
   type CoreState,
@@ -24,6 +24,8 @@ import {
   type RendererSettings,
   type RunSwitch,
   type TexforgeApi,
+  type UpdateChoice,
+  type UpdateDownloadState,
 } from '../shared/api.ts';
 import { isUnder, movedPath } from '../shared/file-names.ts';
 import type { LastPages, PreviewPlace, SessionView } from '../shared/project-tools-api.ts';
@@ -49,6 +51,7 @@ import { firstError, PreviewProgress } from './preview-progress.ts';
 import { Sidebar } from './sidebar.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
+import { downloadNotice, offerNotice, progressWords } from './update-notices.ts';
 
 export interface ShellFactories {
   editor: EditorPaneFactory;
@@ -149,6 +152,8 @@ export class Shell {
   #quietForward = new Set<number>();
   /** Forward searches for a reference's hover preview (#referencePreview), by id: answered here, never shown. */
   #peekForward = new Map<number, (hit: { page: number; rect: [number, number, number, number] } | null) => void>();
+  /** `definition` requests for the editor's hover over a command (#definition), by id. */
+  #definitions = new Map<number, (d: Definition | null) => void>();
   #quietTimer: ReturnType<typeof setTimeout> | null = null;
   /** Forward requests that follow a cursor move the user made (#followCursor): shown as the session's own follow. */
   #followForward = new Set<number>();
@@ -277,7 +282,8 @@ export class Shell {
     this.#api.on('open-file', (file) => void this.#projectReady.then(() => this.#openFile(file)));
     // Help → Report a Problem… (main/report.ts): the document, its engine and the errors shown
     this.#api.on('session-facts-wanted', ({ nonce }) => this.#api.commands.sessionFacts(nonce, sessionFactsOf(this.#project, this.#diagnostics.shown, this.#lastStatus)));
-    this.#api.on('update-available', (u) => this.#offerUpdate(u.version, u.current));
+    this.#api.on('update-available', (u) => this.#notices.show(offerNotice(u, this.#answerUpdate)));
+    this.#api.on('update-download', (s) => this.#updateDownload(s));
     this.#api.on('save-and-close', () => {
       void this.#save(null, false).then((ok) => {
         if (ok) this.#api.window.closeAfterSave();
@@ -368,6 +374,10 @@ export class Shell {
       moved: (file, line) => this.#followCursor(file, line),
       heldChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
       referencePreview: (r) => this.#referencePreview(r),
+      definition: (name) => this.#definition(name),
+      fixes: (d) => this.#extras?.fixActions(d) ?? [],
+      // a table pasted into a file other than the main one: booktabs in the main file's preamble
+      addPackage: async (pkg) => (this.#extras ? this.#extras.addPackage(pkg) : { error: 'the window is not ready' }),
     });
     this.#preview = this.#factories.preview({
       send: (m) => {
@@ -397,7 +407,8 @@ export class Shell {
       send: (m) => this.#send(m),
       project: () => this.#project,
       settings: () => this.#settings,
-      reveal: (file, line) => void this.#reveal(file, line),
+      reveal: (file, line, column) => this.#reveal(file, line, column),
+      problemsChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
       closeTab: () => void this.#closeTabCommand(),
       cycleTab: (step) => this.#editor.cycle(step),
     });
@@ -898,6 +909,12 @@ export class Shell {
 
   #receive(m: SessionMessage): void {
     if ('epoch' in m && m.epoch > this.#epoch) this.#epoch = m.epoch;
+    if (m.type === 'definition') {
+      // the editor's question (a hover over a command): answered there, nothing else to do
+      this.#definitions.get(m.id)?.(m.definition);
+      this.#definitions.delete(m.id);
+      return;
+    }
     const peek = m.type === 'forward' ? this.#peekForward.get(m.id) : undefined;
     if (peek && m.type === 'forward') {
       // the shell's own question, for a reference's hover preview: the preview is not moved
@@ -989,9 +1006,10 @@ export class Shell {
    */
   #showDiagnostics(epoch: number): void {
     const items = this.#diagnostics.shown.filter((d) => !this.#editor.held(d));
+    // (the extras first: the error marks and the Problems rows ask them for each problem's fixes)
+    this.#extras?.problemsShown(items);
     this.#editor.receive({ type: 'diagnostics', epoch, from: 0, items });
     this.#sidebar.setSessionProblems(items, true);
-    this.#extras?.problemsShown(items);
     this.#progress.errors(items);
     this.#offerOutside();
   }
@@ -1129,21 +1147,17 @@ export class Shell {
     });
   }
 
-  /**
-   * The automatic check found a newer release (main/updates.ts): a notice rather than a dialog, so
-   * that typing goes on. Closing it is "later": the next day's check offers it again.
-   */
-  #offerUpdate(version: string, current: string): void {
-    this.#notices.show({
-      id: 'update',
-      tone: 'info',
-      text: `TeXforge ${version} is available. You have ${current}.`,
-      detail: 'Download opens its release page in your browser.',
-      actions: [
-        { label: 'Download', testId: 'update-download', run: () => void this.#api.updates.answer(version, 'download') },
-        { label: 'Skip This Version', testId: 'update-skip', run: () => void this.#api.updates.answer(version, 'skip') },
-      ],
-    });
+  /** An update notice's button (renderer/update-notices.ts): main decides what it may do. */
+  readonly #answerUpdate = (version: string, choice: UpdateChoice): void => void this.#api.updates.answer(version, choice);
+
+  /** Download and Open's notice (main/updates.ts): progress moves in place, so Cancel stays under the pointer. */
+  #updateDownload(s: UpdateDownloadState): void {
+    if (s.phase === 'downloading' && s.total > 0 && this.#notices.has('update-download') && this.#notices.progress('update-download', s.received / s.total, progressWords(s.received, s.total))) return;
+    const n = downloadNotice(s, this.#answerUpdate);
+    if (n) this.#notices.show(n);
+    else this.#notices.close('update-download');
+    // the offer is answered once its download has begun
+    if (s.phase !== 'gone') this.#notices.close('update');
   }
 
   /**
@@ -1260,6 +1274,21 @@ export class Shell {
     }
     if (!a.ok) return a;
     return { ok: true, image: a.canvas, width: a.width, height: a.height, page: a.page, pageLabel: a.pageLabel, cut: a.cut, go: a.go };
+  }
+
+  /** What a command means after the preamble (the session's `definition` request); null after a while with no answer. */
+  #definition(name: string): Promise<Definition | null> {
+    const id = this.#nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.#definitions.delete(id)) resolve(null);
+      }, 3000);
+      this.#definitions.set(id, (d) => {
+        clearTimeout(timer);
+        resolve(d);
+      });
+      this.#send({ type: 'definition', name, id });
+    });
   }
 
   /** Where the session puts a source position on the pages, asked without moving the preview; null after a while with no answer. */

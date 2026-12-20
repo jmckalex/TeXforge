@@ -30,6 +30,7 @@ import type { FontMaker } from '../host/font-maker.ts';
 import { fontKey } from '../host/metafont.ts';
 import type { MissingFont } from '../host/metafont.ts';
 import type { DvipsOutcome, PageConverter } from '../conductor/dvi-delivery.ts';
+import { errorText } from './error-text.ts';
 
 export interface ExportSpec {
   to: string;
@@ -295,7 +296,7 @@ export class ExportJob {
       this.spec.wake?.();
     };
     this.#converting = conv.document({ dvi, files: h.vfs.view(), jobName: h.jobname, signal: this.#abort.signal }).then(answered, (e: unknown) =>
-      answered({ status: 'error', pdf: null, diagnostics: [{ severity: 'error', source: 'dvips', message: (e as Error)?.message ?? String(e) }], log: '', reads: [], denied: [] }),
+      answered({ status: 'error', pdf: null, diagnostics: [{ severity: 'error', source: 'dvips', message: errorText(e, { stack: false }) }], log: '', reads: [], denied: [] }),
     );
   }
 

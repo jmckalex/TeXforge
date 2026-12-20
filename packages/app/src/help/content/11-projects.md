@@ -48,9 +48,17 @@ A project opens as you left it, whether from [[File → Open Folder…]], from [
 
 A tab whose file has been deleted, renamed or moved since, or is no longer in the project, is left out without a word. If another program changed a file while the project was closed, its cursor goes back to the same line and column, or as near as the file now allows. If no tab can be opened again, the main file opens, as for a new project.
 
+### Saved typesetting {#saved-typesetting}
+
+A document is not typeset from the beginning each time it is opened. When TeXforge has been idle for a few seconds, and when a document closes (its tab, its window, or TeXforge itself), it saves the document’s typesetting: the engine’s state at points through the document, and the pages. When the document opens again, it is read back, and its pages are live at once: the status bar says the document is up to date, a click on a page goes to its source, and typing needs no run from the beginning first: it is as quick as before the document closed, once the saved state is unpacked, a fraction of a second after the pages come.
+
+What changed while the document was closed is typeset again, from the last saved point before it, and only that: a chapter, a style file of the project or a `.bib` file another program changed, a file added where the document looked for one, or a new day for a document that prints `\today`. The pages ahead of it are live at once, and the rest follow as they are typeset. The pages are always those a run from the beginning would make; when TeXforge cannot be sure of that, it typesets from the beginning.
+
+What is saved is used only for the same document, with the same engine, build settings ([Project Settings](#project-settings)), TeX installation (an update of TeX Live included) and version of TeXforge; any other change, or a saved file that does not check, means a run from the beginning, as before. A project that runs any program (full shell escape) is not saved, since a program’s output may depend on more than the files it reads. It is kept in TeXforge’s data folder, never in the project: 2 GB for all documents together at first, a quarter of that for one, those opened longest ago going first. The Settings window turns it off, sets the room it may take, and clears it ([Every setting](#every-setting)). A crash may lose the latest changes to what was saved, never make it wrong.
+
 ### The last session’s pages {#last-session-pages}
 
-A project is typeset from the beginning each time it is opened. Until its pages come, the preview shows the pages it had when the project was last open, so that you can read and scroll at once. While one of them is on screen, a small label in the preview’s corner says **From the last session**. Each page is replaced when the engine sends it again, without the preview going blank, and the label goes when none is left.
+Until a project’s pages come, the preview shows the pages it had when the project was last open, so that you can read and scroll at once. With [saved typesetting](#saved-typesetting) the live pages usually come at once and take their place before you notice; when the document must be typeset again from the beginning, they are what you read meanwhile. While one of them is on screen, a small label in the preview’s corner says **From the last session**. Each page is replaced when the engine sends it again, without the preview going blank, and the label goes when none is left.
 
 They are not shown if the main file, the engine or a build setting has changed since (Project Settings, or `.texforge.toml` edited elsewhere), nor if what was kept cannot be read. TeXforge keeps them in its own data folder, never in the project: at most 64 MiB for one project, and 256 MiB for all projects together, those kept longest ago going first ([What TeXforge keeps for itself](#kept-by-texforge)).
 
@@ -101,6 +109,7 @@ column = 80
 
 [build]
 bibliography = "biber"
+index-style  = "house.ist"
 ```
 
 | Key | Values | Default | What it does |
@@ -117,6 +126,8 @@ bibliography = "biber"
 | `[wrap] protect` | a list of environment names | `[]` | More environments never to rewrap ([What is never rewrapped](#never-rewrapped)). |
 | `[wrap] abbreviations` | a list of words with their stops, such as `"approx."` | `[]` | More abbreviations whose full stop does not end a sentence. |
 | `[build] bibliography` | `"auto"`, `"bibtex"`, `"biber"`, `"none"` | `"auto"` | The bibliography program ([biber](#biber)). |
+| `[build] biber` | `"builtin"`, `"native"` | `"builtin"` | Which biber: TeXforge’s own, for biblatex 3.21, or the one installed with TeX Live, for another version of biblatex, which runs only with your permission to run programs ([biber](#biber)). |
+| `[build] index-style` | a file name, such as `"house.ist"`, or a path inside the folder | none | The makeindex style for the main index, used in place of one the document gives, looked for in the project, then in the TeX trees ([The index’s style](#index-style)). |
 | `[build] shell-escape` | `"off"`, `"restricted"`, `"full"` | `"restricted"` | Which programs a document may run through `\write18`. `"restricted"`: TeX Live’s list of safe programs, those TeXforge has inside the app always, the others with permission to run programs; `"full"`: any command, with that permission ([Shell escape](#shell-escape)). |
 
 A key or table not in this list is reported in a warning and ignored; so is a value of the wrong kind, and the default is used instead. A file that is not valid TOML is reported with the line of the error, and the defaults are used. A mistake in the file never stops a project from opening.
@@ -135,7 +146,7 @@ When you rename a document or a folder of them in the file list, its key in `[en
 
 ## Project Settings {#project-settings}
 
-[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, wrapping, the bibliography program and shell escape, each with what it does. Only a project window has it. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
+[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, wrapping, the bibliography program, the index style and shell escape, each with what it does. Only a project window has it. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
 
 ![Project Settings](project-settings)
 
@@ -143,6 +154,6 @@ A change applies at once, with nothing to confirm: the window typesets the docum
 
 Below the project’s engine, each document of the project has an engine of its own to choose, written under `[engines]`. Its first choice, *As the project*, takes the document’s entry out, and says what applies instead. A project with more than six documents lists only those with an entry; **Add a file…** gives another document a row, and nothing is written until you choose its engine.
 
-Shell escape set to *Full* is what the project asks for, written in its file like any other setting; it gives nothing by itself. Full shell escape, like biber, runs programs on your computer, which only a project you have allowed may do ([Programs](#programs)). Until you allow it, the project is typeset with restricted shell escape, and the window says so, with **Allow Programs…** beside it.
+Shell escape set to *Full* is what the project asks for, written in its file like any other setting; it gives nothing by itself, and nor does **Biber** set to *Installed on this computer*. Full shell escape, like the installed biber, runs programs on your computer, which only a project you have allowed may do ([Programs](#programs)). Until you allow it, the project is typeset with restricted shell escape, and the window says so, with **Allow Programs…** beside it.
 
 The end of the window shows what the project may run and read. Whether it may run programs is yours to decide, never the project file’s: **Allow Programs…** asks TeXforge’s own question, the same as [[Project → Allow Programs for This Project…]], and nothing is allowed unless you answer **Allow**; **Stop Allowing Programs** takes the permission back. Whether the project may read files outside its folder is your own setting `outsideFiles`, shown here and changed in [[TeXforge → Settings…]] ([Files outside the project and programs](#permissions)).

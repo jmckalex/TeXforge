@@ -32,6 +32,7 @@ import { checkSessionFacts, issueLink, type ProjectFacts, type ReportFacts, type
 import type { CoreHost } from './core-host.ts';
 import { listProjectFiles } from './files.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
+import { windowIcon } from './linux-icon.ts';
 
 /** How long a project window has to say what its session is doing. */
 const ANSWER_MS = 1500;
@@ -101,6 +102,7 @@ export class ReportWindow {
     }
     this.#facts = this.gather(record);
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       width: 640,
       height: 660,
       minWidth: 460,

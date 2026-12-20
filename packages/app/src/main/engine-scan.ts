@@ -333,10 +333,10 @@ function addFile(files: Map<string, string[]>, name: string, dir: string): void 
   else list.push(dir);
 }
 
-const giveWay = (): Promise<void> => new Promise((r) => setImmediate(r));
+export const giveWay = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 /** A tree's `ls-R`, its `.sty` and `.cls` files under `tex/`, parsed in slices. */
-async function indexLsR(text: string): Promise<Map<string, string[]>> {
+export async function indexLsR(text: string): Promise<Map<string, string[]>> {
   const files = new Map<string, string[]>();
   let dir: string | null = null;
   let at = 0;
@@ -359,7 +359,7 @@ async function indexLsR(text: string): Promise<Map<string, string[]>> {
 }
 
 /** A tree without `ls-R`: its `tex/` folder walked (a home tree is small), at most `limit` entries. */
-async function indexWalk(root: string, limit = 20000): Promise<Map<string, string[]>> {
+export async function indexWalk(root: string, limit = 20000): Promise<Map<string, string[]>> {
   const files = new Map<string, string[]>();
   let seen = 0;
   const visit = async (rel: string): Promise<void> => {
@@ -395,7 +395,7 @@ interface FileEntry {
 }
 
 /** The TeX Live trees and the per-user tree, without running anything (as Report a Problem finds them). */
-function defaultTrees(dataDir: string | undefined): SearchTree[] {
+export function defaultTrees(dataDir: string | undefined): SearchTree[] {
   const host = nodeHost({ allowRun: false });
   const out: SearchTree[] = [];
   const user = dataLayout(host, dataDir).userTree;

@@ -6,7 +6,9 @@
  * listeners do the rest, as for an edit of the file by hand (every window gets the new settings,
  * the menus are built again). A value that is not valid is not written; the window says why beside
  * the control. The form follows the settings whatever changes them: this window, a menu, or the
- * file edited by hand. Open settings.json opens the file itself, as Settings… once did.
+ * file edited by hand. Open settings.json opens the file itself, as Settings… once did. Saved
+ * Typesetting's Clear asks the core to remove the saved sessions (core-host.ts), and the form comes
+ * again with what is left.
  *
  * Security (docs/11 §3): sandboxed and context-isolated, its own minimal preload
  * (preload/settings-preload.ts), served from texforge://app under the same CSP. Its IPC is answered
@@ -18,13 +20,16 @@ import { access } from 'node:fs/promises';
 import { BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
-import { SETTING_VALUE_MAX, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE, SETTINGS_SEND, type SetResult, type SettingsWindowState } from '../shared/settings-window-api.ts';
+import { SETTING_VALUE_MAX, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE, SETTINGS_SEND, type FormModel, type SetResult, type SettingsWindowState } from '../shared/settings-window-api.ts';
 import type { HelpWindow } from './help.ts';
 import { applySetting, checkSetting, settingsForm } from './settings-form.ts';
 import type { UserSettingsStore } from './settings.ts';
+import { windowIcon } from './linux-icon.ts';
 
 export interface SettingsWindowOptions {
   settings: UserSettingsStore;
+  /** Saved typesetting: the room it takes now, and Clear (the core's). */
+  savedTypesetting?: { size(): Promise<number>; clear(): Promise<void> };
   /** Absolute path of out/settings-preload.cjs. */
   preload: string;
   headless: boolean;
@@ -64,18 +69,34 @@ export class SettingsWindow {
         if (this.#fromPage(event)) fn(...args);
       });
     };
-    handle(SETTINGS_INVOKE.state, (): SettingsWindowState => ({ model: settingsForm(this.#o.settings.get()), mac: process.platform === 'darwin' }));
+    handle(SETTINGS_INVOKE.state, async (): Promise<SettingsWindowState> => ({ model: await this.#model(), mac: process.platform === 'darwin' }));
     handle(SETTINGS_INVOKE.set, (id, value) => this.#set(id, value));
+    handle(SETTINGS_INVOKE.action, async (id) => {
+      if (id === 'clear-saved-typesetting' && this.#o.savedTypesetting) {
+        await this.#o.savedTypesetting.clear();
+        await this.#sendModel();
+      }
+    });
     on(SETTINGS_SEND.openFile, () => void openSettingsFile(this.#o.settings));
     on(SETTINGS_SEND.openHelp, (anchor) => {
       if (typeof anchor === 'string') this.#o.help.open(anchor);
     });
     on(SETTINGS_SEND.close, () => this.#win?.close());
     // whatever changed the settings (this window, a menu, the file by hand), the form follows
-    options.settings.onChange((s) => {
-      const w = this.window();
-      if (w) w.webContents.send(SETTINGS_EVENT.model, settingsForm(s));
-    });
+    options.settings.onChange(() => void this.#sendModel());
+  }
+
+  /** The form, with what saved typesetting takes now. */
+  async #model(): Promise<FormModel> {
+    const size = this.#o.savedTypesetting ? await this.#o.savedTypesetting.size().catch(() => null) : null;
+    return settingsForm(this.#o.settings.get(), { savedBytes: size });
+  }
+
+  async #sendModel(): Promise<void> {
+    if (!this.window()) return;
+    const model = await this.#model();
+    const w = this.window();
+    if (w) w.webContents.send(SETTINGS_EVENT.model, model);
   }
 
   /** The settings window, if open. */
@@ -94,6 +115,7 @@ export class SettingsWindow {
       return existing;
     }
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       width: 620,
       height: 680,
       minWidth: 480,

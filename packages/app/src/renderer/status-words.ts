@@ -77,6 +77,7 @@ export function workWords(detail: string): { text: string; note?: string } | nul
   if (/^XeLaTeX: reading the fonts in /.test(detail)) return { text: 'Reading new fonts for XeLaTeX’s list of fonts…' };
   if (/biber/i.test(detail)) return { text: 'Running Biber…' };
   if (/bibtex/i.test(detail)) return { text: 'Running BibTeX…' };
+  if (/citeproc/i.test(detail)) return { text: 'Making the CSL bibliography…' };
   if (/makeindex|index/i.test(detail)) return { text: 'Making the index…' };
   return null;
 }

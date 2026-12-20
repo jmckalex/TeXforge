@@ -38,12 +38,17 @@ function copyResources(dir: string): SessionResources {
     fs.mkdirSync(path.join(dir, 'tools'));
     for (const f of ['bibtex.mjs', 'bibtex.wasm', 'makeindex.mjs', 'makeindex.wasm']) fs.copyFileSync(path.join(dev.toolDir, f), path.join(dir, 'tools', f));
   }
+  if (dev.biblify) {
+    fs.mkdirSync(path.join(dir, 'tools'), { recursive: true });
+    fs.copyFileSync(dev.biblify, path.join(dir, 'tools', 'biblify.wasm'));
+  }
   fs.cpSync(dev.texdistData, path.join(dir, 'texdist'), { recursive: true });
   // The built-in tree is 100 MB: a copy-on-write clone (APFS) where the file system has them.
   if (dev.builtinTree) execFileSync('cp', process.platform === 'darwin' ? ['-c', '-R', dev.builtinTree, path.join(dir, 'texmf')] : ['-R', '--reflink=auto', dev.builtinTree, path.join(dir, 'texmf')]);
   return {
     engineDir: path.join(dir, 'engine'),
     toolDir: dev.toolDir ? path.join(dir, 'tools') : null,
+    biblify: dev.biblify ? path.join(dir, 'tools', 'biblify.wasm') : null,
     texdistData: path.join(dir, 'texdist'),
     builtinTree: dev.builtinTree ? path.join(dir, 'texmf') : null,
     dataDir: path.join(dir, 'data'),
@@ -110,6 +115,8 @@ describe.skipIf(!fs.existsSync(path.join(dev.engineDir, 'tfpdftex.wasm')))('reso
     const all = r.opened.map(real);
     expect(all.some((p) => p.startsWith(real(resources.engineDir)))).toBe(true);
     if (resources.toolDir) expect(all.some((p) => p.startsWith(real(resources.toolDir!)))).toBe(true);
+    // BibTeX ran with the biblify.wasm given (read by the session's process, compiled once)
+    if (resources.biblify) expect(all).toContain(real(resources.biblify));
     if (tree === 'builtin' && resources.builtinTree) expect(all.some((p) => p.startsWith(real(resources.builtinTree!)))).toBe(true);
     expect(forbidden(r.opened)).toEqual([]);
   });

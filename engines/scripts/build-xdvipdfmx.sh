@@ -43,7 +43,7 @@ mkdir -p "$B/obj"
 # What the compiled sources' paths (__FILE__) become: the same wherever the build is made.
 PMAP=(-ffile-prefix-map="$B"=/tf/build/xdvipdfmx -ffile-prefix-map="$ENG"=/tf/engines)
 
-PATCHED=(dvipdfmx.c error.c dvi.c dpxutil.c pdfobj.c pdfdoc.c pdffont.c pdfencoding.c pdfresource.c tfm.c cidtype0.c cidtype2.c)
+PATCHED=(dvipdfmx.c error.c dvi.c dpxutil.c pdfobj.c pdfdoc.c pdffont.c pdfencoding.c pdfresource.c tfm.c cidtype0.c cidtype2.c fontmap.c agl.c tt_glyf.c sfnt.c)
 
 # ---- 0. the inputs are the ones the patches were written for (the xdvipdfmx lines) -------------
 want_emcc="$(awk '$1 == "emsdk" { print $2 }' "$ENG/SOURCES.lock")"

@@ -175,8 +175,10 @@ three remedies, none of which trusts a tree past its fingerprint:
   and modification time, its arguments and the environment variables that
   steer it; any change asks again.
 
-The remaining floor is TeX Live's `pdftex.map` (5.5 MB), parsed at the first
-shipout (about 50 ms of page 1), which only an engine change could defer.
+The remaining floor was TeX Live's `pdftex.map` (5.5 MB), parsed at its first
+use (about 55 ms): in the preview both engines now parse it at boot and take
+the parse at the first use when the file's bytes are the same (patch 0022,
+`04-engine-abi.md` §7.4).
 
 ## 3. Formats
 
@@ -193,9 +195,10 @@ A format is a memory dump specific to an engine build, so TeX Live's own
 
 As built (integration; `packages/core/src/host/format.ts`):
 
-- pdfTeX's formats are built by the session itself, in slices of the session's
-  own engine (`Engine.boot` then `run`, one slice per step, so the session
-  stays responsive), not in a worker: `-ini -etex -translate-file=cp227.tcx
+- Formats are built in a worker thread when one is available (§3a); a
+  session given trees of its own (tests, `tf`), or without the worker's file,
+  builds in slices of its own engine (`Engine.boot` then `run`, one slice per
+  step, so the session stays responsive). The recipe: `-ini -etex -translate-file=cp227.tcx
   -jobname=pdflatex -progname=pdflatex -interaction=nonstopmode pdflatex.ini`
   (`pdfetex.ini` for plain), with the date fixed (2025-01-01) so that the
   bytes depend only on the engine and the tree. A sliced build and a stock
@@ -206,8 +209,10 @@ As built (integration; `packages/core/src/host/format.ts`):
 - The cache is `texmf-var/formats/<key>/` with `info.json`, written atomically
   (a temporary directory renamed); the key is a hash of the recipe version, the
   engine build (SHA-256 of `tfpdftex.wasm`), the tree fingerprint and the
-  arguments. The tree fingerprint includes `/t/0` (the generated
-  `texmf.cnf`), so changing the shell-escape setting builds another format.
+  arguments. The tree fingerprint is that of the trees at the default
+  shell-escape level (`TexTree.formatBase`, `formatTreeOf`): `/t/0`'s
+  generated `texmf.cnf` differs with the project's level, the format does not
+  depend on it (§3a).
 - The built format is mounted as one more tree and named by path
   (`-fmt=/t/<n>/pdflatex.fmt -progname=pdflatex`).
 - The built-in tree lacks `pdfetex.ini` and `pdftexmagfix.tex`; the plain
@@ -238,6 +243,69 @@ As built (integration; `packages/core/src/host/format.ts`):
 `\documentclass` and the packages are not in the format. They are in the
 `preamble` checkpoint, which is the per-project equivalent of a custom format
 and needs no action from anyone (`06-checkpoints.md` §5).
+
+## 3a. Preparation in workers, and ahead of time
+
+The core's one thread serves every window's session (`11-app-shell.md`), so
+work that holds it for seconds holds every window. What each engine needs once
+is made in worker threads instead (`packages/core/src/host/prepare.ts`,
+`prepare-worker.ts`; `out/prepare-worker.cjs` in the app):
+
+- **Formats** (`prepareFormat`), **LuaLaTeX's cache tree** (`prepareLuaSeed`:
+  the names database and Latin Modern's faces, or the database brought up to
+  date) and **a face's cache** (`prepareLuaFaces`).
+- The worker opens the same distribution again from the session's resources
+  and checks that it arrives at the same format key or cache tree; if not (a
+  session given trees of its own), or there is no worker file, the session
+  does the work in its own thread as before. What a worker makes is what the
+  session would make: the same code, trees and clock, written atomically to
+  the same places. Measured: worker-built `pdflatex.fmt`, `latex.fmt`,
+  `lualatex.fmt` and `xelatex.fmt` are byte-identical to in-thread ones from
+  the same data folder; the names database too; a face's `.lua` cache can
+  differ in the numbering luaotfload gives shared math-kern tables (Lua's
+  string hash seed depends on addresses, so it already differed between runs
+  of the session), and the PDF typeset with either is byte-identical.
+- Each is made once per process however many ask: a job has an id (the
+  format's key, the cache tree's folder) and a session asking for one being
+  made waits for the same one. A session's job starts at once.
+- **Faces** (`conductor/face-work.ts`): when another session is open,
+  `EngineHost`'s `faceMiss` stops the run at the poll after luaotfload looked
+  for a face's cache and did not find it; the conductor waits for a worker to
+  make it (`buildLuaFaces`: luaotfload's own `otf.load` on the file the run
+  had just looked at) and runs again from the checkpoint before the miss, as
+  after a cache the run built itself. Alone, the run builds it as before: a
+  worker's start costs about half a second per face, which only the session
+  itself would pay. `TEXFORGE_LUA_FACES=worker|here` forces either. A face
+  whose file the run did not name (an instance of a variable font), or that
+  failed in the worker, is built by the run.
+- **Ahead of time** (`prepareAhead`, from the app's core: `app/src/core/
+  session-factory.ts`, `prepare-fonts.ts`): after the warm-up (which builds
+  pdfLaTeX's format, joining the same job a session would), in order:
+  pdfLaTeX's format, LuaLaTeX's, LuaLaTeX's cache tree, XeLaTeX's format,
+  XeTeX's font list (`xetex-seed.ts`), and `latex.fmt` for the dvips route.
+  Each item waits until no session has stepped for 1.5 s and the load per
+  core is under 0.6, or 30 s after the previous one regardless
+  (`TEXFORGE_PREPARE_WAIT_MS`). What is made already costs the worker a look
+  (the distribution opened, a manifest or the format's folder read): 10 to
+  50 ms per item at later launches. `TEXFORGE_PREPARE=0` turns it off; it is
+  off under `TEXFORGE_HEADLESS` unless `TEXFORGE_PREPARE=1`
+  (`TEXFORGE_PREPARE_FONTS`, the earlier name, is read too).
+- **Memory.** Workers at once: one below 12 GB of memory, two from 12 GB
+  (`workerLimit`). Below 12 GB a session's job stops a background one first
+  (started again afterwards). A worker ends with its job, so its memory goes
+  with it: the first LuaLaTeX open on an empty data folder peaked at 1.61 GB
+  with the worker against 1.80 GB in the session's thread, and the process
+  kept 1.50 GB after it against 1.80 GB.
+- **Shell escape.** Formats are built and keyed on the trees at the default
+  level, `restricted` (`openDistribution` sets `TexTree.formatBase` for
+  another level), as TeX Live builds its formats once with `shell_escape =
+  p` and uses them for `--shell-escape` runs. The level a run reports is its
+  own: on the one `lualatex.fmt`, expl3's `\sys_if_shell_unrestricted:` and
+  `status.shell_escape` gave off / restricted / unrestricted (0, 2, 1) at the
+  three levels. Before, a project at `off` or `full` built formats of its own
+  (and for LuaLaTeX a cache tree of its own: the names database and every face
+  again), and the warm-up, at `off`, built a format the default project could
+  not use. LuaLaTeX's cache tree is keyed without `/t/0` likewise.
 
 ## 4. Packages on demand
 
@@ -327,8 +395,10 @@ in them are followed. pdfTeX's trees, and so its formats, are unchanged.
   The font files (folder, relative path, size, time; 6 to 17 ms for
   700 files) are one more fingerprint, recorded in the cache tree's manifest.
 - **Indexing** is part of seeding the cache tree `/v`, one run before
-  the document's first, not in the background: the names database is one
-  Lua call, so every session in the core waits for it. Measured on a Mac
+  the document's first. The names database is one Lua call, so it is made in
+  a worker (§3a), where only the session that needs it waits; ahead of time
+  too. A session given trees of its own seeds in its own thread, and every
+  session in the core waits for it there. Measured on a Mac
   with 670 font files in its folders (1.1 GB, a fifth of them collections)
   and TeX Live 2025's: seeding took 12.7 to 15.5 s against 8.7 to 11.5 s
   without the system's fonts; the session's status says what is being
@@ -338,7 +408,7 @@ in them are followed. pdfTeX's trees, and so its formats, are unchanged.
   distribution again) one run with the seeding configuration calls
   luaotfload's own `fonts.names.update` without forcing it: fonts whose file
   time is recorded are not read again, new ones are, missing ones are
-  dropped (5.7 s here, one step). A session already running keeps its
+  dropped (5.7 s here, in the worker). A session already running keeps its
   database until then.
 - **Memory.** Making the database reads every font file in the trees and the
   folders whole through the VFS. The trees' memoised disks no longer keep
@@ -348,7 +418,8 @@ in them are followed. pdfTeX's trees, and so its formats, are unchanged.
   what it read until it ends: the process's peak was 3.8 GB against 2.35 GB
   without the system's fonts.
 - A face's cache for a large font (a CJK collection, the emoji font) takes
-  up to 2.6 s, one step.
+  up to 2.6 s, one step. While other sessions are open the face is made in
+  a worker instead (§3a, `conductor/face-work.ts`), so that they are not held.
 
 ## 5a. Fonts for XeLaTeX
 
@@ -394,10 +465,8 @@ are seen. Code: core's `host/xetex-var.ts` and `host/xetex-seed.ts`.
   own trees (tests, `tf`) fills it on its own thread instead. The session
   starts the filling as soon as the trees are known, beside the format's
   build, and waits for it without blocking the core: other sessions go on.
-  The application's core also starts it by itself, with `prepareXeTeXFonts`,
-  30 s after it starts (`packages/app/src/core/prepare-fonts.ts`;
-  `TEXFORGE_PREPARE_FONTS=0` turns it off, and it is off under
-  `TEXFORGE_HEADLESS` unless asked for), so that the first XeLaTeX document
+  The application's core also starts it by itself, with the other
+  preparation ahead of time (§3a), so that the first XeLaTeX document
   usually finds the list made.
   A document run that still writes a cache file (a font folder changed while
   the session was open) is taken again from before the miss, as for
@@ -446,11 +515,16 @@ How a permitted command runs:
   mp-tikz-wasm), `kpsewhich` (answered by the tree service, never run).
   `tf_system` is synchronous, so the wasm programs run on instances made
   ahead of time; a request that finds none ready is refused as retryable and
-  the pass is repeated. `mpost` in wasm is a later addition.
+  the pass is repeated (natively only with the project's native-programs
+  grant; without it, never a request for the grant). A makeindex request on
+  the job's own `.idx` (imakeidx running makeindex itself) gets the
+  project's index style in place of the document's `-s`, when makeindex
+  would find it (`BuildSettings.indexStyle`; 05 §7). `mpost` in wasm is a
+  later addition.
 - **Built in:** `latexminted`, answered in-process by `@texforge/codehl`
   (`17-code-listings.md` §2); its files go to the overlay like a tool's.
-- **Natively, with the project's native-programs grant** (the one biber
-  needs): everything else on the list, from the TeX Live's bin directory
+- **Natively, with the project's native-programs grant** (the one the
+  installed biber needs): everything else on the list, from the TeX Live's bin directory
   only, and anything under `full`, through `/bin/sh` when the command uses
   the shell, its programs found in the TeX Live's bin directory, the PATH,
   `/etc/paths`, `/etc/paths.d` and Homebrew's directories (an application
@@ -495,17 +569,41 @@ command: it is a figure job (`19-tikz-externalisation.md`).
 anywhere under the project and the trees; writes only into the overlay.
 Nothing the engine does can write to the user's disk outside the cache.
 
+**As built: biblify, the bibliography program.** BibTeX's, biber's and
+citeproc-lua's jobs run in one WebAssembly module, `biblify.wasm` (biblify,
+GPL-3.0-or-later, built from a pinned commit with `engines/patches/biblify/`
+by `engines/scripts/build-biblify.sh`; `handover/biblify.md`). The module has
+no I/O: it asks the host for each file (`biblify_host.read`, `kind`, `find`,
+`list`), and texdist's `biblifyFiles` answers through the tool's `ToolWorld`,
+so a read outside the project is checked by `OutsideAccess` as an engine's is,
+and the files it writes are returned and go to the overlay like any tool's.
+`find` is kpathsea's search for the mode's program name (`bibtex`, `biber`,
+`citeproc-lua`) over the trees, with an ls-R kept to the bibliography suffixes.
+One worker thread per process (`BiblifyRunner`, 64 MB stack) keeps one
+instance for every session, replaced after a trap or above 256 MiB, and
+released after a minute's quiet. `bibtexTool` runs it by default (the older
+`bibtex.wasm` route only with `TEXFORGE_BIBTEX=wasm`, or when the module is
+missing; the session's notes say which); `biberTool` runs it unless the
+project chose the installed biber (`BuildSettings.biber: 'native'`), and
+refuses a `.bcf` of another version than 3.11 (biblatex 3.21) with a message
+that names the native route. `cslTool` (`citeproc`) runs on the
+citation-style-language package's `\csl@aux@…` lines, in `auto` mode. Its
+`.bbl` and `.blg` for BibTeX, and its `.bbl` for biber and CSL, are byte for
+byte those of TeX Live 2025's programs on every bibliography case in the
+repository, but for the `.blg`'s first line: biblify names itself there ("This
+is biblify, compatible with BibTeX 0.99d", patch 0007), not as BibTeX. None of these needs the grant, on any platform.
+
 **As built (session beta): native programs only with the grant.** A native
-program steered by the project's files (biber reads the `.bcf` the document
+program steered by the project's files (the installed biber reads the `.bcf` the document
 wrote and opens the data sources it names, wherever they are) must be assumed
 able to do anything the user can. Every native start goes through texdist's
 `runNative`/`runNativeSync`, which throw `NativeProgramsRefused` unless given
 a `NativeGrant`; only `nativeProgramsGrant(settings)` makes one, and only
 when `BuildSettings.nativePrograms` is true (`03-session-protocol.md`,
-"Programs outside the sandbox"). Without it biber is not registered (also
-with `bibliography: 'biber'`, and when `auto` sees a `.bcf`); the document
-settles without its bibliography and carries one warning with `needs:
-'native-programs'`. The shell-escape runner turns `full` into `restricted`
+"Programs outside the sandbox"). Without it, in a project set to the
+installed biber, biber does not run (also with `bibliography: 'biber'`, and
+when `auto` sees a `.bcf`); the document settles without its bibliography and
+carries one warning with `needs: 'native-programs'`. The shell-escape runner turns `full` into `restricted`
 and refuses a native command on the restricted list with the same kind of
 message. A granted biber runs in a new scratch directory under the temporary
 directory holding `<job>.bcf`, the data sources the `.bcf` names that are in
@@ -526,11 +624,12 @@ the group whole. Windows has no tested counterpart (killing the program
 leaves its children; `full` goes through `cmd.exe` with quoting never
 checked), so there `nativeProgramsUnavailable()` refuses every native start,
 grant or not: `runNative`/`runNativeSync` throw `NativeProgramsUnavailable`,
-biber reports a warning without `needs` (no grant would help, so none is
-offered; `backend=bibtex` works), `full` is typeset as `restricted` with a
+the installed biber reports a warning without `needs` (no grant would help,
+so none is offered; the application opens a project set to it with the
+built-in biber, with a warning), `full` is typeset as `restricted` with a
 reason, and the shell-escape runner says so without asking for a grant.
-BibTeX, makeindex, kpsewhich, latexminted and TikZ's figures are TeXforge's
-own and work everywhere. Not yet run on a real Windows or Linux system
+BibTeX, biber, CSL, makeindex, kpsewhich, latexminted and TikZ's figures are
+TeXforge's own and work everywhere. Not yet run on a real Windows or Linux system
 (`handover/win-linux.md`).
 
 ## 6a. DVI documents: dvips and Ghostscript

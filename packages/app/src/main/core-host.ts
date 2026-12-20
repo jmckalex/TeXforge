@@ -7,6 +7,10 @@
  * It also keeps the sessions within a memory budget (session-memory.ts): while some window has a
  * hidden session, it asks the core every few seconds what each holds, and asks a window to let a
  * hidden session go when the total is over.
+ *
+ * Saved typesetting (docs/06 §7): it tells the core the user's settings as it starts and when they
+ * change, asks it to clear the cache (Settings), and, as the app quits, to close every session so
+ * that each saves its typesetting (`flush`), before it stops the core.
  */
 
 import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
@@ -36,6 +40,8 @@ export interface CoreHostOptions {
   /** The memory budget of all sessions together, in bytes (session-memory.ts); none: no limit. */
   budget?: number;
   pollMs?: number;
+  /** Saved typesetting as the user's settings have it, read as the core starts and on `savedTypesettingChanged`. */
+  savedTypesetting?: () => { enabled: boolean; capBytes: number };
 }
 
 /** The last `memory` report, for tests and logs. */
@@ -68,6 +74,10 @@ export class CoreHost {
   readonly #released = new Set<number>();
   #poll: ReturnType<typeof setInterval> | null = null;
   #memory: MemoryState | null = null;
+  /** What the core was last told of saved typesetting (JSON). */
+  #savedSent = '';
+  /** Answers the core owes: `saved-typesetting-cleared`, `flushed`. */
+  readonly #waiting = new Map<'saved-typesetting-cleared' | 'flushed', Array<() => void>>();
 
   constructor(options: CoreHostOptions) {
     this.#o = options;
@@ -108,8 +118,17 @@ export class CoreHost {
       if (m.type === 'ready') this.#broadcast({ state: 'up', generation, pid: child.pid ?? m.pid });
       else if (m.type === 'connection-error') this.#o.log?.(`core: connection ${m.id}: ${m.message}`);
       else if (m.type === 'memory') this.#memoryReport(m.sessions);
+      else if (m.type === 'saved-typesetting-cleared' || m.type === 'flushed') this.#answered(m.type);
     });
-    child.on('exit', (code) => this.#exited(child, generation, code));
+    child.on('exit', (code) => {
+      // what it owed is not coming
+      this.#answered('saved-typesetting-cleared');
+      this.#answered('flushed');
+      this.#exited(child, generation, code);
+    });
+    // before any session: the user's word on saved typesetting
+    this.#savedSent = '';
+    this.savedTypesettingChanged();
     // A window registered before the (re)start gets its port now.
     for (const [id, client] of this.#clients) this.#connect(id, client, generation > 1 ? 'restart' : 'connect');
   }
@@ -212,6 +231,47 @@ export class CoreHost {
       // unless it shows that document by now.
       c.contents.send(EVENT.app, 'release-session', s.slot);
     }
+  }
+
+  /** The user's settings changed: the core is told if saved typesetting's did. */
+  savedTypesettingChanged(): void {
+    const s = this.#o.savedTypesetting?.();
+    if (!s || !this.#child) return;
+    const text = JSON.stringify(s);
+    if (text === this.#savedSent) return;
+    this.#savedSent = text;
+    this.#post({ type: 'saved-typesetting', enabled: s.enabled, capBytes: s.capBytes });
+  }
+
+  /** Settings → Clear: the core removes every saved session; done when it says so (or `ms` at most). */
+  clearSavedTypesetting(ms = 10_000): Promise<void> {
+    return this.#ask({ type: 'clear-saved-typesetting' }, 'saved-typesetting-cleared', ms);
+  }
+
+  /** Quitting: the core closes every session, each saving its typesetting; done when it says so, or after `ms`. */
+  flush(ms: number): Promise<void> {
+    return this.#ask({ type: 'flush' }, 'flushed', ms);
+  }
+
+  #ask(control: CoreControl, answer: 'saved-typesetting-cleared' | 'flushed', ms: number): Promise<void> {
+    if (!this.#child) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done(): void {
+        clearTimeout(timer);
+        resolve();
+      }
+      const list = this.#waiting.get(answer) ?? [];
+      list.push(done);
+      this.#waiting.set(answer, list);
+      this.#post(control);
+    });
+  }
+
+  #answered(answer: 'saved-typesetting-cleared' | 'flushed'): void {
+    const list = this.#waiting.get(answer);
+    this.#waiting.delete(answer);
+    for (const f of list ?? []) f();
   }
 
   /** Stop for good (the app is quitting). */

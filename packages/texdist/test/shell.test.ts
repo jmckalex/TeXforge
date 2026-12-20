@@ -3,6 +3,7 @@
  * checked as TeX Live checks them, `full` only on a per-project grant in the user's settings,
  * and the runner (overlay outputs, journal, replay, kpsewhich from the tree service).
  */
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
@@ -237,6 +238,61 @@ describe('the runner', () => {
     const runner = new ShellEscapeRunner({ host, policy: restricted(), cnf: trees.engineCnf('pdflatex'), binDir: null, wasm: fresh });
     const o = runner.request('makeindex doc');
     expect(o).toMatchObject({ status: -1, retryable: true });
+  });
+
+  it.runIf(wasm !== null && texliveBin() !== null)('a wasm program not ready yet, with a TeX Live and no grant: retryable, never a request for the grant', () => {
+    const fresh = new WasmTools(wasm!.dir);
+    let asked = 0;
+    const runner = new ShellEscapeRunner({ host: hostFor({}), policy: restricted(trees.shellEscapeCommands), cnf: trees.engineCnf('pdflatex'), binDir: texliveBin(), wasm: fresh, onNeedsGrant: () => void asked++ });
+    const o = runner.request('makeindex doc');
+    expect(o).toMatchObject({ status: -1, retryable: true, ranBy: null });
+    expect(asked).toBe(0);
+    expect(o.diagnostics).toEqual(['shell escape: makeindex.wasm was not ready; the run will be repeated']);
+  });
+
+  it.runIf(wasm !== null && texliveBin() !== null)("the project's index style: imakeidx's own makeindex on the main index runs with it; any other as asked; a missing one as asked", async () => {
+    const IDX = '\\indexentry{damson}{2}\n\\indexentry{apple}{1}\n';
+    const MYSTYLE = 'headings_flag 1\ndelim_0 " \\\\dotfill "\n';
+    const HOUSE = 'headings_flag 1\ndelim_0 ", p.~"\n';
+    const dir = fs.mkdtempSync(nodePath.join(tmp, 'index-style-'));
+    fs.writeFileSync(nodePath.join(dir, 'doc.idx'), IDX);
+    fs.writeFileSync(nodePath.join(dir, 'mystyle.ist'), MYSTYLE);
+    fs.writeFileSync(nodePath.join(dir, 'house.ist'), HOUSE);
+    const native = (style: string) => {
+      execFileSync(nodePath.join(texliveBin()!, 'makeindex'), ['-s', style, '-o', `${style}.ind`, 'doc.idx'], { cwd: dir, stdio: 'ignore' });
+      return fs.readFileSync(nodePath.join(dir, `${style}.ind`));
+    };
+    const run = async (indexStyle: string, command: string, input = 'doc.idx') => {
+      const host = hostFor({ 'mystyle.ist': MYSTYLE, 'house.ist': HOUSE });
+      const runner = new ShellEscapeRunner({ host, policy: restricted(trees.shellEscapeCommands), cnf: trees.engineCnf('pdflatex'), binDir: trees.texlive?.binDir ?? null, wasm, indexStyle });
+      await runner.prepare();
+      // the engine closed the .idx, then imakeidx asks for makeindex (\imki@exec)
+      const h = host.open(`/p/${input}`, { read: false, write: true, create: true, truncate: true, append: false });
+      host.write(h, enc.encode(IDX), 0);
+      host.close(h);
+      const o = runner.request(command);
+      const entry = host.journal.entries.find((e) => e.kind === 'tool' && e.command === command) as { inputs: ReadonlyArray<{ path: string }> };
+      return { o, ind: host.overlayFile(`/p/${input.replace(/\.idx$/, '.ind')}`), inputs: entry.inputs.map((i) => i.path) };
+    };
+    const house = await run('house.ist', 'makeindex -s mystyle doc.idx');
+    expect(house.o.verdict).toMatchObject({ allow: true, args: ['-s', 'house.ist', 'doc.idx'] });
+    expect(house.o.ranBy).toBe('wasm');
+    expect(same(house.ind, native('house.ist'))).toBe(true);
+    expect(house.inputs).toContain('/p/house.ist');
+    // the main index named without .idx, and imakeidx without options; a style from the TeX trees
+    expect((await run('house.ist', 'makeindex doc')).o.verdict).toMatchObject({ args: ['-s', 'house.ist', 'doc'] });
+    expect((await run('nomencl.ist', 'makeindex doc.idx')).o.verdict).toMatchObject({ args: ['-s', 'nomencl.ist', 'doc.idx'] });
+    // another index (imakeidx's name=names) as asked
+    const names = await run('house.ist', 'makeindex -s mystyle names.idx', 'names.idx');
+    expect(names.o.verdict).toMatchObject({ args: ['-s', 'mystyle', 'names.idx'] });
+    expect(same(names.ind, native('mystyle'))).toBe(true);
+    // missing: as the document asks; the style's names in the project are inputs, so that making it runs makeindex again
+    const missing = await run('monstyle.ist', 'makeindex -s mystyle doc.idx');
+    expect(missing.o).toMatchObject({ status: 0, verdict: { args: ['-s', 'mystyle', 'doc.idx'] } });
+    expect(same(missing.ind, native('mystyle'))).toBe(true);
+    expect(missing.inputs).toContain('/p/monstyle.ist');
+    // a name the project may not give is not used
+    expect((await run('../house.ist', 'makeindex -s mystyle doc.idx')).o.verdict).toMatchObject({ args: ['-s', 'mystyle', 'doc.idx'] });
   });
 
   it('kpsewhich is answered by the tree service', () => {

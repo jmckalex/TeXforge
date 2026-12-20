@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { SessionMessage } from '@texforge/protocol';
 import { Session } from '@texforge/core';
-import { OUTSIDE_USAGE, outsideOf, parseArgs, projectEngine, resourcesOf } from './args.ts';
+import { OUTSIDE_USAGE, outsideOf, parseArgs, projectEngine, projectIndexStyle, resourcesOf } from './args.ts';
 import { Printer } from './print.ts';
 
 export async function watch(argv: string[]): Promise<number> {
@@ -11,9 +11,10 @@ export async function watch(argv: string[]): Promise<number> {
   const target = a.positional[0];
   if (!target) {
     console.error(
-      'usage: tf watch <main.tex> [--root dir] [--once] [--quiet] [--engine pdflatex|pdftex|lualatex] [--bibliography auto|bibtex|biber|none] [--shell-escape off|restricted|full] [--allow-native-programs] [--write-figures] [--confine] [--allow-outside path]… [--resources dir]\n' +
+      'usage: tf watch <main.tex> [--root dir] [--once] [--quiet] [--engine pdflatex|pdftex|lualatex] [--bibliography auto|bibtex|biber|none] [--shell-escape off|restricted|full] [--index-style file] [--allow-native-programs] [--write-figures] [--confine] [--allow-outside path]… [--resources dir]\n' +
         '  --engine: default the project\'s (.texforge.toml [engines] for this file, else [project] engine, else % !TeX program = …), else pdflatex\n' +
         '  --shell-escape: default off (the application\'s default is restricted, TeX Live\'s list: latexminted, makeindex, …)\n' +
+        '  --index-style: the main index\'s makeindex style, in place of the document\'s; default the project\'s (.texforge.toml [build] index-style)\n' +
         '  --allow-native-programs: let this run start programs installed on the computer (biber, shell escape\'s)\n' +
         '  --write-figures: save TikZ\'s figures (\\tikzexternalize) into the project folder, as pdflatex would; needs --shell-escape restricted or full\n' +
         OUTSIDE_USAGE +
@@ -45,7 +46,8 @@ export async function watch(argv: string[]): Promise<number> {
   const nativePrograms = a.has('allow-native-programs');
   const shellEscape = a.str('shell-escape', 'off') as 'off' | 'restricted' | 'full';
   const figures = a.has('write-figures') ? ('write' as const) : ('memory' as const);
-  session.receive({ type: 'open', root, main, engine, settings: { shellEscape, bibliography, date: 'today', nativePrograms, outside: outsideOf(a), figures } });
+  const indexStyle = projectIndexStyle(a, root);
+  session.receive({ type: 'open', root, main, engine, settings: { shellEscape, bibliography, date: 'today', nativePrograms, outside: outsideOf(a), figures, ...(indexStyle ? { indexStyle } : {}) } });
   if (once) {
     const code = await finished;
     session.dispose();

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { LUATEX_VAR_MANIFEST, LUATEX_VAR_VERSION, luaVarSeeded, luaVarState, REFRESH_DOC, SEED_DOC } from '../../src/host/luatex-var.ts';
+import { faceRequest, luaCleanName, LUATEX_VAR_MANIFEST, LUATEX_VAR_VERSION, luaotfloadVersionOf, luaVarSeeded, luaVarState, namesDatabaseIn, namesMissingWords, REFRESH_DOC, SEED_DOC } from '../../src/host/luatex-var.ts';
 import { MemoDisk } from '../../src/host/tree.ts';
 import { NodeDisk } from '../../src/vfs/disk.ts';
 
@@ -20,6 +20,33 @@ function cacheTree(name: string, manifest: object | null): string {
 }
 
 const seeded = { version: LUATEX_VAR_VERSION, engine: 'e', fingerprint: 'trees:x', seededMs: 1, seeded: '' };
+
+describe('a seeding run that saved no names database (luaotfload before 3.27 under LuaTeX 1.18 and later)', () => {
+  it("luaotfload's version from its log line, with or without ltluatex's v", () => {
+    expect(luaotfloadVersionOf('x\nLua module: luaotfload 2023-08-31 3.26 Lua based OpenType font support\n')).toBe('3.26');
+    expect(luaotfloadVersionOf('Lua module: luaotfload 2024-12-03 v3.29 Lua based OpenType font support')).toBe('3.29');
+    expect(luaotfloadVersionOf('Lua module: luaotfload-database 2024-12-03 v3.29')).toBeNull();
+    expect(luaotfloadVersionOf('')).toBeNull();
+  });
+
+  it('the words: TeX Live 2024 or later for an older luaotfload; plainer otherwise', () => {
+    expect(namesMissingWords('3.26')).toMatch(/luaotfload \(3\.26\) is older than 3\.27.*LuaLaTeX needs TeX Live 2024 or later/);
+    expect(namesMissingWords('3.21')).toMatch(/TeX Live 2024 or later/);
+    expect(namesMissingWords('3.29')).not.toMatch(/TeX Live 2024/);
+    expect(namesMissingWords(null)).toBe("LuaLaTeX's font name database could not be made: this TeX Live's luaotfload saved none");
+  });
+
+  it('namesDatabaseIn: any of the forms luaotfload saves', () => {
+    const dir = fs.mkdtempSync(path.join(scratch, 'names-'));
+    expect(namesDatabaseIn(dir)).toBe(false);
+    const names = path.join(dir, 'texmf-var/luatex-cache/generic/names');
+    fs.mkdirSync(names, { recursive: true });
+    fs.writeFileSync(path.join(names, 'luaotfload-lookup-cache.luc'), '');
+    expect(namesDatabaseIn(dir)).toBe(false);
+    fs.writeFileSync(path.join(names, 'luaotfload-names.luc.gz'), '');
+    expect(namesDatabaseIn(dir)).toBe(true);
+  });
+});
 
 describe('luaVarState', () => {
   it('unseeded without a manifest of this version', () => {
@@ -58,5 +85,24 @@ describe('MemoDisk and font files', () => {
       expect(d.read(f), f).not.toBe(a);
     }
     expect(d.read('absent.otf')).toBeNull();
+  });
+});
+
+describe('a face made elsewhere (face-work.ts): the request from the miss and the font file the run named', () => {
+  it("luaotfload's cleanname: lower case, every run of other characters one hyphen", () => {
+    expect(luaCleanName('EBGaramond-Regular')).toBe('ebgaramond-regular');
+    expect(luaCleanName('Garamond Math_v1.2')).toBe('garamond-math-v1-2');
+  });
+  it('a face from its file: the name otf.load would give it, or a collection with its subfont', () => {
+    expect(faceRequest('ebgaramond-regular', '/t/5/fonts/opentype/public/ebgaramond/EBGaramond-Regular.otf')).toEqual({ face: 'ebgaramond-regular', file: '/t/5/fonts/opentype/public/ebgaramond/EBGaramond-Regular.otf', sub: null });
+    expect(faceRequest('lmroman10-regular', '/t/5/fonts/opentype/public/lm/lmroman10-regular.otf')).toMatchObject({ sub: null });
+    expect(faceRequest('helvetica-2', '/t/9/Helvetica.ttc')).toEqual({ face: 'helvetica-2', file: '/t/9/Helvetica.ttc', sub: 2 });
+  });
+  it('none when the file is not the face’s, is not a font, or the face is an instance (the run builds it)', () => {
+    expect(faceRequest('ebgaramond-regular', null)).toBeNull();
+    expect(faceRequest('ebgaramond-regular', '/t/5/fonts/opentype/public/ebgaramond/EBGaramond-Italic.otf')).toBeNull();
+    expect(faceRequest('main', '/p/main.tex')).toBeNull();
+    expect(faceRequest('helvetica-2', '/t/9/Helvetica.otf')).toBeNull();
+    expect(faceRequest('roboto-wght-400', '/t/6/Roboto.ttf')).toBeNull();
   });
 });

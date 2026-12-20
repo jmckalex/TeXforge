@@ -14,12 +14,12 @@ import { forEachDiagnostic } from '@codemirror/lint';
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
-import type { Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
+import type { Definition, Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
 import { settingsFromWrapTable, unwrap, type UnwrapResult, type WrapSettings } from '@texforge/wrap';
 import { FileBuffer } from './buffer.ts';
 import { describeFormat, type TextFormat } from './bytes.ts';
 import type { CompletionData } from './completion.ts';
-import { DiagnosticStore, lintSpec } from './diagnostics.ts';
+import { DiagnosticStore, lintSpec, type DiagnosticAction } from './diagnostics.ts';
 import { FieldHolds } from './field-hold.ts';
 import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
@@ -34,11 +34,12 @@ import { headerChoices, headerTitle, questionText, softSwitchText, unwrapOutcome
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
 import { citeSpec } from './cite.ts';
-import { EditorAssist, type AssistApi } from './assist/index.ts';
+import { EditorAssist, type AssistApi, type PackageAdded } from './assist/index.ts';
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
 import { insertSnippet, snippetConfig, type SnippetConfig } from './snippets/editor.ts';
 import { SnippetLibrary, type Snippet } from './snippets/library.ts';
 import { labelBlock, labelOffset, referencePreviewCompartment, referencePreviews, referencePreviewSource, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
+import { commandDefinitionSource, commandHovers } from './assist/engine-names.ts';
 import { detailsOf, rowOf, type PackedBib } from './assist/bib.ts';
 
 /** The app's command keys (registry commands scoped to the editor), above the default keymap. */
@@ -107,6 +108,22 @@ export interface EditorHost {
    * editor alone knows (a `.bib` entry, a label that is nowhere).
    */
   referencePreview?(request: ReferencePreviewRequest): Promise<ReferencePreviewAnswer>;
+  /**
+   * What a command (`vect` for `\vect`) means after the preamble, for the hover over it
+   * (assist/engine-names.ts): the session's `definition` request. Null: not defined, or not known.
+   */
+  definition?(name: string): Promise<Definition | null>;
+  /**
+   * The fixes to offer in a diagnostic's error mark (the quick fixes, docs/09 §7 "Quick fixes"):
+   * buttons in its tooltip. Absent or empty: none. Asked whenever the marks are drawn.
+   */
+  fixes?(d: Diagnostic): readonly DiagnosticAction[];
+  /**
+   * Add `\usepackage{pkg}` to the document's main file, open or not, as an edit of that file (one
+   * undo step there), for a table pasted into another file (assist/paste-table.ts): what was done.
+   * Absent: the notice says the line is needed.
+   */
+  addPackage?(pkg: string): Promise<PackageAdded>;
 }
 
 /** What the editor asks the shell for a hover preview of a reference (`EditorHost.referencePreview`). */
@@ -182,6 +199,8 @@ export interface PaneApi {
 
 export interface ProjectLike {
   wrap: { mode: WrapSettings['mode']; column: number; table: Record<string, unknown> };
+  /** The document the window typesets (its preamble gets a pasted table's `\usepackage`). */
+  main?: FileId | null;
 }
 
 export type WrapOverride = 'project' | WrapSettings['mode'];
@@ -289,6 +308,8 @@ export class TexEditorPane {
   #snippets: SnippetConfig = { library: SnippetLibrary.empty(), enabled: true, auto: true };
   /** Versions the session already has of files not open yet (`setBaseVersion`). */
   readonly #baseVersions = new Map<FileId, number>();
+  /** The document the window typesets, as the project last said. */
+  #main: FileId | null = null;
 
   constructor(host: EditorHost, api?: PaneApi) {
     this.#host = host;
@@ -303,6 +324,9 @@ export class TexEditorPane {
       buffers: () => [...this.#entries].map(([file, e]) => ({ file, doc: file === this.#active && this.#view ? this.#view.state.doc : e.state.doc })),
       reconfigure: (effect) => this.#reconfigure(effect),
       notify: (n) => this.#host.notice?.(n),
+      file: () => this.#active,
+      main: () => this.#main,
+      ...(host.addPackage ? { addPackage: (pkg: string) => host.addPackage!(pkg) } : {}),
     });
     this.#empty = EditorState.create({ doc: '', extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false)] });
   }
@@ -550,6 +574,10 @@ export class TexEditorPane {
       }
       case 'structure':
         this.#structure = m;
+        break;
+      case 'names':
+        this.#assist.setNames(m);
+        this.#definitions.clear();
         break;
       case 'inverse':
         this.#inverse = { file: m.file, line: m.line, version: m.version };
@@ -998,7 +1026,7 @@ export class TexEditorPane {
   setReferencePreviews(on: boolean): void {
     if (on === this.#referencePreviews) return;
     this.#referencePreviews = on;
-    this.#reconfigure(referencePreviewCompartment.reconfigure(referencePreviews(on)));
+    this.#reconfigure(referencePreviewCompartment.reconfigure([referencePreviews(on), commandHovers(on)]));
   }
 
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit; in every open file and every file opened later. */
@@ -1156,6 +1184,7 @@ export class TexEditorPane {
       }),
       this.#assist.extensions(),
       referencePreviewSource.of((ref) => this.#referencePreview(ref)),
+      commandDefinitionSource.of((name) => this.#definition(name)),
       unwrapReport.of((r) => this.#unwrapped(r)),
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
@@ -1268,7 +1297,7 @@ export class TexEditorPane {
 
   #lint(file: FileId, e: Entry): void {
     this.#stash();
-    const spec = lintSpec(e.buffer, e.state, this.#diagnostics.forFile(file));
+    const spec = lintSpec(e.buffer, e.state, this.#diagnostics.forFile(file), this.#host.fixes ? (d) => this.#host.fixes!(d) : undefined);
     if (file === this.#active && this.#view) this.#view.dispatch(spec);
     else e.state = e.state.update(spec).state;
   }
@@ -1281,6 +1310,21 @@ export class TexEditorPane {
    * `.bib` entry as text when the bibliography is not typeset, or one line saying why there is
    * nothing.
    */
+  /** Definitions asked for since the last list of names, by name (the session's answers). */
+  readonly #definitions = new Map<string, Promise<Definition | null>>();
+
+  /** What a command means, for the hover over it: asked of the session once per list of names; null without one. */
+  #definition(name: string): Promise<Definition | null> {
+    const ask = this.#host.definition?.bind(this.#host);
+    if (!ask || !this.#assist.names) return Promise.resolve(null);
+    let d = this.#definitions.get(name);
+    if (!d) {
+      d = ask(name).catch(() => null);
+      this.#definitions.set(name, d);
+    }
+    return d;
+  }
+
   async #referencePreview(ref: ReferenceAt): Promise<ReferencePreview | null> {
     const ask = this.#host.referencePreview?.bind(this.#host);
     // the source text's size: about the size of the document's own text beside it
@@ -1377,6 +1421,7 @@ export class TexEditorPane {
     const project = (p: ProjectLike | null): void => {
       if (!p) return;
       this.#files = null;
+      this.#main = p.main ?? null;
       // Only what the project's table says; the user's defaults fill in the rest.
       this.setProjectWrap(settingsFromWrapTable(p.wrap.table ?? {}).settings);
     };

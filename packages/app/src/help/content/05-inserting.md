@@ -10,7 +10,7 @@ The Insert menu holds the constructs you would otherwise type:
 - **Text:** bold, italic, emphasis, typewriter, small capitals, underline, quotation marks, a footnote, a URL and a link.
 - **Mathematics:** inline and display mathematics, `equation`, `align`, `gather`, `cases`, a fraction, a square root, sub- and superscripts, a sum, an integral, a matrix, and [[Insert → Mathematics → Math Symbols…]], which opens the palette below.
 - **Lists and Environments:** `itemize`, `enumerate`, `description`, `\item` and the common environments. [[Insert → Lists and Environments → Environment…]] lists the environments your document already uses first, then the common ones; [[Insert → Lists and Environments → Close Environment]] ends the innermost one still open.
-- **Figures and Tables:** [[Insert → Figures and Tables → Figure…]] and [[Insert → Figures and Tables → Graphics…]] ask for a picture; [[Insert → Figures and Tables → Table…]] and [[Insert → Figures and Tables → Tabular…]] ask for rows and columns, and use booktabs’ rules when the document loads booktabs.
+- **Figures and Tables:** [[Insert → Figures and Tables → Figure…]] and [[Insert → Figures and Tables → Graphics…]] ask for a picture; [[Insert → Figures and Tables → Table…]] and [[Insert → Figures and Tables → Tabular…]] ask for rows and columns, and use booktabs’ rules when the document loads booktabs. [[Insert → Figures and Tables → Table from Clipboard]] makes a table of cells copied in a spreadsheet ([Tables from a spreadsheet](#tables-from-a-spreadsheet)).
 - **Code:** a `minted` listing, `\mintinline` and `\inputminted`; a listings `lstlisting`, `\lstinline` and `\lstinputlisting`. The file forms ask for a file and fill in its language from its name ([Code listings](#code-listings)).
 - **References:** `\label`, `\ref`, `\eqref` and `\cite`; `\citep` and `\citet` appear only when the document loads natbib. [[Insert → References → Cite from Bibliography…]] opens the bibliography panel ([Searching the bibliography](#bibliography-search)).
 - **Files:** `\input` and `\include`, from a file picker.
@@ -37,6 +37,41 @@ In the editor, the code in a listing is coloured as it will be in the PDF: minte
 ![A minted listing in Python: in the editor, its code coloured as minted colours it in the PDF beside it.](code)
 
 minted’s own files (its `_minted` folder and the rest) are kept with the build, not written into the project folder.
+
+## Tables from a spreadsheet {#tables-from-a-spreadsheet}
+
+Copy cells in Excel, Numbers, Google Sheets or LibreOffice, or a table on a web page, and paste them into a LaTeX source: TeXforge writes them as a table with booktabs’ rules, its columns lined up as [Tidy Table](#tidy-table) lines them up.
+
+```
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    \textbf{Sample}      & \textbf{Mass (g)} & \textbf{Yield (\%)} \\
+    \midrule
+    Alpha                & 12.5              & 81                  \\
+    \emph{Beta \& Gamma} & 3.25              & 7.5                 \\
+    \bottomrule
+  \end{tabular}
+  \caption{}
+  \label{tab:}
+\end{table}
+```
+
+- **What a cell keeps:** the text it shows, never its formula. LaTeX’s special characters (`& % $ # _ { } ~ ^ \`) are escaped. A cell the spreadsheet made bold or italic gets `\textbf` or `\emph`, unless every cell is. Empty cells stay empty, and a line break inside a cell becomes a space.
+- **Columns and rules:** a column of numbers is aligned right (`r`), any other left (`l`). The header row, bold cells over plain ones or a row of names over numbers, gets `\midrule` under it, and the table gets `\toprule` and `\bottomrule`.
+- **Merged cells:** a cell merged across columns becomes `\multicolumn`, one merged down rows `\multirow`.
+- **Packages:** if the document does not load booktabs (or multirow, when a cell is merged down), the `\usepackage` line is added to the main file’s preamble. When you paste into the main file, Undo takes it away with the table; when you paste into another file, the main file gets the line as an edit of its own, and the notice says so.
+
+Where the table goes depends on where you paste. In the text, it is a `table` float with `\centering` and fields for the caption and the label, as [[Insert → Figures and Tables → Table…]] writes one: the cursor is in the caption, and Tab goes to the label. Inside a `table`, a `figure` or a `minipage`, it is the `tabular` alone. Inside a `tabular`, `tabularx` or `longtable`, it is only the rows, which go after the row the cursor is in; the notice says when their number of columns differs from the table’s. In mathematics, verbatim text, a comment or the preamble, the paste is ordinary text.
+
+![Cells pasted from a spreadsheet: a booktabs table with the cursor in its caption, the notice offering Paste as Text, and the table typeset beside it.](paste-table)
+
+The table is one step of Undo. The notice after it offers **Paste as Text**, which puts the clipboard’s text in its place as an ordinary paste would have. [[Edit → Paste and Match Style]] (⌥⇧⌘V; Ctrl+Shift+V on Windows and Linux) always pastes text.
+
+Text that is only separated by tabs, as a spreadsheet copies it, is a table when it has at least two rows and two columns and every row has the same number of tabs. Comma-separated text, a CSV file opened in a text editor say, becomes a table only through [[Edit → Paste as Table]], which takes semicolon-separated text too, and anything else on the clipboard with the shape of a table.
+
+To paste text by default, turn off **Settings → Editor → Paste spreadsheet cells as tables** ([[TeXforge → Settings…]]; `"pasteTables": false` in the `"editor"` section of the [settings file](#settings)). [[Edit → Paste as Table]] still makes a table.
 
 ## The toolbar {#the-toolbar}
 

@@ -3,7 +3,10 @@
  * xdvipdfmx linked into the same module, which makes the preview's PDF.
  *
  * Called by the patched xetex0.c (patch 0009), only in preview mode, in this
- * order: tf_xdv_open and tf_xdv_pre when the first page has been shipped,
+ * order: tf_xdv_prepare at the end of boot (xetexini.c, patch 0021: xdvipdfmx
+ * parses the default map file ahead, xdvipdfmx patch 0012, and uses that
+ * parse at the first page only if it is exactly what it would parse then),
+ * tf_xdv_open and tf_xdv_pre when the first page has been shipped,
  * then tf_xdv_page for that page and every later one, each at the end of
  * ship_out, after the page's eop and SyncTeX's end-of-sheet record are written
  * and every stdio stream is flushed, before the quiescent point at which the
@@ -40,6 +43,7 @@
 #define TF_XDV_H
 
 /* Preview mode only. xdvipdfmx in the same module, fed as XeTeX ships pages. */
+int tf_xdv_prepare(void);                              /* at the end of boot, before any checkpoint (0012) */
 int tf_xdv_open(const char *pdf_name);                 /* before the first page */
 int tf_xdv_pre(const unsigned char *pre, int len);     /* the XDV preamble: pre .. end of comment */
 int tf_xdv_page(const unsigned char *page, int len);   /* one page, bop .. eop, with the font definitions it contains */

@@ -173,7 +173,7 @@ First.
     const r = await open(path.join(REPO_ROOT, 'corpus/natbib-bibtex'));
     const blg = r.index().logs.find((l) => l.kind === 'tool')!;
     expect(blg).toMatchObject({ name: 'main.blg', tool: 'bibtex', num: -16, cut: false });
-    expect(r.text(-16)).toMatch(/^This is BibTeX/);
+    expect(r.text(-16)).toMatch(/^This is biblify, compatible with BibTeX 0\.99d\n/);
     r.session.dispose();
 
     // \wlog writes to the log only: 16,000 lines of 100 bytes, about 1.6 MB.

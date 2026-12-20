@@ -30,7 +30,7 @@ describe('the Settings window’s form', () => {
     s.editor.fontSize = 15;
     s.ui.theme = 'dark';
     const model = settingsForm(s);
-    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'General']);
+    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Saved Typesetting', 'General']);
     const by = new Map(fieldsOf(model).map((f) => [f.id, f]));
     expect(by.get('editor.fontSize')).toMatchObject({ label: 'Font size', value: 15, control: { kind: 'number', min: 6, max: 72, step: 1, integer: false }, hint: 'a number from 6 to 72' });
     expect(by.get('editor.wrap.column')?.control).toEqual({ kind: 'number', min: 10, max: 1000, step: 1, integer: true });
@@ -51,6 +51,14 @@ describe('the Settings window’s form', () => {
     expect(editor.at(-1)).toMatchObject({ id: 'editor.tabReindents', label: 'Tab re-indents the line (as AUCTeX)', value: true, control: { kind: 'toggle' } });
     expect(model.sections.find((x) => x.id === 'general')!.fields.map((f) => f.id)).toEqual(['outsideFiles', 'tikzFigures', 'checkForUpdates']);
     expect(by.get('editor.referencePreviews')).toMatchObject({ label: 'Reference previews', value: true, control: { kind: 'toggle' } });
+    // saved typesetting: on, 2 GB, and a line with what it takes and the Clear button
+    const saved = model.sections.find((x) => x.id === 'saved')!;
+    expect(saved.fields.map((f) => f.id)).toEqual(['savedTypesetting.enabled', 'savedTypesetting.sizeLimitMB']);
+    expect(by.get('savedTypesetting.enabled')).toMatchObject({ value: true, control: { kind: 'toggle' } });
+    expect(by.get('savedTypesetting.sizeLimitMB')).toMatchObject({ value: 2048, control: { kind: 'number', min: 256, max: 102400, step: 1, integer: true } });
+    expect(saved.notes).toEqual([expect.objectContaining({ id: 'saved-typesetting-size', action: { id: 'clear-saved-typesetting', label: 'Clear' } })]);
+    expect(settingsForm(s, { savedBytes: 1.25e9 }).sections.find((x) => x.id === 'saved')!.notes![0]!.text).toBe('1.3 GB, in TeXforge’s data folder.');
+    expect(settingsForm(s, { savedBytes: 0 }).sections.find((x) => x.id === 'saved')!.notes![0]!.text).toBe('nothing, in TeXforge’s data folder.');
   });
 
   it('gives each setting its help, with menu paths and links into the help', () => {
@@ -85,6 +93,10 @@ describe('the Settings window’s form', () => {
     expect(checkSetting('editor.fontFamily', 'x'.repeat(201))).toEqual({ ok: false, message: 'Enter at most 200 characters.' });
     expect(checkSetting('editor.fontFamily', '  "Menlo", monospace ')).toEqual({ ok: true, value: '"Menlo", monospace' });
     expect(checkSetting('outsideFiles', 'ask')).toEqual({ ok: true, value: 'ask' });
+    expect(checkSetting('savedTypesetting.sizeLimitMB', '4096')).toEqual({ ok: true, value: 4096 });
+    expect(checkSetting('savedTypesetting.sizeLimitMB', '100')).toEqual({ ok: false, message: 'Enter a whole number from 256 to 102,400.' });
+    expect(checkSetting('savedTypesetting.sizeLimitMB', '1000.5')).toEqual({ ok: false, message: 'Enter a whole number from 256 to 102,400.' });
+    expect(checkSetting('savedTypesetting.enabled', false)).toEqual({ ok: true, value: false });
   });
 
   it('refuses what the window does not show', () => {

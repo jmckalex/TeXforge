@@ -9,10 +9,12 @@
  * - after `\begin{`: the environments of LaTeX, of the packages loaded and of the document;
  *   accepting one writes its `\end{…}` with the cursor between, indented as the project says;
  *   after `\end{`: the open environments, innermost first;
- * - file names in `\input{`, `\include{`, `\includegraphics{` and the like.
+ * - file names in `\input{`, `\include{`, `\includegraphics{` and the like;
+ * - commands after a backslash, with Ctrl-Space: the shipped table, the names the engine defined
+ *   after the preamble and the project's own commands, with their arguments (engine-names.ts).
  *
- * The list opens by itself only in these places; commands after a backslash come with
- * Ctrl-Space. Escape closes it.
+ * The list opens by itself only in the places above it; commands come with Ctrl-Space. Escape
+ * closes it.
  */
 
 import { autocompletion, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
@@ -22,6 +24,8 @@ import { commandSource, fileSource, type CompletionData } from '../completion.ts
 import { environmentToClose, newlineSpec } from '../wrap.ts';
 import { bestHits, fold, queryWords, rowOf, searchStep, type BibHit, type PackedBib, type SearchState } from './bib.ts';
 import { LATEX_ENVIRONMENTS, PACKAGE_ENVIRONMENTS } from './project-scan.ts';
+import type { Names } from '@texforge/protocol';
+import { engineCommandSource, engineEnvironments, type ProjectCommands } from './engine-names.ts';
 
 export interface LabelOption {
   key: string;
@@ -45,6 +49,10 @@ export interface AssistData {
   bibs: BibSource;
   /** Packages loaded and environments defined or used, across the project. */
   environments(): { packages: readonly string[]; defined: readonly string[]; used: readonly string[] } | Promise<{ packages: readonly string[]; defined: readonly string[]; used: readonly string[] }>;
+  /** The commands the project defines, and how often it writes each (engine-names.ts). */
+  commands?(): ProjectCommands | Promise<ProjectCommands>;
+  /** The names the engine defined after the preamble, from the session; null before (engine-names.ts). */
+  engine?(): Names | null;
 }
 
 export const REF_COMMANDS =
@@ -249,6 +257,10 @@ export function environmentSource(assist?: AssistData): CompletionSource {
     if (ctx.aborted) return null;
     for (const p of known.packages) for (const e of PACKAGE_ENVIRONMENTS[p] ?? []) names.add(e);
     for (const e of known.defined) names.add(e);
+    // the engine's: every environment defined once the preamble is read, those of packages
+    // TeXforge has no list for among them
+    const engine = engineEnvironments(assist?.engine?.() ?? null);
+    for (const e of engine.keys()) names.add(e);
     // what this file uses (the name being typed is not one: the project's scan of this buffer
     // has it too, so it is left out there unless this file uses it elsewhere)
     const text = ctx.state.sliceDoc(0, Math.min(ctx.state.doc.length, 400_000));
@@ -257,12 +269,17 @@ export function environmentSource(assist?: AssistData): CompletionSource {
     const typed = ctx.state.sliceDoc(from, ctx.pos) + /^[^{}\\%\s]*/.exec(ctx.state.sliceDoc(ctx.pos, ctx.pos + 100))![0];
     for (const e of here) names.add(e);
     for (const e of known.used) if (e !== typed || here.has(e)) names.add(e);
-    const options = [...names].map((name): Completion => ({
-      label: name,
-      type: 'type',
-      apply: (view, _c, f, t) => applyEnvironment(view, name, f, t),
-      ...(known.defined.includes(name) ? { boost: 1 } : {}),
-    }));
+    const options = [...names].map((name): Completion => {
+      const e = engine.get(name);
+      const boost = known.defined.includes(name) ? 3 : e?.origin === 'preamble' ? 1 : 0;
+      return {
+        label: name,
+        type: 'type',
+        apply: (view, _c, f, t) => applyEnvironment(view, name, f, t),
+        ...(e?.display ? { detail: e.display } : {}),
+        ...(boost ? { boost } : {}),
+      };
+    });
     return { from, options, validFor: /^[^{}\\%\s]*$/ };
   };
 }
@@ -297,7 +314,13 @@ const theme = EditorView.baseTheme({
 export function assistCompletion(data: CompletionData, assist?: AssistData): Extension {
   return [
     autocompletion({
-      override: [explicitCommands, environmentSource(assist), labelSource(data, assist), citationSource(data, assist), fileSource(data)],
+      override: [
+        assist ? engineCommandSource({ engine: () => assist.engine?.() ?? null, ...(assist.commands ? { commands: () => assist.commands!() } : {}) }) : explicitCommands,
+        environmentSource(assist),
+        labelSource(data, assist),
+        citationSource(data, assist),
+        fileSource(data),
+      ],
       activateOnTyping: true,
       icons: false,
       maxRenderedOptions: 200,

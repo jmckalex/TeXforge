@@ -23,6 +23,7 @@ import { PALETTE_EVENT, PALETTE_INVOKE, PALETTE_PAGE, PALETTE_SEND, type Palette
 import { SYMBOL_TABS, symbolById } from '../shared/symbols.ts';
 import type { UserSettingsStore } from './settings.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
+import { windowIcon } from './linux-icon.ts';
 
 const WIDTH = 520;
 const HEIGHT = 580;
@@ -108,6 +109,7 @@ export class PaletteManager {
     if (x + width > area.x + area.width) x = Math.max(area.x, area.x + area.width - width - 8);
     if (y + height > area.y + area.height) y = Math.max(area.y, area.y + area.height - height - 8);
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       parent: record.win,
       x,
       y,

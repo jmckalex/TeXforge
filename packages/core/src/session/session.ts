@@ -25,10 +25,13 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import type {
+  CheckpointId,
   ClientMessage,
+  Definition,
   Diagnostic,
   FileChange,
   FileId,
+  Names,
   OpenProject,
   SessionContext,
   SessionFactory,
@@ -59,6 +62,8 @@ import type { SessionResources } from '../host/resources.ts';
 import type { FormatKind, TexTree } from '../host/tree.ts';
 import { formatEngine } from '../host/tree.ts';
 import { cacheMissDetail, LuaVarSeed, luaVarDir, luaVarDisk, luaVarState, prepareLuaVar } from '../host/luatex-var.ts';
+import { noteActivity, PrepareFailed, prepareFormat, prepareLuaFaces, prepareLuaSeed } from '../host/prepare.ts';
+import { FaceWork } from '../conductor/face-work.ts';
 import type { CacheMiss } from '../host/luatex-var.ts';
 import { seedXeVar } from '../host/xetex-seed.ts';
 import type { XeSeedResult } from '../host/xetex-seed.ts';
@@ -91,6 +96,12 @@ import type { ExportSpec, XdvToPdf } from './export.ts';
 import { DISK, LineHistory } from './lines.ts';
 import { structureOf } from './structure.ts';
 import { Logs } from './logs.ts';
+import { errorText } from './error-text.ts';
+import { NAMES_SLICE_MS, SessionNames } from '../names/session-names.ts';
+import { TypesetCache, entryName } from '../persist/cache.ts';
+import { folderIdentity, formatIdentity, savedKey } from '../persist/key.ts';
+import { adoptCheckpoints, readSaved, SessionSaver } from '../persist/saved-session.ts';
+import type { SavedIdentity, SavedRead, SavedTypesettingOptions } from '../persist/saved-session.ts';
 
 export interface SessionOptions {
   /** Where the engine, the tools, the trees and the caches are. Default: the development layout. */
@@ -173,6 +184,31 @@ export interface SessionOptions {
   figureMode?: 'background' | 'wait';
   /** The `latex` route: pages made, kept by their DVI (shared with the oracle's reference). */
   dvipsCache?: MadeCache;
+  /**
+   * Work out the names the document defines after its preamble, in the background, and send
+   * them (`names` messages) and their definitions (`definition` requests): names/session-names.ts,
+   * docs/03 "Defined names". Default false (the oracle and `tf` do without); the application's
+   * core turns it on. A number: the wait, in ms, after a new preamble before the work starts.
+   */
+  definedNames?: boolean | number;
+  /**
+   * Saved typesetting (persist/, docs/06 §7): the session's checkpoints and state are saved when
+   * it is at rest and when it closes, in this folder (TeXforge's data, never the project), and read
+   * back at the next open of the same document, so that its pages are live at once. Absent: off.
+   */
+  saved?: SavedTypesettingOptions;
+}
+
+/** How a saved session was read back at the open (tests, measurements). */
+export interface Adoption {
+  /** 'adopted': its pages were current; 'partly': some input had changed (or the day), the run goes on from a checkpoint before it; 'failed': not used. */
+  readonly outcome: 'adopted' | 'partly' | 'failed';
+  readonly ms: number;
+  readonly checkpoints: number;
+  readonly pages: number;
+  /** What had changed, when it was 'partly' ('clock' for the day). */
+  readonly cause?: string;
+  readonly error?: string;
 }
 
 /** What the session knows of a page the client holds, for forward and inverse search. */
@@ -206,6 +242,9 @@ type OpenState =
   | { kind: 'seed'; seed: LuaVarSeed; tree: TexTree; dist: Distribution | null; m: OpenProject }
   | { kind: 'ready' }
   | { kind: 'failed' };
+
+/** Sessions running in this process (one thread serves them all): face-work.ts asks whether others are open. */
+const live = new Set<Session>();
 
 export class Session implements SessionHost {
   readonly context: SessionContext;
@@ -266,6 +305,21 @@ export class Session implements SessionHost {
   readonly #figuresWarned = new Set<string>();
   /** What was last saved of each figure, so that an unchanged figure is not looked at again. */
   readonly #figuresSaved = new Map<string, Uint8Array>();
+  /** The defined names after the preamble (options.definedNames), or null. */
+  readonly #names: SessionNames | null;
+  /** Saved typesetting (persist/): the document's saver, and a saved session to read back before the first step. */
+  #saver: SessionSaver | null = null;
+  #toAdopt: SavedRead | null = null;
+  /** No saved session is read back (after "Typeset from scratch", or one that failed). */
+  #noAdopt = false;
+  /** When the session last had something to do or heard a change (a save waits for quiet). */
+  #lastActivity = 0;
+  /** Checkpoints read back cold, made raw again parents first when the session has nothing else to do. */
+  #thawing: CheckpointId[] = [];
+  /** stopSaving(): no saver, whatever the options say. */
+  #savedOff = false;
+  /** How the saved session was read back at the open, if one was. */
+  adoption: Adoption | null = null;
   /** Project files changed on disk, heard and not yet looked at (#diskHeard). */
   readonly #disk = new Set<FileId>();
   #diskTimer: ReturnType<typeof setTimeout> | null = null;
@@ -281,6 +335,17 @@ export class Session implements SessionHost {
     this.options = options;
     this.clock = options.clock ?? new RealClock();
     this.#actor = options.autoRun === false ? null : new Actor(() => this.step(), this.clock, (e) => this.#crash(e));
+    const dn = options.definedNames;
+    this.#names =
+      dn !== undefined && dn !== false
+        ? new SessionNames({
+            host: () => this.host,
+            conductor: () => this.conductor,
+            emit: (m) => this.#emit(m),
+            now: () => this.clock.now(),
+            ...(typeof dn === 'number' ? { waitMs: dn } : {}),
+          })
+        : null;
   }
 
   get resources(): SessionResources {
@@ -303,6 +368,7 @@ export class Session implements SessionHost {
         break;
       case 'files':
         this.#changeCount++;
+        this.#activity();
         if (this.#fontMiss) this.#fontCheck();
         // A TikZ figure's file changed on disk: looked at again when next saved.
         for (const c of m.changes) {
@@ -315,6 +381,7 @@ export class Session implements SessionHost {
         } else this.#early.push(m);
         break;
       case 'disk':
+        this.#activity();
         this.#diskHeard(m.files);
         break;
       case 'view':
@@ -327,8 +394,14 @@ export class Session implements SessionHost {
         this.#resources(m.objects);
         break;
       case 'clear-cache':
-        // "Typeset from scratch" (docs/03 §2): see #restart. The format is kept.
-        if (this.#openMessage) this.#restartPending = true;
+        // "Typeset from scratch" (docs/03 §2): see #restart. The format is kept; the saved
+        // typesetting of the document is not (it is saved again when the new run is at rest).
+        if (this.#openMessage) {
+          this.#restartPending = true;
+          this.#noAdopt = true;
+          this.#toAdopt = null;
+          if (this.#saver) this.#saver.cache.remove(this.#saver.id.name);
+        }
         break;
       case 'forward':
         this.#emit({ type: 'forward', id: m.id, hits: this.#forward(m.file, m.offset) });
@@ -342,6 +415,10 @@ export class Session implements SessionHost {
       }
       case 'export':
         this.#export(m);
+        break;
+      case 'definition':
+        if (this.#names) this.#names.ask(m.id, m.name);
+        else this.#emit({ type: 'definition', id: m.id, name: m.name, definition: null });
         break;
     }
     this.#actor?.kick();
@@ -385,7 +462,9 @@ export class Session implements SessionHost {
           ? await (d ?? openDistribution)({
               ...(this.options.resources ? { resources: this.options.resources } : {}),
               bibliography: m.settings.bibliography,
+              ...(m.settings.biber ? { biber: m.settings.biber } : {}),
               shellEscape: m.settings.shellEscape,
+              ...(m.settings.indexStyle ? { indexStyle: m.settings.indexStyle } : {}),
               nativePrograms: m.settings.nativePrograms === true,
               engine: choice.profile.kind,
             })
@@ -399,9 +478,11 @@ export class Session implements SessionHost {
           this.#ready(m, ready, dist);
           return;
         }
-        const build = await FormatBuild.start(base, kind, { engineDir: this.resources.engineDir });
-        this.#state = { kind: 'format', build, base, dist, m };
-        this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `building ${build.recipe.name}.fmt, once for this TeX distribution (${base.label}); this takes a few seconds` });
+        // Made in a worker (host/prepare.ts), or the one being made (ahead of time, or for another
+        // window) waited for; in this thread, a slice at a time, when the worker cannot make it.
+        const shared = this.#mayPrepare() ? prepareFormat({ tree: base, kind, cache: dist.formats, resources: this.resources }) : null;
+        if (shared) return this.#awaitFormat(shared, base, kind, dist, m);
+        await this.#buildFormatHere(base, kind, dist, m);
       } catch (e) {
         const msg = (e as Error).message;
         if (e instanceof NoTexLive) this.#fail(msg, 'no TeX Live', 'tool', e.searched.length > 0 ? `Looked in: ${e.searched.join('; ')}.` : undefined);
@@ -409,6 +490,60 @@ export class Session implements SessionHost {
         else this.#fail(`the TeX distribution could not be opened: ${msg}`, 'no TeX distribution');
       }
     })();
+  }
+
+  /**
+   * One-time preparation may be made in a worker (host/prepare.ts): the trees are those the
+   * session's resources open (none given), so the worker can open them again.
+   */
+  #mayPrepare(): boolean {
+    return this.options.tree === undefined && this.options.distribution === undefined;
+  }
+
+  #formatWords(name: string, base: TexTree): string {
+    return `building ${name}.fmt, once for this TeX distribution (${base.label}); this takes a few seconds`;
+  }
+
+  /** The format built in this thread, a slice at a time (#formatStep). */
+  async #buildFormatHere(base: TexTree, kind: FormatKind, dist: Distribution, m: OpenProject): Promise<void> {
+    const build = await FormatBuild.start(base, kind, { engineDir: this.resources.engineDir });
+    this.#state = { kind: 'format', build, base, dist, m };
+    this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: this.#formatWords(build.recipe.name, base) });
+  }
+
+  /** Waiting for the format made in a worker; in this thread after all if the worker could not make it there. */
+  #awaitFormat(p: Promise<FormatResult>, base: TexTree, kind: FormatKind, dist: Distribution, m: OpenProject): void {
+    const name = formatRecipe(kind).name;
+    this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: this.#formatWords(name, base) });
+    const opening: { kind: 'opening'; promise: Promise<void> } = { kind: 'opening', promise: Promise.resolve() };
+    this.#state = opening;
+    opening.promise = p.then(
+      (result) => {
+        if (this.#disposed || this.#state !== opening) return;
+        this.format = result;
+        this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `built ${name}.fmt in ${(result.ms / 1000).toFixed(1)} s` });
+        this.#ready(m, mountFormat(base, result), dist);
+      },
+      async (e: unknown) => {
+        if (this.#disposed || this.#state !== opening) return;
+        if (e instanceof PrepareFailed && !e.elsewhere) return this.#fail(e.message, `format ${name} failed`);
+        try {
+          await this.#buildFormatHere(base, kind, dist, m);
+        } catch (err) {
+          this.#fail(`the format ${name}.fmt could not be built: ${(err as Error).message}`, `format ${name} failed`);
+        }
+      },
+    );
+  }
+
+  /** LuaLaTeX's faces made in a worker (face-work.ts), in the cache tree the session's runs use. */
+  #faceWork(tree: TexTree, dist: Distribution, now: number): FaceWork {
+    const dir = luaVarDir(this.resources, tree, engineBuildId(this.resources.engineDir, 'luatex'));
+    const mode = process.env.TEXFORGE_LUA_FACES;
+    return new FaceWork(
+      (faces) => prepareLuaFaces({ tree, dir, faces, now, resources: this.resources, cacheDir: dist.formats.dir }),
+      () => (mode === 'worker' ? true : mode === 'here' ? false : [...live].some((x) => x !== this)),
+    );
   }
 
   #cachedFormat(base: TexTree, kind: FormatKind, cache: FormatCache): TexTree | null {
@@ -469,26 +604,55 @@ export class Session implements SessionHost {
     });
     const opening: { kind: 'opening'; promise: Promise<void> } = { kind: 'opening', promise: Promise.resolve() };
     this.#state = opening;
-    opening.promise = (async () => {
+    const here = async (): Promise<void> => {
       try {
         const seed = await LuaVarSeed.start({ dir, tree, cache: this.cache!, engineDir, now: this.#now(m), buildId, refresh });
         this.#state = { kind: 'seed', seed, tree, dist, m };
       } catch (e) {
         this.#fail(`LuaLaTeX could not be started: ${(e as Error).message}`, 'no engine');
       }
-    })();
+    };
+    // In a worker (host/prepare.ts): the names database is one Lua call of 6–15 s, during which
+    // this thread, which serves every window, would answer nothing. The worker's cache misses are
+    // said here as the run's would be.
+    const shared =
+      this.#mayPrepare() && this.options.luaVar === undefined && dist
+        ? prepareLuaSeed({ tree, dir, refresh, now: this.#now(m), resources: this.resources, cacheDir: dist.formats.dir, onMiss: (miss) => this.#cacheMiss(miss) })
+        : null;
+    if (!shared) {
+      opening.promise = here();
+      return;
+    }
+    opening.promise = shared.then(
+      (r) => {
+        if (this.#disposed || this.#state !== opening) return;
+        this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `LuaLaTeX: ${r.refresh ? 'font name database up to date' : 'font cache ready'} in ${(r.ms / 1000).toFixed(1)} s` });
+        this.#start(m, tree, dist);
+      },
+      async (e: unknown) => {
+        if (this.#disposed || this.#state !== opening) return;
+        if (!(e instanceof PrepareFailed) || e.elsewhere) return here();
+        if (!e.namesMissing) this.#emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'warning', kind: 'tool', message: `${e.message}; the document's first run builds what it needs` }] });
+        this.#start(m, tree, dist);
+        if (e.namesMissing) this.conductor?.setNotes('LuaLaTeX fonts', [{ severity: 'error', kind: 'tool', message: e.message }]);
+      },
+    );
   }
 
   /** One slice of seeding LuaLaTeX's cache tree. A failure is reported, and the document runs anyway. */
   #seedStep(s: Extract<OpenState, { kind: 'seed' }>): void {
     const r = s.seed.step();
     if (r === 'running') return;
-    if (r === 'failed') {
+    if (r === 'failed' && !s.seed.namesMissing) {
       this.#emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'warning', kind: 'tool', message: `${s.seed.error}; the document's first run builds what it needs` }] });
-    } else {
+    } else if (r !== 'failed') {
       this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `LuaLaTeX: ${s.seed.refresh ? 'font name database up to date' : 'font cache ready'} in ${(s.seed.ms / 1000).toFixed(1)} s` });
     }
     this.#start(s.m, s.tree, s.dist);
+    // No names database at all (luatex-var.ts `namesMissingWords`): the document's runs, with
+    // update-live off, cannot make one either, and every font of fontspec's fails. Said with the
+    // document's own diagnostics, first, for as long as the project is open.
+    if (r === 'failed' && s.seed.namesMissing) this.conductor?.setNotes('LuaLaTeX fonts', [{ severity: 'error', kind: 'tool', message: s.seed.error ?? '' }]);
   }
 
   /**
@@ -596,7 +760,10 @@ export class Session implements SessionHost {
     let shell: ReturnType<NonNullable<Distribution['shellEscape']>> | null = null;
     let heard: string[] = [];
     let needsGrant = false;
+    // LuaLaTeX: a face's cache is made in a worker when other sessions share this thread (face-work.ts).
+    const faces = profile.kind === 'luatex' && this.cache && dist && this.#mayPrepare() && this.options.luaVar === undefined ? this.#faceWork(tree, dist, now) : null;
     this.host = new EngineHost({
+      ...(faces ? { faceMiss: (face: string, file: string | null) => faces.wants(face, file) !== null } : {}),
       project,
       ...(outside ? { outside } : {}),
       main: m.main,
@@ -695,6 +862,7 @@ export class Session implements SessionHost {
       ...this.options.conductor,
       ...(dvi ? { dvi } : {}),
       fonts: this.#fontWork,
+      faces,
       figures: this.#figureWork,
       epoch: this.#lastEpoch,
       host: this.host,
@@ -707,10 +875,202 @@ export class Session implements SessionHost {
         if (this.host && this.conductor) this.#logs.keepReached(this.host, this.conductor.epoch);
       },
     });
+    this.#savedSetup(m, tree, profile, outside);
     this.#state = { kind: 'ready' };
+    live.add(this);
     const w = this.options.watchOutside ?? this.options.autoRun !== false;
     if (outside && w) this.#watcher = new OutsideWatcher((paths) => this.outsideChanged(paths), typeof w === 'object' ? w : {});
     for (const e of this.#early.splice(0)) this.receive(e);
+  }
+
+  // ------------------------------------------------------------------ saved typesetting (persist/)
+
+  /**
+   * The document's saver, and its saved session if there is one for the same key (persist/key.ts):
+   * read back at the first step, in place of the boot. Only for a session that runs as the
+   * application's does (its own engine and store, no generation given), and not with full shell
+   * escape.
+   */
+  #savedSetup(m: OpenProject, tree: TexTree, profile: EngineProfile, outside: OutsideAccess | null): void {
+    this.#saver?.dispose();
+    this.#saver = null;
+    this.#toAdopt = null;
+    this.#thawing = [];
+    const o = this.options.saved;
+    const host = this.host;
+    const c = this.conductor;
+    if (!o || this.#savedOff || !host || !c || this.options.engine || this.options.store || this.options.generation) return;
+    // Full shell escape runs any program, whose output may depend on more than the files it read:
+    // such a session is typeset from the beginning each time, as before.
+    if (m.settings.shellEscape === 'full') return;
+    let id: SavedIdentity;
+    try {
+      const { date: _date, ...settings } = m.settings;
+      const format = this.format?.bytes ? formatIdentity(this.format.bytes) : (tree.formats[profile.format] ? `tree:${tree.fingerprint}` : null);
+      const key = savedKey({
+        engine: m.engine,
+        build: engineBuildId(this.resources.engineDir, profile.kind),
+        format,
+        formatKind: profile.format,
+        trees: tree.fingerprints,
+        fingerprint: tree.fingerprint,
+        treeLabel: tree.label,
+        env: tree.env,
+        systemFonts: tree.systemFonts?.fingerprint() ?? null,
+        fontCaches: tree.fontCaches ?? [],
+        cacheDir: this.cache ? (this.options.luaVar ?? this.options.xeVar ?? this.#xe?.dir ?? 'var') : null,
+        tools: folderIdentity(this.resources.toolDir),
+        root: m.root,
+        main: m.main,
+        settings,
+        preview: host.preview,
+        home: outside?.home ?? null,
+        aux: [this.options.conductor?.auxInject ?? true, this.options.conductor?.auxCite ?? true],
+        platform: `${process.platform} ${process.arch}`,
+      });
+      id = { name: entryName(m.root, m.main, m.engine), key, root: m.root, main: m.main, engine: m.engine };
+    } catch {
+      return;
+    }
+    const cache = new TypesetCache({ dir: o.dir, ...(o.capBytes !== undefined ? { capBytes: o.capBytes } : {}), ...(o.projectCapBytes !== undefined ? { projectCapBytes: o.projectCapBytes } : {}) });
+    this.#saver = new SessionSaver(cache, id, host, c);
+    if (this.#noAdopt || this.#lastEpoch !== 0) return;
+    this.#toAdopt = readSaved(cache, id, host);
+  }
+
+  /**
+   * Read the saved session back (persist/): the world as the saved run read it, its timeline and
+   * checkpoints; then what has changed since, on disk and in the day, is noted as a change is. With
+   * nothing changed, its pages are sent as current and the session is settled; otherwise the pages
+   * before the latest checkpoint ahead of the change are, and the run goes on from there at the next
+   * step. If anything fails, nothing of it is used: the session starts again and typesets from the
+   * beginning.
+   */
+  async #adopt(): Promise<void> {
+    const saved = this.#toAdopt!;
+    this.#toAdopt = null;
+    const host = this.host!;
+    const c = this.conductor!;
+    const saver = this.#saver!;
+    const t0 = this.clock.now();
+    try {
+      const image = saved.image;
+      host.vfs.adoptWorld(image.world);
+      await host.adopt(image.timeline);
+      // As measured in the saved session: the speed a restore weighs a thaw against.
+      host.totals.sliceMs += image.speed.sliceMs;
+      host.totals.points += image.speed.points;
+      if (host.aux.enabled !== image.auxEnabled) throw new Error('labels and citations are followed otherwise in this session');
+      const cps = adoptCheckpoints(saver.cache, saved, host.store, this.clock.now());
+      // What changed since the save: files on disk and outside, and the day.
+      const changed = host.vfs.outsideDiffers(host.vfs.adoptedPaths());
+      if (changed.length > 0) host.vfs.outsideChanged(changed);
+      if (image.now !== host.options.now) host.vfs.setClock(host.options.now);
+      const inv = host.vfs.invalidation;
+      let upTo = Infinity;
+      if (inv) {
+        let best: (typeof cps)[number] | null = null;
+        for (const cp of cps) if (cp.journalIndex <= inv.journalIndex) best = cp;
+        upTo = best?.pages ?? 0;
+      }
+      const dirty = changed.length > 0 || inv !== null;
+      c.adopt(image.conductor, cps, { settle: !dirty, upTo });
+      this.#thawing = cps.map((cp) => cp.id).sort((a, b) => a - b);
+      if (dirty) c.reapply();
+      else saver.savedAt = saver.stamp();
+      this.adoption = {
+        outcome: dirty ? 'partly' : 'adopted',
+        ms: this.clock.now() - t0,
+        checkpoints: cps.length,
+        pages: Number.isFinite(upTo) ? Math.min(upTo, image.pages) : image.pages,
+        ...(inv ? { cause: inv.cause } : changed.length > 0 ? { cause: `changed: ${changed.slice(0, 3).join(', ')}` } : {}),
+      };
+    } catch (e) {
+      saver.cache.remove(saver.id.name);
+      this.adoption = { outcome: 'failed', ms: this.clock.now() - t0, checkpoints: 0, pages: 0, error: errorText(e) };
+      this.#noAdopt = true;
+      this.#restartPending = true;
+    }
+  }
+
+  /** Something happened: a save in progress stops, and the next waits for quiet. */
+  #activity(): void {
+    this.#lastActivity = this.clock.now();
+    this.#saver?.cancel();
+  }
+
+  /**
+   * After a step with nothing to do, a session read back makes its checkpoints raw again, parents
+   * first (each then decompresses its own pages only), as a warm session has them: the next
+   * keystroke's restore costs no thaw. Not beyond where the store would compress (docs/06 §6).
+   */
+  #thawStep(): boolean {
+    const store = this.host?.store;
+    if (!store) {
+      this.#thawing = [];
+      return false;
+    }
+    const until = performance.now() + 8;
+    while (this.#thawing.length > 0) {
+      if (store.compressionDue() || store.overCap() > 0) {
+        this.#thawing = [];
+        return false;
+      }
+      const id = this.#thawing.shift()!;
+      if (store.has(id)) store.thawId(id);
+      if (performance.now() >= until) break;
+    }
+    return this.#thawing.length > 0;
+  }
+
+  /** After a step with nothing to do: the save's next slice, or when it is due. */
+  #saveStep(r: StepResult): StepResult {
+    if (this.#thawing.length > 0 && !this.#disposed && this.#thawStep()) return { busy: true };
+    const saver = this.#saver;
+    if (!saver || this.#disposed) return r;
+    if (saver.busy) return saver.step() ? { busy: true } : r;
+    if (!saver.due) return r;
+    const at = this.#lastActivity + (this.options.saved?.idleMs ?? 3000);
+    if (this.clock.now() < at) return { busy: false, wakeAt: r.wakeAt === undefined ? at : Math.min(r.wakeAt, at) };
+    return saver.begin() && saver.step() ? { busy: true } : r;
+  }
+
+  /** Save now, to the end, if there is something new to save (a test; the session saves itself when quiet and on close). */
+  saveNow(): boolean {
+    const saver = this.#saver;
+    if (!saver || this.#disposed) return false;
+    saver.flush();
+    return saver.last !== null && saver.savedAt === saver.stamp();
+  }
+
+  /**
+   * Saved typesetting turned off (the application's setting): nothing more is saved or read back
+   * in this session, not even when it opens its document again.
+   */
+  stopSaving(): void {
+    this.#savedOff = true;
+    this.#saver?.dispose();
+    this.#saver = null;
+    this.#toAdopt = null;
+  }
+
+  /** The cache was cleared (the application's Clear): a save in progress is dropped, not finished. */
+  savedCleared(): void {
+    this.#saver?.abandon();
+  }
+
+  get disposed(): boolean {
+    return this.#disposed;
+  }
+
+  /** Checkpoints read back and still cold, to be made raw when the session has nothing else to do (measurements). */
+  get thawPending(): number {
+    return this.#thawing.length;
+  }
+
+  /** The saver (tests, measurements). */
+  get saver(): SessionSaver | null {
+    return this.#saver;
   }
 
   /**
@@ -765,6 +1125,7 @@ export class Session implements SessionHost {
     if (!host || !c || this.#disposed) return 0;
     const changed = host.vfs.outsideDiffers(paths);
     if (changed.length === 0) return 0;
+    this.#activity();
     this.#changeCount++;
     c.outsideChanged(changed);
     this.#actor?.kick();
@@ -897,6 +1258,9 @@ export class Session implements SessionHost {
     // The editor's text as the session has it: what the host applied (with the versions of files
     // reported unchanged), then what the conductor still holds (a keystroke just before).
     const changes = [...(this.host?.projectChanges() ?? []), ...(this.conductor?.unappliedChanges ?? [])];
+    this.#saver?.dispose();
+    this.#saver = null;
+    this.#toAdopt = null;
     this.#watcher?.dispose();
     this.#watcher = null;
     this.#watchSeen = -1;
@@ -920,6 +1284,8 @@ export class Session implements SessionHost {
   /** One actor step. Called by the actor loop, or directly when `autoRun` is false. */
   async step(): Promise<StepResult> {
     if (this.#disposed) return { busy: false };
+    // Background preparation waits while sessions work (host/prepare.ts).
+    noteActivity();
     if (this.#restartPending) {
       this.#restartPending = false;
       this.#restart();
@@ -939,6 +1305,10 @@ export class Session implements SessionHost {
       return { busy: this.#state.kind !== 'failed' };
     }
     if (!this.conductor) return { busy: false };
+    if (this.#toAdopt) {
+      await this.#adopt();
+      return { busy: true };
+    }
     const job = this.#exports[0];
     // An export's step when the live session has nothing urgent: no keystroke's page to come.
     if (job && !this.conductor.targetPending && this.conductor.pendingChanges === 0) {
@@ -952,7 +1322,38 @@ export class Session implements SessionHost {
       }
       return { busy: true, ...(r.wakeAt !== undefined ? { wakeAt: r.wakeAt } : {}) };
     }
-    return this.conductor.step();
+    // The defined names: only when the live session is settled and nothing is waiting.
+    const names = this.#names;
+    if (names?.pending && this.conductor.quiet && !this.conductor.targetPending && this.conductor.pendingChanges === 0) {
+      const now = this.clock.now();
+      if (now < names.notBefore) return { busy: false, wakeAt: names.notBefore };
+      await names.step(performance.now() + NAMES_SLICE_MS);
+      return { busy: true };
+    }
+    const r = await this.conductor.step();
+    if (r.busy) {
+      this.#lastActivity = this.clock.now();
+      return r;
+    }
+    return this.#saveStep(r);
+  }
+
+  /**
+   * The names the document defines after its preamble, as last worked out (options.definedNames;
+   * null before the first preamble has typeset and been read, or without the option).
+   */
+  definedNames(): Names | null {
+    return this.#names?.message ?? null;
+  }
+
+  /** What `name` (`vect` for `\vect`) means after the preamble: null if it is not defined, or nothing is known yet. */
+  definition(name: string): Promise<Definition | null> {
+    const names = this.#names;
+    if (!names) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      names.ask(0, name, resolve);
+      this.#actor?.kick();
+    });
   }
 
   /** Resolves when the actor loop is next idle (autoRun only). */
@@ -980,6 +1381,9 @@ export class Session implements SessionHost {
           this.#structure();
           this.#prune();
         }
+        // the defined names: a run that stops in the body (a fatal error, too many errors) has a
+        // preamble checkpoint as good as a settled one's
+        if (m.phase === 'settled' || m.phase === 'failed') this.#names?.settled();
         break;
     }
   }
@@ -1287,7 +1691,7 @@ export class Session implements SessionHost {
   }
 
   #crash(e: unknown): void {
-    const message = `internal error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`;
+    const message = `internal error: ${errorText(e)}`;
     this.#emit({ type: 'status', phase: 'failed', epoch: this.conductor?.epoch ?? 0, current: 0, detail: 'internal error' });
     this.#emit({ type: 'diagnostics', epoch: this.conductor?.epoch ?? 0, from: 0, items: [{ severity: 'error', kind: 'internal', message }] });
   }
@@ -1306,12 +1710,22 @@ export class Session implements SessionHost {
   }
 
   dispose(): void {
+    // What is new since the last save is saved before the session goes (persist/).
+    try {
+      this.#saver?.flush();
+    } catch {
+      // not saved: the next open typesets from the last save, or from the beginning
+    }
+    this.#saver?.dispose();
+    this.#saver = null;
     this.#disposed = true;
+    live.delete(this);
     if (this.#diskTimer) clearTimeout(this.#diskTimer);
     this.#diskTimer = null;
     this.#watcher?.dispose();
     this.#watcher = null;
     for (const e of this.#exports.splice(0)) e.job.dispose();
+    this.#names?.dispose();
     this.#figureWork?.dispose();
     this.#actor?.dispose();
     this.conductor?.dispose();

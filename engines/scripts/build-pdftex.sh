@@ -8,7 +8,8 @@
 # beside this repository) and never writes to it: the files the patches
 # touch (web2c's generated pdftex0.c and pdftexini.c, lib/texmfmp.c,
 # lib/openclose.c, the font writers pdftexdir/writefont.c, writeenc.c and
-# writet1.c, and pdftexdir/pdftoepdf.cc) are copied into
+# writet1.c, the map file reader pdftexdir/mapfile.c, and
+# pdftexdir/pdftoepdf.cc) are copied into
 # engines/build/pdftex/src and patched there with
 # engines/patches/pdftex/NNNN-*.py; they (texmfmp.c through pdftexextra.c,
 # which includes it) and engines/src/tf_glue.c are compiled with
@@ -33,7 +34,9 @@
 # engines/SOURCES.lock, TF_OUT=<dir> to build somewhere else: the module and
 # its record go to <dir>, the intermediates to <dir>/build (for trying patches
 # without touching engines/dist, which other work runs against; point
-# TEXFORGE_ENGINE_DIR at <dir> to use the result).
+# TEXFORGE_ENGINE_DIR at <dir> to use the result), TF_LINK_EXTRA=<flags> added
+# to the link (for measurement builds only, with TF_OUT: --profiling-funcs keeps
+# the function names a CPU profile shows).
 set -euo pipefail
 ENG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$ENG/.." && pwd)"
@@ -80,6 +83,7 @@ python3 "$ENG/scripts/apply-patches.py" --patches "$ENG/patches/pdftex" --out "$
   "pdftexdir/writefont.c=$W2C/pdftexdir/writefont.c" \
   "pdftexdir/writeenc.c=$W2C/pdftexdir/writeenc.c" \
   "pdftexdir/writet1.c=$W2C/pdftexdir/writet1.c" \
+  "pdftexdir/mapfile.c=$W2C/pdftexdir/mapfile.c" \
   "pdftexdir/pdftoepdf.cc=$W2C/pdftexdir/pdftoepdf.cc"
 
 # ---- 2. compile what changed, with mp-tikz-wasm's flags -----------------------------------------
@@ -114,8 +118,8 @@ run_jobs() {   # function, then the job lines
   done
   for j in ${pids[@]+"${pids[@]}"}; do wait "$j"; done
 }
-# The font writers include "ptexlib.h", found through -I$W2C/pdftexdir.
-echo "==> compiling 9 files (at most $JOBS at a time)"
+# The font writers and the map file reader include "ptexlib.h", found through -I$W2C/pdftexdir.
+echo "==> compiling 11 files (at most $JOBS at a time)"
 rm -f "$B"/obj/*.o
 run_jobs compile \
   "$B/obj/web2c-pdftex0.o|$B/src/pdftex0.c" \
@@ -124,7 +128,8 @@ run_jobs compile \
   "$B/obj/lib-openclose.o|$B/src/lib/openclose.c|-iquote $W2C/lib" \
   "$B/obj/pdftexdir-writefont.o|$B/src/pdftexdir/writefont.c" \
   "$B/obj/pdftexdir-writeenc.o|$B/src/pdftexdir/writeenc.c" \
-  "$B/obj/pdftexdir-writet1.o|$B/src/pdftexdir/writet1.c"
+  "$B/obj/pdftexdir-writet1.o|$B/src/pdftexdir/writet1.c" \
+  "$B/obj/pdftexdir-mapfile.o|$B/src/pdftexdir/mapfile.c"
 # pdftoepdf.cc, with the C includes of pdfTeX and xpdf's after them (native: pdftex_cppflags).
 em++ $CXXFLAGS "${DEFS[@]}" $INC $XINC -c -o "$B/obj/pdftexdir-pdftoepdf.o" "$B/src/pdftexdir/pdftoepdf.cc"
 emcc -O2 -I"$ENG/src" -c -o "$B/obj/tf_glue.o" "$ENG/src/tf_glue.c"
@@ -147,9 +152,9 @@ emar rcsD "$B/libxpdf.a" "$B"/xpdf/*.o
 # tex-pdftoepdf-stub.o is mp-tikz-wasm's stand-in for pdftoepdf.cc (DVI mode only); it goes, and
 # the real one comes in with libxpdf.a. c-nosystem.o goes too: tf_system.c defines system() (and
 # popen()) to ask the host, so that \write18 reaches TeXforge's shell-escape policy (docs/10 §6).
-REPLACED='/(web2c-pdftex0|web2c-pdftexini|pdftexdir-pdftexextra|lib-openclose|pdftexdir-writefont|pdftexdir-writeenc|pdftexdir-writet1|tex-pdftoepdf-stub|c-nosystem)\.o$'
+REPLACED='/(web2c-pdftex0|web2c-pdftexini|pdftexdir-pdftexextra|lib-openclose|pdftexdir-writefont|pdftexdir-writeenc|pdftexdir-writet1|pdftexdir-mapfile|tex-pdftoepdf-stub|c-nosystem)\.o$'
 OBJS=$(ls "$OUT"/obj/*.o | grep -Ev "$REPLACED")
-[ "$(echo "$OBJS" | wc -l)" -eq "$(( $(ls "$OUT"/obj/*.o | wc -l) - 9 ))" ] || { echo "error: expected to replace 9 objects" >&2; exit 1; }
+[ "$(echo "$OBJS" | wc -l)" -eq "$(( $(ls "$OUT"/obj/*.o | wc -l) - 10 ))" ] || { echo "error: expected to replace 10 objects" >&2; exit 1; }
 echo "==> linking $DIST/tfpdftex.mjs"
 em++ -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfpdftex.mjs" $OBJS "$B"/obj/*.o "$B/libxpdf.a" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createTfPdftex -sENVIRONMENT=node \
@@ -161,7 +166,7 @@ em++ -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfpdftex.mjs" $OBJS "$B"/obj/*.o 
   -sEXPORTED_RUNTIME_METHODS=FS,ENV,stackSave,stackRestore \
   -sINCOMING_MODULE_JS_API=arguments,thisProgram,preRun,postRun,print,printErr,locateFile,wasmBinary,noInitialRun,onRuntimeInitialized,instantiateWasm,onExit,quit \
   -sERROR_ON_UNDEFINED_SYMBOLS=1 \
-  -Wno-unused-command-line-argument
+  -Wno-unused-command-line-argument ${TF_LINK_EXTRA:-}
 
 # ---- 4. build record ------------------------------------------------------------------------------
 build_id="$(shasum -a 256 "$DIST/tfpdftex.wasm" | cut -c1-64)"

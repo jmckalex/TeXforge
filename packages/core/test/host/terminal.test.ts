@@ -2,7 +2,7 @@
 // a long log (host/terminal.ts, session/logs.ts).
 import type { EngineInstance } from '@texforge/protocol';
 import { describe, expect, it } from 'vitest';
-import { Transcript, cleanLuatexError, crashOf, engineNeedWords, reasonFromTerminal, shorten, terminalReadOf } from '../../src/host/terminal.ts';
+import { Transcript, cleanLuatexError, crashOf, engineNeedWords, pipeInputOf, pipeInputWords, reasonFromTerminal, shorten, terminalReadOf } from '../../src/host/terminal.ts';
 import { LOG_HEAD, LOG_LIMIT, LOG_TAIL, bounded } from '../../src/session/logs.ts';
 
 /** An engine whose host state holds the lines begun (stdout, stderr), as engine-wasm's does. */
@@ -180,5 +180,39 @@ describe('a long log', () => {
     expect(s.split('\n').filter((l) => l !== '' && !l.startsWith('[TeXforge')).every((l) => l === 'x'.repeat(99))).toBe(true);
     const small = new Uint8Array(10);
     expect(bounded(small)).toEqual({ bytes: small, cut: false });
+  });
+});
+
+describe('a pipe TeX could not open (\\input|"command"; TeXforge\'s engines open none)', () => {
+  // The terminal of XeLaTeX with TeX Live 2021 on Ubuntu 22.04 (the Linux 0.7.1 test).
+  const tl2021 = [
+    '(/t/6/tex/latex/base/size12.clo)) (/t/6/tex/latex/fontspec/fontspec.sty (/t/6/tex/latex/l3packages/xparse/xparse.sty (/t/6/tex/latex/l3kernel/expl3.sty (/t/6/tex/latex/l3backend/l3backend-xetex.def',
+    '! I can\'t find file `"|extractbb --version"\'.',
+    '<to be read again> ',
+    '                   \\scan_stop: ',
+    'l.72     \\l__sys_internal_tl',
+    '                            ',
+    '(Press Enter to retry, or Control-D to exit)',
+    'Please type another input file name',
+    '! Emergency stop.',
+  ];
+
+  it("TeX Live 2021's l3backend-xetex.def: XeLaTeX needs TeX Live 2022 or later", () => {
+    const p = pipeInputOf(tl2021);
+    expect(p).toEqual({ command: 'extractbb --version', l3backend: true });
+    const w = pipeInputWords(p!, 'XeLaTeX');
+    expect(w.message).toBe("XeLaTeX needs TeX Live 2022 or later: this TeX Live's l3backend-xetex.def runs extractbb");
+    expect(w.help).toMatch(/shell escape to "off" in Project Settings.*TeX Live from 2022 or later.*No file is missing\.$/);
+  });
+
+  it('any other pipe: said as it is; an ordinary missing file: nothing', () => {
+    const own = ['(./main.tex', '! I can\'t find file `"|kpsewhich --version"\'.', '! Emergency stop.'];
+    expect(pipeInputOf(own)).toEqual({ command: 'kpsewhich --version', l3backend: false });
+    expect(pipeInputWords(pipeInputOf(own)!, 'pdfLaTeX').message).toBe('\\input| is not run: the document reads the output of `kpsewhich`');
+    expect(pipeInputOf(['(./main.tex', '! I can\'t find file `|date\'.'])).toEqual({ command: 'date', l3backend: false });
+    // extractbb named by the document itself, not by the driver: the general words
+    expect(pipeInputWords({ command: 'extractbb --version', l3backend: false }, 'XeLaTeX').message).toMatch(/^\\input\| is not run/);
+    expect(pipeInputOf(['(./main.tex', "! I can't find file `chapter2'.", '! Emergency stop.'])).toBeNull();
+    expect(pipeInputOf(['! Emergency stop.'])).toBeNull();
   });
 });

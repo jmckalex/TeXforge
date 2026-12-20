@@ -27,15 +27,18 @@ export { FORMATS, formatById, formatByName, formatOfName, Kpse } from './kpse.ts
 export type { FormatInfo, KpseView } from './kpse.ts';
 
 // Rerun-loop tools
-export { biberProgram, sessionTools } from './tools/index.ts';
+export { biberProgram, locateBiblify, sessionTools } from './tools/index.ts';
+export { Biblify, BiblifyFailure, BiblifyLookups, BiblifyRunner, biblifyRunner, biblifyWorkerFile } from './tools/biblify.ts';
+export type { BiblifyMode, BiblifyRequest, BiblifyRun, BiblifyStats } from './tools/biblify.ts';
+export { cslFingerprint, cslTool } from './tools/csl.ts';
 export type { SessionTools, SessionToolsOptions } from './tools/index.ts';
 export { WasmTools } from './tools/wasm.ts';
 export type { ToolWorld, WasmRunRequest, WasmRunResult, WasmToolName } from './tools/wasm.ts';
 export { PreparedTool } from './tools/prepared.ts';
 export type { PreparedRunResult, PreparedVia } from './tools/prepared.ts';
 export { bibtexFingerprint, bibtexTool } from './tools/bibtex.ts';
-export { indexJobs, makeindexFingerprint, makeindexTool } from './tools/makeindex.ts';
-export { BIBER_NEEDS_GRANT, biberFingerprint, biberTool } from './tools/biber.ts';
+export { indexJobs, indexStyleProblem, makeindexFingerprint, makeindexTool } from './tools/makeindex.ts';
+export { BIBER_NEEDS_GRANT, BIBLIFY_BCF_VERSION, bcfVersion, biberFingerprint, biberTool } from './tools/biber.ts';
 export { isNativeGrant, nativeProgramsGrant, NativeProgramsRefused, nativeProgramsUnavailable, NativeProgramsUnavailable, nativeSpawns, runNative, runNativeSync } from './tools/native.ts';
 export type { NativeGrant, NativeRunRequest, NativeRunResult } from './tools/native.ts';
 export { contentHash, fingerprintOf, normalizePath } from './hash.ts';

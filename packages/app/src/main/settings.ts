@@ -48,6 +48,13 @@ export interface UserSettings extends RendererSettings {
    */
   tikzFigures: boolean;
   /**
+   * Saved typesetting (docs/06 §7, the core's persist/): each document's typesetting is kept in
+   * the data folder when TeXforge is idle and when the document closes, and read back when it opens
+   * again, so that its pages are live at once. `sizeLimitMB`: the room all documents' together may
+   * take; the least recently used go first. Never in a project; only you can set it.
+   */
+  savedTypesetting: { enabled: boolean; sizeLimitMB: number };
+  /**
    * Whether TeXforge asks GitHub, a little after it starts and then at most once a day, for its
    * latest release, and shows a notice when a newer one is out (main/updates.ts). Help → Check for
    * Updates… (the TeXforge menu on macOS) asks whatever this says.
@@ -67,6 +74,8 @@ export interface UserSettings extends RendererSettings {
 }
 
 export const SETTINGS_FILE = 'settings.json';
+/** Saved typesetting's room, MB: 2 GB by default. */
+export const SAVED_TYPESETTING_MB = { min: 256, max: 102_400, default: 2048 } as const;
 const MAX_RECENT = 12;
 
 export function defaultUserSettings(): UserSettings {
@@ -79,6 +88,8 @@ export function defaultUserSettings(): UserSettings {
       // the pointer on a \ref or a \cite shows its target, cut from the preview's page (before
       // tabReindents: the Settings window lists the settings in this order, Tab last in Editor)
       referencePreviews: true,
+      // cells pasted from a spreadsheet become a booktabs table (Edit → Paste and Match Style pastes text)
+      pasteTables: true,
       // Tab re-indents the line to hard wrap's indentation, as AUCTeX's does
       tabReindents: true,
     },
@@ -94,6 +105,7 @@ export function defaultUserSettings(): UserSettings {
     recentProjects: [],
     outsideFiles: 'allow',
     tikzFigures: true,
+    savedTypesetting: { enabled: true, sizeLimitMB: SAVED_TYPESETTING_MB.default },
     checkForUpdates: true,
     trust: {},
     projectMain: {},
@@ -139,6 +151,7 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     // editor.softWrap, a switch before 0.7.2 (wrapping is now one choice, editor.wrap.mode): ignored
     if (e.wrapChoice !== undefined) oneOf(e.wrapChoice, ['hard', 'soft', 'set'] as const) ? (dst.editor.wrapChoice = e.wrapChoice) : problems.push('editor.wrapChoice');
     if (e.referencePreviews !== undefined) typeof e.referencePreviews === 'boolean' ? (dst.editor.referencePreviews = e.referencePreviews) : problems.push('editor.referencePreviews');
+    if (e.pasteTables !== undefined) typeof e.pasteTables === 'boolean' ? (dst.editor.pasteTables = e.pasteTables) : problems.push('editor.pasteTables');
     if (e.tabReindents !== undefined) typeof e.tabReindents === 'boolean' ? (dst.editor.tabReindents = e.tabReindents) : problems.push('editor.tabReindents');
   }
   const u = src.ui;
@@ -205,6 +218,14 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
+  const st = raw.savedTypesetting;
+  if (st !== undefined && !isObj(st)) problems.push('savedTypesetting');
+  if (isObj(st)) {
+    if (st.enabled !== undefined) typeof st.enabled === 'boolean' ? (s.savedTypesetting.enabled = st.enabled) : problems.push('savedTypesetting.enabled');
+    if (st.sizeLimitMB !== undefined) {
+      num(st.sizeLimitMB, SAVED_TYPESETTING_MB.min, SAVED_TYPESETTING_MB.max) && Number.isInteger(st.sizeLimitMB) ? (s.savedTypesetting.sizeLimitMB = st.sizeLimitMB) : problems.push('savedTypesetting.sizeLimitMB');
+    }
+  }
   if (Array.isArray(raw.recentProjects)) {
     s.recentProjects = raw.recentProjects.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)).slice(0, MAX_RECENT);
   }

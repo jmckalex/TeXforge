@@ -180,6 +180,24 @@ button {
   cursor: default;
 }
 
+/* the notice's default button: the accent's colours, at the notice buttons' size (not button.primary's) */
+.notice-action.primary {
+  padding: 1px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  cursor: default;
+}
+
+.notice-progress {
+  flex: 0 1 160px;
+  min-width: 60px;
+  height: 8px;
+  align-self: center;
+  accent-color: var(--accent);
+}
+
 .notice-close {
   flex: none;
   border: 0;

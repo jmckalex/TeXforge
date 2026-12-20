@@ -100,6 +100,9 @@ export class ProjectTools {
       ...(host.closeTab ? { closeTab: (file: string) => host.closeTab!(file) } : {}),
       ...(host.heldChanged ? { heldChanged: () => host.heldChanged!() } : {}),
       ...(host.referencePreview ? { referencePreview: (r: Parameters<NonNullable<EditorHost['referencePreview']>>[0]) => host.referencePreview!(r) } : {}),
+      ...(host.definition ? { definition: (name: string) => host.definition!(name) } : {}),
+      ...(host.fixes ? { fixes: (d: Parameters<NonNullable<EditorHost['fixes']>>[0]) => host.fixes!(d) } : {}),
+      ...(host.addPackage ? { addPackage: (pkg: string) => host.addPackage!(pkg) } : {}),
     };
   }
 

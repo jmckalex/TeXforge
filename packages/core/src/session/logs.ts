@@ -32,7 +32,7 @@ export interface LogEntry {
   num: number;
   name: string;
   kind: 'engine' | 'terminal' | 'tool';
-  tool?: 'bibtex' | 'biber' | 'makeindex';
+  tool?: 'bibtex' | 'biber' | 'makeindex' | 'citeproc';
   failed?: true;
   epoch: number;
   stamp: string;
@@ -86,7 +86,10 @@ export const STOPPED_NOTE = "\n[TeXforge: the run stopped here. The engine's las
 function toolOf(name: string, bytes: Uint8Array): LogEntry['tool'] {
   if (name.endsWith('.ilg')) return 'makeindex';
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 400));
-  return /^This is BibTeX/.test(head) || !/biber/i.test(head) ? 'bibtex' : 'biber';
+  if (/^This is citeproc-lua/.test(head)) return 'citeproc';
+  // biblify's BibTeX modes begin "This is biblify, compatible with BibTeX 0.99d" (bibtexu, bibtex8
+  // likewise); the old route's bibtex.wasm and a native BibTeX begin "This is BibTeX".
+  return /^This is (?:BibTeX|biblify, compatible with)/.test(head) || !/biber/i.test(head) ? 'bibtex' : 'biber';
 }
 
 function text(num: number, name: string, kind: LogEntry['kind'], raw: Uint8Array, epoch: number, extra: Partial<LogEntry> = {}): Text {

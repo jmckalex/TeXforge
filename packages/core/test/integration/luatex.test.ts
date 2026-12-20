@@ -251,6 +251,131 @@ describe('a font family not yet cached', () => {
   });
 });
 
+// ---------------------------------------------------------------- a face made in a worker
+
+/** The pages a session shows, rendered: pixels and text. */
+function rendered(o: Opened): Array<{ px: Uint8ClampedArray; text: string }> {
+  return o.client.currentBundles().map((bu) => {
+    const d = bundleDoc(bu.output as PdfObjectsOutput, o.shared);
+    const r = { px: pixmap(d, 0), text: pageText(d, 0) };
+    d.destroy();
+    return r;
+  });
+}
+
+describe('a face not yet cached while another window is open (conductor/face-work.ts)', () => {
+  it('is made in a worker: no step of the session builds it, the pages are those of a session alone that builds it itself', { timeout: 600_000 }, async () => {
+    // FandolSong (CJK, about 2.6 s to cache in the run) in the data directory's own cache tree;
+    // no other test uses it, and the LuaTeX tests run one at a time (lockLuaTests).
+    const { resolveDistribution } = await import('../../src/host/distribution.ts');
+    const { engineBuildId } = await import('../../src/host/format.ts');
+    const { ensureLuaVar } = await import('../../src/host/luatex-var.ts');
+    const { defaultResources } = await import('../../src/host/resources.ts');
+    const r = defaultResources();
+    const d = await resolveDistribution({ kinds: ['lualatex'] });
+    const tree = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, 'luatex') });
+    const otl = path.join(tree, 'texmf-var/luatex-cache/generic/fonts/otl');
+    const forget = () => {
+      for (const f of fs.existsSync(otl) ? fs.readdirSync(otl) : []) if (/^fandolsong-regular\./.test(f)) fs.rmSync(path.join(otl, f));
+    };
+    const doc = (name: string) => {
+      const dir = path.join(scratch, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'main.tex'), `\\documentclass{article}\n\\usepackage{fontspec}\n\\setmainfont{FandolSong-Regular.otf}\n\\begin{document}\n${para(3)}\n\n${para(4)}\n\\end{document}\n`);
+      return dir;
+    };
+    const facesBuilt = (o: Opened) => o.messages.flatMap((m) => (m.type === 'status' && /font cache for/.test(m.detail ?? '') ? [m.detail!.replace(/^.*font cache for (\S+).*$/, '$1')] : []));
+
+    const hello = path.join(scratch, 'face-other');
+    fs.mkdirSync(hello, { recursive: true });
+    fs.writeFileSync(path.join(hello, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nAnother window.\n\\end{document}\n');
+    const other = await openSession(hello, { cacheDir: scratch, engine: 'lualatex' });
+    let withWorker: Array<{ px: Uint8ClampedArray; text: string }>;
+    try {
+      forget();
+      const t0 = performance.now();
+      const o = await openSession(doc('face-worker'), { cacheDir: scratch, engine: 'lualatex' });
+      try {
+        expect(o.client.phase).toBe('settled');
+        expect(facesBuilt(o)).toContain('fandolsong-regular');
+        expect(fs.existsSync(path.join(otl, 'fandolsong-regular.luc'))).toBe(true);
+        console.log(`face in a worker: settled ${(performance.now() - t0).toFixed(0)} ms after the open`);
+        withWorker = rendered(o);
+      } finally {
+        o.session.dispose();
+      }
+    } finally {
+      other.session.dispose();
+    }
+
+    // Alone: the run builds the face itself, as before.
+    forget();
+    const alone = await openSession(doc('face-alone'), { cacheDir: scratch, engine: 'lualatex' });
+    try {
+      expect(facesBuilt(alone)).toContain('fandolsong-regular');
+      const pages = rendered(alone);
+      expect(pages.length).toBe(withWorker.length);
+      for (const [i, p] of pages.entries()) {
+        expect(p.text, `page ${i + 1} text`).toBe(withWorker[i]!.text);
+        expect(same(p.px, withWorker[i]!.px), `page ${i + 1} pixels`).toBe(true);
+      }
+    } finally {
+      alone.session.dispose();
+    }
+  });
+
+  it('typed into the preamble: the run stops at the miss and waits without holding the thread', { timeout: 600_000 }, async () => {
+    const { resolveDistribution } = await import('../../src/host/distribution.ts');
+    const { engineBuildId } = await import('../../src/host/format.ts');
+    const { ensureLuaVar } = await import('../../src/host/luatex-var.ts');
+    const { defaultResources } = await import('../../src/host/resources.ts');
+    const r = defaultResources();
+    const d = await resolveDistribution({ kinds: ['lualatex'] });
+    const tree = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, 'luatex') });
+    const otl = path.join(tree, 'texmf-var/luatex-cache/generic/fonts/otl');
+    for (const f of fs.existsSync(otl) ? fs.readdirSync(otl) : []) if (/^fandolsong-regular\./.test(f)) fs.rmSync(path.join(otl, f));
+    const dir = path.join(scratch, 'face-steps');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.tex'), `\\documentclass{article}\n\\usepackage{fontspec}\n\\begin{document}\n${para(5)}\n\\end{document}\n`);
+    const before = process.env.TEXFORGE_LUA_FACES;
+    process.env.TEXFORGE_LUA_FACES = 'worker';
+    let o: Opened;
+    try {
+      o = await openSession(dir, { cacheDir: scratch, engine: 'lualatex' });
+    } finally {
+      if (before === undefined) delete process.env.TEXFORGE_LUA_FACES;
+      else process.env.TEXFORGE_LUA_FACES = before;
+    }
+    try {
+      const t = o.text('main.tex');
+      const at = t.indexOf('\\begin{document}');
+      // What other windows would feel: the longest the thread is held (a step's own await of the
+      // worker is not), from a timer's lateness.
+      let last = performance.now();
+      let held = 0;
+      const tick = setInterval(() => {
+        const now = performance.now();
+        held = Math.max(held, now - last);
+        last = now;
+      }, 5);
+      const t0 = performance.now();
+      o.edit('main.tex', at, at, '\\setmainfont{FandolSong-Regular.otf}\n');
+      try {
+        await timedQuiet(o);
+      } finally {
+        clearInterval(tick);
+      }
+      console.log(`face in a worker, typed into the preamble: settled ${(performance.now() - t0).toFixed(0)} ms after the edit; the thread held at most ${held.toFixed(0)} ms`);
+      expect(o.client.phase).toBe('settled');
+      expect(fs.existsSync(path.join(otl, 'fandolsong-regular.luc'))).toBe(true);
+      // Built in the run, this face holds the thread for about a second (more on a loaded machine).
+      expect(held).toBeLessThan(400);
+    } finally {
+      o.session.dispose();
+    }
+  });
+});
+
 // ---------------------------------------------------------------- gate 6
 
 describe('gate 6: rollback across a font load; an endless Lua loop', () => {

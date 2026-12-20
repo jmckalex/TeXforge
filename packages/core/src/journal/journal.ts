@@ -300,6 +300,8 @@ export class Journal {
     }
     refill(this.#clockDeps, s.clockDeps);
     refill(this.#lookups, s.lookups);
+    // A journal read back (persist/) holds uids this one never gave out: new ones come after them.
+    for (const e of s.entries) if (e.uid > this.#uid) this.#uid = e.uid;
   }
 
   /** Discard entries from `len` on (docs/05 §4: the journal is truncated on rollback). */

@@ -150,3 +150,19 @@ export function projectShellEscape(a: Args, root: string): ShellEscapeLevel {
   }
   return 'off';
 }
+
+/**
+ * The style for the main index (BuildSettings.indexStyle): `--index-style`, else the project's
+ * `.texforge.toml` `[build] index-style`, as the application reads it, else none.
+ */
+export function projectIndexStyle(a: Args, root: string): string | undefined {
+  const given = a.str('index-style', '');
+  if (given) return given;
+  try {
+    const toml = fs.readFileSync(path.join(root, '.texforge.toml'), 'utf8');
+    return /^\s*index-style\s*=\s*"([^"]+)"/m.exec(tomlTable(toml, 'build'))?.[1];
+  } catch {
+    // no settings file
+  }
+  return undefined;
+}

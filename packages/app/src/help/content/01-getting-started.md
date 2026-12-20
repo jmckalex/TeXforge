@@ -7,7 +7,7 @@ This help describes the version you are running. Keys are given as they are on a
 ## What you need {#what-you-need}
 
 - **A TeX Live installation.** TeXforge reads LaTeX’s packages and fonts from it, and brings no TeX tree of its own. On a Mac, [MacTeX](https://www.tug.org/mactex/) installs TeX Live. On Windows and Linux, [TeX Live’s installer](https://www.tug.org/texlive/) puts it in `C:\texlive\2025` or `/usr/local/texlive/2025`, where TeXforge looks; on Linux the distribution’s TeX Live packages work too. MiKTeX is not supported. Without TeX Live, the status bar reads *No TeX installation found*, and a notice says what to install.
-- **On Windows or Linux:** those builds are new and have not yet been tried on those systems. See [Windows and Linux](#windows-linux) for what to expect.
+- **On Windows or Linux:** those builds are new. The Windows one has not yet been run on Windows; the Linux ones have been tried on Ubuntu 22.04 and 24.04, but not yet on a desktop. See [Windows and Linux](#windows-linux) for what to expect.
 - Nothing else. TeXforge finds TeX Live’s files the way TeX Live’s own programs do, and runs its own builds of the engines, BibTeX and makeindex.
 
 ## Opening a project {#opening-a-project}
@@ -20,7 +20,7 @@ A project is a folder. Choose [[File → Open Folder…]] and pick the folder th
 - Each project has a window of its own. [[File → New Window]] opens an empty one.
 - A folder or a `.tex` file dropped on TeXforge’s icon in the Dock is opened too; a file opens its folder as a project.
 
-The first time LaTeX is used, TeXforge prepares it from your TeX Live’s files, which takes about five seconds; the preview and the status bar say *Preparing LaTeX for its first use* and count the seconds ([Before the first page](#before-the-first-page)). This happens once for each TeX installation, and again after an update of TeX Live or of TeXforge’s engines. LuaLaTeX takes longer the first time, because its fonts are prepared too ([Engines](#engines)).
+LaTeX has to be prepared from your TeX Live’s files before its first use, which takes about five seconds. TeXforge does this by itself as soon as it starts, and then, in the background, does the same for LuaLaTeX (with its fonts), XeLaTeX and DVI output, so usually all is ready before you open a document. A document opened sooner waits: the preview and the status bar say *Preparing LaTeX for its first use* and count the seconds ([Before the first page](#before-the-first-page)). This happens once for each TeX installation, and again after an update of TeX Live or of TeXforge’s engines. LuaLaTeX takes longer the first time, because its fonts are prepared too ([Engines](#engines)).
 
 ## The main file {#the-main-file}
 
@@ -52,11 +52,11 @@ TeXforge decides from a file’s text whether it is a document of its own:
 - It brings its preamble in with `\input` before `\begin{document}`, and ends with `\end{document}`.
 - It is plain TeX ending with `\bye`.
 
-A new file becomes a document as soon as you have typed its `\documentclass` and `\begin{document}`. The first time a document is shown, it is typeset from the beginning, as when a project opens.
+A new file becomes a document as soon as you have typed its `\documentclass` and `\begin{document}`. The first time a document is shown, it is typeset from the beginning; after that, its typesetting is saved, and it comes back live when it is shown or opened again ([Saved typesetting](#saved-typesetting)).
 
-Changing back to a document shown before is immediate: each window keeps the last four documents it has shown, with their pages, problems, outline and logs, as they were left. Edits made meanwhile to a file a hidden document uses, such as a shared preamble or a `.bib` file, reach it when it is shown again, and it is typeset again from the first change. A fifth document takes the place of the one shown least recently, which is typeset from the beginning if you go back to it.
+Changing back to a document shown before is immediate: each window keeps the last four documents it has shown, with their pages, problems, outline and logs, as they were left. Edits made meanwhile to a file a hidden document uses, such as a shared preamble or a `.bib` file, reach it when it is shown again, and it is typeset again from the first change. A fifth document takes the place of the one shown least recently; its typesetting is saved as it goes, and read back if you go back to it.
 
-A kept document holds memory: about 200 to 300 MB for a pdfLaTeX document, and around 1 GB for a LuaLaTeX one with large OpenType fonts. So TeXforge also limits the memory of all windows’ kept documents together, to a quarter of the computer’s memory (at least 1 GB, at most 8 GB). When they pass it, hidden documents are let go, the one shown least recently first, in any window, and each is typeset from the beginning if you go back to it. The document a window shows is never let go.
+A kept document holds memory: about 200 to 300 MB for a pdfLaTeX document, and around 1 GB for a LuaLaTeX one with large OpenType fonts. So TeXforge also limits the memory of all windows’ kept documents together, to a quarter of the computer’s memory (at least 1 GB, at most 8 GB). When they pass it, hidden documents are let go, the one shown least recently first, in any window, each saving its typesetting as it goes, to be read back if you go back to it. The document a window shows is never let go.
 
 ## The engine {#choosing-the-engine}
 

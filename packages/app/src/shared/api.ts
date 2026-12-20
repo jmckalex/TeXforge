@@ -216,6 +216,12 @@ export interface RendererSettings {
      */
     referencePreviews?: boolean;
     /**
+     * Cells pasted from a spreadsheet (Excel, Numbers, Google Sheets, LibreOffice), or
+     * tab-separated text, become a booktabs table where a table may go (docs/09 §7, "Tables from
+     * a spreadsheet"). Off: a paste is text; Edit → Paste as Table still converts. Absent: on.
+     */
+    pasteTables?: boolean;
+    /**
      * Tab re-indents the cursor's line, or each line of the selection, to the indentation hard
      * wrap gives it, as AUCTeX's Tab does (docs/09 §6). Off: Tab indents by one unit.
      */
@@ -331,6 +337,22 @@ export type CoreState =
   | { state: 'up'; generation: number; pid: number | undefined }
   | { state: 'down'; generation: number; code: number; restartInMs: number };
 
+/** What an update notice's button asks of main (`updates.answer`). */
+export type UpdateChoice = 'get' | 'page' | 'skip' | 'cancel' | 'reveal';
+
+/**
+ * Download and Open, step by step (main/updates.ts sends it; the window shows one notice):
+ * downloading with the bytes so far, checking, saved (opened in the Finder or not; `unchecked`
+ * when the signature was not checked because this copy of TeXforge is unsigned), failed with the
+ * reason in words, or `gone` (cancelled, or shown in another window now).
+ */
+export type UpdateDownloadState =
+  | { phase: 'downloading'; version: string; received: number; total: number }
+  | { phase: 'checking'; version: string }
+  | { phase: 'saved'; version: string; name: string; opened: boolean; unchecked: boolean }
+  | { phase: 'failed'; version: string; reason: string; deleted: boolean }
+  | { phase: 'gone' };
+
 export interface AppEvents {
   /** This window now has a project (opened from the menu or the command line), or its settings changed. */
   project: ProjectInfo;
@@ -360,8 +382,13 @@ export interface AppEvents {
   'bib-names-wanted': null;
   /** Help → Report a Problem…: answer with `commands.sessionFacts(nonce, …)` (main/report.ts). */
   'session-facts-wanted': { nonce: string };
-  /** The automatic check found a newer release (main/updates.ts): show a notice; `updates.answer` replies. */
-  'update-available': { version: string; current: string };
+  /**
+   * The automatic check found a newer release (main/updates.ts): show a notice; `updates.answer`
+   * replies. `download`: offer Download and Open (a Mac), not only the release page.
+   */
+  'update-available': { version: string; current: string; download: boolean };
+  /** Download and Open's progress and outcome (main/updates.ts): one notice, replaced at each step. */
+  'update-download': UpdateDownloadState;
   /**
    * The sessions of all windows hold more memory than their budget (main/session-memory.ts): let
    * the hidden session on this slot go, unless its document is shown by now.
@@ -524,10 +551,12 @@ export interface TexforgeApi {
   scripts: ScriptsApi;
   updates: {
     /**
-     * The update notice's buttons, for a version main offered in `update-available`: open its
-     * release page in the browser, or offer it no more. False for any other version.
+     * The update notices' buttons, for a version main offered (`update-available`) or is
+     * downloading (`update-download`): download and open its disk image (`get`), open its release
+     * page in the browser (`page`), offer it no more (`skip`), stop its download (`cancel`), show
+     * the downloaded image in the Finder (`reveal`). False for any other version.
      */
-    answer(version: string, choice: 'download' | 'skip'): Promise<boolean>;
+    answer(version: string, choice: UpdateChoice): Promise<boolean>;
   };
   on<K extends keyof AppEvents>(event: K, listener: (payload: AppEvents[K]) => void): () => void;
 }

@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sun, 20 Dec 2026 09:19:48 +0000
+Subject: [PATCH 7/7] biblify-bst: the banner names biblify, not BibTeX
+
+bibtex, bibtexu and bibtex8 mode printed the original programs' own
+banners ("This is BibTeX, Version 0.99d (TeX Live 2025)" and bibtex-x's
+four- and five-line ones), so that the .blg and the terminal were
+byte-identical to theirs. BibTeX is under TeX's terms, which ask that a
+changed program not pass itself off as the original; biblify now names
+itself:
+
+  This is biblify, compatible with BibTeX 0.99d
+  This is biblify, compatible with 8-bit Big BibTeX 0.99d-x4.02
+  This is biblify, compatible with BibTeXu 0.99d-x4.02
+
+bibtexu's and bibtex8's lines after the first (implementation, release,
+ICU version) describe their C programs and are left out; the blank line
+ending their banner stays. Nothing else in the log, the terminal or the
+.bbl changes. The crate's tests that compare logs and terminal output
+with the native programs' stored output now differ on the banner; the
+WebAssembly build does not run them. biber's and citeproc-lua's banners
+are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ crates/biblify-bst/src/run.rs | 18 ++++++++++--------
+ 1 file changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/crates/biblify-bst/src/run.rs b/crates/biblify-bst/src/run.rs
+index af652754..fd2ead00 100644
+--- a/crates/biblify-bst/src/run.rs
++++ b/crates/biblify-bst/src/run.rs
+@@ -94,15 +94,17 @@ pub struct Output {
+     pub exit_status: i32,
+ }
+ 
+-const BIBTEX_BANNER: &str = "This is BibTeX, Version 0.99d (TeX Live 2025)\n";
+-const BIBTEX8_BANNER: &str = "This is 8-bit Big BibTeX version 0.99d-x4.02 (TeX Live 2025)\n\
+-Implementation:  C for Unix\n\
+-Release version: 4.02 (16 dec 2023)\n\
++// biblify names itself in its banner, not as the program it is
++// compatible with: BibTeX's terms (TeX's) ask that a changed program not
++// pass itself off as the original. The banner is all that differs from
++// those programs' logs and terminal output. bibtexu's and bibtex8's
++// lines after their first (implementation, release, ICU) describe their
++// C programs and are left out; the blank line that ends their banner is
++// kept.
++const BIBTEX_BANNER: &str = "This is biblify, compatible with BibTeX 0.99d\n";
++const BIBTEX8_BANNER: &str = "This is biblify, compatible with 8-bit Big BibTeX 0.99d-x4.02\n\
+ \n";
+-const BIBTEXU_BANNER: &str = "This is BibTeXu: a UTF-8 Big BibTeX version 0.99d-x4.02 (TeX Live 2025)\n\
+-Implementation:  C for Unix\n\
+-Release version: 4.02 (16 dec 2023)\n\
+-Compiled with:   ICU version 76.1\n\
++const BIBTEXU_BANNER: &str = "This is biblify, compatible with BibTeXu 0.99d-x4.02\n\
+ \n";
+ 
+ /// Runs `bibtex JOB` (or `bibtexu JOB`): `job_arg` is the command-line
+-- 
+2.39.5 (Apple Git-154)
+

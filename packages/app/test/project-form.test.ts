@@ -107,6 +107,46 @@ describe('Project Settings…', () => {
     expect(field('[build]\nshell-escape = "unrestricted"\n')).toMatchObject({ value: '', problem: expect.stringMatching(/ignored\. Choose one of: Off, Restricted, Full\./) });
   });
 
+  it('biber: TeXforge’s own unless set; the installed one without the permission says so, with Allow Programs…', () => {
+    const k = PROJECT_KEYS.find((x) => x.table === 'build' && x.key === 'biber')!;
+    expect(k.values).toEqual(['builtin', 'native']);
+    for (const v of k.values!) expect(parseProjectToml(`[build]\nbiber = "${v}"\n`)).toMatchObject({ warnings: [], settings: { build: { biber: v } } });
+    const field = (text: string | null, nativePrograms = false): FormField =>
+      fields(projectForm({ text, documents: DOCS, info: { ...info, build: { ...info.build, nativePrograms } }, user }).model).get('build.biber')!;
+    expect(field(null).control).toEqual({
+      kind: 'choice',
+      choices: [
+        { value: '', label: 'Not set: TeXforge’s own' },
+        { value: 'builtin', label: 'TeXforge’s own' },
+        { value: 'native', label: 'Installed on this computer' },
+      ],
+    });
+    expect(field(null).notice).toBeUndefined();
+    expect(field('[build]\nbiber = "builtin"\n').notice).toBeUndefined();
+    expect(field('[build]\nbiber = "native"\n')).toMatchObject({
+      value: 'native',
+      notice: 'The installed biber runs only once you allow this project to run programs.',
+      action: { id: 'allow-programs', label: 'Allow Programs…' },
+    });
+    expect(field('[build]\nbiber = "native"\n', true).notice).toBeUndefined();
+    expect(ok(projectSet(null, 'build.biber', 'native', DOCS))).toBe('[build]\nbiber = "native"\n');
+  });
+
+  it('the index style: a name typed in, checked by the reader; written, changed and taken out', () => {
+    const field = (text: string | null): FormField => fields(projectForm({ text, documents: DOCS, info, user }).model).get('build.index-style')!;
+    expect(field(null)).toMatchObject({ label: 'Index style', value: '', control: { kind: 'text', placeholder: 'the document’s style, else none' } });
+    expect(field('[build]\nindex-style = "styles/house.ist"\n')).toMatchObject({ value: 'styles/house.ist' });
+    expect(field('[build]\nindex-style = "../shared/house.ist"\n')).toMatchObject({ value: '', problem: expect.stringMatching(/index-style = "\.\.\/shared\/house\.ist", which is ignored\. Enter a file name, such as house\.ist/) });
+    expect(field(null).help).toContainEqual({ t: 'link', text: 'The index’s style', anchor: 'index-style' });
+    expect(ok(projectSet(FILE, 'build.index-style', ' house.ist ', DOCS))).toBe(`${FILE}\n[build]\nindex-style = "house.ist"\n`);
+    const BUILD = `${FILE}\n[build]\nindex-style = "house.ist"  # the press's\n`;
+    expect(ok(projectSet(BUILD, 'build.index-style', 'styles/press', DOCS))).toBe(BUILD.replace('"house.ist"', '"styles/press"'));
+    expect(ok(projectSet(BUILD, 'build.index-style', '', DOCS))).toBe(FILE);
+    for (const v of ['/Users/me/house.ist', '../house.ist', '~/house.ist', '.house.ist', 'a\\b.ist', '-o', 7]) {
+      expect(projectSet(FILE, 'build.index-style', v, DOCS), String(v)).toEqual({ ok: false, message: 'Enter a file name, such as house.ist, or a path inside the project’s folder with “/”.' });
+    }
+  });
+
   it('shows the permission to run programs, with its own command beside it, and files outside, with no control', () => {
     const m = projectForm({ text: '[build]\nshell-escape = "full"\n', documents: DOCS, info, user }).model;
     const ids = m.sections.flatMap((s) => s.fields.map((f) => f.id));

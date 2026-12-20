@@ -102,8 +102,21 @@ export interface StoreSave {
   readonly owner: Map<number, number>;
   readonly shared: Set<number>;
   readonly waiting: Array<{ num: number; list: number[]; items: number[] }>;
-  readonly log: Array<() => void>;
+  readonly log: Undo[];
 }
+
+/**
+ * One undo entry of the store (what `rollback` takes back, newest first): data rather than a
+ * closure, so that a store's state can be written out and read back (persist/, docs/06 §7).
+ * Pages and waiting lists are referred to by identity, as the store holds them.
+ */
+export type Undo =
+  | { readonly op: 'owner'; readonly r: number }
+  | { readonly op: 'shared'; readonly r: number }
+  | { readonly op: 'unwait'; readonly num: number }
+  | { readonly op: 'pop'; readonly list: number[] }
+  | { readonly op: 'rewait'; readonly num: number; readonly list: number[] }
+  | { readonly op: 'page'; readonly page: StoredPage; readonly missing: number[]; readonly needs: number[]; readonly epoch: number };
 
 /** Everything that defines the store's content, without epochs or what has been given out. */
 export interface StoreSnapshot {
@@ -137,7 +150,7 @@ export class ObjectStore {
   /** Missing number → pages waiting for it. */
   private readonly waiting = new Map<number, number[]>();
   /** Undo entries for everything that is not truncation. */
-  private readonly log: Array<() => void> = [];
+  private readonly log: Undo[] = [];
   /** Newest version given out, by number: its bytes. Survives rollback. */
   private readonly given = new Map<number, Uint8Array>();
   /** Shared records not yet compared with what has been given out. */
@@ -200,7 +213,7 @@ export class ObjectStore {
     for (const r of closure) {
       if (this.shared.has(r)) continue;
       this.owner.set(r, index);
-      this.log.push(() => this.owner.delete(r));
+      this.log.push({ op: 'owner', r });
     }
     closure.sort((a, b) => a - b);
     for (const r of closure) {
@@ -227,9 +240,34 @@ export class ObjectStore {
     return { records: this.records.length, pages: this.pages.length, dests: this.dests.length, log: this.log.length };
   }
 
+  #undo(u: Undo): void {
+    switch (u.op) {
+      case 'owner':
+        this.owner.delete(u.r);
+        break;
+      case 'shared':
+        this.shared.delete(u.r);
+        break;
+      case 'unwait':
+        this.waiting.delete(u.num);
+        break;
+      case 'pop':
+        u.list.pop();
+        break;
+      case 'rewait':
+        this.waiting.set(u.num, u.list);
+        break;
+      case 'page':
+        u.page.missing = u.missing;
+        u.page.needs = u.needs;
+        u.page.epoch = u.epoch;
+        break;
+    }
+  }
+
   rollback(m: StoreMark): void {
     if (m.records > this.records.length || m.pages > this.pages.length) throw new Error('ObjectStore: mark is in the future');
-    while (this.log.length > m.log) this.log.pop()!();
+    while (this.log.length > m.log) this.#undo(this.log.pop()!);
     for (let r = this.records.length - 1; r >= m.records; r--) {
       const num = this.records[r]!.num;
       const prev = this.prevOf[r]!;
@@ -486,7 +524,7 @@ export class ObjectStore {
       if (s.type === 'Page' || s.type === 'Pages') continue;
       this.shared.add(r);
       this.pendingShared.push(r);
-      this.log.push(() => this.shared.delete(r));
+      this.log.push({ op: 'shared', r });
       for (const n of s.refs) {
         const m = this.latest.get(n);
         if (m !== undefined && !this.shared.has(m)) stack.push(m);
@@ -499,11 +537,11 @@ export class ObjectStore {
     if (!w) {
       w = [];
       this.waiting.set(num, w);
-      this.log.push(() => this.waiting.delete(num));
+      this.log.push({ op: 'unwait', num });
     }
     w.push(page);
     const list = w;
-    this.log.push(() => list.pop());
+    this.log.push({ op: 'pop', list });
   }
 
   /** Objects that have been written since pages found them missing. */
@@ -514,7 +552,7 @@ export class ObjectStore {
       if (r === undefined) continue;
       const list = waiters.slice();
       this.waiting.delete(num);
-      this.log.push(() => this.waiting.set(num, list));
+      this.log.push({ op: 'rewait', num, list });
       const s = this.scan(r, bytes);
       const isNode = s.type === 'Page' || s.type === 'Pages';
       if (!isNode) this.markShared(r, bytes);
@@ -547,21 +585,17 @@ export class ObjectStore {
         // The page now refers to versions given out at the current epoch.
         const oldEpoch = p.epoch;
         p.epoch = this.epoch;
-        this.log.push(() => {
-          p.missing = oldMissing;
-          p.needs = oldNeeds;
-          p.epoch = oldEpoch;
-        });
+        this.log.push({ op: 'page', page: p, missing: oldMissing, needs: oldNeeds, epoch: oldEpoch });
         this.changedPages.add(pi);
       }
     }
   }
 }
 
+/** Byte equality, by Buffer's native compare: a font program written whole runs to megabytes. */
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+  return Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(b);
 }
 
 const ROMAN: Array<[number, string]> = [

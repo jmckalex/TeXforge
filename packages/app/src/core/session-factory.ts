@@ -14,14 +14,21 @@
  * and the tree read: 160 ms to the first page with TeX Live instead of 220. The first real session
  * cancels it. TEXFORGE_WARM_UP=0 turns it off.
  *
- * Some time later it prepares XeTeX's font list in the background (prepare-fonts.ts), if it is not
- * made yet for this TeX installation and the computer's fonts.
+ * Then it prepares, in the background, what each engine needs once (prepare-fonts.ts): formats,
+ * LuaLaTeX's font cache, XeTeX's font list, those not made yet for this TeX installation.
+ *
+ * Saved typesetting (core's persist/, docs/06 §7): each session saves its typesetting in
+ * `<data>/typeset-cache` when it is at rest and when it closes, and reads it back when its document
+ * opens again. Main says whether, and how much room it may take (the user's settings), by a control
+ * message (core/main.ts); TEXFORGE_SAVED_TYPESETTING=0 turns it off until main says otherwise.
  */
 
-import { createSession, defaultDataDirOf, developmentResources, prepareXeTeXFonts, resourcesIn, warmUp } from '@texforge/core';
-import type { SessionResources, WarmUp } from '@texforge/core';
+import path from 'node:path';
+
+import { createSession, defaultDataDirOf, developmentResources, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
+import type { Session, SessionResources, WarmUp } from '@texforge/core';
 import type { SessionFactory } from '@texforge/protocol';
-import { fontPreparation } from './prepare-fonts.ts';
+import { preparation } from './prepare-fonts.ts';
 
 /** The resources of this core process, from its environment. */
 export function coreResources(env: Readonly<Record<string, string | undefined>> = process.env): SessionResources {
@@ -33,22 +40,74 @@ let resources: SessionResources | null = null;
 let warming: WarmUp | null = null;
 let opened = false;
 
+let warmed: Promise<unknown> = Promise.resolve();
 if (process.env.TEXFORGE_WARM_UP !== '0') {
+  let done!: () => void;
+  warmed = new Promise<void>((r) => (done = r));
   setImmediate(() => {
-    if (!opened) warming = warmUp({ resources: (resources ??= coreResources()) });
+    if (opened) return done();
+    warming = warmUp({ resources: (resources ??= coreResources()) });
+    void warming.done.then(done);
   });
 }
 
-const preparing = fontPreparation(process.env);
-if (preparing) {
-  const timer = setTimeout(() => {
-    resources ??= coreResources();
-    prepareXeTeXFonts({ resources }).then(
-      (r) => console.log(`texforge core: XeTeX's font list ${r === 'ready' ? 'was ready' : r.ok ? `made in ${r.ms} ms` : `not made: ${r.error ?? 'no reason given'}`}`),
-      (e: unknown) => console.log(`texforge core: XeTeX's font list not made: ${e instanceof Error ? e.message : String(e)}`),
-    );
-  }, preparing.delayMs);
-  timer.unref?.();
+const ahead = preparation(process.env);
+if (ahead) {
+  // After the warm-up (or the first open, which cancels it): it builds pdfLaTeX's format itself
+  // when there is none, in the same worker a session would wait for.
+  void warmed.then(() => {
+    const timer = setTimeout(() => {
+      resources ??= coreResources();
+      const t0 = performance.now();
+      prepareAhead({ resources, atOnce: false, ...(ahead.maxWaitMs !== undefined ? { maxWaitMs: ahead.maxWaitMs } : {}) }).then(
+        (rs) => {
+          const made = rs.filter((r) => r.outcome.ok && !r.outcome.ready).map((r) => `${r.item} ${Math.round(r.outcome.ms)} ms`);
+          const failed = rs.filter((r) => !r.outcome.ok).map((r) => `${r.item}: ${r.outcome.error ?? 'no reason given'}`);
+          console.log(`texforge core: prepared ahead in ${Math.round(performance.now() - t0)} ms${made.length ? ` (made ${made.join(', ')})` : ' (all made already)'}${failed.length ? `; not made: ${failed.join('; ')}` : ''}`);
+        },
+        (e: unknown) => console.log(`texforge core: preparing ahead failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    }, ahead.delayMs);
+    timer.unref?.();
+  });
+}
+
+/** Saved typesetting as main last said (the user's settings). */
+export interface SavedTypesettingSetting {
+  enabled: boolean;
+  /** All documents' together, bytes. */
+  capBytes: number;
+}
+
+let saved: SavedTypesettingSetting = { enabled: process.env.TEXFORGE_SAVED_TYPESETTING !== '0', capBytes: SAVED_TYPESETTING_CAP_BYTES };
+const live = new Set<Session>();
+
+/** The folder of saved typesetting: in the data folder, never a project's. */
+export function savedTypesettingDir(): string {
+  return path.join((resources ??= coreResources()).dataDir, 'typeset-cache');
+}
+
+/** One document's share of the room: a quarter, 64 MiB at least. */
+export const projectCap = (capBytes: number): number => Math.max(64 * 2 ** 20, Math.floor(capBytes / 4));
+
+/** Main's word on saved typesetting: for sessions opened from now on; off stops it in every session at once. */
+export function setSavedTypesetting(s: SavedTypesettingSetting): void {
+  saved = s;
+  for (const x of live) {
+    if (x.disposed) live.delete(x);
+    else if (!s.enabled) x.stopSaving();
+  }
+  // a smaller room is made at once
+  if (s.enabled) new TypesetCache({ dir: savedTypesettingDir(), capBytes: s.capBytes, projectCapBytes: projectCap(s.capBytes) }).evict();
+}
+
+/** Settings → Clear: every saved session goes (a save in progress is dropped first). */
+export function clearSavedTypesetting(): void {
+  for (const x of live) {
+    if (x.disposed) live.delete(x);
+    else x.savedCleared();
+  }
+  new TypesetCache({ dir: savedTypesettingDir() }).clear();
 }
 
 export const sessionFactory: SessionFactory = (context) => {
@@ -56,5 +115,13 @@ export const sessionFactory: SessionFactory = (context) => {
   warming?.cancel();
   warming = null;
   resources ??= coreResources();
-  return createSession(context, { resources });
+  for (const x of live) if (x.disposed) live.delete(x);
+  const session = createSession(context, {
+    resources,
+    // the names the document defines, for the editor's completion and hover (core names/)
+    definedNames: true,
+    ...(saved.enabled ? { saved: { dir: savedTypesettingDir(), capBytes: saved.capBytes, projectCapBytes: projectCap(saved.capBytes) } } : {}),
+  });
+  live.add(session);
+  return session;
 };

@@ -18,7 +18,7 @@ declare global {
 const api = window.settingsWindow;
 const root = document.getElementById('root')!;
 const main = h('main', { 'data-testid': 'settings-form' });
-const form = new SettingsForm(main, { set: (id, v) => api.set(id, v), openHelp: (a) => api.openHelp(a) });
+const form = new SettingsForm(main, { set: (id, v) => api.set(id, v), openHelp: (a) => api.openHelp(a), action: (id) => api.action(id) });
 
 root.append(
   h(

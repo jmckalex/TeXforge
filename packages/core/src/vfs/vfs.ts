@@ -25,6 +25,7 @@ import { applyEdits, Content, EMPTY } from './content.ts';
 import { xxh64Hex } from './hash.ts';
 import type { DiskSource, WritableDisk } from './disk.ts';
 import { CachedTree, ProjectLayer, RecentBytes } from './layers.ts';
+import type { TreeRead } from './layers.ts';
 import { Overlay, OverlayNode, Stream } from './overlay.ts';
 import type { OverlayMark, WriteBelowMark } from './overlay.ts';
 import { classify, normalize, parentPath, projectPath } from './paths.ts';
@@ -1527,6 +1528,93 @@ export class Vfs implements EngineFs, World {
     return out;
   }
 
+  // ================================================================== persist/ (docs/06 §7)
+
+  /**
+   * The world as this VFS has read it, and its counters, for persist/: what a saved session keeps
+   * beside its timeline. The editor's buffers are written as the project's files, as the journal
+   * saw them: when the session is opened again, what is on disk is compared with them.
+   */
+  /**
+   * Whether an editor buffer holds text the disk does not (unsaved changes, or a buffer for a file
+   * the disk lacks). A session in that state is not saved (persist/): its saved typesetting would
+   * keep text the user may yet discard, in TeXforge's data folder, and is never read back as it
+   * was anyway, since reopening compares with the disk.
+   */
+  hasUnsavedText(): boolean {
+    for (const [rel, c] of this.project.overrides) {
+      const disk = this.project.disk.source.read(rel);
+      if (c === null ? disk !== null : disk === null || !sameBytes(c.bytes, disk)) return true;
+    }
+    return false;
+  }
+
+  persistWorld(): VfsWorld {
+    let project = this.project.disk.snapshot();
+    if (this.project.overrides.size > 0) {
+      const kinds = new Map(project.kinds);
+      const content = new Map(project.content);
+      const lists = new Map(project.lists);
+      const sizes = new Map(project.sizes);
+      const failures = new Map(project.failures);
+      for (const [rel, c] of this.project.overrides) {
+        content.set(rel, c?.bytes ?? null);
+        kinds.set(rel, this.project.kind(rel));
+        if (c) sizes.set(rel, c.length);
+        else sizes.delete(rel);
+        failures.delete(rel);
+      }
+      for (const rel of kinds.keys()) kinds.set(rel, this.project.kind(rel));
+      for (const rel of lists.keys()) lists.set(rel, this.project.list(rel));
+      project = { kinds, content, lists, mtimes: project.mtimes, sizes, failures };
+    }
+    return {
+      project,
+      out: this.#out?.snapshot() ?? null,
+      seen: [...this.#seen],
+      unreadable: [...this.#unreadable],
+      deniedFile: [...this.#deniedFile],
+      now: this.#now,
+      editCount: this.#editCount,
+      serial: this.#serial,
+      outsideEpoch: this.#outsideEpoch,
+      fingerprints: [...this.#fingerprints],
+    };
+  }
+
+  /**
+   * A world `persistWorld` wrote, taken as what this VFS has read (before anything is read or
+   * applied): its answers are the saved session's until `outsideChanged` is told what differs on
+   * disk now (`adoptedPaths`, `outsideDiffers`), and its clock is the saved session's until
+   * `setClock`. Serial numbers go on after the saved ones, so that a timeline read back
+   * (`restoreTimeline`) and its marks are told from new ones.
+   */
+  adoptWorld(w: VfsWorld): void {
+    if (this.project.overrides.size > 0 || this.journal.length > 0) throw new Error('adoptWorld: this VFS has been used');
+    this.project.disk.seed(w.project);
+    if (this.#out && w.out) this.#out.seed(w.out);
+    for (const p of w.seen) this.#seen.add(p);
+    for (const p of w.unreadable) this.#unreadable.add(p);
+    for (const [p, f] of w.deniedFile) this.#deniedFile.set(p, f);
+    this.#now = w.now;
+    this.#editCount = w.editCount;
+    this.#outsideEpoch = w.outsideEpoch;
+    if (w.serial > this.#serial) this.#serial = w.serial;
+  }
+
+  /**
+   * After `adoptWorld`: the engine paths of everything read from the project's folder and outside
+   * it, and of the files found unreadable or not allowed, to compare with the disk now.
+   */
+  adoptedPaths(): string[] {
+    const out = new Set<string>();
+    for (const rel of this.project.disk.lookedPaths()) if (rel !== '') out.add('/p/' + rel);
+    if (this.#out) for (const rel of this.#out.lookedPaths()) if (rel !== '') out.add('/' + rel);
+    for (const p of this.#unreadable) out.add(p);
+    for (const p of this.#deniedFile.keys()) out.add(p);
+    return [...out];
+  }
+
   // ================================================================== Timeline: marks
 
   /** The host state at this moment, for a checkpoint taken now (docs/05 §8). */
@@ -1633,6 +1721,20 @@ export interface GenerationJudgement {
    * points and journal entries, than the finished run that read the old ones (aux-state.ts clockShift).
    */
   readonly shift?: { clock: number; entries: number };
+}
+
+/** What `Vfs.persistWorld` writes (plain data). */
+export interface VfsWorld {
+  readonly project: TreeRead;
+  readonly out: TreeRead | null;
+  readonly seen: readonly string[];
+  readonly unreadable: readonly string[];
+  readonly deniedFile: ReadonlyArray<readonly [string, string | null]>;
+  readonly now: number;
+  readonly editCount: number;
+  readonly serial: number;
+  readonly outsideEpoch: number;
+  readonly fingerprints: readonly string[];
 }
 
 /** What `Vfs.saveTimeline` keeps (opaque). */

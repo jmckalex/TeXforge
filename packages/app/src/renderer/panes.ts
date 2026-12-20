@@ -12,7 +12,7 @@
  * them structurally, without importing `@texforge/app` (they depend on `protocol` only).
  */
 
-import type { Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
+import type { Definition, Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
 import type { FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
@@ -52,7 +52,19 @@ export interface EditorHost {
    * preview's page (the shell asks the preview, and if need be the session where the label is).
    */
   referencePreview?(request: ReferencePreviewRequest): Promise<ReferencePreviewAnswer>;
+  /** What a command means after the preamble, for the editor's hover over it (the session's `definition` request); null if not defined or not known. */
+  definition?(name: string): Promise<Definition | null>;
+  /** The fixes to offer in a diagnostic's error mark: buttons in its tooltip (renderer/quick-fixes.ts). */
+  fixes?(d: Diagnostic): ReadonlyArray<{ name: string; run(): void }>;
+  /**
+   * Add `\usepackage{pkg}` to the document's main file, open or not, as an edit of that file: a
+   * table pasted into another file needs booktabs (editor assist/paste-table.ts). What was done.
+   */
+  addPackage?(pkg: string): Promise<PackageAdded>;
 }
+
+/** What `EditorHost.addPackage` did: added the line (and where), found it loaded, or why not. */
+export type PackageAdded = { added: string; file: FileId } | { loaded: true } | { error: string };
 
 /** The editor's question for a hover preview (as `@texforge/editor`'s, written out here). */
 export interface ReferencePreviewRequest {

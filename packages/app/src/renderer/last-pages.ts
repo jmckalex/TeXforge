@@ -32,7 +32,7 @@ type ResourcesMessage = Extract<SessionMessage, { type: 'resources' }>;
 /** The build settings as one string, the same whatever the order of keys or of `outside`. */
 function buildKey(b: BuildSettings): string {
   const outside = Array.isArray(b.outside) ? [...b.outside].sort() : (b.outside ?? []);
-  return JSON.stringify([b.shellEscape, b.bibliography, b.date, b.nativePrograms === true, outside, b.figures ?? 'memory']);
+  return JSON.stringify([b.shellEscape, b.bibliography, b.biber ?? 'builtin', b.date, b.nativePrograms === true, outside, b.figures ?? 'memory']);
 }
 
 /** Whether kept pages were typeset as the document is about to be: the same main file, engine and build settings. */

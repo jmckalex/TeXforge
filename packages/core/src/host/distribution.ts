@@ -37,8 +37,15 @@ export interface DistributionOptions {
   prefer?: 'auto' | 'builtin';
   /** BuildSettings.bibliography: which bibliography tool. Default 'auto'. */
   bibliography?: 'auto' | 'bibtex' | 'biber' | 'none';
+  /**
+   * BuildSettings.biber: 'builtin' (default) TeXforge's own biber (biblify, no grant needed);
+   * 'native' the biber installed with TeX Live, which runs only with the grant (`nativePrograms`).
+   */
+  biber?: 'builtin' | 'native';
   /** BuildSettings.shellEscape: /t/0's texmf.cnf (the engine's own check) and the runner `shellEscape` makes. */
   shellEscape?: 'off' | 'restricted' | 'full';
+  /** BuildSettings.indexStyle: the project's style for the main index, for makeindex and the shell-escape runner. */
+  indexStyle?: string;
   /**
    * BuildSettings.nativePrograms: the user allowed this project to run programs installed on the
    * computer (biber). Default false: none is ever started (docs/03, "Programs outside the sandbox").
@@ -319,7 +326,7 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
   const prefer = o.prefer ?? (process.env.TEXFORGE_TREE === 'builtin' ? 'builtin' : 'auto');
   const host = cachedDiscoveryHost(texdist.nodeHost(), path.join(resources.dataDir, 'texmf-var', 'discovery.json'));
   const engine = o.engine ?? 'pdftex';
-  let ts = texdist.openTrees({
+  const atDefault = texdist.openTrees({
     host,
     prefer,
     builtinTree: resources.builtinTree,
@@ -328,19 +335,36 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
     baseCnfFile: path.join(resources.texdistData, 'texmf-tl2025.cnf'),
     ...(Array.isArray(o.systemFonts) ? { systemFonts: o.systemFonts } : (o.systemFonts ?? (engine === 'luatex' || engine === 'xetex')) ? { systemFonts: texdist.systemFontDirs(host) } : {}),
   });
-  if (o.shellEscape && o.shellEscape !== 'restricted') ts = ts.withSettings({ shellEscape: o.shellEscape });
+  // The project's shell-escape level is in /t/0's texmf.cnf (the engine's own check); formats and
+  // LuaLaTeX's font cache are made at the default level whatever it is (TexTree.formatBase).
+  const ts = o.shellEscape && o.shellEscape !== 'restricted' ? atDefault.withSettings({ shellEscape: o.shellEscape }) : atDefault;
   if (ts.kind === 'none') throw new NoTexLive(ts.discovery.kind === 'none' ? ts.discovery.searched : []);
-  let tree = treeOf(ts, formatConfigOf(ts), engineIndexDir(resources), engine);
-  // XeTeX: fontconfig's configuration for these trees and ICU's data, one more tree (xetex-var.ts).
-  if (engine === 'xetex') {
-    tree = withXeTeXSupport(tree, resources.xetexSupport, {
-      treeDirs: treeFontDirs(tree.disks, (i) => i === 0 || ts.trees[i]?.role === 'fonts'),
-      folders: ts.fontTrees.map((t) => ({ engine: t.enginePath, host: t.hostPath! })),
-    });
-  }
+  const texTree = (set: TreeSet): TexTree => {
+    const t = treeOf(set, formatConfigOf(set), engineIndexDir(resources), engine);
+    // XeTeX: fontconfig's configuration for these trees and ICU's data, one more tree (xetex-var.ts).
+    return engine === 'xetex'
+      ? withXeTeXSupport(t, resources.xetexSupport, {
+          treeDirs: treeFontDirs(t.disks, (i) => i === 0 || set.trees[i]?.role === 'fonts'),
+          folders: set.fontTrees.map((f) => ({ engine: f.enginePath, host: f.hostPath! })),
+        })
+      : t;
+  };
+  const tree = texTree(ts);
+  if (ts !== atDefault) tree.formatBase = texTree(atDefault);
   const grant = texdist.nativeProgramsGrant({ nativePrograms: o.nativePrograms === true });
   const wasm = resources.toolDir ? new texdist.WasmTools(resources.toolDir, { env: ts.env }) : null;
-  const { tools, notes } = texdist.sessionTools({ trees: ts, bibliography: o.bibliography ?? 'auto', wasm, grant });
+  const indexStyle = o.indexStyle ? { indexStyle: o.indexStyle } : {};
+  const { tools, notes } = texdist.sessionTools({
+    trees: ts,
+    bibliography: o.bibliography ?? 'auto',
+    wasm,
+    grant,
+    biber: o.biber ?? 'builtin',
+    // From the resources only (never looked for in the repository: resources that point elsewhere
+    // are all a session reads); none given, none used.
+    biblify: resources.biblify ?? null,
+    ...indexStyle,
+  });
   if (!wasm) notes.push('bibtex, makeindex: no wasm tools (SessionResources.toolDir)');
   const formats = new FormatCache(o.formatCache ?? formatCacheDir(resources));
   let index: Promise<PackageIndex | null> | null = null;
@@ -362,6 +386,7 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
         wasm,
         grant,
         progname,
+        ...indexStyle,
         ...(listen ? { onDiagnostic: (m: string) => listen.diagnostic(m), onNeedsGrant: (c: string) => listen.needsGrant(c) } : {}),
         ...(listen?.figures ? { figures: listen.figures } : {}),
       }),
@@ -392,7 +417,7 @@ export function resolveDistribution(o: DistributionOptions & { kinds?: FormatKin
   const resources = o.resources ?? defaultResources();
   // The trees are filtered for one engine: the first format's, unless given.
   const engine = o.engine ?? formatEngine(kinds[0] ?? 'latex');
-  const key = JSON.stringify([o.prefer ?? process.env.TEXFORGE_TREE ?? 'auto', o.bibliography ?? 'auto', o.shellEscape ?? 'restricted', o.nativePrograms === true, o.formatCache ?? '', kinds, engine, o.systemFonts ?? null, resourcesKey(resources)]);
+  const key = JSON.stringify([o.prefer ?? process.env.TEXFORGE_TREE ?? 'auto', o.bibliography ?? 'auto', o.biber ?? 'builtin', o.shellEscape ?? 'restricted', o.nativePrograms === true, o.formatCache ?? '', kinds, engine, o.systemFonts ?? null, resourcesKey(resources), o.indexStyle ?? '']);
   let p = resolved.get(key);
   if (!p) {
     p = (async () => {

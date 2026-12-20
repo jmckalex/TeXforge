@@ -160,3 +160,61 @@ describe('CoreHost restart', () => {
     host.stop();
   });
 });
+
+describe('CoreHost and saved typesetting', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    children.length = 0;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('tells the core the settings first, at each start, and again only when they change', () => {
+    let s = { enabled: true, capBytes: 2048 * MiB };
+    const host = new CoreHost({ modulePath: 'core.cjs', dataDir: '/d', broadcast: () => undefined, savedTypesetting: () => s });
+    host.connect(1, '/p', contents() as never);
+    host.start();
+    const child = children[0]!;
+    expect(child.posted[0]).toEqual({ type: 'saved-typesetting', enabled: true, capBytes: 2048 * MiB });
+    expect(child.posted[1]).toMatchObject({ type: 'connect' });
+    host.savedTypesettingChanged();
+    expect(child.posted.filter((m) => m.type === 'saved-typesetting').length).toBe(1);
+    s = { enabled: false, capBytes: 2048 * MiB };
+    host.savedTypesettingChanged();
+    expect(child.posted.at(-1)).toEqual({ type: 'saved-typesetting', enabled: false, capBytes: 2048 * MiB });
+    // a restarted core is told again
+    child.emit('exit', 1);
+    vi.advanceTimersByTime(1);
+    expect(children[1]!.posted[0]).toEqual({ type: 'saved-typesetting', enabled: false, capBytes: 2048 * MiB });
+  });
+
+  it('Clear and the quit wait for the core’s answer, or a moment at most', async () => {
+    const host = new CoreHost({ modulePath: 'core.cjs', dataDir: '/d', broadcast: () => undefined });
+    host.start();
+    const child = children[0]!;
+    let cleared = false;
+    void host.clearSavedTypesetting().then(() => (cleared = true));
+    expect(child.posted.at(-1)).toEqual({ type: 'clear-saved-typesetting' });
+    await Promise.resolve();
+    expect(cleared).toBe(false);
+    child.emit('message', { type: 'saved-typesetting-cleared' });
+    await Promise.resolve();
+    expect(cleared).toBe(true);
+    let flushed = false;
+    void host.flush(5000).then(() => (flushed = true));
+    expect(child.posted.at(-1)).toEqual({ type: 'flush' });
+    vi.advanceTimersByTime(4999);
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+    vi.advanceTimersByTime(1);
+    await Promise.resolve();
+    expect(flushed).toBe(true);
+    // a core that dies owes nothing
+    let again = false;
+    void host.flush(5000).then(() => (again = true));
+    child.emit('exit', 0);
+    await Promise.resolve();
+    expect(again).toBe(true);
+  });
+});

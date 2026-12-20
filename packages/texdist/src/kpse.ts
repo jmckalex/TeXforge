@@ -143,6 +143,12 @@ export interface KpseOptions {
   cwd?: string;
   /** Limit on directories visited by one disk search below a `//` element. */
   walkLimit?: number;
+  /**
+   * A TEXMFDBS tree's ls-R, already parsed, by the tree's engine path (`/t/1`): the caller keeps
+   * parsed indexes between lookups (tools/biblify.ts). `undefined`: read and parse it through the
+   * view, as without the option; null: the tree has none.
+   */
+  lsR?: (root: string) => LsRIndex | null | undefined;
 }
 
 /** kpathsea over a world view, with a generated texmf.cnf (engine paths). */
@@ -151,6 +157,7 @@ export class Kpse {
   readonly cnf: Cnf;
   readonly cwd: string;
   readonly walkLimit: number;
+  readonly #lsR: KpseOptions['lsR'];
   #dbs: Array<{ root: string; index: LsRIndex }> | null = null;
   #dirsBelow = new Map<string, string[]>();
 
@@ -159,11 +166,12 @@ export class Kpse {
     this.cnf = cnf;
     this.cwd = options.cwd ?? '/p';
     this.walkLimit = options.walkLimit ?? 5000;
+    this.#lsR = options.lsR;
   }
 
   /** With another program name (TEXINPUTS.pdflatex …). Shares the parsed databases. */
   forProgram(progname: string, engine = ''): Kpse {
-    const k = new Kpse(this.view, this.cnf.withProgram(progname, engine), { cwd: this.cwd, walkLimit: this.walkLimit });
+    const k = new Kpse(this.view, this.cnf.withProgram(progname, engine), { cwd: this.cwd, walkLimit: this.walkLimit, ...(this.#lsR ? { lsR: this.#lsR } : {}) });
     k.#dbs = this.#databases();
     return k;
   }
@@ -174,6 +182,11 @@ export class Kpse {
     const dbs: Array<{ root: string; index: LsRIndex }> = [];
     for (const e of this.cnf.path('TEXMFDBS')) {
       const root = this.#abs(e.dir);
+      const given = this.#lsR?.(root);
+      if (given !== undefined) {
+        if (given) dbs.push({ root, index: given });
+        continue;
+      }
       const bytes = this.view.read(`${root}/ls-R`);
       if (bytes) dbs.push({ root, index: parseLsR(new TextDecoder().decode(bytes)) });
     }

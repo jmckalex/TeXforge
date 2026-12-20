@@ -54,4 +54,15 @@ tf_mark_glyphs (char *used, int n)
     used[g / 8] |= (char) (1 << (7 - (g % 8)));
 }
 
+/* 0012 (dvipdfmx.c): a map file is being parsed ahead, at boot (tf_xdv_prepare): error.c's
+ * MESG and WARN print nothing and set tf_xdv_ahead_noted, and the parse is then not kept. */
+extern int tf_xdv_ahead;
+extern int tf_xdv_ahead_noted;
+/* 0012 (fontmap.c) */
+int  tf_map_prepare        (const char *filename, int mode);   /* 0 if the parse is kept */
+void tf_map_prepare_failed (void);
+/* 0013 (agl.c) */
+int  tf_agl_prepare        (void);   /* 0 if the parse is kept */
+void tf_agl_prepare_failed (void);
+
 #endif /* TF_XDV_LIB_H */

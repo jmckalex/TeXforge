@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sat, 19 Dec 2026 15:39:19 +0000
+Subject: [PATCH 4/6] biblify-wasm: bibtexu without -o or -l collates as
+ en_US_POSIX
+
+A module has no environment, which is the C locale; the program reads
+LC_ALL, LC_MESSAGES or LANG through ICU's default locale. Use the
+personality's default_location of an empty environment, as the CLI does
+when none of the three is set.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ crates/biblify-wasm/src/job.rs | 16 ++++++----------
+ 1 file changed, 6 insertions(+), 10 deletions(-)
+
+diff --git a/crates/biblify-wasm/src/job.rs b/crates/biblify-wasm/src/job.rs
+index f645e56e..2d436328 100644
+--- a/crates/biblify-wasm/src/job.rs
++++ b/crates/biblify-wasm/src/job.rs
+@@ -351,6 +351,10 @@ fn bibtex(request: &Request, mut files: Box<dyn Files>, flavor: Flavor) -> Respo
+         Flavor::Bibtex8 => "bibtex8",
+     };
+     let unicode = flavor == Flavor::Bibtexu;
++    // bibtexu without -o or -l uses ICU's default locale, which comes from
++    // LC_ALL, LC_MESSAGES or LANG; a module has no environment, which is
++    // the C locale: en_US_POSIX, as the personality gives with none set.
++    let default_locale = || biblify_bst::default_location(&Env::empty());
+     let options = Options {
+         flavor,
+         terse: request.quiet,
+@@ -358,16 +362,8 @@ fn bibtex(request: &Request, mut files: Box<dyn Files>, flavor: Flavor) -> Respo
+             .min_crossrefs
+             .filter(|&n| flavor == Flavor::Bibtex || n != 0)
+             .unwrap_or(2),
+-        location: if unicode {
+-            request.location.clone()
+-        } else {
+-            None
+-        },
+-        language: if unicode {
+-            request.language.clone()
+-        } else {
+-            None
+-        },
++        location: unicode.then(|| request.location.clone().unwrap_or_else(default_locale)),
++        language: unicode.then(|| request.language.clone().unwrap_or_else(default_locale)),
+         env: Env::empty(),
+         params: Params::default(),
+         statistics: false,

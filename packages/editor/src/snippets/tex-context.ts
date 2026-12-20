@@ -70,7 +70,9 @@ export function argumentAt(state: EditorState, pos: number): { name: string; bra
     to: pos,
     enter(node) {
       if (node.name !== 'brace' || node.from >= pos) return;
-      braces.push({ at: node.from, open: state.doc.sliceString(node.from, node.from + 1) === '{' });
+      // one token may be a run of braces (`{}`, `}}`, `{}{`): each of them before `pos`
+      const run = state.doc.sliceString(node.from, Math.min(node.to, pos));
+      for (let k = 0; k < run.length; k++) if (run[k] === '{' || run[k] === '}') braces.push({ at: node.from + k, open: run[k] === '{' });
     },
   });
   let depth = 0;

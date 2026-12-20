@@ -114,6 +114,17 @@ describe('contexts from the tokeniser', () => {
     expect(argumentAt(n, n.selection.main.head)?.name).toBe('section');
   });
 
+  it('counts each brace of a run the tokeniser makes one token (`{}`, `}}`, `{}{`)', () => {
+    const arg = (doc: string) => {
+      const s = at(doc);
+      return argumentAt(s, s.selection.main.head)?.name ?? null;
+    };
+    expect(arg('\\caption{}\n\\label{tab:}\nafter|')).toBeNull();
+    expect(arg('\\caption{|}')).toBe('caption');
+    expect(arg('\\textbf{a{}b |}')).toBe('textbf');
+    expect(arg('\\frac{a}{b{c}}|')).toBeNull();
+  });
+
   it('knows the preamble', () => {
     const doc = '\\documentclass{article}\n\\usepackage{x}|\n\\begin{document}\nbody\n\\end{document}';
     const s = at(doc);

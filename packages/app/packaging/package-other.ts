@@ -25,7 +25,7 @@ import path from 'node:path';
 import { electronVersion } from './config.ts';
 import { appDir, buildResourcesDir, packageVersion, stagedResourcesDir } from './identity.ts';
 import { noticesFile, updateNotices } from './notices.ts';
-import { LINUX_ICON_SIZES, OTHER_TARGETS, artifactNames, checkTarget, electronDistMarker, electronPlatform, linuxIconsDir, otherBuilderConfig, otherElectronDist, otherOutDir, textFor, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
+import { LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, OTHER_TARGETS, artifactNames, checkTarget, electronDistMarker, electronPlatform, linuxIconsDir, otherBuilderConfig, otherElectronDist, otherOutDir, textFor, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
 import { takeAppleCredentials } from './package.ts';
 import { TEX_DIR } from './resources.ts';
 import { stage } from './stage.ts';
@@ -109,6 +109,8 @@ export async function packageOther(o: OtherOptions): Promise<{ unpacked: string;
       const svg = path.join(buildResourcesDir, px <= 32 ? 'icon-small.svg' : 'icon.svg');
       execFileSync('rsvg-convert', ['--width', String(px), '--height', String(px), '--format', 'png', '--output', path.join(linuxIconsDir, `${px}x${px}.png`), svg]);
     }
+    // resources/icon.png: the windows' icon and Help → About's (src/main/linux-icon.ts)
+    copyFileSync(path.join(linuxIconsDir, `${LINUX_RESOURCE_ICON_SIZE}x${LINUX_RESOURCE_ICON_SIZE}.png`), path.join(stagedResourcesDir, LINUX_RESOURCE_ICON));
   }
 
   const { build, Platform, Arch } = await import('electron-builder');

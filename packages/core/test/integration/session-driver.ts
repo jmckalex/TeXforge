@@ -41,7 +41,15 @@ export interface Opened {
 
 export async function openSession(
   dir: string,
-  o: { cacheDir: string; main?: string; engine?: EngineName; options?: SessionOptions; settings?: Partial<OpenProject['settings']> },
+  o: {
+    cacheDir: string;
+    main?: string;
+    engine?: EngineName;
+    options?: SessionOptions;
+    settings?: Partial<OpenProject['settings']>;
+    /** Called after the open message, before the session's first step (an edit typed at once). */
+    early?: (edit: (file: string, from: number, to: number, insert: string) => void) => void;
+  },
 ): Promise<Opened> {
   const client = new ClientView();
   const shared = new Map<number, PdfObject>();
@@ -92,6 +100,7 @@ export async function openSession(
     throw new Error(`no ${type} reply`);
   };
   session.receive({ type: 'open', root: dir, main: o.main ?? 'main.tex', engine: o.engine ?? 'pdflatex', settings: { shellEscape: 'off', bibliography: 'auto', date: { fixed: NOW }, ...o.settings } });
+  o.early?.(edit);
   await quiet();
   return { session, client, shared, messages, quiet, edit, view, text, request };
 }

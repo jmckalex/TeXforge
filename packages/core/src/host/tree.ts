@@ -71,6 +71,16 @@ export interface TexTree {
    * formats. Absent for TeX Live, whose own `language.dat` is used.
    */
   formatConfig?: Record<string, Uint8Array>;
+  /**
+   * The same trees with TeXforge's configuration (/t/0) at the default shell-escape level, when
+   * these trees' level is another (distribution.ts). Formats are built on it and keyed by its
+   * fingerprint, and LuaLaTeX's font cache is made with it and kept under it (`formatTreeOf`): the
+   * level changes what a run may start, never what a format or a font cache holds (a format built
+   * at each level is the same, byte for byte; TeX Live, too, builds its formats once for every
+   * level), so a project that turns shell escape on or off shares them instead of making its own.
+   * Absent: these trees are at the default level.
+   */
+  formatBase?: TexTree;
   /** texdist's TreeSet, when the trees came from it (opaque here: core does not import texdist). */
   treeSet?: unknown;
   /**
@@ -292,6 +302,29 @@ export function findTree(): TexTree | null {
 }
 
 /** The trees with one more mounted after them, holding a format: `name.fmt` at its root. */
+/** The trees formats are built on and font caches are kept for (`TexTree.formatBase`). */
+export function formatTreeOf(tree: TexTree): TexTree {
+  return tree.formatBase ?? tree;
+}
+
+/**
+ * `tree` (formats mounted) at the default shell-escape level: its `formatBase` with the same
+ * formats mounted at the same places. For runs that make what every level shares (LuaLaTeX's
+ * seeding run, luatex-var.ts). `tree` itself when it is at the default level.
+ */
+export function atFormatBase(tree: TexTree): TexTree {
+  const b = tree.formatBase;
+  if (!b || tree.disks.length < b.disks.length) return tree;
+  const more = tree.fingerprints.slice(b.disks.length);
+  return {
+    ...b,
+    disks: [...b.disks, ...tree.disks.slice(b.disks.length)],
+    fingerprints: [...b.fingerprints, ...more],
+    fingerprint: [b.fingerprint, ...more].join('+'),
+    formats: { ...tree.formats },
+  };
+}
+
 export function withFormat(tree: TexTree, kind: FormatKind, disk: DiskSource, name: string, fingerprint: string): TexTree {
   const n = tree.disks.length;
   return {

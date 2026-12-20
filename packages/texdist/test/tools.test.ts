@@ -5,6 +5,7 @@
  * from one native pdflatex run per fixture (test/support/fixtures.ts, under build/fixtures/);
  * the native reference outputs come from the same run.
  */
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
@@ -14,8 +15,9 @@ import { bibtexFingerprint, bibtexJobs } from '../src/tools/bibtex.ts';
 import { bcfSources, renameBcfSources, toolPath } from '../src/tools/aux.ts';
 import { sessionTools } from '../src/tools/index.ts';
 import { nativeProgramsGrant } from '../src/tools/native.ts';
-import { furtherIndexes, indexJobs, makeindexFingerprint } from '../src/tools/makeindex.ts';
+import { furtherIndexes, indexJobs, indexStyleProblem, makeindexFingerprint, makeindexOptions, makeindexTool } from '../src/tools/makeindex.ts';
 import { WasmTools } from '../src/tools/wasm.ts';
+import type { ToolWorld } from '../src/tools/wasm.ts';
 import { openTrees } from '../src/trees.ts';
 import type { TreeSet } from '../src/trees.ts';
 import { biberTool } from '../src/tools/biber.ts';
@@ -273,6 +275,185 @@ describe('makeindex: further indexes named in the transcript (imakeidx, as latex
       ['index names', '-s names.ist -l names.idx', 'names.ist', 'names.ilg'],
     ]);
     expect(indexJobs({ ...world, log: null }, 'doc').map((j) => j.label)).toEqual(['index']);
+  });
+});
+
+describe("makeindex: the main index's options, and the project's style (BuildSettings.indexStyle)", () => {
+  const IDX = '\\indexentry{damson}{2}\n\\indexentry{apple}{1}\n\\indexentry{Banana}{1}\n\\indexentry{cherry}{3}\n';
+  const MYSTYLE = 'heading_prefix "{\\\\bfseries\\\\hfil "\nheading_suffix "\\\\hfil}\\\\nopagebreak\\n"\nheadings_flag 1\ndelim_0 " \\\\dotfill "\n';
+  const HOUSE = 'heading_prefix "\\\\textbf{"\nheading_suffix "}\\\\par\\\\nopagebreak\\n"\nheadings_flag 1\ndelim_0 ", p.~"\n';
+  // imakeidx's \makeindex[options=-s mystyle -l]: with shell escape off it asks for the run, with it it runs makeindex itself
+  const OFF = [
+    'Writing index file doc.idx',
+    'Package imakeidx Warning: Remember to run (pdf)latex again after calling',
+    "(imakeidx)                `makeindex -s mystyle -l doc.idx'",
+    '(imakeidx)                or call (pdf)latex with -shell-escape.',
+  ].join('\n');
+  const ON = ['Writing index file doc.idx', 'runsystem(makeindex -s mystyle -l doc.idx)...executed safely (allowed).'].join('\n');
+  const worldOf = (log: string, more: Record<string, string> = {}) => {
+    const files = new Map(Object.entries({ 'doc.idx': IDX, ...more }).map(([k, v]) => [`/p/${k}`, v]));
+    return {
+      files,
+      jobname: 'doc',
+      read: (p: string) => (files.has(p) ? enc.encode(files.get(p)!) : null),
+      kind: (p: string) => (files.has(p) ? ('file' as const) : null),
+      list: () => null,
+      log: enc.encode(log),
+    };
+  };
+  const main = (log: string, indexStyle?: string) => indexJobs(worldOf(log), 'doc', indexStyle ? { indexStyle } : {})[0]!;
+
+  it('the document’s options for the main index: from imakeidx’s warning (shell escape off) or its own run (on)', () => {
+    for (const log of [OFF, ON]) expect(main(log)).toMatchObject({ label: 'index', args: ['-s', 'mystyle', '-l', 'doc.idx'], style: 'mystyle', log: 'doc.ilg' });
+    expect(main(ON).instead).toBeUndefined();
+    // \makeindex without options, makeidx (nothing said), and only plain style names and orderings kept
+    expect(main('Writing index file doc.idx\nrunsystem(makeindex doc.idx)...executed safely (allowed).')).toMatchObject({ args: ['doc.idx'], style: null });
+    expect(main('')).toMatchObject({ args: ['doc.idx'], style: null });
+    expect(main('runsystem(makeindex -s ../up.ist -o x.ind -c doc.idx)...executed safely (allowed).').args).toEqual(['-c', 'doc.idx']);
+    // a name without .idx is the .idx (makeindex adds it); the first command named for a file counts
+    expect(makeindexOptions(enc.encode('runsystem(makeindex -s one doc)...executed.\nrunsystem(makeindex -s two doc.idx)...executed.')).get('doc.idx')).toEqual(['-s', 'one']);
+    // further indexes as before
+    expect(furtherIndexes(enc.encode(`${ON}\nWriting index file names.idx\nrunsystem(makeindex -s names.ist names.idx)...executed safely (allowed).`), 'doc')).toEqual([{ input: 'names.idx', options: ['-s', 'names.ist'] }]);
+  });
+
+  it('the project’s style wins over the document’s, whose ordering options stay; the document’s is kept for a missing one', () => {
+    expect(main(ON, 'house.ist')).toMatchObject({ args: ['-s', 'house.ist', '-l', 'doc.idx'], style: 'house.ist', instead: { args: ['-s', 'mystyle', '-l', 'doc.idx'], style: 'mystyle' } });
+    expect(main(OFF, 'styles/house')).toMatchObject({ args: ['-s', 'styles/house', '-l', 'doc.idx'], style: 'styles/house' });
+    expect(main('', 'house.ist')).toMatchObject({ args: ['-s', 'house.ist', 'doc.idx'], instead: { args: ['doc.idx'], style: null } });
+    // not a further index's
+    const w = worldOf(`${ON}\nWriting index file names.idx\nrunsystem(makeindex -s names.ist names.idx)...executed safely (allowed).`, { 'names.idx': IDX });
+    expect(indexJobs(w, 'doc', { indexStyle: 'house.ist' }).map((j) => j.args.join(' '))).toEqual(['-s house.ist -l doc.idx', '-s names.ist names.idx']);
+  });
+
+  it('the fingerprint has the style file’s content, found with .ist added as makeindex finds it', () => {
+    const fp = (log: string, more: Record<string, string>, indexStyle?: string) => makeindexFingerprint(worldOf(log, more), indexStyle ? { indexStyle } : {});
+    // the document's `-s mystyle` is mystyle.ist
+    const base = fp(ON, { 'mystyle.ist': MYSTYLE });
+    expect(fp(ON, { 'mystyle.ist': MYSTYLE + 'delim_1 ", "\n' })).not.toBe(base);
+    expect(fp(ON, { 'mystyle.ist': MYSTYLE, 'other.ist': HOUSE })).toBe(base);
+    // the project's
+    const house = fp(ON, { 'mystyle.ist': MYSTYLE, 'house.ist': HOUSE }, 'house.ist');
+    expect(house).not.toBe(base);
+    expect(fp(ON, { 'mystyle.ist': MYSTYLE, 'house.ist': HOUSE.replace('p.~', 'page ') }, 'house.ist')).not.toBe(house);
+    // the document's style does not count while the project's is used
+    expect(fp(ON, { 'mystyle.ist': 'headings_flag 0\n', 'house.ist': HOUSE }, 'house.ist')).toBe(house);
+    // not in the project (a tree's, or missing): by name, until the project has one; and the
+    // document's, which is used if it is missing
+    const named = fp(ON, { 'mystyle.ist': MYSTYLE }, 'house');
+    expect(fp(ON, { 'mystyle.ist': MYSTYLE }, 'house')).toBe(named);
+    expect(fp(ON, { 'mystyle.ist': MYSTYLE, 'house.ist': HOUSE }, 'house')).not.toBe(named);
+    expect(fp(ON, { 'mystyle.ist': 'headings_flag 0\n' }, 'house')).not.toBe(named);
+  });
+
+  it('the project’s style: a file name or a path inside the project, written as makeindex is given one in restricted shell escape', () => {
+    for (const ok of ['house.ist', 'house', 'styles/house.ist', './house.ist', 'my style.ist']) expect(indexStyleProblem(ok), ok).toBeNull();
+    const why = (v: unknown) => indexStyleProblem(v) ?? '';
+    expect(why('/Users/me/house.ist')).toMatch(/absolute path/);
+    expect(why('../shared/house.ist')).toMatch(/parent directory/);
+    expect(why('~/house.ist')).toMatch(/home directory/);
+    expect(why('.house.ist')).toMatch(/dot file/);
+    expect(why('styles\\house.ist')).toMatch(/“\/”/);
+    expect(why('-o')).toMatch(/option/);
+    for (const bad of ['', ' house.ist', 7, null, 'x'.repeat(201)]) expect(indexStyleProblem(bad), String(bad)).not.toBeNull();
+  });
+
+  describe.runIf(ready)('makeindex.wasm against native makeindex', () => {
+    let trees: TreeSet;
+    let dir: string;
+    const native: Record<string, Uint8Array> = {};
+    beforeAll(() => {
+      trees = openTrees({ userTree: null });
+      dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'tf-index-style-'));
+      fs.writeFileSync(nodePath.join(dir, 'doc.idx'), IDX);
+      fs.writeFileSync(nodePath.join(dir, 'mystyle.ist'), MYSTYLE);
+      fs.writeFileSync(nodePath.join(dir, 'house.ist'), HOUSE);
+      // as imakeidx runs it, and as the project's style would be given on the command line
+      for (const [name, args] of [['mystyle', ['-s', 'mystyle', '-l']], ['house', ['-s', 'house.ist', '-l']], ['nomencl', ['-s', 'nomencl.ist', '-l']]] as const) {
+        execFileSync(nodePath.join(texliveBin()!, 'makeindex'), [...args, '-o', `${name}.ind`, 'doc.idx'], { cwd: dir, stdio: 'ignore' });
+        native[name] = fs.readFileSync(nodePath.join(dir, `${name}.ind`));
+      }
+    });
+    afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const run = async (indexStyle?: string) => {
+      const v = new vfs.Vfs({ project: new vfs.MemoryDisk({ 'mystyle.ist': MYSTYLE, 'house.ist': HOUSE }), trees: trees.sources, treeFingerprints: trees.fingerprints, jobname: 'doc' });
+      const ctx = { ...v.view(generation.Generation.empty().withChanges([['/p/doc.idx', enc.encode(IDX)]])), jobname: 'doc', log: enc.encode(ON) };
+      const r = await makeindexTool({ wasm: wasm!, ...(indexStyle ? { indexStyle } : {}) }).run(ctx);
+      return { ind: new Map(generation.outputsOf(r)).get('/p/doc.ind') ?? null, diagnostics: (r.diagnostics ?? []).map(generation.toolDiagnostic) };
+    };
+
+    it('the document’s style, the project’s in its place, and one from the TeX trees: byte-identical', async () => {
+      const own = await run();
+      expect(same(own.ind, native.mystyle!)).toBe(true);
+      expect(own.diagnostics).toEqual([]);
+      const house = await run('house.ist');
+      expect(same(house.ind, native.house!)).toBe(true);
+      expect(house.diagnostics).toEqual([]);
+      const tree = await run('nomencl.ist');
+      expect(same(tree.ind, native.nomencl!)).toBe(true);
+    });
+
+    it('a missing style: the index as the document asks, and an error naming the file and the setting', async () => {
+      const r = await run('monstyle.ist');
+      expect(same(r.ind, native.mystyle!)).toBe(true);
+      expect(r.diagnostics).toEqual([{ severity: 'error', message: "the project's index style monstyle.ist ([build] index-style in .texforge.toml) is not in the project or the TeX trees; the index is made without it" }]);
+      // a name that may not be the style is not used, and said
+      const bad = await run('../shared/house.ist');
+      expect(same(bad.ind, native.mystyle!)).toBe(true);
+      expect(bad.diagnostics.map((d) => d.message)).toEqual(['the project\'s index style "../shared/house.ist" ([build] index-style in .texforge.toml) is a parent directory (..): name a file in the project or the TeX trees; it is not used']);
+    });
+  });
+});
+
+describe.runIf(ready)('a project under /home or /tmp (Emscripten keeps its own folders of those names)', () => {
+  // Linux keeps projects under /home, and /tmp is a project's place for a quick try. Emscripten's
+  // runtime makes /home (with /home/web_user) and /tmp of its own; before, they hid the host's, so
+  // BibTeX's chdir into the project failed (an ErrnoError the session showed as "[object Object]").
+  // The world here is the core's view of a project folder, answering at a made-up host path as the
+  // core does for a project opened there (paths under the folder are /p; the folders on the way are
+  // the host's, and /tmp is the VFS's own).
+  let trees: TreeSet;
+  let tools: generation.Tool[];
+  let dir: string;
+  beforeAll(() => {
+    trees = openTrees({ userTree: null });
+    tools = sessionTools({ trees, wasm, grant: null }).tools;
+    dir = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'tf-tools-home-')));
+    fs.writeFileSync(nodePath.join(dir, 'refs.bib'), '@book{a, author = {Ann Author}, title = {In the Project}, publisher = {P}, year = {2001}}\n');
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const shared = '@book{b, author = {Bob Writer}, title = {Beside the Project}, publisher = {P}, year = {2002}}\n';
+
+  /** The project folder's view as the core gives it, its folder at `root`; `/home/tester/shared/refs.bib` beside it. */
+  function worldAt(root: string, aux: string): ToolWorld & { jobname: string } {
+    const v = new vfs.Vfs({ project: new vfs.NodeDisk(dir), trees: trees.sources, treeFingerprints: trees.fingerprints, jobname: 'doc' });
+    const view = v.view(generation.Generation.empty().withChanges([['/p/doc.aux', enc.encode(aux)]]));
+    const toP = (p: string) => (p === root ? '/p' : p.startsWith(`${root}/`) ? `/p${p.slice(root.length)}` : p);
+    const host: Record<string, string[] | string> = { '/home': ['tester'], '/home/tester': ['paper', 'shared'], '/home/tester/shared': ['refs.bib'], '/home/tester/shared/refs.bib': shared };
+    const own = (p: string) => p.startsWith('/p') || p.startsWith('/t/') || p === '/t' || p === '/tmp' || p.startsWith('/tmp/');
+    return {
+      root,
+      jobname: 'doc',
+      kind: (p) => (own(toP(p)) ? view.kind(toP(p)) : typeof host[p] === 'string' ? 'file' : host[p] ? 'dir' : null),
+      read: (p) => (own(toP(p)) ? view.read(toP(p)) : typeof host[p] === 'string' ? enc.encode(host[p] as string) : null),
+      list: (p) => (own(toP(p)) ? view.list(toP(p)) : Array.isArray(host[p]) ? (host[p] as string[]) : null),
+    };
+  }
+  const aux = (bibdata: string) => `\\relax\n\\citation{a}\n\\citation{b}\n\\bibstyle{plain}\n\\bibdata{${bibdata}}\n`;
+
+  it('/home/tester/paper: BibTeX runs in the project, and reads a .bib beside it by its host path', async () => {
+    const r = await tools.find((t) => t.name === 'bibtex')!.run(worldAt('/home/tester/paper', aux('refs,/home/tester/shared/refs')));
+    const out = new Map(generation.outputsOf(r));
+    const bbl = dec.decode(out.get('/p/doc.bbl')!);
+    expect(bbl).toContain('In the Project');
+    expect(bbl).toContain('Beside the Project');
+    expect(r.diagnostics).toEqual([]);
+  });
+
+  it('/tmp/paper: BibTeX runs in /p (as the engine does there)', async () => {
+    const r = await tools.find((t) => t.name === 'bibtex')!.run(worldAt('/tmp/paper', aux('refs')));
+    const out = new Map(generation.outputsOf(r));
+    expect(dec.decode(out.get('/p/doc.bbl')!)).toContain('In the Project');
+    expect((r.diagnostics ?? []).filter((d) => typeof d !== 'string' && d.severity === 'error')).toEqual([]);
   });
 });
 

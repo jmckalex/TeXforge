@@ -1,7 +1,9 @@
 /**
- * BibTeX as a rerun-loop tool (docs/05 §7): `bibtex.wasm` reads the `.aux` files, the `.bst`
- * and the `.bib` files through the world and writes `<job>.bbl` and `<job>.blg` into the
- * generation. As latexmk does, it also runs on each further `.aux` file the run wrote with its own
+ * BibTeX as a rerun-loop tool (docs/05 §7): biblify's `bibtex` (biblify.ts), or `bibtex.wasm`
+ * where biblify is not there or the session asks for it (`TEXFORGE_BIBTEX=wasm`, kept for one
+ * release), reads the `.aux` files, the `.bst` and the `.bib` files through the world and writes
+ * `<job>.bbl` and `<job>.blg` into the generation. Both give TeX Live's bibtex 0.99d's output
+ * byte for byte. As latexmk does, it also runs on each further `.aux` file the run wrote with its own
  * `\bibdata` (multibib's `\newcites`, bibunits, bibtopic: `bibtexJobs`), writing `<name>.bbl`.
  *
  * Its fingerprint is latexmk's: only the `\citation`, `\bibdata` and `\bibstyle` lines of the aux
@@ -12,6 +14,8 @@
 import type { generation } from '@texforge/core';
 import { fingerprintOf } from '../hash.ts';
 import { bibtexAuxLines, projectRelative, toolPath, type AuxLines } from './aux.ts';
+import { BiblifyFailure, departureDiagnostics } from './biblify.ts';
+import type { Biblify } from './biblify.ts';
 import { formatMessage, parseBibtexLog } from './logs.ts';
 import type { ToolWorld, WasmRunResult, WasmTools } from './wasm.ts';
 
@@ -20,7 +24,10 @@ type ToolContext = generation.ToolContext;
 type ToolResult = generation.ToolResult;
 
 export interface BibtexToolOptions {
-  wasm: WasmTools;
+  /** biblify: runs BibTeX's jobs when given. */
+  biblify?: Biblify | null;
+  /** bibtex.wasm: runs them when biblify is not given. */
+  wasm?: WasmTools | null;
   /**
    * 'auto' (default): not when the run wrote a `.bcf` (biblatex with biber, docs/05 §7).
    * 'force': whenever the aux has `\bibdata`.
@@ -128,7 +135,22 @@ async function runOne(ctx: ToolContext, name: string, options: BibtexToolOptions
   const bbl = `/p/${name}.bbl`;
   // The .bbl the next pass would read without this run: the project's own, or an earlier run's.
   const kept = ctx.read(bbl);
-  const r = await options.wasm.run('bibtex', { args: [...(options.args ?? []), name], world: ctx, cwd: '/p' });
+  let r: WasmRunResult;
+  const notes: string[] = [];
+  if (options.biblify) {
+    try {
+      const b = await options.biblify.run(ctx, { mode: 'bibtex', job: name, ...(options.args?.length ? { args: options.args } : {}) });
+      r = { exitCode: b.status, log: b.log, outputs: b.outputs, reads: b.reads, denied: b.denied, ms: b.ms };
+      notes.push(...departureDiagnostics(b.departures), ...b.refused.map((x) => `warning: BibTeX output not taken: ${x}`));
+    } catch (e) {
+      if (!(e instanceof BiblifyFailure)) throw e;
+      return { outputs: new Map(), diagnostics: [`error: BibTeX stopped on ${name}.aux: ${e.message}`] };
+    }
+  } else if (options.wasm) {
+    r = await options.wasm.run('bibtex', { args: [...(options.args ?? []), name], world: ctx, cwd: '/p' });
+  } else {
+    return { outputs: new Map(), diagnostics: ['error: BibTeX is not available (neither biblify.wasm nor bibtex.wasm was found)'] };
+  }
   const missing = bibtexMissingInputs(r, name);
   if (missing.length > 0) {
     // Without its database or style BibTeX can only write an empty bibliography, which would
@@ -141,9 +163,9 @@ async function runOne(ctx: ToolContext, name: string, options: BibtexToolOptions
       kept !== null
         ? [...deniedDiagnostics(r), `warning: BibTeX could not find ${missing.join(', ')}, so the bibliography is ${name}.bbl as it is`]
         : bibtexDiagnostics(r, name);
-    return { outputs, diagnostics };
+    return { outputs, diagnostics: [...diagnostics, ...notes] };
   }
-  return { outputs: new Map(r.outputs), diagnostics: bibtexDiagnostics(r, name) };
+  return { outputs: new Map(r.outputs), diagnostics: [...bibtexDiagnostics(r, name), ...notes] };
 }
 
 /** A further bibliography's message names its aux file: "warning: sec.aux: …". */

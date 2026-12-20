@@ -79,6 +79,14 @@ export const APP_COMMANDS: Command[] = [
     menu: { menu: 'Typeset', group: 'log' },
   },
   {
+    id: 'typeset.apply-fix',
+    title: 'Apply Fix',
+    run: 'window',
+    key: 'Mod-.',
+    menu: { menu: 'Typeset', group: 'log' },
+    detail: 'The fix TeXforge offers for the error on the cursor’s line',
+  },
+  {
     id: 'file.close-tab',
     title: 'Close Tab',
     run: 'window',

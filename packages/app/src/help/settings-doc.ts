@@ -74,7 +74,14 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     path: 'editor.referencePreviews',
     label: 'Reference previews',
     values: '`true`, `false`',
-    what: 'Rest the pointer on a `\\ref`, `\\eqref`, `\\cref` or a `\\cite` to see what it points to, cut from the preview’s page: the equation, the figure or table, the heading and its first lines, the bibliography entry ([Reference previews](#reference-previews)).',
+    what: 'Rest the pointer on a `\\ref`, `\\eqref`, `\\cref` or a `\\cite` to see what it points to, cut from the preview’s page: the equation, the figure or table, the heading and its first lines, the bibliography entry ([Reference previews](#reference-previews)). On a command, its definition ([Definitions of commands](#command-definitions)).',
+    check: { boolean: true },
+  },
+  {
+    path: 'editor.pasteTables',
+    label: 'Paste spreadsheet cells as tables',
+    values: '`true`, `false`',
+    what: 'Cells copied in a spreadsheet, or tab-separated text, pasted into a LaTeX source become a booktabs table, or the rows of the tabular the cursor is in ([Tables from a spreadsheet](#tables-from-a-spreadsheet)). Off: a paste is text; [[Edit → Paste as Table]] still makes a table. [[Edit → Paste and Match Style]] always pastes text.',
     check: { boolean: true },
   },
   {
@@ -248,6 +255,20 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     values: '`true`, `false`',
     what: 'With `\\tikzexternalize`, TeXforge makes each picture’s figure itself and, with this on, saves it beside the document as pdflatex would, never over a file it did not make ([TikZ figures](#tikz-figures)). Off: the figures stay in TeXforge’s memory. Only you can set it: a project cannot.',
     check: { boolean: true },
+  },
+  {
+    path: 'savedTypesetting.enabled',
+    label: 'Save typesetting between sessions',
+    values: '`true`, `false`',
+    what: 'Keep each document’s typesetting when TeXforge is idle and when the document closes, and read it back when it opens again: its pages are live at once, and what changed while it was closed is typeset again ([Saved typesetting](#saved-typesetting)). It is kept in TeXforge’s data folder, never in the project. Off: every document is typeset from the beginning when it opens.',
+    check: { boolean: true },
+  },
+  {
+    path: 'savedTypesetting.sizeLimitMB',
+    label: 'Room for saved typesetting',
+    values: 'a whole number of megabytes from 256 to 102400',
+    what: 'How much disk space all documents’ saved typesetting may take together, in megabytes (2048, 2 GB, at first). The documents opened longest ago go first; one document takes a quarter of it at most.',
+    check: { range: [256, 102400], integer: true },
   },
   {
     path: 'checkForUpdates',

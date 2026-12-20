@@ -163,3 +163,10 @@ cross-origin isolation.
   participant.
 - **`tf watch --serve`** as a language-server-like back end for other
   editors.
+- **Saved typesetting across days** (`06-checkpoints.md` §7): today a new
+  day sends a LaTeX document back to `boot`, since expl3 reads the clock in
+  `\everyjob`. Journalling which of the date's fields a read used, and
+  following expl3's `\c_sys_*` constants by their uses (the name tracking of
+  pdfTeX's patch 0019), would keep every checkpoint before the first use of
+  `\today` valid. Also: saved sessions with figure or DVI jobs out, or a
+  pass kept, which are not saved now, and the `tf` command's sessions.

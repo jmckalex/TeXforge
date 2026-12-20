@@ -179,9 +179,41 @@ export function otherBuilderConfig(o: { platform: OtherPlatform; arch: OtherArch
     // still adds the switch where user namespaces are refused, and the program then refuses to
     // start (src/main/release-guard.ts); the .deb installs an AppArmor profile that allows them.
     appImage: { artifactName: '${productName}-${version}-${arch}.${ext}', executableArgs: [] },
-    deb: { packageName: DEB_PACKAGE, artifactName: '${name}_${version}_${arch}.${ext}', priority: 'optional' },
+    // The AppImage's runtime: the static one (AppImage's type2-runtime, APPIMAGE_TOOLSET), not
+    // electron-builder's classic one, which needs libfuse2 (not installed by default on Ubuntu
+    // 22.04 and later) and, on arm64, the unversioned libz.so (only in zlib1g-dev).
+    toolsets: { appimage: APPIMAGE_TOOLSET },
+    deb: { packageName: DEB_PACKAGE, artifactName: '${name}_${version}_${arch}.${ext}', priority: 'optional', depends: [...DEB_DEPENDS] },
   };
 }
+
+/**
+ * electron-builder's AppImage toolset: 1.0.3 is the static runtime (runtime 20251108), which links
+ * FUSE in and needs only `fusermount`/`fusermount3` at run time (or none, with
+ * `--appimage-extract-and-run`). "0.0.0", the default, is the classic runtime.
+ */
+export const APPIMAGE_TOOLSET = '1.0.3';
+
+/**
+ * The .deb's Depends: electron-builder's defaults (FpmTarget `getDefaultDepends`, which a `depends`
+ * list replaces), and what Electron's program links that they do not bring on a minimal system:
+ * libgbm (Mesa's buffer manager) and ALSA (`libasound2t64` since Ubuntu 24.04, `libasound2` before
+ * and on Debian). Found by starting the 0.7.1 .deb on minimal Ubuntu 22.04 and 24.04
+ * (handover/win-linux.md).
+ */
+export const DEB_DEPENDS = [
+  'libgtk-3-0',
+  'libnotify4',
+  'libnss3',
+  'libxss1',
+  'libxtst6',
+  'xdg-utils',
+  'libatspi2.0-0',
+  'libuuid1',
+  'libsecret-1-0',
+  'libgbm1',
+  'libasound2t64 | libasound2',
+] as const;
 
 /** The desktop entry's name; Electron takes it from package.json for the window's class. */
 export const DESKTOP_NAME = `${LINUX_EXECUTABLE}.desktop`;
@@ -189,3 +221,10 @@ export const DESKTOP_NAME = `${LINUX_EXECUTABLE}.desktop`;
 /** The Linux icons (hicolor sizes), made at packaging time from the drawings (package-other.ts). */
 export const linuxIconsDir = path.join(stageDir, 'linux-icons');
 export const LINUX_ICON_SIZES = [16, 24, 32, 48, 64, 128, 256, 512] as const;
+
+/**
+ * The icon in a Linux build's resources folder, for its windows and Help → About
+ * (src/main/linux-icon.ts LINUX_ICON_FILE): the 256 px drawing.
+ */
+export const LINUX_RESOURCE_ICON = 'icon.png';
+export const LINUX_RESOURCE_ICON_SIZE = 256;

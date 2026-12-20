@@ -3,12 +3,15 @@
 //   node packages/core/bench/mid-document/keys.ts --root DIR [--main main.tex] [--file F]
 //     [--at 0.5] [--mode steady|burst|jump] [--keys 60] [--jumpgap 150] [--forward]
 //     [--engine pdflatex|lualatex] [--burst 6,35,900] [--label NAME] [--out FILE.json]
+//     [--find TEXT]
 //
 // steady: one key every 150 ms at one place; burst: groups of keys at one place, by default six
 // keys 35 ms apart with a group every 900 ms (--burst N,GAP,EVERY: N keys GAP ms apart, a group
 // every EVERY ms; 10,30,1170 is ten keys at 30 ms and a pause of 0.9 s); jump: the cursor moves to a new place (a `view`), and one key follows `jumpgap` ms later.
 // With --forward, a jump is told as the application tells it: a `forward` request for the place at
 // once, and the `view` 150 ms later (unless a key has come first: its own view says where).
+// --find types just after the first occurrence of TEXT instead of at a prose line near --at (a
+// comment in the preamble, say: every key then runs again from the boot checkpoint).
 // Every message is recorded with its time. Per key: the first page message and the first page
 // whose bytes differ from what the client holds, pages, bytes and Sync sent (and how many are
 // identical to the client's copy), the conductor's timings split (restore, replay, to the page's
@@ -96,7 +99,9 @@ const pages = host.pages.length;
 
 // Typing position and the client's pages.
 const text = fs.readFileSync(path.join(root, file), 'utf8');
-let offset = proseOffset(text, at);
+const find = opt('find', '');
+let offset = find ? Buffer.byteLength(text.slice(0, text.indexOf(find) + find.length)) : proseOffset(text, at);
+if (find && !text.includes(find)) throw new Error(`no ${JSON.stringify(find)} in ${file}`);
 const editLine = text.slice(0, offset).split('\n').length;
 const lineCount = text.split('\n').length;
 session.receive({ type: 'view', pages: null, cursor: { file, offset }, follow: true });

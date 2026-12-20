@@ -42,6 +42,7 @@ import { PROJECT_FILE } from './project-settings.ts';
 import { menuEngineOf, refreshRegistryMenu } from './registry-menu.ts';
 import type { UserSettingsStore } from './settings.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
+import { windowIcon } from './linux-icon.ts';
 
 export interface ProjectSettingsOptions {
   windows: WindowManager;
@@ -132,6 +133,7 @@ export class ProjectSettingsManager {
     const width = 600;
     const height = 640;
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       parent: record.win,
       x: Math.round(b.x + (b.width - width) / 2),
       y: b.y + 60,

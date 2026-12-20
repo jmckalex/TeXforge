@@ -211,7 +211,8 @@ export function buildMenu(ctx: MenuContext): Menu {
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
-        { role: 'paste' },
+        // Paste and Match Style and Paste as Table stand after it (shared/commands/assist.ts)
+        { id: 'paste', role: 'paste' },
         { role: 'selectAll' },
         { type: 'separator' },
         command('find-editor', 'Find in Source…', 'CmdOrCtrl+F', hasProject),

@@ -1,7 +1,8 @@
 /**
  * What completion learns from the project's sources by reading them (docs/09 §7, "Assistance"):
  * labels with what they label, the bibliographies named, the packages loaded, the environments
- * the document defines or uses. A fast scan over the text, outside comments and verbatim; pure.
+ * the document defines or uses, the commands it defines and how often it uses each command. A
+ * fast scan over the text, outside comments and verbatim; pure.
  *
  * The session's `Structure` knows labels too, with their numbers and pages, but only after a
  * typeset; this scan knows a label the moment it is typed, in every file of the project.
@@ -28,7 +29,21 @@ export interface FileScan {
   defined: string[];
   /** Environments used here (`\begin{x}`). */
   used: string[];
+  /** Commands defined here: `\newcommand\x`, `\def\x`, `\NewDocumentCommand\x`, `\DeclareMathOperator\x`, … (names without the backslash). */
+  commands: string[];
+  /** How often each command is written here (names without the backslash). */
+  uses: Map<string, number>;
 }
+
+/** The commands that define a command named by their first argument (`\newcommand{\x}` or `\newcommand\x`). */
+const DEFINERS = new Set([
+  'newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand', 'newrobustcmd', 'renewrobustcmd', 'providerobustcmd',
+  'NewDocumentCommand', 'RenewDocumentCommand', 'ProvideDocumentCommand', 'DeclareDocumentCommand',
+  'NewExpandableDocumentCommand', 'RenewExpandableDocumentCommand', 'ProvideExpandableDocumentCommand', 'DeclareExpandableDocumentCommand',
+  'NewCommandCopy', 'RenewCommandCopy', 'DeclareCommandCopy', 'DeclareMathOperator', 'DeclarePairedDelimiter', 'DeclarePairedDelimiterX',
+  'DeclareMathSymbol', 'DeclareTextCommand', 'DeclareTextSymbol', 'newcommandx', 'renewcommandx', 'providecommandx',
+  'def', 'gdef', 'edef', 'xdef', 'let', 'glet', 'newlength', 'newcounter', 'newif', 'newsavebox', 'newtoks', 'newcount', 'newdimen', 'newskip',
+]);
 
 const SECTIONS = /^(part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?$/;
 const FLOATS = /^(figure|table|wrapfigure|wraptable|subfigure|subtable|sidewaysfigure|sidewaystable|listing|algorithm)\*?$/;
@@ -77,7 +92,8 @@ export function plain(tex: string, max = 60): string {
 
 /** Scan one file. */
 export function scanFile(text: string, file: string): FileScan {
-  const out: FileScan = { labels: [], bibliographies: [], packages: [], defined: [], used: [] };
+  const out: FileScan = { labels: [], bibliographies: [], packages: [], defined: [], used: [], commands: [], uses: new Map() };
+  const uses = out.uses;
   const used = new Set<string>();
   // open environments, with the caption seen inside each float
   const envs: Array<{ name: string; at: number; caption: string | null; labels: LabelSite[] }> = [];
@@ -110,6 +126,25 @@ export function scanFile(text: string, file: string): FileScan {
     }
     const cs = text.slice(i + 1, j);
     i = j;
+    uses.set(cs, (uses.get(cs) ?? 0) + 1);
+    if (DEFINERS.has(cs)) {
+      // the name defined: `\newcommand{\x}`, `\newcommand*\x`, `\def\x#1`, `\newif\ifx`; a counter's `\thex`
+      let k = i;
+      if (text[k] === '*') k++;
+      while (text[k] === ' ' || text[k] === '\t') k++;
+      const braced = text[k] === '{';
+      if (braced) k++;
+      while (text[k] === ' ') k++;
+      if (cs === 'newcounter') {
+        const close = braced ? text.indexOf('}', k) : -1;
+        const name = close > k ? text.slice(k, close).trim() : '';
+        if (/^[A-Za-z]+$/.test(name)) out.commands.push('the' + name);
+      } else if (text[k] === '\\') {
+        let e = k + 1;
+        while (e < n && /[A-Za-z@]/.test(text[e]!)) e++;
+        if (e > k + 1) out.commands.push(text.slice(k + 1, e));
+      }
+    }
     switch (cs) {
       case 'verb': {
         const d = text[text[i] === '*' ? i + 1 : i];

@@ -124,6 +124,9 @@ export class StubSession implements SessionHost {
           diagnostics: [{ severity: 'error', kind: 'internal', message: 'The stub session cannot export.' }],
         });
         break;
+      case 'definition': // the stub defines nothing
+        this.#emit({ type: 'definition', id: message.id, name: message.name, definition: null });
+        break;
       case 'resource':
       case 'clear-cache':
         break;

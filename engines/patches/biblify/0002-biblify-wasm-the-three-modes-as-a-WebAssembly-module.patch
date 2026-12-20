@@ -1,0 +1,1097 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sat, 19 Dec 2026 15:06:43 +0000
+Subject: [PATCH 2/6] biblify-wasm: the three modes as a WebAssembly module
+ with a host interface
+
+A cdylib for wasm32-unknown-unknown that runs the bibtex, bibtexu,
+bibtex8, biber and citeproc-lua personalities over files a host gives
+through five imported functions (read, kind, find as kpathsea would,
+list, a clock), and returns the files written, the terminal output and
+the exit status in one buffer. job.rs is safe Rust over a Files trait
+and is tested natively (examples/run_job.rs runs it over a directory and
+kpsewhich); abi.rs is the module's boundary and the only unsafe code,
+so the crate denies unsafe_code instead of taking the workspace's
+forbid. build.rs gives the module a 32 MiB stack for BibTeX's call
+depth. Names ending in "/" or "/." name directories whatever the host
+does with them (Biber asks whether JOB.blg/. exists).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ Cargo.lock                              |  11 +
+ crates/biblify-wasm/Cargo.toml          |  24 +
+ crates/biblify-wasm/build.rs            |  12 +
+ crates/biblify-wasm/examples/run_job.rs |  89 ++++
+ crates/biblify-wasm/src/abi.rs          | 175 ++++++
+ crates/biblify-wasm/src/job.rs          | 678 ++++++++++++++++++++++++
+ crates/biblify-wasm/src/lib.rs          |  25 +
+ 7 files changed, 1014 insertions(+)
+ create mode 100644 crates/biblify-wasm/Cargo.toml
+ create mode 100644 crates/biblify-wasm/build.rs
+ create mode 100644 crates/biblify-wasm/examples/run_job.rs
+ create mode 100644 crates/biblify-wasm/src/abi.rs
+ create mode 100644 crates/biblify-wasm/src/job.rs
+ create mode 100644 crates/biblify-wasm/src/lib.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index b5b24ea8..4fab6b22 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -167,6 +167,17 @@ dependencies = [
+  "proptest",
+ ]
+ 
++[[package]]
++name = "biblify-wasm"
++version = "0.1.0"
++dependencies = [
++ "biblify-biber",
++ "biblify-bst",
++ "biblify-core",
++ "biblify-csl-driver",
++ "serde_json",
++]
++
+ [[package]]
+ name = "bit-set"
+ version = "0.8.0"
+diff --git a/crates/biblify-wasm/Cargo.toml b/crates/biblify-wasm/Cargo.toml
+new file mode 100644
+index 00000000..056ed044
+--- /dev/null
++++ b/crates/biblify-wasm/Cargo.toml
+@@ -0,0 +1,24 @@
++[package]
++name = "biblify-wasm"
++description = "biblify as a WebAssembly module for a program that embeds it: files through imported functions, outputs in one buffer"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++
++# Not `[lints] workspace = true`: the workspace forbids `unsafe`, and the
++# module's boundary (imported functions, exported entry points, the memory
++# they share) cannot be written without it. It is denied here instead and
++# allowed in `abi.rs` alone.
++[lints.rust]
++unsafe_code = "deny"
++
++[lib]
++crate-type = ["cdylib", "rlib"]
++
++[dependencies]
++biblify-core = { path = "../biblify-core" }
++biblify-bst = { path = "../biblify-bst" }
++biblify-biber = { path = "../biblify-biber" }
++biblify-csl-driver = { path = "../biblify-csl-driver" }
++serde_json = "1"
+diff --git a/crates/biblify-wasm/build.rs b/crates/biblify-wasm/build.rs
+new file mode 100644
+index 00000000..af2e7608
+--- /dev/null
++++ b/crates/biblify-wasm/build.rs
+@@ -0,0 +1,12 @@
++//! The module's stack. Rust gives a WebAssembly module 1 MiB; BibTeX
++//! mode's interpreter allows a call depth that needs far more (it runs
++//! natively on a 256 MiB thread, `STACK_SIZE` in `biblify-bst`), and a
++//! module cannot start a thread. 32 MiB keeps every depth the real
++//! programs survive (about 58,000 calls with an 8 MB C stack).
++
++fn main() {
++    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
++    if arch == "wasm32" {
++        println!("cargo:rustc-link-arg-cdylib=-zstack-size=33554432");
++    }
++}
+diff --git a/crates/biblify-wasm/examples/run_job.rs b/crates/biblify-wasm/examples/run_job.rs
+new file mode 100644
+index 00000000..f7619249
+--- /dev/null
++++ b/crates/biblify-wasm/examples/run_job.rs
+@@ -0,0 +1,89 @@
++//! Runs a request through `biblify_wasm::run` natively, over the working
++//! directory and kpathsea (`kpsewhich`), and writes the outputs: the same
++//! path a WebAssembly host takes, for comparing with the `biblify` program.
++//!
++//! `cargo run -p biblify-wasm --example run_job -- MODE JOB`
++
++use std::io::Write;
++
++use biblify_core::resolve::{FileKind, Resolver, ResolverConfig, SearchOrder};
++use biblify_wasm::{Files, Kind, Mode, Read, Request, run};
++
++struct Fs {
++    resolver: Resolver,
++    start: std::time::Instant,
++}
++
++impl Files for Fs {
++    fn read(&mut self, path: &str) -> Read {
++        match std::fs::read(path) {
++            Ok(b) => Read::Bytes(b),
++            Err(_) if std::path::Path::new(path).exists() => Read::Unreadable,
++            Err(_) => Read::Missing,
++        }
++    }
++    fn kind(&mut self, path: &str) -> Kind {
++        match std::fs::metadata(path) {
++            Ok(m) if m.is_dir() => Kind::Dir,
++            Ok(_) => Kind::File,
++            Err(_) => Kind::None,
++        }
++    }
++    fn find(&mut self, kind: FileKind, name: &str) -> Option<String> {
++        self.resolver
++            .find(kind, name)
++            .map(|p| p.to_string_lossy().into_owned())
++    }
++    fn list(&mut self, dir: &str) -> Option<Vec<String>> {
++        let rd = std::fs::read_dir(dir).ok()?;
++        Some(
++            rd.filter_map(Result::ok)
++                .map(|e| e.file_name().to_string_lossy().into_owned())
++                .collect(),
++        )
++    }
++    fn now_ms(&mut self) -> f64 {
++        self.start.elapsed().as_secs_f64() * 1000.0
++    }
++}
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let mode = match args.first().map(String::as_str) {
++        Some("bibtex") => Mode::Bibtex,
++        Some("bibtexu") => Mode::Bibtexu,
++        Some("biber") => Mode::Biber,
++        Some("csl") => Mode::Csl,
++        _ => {
++            eprintln!("usage: run_job bibtex|bibtexu|biber|csl JOB");
++            std::process::exit(64);
++        }
++    };
++    let program = match mode {
++        Mode::Bibtex => "bibtex",
++        Mode::Bibtexu => "bibtexu",
++        Mode::Csl => "citeproc-lua",
++        _ => "kpsewhich",
++    };
++    let mut config = ResolverConfig::new(program);
++    config.order = SearchOrder::Kpathsea;
++    config.must_exist = mode == Mode::Bibtex;
++    let fs = Fs {
++        resolver: Resolver::new(config),
++        start: std::time::Instant::now(),
++    };
++    let request = Request::new(mode, &args[1]);
++    let r = run(&request, Box::new(fs));
++    for p in &r.remove {
++        let _ = std::fs::remove_file(p);
++    }
++    for (name, bytes) in &r.files {
++        std::fs::write(name, bytes).expect("write");
++    }
++    std::io::stdout().write_all(&r.stdout).unwrap();
++    std::io::stderr().write_all(&r.stderr).unwrap();
++    for d in &r.diagnostics {
++        eprintln!("{d}");
++    }
++    std::process::exit(r.status);
++}
+diff --git a/crates/biblify-wasm/src/abi.rs b/crates/biblify-wasm/src/abi.rs
+new file mode 100644
+index 00000000..21131d1b
+--- /dev/null
++++ b/crates/biblify-wasm/src/abi.rs
+@@ -0,0 +1,175 @@
++//! The WebAssembly module's boundary: the functions it imports from its
++//! host (module `biblify_host`), the functions it exports, and how bytes
++//! cross between them. This is the only `unsafe` code in biblify; it moves
++//! bytes in and out of linear memory and nothing else.
++//!
++//! Memory: the host gets memory for bytes it hands over by calling
++//! [`biblify_alloc`], writes them there and gives the address back; the
++//! module takes ownership. Every imported function that returns bytes does
++//! so this way: it returns their length (or a negative code) and writes
++//! the address to `out`.
++//!
++//! Imports (all synchronous):
++//!
++//! * `read(path, path_len, out) -> i32`: the file's length, or -1 when
++//!   nothing is at the path, -2 when something is and cannot be read;
++//! * `kind(path, path_len) -> i32`: 0 nothing, 1 a file, 2 a directory;
++//! * `find(kind, name, name_len, out) -> i32`: kpathsea's answer for the
++//!   name, as a UTF-8 path, or -1; `kind` 0 is `.bib` (BIBINPUTS), 1
++//!   `.bst` (BSTINPUTS), 2 TeX's default format (TEXINPUTS);
++//! * `list(dir, dir_len, out) -> i32`: the directory's names, each ended
++//!   by a newline, or -1;
++//! * `now_ms() -> f64`: a clock in milliseconds.
++//!
++//! Exports: `biblify_alloc(len) -> ptr`, `biblify_free(ptr, len)`, and
++//! `biblify_run(request, request_len) -> ptr`, which takes the request (a
++//! JSON object, [`Request::from_json`], in memory from `biblify_alloc`)
++//! and returns the address of a `u32` length followed by that many bytes
++//! of [`Response::encode`]; the host frees the whole (`4 + length`) with
++//! `biblify_free` when it has read it.
++#![allow(unsafe_code)]
++
++use std::alloc::{Layout, alloc, dealloc};
++
++use biblify_core::resolve::FileKind;
++
++use crate::job::{Files, Kind, Read, Request, Response, run};
++
++#[link(wasm_import_module = "biblify_host")]
++unsafe extern "C" {
++    fn read(path: *const u8, path_len: usize, out: *mut *mut u8) -> i32;
++    fn kind(path: *const u8, path_len: usize) -> i32;
++    fn find(kind: i32, name: *const u8, name_len: usize, out: *mut *mut u8) -> i32;
++    fn list(dir: *const u8, dir_len: usize, out: *mut *mut u8) -> i32;
++    fn now_ms() -> f64;
++}
++
++/// Memory for `len` bytes that the host fills and the module then owns.
++#[unsafe(no_mangle)]
++pub extern "C" fn biblify_alloc(len: usize) -> *mut u8 {
++    if len == 0 {
++        return std::ptr::NonNull::<u8>::dangling().as_ptr();
++    }
++    let Ok(layout) = Layout::array::<u8>(len) else {
++        return std::ptr::null_mut();
++    };
++    // SAFETY: the layout has a non-zero size.
++    unsafe { alloc(layout) }
++}
++
++/// Gives back memory from [`biblify_alloc`] or a response.
++///
++/// # Safety
++/// `ptr` and `len` must be what [`biblify_alloc`] gave and was asked for
++/// (or a response's address and `4 +` its length), freed once.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn biblify_free(ptr: *mut u8, len: usize) {
++    if len == 0 || ptr.is_null() {
++        return;
++    }
++    if let Ok(layout) = Layout::array::<u8>(len) {
++        // SAFETY: by the caller's promise, allocated with this layout.
++        unsafe { dealloc(ptr, layout) }
++    }
++}
++
++/// Bytes the host put in memory from [`biblify_alloc`], now owned here.
++///
++/// # Safety
++/// `ptr` must come from `biblify_alloc(len)` and hold `len` written bytes.
++unsafe fn take(ptr: *mut u8, len: usize) -> Vec<u8> {
++    if len == 0 || ptr.is_null() {
++        return Vec::new();
++    }
++    // SAFETY: allocated by the global allocator with Layout::array::<u8>(len)
++    // (`biblify_alloc`), so a Vec of that capacity may own it.
++    unsafe { Vec::from_raw_parts(ptr, len, len) }
++}
++
++/// Calls an import that answers with bytes (`out`) or a negative code.
++fn answer(f: impl FnOnce(*mut *mut u8) -> i32) -> Result<Vec<u8>, i32> {
++    let mut ptr: *mut u8 = std::ptr::null_mut();
++    let n = f(&mut ptr);
++    if n < 0 {
++        return Err(n);
++    }
++    // SAFETY: the host's promise: `n` bytes at `ptr`, from biblify_alloc(n).
++    Ok(unsafe { take(ptr, n as usize) })
++}
++
++/// [`Files`] answered by the host's imported functions.
++struct Imports;
++
++impl Files for Imports {
++    fn read(&mut self, path: &str) -> Read {
++        // SAFETY: the path is valid for its length during the call.
++        match answer(|out| unsafe { read(path.as_ptr(), path.len(), out) }) {
++            Ok(b) => Read::Bytes(b),
++            Err(-1) => Read::Missing,
++            Err(_) => Read::Unreadable,
++        }
++    }
++
++    fn kind(&mut self, path: &str) -> Kind {
++        // SAFETY: as above.
++        match unsafe { kind(path.as_ptr(), path.len()) } {
++            1 => Kind::File,
++            2 => Kind::Dir,
++            _ => Kind::None,
++        }
++    }
++
++    fn find(&mut self, kind: FileKind, name: &str) -> Option<String> {
++        let k = match kind {
++            FileKind::Bib => 0,
++            FileKind::Bst => 1,
++            FileKind::Tex => 2,
++        };
++        // SAFETY: as above.
++        let b = answer(|out| unsafe { find(k, name.as_ptr(), name.len(), out) }).ok()?;
++        String::from_utf8(b).ok()
++    }
++
++    fn list(&mut self, dir: &str) -> Option<Vec<String>> {
++        // SAFETY: as above.
++        let b = answer(|out| unsafe { list(dir.as_ptr(), dir.len(), out) }).ok()?;
++        Some(
++            String::from_utf8_lossy(&b)
++                .lines()
++                .map(str::to_string)
++                .collect(),
++        )
++    }
++
++    fn now_ms(&mut self) -> f64 {
++        // SAFETY: no arguments.
++        unsafe { now_ms() }
++    }
++}
++
++/// Runs one request (see the module documentation).
++///
++/// # Safety
++/// `request` must come from `biblify_alloc(request_len)` and hold
++/// `request_len` bytes; the module takes ownership of it.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn biblify_run(request: *mut u8, request_len: usize) -> *mut u8 {
++    // SAFETY: by the caller's promise.
++    let bytes = unsafe { take(request, request_len) };
++    let response = match Request::from_json(&bytes) {
++        Ok(r) => run(&r, Box::new(Imports)),
++        Err(e) => Response::failure(&e),
++    };
++    let body = response.encode();
++    let mut framed = Vec::with_capacity(4 + body.len());
++    framed.extend_from_slice(&(body.len() as u32).to_le_bytes());
++    framed.extend_from_slice(&body);
++    let len = framed.len();
++    let ptr = biblify_alloc(len);
++    if ptr.is_null() {
++        return ptr;
++    }
++    // SAFETY: `ptr` holds `len` bytes from biblify_alloc; the regions differ.
++    unsafe { std::ptr::copy_nonoverlapping(framed.as_ptr(), ptr, len) };
++    ptr
++}
+diff --git a/crates/biblify-wasm/src/job.rs b/crates/biblify-wasm/src/job.rs
+new file mode 100644
+index 00000000..f645e56e
+--- /dev/null
++++ b/crates/biblify-wasm/src/job.rs
+@@ -0,0 +1,678 @@
++//! One run of a tool over files the host gives: the request, the host's
++//! side ([`Files`]), and the three modes' hosts built on it.
++
++use std::path::{Path, PathBuf};
++
++use biblify_biber::BiberArgs;
++use biblify_bst::{Csf, Flavor, Options, Params};
++use biblify_core::Diagnostic;
++use biblify_core::auxfile::AuxFs;
++use biblify_core::kpse::Env;
++use biblify_core::resolve::FileKind;
++
++/// What reading a file gave.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Read {
++    /// There is nothing at the path.
++    Missing,
++    /// Something is there and cannot be read as a file (a directory, or a
++    /// file the host may not give).
++    Unreadable,
++    /// The file's bytes.
++    Bytes(Vec<u8>),
++}
++
++/// What is at a path.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Kind {
++    None,
++    File,
++    Dir,
++}
++
++/// The host's side of a run: every file the module sees comes from here.
++///
++/// Paths are as the tools write them: relative to the job's working
++/// directory, or absolute in the host's namespace. Names given to
++/// [`Files::find`] are looked for as kpathsea looks for them, with the
++/// format of the kind (`BIBINPUTS` for [`FileKind::Bib`], `BSTINPUTS` for
++/// [`FileKind::Bst`], `TEXINPUTS` for [`FileKind::Tex`]: CSL styles,
++/// locales and data, and whatever `kpsewhich` finds for Biber).
++pub trait Files {
++    fn read(&mut self, path: &str) -> Read;
++    fn kind(&mut self, path: &str) -> Kind;
++    /// The path kpathsea would give for `name`, if it finds it.
++    fn find(&mut self, kind: FileKind, name: &str) -> Option<String>;
++    /// The names in a directory (for Biber's `glob` data sources).
++    fn list(&mut self, dir: &str) -> Option<Vec<String>>;
++    /// Milliseconds on a clock that only moves forward (Biber's log).
++    fn now_ms(&mut self) -> f64;
++}
++
++/// Which tool a run reproduces.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Mode {
++    /// TeX Live's `bibtex` 0.99d.
++    Bibtex,
++    /// `bibtexu`, the Unicode one (biblify's own automatic mode runs
++    /// BibTeX jobs this way).
++    Bibtexu,
++    /// `bibtex8`.
++    Bibtex8,
++    /// `biber` 2.21 on `JOB.bcf`.
++    Biber,
++    /// `citeproc-lua` 0.8.2 on `JOB.aux`.
++    Csl,
++}
++
++/// A run: the tool, the job and the few settings a host may give.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Request {
++    pub mode: Mode,
++    /// The job: the argument the tool would get (`paper`, `paper.aux`,
++    /// `paper.bcf`).
++    pub job: String,
++    /// What Biber writes at the top of its log as the date
++    /// (`Sat Dec 19, 2026, 14:44:18`); the host knows the local time zone.
++    pub local_time: String,
++    /// Whether a TeX tree is behind [`Files::find`]. Without one, CSL mode
++    /// uses the 15 styles and the locales compiled into the module.
++    pub tex: bool,
++    /// `-terse` (BibTeX), `-q` (Biber, citeproc-lua).
++    pub quiet: bool,
++    /// `-min-crossrefs=N` (BibTeX), `--mincrossrefs N` (Biber).
++    pub min_crossrefs: Option<i64>,
++    /// bibtexu's `-o` (collation locale) and `-l` (case language).
++    pub location: Option<String>,
++    pub language: Option<String>,
++    /// citeproc-lua's corrections that biblify's automatic mode turns on
++    /// (`fix_citeyear_suffix`, `fix_note_modes`); off as in citeproc-lua.
++    pub csl_corrections: bool,
++}
++
++impl Request {
++    /// A request for `mode` on `job` with every setting at the tool's
++    /// default.
++    pub fn new(mode: Mode, job: &str) -> Self {
++        Request {
++            mode,
++            job: job.to_string(),
++            local_time: String::new(),
++            tex: true,
++            quiet: false,
++            min_crossrefs: None,
++            location: None,
++            language: None,
++            csl_corrections: false,
++        }
++    }
++
++    /// Reads a request written as JSON: `{"mode": "bibtex" | "bibtexu" |
++    /// "bibtex8" | "biber" | "csl", "job": "paper", "localTime": "...",
++    /// "tex": true, "quiet": false, "minCrossrefs": 2, "location": "de",
++    /// "language": "de", "cslCorrections": false}`; only `mode` and `job`
++    /// are required.
++    pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
++        let v: serde_json::Value =
++            serde_json::from_slice(bytes).map_err(|e| format!("request: {e}"))?;
++        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
++        let b = |k: &str| v.get(k).and_then(serde_json::Value::as_bool);
++        let mode = match s("mode").as_deref() {
++            Some("bibtex") => Mode::Bibtex,
++            Some("bibtexu") => Mode::Bibtexu,
++            Some("bibtex8") => Mode::Bibtex8,
++            Some("biber") => Mode::Biber,
++            Some("csl" | "citeproc-lua") => Mode::Csl,
++            other => return Err(format!("request: unknown mode {other:?}")),
++        };
++        let job = s("job")
++            .filter(|j| !j.is_empty())
++            .ok_or("request: no job")?;
++        let mut r = Request::new(mode, &job);
++        r.local_time = s("localTime").unwrap_or_default();
++        r.tex = b("tex").unwrap_or(true);
++        r.quiet = b("quiet").unwrap_or(false);
++        r.min_crossrefs = v.get("minCrossrefs").and_then(serde_json::Value::as_i64);
++        r.location = s("location");
++        r.language = s("language");
++        r.csl_corrections = b("cslCorrections").unwrap_or(false);
++        Ok(r)
++    }
++}
++
++/// What a run produced. The host writes [`Response::files`] (and removes
++/// [`Response::remove`]) relative to the job's working directory.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Response {
++    /// The tool's exit status.
++    pub status: i32,
++    /// The files written, in order, each with its whole contents.
++    pub files: Vec<(String, Vec<u8>)>,
++    /// Files to delete (Biber deletes the `.bbl` of a malformed control
++    /// file).
++    pub remove: Vec<String>,
++    pub stdout: Vec<u8>,
++    pub stderr: Vec<u8>,
++    /// biblify's own messages, which the tool does not print: places where
++    /// it knowingly departs from the tool (`severity code: message`).
++    pub diagnostics: Vec<String>,
++}
++
++impl Response {
++    /// The response as one buffer: little-endian `u32`s and bytes, in
++    /// this order: status (as `i32`), the number of files and for each its
++    /// name and contents, the number of removed names and each name,
++    /// standard output, standard error, the number of diagnostics and
++    /// each one; every name, text and contents is its length followed by
++    /// its bytes.
++    pub fn encode(&self) -> Vec<u8> {
++        fn bytes(out: &mut Vec<u8>, b: &[u8]) {
++            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
++            out.extend_from_slice(b);
++        }
++        let mut out = Vec::with_capacity(
++            64 + self
++                .files
++                .iter()
++                .map(|(n, b)| n.len() + b.len() + 8)
++                .sum::<usize>(),
++        );
++        out.extend_from_slice(&self.status.to_le_bytes());
++        out.extend_from_slice(&(self.files.len() as u32).to_le_bytes());
++        for (name, contents) in &self.files {
++            bytes(&mut out, name.as_bytes());
++            bytes(&mut out, contents);
++        }
++        out.extend_from_slice(&(self.remove.len() as u32).to_le_bytes());
++        for name in &self.remove {
++            bytes(&mut out, name.as_bytes());
++        }
++        bytes(&mut out, &self.stdout);
++        bytes(&mut out, &self.stderr);
++        out.extend_from_slice(&(self.diagnostics.len() as u32).to_le_bytes());
++        for d in &self.diagnostics {
++            bytes(&mut out, d.as_bytes());
++        }
++        out
++    }
++
++    /// A run that could not start: status 3 and the reason on standard
++    /// error.
++    pub fn failure(message: &str) -> Self {
++        Response {
++            status: 3,
++            stderr: format!("biblify: {message}\n").into_bytes(),
++            ..Response::default()
++        }
++    }
++}
++
++/// Runs `request` over `files`.
++pub fn run(request: &Request, files: Box<dyn Files>) -> Response {
++    let files: Box<dyn Files> = Box::new(Posix(files));
++    match request.mode {
++        Mode::Bibtex => bibtex(request, files, Flavor::Bibtex),
++        Mode::Bibtexu => bibtex(request, files, Flavor::Bibtexu),
++        Mode::Bibtex8 => bibtex(request, files, Flavor::Bibtex8),
++        Mode::Biber => biber(request, files),
++        Mode::Csl => csl(request, files),
++    }
++}
++
++/// A host's files as the tools' C and Perl code sees them through
++/// `stat(2)` and `open(2)`: a name that ends in `/` or `/.` names a
++/// directory, and is nothing when the name before it is a file. Biber asks
++/// whether `JOB.blg/.` exists to see if its log is a directory; a host
++/// that normalises names (`path.resolve`) would answer yes for a file.
++struct Posix(Box<dyn Files>);
++
++/// The name without a trailing `/` or `/.`, if it had one.
++fn dir_suffix(path: &str) -> Option<&str> {
++    let mut p = path;
++    while p.len() > 1 {
++        if let Some(q) = p.strip_suffix("/.") {
++            p = q;
++        } else if let Some(q) = p.strip_suffix('/') {
++            p = q;
++        } else {
++            break;
++        }
++    }
++    (p.len() != path.len()).then_some(if p.is_empty() { "/" } else { p })
++}
++
++impl Files for Posix {
++    fn read(&mut self, path: &str) -> Read {
++        match dir_suffix(path) {
++            Some(base) if self.0.kind(base) == Kind::Dir => Read::Unreadable,
++            Some(_) => Read::Missing,
++            None => self.0.read(path),
++        }
++    }
++
++    fn kind(&mut self, path: &str) -> Kind {
++        match dir_suffix(path) {
++            Some(base) if self.0.kind(base) == Kind::Dir => Kind::Dir,
++            Some(_) => Kind::None,
++            None => self.0.kind(path),
++        }
++    }
++
++    fn find(&mut self, kind: FileKind, name: &str) -> Option<String> {
++        self.0.find(kind, name)
++    }
++
++    fn list(&mut self, dir: &str) -> Option<Vec<String>> {
++        self.0.list(dir)
++    }
++
++    fn now_ms(&mut self) -> f64 {
++        self.0.now_ms()
++    }
++}
++
++fn path_str(path: &Path) -> String {
++    path.to_string_lossy().into_owned()
++}
++
++fn diagnostic_line(d: &Diagnostic) -> String {
++    let severity = match d.severity {
++        biblify_core::Severity::Note => "note",
++        biblify_core::Severity::Warning => "warning",
++        biblify_core::Severity::Error => "error",
++    };
++    let mut line = format!("{severity} {}: {}", d.code, d.message);
++    for n in &d.notes {
++        line.push_str("\n  ");
++        line.push_str(n);
++    }
++    line
++}
++
++// ---- BibTeX ---------------------------------------------------------------
++
++/// The `.aux`, `.bib`, `.bst` (and bibtex8's CS) files, as `bibtex` opens
++/// them.
++struct BstFiles<'a> {
++    files: &'a mut dyn Files,
++}
++
++impl AuxFs for BstFiles<'_> {
++    fn read(&mut self, path: &Path) -> Option<Vec<u8>> {
++        match self.files.read(&path_str(path)) {
++            Read::Bytes(b) => Some(b),
++            Read::Missing | Read::Unreadable => None,
++        }
++    }
++
++    fn find_bib(&mut self, name: &str) -> Option<PathBuf> {
++        self.files.find(FileKind::Bib, name).map(PathBuf::from)
++    }
++
++    fn find_bst(&mut self, name: &str) -> Option<PathBuf> {
++        self.files.find(FileKind::Bst, name).map(PathBuf::from)
++    }
++
++    fn read_aux(&mut self, path: &Path) -> Option<Vec<u8>> {
++        // C's fopen opens a directory and reads nothing (bibtex).
++        let p = path_str(path);
++        match self.files.read(&p) {
++            Read::Bytes(b) => Some(b),
++            Read::Unreadable if self.files.kind(&p) == Kind::Dir => Some(Vec::new()),
++            _ => None,
++        }
++    }
++}
++
++/// The outputs are kept in memory, so they can always be opened; the host
++/// has no unreadable files to warn about.
++struct BstHost;
++
++impl biblify_bst::Host for BstHost {
++    fn open_output(&mut self, _name: &str) -> bool {
++        true
++    }
++
++    fn lookup_warnings(
++        &mut self,
++        _kind: FileKind,
++        _name: &str,
++        _must_exist: bool,
++        _found: bool,
++    ) -> Vec<u8> {
++        Vec::new()
++    }
++}
++
++fn bibtex(request: &Request, mut files: Box<dyn Files>, flavor: Flavor) -> Response {
++    let program = match flavor {
++        Flavor::Bibtex => "bibtex",
++        Flavor::Bibtexu => "bibtexu",
++        Flavor::Bibtex8 => "bibtex8",
++    };
++    let unicode = flavor == Flavor::Bibtexu;
++    let options = Options {
++        flavor,
++        terse: request.quiet,
++        min_crossrefs: request
++            .min_crossrefs
++            .filter(|&n| flavor == Flavor::Bibtex || n != 0)
++            .unwrap_or(2),
++        location: if unicode {
++            request.location.clone()
++        } else {
++            None
++        },
++        language: if unicode {
++            request.language.clone()
++        } else {
++            None
++        },
++        env: Env::empty(),
++        params: Params::default(),
++        statistics: false,
++        csf: Csf::default(),
++    };
++    // TeX Live 2025's texmf.cnf values, read as the program reads them.
++    let params = || {
++        Params::read(
++            flavor,
++            program,
++            [Some("79"), Some("500"), Some("200000"), Some("200000")],
++            None,
++        )
++    };
++    let out = biblify_bst::run_host(
++        &request.job,
++        &mut BstFiles {
++            files: files.as_mut(),
++        },
++        &mut BstHost,
++        &options,
++        params,
++    );
++    Response {
++        status: out.exit_status,
++        files: out.blg.into_iter().chain(out.bbl).collect(),
++        remove: Vec::new(),
++        stdout: out.stdout,
++        stderr: out.stderr,
++        diagnostics: Vec::new(),
++    }
++}
++
++// ---- Biber ----------------------------------------------------------------
++
++struct BiberHost {
++    files: Box<dyn Files>,
++    start: f64,
++    local_time: String,
++}
++
++impl biblify_biber::Host for BiberHost {
++    fn read(&mut self, path: &str) -> biblify_biber::FileRead {
++        match self.files.read(path) {
++            Read::Missing => biblify_biber::FileRead::NotFound,
++            Read::Unreadable => biblify_biber::FileRead::Unreadable,
++            Read::Bytes(b) => biblify_biber::FileRead::Bytes(b),
++        }
++    }
++
++    fn exists(&mut self, path: &str) -> bool {
++        self.files.kind(path) != Kind::None
++    }
++
++    fn kpsewhich(&mut self, name: &str) -> Option<String> {
++        // Plain `kpsewhich NAME` picks the format from the suffix.
++        let kind = if name.ends_with(".bib") {
++            FileKind::Bib
++        } else {
++            FileKind::Tex
++        };
++        self.files.find(kind, name)
++    }
++
++    fn config_file(&mut self) -> Option<String> {
++        // Biber::Config::config_file looks in the working directory first;
++        // the user's own files (`~/.biber.conf` and the like) are not the
++        // document's, and a host that wants them can serve them here.
++        ["biber.conf", ".biber.conf"]
++            .into_iter()
++            .find(|p| self.files.kind(p) == Kind::File)
++            .map(str::to_string)
++    }
++
++    fn glob(&mut self, pattern: &str) -> Vec<String> {
++        if !pattern.contains(['*', '?', '[']) {
++            return vec![pattern.to_string()];
++        }
++        let (dir, pat) = match pattern.rfind('/') {
++            Some(i) => (&pattern[..i + 1], &pattern[i + 1..]),
++            None => ("", pattern),
++        };
++        let Some(names) = self.files.list(if dir.is_empty() { "." } else { dir }) else {
++            return Vec::new();
++        };
++        let mut out: Vec<String> = names
++            .into_iter()
++            .filter(|n| !n.starts_with('.') || pat.starts_with('.'))
++            .filter(|n| glob_match(pat.as_bytes(), n.as_bytes()))
++            .map(|n| format!("{dir}{n}"))
++            .collect();
++        out.sort();
++        out
++    }
++
++    fn elapsed_ms(&mut self) -> u64 {
++        (self.files.now_ms() - self.start).max(0.0) as u64
++    }
++
++    fn local_time(&mut self) -> String {
++        self.local_time.clone()
++    }
++}
++
++/// Perl's `glob` match of one name (`*`, `?`, `[...]`), as `biblify-cli`
++/// does it.
++fn glob_match(p: &[u8], s: &[u8]) -> bool {
++    match p.first() {
++        None => s.is_empty(),
++        Some(b'*') => (0..=s.len()).any(|i| glob_match(&p[1..], &s[i..])),
++        Some(b'?') => !s.is_empty() && glob_match(&p[1..], &s[1..]),
++        Some(b'[') => {
++            let Some(end) = p.iter().skip(1).position(|&c| c == b']').map(|i| i + 1) else {
++                return s.first() == Some(&b'[') && glob_match(&p[1..], &s[1..]);
++            };
++            let Some(&c) = s.first() else { return false };
++            let set = &p[1..end];
++            let (neg, set) = match set.first() {
++                Some(b'!' | b'^') => (true, &set[1..]),
++                _ => (false, set),
++            };
++            let mut hit = false;
++            let mut i = 0;
++            while i < set.len() {
++                if i + 2 < set.len() && set[i + 1] == b'-' {
++                    hit |= set[i] <= c && c <= set[i + 2];
++                    i += 3;
++                } else {
++                    hit |= set[i] == c;
++                    i += 1;
++                }
++            }
++            hit != neg && glob_match(&p[end + 1..], &s[1..])
++        }
++        Some(&c) => s.first() == Some(&c) && glob_match(&p[1..], &s[1..]),
++    }
++}
++
++fn biber(request: &Request, mut files: Box<dyn Files>) -> Response {
++    let control_file = if request.job.ends_with(".bcf") {
++        request.job.clone()
++    } else {
++        format!("{}.bcf", request.job)
++    };
++    let args = BiberArgs {
++        control_file,
++        arguments: vec![request.job.clone()],
++        output_format: "bbl".to_string(),
++        quiet: u32::from(request.quiet),
++        mincrossrefs: request.min_crossrefs.map(|n| n.to_string()),
++        ..BiberArgs::default()
++    };
++    let start = files.now_ms();
++    let mut host = BiberHost {
++        files,
++        start,
++        local_time: request.local_time.clone(),
++    };
++    let out = biblify_biber::run(&args, &mut host);
++    let diagnostics: Vec<String> = out.departures.iter().map(diagnostic_line).collect();
++    if let Some(what) = &out.not_implemented {
++        // A refusal (a remote data source) says why among the departures.
++        let mut diagnostics = diagnostics;
++        if !out
++            .departures
++            .iter()
++            .any(|d| d.severity == biblify_core::Severity::Error)
++        {
++            diagnostics.push(format!(
++                "error cli/not-implemented: {what} is not implemented yet"
++            ));
++        }
++        return Response {
++            status: 69,
++            diagnostics,
++            ..Response::default()
++        };
++    }
++    Response {
++        status: out.exit_status,
++        files: out.files,
++        remove: out.remove,
++        stdout: out.stdout,
++        stderr: out.stderr,
++        diagnostics,
++    }
++}
++
++// ---- CSL ------------------------------------------------------------------
++
++struct CslHost {
++    files: Box<dyn Files>,
++    tex: bool,
++}
++
++impl biblify_csl_driver::Host for CslHost {
++    fn read(&mut self, path: &str) -> biblify_csl_driver::FileRead {
++        match self.files.read(path) {
++            Read::Missing => biblify_csl_driver::FileRead::NotOpened,
++            Read::Unreadable => biblify_csl_driver::FileRead::NoContent,
++            Read::Bytes(b) => biblify_csl_driver::FileRead::Bytes(b),
++        }
++    }
++
++    fn find(&mut self, kind: FileKind, name: &str) -> Option<String> {
++        if !self.tex {
++            return None;
++        }
++        self.files.find(kind, name)
++    }
++
++    fn prefetch(&mut self, requests: &[(FileKind, String)]) -> Vec<Option<String>> {
++        requests
++            .iter()
++            .map(|(kind, name)| biblify_csl_driver::Host::find(self, *kind, name))
++            .collect()
++    }
++
++    fn tex_available(&mut self) -> bool {
++        self.tex
++    }
++
++    fn create(&mut self, _path: &str) -> bool {
++        true
++    }
++}
++
++fn csl(request: &Request, files: Box<dyn Files>) -> Response {
++    let options = biblify_csl_driver::Options {
++        quiet: request.quiet,
++        fix_citeyear_suffix: request.csl_corrections,
++        fix_note_modes: request.csl_corrections,
++        ..biblify_csl_driver::Options::default()
++    };
++    let out = biblify_csl_driver::run(
++        &request.job,
++        &options,
++        Box::new(CslHost {
++            files,
++            tex: request.tex,
++        }),
++    );
++    Response {
++        status: out.exit_status,
++        files: out.files,
++        remove: Vec::new(),
++        stdout: out.stdout,
++        stderr: out.stderr,
++        diagnostics: out.departures.iter().map(diagnostic_line).collect(),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn names_ending_in_a_slash_name_directories() {
++        assert_eq!(dir_suffix("a.blg/."), Some("a.blg"));
++        assert_eq!(dir_suffix("out/"), Some("out"));
++        assert_eq!(dir_suffix("x/./."), Some("x"));
++        assert_eq!(dir_suffix("/."), Some("/"));
++        assert_eq!(dir_suffix("a.blg"), None);
++        assert_eq!(dir_suffix("./a"), None);
++    }
++
++    #[test]
++    fn requests_read_from_json() {
++        let r = Request::from_json(
++            br#"{"mode":"biber","job":"paper","localTime":"x","minCrossrefs":3}"#,
++        )
++        .unwrap();
++        assert_eq!(r.mode, Mode::Biber);
++        assert_eq!(r.job, "paper");
++        assert_eq!(r.local_time, "x");
++        assert_eq!(r.min_crossrefs, Some(3));
++        assert!(Request::from_json(br#"{"mode":"bibtex"}"#).is_err());
++        assert!(Request::from_json(br#"{"mode":"x","job":"j"}"#).is_err());
++    }
++
++    #[test]
++    fn responses_encode_in_order() {
++        let r = Response {
++            status: 2,
++            files: vec![("a.bbl".into(), b"xy".to_vec())],
++            remove: vec![],
++            stdout: b"o".to_vec(),
++            stderr: vec![],
++            diagnostics: vec!["d".into()],
++        };
++        let e = r.encode();
++        let mut want = Vec::new();
++        for x in [2u32, 1, 5] {
++            want.extend_from_slice(&x.to_le_bytes());
++        }
++        want.extend_from_slice(b"a.bbl");
++        want.extend_from_slice(&2u32.to_le_bytes());
++        want.extend_from_slice(b"xy");
++        want.extend_from_slice(&0u32.to_le_bytes());
++        want.extend_from_slice(&1u32.to_le_bytes());
++        want.extend_from_slice(b"o");
++        want.extend_from_slice(&0u32.to_le_bytes());
++        want.extend_from_slice(&1u32.to_le_bytes());
++        want.extend_from_slice(&1u32.to_le_bytes());
++        want.extend_from_slice(b"d");
++        assert_eq!(e, want);
++    }
++}
+diff --git a/crates/biblify-wasm/src/lib.rs b/crates/biblify-wasm/src/lib.rs
+new file mode 100644
+index 00000000..a314fad9
+--- /dev/null
++++ b/crates/biblify-wasm/src/lib.rs
+@@ -0,0 +1,25 @@
++//! biblify as a WebAssembly module, for a program that embeds it (an
++//! editor that typesets in the browser or in Electron).
++//!
++//! The module does no I/O of its own. A run is one call: the host passes a
++//! request (which tool, which job), the module asks the host for every file
++//! it needs through four imported functions (read a file, say what a path
++//! is, find a file as kpathsea would, list a directory) and a clock, and
++//! returns the files the run wrote, its terminal output and its exit status
++//! in one buffer. The tools are the personalities of the `biblify` program,
++//! so a run gives the same `.bbl` and `.blg` as the program does: `bibtex`
++//! (TeX Live's 0.99d, byte for byte), `bibtexu`, `bibtex8`, `biber` (2.21)
++//! and `citeproc-lua` (0.8.2).
++//!
++//! [`job`] holds the runs and is ordinary safe Rust over the [`Files`]
++//! trait, so it is tested natively (`examples/run_job.rs` runs it over a
++//! directory and `kpsewhich`); `abi` is the boundary of the WebAssembly
++//! module (built only for `wasm32`), the one place in biblify with
++//! `unsafe` code, and its documentation is the interface a host
++//! implements.
++
++#[cfg(target_arch = "wasm32")]
++mod abi;
++pub mod job;
++
++pub use job::{Files, Kind, Mode, Read, Request, Response, run};

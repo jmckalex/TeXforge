@@ -7,6 +7,10 @@
  *   src/core/main.ts       → out/core.cjs              the core, an Electron utility process
  *   @texforge/core's host/xetex-seed-worker.ts → out/xetex-seed-worker.cjs   the core's thread that
  *                                                      fills XeTeX's font cache (found beside core.cjs)
+ *   @texforge/core's host/prepare-worker.ts → out/prepare-worker.cjs   the core's thread that builds
+ *                                                      formats and LuaLaTeX's font caches (beside core.cjs)
+ *   @texforge/texdist's tools/biblify-worker.ts → out/biblify-worker.cjs   the core's thread that
+ *                                                      runs biblify.wasm (found beside core.cjs)
  *   src/renderer/main.ts   → out/renderer/renderer.js  the window (Chromium 152, ES module)
  *                            out/renderer/renderer.css, index.html
  *   src/settings/*-page.ts → out/renderer/settings.js, project-settings.js  the two settings windows
@@ -33,8 +37,10 @@ export const outDir = path.join(appDir, 'out');
  * that the packaging mirror (packaging/stage.ts), which is not beside packages/core, finds them too.
  */
 const coreSrc = path.dirname(fileURLToPath(import.meta.resolve('@texforge/core')));
+/** texdist's sources, likewise. */
+const texdistSrc = path.dirname(fileURLToPath(import.meta.resolve('@texforge/texdist')));
 
-export type BundleName = 'main' | 'preload' | 'core' | 'renderer' | 'raster-worker' | 'palette-preload' | 'palette' | 'bib-panel-preload' | 'bib-panel' | 'report-preload' | 'report' | 'settings-preload' | 'settings' | 'project-settings-preload' | 'project-settings' | 'help' | 'project-search-worker' | 'project-git-worker' | 'tools-worker' | 'bib-worker' | 'xetex-seed-worker' | 'dvips-worker' | 'script-worker';
+export type BundleName = 'main' | 'preload' | 'core' | 'renderer' | 'raster-worker' | 'palette-preload' | 'palette' | 'bib-panel-preload' | 'bib-panel' | 'report-preload' | 'report' | 'settings-preload' | 'settings' | 'project-settings-preload' | 'project-settings' | 'help' | 'project-search-worker' | 'project-git-worker' | 'tools-worker' | 'bib-worker' | 'xetex-seed-worker' | 'prepare-worker' | 'dvips-worker' | 'biblify-worker' | 'script-worker';
 
 export function configs(options: { minify?: boolean } = {}): Array<{ name: BundleName; options: esbuild.BuildOptions }> {
   const common: esbuild.BuildOptions = {
@@ -88,9 +94,15 @@ export function configs(options: { minify?: boolean } = {}): Array<{ name: Bundl
     // the core's worker thread that fills XeTeX's font cache (core's host/xetex-seed.ts looks for it
     // beside core.cjs)
     { name: 'xetex-seed-worker', options: { ...node, entryPoints: [path.join(coreSrc, 'host', 'xetex-seed-worker.ts')], outfile: 'out/xetex-seed-worker.cjs' } },
+    // the core's worker thread for one-time preparation: formats, LuaLaTeX's font cache and faces
+    // (core's host/prepare.ts looks for it beside core.cjs)
+    { name: 'prepare-worker', options: { ...node, entryPoints: [path.join(coreSrc, 'host', 'prepare-worker.ts')], outfile: 'out/prepare-worker.cjs' } },
     // the core's worker thread for the dvips route: dvips.wasm and Ghostscript (core's dvips/converter.ts
     // looks for it beside core.cjs)
     { name: 'dvips-worker', options: { ...node, entryPoints: [path.join(coreSrc, 'dvips', 'worker.ts')], outfile: 'out/dvips-worker.cjs' } },
+    // the core's worker thread for biblify (BibTeX, biber, CSL), with a stack deep enough for every
+    // depth BibTeX allows (texdist's tools/biblify.ts looks for it beside core.cjs)
+    { name: 'biblify-worker', options: { ...node, entryPoints: [path.join(texdistSrc, 'tools', 'biblify-worker.ts')], outfile: 'out/biblify-worker.cjs' } },
     {
       name: 'renderer',
       options: { ...common, platform: 'browser', format: 'esm', target: 'chrome152', entryPoints: ['src/renderer/main.ts'], outfile: 'out/renderer/renderer.js' },

@@ -35,6 +35,19 @@ export class Generation {
     return new Generation(m, new Set(m.keys()), nextId++);
   }
 
+  /**
+   * A generation read back from persist/ (docs/06 §7): its files, Content objects shared with
+   * other generations read back with it as they were shared when written, and its held paths.
+   */
+  static revive(files: ReadonlyMap<string, Content>, held: ReadonlySet<string>): Generation {
+    return new Generation(new Map(files), new Set(held), nextId++);
+  }
+
+  /** The files and held paths, for persist/ (`revive` makes the generation again). */
+  persisted(): { files: ReadonlyMap<string, Content>; held: ReadonlySet<string> } {
+    return { files: this.#files, held: this.#held };
+  }
+
   get(path: string): Content | undefined {
     return this.#files.get(path);
   }

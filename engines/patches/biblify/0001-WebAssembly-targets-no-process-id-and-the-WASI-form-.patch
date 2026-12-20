@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sat, 19 Dec 2026 15:06:43 +0000
+Subject: [PATCH 1/6] WebAssembly targets: no process id, and the WASI form of
+ OsStrExt
+
+std::process::id panics on wasm32 (WASI and unknown-unknown alike).
+Biber mode put it into the name of libbtparse's temporary file in its
+log; a module now says 0 there, and the command line's Biber host does
+the same under WASI. differential.rs imports OsStrExt from
+std::os::wasi under WASI, so that biblify-cli builds for wasm32-wasip1
+(with --no-default-features: no network code).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ crates/biblify-biber/src/input.rs      | 13 ++++++++++++-
+ crates/biblify-cli/src/differential.rs |  3 +++
+ crates/biblify-cli/src/modes/biber.rs  |  4 +++-
+ 3 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/crates/biblify-biber/src/input.rs b/crates/biblify-biber/src/input.rs
+index 433e9592..b2b88694 100644
+--- a/crates/biblify-biber/src/input.rs
++++ b/crates/biblify-biber/src/input.rs
+@@ -625,7 +625,7 @@ fn cache_data(b: &mut Biber, filename: &str, encoding: &str, text: &str, btmsgs:
+     let temp = format!(
+         "{tempdir}/{}_{}.utf8",
+         utils::md5_hex(&biblify_text::normalize::nfc(base)),
+-        std::process::id()
++        process_id()
+     );
+     for m in first.db.messages.iter().chain(&second.db.messages) {
+         btmsgs.extend(m.biber_log(&temp));
+@@ -1315,3 +1315,14 @@ fn datetime(b: &mut Biber, be: &mut Entry, e: &TbEntry, field: &str, key: &str)
+         }
+     }
+ }
++
++/// The process id Biber puts in the name of its temporary copy of a data
++/// source. WebAssembly has no processes (`std::process::id` panics there),
++/// so a module says 0.
++fn process_id() -> u32 {
++    if cfg!(target_family = "wasm") {
++        0
++    } else {
++        std::process::id()
++    }
++}
+diff --git a/crates/biblify-cli/src/differential.rs b/crates/biblify-cli/src/differential.rs
+index 9f2f8b12..b100af24 100644
+--- a/crates/biblify-cli/src/differential.rs
++++ b/crates/biblify-cli/src/differential.rs
+@@ -34,7 +34,10 @@
+ 
+ use std::ffi::OsStr;
+ use std::fs;
++#[cfg(unix)]
+ use std::os::unix::ffi::OsStrExt;
++#[cfg(target_os = "wasi")]
++use std::os::wasi::ffi::OsStrExt;
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Stdio};
+ use std::sync::Mutex;
+diff --git a/crates/biblify-cli/src/modes/biber.rs b/crates/biblify-cli/src/modes/biber.rs
+index e62b8140..cdf8cbdc 100644
+--- a/crates/biblify-cli/src/modes/biber.rs
++++ b/crates/biblify-cli/src/modes/biber.rs
+@@ -117,7 +117,9 @@ impl Host for FsHost {
+         let nanos = std::time::SystemTime::now()
+             .duration_since(std::time::UNIX_EPOCH)
+             .map_or(0, |d| d.as_nanos() as u64);
+-        let mut x = nanos ^ (u64::from(std::process::id()) << 32) ^ 0x9E37_79B9_7F4A_7C15;
++        // WASI has no process id (`std::process::id` panics there).
++        let pid = if cfg!(target_os = "wasi") { 0 } else { std::process::id() };
++        let mut x = nanos ^ (u64::from(pid) << 32) ^ 0x9E37_79B9_7F4A_7C15;
+         let mut suffix = String::new();
+         for _ in 0..4 {
+             x ^= x << 13;

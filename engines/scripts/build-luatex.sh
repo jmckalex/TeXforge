@@ -26,7 +26,9 @@
 # JOBS (default 4), TF_IGNORE_LOCK=1 to build from inputs that differ from
 # engines/SOURCES.lock, TF_OUT=<dir> to build somewhere else (the module and its
 # record go to <dir>, the intermediates to <dir>/build; point
-# TEXFORGE_ENGINE_DIR at <dir> to use the result).
+# TEXFORGE_ENGINE_DIR at <dir> to use the result), TF_LINK_EXTRA=<flags> added
+# to the link (for measurement builds only, with TF_OUT: --profiling-funcs keeps
+# the function names a CPU profile shows).
 set -euo pipefail
 ENG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$ENG/.." && pwd)"
@@ -65,6 +67,10 @@ PATCHED=(
   luatexdir/font/writefont.c
   luatexdir/font/writeenc.c
   luatexdir/font/writet1.c
+  luatexdir/font/tounicode.c
+  luatexdir/font/mapfile.c
+  luatexdir/font/writetype0.c
+  luatexdir/font/writetype2.c
 )
 
 # ---- 0. the inputs are the ones the patches were written for -------------------------------------
@@ -141,7 +147,7 @@ emcc -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfluatex.mjs" $OBJS "$B"/obj/*.o 
   -sEXPORTED_RUNTIME_METHODS=FS,ENV,stackSave,stackRestore \
   -sINCOMING_MODULE_JS_API=arguments,thisProgram,preRun,postRun,print,printErr,locateFile,wasmBinary,noInitialRun,onRuntimeInitialized,instantiateWasm,onExit,quit,stdin \
   -sERROR_ON_UNDEFINED_SYMBOLS=1 \
-  -Wno-unused-command-line-argument
+  -Wno-unused-command-line-argument ${TF_LINK_EXTRA:-}
 
 # ---- 4. build record ------------------------------------------------------------------------------
 build_id="$(shasum -a 256 "$DIST/tfluatex.wasm" | cut -c1-64)"

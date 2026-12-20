@@ -45,7 +45,7 @@ interface OpenProject {
   root: string;                       // absolute path of the project folder
   main: FileId;
   engine: 'pdflatex' | 'lualatex' | 'pdftex' | 'luatex';
-  settings: BuildSettings;            // shell escape, bibliography tool, date policy
+  settings: BuildSettings;            // shell escape, bibliography tool, date policy, index style
 }
 
 /** The world changed. Ranges are in the old version's offsets, in ascending order. */
@@ -171,6 +171,12 @@ interface Diagnostic {
   page?: number;
   order?: number;                     // position in run order; what `Diagnostics.from` compares with
   fatal?: true;                       // the run stopped here
+  context?: ContextLevel[];           // an error's context as the terminal showed it, innermost first, to `l.N`
+}
+interface ContextLevel {
+  where: string;                      // 'l.12', '<argument>', '<recently read>', '<inserted text>', '\foo #1->', '...'
+  before: string;                     // read, up to the error (cut at its start with '...')
+  after: string;                      // still to be read (cut at its end with '...')
 }
 
 interface Status {
@@ -203,6 +209,14 @@ Notes on particular fields:
   from an older text to the current text, through the editor's own change
   history. It is what makes click-to-source right on a stale page.
 - **`Diagnostic.version`** does the same for the line number.
+- **`Diagnostic.context`** (2026-12-19) is what TeX's terminal showed of an
+  error's context: the two-line pairs after the message, each level as where
+  (`l.12`, `<argument>`, a macro and its parameters), what had been read up to
+  the error and what was still to be read. The engine host keeps the terminal
+  line each error began at and reads the pairs once TeX has printed them (at
+  the next diagnostic or the slice's end; `terminal.ts` `errorContextOf`);
+  none when they were cut from the transcript. The quick fixes read it
+  (docs/09 §7): the column TeX stood at, the command it had just read.
 - **`needs` and `Resources`.** A font is megabytes and every page of a chapter
   uses the same dozen. The session sends each shared object once per epoch in
   which it is new; the client keeps them by object number and asks with
@@ -218,9 +232,11 @@ Notes on particular fields:
   §6): its `Invalidated`, `settling` with `detail` `pass 2` (and its
   diagnostics) come then; a change before it drops the pass. (As built, P1.)
 
-**Programs outside the sandbox.** The engines, BibTeX and makeindex run as
-WebAssembly and can touch nothing but what the session hands them. biber, a
-native export and `full` shell escape are programs on the user's computer,
+**Programs outside the sandbox.** The engines, BibTeX, biber and CSL (biblify)
+and makeindex run as WebAssembly and can touch nothing but what the session
+hands them. The biber installed with TeX Live (`BuildSettings.biber:
+'native'`), a native export and `full` shell escape are programs on the user's
+computer,
 steered by the project's files, and a project that can steer a program can
 run anything. So none of them is ever started unless
 `BuildSettings.nativePrograms` is true, which the application sets only from
@@ -283,6 +299,38 @@ the names placed so far lost every name past the place a run had reached
 when one before it moved, the bibliography's after an edit above it, since
 names that come back unchanged are not sent again.)
 
+**Defined names** (2026-12-19; core `src/names/`, docs/09 §7 "Names from the
+engine"). With the session option `definedNames` (the app's; not `tf`'s),
+after a settle (or a run that failed in the body) whose `preamble`
+checkpoint is new the session sends the names defined there:
+
+```ts
+interface Names {
+  type: 'names';
+  engine: 'pdftex' | 'luatex' | 'xetex';
+  /** User-facing names: no `@`, `_` or `:`; an environment once (`\endX` left out). */
+  names: Array<{
+    name: string;                     // without the backslash
+    kind: 'command' | 'environment';
+    origin: 'format' | 'preamble';    // defined at the boot checkpoint, or since
+    how: 'macro' | 'robust' | 'document' | 'primitive' | 'register' | 'char' | 'font' | 'other';
+    args?: string;                    // xparse's letters (`O{x} m`); absent: not known
+  }>;
+  internal: string[];                 // LaTeX's internal names, by name only
+}
+```
+
+No epoch: it is about the preamble, not the pages. The client asks for one
+name's definition with `{ type: 'definition', name, id }` and gets
+`{ type: 'definition', id, name, definition }`, where `definition` is null
+for a name not defined after the preamble, else `{ name, how, origin,
+meaning, args?, spec?, inner? }`: `meaning` is `\meaning`'s text cut at 600
+characters, `spec` ltcmd's argument specification, `inner` the macro that
+does the work (`{ name, meaning }`) for a robust command, an optional
+argument or ltcmd. An internal name's meaning is looked up when asked, in a
+side instance of its own, when the session is quiet. Before the first list,
+the answer is null.
+
 **Following the cursor.** A `forward` reply with `id: 0` answers no request.
 The session sends one when `View.follow` is set and the page that holds the
 cursor's line has just been delivered. Request ids start at 1; what a client
@@ -341,7 +389,7 @@ interface LogIndex {
     num: number;             // ask for it with { type: 'resource', objects: [num] }
     name: string;            // 'main.log', 'terminal', 'failed: main.log', 'main.blg'
     kind: 'engine' | 'terminal' | 'tool';
-    tool?: 'bibtex' | 'biber' | 'makeindex';
+    tool?: 'bibtex' | 'biber' | 'makeindex' | 'citeproc';
     failed?: true;           // of the last run that stopped (kept until another does)
     epoch: number;           // the current epoch; for `failed`, the one it stopped in
     stamp: string;           // changes whenever its text changes

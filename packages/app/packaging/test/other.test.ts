@@ -18,7 +18,7 @@ import { binaryArch, peCertificateSize } from '../check-other.ts';
 import { FUSES, electronFuses } from '../config.ts';
 import { APP_ID, PRODUCT_NAME, buildResourcesDir, repoRoot, stagedResourcesDir } from '../identity.ts';
 import { ICO_SIZES, decodePng, dibOf, icoOf } from '../make-icon.ts';
-import { DESKTOP_NAME, LINUX_EXECUTABLE, OTHER_ARCHS, artifactNames, checkTarget, otherBuilderConfig, removeDefaultAppOther, textFor, unpackedDir } from '../other.ts';
+import { APPIMAGE_TOOLSET, DESKTOP_NAME, LINUX_EXECUTABLE, OTHER_ARCHS, artifactNames, checkTarget, otherBuilderConfig, removeDefaultAppOther, textFor, unpackedDir } from '../other.ts';
 import { parseOtherArgs } from '../package-other.ts';
 
 type Config = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -93,6 +93,16 @@ describe('the electron-builder configuration', () => {
     assert.match(linux.extraMetadata.homepage, /^https:\/\/github\.com\//);
     assert.deepEqual(linux.appImage.executableArgs, []);
     assert.equal(linux.win, undefined);
+  });
+
+  test('Linux: the static AppImage runtime (no libfuse2, no libz.so); the .deb depends on libgbm and ALSA', () => {
+    assert.deepEqual(linux.toolsets, { appimage: APPIMAGE_TOOLSET });
+    assert.notEqual(APPIMAGE_TOOLSET, '0.0.0');
+    const depends: string[] = linux.deb.depends;
+    // electron-builder's own list first (a `depends` list replaces it), then what it lacks
+    for (const d of ['libgtk-3-0', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0']) assert.ok(depends.includes(d), d);
+    assert.ok(depends.includes('libgbm1'));
+    assert.ok(depends.includes('libasound2t64 | libasound2'));
   });
 
   test('the default app goes from the unpacked folder', () => {

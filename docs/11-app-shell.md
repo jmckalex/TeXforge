@@ -169,8 +169,37 @@ to do more than typeset.
   once a day whatever is open; `update-check.ts` `noticeWindow`; the welcome
   screen sits in the window's column under the notices strip, which stays
   when a project opens there). The same IPC answers it, for a version this
-  process offered only. Nothing is downloaded or installed. Off the Mac, spelling's dictionaries are the other connection
-  (main/assist/spelling.ts).
+  process offered only. Nothing is installed.
+  *As built (2026-12-19), Download and Open, on a Mac only*
+  (`update-download.ts` rules without Electron, `update-fetch.ts` the
+  download, `update-verify.ts` codesign/spctl/sysctl; elsewhere the release
+  page as before): a button in the dialog (the default) and in the notice,
+  and only on a press, one download at a time. The image is the asset named
+  exactly `TeXforge-<version>-<arm64|x64>.dmg` at exactly
+  `github.com/jmckalex/TeXforge/releases/download/<tag>/<name>`, chosen for
+  the machine (`hw.optional.arm64`, `sysctl.proc_translated`: Apple silicon
+  gets arm64 under Rosetta too), with GitHub's `size` and `digest`
+  (`sha256:`; no digest, no download). It goes through the update session,
+  whose own `webRequest` lock (`UpdateNetworkLock`) allows a GET of the
+  latest-release address and, while a download the user started runs, that
+  download's address and redirects to `release-assets.githubusercontent.com`
+  or `objects.githubusercontent.com` (https, no credentials, at most three);
+  the windows' session is untouched. It is written to `<name>.part` in the
+  Downloads folder under a browser's unique name (` (1)`), its length held to
+  the size and its SHA-256 computed as it comes; then Gatekeeper's verdict
+  (`spctl -a -t open --context context:primary-signature`: "Notarized
+  Developer ID") and the image's Team Identifier against the running app's
+  own (`codesign -dv`), compared in memory, never logged or kept; skipped
+  only when the running app has no team (a development build), which the
+  notice says. Only then is it linked to its name (never over a file) and
+  marked `com.apple.quarantine` as a browser marks a download (`0083;<hex
+  time>;TeXforge;<uuid>`, `xattr`; the owner's decision, 2026-12-19), so that
+  Gatekeeper checks the new app and asks once when it is first opened, and
+  opened with `shell.openPath`; the notice says to quit, replace the app in
+  Applications and reopen, with Show in Finder. A failed check deletes the
+  file and offers the release page; Cancel and quitting delete the partial
+  file; a second Check for Updates… shows the progress. Off the Mac,
+  spelling's dictionaries are the other connection (main/assist/spelling.ts).
 
 As built (M6):
 
@@ -301,6 +330,7 @@ As built (M6):
 - **Project settings:** `.texforge.toml` in the project, meant for the
   repository (`01-product.md` §4).
 - **Cache:** per user, per project hash (`10-tex-distribution.md` §8).
+  Saved typesetting in `typeset-cache` beside it (`06-checkpoints.md` §7).
 - **Session state:** open files, cursor positions, scroll, split: in the
   cache, not the project.
 
@@ -320,8 +350,9 @@ As built (M6):
   `shell-escape = "full"` gets `restricted`, with a warning, until the user
   allows the project to run programs; a grant never raises what the project
   asks for.
-- **Running programs (app beta).** One grant per project covers both biber
-  and full shell escape. It is kept by main in `shell-escape-grants.json` in
+- **Running programs (app beta).** One grant per project covers both the
+  installed biber (`[build] biber = "native"`; TeXforge's own biber, the
+  default, needs none) and full shell escape. It is kept by main in `shell-escape-grants.json` in
   `userData` (texdist's `FileGrantStore`), keyed by the project root with
   symbolic links resolved, so a moved or copied project is not trusted and a
   linked one is the folder it points to. `OpenProject.settings.nativePrograms`
@@ -360,6 +391,14 @@ As built (M6):
   `BuildSettings.figures: 'write'`, `false` `'memory'`
   (`19-tikz-externalisation.md` §7). There is no project key, by the
   owner's decision.
+- **Saved typesetting (2026-12-19).** The user settings
+  `savedTypesetting.enabled` (default `true`) and
+  `savedTypesetting.sizeLimitMB` (an integer from 256 to 102400, default
+  2048), never a project's, in the Settings window's own section *Saved
+  Typesetting*, with a line giving what the cache takes now and a **Clear**
+  button (the Settings window's only action, `SETTINGS_ACTIONS`). Sent to the
+  core at once (`saved-typesetting`); one document may take a quarter of the
+  room (`06-checkpoints.md` §7).
 - **Settings apply at once (app beta).** `settings.json` is watched; a change
   made by hand or by another window reaches every window without a restart.
   `.texforge.toml` is watched too, and its `[wrap]` table wins over the
@@ -550,6 +589,15 @@ As built (M6):
   buffer; and it answers the editor's `EditorHost.referencePreview` by asking
   the preview (`PreviewPane.peek`) and, failing that, the session for a
   forward search of its own (docs/09 §7, "Reference previews").
+- **Tables from a spreadsheet (2026-12-19):** `editor.pasteTables` (a
+  boolean, default `true`; *Paste spreadsheet cells as tables* in the
+  Settings window's Editor section, no menu item). A paste of a
+  spreadsheet's cells or tab-separated text into a LaTeX source becomes a
+  booktabs table (docs/09 §7, "Tables from a spreadsheet"); off, a paste is
+  text. The editor's assistance reads it itself, as it reads
+  `editor.spellcheck`. *Edit → Paste as Table* (`edit.paste-table`) and
+  *Edit → Paste and Match Style* (`edit.paste-plain`, ⌥⇧⌘V) work either way;
+  they read the clipboard through main (`assist:clipboard`).
 - **Files changed on disk (app beta).** The project folder is watched. A file
   changed by another program is reloaded if its buffer has no unsaved
   changes, and offered (*Keep Mine* / *Load from Disk*) if it has; the session
@@ -864,10 +912,14 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Show Log | Typeset | ⌥⌘L |
 | Next Problem | Typeset | ⌘' |
 | Previous Problem | Typeset | ⇧⌘' |
+| Apply Fix | Typeset | ⌘. |
 | Close Tab | File | ⌘W |
 | Next Tab | View | ⇧⌘] |
 | Previous Tab | View | ⇧⌘[ |
 | Export PDF… | File | ⌥⌘E |
+| Paste and Match Style | Edit | ⌥⇧⌘V |
+| Paste as Table | Edit |  |
+| Table from Clipboard | Insert → Figures and Tables |  |
 | Tidy Table | Edit | ⌥⌘A |
 | Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
@@ -1005,7 +1057,7 @@ as for the palette: its own preload (`report-preload.cjs`,
 ### 5c. Logs and problems
 
 **Typeset → Show Log** (⌥⌘L, and on the toolbar) opens the Log panel under
-the panes: the engine's log, the BibTeX, biber and makeindex logs and the
+the panes: the engine's log, the BibTeX, biber, CSL and makeindex logs and the
 terminal transcript in tabs, as the session lists them (docs/03 §3, *Logs*;
 fetched with `resource` requests for the negative numbers, and only those
 whose stamp changed). The log and terminal of the last run that stopped
@@ -1025,6 +1077,16 @@ panel has its size, and centred again if that size changes while the panel
 settles, until the user scrolls (`renderer/log-panel.ts`). Typeset → Next
 Problem and Previous Problem (⌘' and ⇧⌘') go from problem to problem in the
 source.
+
+A problem with an obvious fix carries it (docs/09 §7 "Quick fixes";
+`renderer/quick-fixes.ts`): its row's first button is the fix (*Add
+\usepackage{graphicx}*, *Change to \textbf*, *Choose File…*), in the accent
+colour, with *More Fixes…* (a menu) when there are several; the error mark's
+tooltip has them all; Typeset → Apply Fix (⌘.) applies the fix of the error
+on the cursor's line, or shows the menu at the cursor. The shell tells the
+extras the problems before the editor and the sidebar draw them, so that both
+can ask for the fixes; when something the fixes need arrives later, the
+problems are shown again.
 
 ### 5d. Find in Project, change marks, word count
 
@@ -1157,9 +1219,21 @@ those pages is in view (`LastSessionMark`); another document shown, or the
 project changed, clears it. No bitmap is kept for them: they are page
 messages, drawn by the viewer like any other.
 
-Not kept: typeset state (checkpoints) across launches
-(`handover/session-restore.md` weighs it); undo history; unsaved text (the
-window asks before it closes).
+Typeset state across launches is the core's saved typesetting
+(`06-checkpoints.md` §7): `<data>/typeset-cache`, read back when a document
+opens again, so its pages are live at once and replace the last session's
+before they are noticed. The user's settings `savedTypesetting.enabled` (on)
+and `savedTypesetting.sizeLimitMB` (2048) reach the core by the control
+message `saved-typesetting`, sent as the core starts and when they change
+(`CoreHost.savedTypesettingChanged`); off stops every session's saving at
+once. Settings → Saved Typesetting shows what it takes (main reads the folder)
+and **Clear** (`clear-saved-typesetting`; the core drops saves in progress and
+empties the folder). Quitting is held (`main/quit-hold.ts`, which the last
+pages' write uses as well) until the core answers `flush`: every session
+closed, each saving as it closes; 5 s at most, then the core is stopped on
+`quit`.
+
+Not kept: undo history; unsaved text (the window asks before it closes).
 
 ## 6. Licences
 
@@ -1272,8 +1346,8 @@ As built (packaging, stages 1 and 2; `handover/packaging.md`):
   `--no-sandbox`, and a packaged build on Windows or Linux refuses that switch
   (`release-guard.ts`), so an AppImage on a system that refuses user
   namespaces (whose launcher adds the switch) does not start; the `.deb` is
-  the package for those systems. Programs installed on the computer (biber,
-  `full` shell escape) are refused on Windows (docs/10 §6). Nothing has run on
+  the package for those systems. Programs installed on the computer (the
+  installed biber, `full` shell escape) are refused on Windows (docs/10 §6). Nothing has run on
   a real Windows or Linux system yet.
 
 ## 8. The command line

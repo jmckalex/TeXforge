@@ -12,6 +12,8 @@
  *                  tfxetex.{mjs,wasm,json}                              engineDir
  *   tex/tools/     bibtex.{mjs,wasm}, makeindex.{mjs,wasm},
  *                  dvips.{mjs,wasm}, mf.{mjs,wasm}, gftopk.{mjs,wasm}   toolDir
+ *                  biblify.wasm, BibTeX, biber and CSL (engines/dist,
+ *                  pinned in engines/SOURCES.lock)                      biblify
  *   tex/tools/metafont/  the Metafont base (mf.base) and what it was dumped
  *                  from (mf.ini, plain.mf, modes.mf, cp227.tcx): fonts
  *                  that exist only as Metafont source are made with them
@@ -70,6 +72,21 @@ export const TEX_DIR = 'tex';
 
 export const ENGINE_FILES = ['tfpdftex.mjs', 'tfpdftex.wasm', 'tfpdftex.json', 'tfluatex.mjs', 'tfluatex.wasm', 'tfluatex.json', 'tfxetex.mjs', 'tfxetex.wasm', 'tfxetex.json'] as const;
 export const TOOL_FILES = ['bibtex.mjs', 'bibtex.wasm', 'makeindex.mjs', 'makeindex.wasm', 'dvips.mjs', 'dvips.wasm', 'mf.mjs', 'mf.wasm', 'gftopk.mjs', 'gftopk.wasm'] as const;
+/**
+ * In tex/tools/: biblify, which runs BibTeX's, biber's and CSL's jobs (texdist tools/biblify.ts),
+ * from engines/dist as its gate installs it (engines/scripts/gate-biblify.sh), pinned by the
+ * `biblify` line of engines/SOURCES.lock.
+ */
+export const BIBLIFY_FILE = 'biblify.wasm';
+
+/** The sha256 engines/SOURCES.lock pins for biblify.wasm, or null. */
+export function lockedBiblify(): string | null {
+  for (const line of readFileSync(path.join(repoRoot, 'engines', 'SOURCES.lock'), 'utf8').split('\n')) {
+    const m = /^biblify\s+([0-9a-f]{64})\s+biblify\.wasm\s*$/.exec(line);
+    if (m) return m[1]!;
+  }
+  return null;
+}
 /** In tex/tools/metafont/: the Metafont base and its sources (core's font-maker.ts). */
 export const METAFONT_FILES = METAFONT_KIT_FILES.map((f) => `${METAFONT_KIT_DIR}/${f}`);
 
@@ -114,7 +131,7 @@ export function licenceFiles(): Array<{ name: string; from: string; covers: stri
     { name: 'COPYING.fontconfig', from: path.join(mp, 'licenses', 'COPYING.fontconfig'), covers: 'fontconfig, in XeTeX' },
     { name: 'COPYING.expat', from: path.join(mp, 'licenses', 'COPYING.expat'), covers: "expat, in XeTeX (fontconfig's XML parser)" },
     { name: 'FTL.TXT', from: path.join(tl, 'libs/freetype2/freetype-src/docs/FTL.TXT'), covers: 'FreeType, in XeTeX' },
-    { name: 'GPL-3.0.txt', from: path.join(mp, 'licenses', 'GPL-3.0.txt'), covers: "mp-tikz-wasm's build of BibTeX, makeindex and dvips (tools/)" },
+    { name: 'GPL-3.0.txt', from: path.join(mp, 'licenses', 'GPL-3.0.txt'), covers: "mp-tikz-wasm's build of BibTeX, makeindex and dvips, and biblify (tools/)" },
     { name: 'LGPL-3.0.txt', from: path.join(mp, 'licenses', 'LGPL-3.0.txt'), covers: "components of the engines under the LGPL-3.0, and mp-tikz-wasm's build of Metafont and GFtoPK (NOTICES)" },
     { name: 'COPYING.makeindex', from: path.join(mp, 'licenses', 'COPYING.makeindex'), covers: 'makeindex (tools/makeindex.*)' },
   ];
@@ -129,6 +146,8 @@ export function licenceReadme(): string {
     'tools/     BibTeX, makeindex, dvips, Metafont and GFtoPK, compiled to WebAssembly (mp-tikz-wasm),',
     '           and in tools/metafont/ the Metafont base and its sources. Metafont (D. E. Knuth),',
     '           GFtoPK (T. Rokicki), plain.mf (D. E. Knuth) and modes.mf (K. Berry): their terms are in NOTICES',
+    'tools/biblify.wasm  biblify, which runs BibTeX\'s, biber\'s and citeproc-lua\'s jobs, compiled to WebAssembly',
+    '           (GPL-3.0-or-later; its dependencies and data, and their terms, are in NOTICES)',
     'ghostscript/  Ghostscript 10.08.0 with the pdfwrite device, compiled to WebAssembly (mp-tikz-wasm)',
     'texdist/   texmf-tl2025.cnf, TeX Live 2025\'s texmf.cnf (public domain)',
     'xetex/     icu/icudt76l.dat, the data of ICU 76 that XeTeX reads (Unicode License v3)',
@@ -163,6 +182,14 @@ export function texResources(env: Readonly<Record<string, string | undefined>> =
     const got = createHash('sha256').update(readFileSync(path.join(dev.toolDir!, f))).digest('hex');
     if (got !== want) throw new Error(`resources: ${path.join(dev.toolDir!, f)} differs from engines/SOURCES.lock (sha256 ${got}, the lock ${want}): MPTIKZ_DIR should be a built checkout of mp-tikz-wasm's branch dvips-prepare`);
   }
+  // biblify, as engines/SOURCES.lock pins it (its `biblify` line).
+  const biblify = dev.biblify ?? null;
+  if (!biblify || !existsSync(biblify)) throw new Error('resources: no biblify.wasm in the development layout (engines/dist/biblify.wasm, or TEXFORGE_BIBLIFY): engines/scripts/build-biblify.sh builds it and gate-biblify.sh installs it');
+  const pinned = lockedBiblify();
+  if (!pinned) throw new Error('resources: engines/SOURCES.lock pins no biblify.wasm (a `biblify` line)');
+  const got = createHash('sha256').update(readFileSync(biblify)).digest('hex');
+  if (got !== pinned) throw new Error(`resources: ${biblify} differs from engines/SOURCES.lock (sha256 ${got}, the lock ${pinned})`);
+  out.push({ from: biblify, to: path.posix.join(TEX_DIR, 'tools', BIBLIFY_FILE), why: "biblify in WebAssembly: BibTeX's, biber's and CSL's jobs" });
   need(dev.texdistData, TEXDIST_FILES, 'texdist', "texdist's base texmf.cnf");
   need(dev.xetexSupport ?? null, XETEX_FILES, 'xetex', "ICU's data for XeTeX (mp-tikz-wasm's xetex bundle)");
   need(dev.ghostscriptDir ?? null, GHOSTSCRIPT_FILES, 'ghostscript', "Ghostscript with pdfwrite in WebAssembly, the dvips route's PDF step");

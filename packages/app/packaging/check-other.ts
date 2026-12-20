@@ -27,8 +27,8 @@ import { walk } from './check.ts';
 import { FUSES, electronVersion } from './config.ts';
 import { readFusesIn } from './fuses.ts';
 import { PRODUCT_NAME, packageVersion, repoRoot } from './identity.ts';
-import { DEB_PACKAGE, DESKTOP_NAME, LINUX_EXECUTABLE, LINUX_ICON_SIZES, artifactNames, checkTarget, executableOf, otherOutDir, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
-import { ENGINE_FILES, GHOSTSCRIPT_FILES, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
+import { DEB_DEPENDS, DEB_PACKAGE, DESKTOP_NAME, LINUX_EXECUTABLE, LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, artifactNames, checkTarget, executableOf, otherOutDir, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
+import { BIBLIFY_FILE, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
 
 /** electron-builder's AppArmor profile for the .deb (abi 4.0, userns, unconfined otherwise). */
@@ -144,6 +144,14 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   if (p === 'linux') check(pkg.desktopName === DESKTOP_NAME, `package.json's desktopName is ${DESKTOP_NAME} (the window's class)`, String(pkg.desktopName));
 
   for (const name of ['LICENSE', 'NOTICES', 'LICENSES.chromium.html']) check(existsSync(path.join(resources, name)), `resources/${name} ships`);
+  if (p === 'linux') {
+    // the windows' icon and Help → About's (src/main/linux-icon.ts)
+    const icon = path.join(resources, LINUX_RESOURCE_ICON);
+    const head = existsSync(icon) ? readFileSync(icon).subarray(0, 24) : Buffer.alloc(0);
+    const png = head.length === 24 && head.readUInt32BE(0) === 0x89504e47;
+    const size = png ? `${head.readUInt32BE(16)}x${head.readUInt32BE(20)}` : 'none';
+    check(png && size === `${LINUX_RESOURCE_ICON_SIZE}x${LINUX_RESOURCE_ICON_SIZE}`, `resources/${LINUX_RESOURCE_ICON} is TeXforge's icon, a ${LINUX_RESOURCE_ICON_SIZE} px PNG (windows, About)`, size);
+  }
   check(!existsSync(path.join(resources, 'default_app.asar')), "Electron's default_app.asar is not shipped");
   check(!existsSync(path.join(resources, 'app')) && !existsSync(path.join(resources, 'app.asar.unpacked')), 'no unpacked app directory beside the archive');
   const notices = readFileSync(path.join(resources, 'NOTICES'), 'utf8');
@@ -154,6 +162,7 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   const want = [
     ...ENGINE_FILES.map((f) => `engine/${f}`),
     ...TOOL_FILES.map((f) => `tools/${f}`),
+    `tools/${BIBLIFY_FILE}`,
     ...METAFONT_FILES.map((f) => `tools/${f}`),
     ...TEXDIST_FILES.map((f) => `texdist/${f}`),
     ...XETEX_FILES.map((f) => `xetex/${f}`),
@@ -163,6 +172,9 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   ];
   const absent = want.filter((f) => !existsSync(path.join(tex, f)) || statSync(path.join(tex, f)).size === 0);
   check(absent.length === 0, `resources/${TEX_DIR} holds the engines, the tools, Ghostscript, texmf.cnf, ICU's data and their licences (${want.length} files)`, absent.join('\n'));
+  const biblify = path.join(tex, 'tools', BIBLIFY_FILE);
+  const biblifySha = existsSync(biblify) ? createHash('sha256').update(readFileSync(biblify)).digest('hex') : null;
+  check(biblifySha !== null && biblifySha === lockedBiblify(), `resources/${TEX_DIR}/tools/${BIBLIFY_FILE} is the module engines/SOURCES.lock pins`, `${biblifySha} vs ${lockedBiblify()}`);
   const extra = existsSync(tex) ? walk(tex).filter((f) => !want.includes(f.rel)).map((f) => f.rel) : [];
   check(extra.length === 0, `resources/${TEX_DIR} holds nothing else`, extra.slice(0, 20).join('\n'));
   const links = walk(dir).filter((f) => f.link);
@@ -311,6 +323,10 @@ function checkDeb(root: string, a: OtherArch, version: string): void {
   const field = (k: string) => new RegExp(`^${k}: (.*)$`, 'm').exec(control)?.[1] ?? '';
   const debArch = a === 'x64' ? 'amd64' : 'arm64';
   check(field('Package') === DEB_PACKAGE && field('Version') === version && field('Architecture') === debArch, `control: ${DEB_PACKAGE} ${version} ${debArch}`, control.trim());
+  // Depends: electron-builder's list and libgbm and ALSA, which a minimal Ubuntu lacks (other.ts DEB_DEPENDS)
+  const depends = field('Depends').split(',').map((d) => d.trim());
+  const lacking = DEB_DEPENDS.filter((d) => !depends.includes(d));
+  check(lacking.length === 0, `control: Depends has ${DEB_DEPENDS.length} packages, libgbm1 and ALSA among them`, `Depends: ${field('Depends')}${lacking.length ? `\nlacking: ${lacking.join(', ')}` : ''}`);
   const data = path.join(root, 'data');
   checkDesktopEntry(path.join(data, 'usr', 'share', 'applications', DESKTOP_NAME), `/opt/${PRODUCT_NAME}/${LINUX_EXECUTABLE} %U`);
   const icons = LINUX_ICON_SIZES.filter((s) => existsSync(path.join(data, 'usr', 'share', 'icons', 'hicolor', `${s}x${s}`, 'apps', `${LINUX_EXECUTABLE}.png`)));

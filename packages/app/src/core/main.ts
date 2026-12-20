@@ -12,7 +12,7 @@ import type { SessionMessage } from '@texforge/protocol';
 import type { CoreControl, CoreReport, SessionMemoryReport } from '../shared/core-control.ts';
 import { Connection } from './connection.ts';
 import { SendDedup } from './dedup.ts';
-import { sessionFactory } from './session-factory.ts';
+import { clearSavedTypesetting, sessionFactory, setSavedTypesetting } from './session-factory.ts';
 import { traceReceived, traceSent, tracing } from './trace.ts';
 
 const parentPort = process.parentPort;
@@ -81,6 +81,24 @@ parentPort.on('message', (event) => {
     port.start();
   } else if (control.type === 'disconnect') {
     void drop(control.id);
+  } else if (control.type === 'saved-typesetting') {
+    if (typeof control.enabled === 'boolean' && Number.isFinite(control.capBytes) && control.capBytes > 0) {
+      try {
+        setSavedTypesetting({ enabled: control.enabled, capBytes: control.capBytes });
+      } catch (e) {
+        console.log(`texforge core: saved typesetting: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  } else if (control.type === 'clear-saved-typesetting') {
+    try {
+      clearSavedTypesetting();
+    } catch (e) {
+      console.log(`texforge core: saved typesetting not cleared: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    report({ type: 'saved-typesetting-cleared' });
+  } else if (control.type === 'flush') {
+    // Quitting: every session closes now, and saves its typesetting as it does (a session's own dispose).
+    void Promise.all([...connections.keys()].map((id) => drop(id))).finally(() => report({ type: 'flushed' }));
   } else if (control.type === 'memory') {
     const sessions: SessionMemoryReport[] = [];
     for (const [id, c] of connections) {

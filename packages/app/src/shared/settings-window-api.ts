@@ -21,8 +21,11 @@ export type HelpPiece = { t: 'text'; text: string } | { t: 'code'; text: string 
  */
 export const PROJECT_ACTIONS = ['allow-programs', 'stop-programs'] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
+/** The Settings window's buttons: Saved Typesetting's Clear (the core removes every saved session). */
+export const SETTINGS_ACTIONS = ['clear-saved-typesetting'] as const;
+export type SettingsAction = (typeof SETTINGS_ACTIONS)[number];
 export interface FormAction {
-  id: ProjectAction;
+  id: ProjectAction | SettingsAction;
   label: string;
 }
 
@@ -87,12 +90,14 @@ export interface SettingsWindowApi {
   openFile(): void;
   /** Open the help at a section or heading. */
   openHelp(anchor: string): void;
+  /** Run one of `SETTINGS_ACTIONS`; done when it is (the form comes again). */
+  action(id: string): Promise<void>;
   close(): void;
   /** The settings changed (here, in a menu, or in the file by hand): the form again. */
   onModel(listener: (model: FormModel) => void): void;
 }
 
-export const SETTINGS_INVOKE = { state: 'settings-window:state', set: 'settings-window:set' } as const;
+export const SETTINGS_INVOKE = { state: 'settings-window:state', set: 'settings-window:set', action: 'settings-window:action' } as const;
 export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', close: 'settings-window:close' } as const;
 export const SETTINGS_EVENT = { model: 'settings-window:model' } as const;
 export const SETTINGS_PAGE = 'settings.html';

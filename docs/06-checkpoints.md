@@ -202,6 +202,22 @@ anyway in debug builds so that the equality tests stay strict (the store's
 After a restore the host state is rolled back to match
 (`05-vfs-and-journal.md` §3), and the instance's base is the target.
 
+**Into another instance** (2026-12-19; `copyInto`). A checkpoint copied
+into an instance the store does not manage (the defined names' side
+instance, docs/09 §7): no use stamp, no `lastRestore`, and a cold
+checkpoint is read (its root, then its sparse forms added) without being
+thawed, so the cap and the live instance see nothing. Into a new instance
+(`fresh`) the zero pages are skipped, since reading an untouched wasm page
+commits it (measured: a scan of the whole of XeTeX's memory cost 101 MB of
+resident size). A new instance is not all zeros, though: its module's data
+and what its start-up wrote are there, and a cold checkpoint's sparse forms
+are XORed over its root in the memory itself, so the pages that may hold
+them (`fresh.dirty`: the boot checkpoint's, made from the same module) are
+made zeros first. Without that, a checkpoint adopted from saved typesetting
+(cold over an empty root) came out as the data XORed with its pages, and
+the instance ran garbage. `nonzeroRuns` gives the pages that may hold
+anything, for a search that should not touch the rest.
+
 ## 5. Which checkpoints exist
 
 | Kind | Taken | Kept |
@@ -391,21 +407,100 @@ distance from the cursor, never `boot` or `preamble`) and calls `release`.
 
 ## 7. Persistence
 
-So that reopening a project is fast.
+So that reopening a document is fast: its pages live at once, and typing as
+quick as in a warm session.
 
-Written when the actor is idle and on close: the `boot` and `preamble`
-checkpoints and the checkpoint nearest before the cursor, serialized
-(page table, pages, zstd), with their host state and the journal up to each.
+**As built (2026-12-19), `core/src/persist/`.** What is saved is a whole
+session at rest, not a few checkpoints: every checkpoint the conductor holds,
+the timeline (journal, generation, overlay, host state, pages and their
+objects), the conductor's own state (preamble, spacing, rerun decision), and
+the world as the run read it (the project's and outside files' bytes, listings,
+failures, the clock). Saved when the session has been quiet for 3 s after it
+settled (`Conductor.persistable`: settled, no pass kept or waiting, no figure
+or DVI job out; never with full shell escape, whose programs may depend on
+more than the files they read), and when it closes (`Session.dispose`, so a closed tab, a
+closed window, a hidden document let go for memory, and the app quitting:
+main holds the quit until the core says every session is closed, 5 s at most).
+The state is captured at once (`state.ts`: a graph codec that keeps sharing,
+over `v8.serialize`, zstd); the checkpoints are then written one per idle
+slice, each as the store keeps it cold (`coldForm`: the XOR of its pages with
+its parent's, zstd; a keyframe against zero), in a file named by its SHA-256,
+so one written by an earlier save is not written again; the manifest last.
+Any change cancels the save; what it wrote stays for the next.
 
-On open, a persisted checkpoint is used only if it is **valid for the world
-as found**: the engine build hash, the format's hash and the tree fingerprint
-match, and every journal entry before it gets the same answer now
-(`05-vfs-and-journal.md` §4.1). Files are checked by content hash. A project
-that changed on disk since last time is handled like any other edit: the
-latest checkpoint that is still valid is the starting point.
+Where: `<data>/typeset-cache/<entry>/`, the entry the first 32 hex digits of
+SHA-256 of (project root, main file, engine): never in a project, never a path
+a document names. The manifest records the key, the state file and every
+checkpoint file with its size and SHA-256, and each checkpoint's parent; every
+file is written to a temporary name, synced and renamed. A file that does not
+check (hash, size, header, page order) means the entry is removed and the
+document typeset from the beginning. The cache is data TeXforge wrote itself,
+in the user's own data folder (mode 0700 folders, 0600 files): a checkpoint
+is a memory image of a WebAssembly instance, never taken from a project or
+another user.
+
+**The key** (`key.ts`) must match exactly, or the entry is not read: the state
+and cache formats; the code identity (a hash of core, engine-wasm, protocol
+and texdist's sources, or of the packaged `core.cjs`); the engine and its
+build (a hash of `tf<kind>.wasm`); a hash of the format's bytes; the tree's
+fingerprints, label and environment; the system fonts' fingerprint and font
+caches; the tool folder's identity; root, main file, build settings except the
+date, preview mode, the outside rule's home, aux options, and the platform.
+
+**Validity.** A key that matches only says the program and its inputs from
+outside are the same. On open the new VFS takes the saved world as what it
+has read (`Vfs.adoptWorld`: the project and outside trees seeded with the bytes
+the run read, the editor's unsaved buffers of that session counted as what was
+read), then compares it with the disk now exactly as for files changed by
+another program while a session runs (`outsideDiffers` over `adoptedPaths`,
+then `outsideChanged`: content, not times; a listing, a file looked for and
+not found, a read that failed, a tool's input). A different day calls
+`setClock`. The first journal entry that would be answered differently is the
+invalidation; the checkpoints before it are good, and the run goes on from the
+latest of them (`Conductor.adopt` delivers the pages before it, then
+`reapply`). Nothing invalid: the pages are delivered in a new epoch and the
+session is settled at once, with no pass run.
+
+**The date.** The app's date is `today` at local noon, so `\time` never
+differs within a day. The engines read the clock through `tf_ctl.now`,
+journalled (patch 0005), and `setNow` rewrites `\time`, `\day`, `\month`,
+`\year` and the PDF dates in a restored checkpoint taken before the first
+read. LaTeX's `\everyjob` (expl3) reads the clock right after boot, so on
+another day only `boot` precedes the first clock entry: the run goes again
+from `boot` with `setNow`, keeping the generation, so no extra passes run.
+Per-field tracking (which of the date's fields a run read, and expl3's
+`\c_sys_*` constants) would keep later checkpoints valid across days; not
+built.
+
+**Reading back.** The checkpoints go into the store cold, parents first
+(`adoptCold`, under a hidden empty keyframe), and the engine is a new instance
+held finished with no memory until one is restored (as LuaTeX's patch 0024
+expects). Restores thaw as for any cold checkpoint; when the session has
+nothing else to do it makes them raw again parents first (each then
+decompresses only its own pages), short of where the store would compress.
+The engine's measured speed is carried over, so a restore weighs a thaw
+against running from an earlier checkpoint as a warm session would.
+
+**Room.** 2 GiB for all documents together by default (the user's setting,
+256 MB to 100 GB), least recently used first; one document a quarter of it at
+most, its later checkpoints left out beyond it. Never an entry a session of
+the core is using, unless it is over its own cap.
 
 The cache directory is per user (`11-app-shell.md` §4), holds no source text
-other than what the memory images contain, and can be deleted at any time.
+other than what the memory images and the saved world contain, and can be
+deleted at any time (Settings → Saved Typesetting → Clear).
+
+Measured (M4 Max, `core/bench/saved-typesetting.ts`; cold = the format built
+and the engine compiled, as after the app's warm-up; the keystroke on the
+first page, sent at once when the open settles, or 3 s later when the
+checkpoints read back have been made raw):
+
+| document | engine | first page cold → read back | settled cold → read back | keystroke cold / read back at once / 3 s later | on disk | save (capture) |
+| --- | --- | --- | --- | --- | --- | --- |
+| article (6 pp.) | pdfLaTeX | 192 → 31 ms | 432 → 31 ms | 72 / 105 / 76 ms | 8.2 MiB | 110 (4) ms |
+| fontspec (2 pp.) | LuaLaTeX | 1570 → 99 ms | 1921 → 99 ms | 224 / 537 / 249 ms | 55.0 MiB | 624 (14) ms |
+| article-xelatex (6 pp.) | XeLaTeX | 545 → 56 ms | 918 → 57 ms | 84 / 236 / 95 ms | 23.2 MiB | 283 (11) ms |
+| book-300 (300 pp.) | pdfLaTeX | 305 → 144 ms | 7783 → 167 ms | 76 / 132 / 90 ms | 27.1 MiB | 490 (63) ms |
 
 The file (`serialize`): the magic `TFCKPT01`; a SHA-256 of everything after
 it; version, flags, byte length, page count and nonzero-page count; then zstd

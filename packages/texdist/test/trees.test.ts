@@ -12,7 +12,10 @@ import { formatByName, Kpse } from '../src/kpse.ts';
 import { builtinTreeDir } from '../src/mptikz.ts';
 import { kpsewhich } from '../src/shell/kpsewhich.ts';
 import { fontCacheEnv } from '../src/font-caches.ts';
-import { openTrees } from '../src/trees.ts';
+import { installationRoots, openTrees } from '../src/trees.ts';
+import { describeInstallation } from '../src/discover.ts';
+import { nodeHost } from '../src/platform.ts';
+import { Cnf } from '../src/cnf.ts';
 import type { TreeSet } from '../src/trees.ts';
 import { readUserTreeState, userTreeFingerprint, writeUserTreeState } from '../src/usertree.ts';
 import { texliveBin } from './support/fixtures.ts';
@@ -126,5 +129,91 @@ describe('the per-user tree', () => {
     fs.rmSync(dir, { recursive: true });
     const fresh = openTrees({ userTree: dir, prefer: 'builtin', builtinTree: builtin });
     expect(fresh.trees[1]!.fingerprint).not.toBe(trees.trees[1]!.fingerprint);
+  });
+});
+
+describe("Debian's layout: a tree's files linked into the system's var tree", () => {
+  // Debian and Ubuntu link a tree's ls-R and language.dat into TEXMFSYSVAR (/var/lib/texmf), outside
+  // TEXMFROOT. Made here with real files and links in a temporary folder, as Ubuntu 24.04 has them.
+  const deb = nodePath.join(tmp, 'deb');
+  const at = (...p: string[]) => nodePath.join(deb, ...p);
+  const lsR = (entries: Record<string, string[]>) =>
+    '% ls-R -- filename database for kpathsea; do not change this line.\n' +
+    Object.entries(entries).map(([dir, names]) => `${dir}:\n${names.join('\n')}\n`).join('\n');
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(nodePath.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  const link = (file: string, target: string) => {
+    fs.mkdirSync(nodePath.dirname(file), { recursive: true });
+    fs.symlinkSync(target, file);
+  };
+  const root = at('usr', 'share', 'texlive');
+  write(nodePath.join(root, 'texmf-dist', 'web2c', 'texmf.cnf'), [
+    'TEXMFROOT = $SELFAUTOPARENT',
+    'TEXMFDIST = $TEXMFROOT/texmf-dist',
+    'TEXMFMAIN = $TEXMFDIST',
+    `TEXMFDEBIAN = ${at('usr', 'share', 'texmf')}`,
+    `TEXMFLOCAL = ${at('usr', 'local', 'share', 'texmf')}`,
+    `TEXMFSYSVAR = ${at('var', 'lib', 'texmf')}`,
+    `TEXMFSYSCONFIG = ${at('etc', 'texmf')}`,
+    `TEXMFHOME = ${at('home', 'texmf')}`,
+    `TEXMFVAR = ${at('home', '.texlive2023', 'texmf-var')}`,
+    `TEXMFCONFIG = ${at('home', '.texlive2023', 'texmf-config')}`,
+    'TEXMF = {$TEXMFCONFIG,$TEXMFVAR,$TEXMFHOME,!!$TEXMFLOCAL,$TEXMFSYSCONFIG,!!$TEXMFSYSVAR,!!$TEXMFDEBIAN,!!$TEXMFDIST}',
+    'TEXINPUTS = .;$TEXMF/tex/{latex,generic,}//',
+    '',
+  ].join('\n'));
+  fs.mkdirSync(nodePath.join(root, 'bin', 'aarch64-linux'), { recursive: true });
+  // the real files: the distribution's own in its tree, the generated ones in the var tree
+  write(nodePath.join(root, 'texmf-dist', 'tex', 'latex', 'base', 'latex.ltx'), '% latex.ltx\n');
+  write(at('var', 'lib', 'texmf', 'ls-R-TEXLIVEDIST'), lsR({
+    './': ['ls-R', 'tex', 'web2c'],
+    './tex': ['generic', 'latex'],
+    './tex/generic': ['config'],
+    './tex/generic/config': ['language.dat'],
+    './tex/latex': ['base'],
+    './tex/latex/base': ['elsewhere.tex', 'home.tex', 'latex.ltx'],
+  }));
+  write(at('var', 'lib', 'texmf', 'tex', 'generic', 'config', 'language.dat'), 'english hyphen.tex\n');
+  write(at('var', 'lib', 'texmf', 'ls-R'), lsR({ './': ['ls-R', 'tex'] }));
+  for (const d of [at('etc', 'texmf'), at('usr', 'share', 'texmf'), at('usr', 'local', 'share', 'texmf'), at('home', 'texmf')]) fs.mkdirSync(d, { recursive: true });
+  write(at('elsewhere', 'secret.tex'), 'not a tree file\n');
+  write(at('home', 'texmf', 'mine.tex'), "the user's tree\n");
+  // the links, as Debian makes them; two more that must stay refused
+  link(nodePath.join(root, 'texmf-dist', 'ls-R'), at('var', 'lib', 'texmf', 'ls-R-TEXLIVEDIST'));
+  link(nodePath.join(root, 'texmf-dist', 'tex', 'generic', 'config', 'language.dat'), at('var', 'lib', 'texmf', 'tex', 'generic', 'config', 'language.dat'));
+  link(nodePath.join(root, 'texmf-dist', 'tex', 'latex', 'base', 'elsewhere.tex'), at('elsewhere', 'secret.tex'));
+  link(nodePath.join(root, 'texmf-dist', 'tex', 'latex', 'base', 'home.tex'), at('home', 'texmf', 'mine.tex'));
+
+  const host = nodeHost({ env: {}, allowRun: false });
+  const texlive = describeInstallation(host, nodePath.join(root, 'bin', 'aarch64-linux'), 'settings')!;
+  const trees = openTrees({ host, userTree: null, discovery: { kind: 'texlive', texlive, searched: [] } });
+
+  it("allows the installation's own trees, as its texmf.cnf names them, and nothing of the user's", () => {
+    expect(texlive.root).toBe(root);
+    const roots = installationRoots(host, texlive);
+    for (const p of [root, nodePath.join(root, 'texmf-dist'), at('var', 'lib', 'texmf'), at('etc', 'texmf'), at('usr', 'share', 'texmf'), at('usr', 'local', 'share', 'texmf')]) expect(roots).toContain(p);
+    for (const p of roots) expect(p.startsWith(at('home')) || p.startsWith(at('elsewhere'))).toBe(false);
+  });
+
+  it("reads the tree's ls-R and language.dat through their links, and finds latex.ltx", () => {
+    const dist = trees.trees.find((t) => t.role === 'dist')!;
+    expect(dist.hasLsR).toBe(true);
+    expect(new TextDecoder().decode(dist.source.read('ls-R')!)).toContain('latex.ltx');
+    expect(new TextDecoder().decode(dist.source.read('tex/generic/config/language.dat')!)).toBe('english hyphen.tex\n');
+    expect(kpseOver(trees).find('latex.ltx')).toEqual([`${dist.enginePath}/tex/latex/base/latex.ltx`]);
+  });
+
+  it('still refuses a link out of the installation, into the user\'s tree or anywhere else', () => {
+    const dist = trees.trees.find((t) => t.role === 'dist')!;
+    expect(dist.source.read('tex/latex/base/elsewhere.tex')).toBeNull();
+    expect(dist.source.read('tex/latex/base/home.tex')).toBeNull();
+    expect(kpseOver(trees).find('elsewhere.tex')).toEqual([]);
+  });
+
+  it('never allows a folder near the top, whatever texmf.cnf says', () => {
+    const shallow = { ...texlive, cnf: new Cnf().add('TEXMFSYSVAR = /var\nTEXMFSYSCONFIG = /\nTEXMFLOCAL = /usr\n'), trees: [] };
+    expect(installationRoots(host, shallow)).toEqual([root]);
   });
 });

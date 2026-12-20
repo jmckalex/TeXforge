@@ -41,6 +41,7 @@ import type { Destination } from '../objects/store.ts';
 import { outsideMessage, within } from '../vfs/outside.ts';
 import type { MissingFont } from '../host/metafont.ts';
 import { FontWork } from './font-work.ts';
+import type { FaceWork } from './face-work.ts';
 import { figureOfKey } from '../figures/figure-work.ts';
 import type { FigureWork } from '../figures/figure-work.ts';
 import type { CheckpointKind, DiagRecord, EngineHost, HostCheckpoint, HostTimeline, PageRecord } from '../host/engine-host.ts';
@@ -182,6 +183,12 @@ export interface ConductorOptions {
    */
   fonts?: FontWork | null;
   /**
+   * LuaLaTeX's faces made in a worker (face-work.ts): a run stopped at a face's missing cache
+   * (EngineHost `faceMiss`, which the session points here) waits for it, then goes again from
+   * before the miss. Absent or null: every face is built by the run.
+   */
+  faces?: FaceWork | null;
+  /**
    * TikZ's figures (figures/figure-work.ts, docs/19 §4): the jobs that answer figure requests,
    * stepped here; their landings applied as changes are; nothing settles while one is pending.
    */
@@ -274,9 +281,22 @@ export interface StepResult {
 }
 
 /** Open a project: when it started, when the engine was booted, when the first page shipped. */
+/** What `Conductor.persistState` gives: plain data. */
+export interface ConductorSaved {
+  /** `offset`: where the line began (bytes), so that an edit at its end is told (absent in older saves). */
+  readonly preamble: { path: string; line: number; offset?: number } | null;
+  readonly spacing: number;
+  readonly timeSpacing: number;
+  readonly toolDiags: ReadonlyArray<readonly [string, Diagnostic[]]>;
+  readonly decision: RerunDecision | null;
+  readonly everRead: readonly string[];
+}
+
 export interface OpenTiming {
   started: number;
   booted?: number;
+  /** A saved session was read back (persist/) in place of the boot, at this time. */
+  adopted?: number;
   firstPage?: number;
   settled?: number;
 }
@@ -319,6 +339,7 @@ export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | u
   out.page = d.page;
   out.order = d.order;
   if (d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog' || d.kind === 'crash') out.fatal = true;
+  if (d.context && d.context.length > 0) out.context = d.context;
   return out;
 }
 
@@ -401,7 +422,7 @@ export class Conductor {
     takes: { boot: 0, preamble: 0, page: 0, time: 0, line: 0, edit: 0 } as Record<CheckpointKind, number>,
   };
 
-  readonly #o: Required<Omit<ConductorOptions, 'host' | 'emit' | 'delivered' | 'repositioning' | 'epoch' | 'auxUseCapacity' | 'dvi' | 'fonts' | 'figures'>>;
+  readonly #o: Required<Omit<ConductorOptions, 'host' | 'emit' | 'delivered' | 'repositioning' | 'epoch' | 'auxUseCapacity' | 'dvi' | 'fonts' | 'faces' | 'figures'>>;
   readonly #emit: ConductorOptions['emit'];
   readonly #delivered: ConductorOptions['delivered'];
   readonly #repositioning: ConductorOptions['repositioning'];
@@ -419,6 +440,8 @@ export class Conductor {
   #stops: Stop[] = [];
   /** The engine should run on: a run toward a target, a tail, a pass. */
   #running = false;
+  /** A run stopped for a face's cache made elsewhere (face-work.ts): when it is made, run again from this journal index. */
+  #faceWait: { index: number; made: Promise<boolean> } | null = null;
   /** A slice built a cache file: run again from this journal index (EngineHost.cacheInvalidation). */
   #cacheRoll: number | null = null;
   /** The current run's end has been through the rerun loop (or the run is dead). */
@@ -440,7 +463,11 @@ export class Conductor {
   #emittedDiags = 0;
   #emittedKey = '[]';
   /** Where `\begin{document}` is: a project file (engine path) and its line, or null. */
-  #preamble: { path: string; line: number } | null = null;
+  /**
+   * Where `\begin{document}` is (its line, and the byte offset the line begins at): sought by the
+   * watch, and while there is a preamble checkpoint, the place it was taken at.
+   */
+  #preamble: { path: string; line: number; offset?: number } | null = null;
   #watching = false;
   /** What each tool said when it last ran (kind 'tool' diagnostics), by tool. */
   readonly #toolDiags = new Map<string, Diagnostic[]>();
@@ -509,9 +536,12 @@ export class Conductor {
   /** The project files (FileIds) each page's conversion read, and those a change since the last epoch touched. */
   readonly #clientReads = new Map<number, string[]>();
   #dviChanged: string[] = [];
+  /** At the epoch a saved session is read back in: the pages to ask for (adopt). */
+  #dviLimit: number | null = null;
   readonly #dviDiags = new Map<number, Array<Diagnostic & { font?: MissingFont }>>();
   /** Fonts made from Metafont (font-work.ts), and what to do once they are made if nothing changed. */
   readonly #fonts: FontWork | null;
+  readonly #faces: FaceWork | null;
   #afterFonts: (() => void) | null = null;
   /** TikZ's figures (figure-work.ts). */
   readonly #figures: FigureWork | null;
@@ -553,6 +583,7 @@ export class Conductor {
     this.open = { started: this.host.clock.now() };
     this.#dvi = this.host.preview && this.host.output === 'dvi' ? (o.dvi ?? null) : null;
     this.#fonts = o.fonts ?? null;
+    this.#faces = o.faces ?? null;
     this.#figures = o.figures ?? null;
     if (this.host.preview && this.host.output === 'dvi' && !this.#dvi) throw new Error('the latex route needs a page converter in preview mode');
   }
@@ -658,6 +689,104 @@ export class Conductor {
     this.#dvi?.clear();
   }
 
+  // ------------------------------------------------------------------ saved sessions (persist/)
+
+  /**
+   * Whether the session is at rest in a state persist/ can write and read back (docs/06 §7):
+   * settled in this epoch with the run finished, nothing pending or running, no rerun pass kept or
+   * waiting, no font, figure or page conversion being made, and the store holding this timeline's
+   * checkpoints only.
+   */
+  get persistable(): boolean {
+    if (this.#disposed || this.phase !== 'settled' || !this.quiet || this.#kept || this.#waiting || this.#cacheRoll !== null || this.#citePage) return false;
+    if (this.host.status !== 'finished' || this.#fonts?.busy) return false;
+    const fw = this.#figures;
+    if (fw && (fw.busy || fw.hasJobs || fw.landedCount > 0 || fw.orphanCount > 0 || fw.failedCount > 0 || fw.madeResults().length > 0)) return false;
+    if (this.#dvi && (this.#dvi.jobs.length > 0 || this.#dviFinal)) return false;
+    const ids = new Set(this.checkpoints.map((c) => c.id));
+    for (const id of this.host.store.ids()) if (!ids.has(id)) return false;
+    return true;
+  }
+
+  /**
+   * The host's VFS has noted a change itself (a saved session read back, with a file changed since
+   * or another day: Session.#adopt): applied at the next step, as an empty batch of edits is.
+   */
+  reapply(): void {
+    this.#lastReceived = this.clock.now();
+    this.#pending.push({ changes: [], received: this.#lastReceived });
+  }
+
+  /** The conductor's part of a saved session: plain data (persist/). */
+  persistState(): ConductorSaved {
+    return {
+      preamble: this.#preamble,
+      spacing: this.#spacing,
+      timeSpacing: this.#timeSpacing,
+      toolDiags: [...this.#toolDiags],
+      decision: this.decisions.at(-1) ?? null,
+      everRead: [...this.#everRead],
+    };
+  }
+
+  /**
+   * A saved session read back (persist/), in place of the boot: the host has adopted its timeline
+   * (EngineHost.adopt) and `checkpoints` are in its store. A new epoch begins with the pages before
+   * `o.upTo`, their resources and Sync. With `o.settle` (nothing the saved run read has changed),
+   * the destinations, the diagnostics and the settled status follow, as at the end of a run; without,
+   * the caller has noted what changed, and the next step applies it and runs from the latest
+   * checkpoint before it, as for any change.
+   */
+  adopt(s: ConductorSaved, checkpoints: readonly HostCheckpoint[], o: { settle: boolean; upTo: number }): void {
+    const host = this.host;
+    this.checkpoints.length = 0;
+    this.checkpoints.push(...checkpoints);
+    this.#preamble = s.preamble;
+    this.#spacing = s.spacing;
+    this.#timeSpacing = s.timeSpacing;
+    this.#toolDiags.clear();
+    for (const [k, v] of s.toolDiags) this.#toolDiags.set(k, v);
+    if (s.decision) this.decisions.push(s.decision);
+    for (const f of s.everRead) this.#everRead.add(f);
+    this.#stops = [];
+    this.#toPlace = null;
+    this.#target = null;
+    this.#running = false;
+    this.#runDecided = true;
+    this.#watching = false;
+    this.#storeSeen = 0;
+    this.open.adopted = this.clock.now();
+    this.open.booted ??= this.open.adopted;
+    const count = host.preview && !this.#dvi ? host.objects.pageCount : host.pages.length;
+    const upTo = Math.max(0, Math.min(o.upTo, count));
+    if (this.#dvi) this.#dviLimit = upTo;
+    this.#newEpoch(0);
+    if (this.#dvi) {
+      // The `latex` route: the pages are converted again (#newEpoch asked for them).
+    } else if (host.preview) {
+      const ch = host.objects.takeChanges();
+      if (ch.resources) this.#emit(ch.resources, ch.resources.objects.map((x) => x.bytes.buffer as ArrayBuffer));
+      // (A page keeps the epoch it was shipped in, the saved session's: sent in this one.)
+      for (let k = 0; k < upTo; k++) {
+        this.#emitPage(k, this.epoch);
+        this.deliveredUpTo = k + 1;
+      }
+      this.#storeSeen = host.objects.pageCount;
+    } else {
+      for (let k = 0; k < upTo; k++) {
+        this.#emitFilePage(k);
+        this.deliveredUpTo = k + 1;
+      }
+    }
+    if (upTo > 0) this.open.firstPage ??= this.clock.now();
+    if (!o.settle) {
+      this.phase = 'typesetting';
+      return;
+    }
+    if (host.preview && !this.#dvi) this.#emitDestinations();
+    this.#settled(s.decision ?? undefined);
+  }
+
   // ------------------------------------------------------------------ the step
 
   async step(): Promise<StepResult> {
@@ -684,6 +813,15 @@ export class Conductor {
     }
     if (host.status === 'none') {
       await this.#boot();
+      return { busy: true };
+    }
+    if (this.#faceWait) {
+      // Only this session waits: the face is made in a worker (face-work.ts).
+      const w = this.#faceWait;
+      await w.made;
+      this.#faceWait = null;
+      if (this.#disposed) return { busy: false };
+      await this.#rerunWarm(w.index);
       return { busy: true };
     }
     if (this.#cacheRoll !== null) {
@@ -772,10 +910,10 @@ export class Conductor {
    * file is a wrapper (corpus/includeonly/full.tex). A guess that is wrong costs only the watch:
    * the line is never reached and the first pass's edit point serves instead.
    */
-  #findPreamble(): { path: string; line: number } | null {
+  #findPreamble(): { path: string; line: number; offset: number } | null {
     const project = this.host.vfs.project;
     const seen = new Set<string>();
-    const look = (file: string, depth: number): { path: string; line: number } | null => {
+    const look = (file: string, depth: number): { path: string; line: number; offset: number } | null => {
       if (seen.has(file)) return null;
       seen.add(file);
       const c = project.file(file);
@@ -785,7 +923,7 @@ export class Conductor {
       if (i >= 0) {
         let n = 1;
         for (let k = 0; k < i; k++) if (text.charCodeAt(k) === 10) n++;
-        return { path: `/p/${file}`, line: n };
+        return { path: `/p/${file}`, line: n, offset: i };
       }
       if (depth >= 3) return null;
       const re = /^[^%\n]*?\\(?:input|include)\s*(?:\{([^}\s]+)\}|([^\s{}\\%]+))/gm;
@@ -894,6 +1032,13 @@ export class Conductor {
       // Ahead of the engine: nothing it has read changed, so the pages it shipped stay current.
       // After an abandoned pass, the engine is again as the finished run left it (#startPass).
       if (abandoned) host.restoreMemory();
+      // The line `\begin{document}` is on may have moved with the edit, ahead of the engine (an
+      // edit while it boots): the preamble checkpoint is watched for where it is now.
+      if (this.#watching) {
+        this.#preamble = this.#findPreamble();
+        this.#watching = this.#preamble !== null;
+        host.watch = this.#watching;
+      }
       this.#newEpoch(host.pages.length);
       timing.restored = now;
       if (host.status === 'ready') {
@@ -1054,6 +1199,15 @@ export class Conductor {
     this.#target = t;
   }
 
+  /** Whether the line the preamble checkpoint was taken before still begins with `\begin{document}` (unknown: yes). */
+  #stillPreamble(): boolean {
+    const t = this.#preamble;
+    if (t?.offset === undefined) return true;
+    const c = this.host.vfs.project.file(t.path.slice('/p/'.length));
+    if (!c) return false;
+    return /^[ \t]*\\begin\{document\}/.test(new TextDecoder('latin1').decode(c.bytes.subarray(t.offset, t.offset + 64)));
+  }
+
   #afterRestore(cp: HostCheckpoint): void {
     this.#storeSeen = cp.pages;
     this.#auxSeen = new Map();
@@ -1062,7 +1216,20 @@ export class Conductor {
     this.#citeTried = '';
     this.#citePage = null;
     this.#sinceCheckpointMs = 0;
-    if (this.#watching && this.checkpoints.some((c) => c.kind === 'preamble')) this.#watching = false;
+    // Restored to the preamble checkpoint by an edit at its own line (text added at the end of the
+    // preamble): it is a good checkpoint still, but no longer just before `\begin{document}`. It
+    // becomes an ordinary one, and the preamble's is watched for again below.
+    if (cp.kind === 'preamble' && !this.#stillPreamble()) cp.kind = 'line';
+    if (this.checkpoints.some((c) => c.kind === 'preamble')) this.#watching = false;
+    else if (this.#o.watchPreamble && cp.pages === 0) {
+      // No preamble checkpoint (an edit before it took it away, or came before the first run
+      // reached it), restored to before the first page: watched for at the line the text as it
+      // is now puts `\begin{document}` on, so that the preamble that typesets now has one where
+      // it belongs (the defined names are read from it: names/session-names.ts). Restored past
+      // the line, the first page ends the watch, as at boot.
+      this.#preamble = this.#findPreamble();
+      this.#watching = this.#preamble !== null;
+    }
     this.host.watch = this.#watching;
   }
 
@@ -1444,6 +1611,17 @@ export class Conductor {
     if (stop) n = Math.max(1, Math.min(n, stop.clock - host.clockNow));
     const watchFor = this.#watching && this.#preamble ? this.#preamble : undefined;
     const r = host.slice(n, watchFor);
+    const face = host.takeFaceStop();
+    if (face) {
+      // The run stopped before luaotfload built a face's cache (face-work.ts): nothing of this
+      // slice is used; once a worker has made it, the run goes again from before the miss (or
+      // from before a cache this slice did build, if that came first).
+      const request = this.#faces?.wants(face.face, face.file) ?? null;
+      const built = host.cacheInvalidation;
+      host.clearCacheInvalidation();
+      this.#faceWait = { index: built === null ? face.index : Math.min(built, face.index), made: request ? this.#faces!.make(request) : Promise.resolve(false) };
+      return;
+    }
     if (host.cacheInvalidation !== null) {
       // Nothing of this slice is used: the run is taken again from before the cache was built.
       this.#cacheRoll = host.cacheInvalidation;
@@ -2344,7 +2522,11 @@ export class Conductor {
     const d = this.#dvi!;
     const host = this.host;
     const capture = (i: number) => ({ versions: this.#versions(), sync: host.sync.pageSync(i) ?? null });
-    if (epoch) d.reconcile(host.pages, this.deliveredUpTo, capture);
+    // A saved session read back whose later pages are stale (#adopt): only those before are asked for.
+    const limit = this.#dviLimit;
+    this.#dviLimit = null;
+    if (epoch && limit !== null) d.reconcile(host.pages.slice(0, limit), this.deliveredUpTo, capture);
+    else if (epoch) d.reconcile(host.pages, this.deliveredUpTo, capture);
     else d.extend(host.pages, this.deliveredUpTo, capture);
     this.#flushDvi();
   }

@@ -689,8 +689,9 @@ A tool is a function from input files to output files, run between passes.
 
 | Tool | Runs when | Reads | Writes |
 | --- | --- | --- | --- |
-| BibTeX (`bibtex.wasm`) | the `\citation`, `\bibdata` and `\bibstyle` lines of the `.aux` files, or any `.bib` or `.bst` it read, changed | `.aux`, `.bib`, `.bst` | `.bbl`, `.blg` |
-| biber (native) | the `.bcf` or a `.bib` changed | `.bcf`, `.bib` | `.bbl`, `.blg` |
+| BibTeX (biblify; `bibtex.wasm` for one release) | the `\citation`, `\bibdata` and `\bibstyle` lines of the `.aux` files, or any `.bib` or `.bst` it read, changed | `.aux`, `.bib`, `.bst` | `.bbl`, `.blg` |
+| biber (biblify; native when the project chooses it) | the `.bcf` or a `.bib` changed | `.bcf`, `.bib` | `.bbl`, `.blg` |
+| CSL (biblify, `citeproc`) | the `\csl@aux@…` lines of the `.aux` files, or a data file, style or locale it read, changed | `.aux`, `.bib`/`.json`/`.yaml`, `.csl`, locale `.xml` | `.bbl` |
 | makeindex (`makeindex.wasm`) | the `.idx` changed (also `.glo`, `.nlo` with their styles) | `.idx`, `.ist` | `.ind`, `.ilg` |
 | others | a shell-escape request recorded in the journal (`10-tex-distribution.md` §6) | as recorded | as recorded |
 | TikZ figure jobs | a figure request with no valid result (`19-tikz-externalisation.md` §4) | the world as the run saw it at the request | `<N>.pdf`, `<N>.dpth`, into the overlay when the request is asked again |
@@ -699,8 +700,9 @@ While a figure request is pending, the candidate generation leaves out the
 figure's `.md5` (`Vfs.candidateOutputs`), and nothing settles until no
 request is pending (`19` §4.6).
 
-Which bibliography tool: `biber` if a `.bcf` is written, else BibTeX if the
-`.aux` has `\bibdata`. The project file can force either or neither.
+Which bibliography tool: `biber` if a `.bcf` is written, else CSL if the
+`.aux` has the citation-style-language package's lines, else BibTeX if it has
+`\bibdata`. The project file can force BibTeX, biber or none.
 
 BibTeX runs on the job's `.aux` and, as latexmk does, on each further `.aux`
 the run wrote (its transcript's `\openoutN = `name.aux'.` lines) that has a
@@ -709,6 +711,23 @@ the run wrote (its transcript's `\openoutN = `name.aux'.` lines) that has a
 write one, and read its `.bbl`. The early run of §6 "Citations" has the
 transcript so far: multibib's files, opened in the preamble, are in it; one
 opened after the citation (a later bibunit) is run at the run's end.
+
+makeindex runs on the job's `.idx`, each glossary the `.aux` declares, the
+nomencl list, and each further index the transcript names ("Writing index
+file names.idx", as latexmk finds imakeidx's). An index gets the options the
+document gives makeindex for it (`-s` with a plain file name, `-l`, `-c`,
+`-g`, `-r`), read from the transcript: imakeidx's own run through shell
+escape (`runsystem(makeindex -s mystyle doc.idx)...`) or, with shell escape
+off, its "Remember to run … `makeindex -s mystyle doc.idx'" warning, so that
+the `.ind` is the one its own run makes. The project's style for the main
+index (`BuildSettings.indexStyle`, `[build] index-style`) replaces the
+document's `-s`, here and in the shell-escape runner, which gives it to
+imakeidx's own run on `<job>.idx` when makeindex would find it, since the
+document reads that `.ind` at once. It is found as makeindex finds a style:
+the project, then the trees, `.ist` added to a bare name. When it is
+nowhere, the index is made as the document asks, with an error naming the
+file and the setting. The fingerprint has the style file's content when it
+is in the project, so an edit to it runs makeindex again.
 
 A tool's inputs are fingerprinted the way latexmk does it: the lines of the
 `.aux` that matter to BibTeX, not the whole file, so that a moved page number
@@ -780,9 +799,16 @@ earlier state that has since been restored), throws: it would resume an
 engine state no clean run could reach.
 
 `HostState` is the host half of a checkpoint; the checkpoint store holds the
-memory half (`06-checkpoints.md`). It is small: a few kilobytes. In M2 it
-holds references to the overlay's in-memory streams; serializing it for
-persistence is M11's.
+memory half (`06-checkpoints.md`). It is small: a few kilobytes. It holds
+references to the overlay's in-memory streams; saved typesetting
+(`core/src/persist/state.ts`, `06-checkpoints.md` §7) writes it with the rest
+of the timeline, keeping those references shared, and a stream only up to the
+longest length a mark can come back to. The VFS's side is `persistWorld`
+(what the run read, project and outside: bytes, listings, failures, kinds;
+the editor's buffers merged in as what was read), `adoptWorld` (a new VFS,
+unused, takes it as read) and `adoptedPaths` (what to compare with the disk
+now: `outsideDiffers`, then `outsideChanged`, as for a change made by another
+program, §4.1).
 
 ## 9. Tests without an engine
 

@@ -7,7 +7,10 @@
  *   across; the file list's open folders;
  *   a tab whose file was deleted while the project was closed is left out without a word;
  *   the pages the last session settled on are in the preview before the new session sends its
- *   first page, marked, stale, and replaced (the page count never drops), the mark gone after.
+ *   first page, marked, stale, and replaced (the page count never drops), the mark gone after
+ *   (with saved typesetting off, so that the new session typesets from the beginning);
+ *   saved typesetting (help 11-projects, "Saved typesetting"): saved on quitting, read back when
+ *   the project opens again, its pages live at once with no run, and a keystroke updates them.
  *
  *   npm run e2e:restore -w @texforge/app
  */
@@ -60,11 +63,11 @@ type Place = { page: number; x: number; y: number };
 /** Where the preview is: the page at its top (from 0), and the view's top left on it in points. */
 const place = (p: Page): Promise<Place | null> => viewer(p, 'const c = v.controller.place; return c && { page: c.index, x: c.x, y: c.y };');
 
-async function launch(): Promise<App> {
+async function launch(saved = true): Promise<App> {
   const app = await App.launch({
     userData,
     warmFormats: true,
-    settings: { editor: { autosave: 'off', wrap: { mode: 'off', column: 80 } }, ui: { theme: 'light' } },
+    settings: { editor: { autosave: 'off', wrap: { mode: 'off', column: 80 } }, ui: { theme: 'light' }, savedTypesetting: { enabled: saved } },
   });
   return app;
 }
@@ -215,7 +218,8 @@ test('the last session’s pages are shown before the new session’s first page
   await a.close();
   a = null;
 
-  a = await launch();
+  // saved typesetting off: the new session typesets from the beginning, and the last session's pages are what is read meanwhile
+  a = await launch(false);
   const p = a.page;
   // the page count, sampled from before the project opens: it never drops below the document's
   await p.waitForSelector('[data-testid="viewer"]', { state: 'attached' });
@@ -260,4 +264,57 @@ test('the last session’s pages are shown before the new session’s first page
   const after = samples.filter((s) => s.at >= seen.at);
   assert.ok(after.length > 0);
   assert.equal(Math.min(...after.map((s) => s.count)), PAGES, 'the page count never dropped');
+});
+
+/** The saved typesetting's entries: folders with a manifest, in the data folder (userData on a Mac). */
+const savedEntries = async (): Promise<string[]> => {
+  const dir = path.join(userData, 'typeset-cache');
+  const out: string[] = [];
+  for (const n of await readdir(dir).catch(() => [] as string[])) if ((await readdir(path.join(dir, n)).catch(() => [] as string[])).includes('manifest.json')) out.push(n);
+  return out;
+};
+
+test('saved typesetting: saved as the app quits, read back as the project opens, its pages live at once, and a keystroke updates them', async () => {
+  assert.ok(a, 'the test before ran');
+  await a.close();
+  a = null;
+  // a session with saved typesetting on, closed by quitting: saved as it closes
+  a = await launch();
+  await openProject(a);
+  await settled(a);
+  await a.close();
+  a = null;
+  assert.equal((await savedEntries()).length, 1, 'one document saved');
+
+  a = await launch();
+  const p = a.page;
+  const from = await a.logLength();
+  await openProject(a);
+  await settled(a, from);
+  const log = await a.log(from);
+  const open = log.find((r) => r.dir === 'out' && r.type === 'open');
+  const firstPage = log.find((r) => r.dir === 'in' && r.type === 'page');
+  const settledAt = log.find((r) => r.dir === 'in' && r.type === 'status' && (r.m as { phase?: string }).phase === 'settled');
+  assert.ok(open && firstPage && settledAt);
+  // read back: no run, the pages and then settled; every page once
+  const before = log.filter((r) => r.at <= settledAt.at);
+  assert.deepEqual(before.filter((r) => r.dir === 'in' && r.type === 'status').map((r) => (r.m as { phase: string }).phase).filter((ph) => ph !== 'booting'), ['settled'], 'no typesetting before the pages');
+  assert.equal(before.filter((r) => r.dir === 'in' && r.type === 'page').length, PAGES, 'each page once');
+  console.log(`# read back: the first live page ${Math.round(firstPage.at - open.at)} ms after the open, settled ${Math.round(settledAt.at - open.at)} ms after it`);
+  assert.equal(await p.getByTestId('status-phase').first().getAttribute('data-phase'), 'settled');
+  await waitUntil('the mark gone', async () => (await p.getByTestId('last-session').getAttribute('hidden')) !== null, 15_000);
+
+  // a keystroke at once: its page comes, and the run settles again with every page
+  await waitUntil('chapters/one.tex in the editor', async () => (await probe(p, (ed) => ed.file()).catch(() => null)) === 'chapters/one.tex', 30_000);
+  const k = await a.logLength();
+  await p.getByTestId('editor-text').focus();
+  await probe(p, (ed) => ed.select(ed.pos(2, 0)));
+  await p.keyboard.type('Typed after reopening. ');
+  await waitUntil('the edited page', async () => (await a!.log(k)).some((r) => r.dir === 'in' && r.type === 'page'), 30_000);
+  await settled(a, k);
+  const typed = await a.log(k);
+  const edit = typed.find((r) => r.dir === 'out' && r.type === 'files');
+  const page = typed.find((r) => r.dir === 'in' && r.type === 'page');
+  assert.ok(edit && page);
+  console.log(`# a keystroke after reading back: its page ${Math.round(page.at - edit.at)} ms later`);
 });

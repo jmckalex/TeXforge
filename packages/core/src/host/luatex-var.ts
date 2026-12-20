@@ -34,10 +34,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DiskSource, DiskStat, WritableDisk } from '../vfs/disk.ts';
 import { MemoryDisk, NodeDisk } from '../vfs/disk.ts';
-import { EngineHost } from './engine-host.ts';
+import { EngineHost, FACE_CACHE_PATH } from './engine-host.ts';
 import type { DiagRecord } from './engine-host.ts';
 import type { SessionResources } from './resources.ts';
 import type { TexTree } from './tree.ts';
+import { atFormatBase, formatTreeOf } from './tree.ts';
 
 /** Bump when the layout or the configuration changes. */
 export const LUATEX_VAR_VERSION = 1;
@@ -72,10 +73,11 @@ export function baseFingerprint(tree: Pick<TexTree, 'fingerprint'>): string {
 
 /**
  * Where a tree's cache tree is: `<data>/texmf-var/luatex/<key>`, keyed by tfluatex's build and the
- * trees (with or without formats mounted: the same directory).
+ * trees (with or without formats mounted: the same directory; at any shell-escape level: the
+ * default level's, `TexTree.formatBase`).
  */
-export function luaVarDir(resources: Pick<SessionResources, 'dataDir'>, tree: Pick<TexTree, 'fingerprint'>, buildId: string): string {
-  const key = createHash('sha256').update(`texforge-luatex-var ${LUATEX_VAR_VERSION}\n${buildId}\n${baseFingerprint(tree)}\n`).digest('hex').slice(0, 32);
+export function luaVarDir(resources: Pick<SessionResources, 'dataDir'>, tree: Pick<TexTree, 'fingerprint' | 'formatBase'>, buildId: string): string {
+  const key = createHash('sha256').update(`texforge-luatex-var ${LUATEX_VAR_VERSION}\n${buildId}\n${baseFingerprint(tree.formatBase ?? tree)}\n`).digest('hex').slice(0, 32);
   return path.join(resources.dataDir, 'texmf-var', 'luatex', key);
 }
 
@@ -134,10 +136,93 @@ export function luaVarState(dir: string, fonts: string | null): 'ready' | 'unsee
   return fonts !== null && m.fonts !== fonts ? 'fonts-changed' : 'ready';
 }
 
+/**
+ * What a face's cache is made from: luaotfload's `otf.load(file, sub, instance)`, whose cache is
+ * `fonts/otl/<face>.luc` with `face` = cleanname(the file's name without its suffixes, then `-sub`).
+ */
+export interface FaceRequest {
+  /** The cache's name. */
+  face: string;
+  /** The font file, an engine path (`/t/3/fonts/opentype/…/EBGaramond-Regular.otf`). */
+  file: string;
+  /** The face in a collection (a `.ttc`'s index), or null for a font file of one face. */
+  sub: number | null;
+}
+
+/** luaotfload's `containers.cleanname`: ASCII lower case, every run of other than letters, digits and bytes from 128 one `-`. */
+export function luaCleanName(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase()).replace(/[^A-Za-z0-9\u0080-\uffff]+/g, '-');
+}
+
+/** A font program luaotfload loads (OpenType, TrueType, their collections). */
+export const FACE_FILE = /\.(otf|ttf|ttc|otc|dfont)$/i;
+
+/**
+ * The request a missing cache `face` was looked for by, from the font file `otf.load` looked at
+ * just before (`lfs.attributes(filename)`, then the cache): null when the face is not that file's
+ * (or names an instance of a variable font, which is not made elsewhere).
+ */
+export function faceRequest(face: string, file: string | null): FaceRequest | null {
+  if (!file || !FACE_FILE.test(file)) return null;
+  // `file.removesuffix` twice: of the path, then of its base name (otf.load).
+  const drop = (n: string): string => n.replace(/\.[^./]+$/, '');
+  const base = drop(file).split('/').pop() ?? '';
+  const name = luaCleanName(drop(base));
+  if (face === name) return { face, file, sub: null };
+  const sub = face.startsWith(`${name}-`) ? face.slice(name.length + 1) : null;
+  if (sub !== null && /^(?:0|[1-9]\d{0,4})$/.test(sub) && /\.(ttc|otc|dfont)$/i.test(file)) return { face, file, sub: Number(sub) };
+  return null;
+}
+
+/**
+ * Make the caches of `faces` in the cache tree `dir`, as the runs that load them would (prepare's
+ * worker: luaotfload's own `otf.load`, the session's configuration and clock), so that a session's
+ * run never builds one in the thread that serves every window. Returns the faces whose cache file
+ * is there afterwards.
+ */
+export async function buildLuaFaces(o: { tree: TexTree; dir: string; engineDir: string; now: number; faces: FaceRequest[] }): Promise<string[]> {
+  const lua =
+    '-- TeXforge (packages/core/src/host/luatex-var.ts): the caches of these faces, as their first run would make them\n' +
+    'local otf = fonts and fonts.handlers and fonts.handlers.otf\n' +
+    'if not otf or not otf.load then texio.write_nl("term and log", "TeXforge: no luaotfload") return end\n' +
+    o.faces
+      .map((f) => `do local ok, err = pcall(otf.load, ${luaString(f.file)}, ${f.sub === null ? 'false' : String(f.sub)}, nil) if not ok then texio.write_nl("term and log", "TeXforge: " .. tostring(err)) end end`)
+      .join('\n') +
+    '\n';
+  const host = new EngineHost({
+    project: new MemoryDisk({ 'texforge-faces.tex': FACES_DOC, 'texforge-faces.lua': lua }),
+    main: 'texforge-faces.tex',
+    now: o.now,
+    tree: o.tree,
+    format: 'lualatex',
+    cache: luaVarDisk(o.dir),
+    preview: false,
+    engineDir: o.engineDir,
+    pollLimit: 10_000_000,
+  });
+  try {
+    await host.boot();
+    while (host.status === 'ready') host.slice(1 << 20);
+  } finally {
+    host.dispose();
+  }
+  const otl = path.join(o.dir, 'texmf-var', 'luatex-cache', 'generic', 'fonts', 'otl');
+  return o.faces.filter((f) => fs.existsSync(path.join(otl, `${f.face}.luc`))).map((f) => f.face);
+}
+
+/** A Lua string literal (a long bracket no file name closes). */
+function luaString(s: string): string {
+  let eq = '';
+  while (s.includes(`]${eq}]`)) eq += '=';
+  return `[${eq}[${s}]${eq}]`;
+}
+
+/** The document `buildLuaFaces` runs: LaTeX has loaded luaotfload by `\begin{document}`. */
+const FACES_DOC = '\\documentclass{article}\n\\begin{document}\n\\directlua{dofile("texforge-faces.lua")}\n\\end{document}\n';
+
 /** What a cache miss means: luaotfload is about to build its names database or a face's cache. */
 export type CacheMiss = { what: 'names' } | { what: 'font'; face: string };
 
-const FONT_CACHE = /^texmf-var\/luatex-cache\/generic\/fonts\/otl\/([^/]+)\.luc$/;
 const NAMES = /^texmf-var\/luatex-cache\/generic\/names\/luaotfload-names\.lu[ac]/;
 
 /** A cache miss's description for the status line. */
@@ -164,7 +249,7 @@ export class CacheWatch implements WritableDisk {
 
   #miss(rel: string): void {
     if (!this.onMiss) return;
-    const f = FONT_CACHE.exec(rel);
+    const f = FACE_CACHE_PATH.exec(rel);
     const m: CacheMiss | null = f ? { what: 'font', face: f[1]! } : NAMES.test(rel) ? { what: 'names' } : null;
     if (!m) return;
     const key = m.what === 'font' ? m.face : 'names';
@@ -237,6 +322,34 @@ export const REFRESH_DOC = SEED_DOC.replace(
     'else texio.write_nl("term and log", "TeXforge: this luaotfload cannot update its font name database") end}\n\\begin{document}',
 );
 
+/** Whether the cache tree in `dir` holds luaotfload's names database (any of the forms it saves). */
+export function namesDatabaseIn(dir: string): boolean {
+  const names = path.join(dir, 'texmf-var', 'luatex-cache', 'generic', 'names');
+  return ['luaotfload-names.luc', 'luaotfload-names.lua', 'luaotfload-names.luc.gz', 'luaotfload-names.lua.gz'].some((f) => fs.existsSync(path.join(names, f)));
+}
+
+/** luaotfload's version, from the line ltluatex logs for it ("Lua module: luaotfload 2023-08-31 3.26 …"; ltluatex adds the "v" from LaTeX 2024). */
+export function luaotfloadVersionOf(log: string): string | null {
+  return /Lua module: luaotfload \S+ v?(\d+\.\d+)/.exec(log)?.[1] ?? null;
+}
+
+/** The first luaotfload that scans font folders under LuaTeX 1.18 and later (its NEWS: "Compatibility with luatex 1.18"). */
+export const LUAOTFLOAD_FIRST_COMPATIBLE = '3.27';
+
+/**
+ * Why seeding saved no names database. Found on Ubuntu and Debian: luaotfload before 3.27 (TeX
+ * Live 2023 and earlier) resolves each font folder with lfs.chdir, which LuaTeX 1.18 and later
+ * refuse outside the output folder when shell escape is not unrestricted (luatex-core.lua); it
+ * then finds no font at all, and saves nothing. TeXforge's LuaTeX is TeX Live 2025's (1.21).
+ */
+export function namesMissingWords(version: string | null): string {
+  const older = version !== null && Number(version) < Number(LUAOTFLOAD_FIRST_COMPATIBLE);
+  const what = version ? `this TeX Live's luaotfload (${version})` : "this TeX Live's luaotfload";
+  return older
+    ? `LuaLaTeX's font name database could not be made: ${what} is older than ${LUAOTFLOAD_FIRST_COMPATIBLE}, and finds no fonts under TeXforge's LuaTeX (TeX Live 2025's). LuaLaTeX needs TeX Live 2024 or later; pdfLaTeX works with this TeX Live`
+    : `LuaLaTeX's font name database could not be made: ${what} saved none`;
+}
+
 /**
  * One seeding run, a slice at a time (the session answers messages between slices; one slice can
  * last as long as the names database takes to build, a Lua call with no quiescent point). With
@@ -250,6 +363,8 @@ export class LuaVarSeed {
   readonly #manifest: Omit<LuaVarManifest, 'seededMs' | 'seeded'>;
   readonly refresh: boolean;
   error: string | null = null;
+  /** The run ended and luaotfload saved no names database (`namesMissingWords`): a document's run cannot make one either. */
+  namesMissing = false;
   ms = 0;
 
   private constructor(dir: string, host: EngineHost, manifest: Omit<LuaVarManifest, 'seededMs' | 'seeded'>, refresh: boolean) {
@@ -264,11 +379,13 @@ export class LuaVarSeed {
    * watchdog is set far out: building the names database is one Lua call.
    */
   static async start(o: { dir: string; tree: TexTree; cache: WritableDisk; engineDir: string; now: number; buildId: string; project?: DiskSource; refresh?: boolean }): Promise<LuaVarSeed> {
+    // At the default shell-escape level, whatever the project's: every level shares the cache tree.
+    const tree = atFormatBase(o.tree);
     const host = new EngineHost({
       project: o.project ?? new MemoryDisk({ 'texforge-seed.tex': o.refresh ? REFRESH_DOC : SEED_DOC }),
       main: 'texforge-seed.tex',
       now: o.now,
-      tree: o.tree,
+      tree,
       format: 'lualatex',
       cache: o.cache,
       preview: false,
@@ -276,8 +393,8 @@ export class LuaVarSeed {
       pollLimit: 10_000_000,
       env: { XDG_CONFIG_HOME: '/v/texmf-seed' },
     });
-    const fonts = o.tree.systemFonts?.fingerprint();
-    const s = new LuaVarSeed(o.dir, host, { version: LUATEX_VAR_VERSION, engine: o.buildId, fingerprint: baseFingerprint(o.tree), ...(fonts ? { fonts } : {}) }, o.refresh === true);
+    const fonts = tree.systemFonts?.fingerprint();
+    const s = new LuaVarSeed(o.dir, host, { version: LUATEX_VAR_VERSION, engine: o.buildId, fingerprint: baseFingerprint(formatTreeOf(tree)), ...(fonts ? { fonts } : {}) }, o.refresh === true);
     await host.boot();
     return s;
   }
@@ -297,7 +414,14 @@ export class LuaVarSeed {
       h.dispose();
       return 'failed';
     }
+    const log = h.vfs.overlayFile(`/p/${h.jobname}.log`);
     h.dispose();
+    if (!namesDatabaseIn(this.dir)) {
+      // the run ended well and luaotfload saved nothing: no document can use LuaLaTeX's fonts
+      this.error = namesMissingWords(log ? luaotfloadVersionOf(new TextDecoder('latin1').decode(log)) : null);
+      this.namesMissing = true;
+      return 'failed';
+    }
     const now = new Date().toISOString();
     const before = this.refresh ? readManifest(this.dir) : null;
     const m: LuaVarManifest = before

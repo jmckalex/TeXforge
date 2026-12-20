@@ -22,6 +22,16 @@ import type { DiskSource } from './disk.ts';
 
 export type Kind = 'file' | 'dir';
 
+/** What a tree has read of its source (`CachedTree.snapshot`), plain data. */
+export interface TreeRead {
+  readonly kinds: ReadonlyMap<string, Kind | null>;
+  readonly content: ReadonlyMap<string, Uint8Array | null>;
+  readonly lists: ReadonlyMap<string, readonly string[] | null>;
+  readonly mtimes: ReadonlyMap<string, number>;
+  readonly sizes: ReadonlyMap<string, number>;
+  readonly failures: ReadonlyMap<string, string>;
+}
+
 function parentRel(rel: string): string {
   const i = rel.lastIndexOf('/');
   return i < 0 ? '' : rel.slice(0, i);
@@ -211,6 +221,36 @@ export class CachedTree {
       },
       failure: (rel) => (this.#content.has(rel) || this.#fonts.has(rel) ? this.failure(rel) : (this.source.failure?.(rel) ?? null)),
     };
+  }
+
+  /**
+   * What this tree has read of its source, for persist/ (docs/06 §7): kinds, bytes, listings and
+   * failures as they were answered. Not for a tree that keeps font files by recent use.
+   */
+  snapshot(): TreeRead {
+    if (this.#recent) throw new Error('snapshot: a tree that keeps font files by recent use');
+    const content = new Map<string, Uint8Array | null>();
+    for (const [rel, c] of this.#content) content.set(rel, c?.bytes ?? null);
+    return { kinds: new Map(this.#kinds), content, lists: new Map(this.#lists), mtimes: new Map(this.#mtimes), sizes: new Map(this.#sizes), failures: new Map(this.#failures) };
+  }
+
+  /**
+   * Take `s` as what was read (persist/): the tree answers as it did when `s` was made, until it is
+   * told which paths changed on disk since (vfs.ts `outsideDiffers` compares them with the disk).
+   */
+  seed(s: TreeRead): void {
+    this.clear();
+    for (const [k, v] of s.kinds) this.#kinds.set(k, v);
+    for (const [k, v] of s.content) this.#content.set(k, v === null ? null : new Content(v));
+    for (const [k, v] of s.lists) this.#lists.set(k, v === null ? null : [...v]);
+    for (const [k, v] of s.mtimes) this.#mtimes.set(k, v);
+    for (const [k, v] of s.sizes) this.#sizes.set(k, v);
+    for (const [k, v] of s.failures) this.#failures.set(k, v);
+  }
+
+  /** Every path this tree has looked at (`looked`). */
+  lookedPaths(): Set<string> {
+    return new Set([...this.#kinds.keys(), ...this.#content.keys(), ...this.#lists.keys(), ...this.#fonts.keys()]);
   }
 
   /** Whether this tree has looked at `rel` on its source: stated it (there or not), read it or listed it. */

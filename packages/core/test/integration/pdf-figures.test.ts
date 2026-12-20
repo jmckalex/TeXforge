@@ -78,6 +78,10 @@ function expectPagesEqual(o: Opened, pdfBytes: Uint8Array, what: string): void {
 
 const invalidations = (o: Opened, from: number) => o.messages.slice(from).filter((m): m is Extract<SessionMessage, { type: 'invalidated' }> => m.type === 'invalidated');
 const open = (dir: string, extra: Partial<Parameters<typeof openSession>[1]> = {}) => openSession(dir, { cacheDir: scratch, ...extra });
+// A checkpoint after every page, for the tests of where a run starts again: the page that first read
+// the figure, whatever the engine's speed (by default a page is not followed by one within 50 ms of
+// engine time of the last, and these pages can be quicker than that).
+const everyPage = { pageSpacingMs: 0 };
 
 describe.skipIf(!latexmk)('PDF figures', () => {
   it('corpus/pdf-figures settles; every page equals the native build in pixels and text; the export too', { timeout: 600_000 }, async () => {
@@ -111,10 +115,11 @@ describe.skipIf(!latexmk)('PDF figures', () => {
 
   it('a figure regenerated on disk: typeset again from the page that first read it, as a native build of the new files', { timeout: 600_000 }, async () => {
     const dir = copy(CORPUS);
-    const o = await open(dir);
+    const o = await open(dir, { options: { conductor: everyPage } });
     try {
       expect(o.client.phase).toBe('settled');
-      // bars17.pdf is first read on page 2, plot13.pdf (Figure 1, and again on page 4) on page 1.
+      // bars17.pdf is first read on page 3 (after page 2 has shipped), plot13.pdf (Figure 1, and again
+      // on page 4) on page 1.
       for (const [file, variant] of [['figures/bars17.pdf', 'heights.pdf'], ['figures/plot13.pdf', 'wider.pdf']] as const) {
         const bytes = fs.readFileSync(path.join(CORPUS, 'fuzz-variants', file, variant));
         const mark = o.messages.length;
@@ -131,7 +136,7 @@ describe.skipIf(!latexmk)('PDF figures', () => {
         console.log(`${file} regenerated: typeset again from page ${from + 1}`);
         // Pages before the first read are not typeset again: the same outputs as before.
         for (let i = 0; i < from; i++) expect(o.client.currentBundles()[i]!.output, `${file}: page ${i + 1}`).toEqual(pagesBefore[i]);
-        expect(from, `${file}: from its first read`).toBe(file === 'figures/bars17.pdf' ? 1 : 0);
+        expect(from, `${file}: from its first read`).toBe(file === 'figures/bars17.pdf' ? 2 : 0);
         expectPagesEqual(o, nativeBuild(copy(dir)), `${file} regenerated`);
       }
     } finally {
@@ -166,7 +171,7 @@ describe.skipIf(!latexmk)('PDF figures', () => {
         '',
       ].join('\n'),
     );
-    const o = await open(proj, { options: { watchOutside: false }, settings: { outside: 'any' } });
+    const o = await open(proj, { options: { watchOutside: false, conductor: everyPage }, settings: { outside: 'any' } });
     try {
       expect(o.client.phase, JSON.stringify(o.client.diagnostics)).toBe('settled');
       expect(o.client.diagnostics.filter((d) => d.severity === 'error' || d.needs)).toEqual([]);

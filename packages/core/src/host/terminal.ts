@@ -11,7 +11,7 @@
  * match the timeline again (a checkpoint restored, or the run's own memory put back).
  * An engine whose host state has no terminal (a test's fake) has no unfinished line here.
  */
-import type { EngineInstance } from '@texforge/protocol';
+import type { ContextLevel, EngineInstance } from '@texforge/protocol';
 
 /** Lines kept from the start of a run, and from its end; the rest is left out. */
 const HEAD_LINES = 2_000;
@@ -143,6 +143,25 @@ export class Transcript {
     return lines;
   }
 
+  /**
+   * At most `n` lines from line `start` (0-based, counting every line ended in this timeline),
+   * with the line begun at the end; nothing when those lines were left out.
+   */
+  from(start: number, n: number, engine: EngineInstance | null): string[] {
+    if (start < 0 || start > this.#count) return [];
+    let lines: string[];
+    if (start < this.#head.length) lines = this.#head.slice(start, start + n);
+    else if (start >= this.#tailStart && this.#tail.length > 0) lines = this.#tail.slice(start - this.#tailStart, start - this.#tailStart + n);
+    else if (start === this.#count) lines = [];
+    else return [];
+    if (lines.length < n && start < this.#head.length && this.#tail.length > 0 && this.#tailStart === this.#head.length) {
+      lines.push(...this.#tail.slice(0, n - lines.length));
+    }
+    const p = this.pending(engine);
+    if (p !== '' && lines.length < n && start + lines.length === this.#count) lines.push(p);
+    return lines;
+  }
+
   /** The whole transcript as text: its start, a line saying how many were left out, its end. */
   text(engine: EngineInstance | null): string {
     const parts = [...this.#head];
@@ -153,6 +172,50 @@ export class Transcript {
     if (p !== '') parts.push(p);
     return parts.length > 0 ? parts.join('\n') + '\n' : '';
   }
+}
+
+// ------------------------------------------------------------------ an error's context
+
+/** Lines read after an error's message for its context, at most. */
+export const CONTEXT_LINES = 40;
+
+/**
+ * TeX's context of an error (show_context), from the lines the terminal shows from the error's
+ * message on: each level is two lines, the first ending where TeX stood and the second starting
+ * with as many spaces as the first is long. Innermost level first, ending with the file's line
+ * (`l.N`); empty when none is shown (`\batchmode` prints nothing on the terminal).
+ */
+export function errorContextOf(lines: readonly string[]): ContextLevel[] {
+  const out: ContextLevel[] = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const a = lines[i]!;
+    const b = lines[i + 1]!;
+    const pair = a.trim() !== '' && b.length >= a.length && b.slice(0, a.length).trim() === '' && !a.startsWith('!');
+    if (!pair) {
+      if (out.length > 0) break;
+      continue;
+    }
+    out.push({ ...levelOf(a), after: b.slice(a.length) });
+    i++;
+    if (out.at(-1)!.where.startsWith('l.')) break;
+  }
+  return out;
+}
+
+/** The level's name and what was read of it, from the first of its two lines. */
+function levelOf(a: string): { where: string; before: string } {
+  let m = /^(l\.\d+) (.*)$/s.exec(a);
+  if (m) return { where: m[1]!, before: m[2]! };
+  m = /^(<[^<>]*>) ?(.*)$/s.exec(a);
+  if (m) return { where: m[1]!, before: m[2]! };
+  if (a.trim() === '...') return { where: '...', before: '' };
+  if (a.startsWith('\\')) {
+    const arrow = a.indexOf('->');
+    if (arrow > 0) return { where: a.slice(0, arrow + 2), before: a.slice(arrow + 2) };
+    m = /^(\\(?:[A-Za-z@]+|.)) ?(.*)$/s.exec(a);
+    if (m) return { where: m[1]!, before: m[2]! };
+  }
+  return { where: '', before: a };
 }
 
 // ------------------------------------------------------------------ why a run stopped
@@ -262,6 +325,55 @@ export function engineNeedWords(what: string, ran: string, latex: boolean): { me
     then = "It needs LuaTeX with HarfBuzz (LuaHBTeX), which TeXforge does not have yet: its LuaLaTeX has no HarfBuzz, so this document cannot be typeset in TeXforge.";
   } else then = `TeXforge has no ${what}, so this document cannot be typeset in TeXforge.`;
   return { message, help: `The document, or a package it loads, ${asks}, and stops under any other engine; this run used ${ran}. No file is missing. ${then}` };
+}
+
+/**
+ * The program a run asked to read from with `\input|"command"` (a pipe), when TeX stopped
+ * because it could not (its fatal error "*** (job aborted, file error in nonstop mode)" after
+ * "! I can't find file `"|command"'."): TeXforge's engines open no pipes. From the last lines
+ * the terminal showed; `l3backend`: whether expl3's XeTeX driver was the file being read. Null
+ * when the file TeX could not find was an ordinary one.
+ */
+export interface PipeInput {
+  command: string;
+  l3backend: boolean;
+}
+
+export function pipeInputOf(lines: readonly string[]): PipeInput | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (!l.startsWith("! I can't find file `")) continue;
+    const m = /^! I can't find file `"?\|(.*?)"?'\.?\s*$/.exec(l);
+    if (!m) return null;
+    // the file being read: the last one TeX opened on the terminal before the error, unclosed
+    const before = lines.slice(0, i).join(' ');
+    const opened = before.slice(before.lastIndexOf('(') + 1);
+    return { command: m[1]!.trim(), l3backend: /l3backend-xetex\.def\s*$/.test(opened) };
+  }
+  return null;
+}
+
+/**
+ * The words for a run stopped by `\input|"command"` (`pipeInputOf`). `ran`: the engine of this
+ * run, as the user knows it (XeLaTeX). The one case known to come from TeX Live itself: expl3's
+ * XeTeX driver in TeX Live 2021 and earlier (l3backend-xetex.def, 2022-01-12 and before) asks for
+ * dvipdfmx's version with `extractbb --version`; the driver from TeX Live 2022 on asks nothing.
+ */
+export function pipeInputWords(p: PipeInput, ran: string): { message: string; help: string } {
+  const program = p.command.split(/\s+/)[0] ?? p.command;
+  const how = `TeXforge's engines run no program for \\input| (they open no pipes), so the read failed and TeX stopped.`;
+  if (p.l3backend && program === 'extractbb') {
+    return {
+      message: `${ran} needs TeX Live 2022 or later: this TeX Live's l3backend-xetex.def runs extractbb`,
+      help:
+        `expl3's XeTeX driver (l3backend-xetex.def) in this TeX Live, from 2021 or earlier, asks for dvipdfmx's version by reading the output of \`${p.command}\` with \\input|. ${how} ` +
+        `The driver asks only when shell escape is on: set shell escape to "off" in Project Settings (TikZ's figures and minted need it), or use a TeX Live from 2022 or later, whose driver never asks. No file is missing.`,
+    };
+  }
+  return {
+    message: `\\input| is not run: the document reads the output of \`${program}\``,
+    help: `The document, or a package it loads, reads the output of \`${p.command}\` with \\input| (a pipe to a program). ${how} No file is missing.`,
+  };
 }
 
 /** What a JavaScript error out of the engine says about the crash, or null if it is not one. */

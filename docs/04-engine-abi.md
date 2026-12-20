@@ -690,6 +690,68 @@ records), which name forms by object number. A document that typesets
 fallback (the core writes fonts, under numbers above the engine's) would not
 have this property, at the cost described above.
 
+*LuaTeX, what writing whole fonts cost, and less of it (0021 to 0024).* A
+keystroke on a document's first page restores a checkpoint taken before the
+first shipout, so every font is written again with that page, and LuaTeX's
+first shipout also reads the default map file. Four preview-only patches take
+out what was pure overhead, without changing a byte of output:
+- *0021, character slots:* luaotfload numbers a font's unencoded glyphs from
+  U+F0000, so a font's last character is about a million and five loops over
+  `font_bc`..`font_ec` (marking characters used, the CID subset, the CID
+  ToUnicode map, the two `pdf_finish_file` loops) visited a million codes per
+  font through `get_sa_item`. `tf_char_slot` skips the blocks of the sparse
+  character table that were never allocated, where every code reads as absent
+  (the table's default is zero), so the same codes are visited in the same
+  order.
+- *0022, the map file parsed ahead:* TeX Live's `pdftex.map` (5.5 MB) was
+  parsed at every first shipout (40 ms). `tf_map_prepare` parses it at the end
+  of boot into trees of its own, silently; at the first use the engine still
+  finds, reads, records and logs the file as before, and takes the boot's
+  trees instead of parsing only when the bytes are identical (`memcmp`), the
+  trees it has just made are empty, the mode is the default's and the parse at
+  boot printed no warning. The file's bytes are kept until then (5.5 MB).
+- *0023, font programs copied a run at a time:* a whole CFF table (EB
+  Garamond's is 700 KB) and a TrueType font file were copied a byte at a time;
+  `tf_strbuf_copy` grows the buffer exactly where `strbuf_putchar` would and
+  copies runs.
+- *0024, closing Lua without freeing:* `tf_finish` closes the Lua state with
+  frees not passed to the C heap (finalizers still run); a finished instance
+  is only ever restored, which writes its whole memory.
+Measured in `15-verified-findings.md` §7.4.
+
+*pdfTeX, the same map file (0022 and 0024).* pdfTeX's map reader
+(`mapfile.c`) is the ancestor of LuaTeX's, and it read TeX Live's
+`pdftex.map` again in every run that went back to before its first use:
+about 55 ms of wasm, 46,000 lines read a character at a time through stdio.
+The format's `\pdfmapline{+}` at the end of `\begin{document}`
+(`core/src/host/format.ts`) already moved that first use out of most page-1
+keystrokes, but not out of a keystroke in the preamble (a run from the boot
+checkpoint), nor out of one whose checkpoint comes before the end of
+`\begin{document}` (the first lines of a short document), nor out of plain
+TeX's first page. Two preview-only patches, ported from LuaTeX's, without
+changing a byte of output:
+- *0022, the map file parsed ahead:* with `\pdfoutput` positive at the end of
+  boot, `tf_map_prepare` finds the default map as `open_input` would, reads
+  it whole and parses it with the stock `fm_scan_line` through `fmemopen`,
+  into trees of its own (`tfm_tree`, `ps_tree`, `encname_tree`), printing
+  nothing. Anything that would print (a duplicate, whatever
+  `\pdfsuppresswarningdupmap` says, or an invalid entry), a subfont entry
+  (its `.sfd` file would be opened and logged) or a line long enough to
+  overflow the line buffer (a fatal error) makes it throw the parse away.
+  At the first use the engine still sets the name, opens the file and logs
+  it as before; `tf_map_take` reads the file to its end a chunk at a time
+  and takes the boot's trees only when every byte matches (`memcmp`), the
+  three trees `fm_read_info` has just made are empty, and the item is a map
+  file in the default mode; otherwise it rewinds the file and the stock loop
+  runs. In DVI mode nothing is parsed ahead.
+- *0024, the map's trees not freed:* `fm_free`, at the very end of the job,
+  leaves the trees (46,000 entries, 3 ms to free, and since 0022 spread over
+  pages every checkpoint holds); a finished instance is only ever restored.
+Measured in `15-verified-findings.md` §7.5. pdfTeX's font programs are not
+copied a run at a time (no 0023): a Type 1 font is decrypted and encrypted
+again a byte at a time and a TrueType one rebuilt, about 1 to 3 ms on a
+first page with several fonts.
+
 **7.5 Images and forms** are written by the stock back end at the end of the
 shipout that first uses them. Nothing to change. In LuaTeX a box resource
 (`\saveboxresource`) is written at the end of the next page shipped, or at
@@ -753,6 +815,7 @@ mp-tikz-wasm's `xetex` branch) with `engines/patches/xdvipdfmx` (table at the
 end of §12):
 
 ```c
+int tf_xdv_prepare(void);                              /* preview: at the end of boot, before any checkpoint (0012) */
 int tf_xdv_open(const char *pdf_name);                 /* before the first page */
 int tf_xdv_pre(const unsigned char *pre, int len);     /* the XDV preamble: pre .. end of comment */
 int tf_xdv_page(const unsigned char *page, int len);   /* one page, bop .. eop, with the font definitions it contains */
@@ -822,6 +885,33 @@ program name to `dvipdfmx` (as the stock program pretends) and swaps
 kpathsea's table of search paths for xdvipdfmx's own, and gives XeTeX's back
 on return, so neither program's paths are recomputed or mixed.
 
+*Work done once* (xdvipdfmx 0012 to 0015, XeTeX 0021). A keystroke on a
+document's first page restores a memory image taken before its first
+shipout, so whatever `tf_xdv_open` and the first page do is done again on
+every such keystroke. At the end of boot in preview mode, before the first
+checkpoint, XeTeX calls `tf_xdv_prepare`, which parses `pdftex.map` (TeX
+Live's is 5.5 MB, 46,000 lines) and the three Adobe glyph lists, each with
+the stock function, into tables of their own, and keeps each file's bytes.
+A parse that would have printed anything (a warning about a map line, a
+missing file) or touched another file (a subfont definition) is thrown away.
+At the first page, `read_config_file` loads `pdftex.map` and `agl_init_map`
+loads the lists as before, except that where the load would start from the
+empty table the parse began from, with the same name, mode and
+verbosity, and the file just opened has every byte of the one parsed, the
+parse is taken in place of the load: the table is then the one the load
+would have built, entry for entry. Like LuaTeX's 0022 (§7.4) this is the
+whole safety argument: a project's own `pdftex.map` or glyph list, a changed
+`dvipdfmx.cfg` that loads another map first or in another mode, or a file
+changed after boot makes the load run as before. Two further costs went:
+the end of the document no longer frees the 46,000 map records one by one
+(0014; nothing reads them after `pdf_close_document`, and the library refuses
+every call after `tf_xdv_close` until a memory image from before is
+restored), and two linear searches in the TrueType writer, which writing a
+font whole (0010) made quadratic in its glyphs, are table lookups (0015).
+Measured on a keystroke on page 1 (`15-verified-findings.md` §7.6): 70 ms became
+19 ms for an article in Latin Modern, 99 ms became 27 ms with five system
+fonts; the output is byte for byte the same.
+
 *The saved PDF* comes from a run in ordinary mode, as for pdfTeX (the
 export run): XeTeX writes the XDV file and the host calls
 `tf_xdv_convert(xdv, pdf)` in the same module, which is `xdvipdfmx -q -E -o
@@ -829,7 +919,7 @@ pdf xdv`, byte for byte; once per memory image. With `TF_MODE_CLOCK` the
 PDF's dates and ID come from `tf.now` (0005), otherwise from
 `SOURCE_DATE_EPOCH` and `FORCE_SOURCE_DATE` as in the stock program.
 
-*Building.* `engines/scripts/build-xdvipdfmx.sh` patches 12 sources, compiles
+*Building.* `engines/scripts/build-xdvipdfmx.sh` patches 16 sources, compiles
 xdvipdfmx's 72 (less `nosystem.c`: the module's `system()` is
 `tf_system.c`'s) with the flags of mp-tikz-wasm's `build/xetex/objects.mk`,
 and archives them into `engines/build/xdvipdfmx/libtfxdv.a`. Thirteen names
@@ -1196,6 +1286,7 @@ into the same module (§7.9) makes the preview's PDF from the pages as XeTeX
 ships them, through `engines/src/tf_xdv.h`:
 
 ```c
+int tf_xdv_prepare(void);                              /* preview: at the end of boot, before any checkpoint (0012) */
 int tf_xdv_open(const char *pdf_name);                 /* before the first page */
 int tf_xdv_pre(const unsigned char *pre, int len);     /* the XDV preamble: pre .. end of comment */
 int tf_xdv_page(const unsigned char *page, int len);   /* one page, bop .. eop, with the font definitions it contains */
@@ -1249,8 +1340,8 @@ mp-tikz-wasm's `build-tex-wasm.sh` and `build-luatex-wasm.sh`:
 3. Compile the rest, or take the objects from `$MPTIKZ_DIR/build` when they
    are current. (For pdfTeX: `pdftex0.c`, `pdftexini.c`, `pdftexextra.c`
    with the `texmfmp.c` it includes, `lib/openclose.c`, the font writers
-   `writefont.c`, `writeenc.c` and `writet1.c`, and `pdftoepdf.cc` are
-   patched and compiled, with xpdf's 56 sources into `libxpdf.a`; the other
+   `writefont.c`, `writeenc.c` and `writet1.c`, the map reader `mapfile.c`,
+   and `pdftoepdf.cc` are patched and compiled, with xpdf's 56 sources into `libxpdf.a`; the other
    objects are mp-tikz-wasm's, less its `pdftoepdf-stub.o`.)
 4. Link with the exports of §2.2, `-sEXIT_RUNTIME=0`,
    `-sALLOW_MEMORY_GROWTH=1` and `-sFORCE_FILESYSTEM=1`. TFFS is not linked
@@ -1314,12 +1405,16 @@ hash of sources, patches and scripts.
 | 0018 | Inject: `tf_inject` tokenises text under a fixed regime and pushes it as an inserted token list while the engine is paused (§2.5); `engines/src/tf_inject.h` | `pdftex0.c` | `tex/maincontrol.c` | `xetex0.c` |
 | 0019 | Uses: names with the host's prefixes made by `\csname` and `\ifcsname` (LuaTeX also `\begincsname` and Lua's by-name lookups) recorded with `tf.clock` in a buffer in linear memory (§2.6); `tf_use` in `tf_glue.c` | `pdftex0.c` | `tex/primitive.c` (`string_lookup`), `tex/conditional.c` | `xetex0.c` |
 | 0020 | Preview: each page shipped as DVI, with the preamble before the first, handed to the host through `tf_dvi_page` (§7.10) | `pdftex0.c` (`dvi_swap`, `dvi_ship_out`) | — (no DVI preview) | — (0009 hands XDV to xdvipdfmx) |
+| 0021 | Preview: the font writer's loops over a font's characters skip the sparse table's empty blocks (§7.4); XeTeX: `tf_xdv_prepare` at the end of boot, for xdvipdfmx's work done once (§7.9) | — | `font/writefont.c`, `font/tounicode.c`, `pdf/pdfgen.c` | `xetexini.c` |
+| 0022 | Preview: the default map file parsed at boot, its parse taken at first use when identical (§7.4) | `pdftexdir/mapfile.c`, `pdftexini.c` | `font/mapfile.c`, `tex/mainbody.c` | — |
+| 0023 | Preview: whole OpenType and TrueType font programs copied a run at a time (§7.4) | — | `pdf/pdfgen.c`, `font/writetype0.c`, `font/writetype2.c` | — |
+| 0024 | Preview: the end of a run frees nothing a finished instance, only ever restored, would give back: `tf_finish` closes the Lua state without freeing its blocks; pdfTeX's `fm_free` leaves the font map's trees (§7.4) | `pdftexdir/mapfile.c` | `lua/luastuff.c`, `tex/maincontrol.c` | — |
 
 0001 to 0006 are what the core needs to typeset incrementally (milestone M1,
 and M9 for LuaTeX; XeTeX has every patch that does not belong to a PDF writer
 from its first build). 0016 came with M1: without it every `stat` would have to
 be journaled as `full`. 0007 to 0011 are what the preview needs (M5). 0015 is
-stage 2 (M12). The rest arrive with the features that use them. 0018 and 0019 are for labels and citations without a re-typeset from page 1; 0017 is taken by work on another branch. Neither changes `TF_ABI`: a host finds them by their exports, and `Engine.inject`, `setUsePrefixes` and `takeUses` throw on a build without them (`Engine.hasAuxHooks`). 0020 is the DVI preview (dvips); it does not change `TF_ABI` either: a host finds it by the module's import of `tf_dvi_page` (`Engine.hasDviPages`), and `Engine.create` refuses `events.dviPage` for a build without it.
+stage 2 (M12). The rest arrive with the features that use them. 0018 and 0019 are for labels and citations without a re-typeset from page 1; 0017 is taken by work on another branch. Neither changes `TF_ABI`: a host finds them by their exports, and `Engine.inject`, `setUsePrefixes` and `takeUses` throw on a build without them (`Engine.hasAuxHooks`). 0020 is the DVI preview (dvips); it does not change `TF_ABI` either: a host finds it by the module's import of `tf_dvi_page` (`Engine.hasDviPages`), and `Engine.create` refuses `events.dviPage` for a build without it. 0021 to 0024 are LuaTeX's preview speed (§7.4), 0022 and 0024 pdfTeX's too, and XeTeX's 0021 with xdvipdfmx's 0012 to 0015 XeTeX's (§7.9): nothing a host sees changes.
 
 The pdfTeX and XeTeX patches are Python scripts,
 `engines/patches/{pdftex,xetex}/NNNN-*.py`, run by
@@ -1340,3 +1435,7 @@ same.
 | 0009 | Preview: page hook; a flat page tree, each page dictionary written at the end of its page | `pdfdoc.c` |
 | 0010 | Preview: fonts written whole at the end of the first page that uses them, encodings with all 256 codes, deferred resources written with their page | `pdffont.c`, `pdfencoding.c`, `pdfresource.c`, `tfm.c`, `cidtype0.c`, `cidtype2.c` |
 | 0011 | Preview: destination hook in `pdf_doc_add_names` | `pdfdoc.c` |
+| 0012 | Preview: `pdftex.map` parsed at boot (`tf_xdv_prepare`), its parse taken by `read_config_file` at the first page when the file's bytes and the state are those it was parsed from; nothing printed while parsing ahead | `fontmap.c`, `error.c`, `dvipdfmx.c` |
+| 0013 | Preview: the three glyph lists parsed at boot too, taken by `agl_init_map` on the same conditions | `agl.c`, `dvipdfmx.c` |
+| 0014 | Preview: `tf_xdv_close` does not free the font map table (the library is `TF_DONE` after it) | `dvipdfmx.c` |
+| 0015 | `tt_get_index` and `tt_find_glyph` by tables instead of searches; `sfnt_calc_checksum` a word at a time | `tt_glyf.c`, `sfnt.c` |

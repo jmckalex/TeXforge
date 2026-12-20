@@ -6,13 +6,24 @@
  *   completion  a label typed in one file is offered in another; a citation is found by its
  *               author's name in a 10 MB `.bib` outside the project (named by its full path);
  *               `\begin{` writes the `\end`; Return on a plain line inserts nothing; Escape closes
+ *   engine      a command the preamble defines is in the engine's list, offered first after its
+ *               prefix and Ctrl-Space with its arguments, inserted with its argument as a field; the
+ *               pointer resting on it shows its definition
  *   spelling    existing text is checked; a misspelt word is marked and command names are not;
  *               a mark never goes and comes back while typing elsewhere; the menu's suggestion
  *               replaces the word, Learn Spelling takes the mark away (recorded, not written to
  *               the system's dictionary)
  *   images      a dropped PNG from outside (full path) and from inside (relative path), a pasted
  *               image saved in figures/ with its notice and Reveal; one undo each, the file stays
+ *   tables      cells pasted from a spreadsheet (Excel's HTML, tab-separated text) become a booktabs
+ *               table, booktabs added to the preamble, one undo; Paste as Text; rows inside a
+ *               tabular; the setting off; Paste as Table (CSV) and Paste and Match Style (⌥⇧⌘V)
+ *               reading main's clipboard seam, never the computer's clipboard
  *   scrolling   Ctrl-L and typewriter mode, by the cursor's place in the pane
+ *   fixes       quick fixes (docs/09 §7): \includegraphics without graphicx offers Add
+ *               \usepackage{graphicx} in Problems, and the error goes once it is added; a
+ *               misspelt command corrected by Apply Fix; a graphic not found, chosen through
+ *               More Fixes… → Choose File…; each fix one undo step
  *   tables      Tidy Table on three real tables from corpus/: spaces only, rows lined up
  *   timing      keystroke to frame with spelling and completion on, against both off
  *   input       lines inserted by the page (as dictation and input methods do) in a long file change
@@ -24,7 +35,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +44,7 @@ import { after, before, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import type { AssistProbe, EditorProbe } from '@texforge/editor';
 import { App, REPO, sleep, waitUntil } from './harness.ts';
+import { EXCEL, EXCEL_TEXT } from '../../../editor/test/assist/table-fixtures.ts';
 
 let tmp = '';
 let userData = '';
@@ -231,6 +243,12 @@ test('spelling: existing text checked, misspelt words marked, command names not;
   await waitUntil('wrnog no longer marked', async () => !(await as(p, (s) => s.marked())).some((m) => m.word === 'wrnog'), 5000);
   assert.deepEqual(await a.app.evaluate(() => (globalThis as unknown as { texforgeLearned?: string[] }).texforgeLearned), ['wrnog']);
   await spellPick(null);
+  // A guard: on a Mac the checker is the system's, so even with spelling on Chromium downloads no
+  // Hunspell dictionary (off the Mac one is fetched only after spelling is turned on: spelling.ts).
+  if (process.platform === 'darwin') {
+    const dictionaries = path.join(userData, 'Dictionaries');
+    assert.equal(existsSync(dictionaries) ? readdirSync(dictionaries).filter((f) => f.endsWith('.bdic')).length : 0, 0, 'no Hunspell dictionary downloaded on a Mac');
+  }
 });
 
 test('completion: labels across files, citations by author from outside, \\begin writes \\end, Escape, Return', async () => {
@@ -325,6 +343,55 @@ test('completion: labels across files, citations by author from outside, \\begin
   await p.keyboard.press('Escape');
 });
 
+test('engine names: a command the preamble defines is offered with its argument as a field; its definition on hover', async () => {
+  const p = a.page;
+  await openFile('main.tex');
+  // a command defined in the preamble: the engine's list after the preamble has it, with its arguments
+  await cursorAt(p, '\\usepackage{amsmath}');
+  await p.keyboard.press('Enter');
+  await p.keyboard.insertText('\\newcommand{\\vecto}[2][x]{\\mathbf{#2}_{#1}}');
+  const t0 = Date.now();
+  await waitUntil('the engine’s names with \\vecto', async () => (await as(p, (s) => s.engineNames()))?.some((n) => n.name === 'vecto') === true, 120_000);
+  const names = (await as(p, (s) => s.engineNames()))!;
+  const vecto = names.find((n) => n.name === 'vecto')!;
+  assert.deepEqual(vecto, { name: 'vecto', kind: 'command', origin: 'preamble', args: 'O{x} m' });
+  // amsmath's, from the package; LaTeX's own, from the format (the class's, like `\section`, are the preamble's)
+  assert.deepEqual(names.find((n) => n.name === 'align'), { name: 'align', kind: 'environment', origin: 'preamble' });
+  assert.equal(names.find((n) => n.name === 'textbf')?.origin, 'format');
+  console.log(`[timing] engine names: ${names.length} names, ${Date.now() - t0} ms from the preamble edit (typeset and list)`);
+
+  // `\vect` and Ctrl-Space: the document's own command first, its arguments beside it
+  await cursorAt(p, 'Plain text here.');
+  await p.keyboard.type(' \\vect', { delay: 30 });
+  await p.keyboard.press('Control+Space');
+  await waitUntil('the command list', async () => (await options(p)).includes('\\vecto'), 10_000);
+  assert.equal((await options(p))[0], '\\vecto');
+  const detail = await p.locator('.cm-tooltip-autocomplete li').first().locator('.cm-completionDetail').textContent();
+  assert.equal(detail, '[x]{}');
+  await sleep(250);
+  await p.keyboard.press('Enter');
+  await waitUntil('inserted with its field', async () => (await text(p)).includes('Plain text here. \\vecto{}'), 5000);
+  assert.ok((await p.locator('.cm-tf-field').count()) > 0, 'the argument is a field (a pill)');
+  const at = (await text(p)).indexOf('\\vecto{}');
+  assert.equal(await ed(p, (e) => e.cursor()), at + '\\vecto{'.length, 'the cursor in the field');
+  await p.keyboard.type('v', { delay: 30 });
+  await waitUntil('typed in the field', async () => (await text(p)).includes('\\vecto{v}'), 5000);
+  await p.keyboard.press('Escape');
+
+  // the pointer resting on it: what it means now
+  await p.mouse.move(2, 2);
+  const c = await as(p, (s, x: number) => s.coords(x), at + 3);
+  assert.ok(c, 'the command is on screen');
+  await p.mouse.move(c.x, c.y, { steps: 2 });
+  const tip = p.locator('[data-testid="command-definition"]');
+  await waitUntil('its definition', async () => (await tip.count()) > 0, 10_000);
+  const shown = (await tip.textContent()) ?? '';
+  for (const part of ['\\vecto[x]{}', 'defined in the preamble', '\\mathbf {#2}_{#1}']) assert.ok(shown.includes(part), `the hover shows ${part}: ${shown}`);
+  await p.keyboard.press('Shift');
+  await waitUntil('gone at a key', async () => (await tip.count()) === 0, 5000);
+  await p.mouse.move(2, 2);
+});
+
 test('images: dropped from outside and inside, pasted; one undo each; the file stays', async () => {
   const p = a.page;
   const cdp = await p.context().newCDPSession(p);
@@ -404,6 +471,222 @@ test('images: dropped from outside and inside, pasted; one undo each; the file s
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
   await waitUntil('text pasted', async () => (await text(p)).includes('Plain text here. pasted words'));
+});
+
+test('quick fixes: a package added, a misspelling corrected by Apply Fix, a missing file chosen; each one undo', async () => {
+  const p = a.page;
+  await a.clickMenu('show-problems');
+  const before = await text(p);
+  const paste = async (needle: string, s: string): Promise<void> => {
+    await cursorAt(p, needle);
+    await p.getByTestId('editor-text').evaluate((el, v) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', v);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, s);
+    await waitUntil('pasted', async () => (await text(p)).includes(s));
+  };
+  /** The Problems row of the error on the line holding `needle` now. */
+  const row = async (needle: string) => {
+    const t = await text(p);
+    const line = t.slice(0, t.indexOf(needle)).split('\n').length;
+    return p.locator(`[data-testid="problem"].error[data-line="${line}"]`);
+  };
+  const fixOf = async (needle: string, title: string) => {
+    let button = p.locator('nothing');
+    await waitUntil(`the fix “${title}”`, async () => {
+      button = (await row(needle)).getByTestId('problem-fix');
+      return (await button.count()) === 1 && (await button.textContent()) === title;
+    }, 30_000).catch(async (e: unknown) => {
+      const rows = await p.locator('[data-testid="problem"]').evaluateAll((els) => els.map((el) => `${el.getAttribute('data-line')} ${el.className}: ${el.textContent}`));
+      const t = await text(p);
+      throw new Error(`${String(e)}\nrows:\n${rows.join('\n')}\nline of needle: ${t.slice(0, t.indexOf(needle)).split('\n').length}`);
+    });
+    return button;
+  };
+
+  // \includegraphics without graphicx: Add \usepackage{graphicx}, in the main file's preamble
+  // (near the top: the corpus's tables further down stop TeX at a hundred errors, their packages not loaded)
+  await paste('\\textbf{everyone} knows.', '\n\nA figure: \\includegraphics[width=1cm]{figures/inside} here.');
+  await (await fixOf('A figure: \\includegraphics', 'Add \\usepackage{graphicx}')).click();
+  await waitUntil('the line added', async () => (await text(p)).includes('\\usepackage{amsmath}\n\\usepackage{graphicx}\n'));
+  await waitUntil('the error gone after typesetting', async () => (await (await row('A figure: \\includegraphics')).count()) === 0, 30_000);
+
+  // a misspelt command: Change to \textbf, by Apply Fix on its line (⌘.)
+  assert.equal((await a.menuItem('cmd:typeset.apply-fix'))?.accelerator?.replace('CmdOrCtrl', 'Cmd').replace('CommandOrControl', 'Cmd'), 'Cmd+.');
+  await paste('{figures/inside} here.', '\n\nSee \\txetbf{bold} words.');
+  await fixOf('See \\txetbf', 'Change to \\textbf');
+  await cursorAt(p, 'See \\tx');
+  await a.clickMenu('cmd:typeset.apply-fix');
+  await waitUntil('corrected', async () => (await text(p)).includes('See \\textbf{bold} words.'));
+  await waitUntil('the error gone after typesetting', async () => (await (await row('See \\textbf{bold}')).count()) === 0, 30_000);
+
+  // a graphic not found: Use figures/inside.png (the file with another extension), or Choose File…
+  await paste('\\textbf{bold} words.', '\n\nAnother: \\includegraphics[width=1cm]{figures/inside.jpg} here.');
+  await fixOf('Another: \\includegraphics', 'Use figures/inside.png');
+  const more = (await row('Another: \\includegraphics')).getByTestId('problem-fix-more');
+  await more.click();
+  await waitUntil('the menu of fixes', async () => (await p.getByTestId('fix-choose-file').count()) === 1);
+  await a.path('insert-file', path.join(paper, 'figures', 'inside.png'));
+  await p.getByTestId('fix-choose-file').click();
+  await waitUntil('the chosen file named', async () => (await text(p)).includes('Another: \\includegraphics[width=1cm]{figures/inside.png} here.'));
+  await waitUntil('the error gone after typesetting', async () => (await (await row('Another: \\includegraphics')).count()) === 0, 30_000);
+
+  // each fix was one undo step, and so was each paste
+  await p.getByTestId('editor-text').focus();
+  const steps: Array<[string, (t: string) => boolean]> = [
+    ['the file chosen', (t) => t.includes('{figures/inside.jpg}')],
+    ['the third paste', (t) => !t.includes('Another:')],
+    ['the correction', (t) => t.includes('See \\txetbf{bold} words.')],
+    ['the second paste', (t) => !t.includes('See \\t')],
+    ['the package', (t) => !t.includes('\\usepackage{graphicx}') && t.includes('A figure:')],
+    ['the first paste', (t) => t === before],
+  ];
+  for (const [what, ok] of steps) {
+    await p.keyboard.press('Meta+z');
+    await waitUntil(`undo: ${what}`, async () => ok(await text(p)), 5000);
+  }
+});
+
+/** A paste in the editor with this clipboard (a synthetic event: the computer's clipboard is not touched). */
+async function pasteData(p: Page, data: { html?: string; text?: string }): Promise<void> {
+  await p.getByTestId('editor-text').evaluate((el, d) => {
+    const dt = new DataTransfer();
+    if (d.text !== undefined) dt.setData('text/plain', d.text);
+    if (d.html !== undefined) dt.setData('text/html', d.html);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, data);
+}
+
+/** What main's paste commands read in place of the clipboard (headless only). */
+const fakeClipboard = (v: { html?: string; text?: string } | undefined): Promise<void> =>
+  a.app.evaluate((_e, x) => {
+    (globalThis as unknown as { texforgeClipboardTest?: unknown }).texforgeClipboardTest = x;
+  }, v);
+
+test('tables from a spreadsheet: pasted as booktabs, one undo, Paste as Text, rows in a tabular, the setting, the commands', async () => {
+  const p = a.page;
+  const before = await text(p);
+  assert.ok(!before.includes('booktabs'));
+  const notice = p.locator('[data-testid="notice"][data-id="assist-table"]');
+
+  // Excel's cells: a table float after the line, booktabs in the preamble, the cursor in the caption
+  await cursorAt(p, 'Line 20 of plain running text, long enough to be a line of a paragraph.');
+  await pasteData(p, { html: EXCEL, text: EXCEL_TEXT });
+  await waitUntil('the table', async () => (await text(p)).includes('\\begin{table}[htbp]'), 10_000);
+  const pasted = await text(p);
+  assert.ok(pasted.includes('\\usepackage{amsmath}\n\\usepackage{booktabs}\n'), 'booktabs after the last \\usepackage');
+  assert.ok(
+    pasted.includes(
+      [
+        'Line 20 of plain running text, long enough to be a line of a paragraph.',
+        '\\begin{table}[htbp]',
+        '  \\centering',
+        '  \\begin{tabular}{lrr}',
+        '    \\toprule',
+        '    \\textbf{Sample}      & \\textbf{Mass (g)} & \\textbf{Yield (\\%)} \\\\',
+        '    \\midrule',
+        '    Alpha                & 12.5              & 81                  \\\\',
+        '    \\emph{Beta \\& Gamma} & 3.25              & 7.5                 \\\\',
+        '    \\bottomrule',
+        '  \\end{tabular}',
+        '  \\caption{}',
+        '  \\label{tab:}',
+        '\\end{table}',
+        '',
+      ].join('\n'),
+    ),
+    pasted.slice(pasted.indexOf('Line 20'), pasted.indexOf('Line 21')),
+  );
+  const cur = await ed(p, (e) => e.cursor());
+  assert.equal(pasted.slice(cur - '\\caption{'.length, cur + 1), '\\caption{}');
+  await waitUntil('the notice', async () => (await notice.count()) === 1);
+  assert.match((await notice.textContent()) ?? '', /Pasted as a table \(booktabs\)/);
+  // the caption is a field: typed into, then Tab to the label
+  await p.keyboard.type('Yields', { delay: 20 });
+  await p.keyboard.press('Tab');
+  await p.keyboard.type('yields', { delay: 20 });
+  await waitUntil('caption and label filled', async () => (await text(p)).includes('  \\caption{Yields}\n  \\label{tab:yields}\n'));
+  // one undo for the typing in each field, one for the table and its \usepackage
+  for (let i = 0; i < 6 && (await text(p)) !== before; i++) {
+    await p.keyboard.press('Meta+z');
+    await sleep(150);
+    if ((await text(p)) === pasted) break;
+  }
+  await waitUntil('back to the paste', async () => (await text(p)) === pasted);
+  await p.keyboard.press('Meta+z');
+  await waitUntil('one undo removes the table and booktabs', async () => (await text(p)) === before);
+
+  // tab-separated text; Paste as Text puts the text in its place and takes booktabs away too
+  await cursorAt(p, 'Line 22 of plain running text, long enough to be a line of a paragraph.');
+  await pasteData(p, { text: 'Site\tCount\nNorth\t12\nSouth\t7\n' });
+  await waitUntil('the TSV table', async () => /\n {4}North & 12 +\\\\\n/.test(await text(p)), 10_000);
+  assert.ok((await text(p)).includes('\\usepackage{booktabs}'));
+  await waitUntil('its notice', async () => (await notice.count()) === 1);
+  await p.getByTestId('paste-table-text').click();
+  await waitUntil('pasted as text', async () => !(await text(p)).includes('\\begin{table}'), 10_000);
+  const asText = await text(p);
+  assert.ok(!asText.includes('booktabs'), 'booktabs gone with the table');
+  // where an ordinary paste puts it: at the cursor, filled by hard wrap
+  assert.match(asText, /Line 22 of plain running text, long enough to be a line of a paragraph\.Site\s+Count\s+North\s+12\s+South\s+7/);
+  await p.getByTestId('editor-text').focus();
+  await p.keyboard.press('Meta+z');
+  await waitUntil('undone', async () => (await text(p)) === before);
+
+  // inside a tabular: only the rows, after the row the cursor is in, without rules or packages
+  await cursorAt(p, 'all the stretch used \\\\');
+  await pasteData(p, { text: '1.10\t133\tpasted row' });
+  await waitUntil('the row', async () => (await text(p)).includes('all the stretch used \\\\\n    1.10 & 133 & pasted row \\\\\n'), 10_000);
+  assert.ok(!(await text(p)).includes('booktabs'));
+  assert.match((await notice.textContent()) ?? '', /Pasted as a table row/);
+  await p.keyboard.press('Meta+z');
+  await waitUntil('undone', async () => (await text(p)) === before);
+
+  // in mathematics: the ordinary paste
+  await cursorAt(p, 'Plain text here.');
+  await p.keyboard.type(' $x$', { delay: 20 });
+  await p.keyboard.press('ArrowLeft');
+  const typed = await text(p);
+  await pasteData(p, { text: 'a\tb\nc\td' });
+  await waitUntil('pasted as text in mathematics', async () => (await text(p)) !== typed);
+  assert.ok(!(await text(p)).includes('\\begin{table}'));
+  assert.match(await text(p), /\$xa\s+b\s+c\s+d\$/, 'the text as it was');
+  for (let i = 0; i < 5 && (await text(p)) !== before; i++) {
+    await p.keyboard.press('Meta+z');
+    await sleep(150);
+  }
+  await waitUntil('undone', async () => (await text(p)) === before);
+
+  // the setting off: a paste is text (filled by hard wrap, which breaks at a tab as at a space); Edit →
+  // Paste as Table still makes a table, of CSV too
+  await p.evaluate(() => (window as unknown as { texforge: { settings: { set(x: unknown): Promise<unknown> } } }).texforge.settings.set({ editor: { pasteTables: false } }));
+  await waitUntil('the setting seen', async () => (await as(p, (s) => s.pasteTables())) === false);
+  await cursorAt(p, 'Line 24 of plain running text, long enough to be a line of a paragraph.');
+  await pasteData(p, { html: EXCEL, text: EXCEL_TEXT });
+  await waitUntil('pasted as text', async () => /Sample\s+Mass\s+\(g\)\s+Yield/.test(await text(p)), 10_000);
+  assert.ok(!(await text(p)).includes('\\begin{table}'));
+  await p.keyboard.press('Meta+z');
+  await waitUntil('undone', async () => (await text(p)) === before);
+  await fakeClipboard({ text: 'Town,Population\nAshford,"12,400"\nBexley,9800\n' });
+  await cursorAt(p, 'Line 24 of plain running text, long enough to be a line of a paragraph.');
+  await a.clickMenu('cmd:edit.paste-table');
+  await waitUntil('the CSV table', async () => /\n {4}Ashford & 12,400 +\\\\\n/.test(await text(p)), 10_000);
+  assert.ok((await text(p)).includes('\\begin{tabular}{lr}'));
+  await p.getByTestId('editor-text').focus();
+  await p.keyboard.press('Meta+z');
+  await waitUntil('undone', async () => (await text(p)) === before);
+  await p.evaluate(() => (window as unknown as { texforge: { settings: { set(x: unknown): Promise<unknown> } } }).texforge.settings.set({ editor: { pasteTables: true } }));
+  await waitUntil('the setting back', async () => (await as(p, (s) => s.pasteTables())) === true);
+
+  // Paste and Match Style (its key): the spreadsheet's cells as text, even with the setting on
+  await fakeClipboard({ html: EXCEL, text: EXCEL_TEXT });
+  await cursorAt(p, 'Line 26 of plain running text, long enough to be a line of a paragraph.');
+  await p.keyboard.press('Alt+Shift+Meta+v');
+  await waitUntil('pasted as text', async () => /Sample\s+Mass\s+\(g\)\s+Yield/.test(await text(p)), 10_000);
+  assert.ok(!(await text(p)).includes('\\begin{table}'));
+  await p.keyboard.press('Meta+z');
+  await waitUntil('undone', async () => (await text(p)) === before);
+  await fakeClipboard(undefined);
 });
 
 test('Ctrl-L and typewriter mode, by the cursor’s place in the pane', async () => {

@@ -789,7 +789,99 @@ opens by itself only where it helps, and Return on any other line is a new line:
 - command names only when asked for (Ctrl-Space): typing `\item` and Return
   makes a new line. Escape closes the list. CodeMirror ignores Return for
   the first moments of a list (`interactionDelay`), so a list appearing just
-  as Return is pressed takes nothing.
+  as Return is pressed takes nothing. The names are the shipped table's, the
+  engine's after the preamble and the project's own (next paragraph).
+
+**Names from the engine** (2026-12-19; core `src/names/`, editor
+`src/assist/engine-names.ts`; protocol docs/03 "Defined names"). After a
+typeset whose `preamble` checkpoint is new, the session lists the names
+defined there and sends them (`names`); the editor merges them into command
+and environment completion and answers a hover over a command with its
+definition (`definition` request). How the session gets them, without
+touching the live engine: a *side instance* (`EngineHost.sideInstance`, a new
+engine of the same kind over a file system of its own, `ProbeFs`, that
+refuses every read, so nothing it does reaches the project, the journal or
+the session's output) gets a copy of the checkpoint (`CheckpointStore.copyInto`:
+no use stamp, no `lastRestore`, a cold checkpoint read without being thawed;
+into a new instance only the pages the boot checkpoint holds are made zeros
+first, the module's data and what its start-up wrote being there, and every
+other page of zeros is skipped, since reading an untouched wasm page commits
+it), and TeX is put into it with `tf_inject` (patch 0018) after
+`\batchmode`. The engine yields where the probe says (a file it closes sets
+`ctl.countdown` to 1), so the work goes in slices.
+
+- *Which names.* pdfTeX and XeTeX: every string of the string pool (found in
+  memory by three probe strings injected, their bytes and the `str_start`
+  table around them, checked against a string that is always at the same
+  index; the place is kept per engine as a hint), asked `\ifcsname`, in
+  rounds of 4096. LuaTeX: `tex.hashtokens()` written to a file by
+  `\directlua`. About 50,000 strings, of which about 24,000 are defined
+  control sequences.
+- *What each means.* `\meaning` of every defined name, written to the
+  probe's file (`\immediate\write`, expanded in main control so that an
+  `\outer` macro does no harm). Then the macros behind them, up to four
+  rounds: a robust command's `\X␣`, an optional argument's `\\X`, ltcmd's
+  `\X code` and `environment X code`. Arguments: `#1#2` of a macro (`m m`);
+  `\@protected@testopt` or `\@testopt` with its default (`O{x} m`); ltcmd's
+  specification from `\__cmd_start:nNNnnn {…}`; a macro with no parameters,
+  or ltcmd's optimised form with none, has none known.
+- *Which are the user's.* A name defined at the `boot` checkpoint is the
+  format's (read once per session, defined-or-not only); every other one is
+  the preamble's (the document's own and its packages'). Internal names
+  (`@`, `_`, `:`) are sent apart, by name only. An environment is `X` with
+  `\endX` a macro; `\endX` is not offered.
+- *When.* On a settled or failed status (a run that stops in the body has
+  a preamble checkpoint as good as a settled one's) whose `preamble`
+  checkpoint is not the one last listed, after 300 ms, in slices of at most
+  8 ms of engine time run only when the conductor has nothing to do (no
+  target, no edit pending), so typing and typesetting go first. A body edit
+  sends nothing new. The conductor now looks for the `preamble` checkpoint
+  again when an edit took it away or came during the boot, and makes the
+  checkpoint an ordinary one when an edit at the end of the preamble leaves
+  its line no longer beginning with `\begin{document}` (docs/07 §3); before,
+  it was sought only after the boot. A document read back from saved
+  typesetting is listed from its adopted checkpoints like any other. The
+  session's option `definedNames` (the app sets it) turns this on; `tf` and
+  the oracle leave it off, and the pages are byte-identical either way
+  (integration test).
+- *Measured* (a made-up article with amsmath, siunitx and tcolorbox; Apple
+  silicon): pdfLaTeX 100–160 ms from start to message (the first also reads
+  the format's names), 8–13 slices, about 3,400 user-facing names and 16,700
+  internal; XeLaTeX 130–250 ms; LuaLaTeX 130–190 ms; the engine's own share
+  is about 50, 50 and 75–100 ms. The side instance's memory is only what the
+  checkpoint has touched: the process's resident size grows by about 85 MB
+  at the peak (pdfTeX; XeTeX 250 MB, LuaTeX 180 MB, whose checkpoints are
+  larger) and comes back to within 25 MB when the instance is dropped at the
+  end of the job. In the app, the list arrives about half a second after an
+  edit to the preamble (the typeset included), and keystroke timings are as
+  before.
+- *Completion.* Commands (Ctrl-Space, as before): the table, the engine's
+  names and those the project defines (`\newcommand`, `\def`,
+  `\NewDocumentCommand`, `\DeclareMathOperator`, … scanned with the labels),
+  made once for each list and each scan. Boosts: the project's own 60, the
+  preamble's 30, the table's 15, and up to 20 for how often the project
+  writes the command. The detail column shows the arguments (`[x]{}`); the
+  insertion writes a field (insert.ts) for each argument that must be given,
+  one undo step. Internal names only when the prefix has `@`, `_` or `:`.
+  Environments after `\begin{`: the engine's too, the preamble's boosted.
+  Without a list (before the first typeset, a preamble that fails), the
+  table and the project's names, as before.
+- *Hover.* `commandAt` finds the command under the pointer (expl3 names only
+  when they look like them, so `\alpha_1` is `\alpha`); the pane asks the
+  shell (`EditorHost.definition`), which sends `definition` with an id of its
+  own and answers from `#receive`; answers are kept per list. The tooltip
+  shows the name with its arguments, the kind, whether LaTeX or the preamble
+  defined it, and the meaning (the macro behind a robust command or an
+  optional argument, as written), cut at 600 characters. It shares the
+  reference previews' setting and their compartment, and gives way to a
+  reference preview on a reference.
+- *Interface for other features.* `Session.definedNames(): Names | null` and
+  `Session.definition(name): Promise<Definition | null>` in core; in the
+  window, the `names` message (kept for a document shown again,
+  `document-state.ts`) and `EditorAssist.names`. The quick fixes take the
+  list for "did you mean" (`extras.ts` passes the message to
+  `QuickFixes.namesReceived`; an empty list, another document shown, clears
+  it).
 
 **Spelling** (`src/assist/spelling.ts`, `spell-words.ts`). The platform's
 checker (the system's on a Mac, asked through `webFrame.isWordMisspelled`;
@@ -823,6 +915,70 @@ beside the main file (made on first use), as `pasted-YYYY-MM-DD-HHMMSS.png`
 (never overwriting), and inserts the same figure; a notice names the file,
 says that Undo leaves it, and offers Reveal in Finder. Main writes, inside
 the project only. Each insertion is one undo step, outside the wrap filter.
+
+**Tables from a spreadsheet** (`src/assist/table-read.ts`, `table-write.ts`,
+`paste-table.ts`; 2026-12-19). A paste into a LaTeX source (`.tex`, `.ltx`,
+`.latex`) whose clipboard holds a table becomes a booktabs table.
+*Reading* (no DOM; the same code in the window and the tests): the HTML
+comes first, when the plain text beside it is tab-separated too or absent (a
+web page's code view, drawn as a table, puts its lines without tabs); it must
+be one table and nothing else (text outside it, or a table in a cell, is a
+page: text). A small tolerant reader takes what each spreadsheet writes:
+Excel's whole document with `<style>` classes (`.xl65 {font-weight:700}`),
+unquoted attributes and Windows' `Version:0.9` header; Google Sheets' inline
+styles and `<br>` in cells; Numbers' (Cocoa HTML Writer) `<p><span><b>`
+cells; LibreOffice's upper-case tags, `<B>`/`<I>` and `<BR>` in empty cells;
+`<th>`, unclosed `<td>`/`<tr>`, entities, `display:none` cells. A cell keeps
+the text it shows (never `x:fmla`, `data-sheets-formula` or `sdval`), line
+breaks made spaces; bold or italic only when all of its text is; `colspan` and
+`rowspan` laid out as a browser does. Without a table in the HTML,
+tab-separated text is a table when it has two rows and two columns or more,
+the same number of tabs in every row (a spreadsheet's quoted cells with line
+breaks in them read as one), no column empty in every row (tab-indented
+lines), and is not LaTeX already (`\\` row ends, `\begin`, rules). Comma-,
+semicolon- or bar-separated text only through Edit → Paste as Table, which
+takes any table shape, one cell included, and sniffs the delimiter (the one
+that splits the most rows alike). *Writing:* every cell escaped (`& % $ # _
+{ } ~ ^ \`, and `< > |`, which OT1 prints as other signs); `\textbf`/`\emph`
+for a cell the source made bold/italic, unless every cell is; a column of
+numbers (signs, parentheses, currency, thousands separators, decimals,
+exponents, `%`) `r`, any other `l`; header rows: leading rows of `<th>` or of
+bold cells over rows that are not, else a first row of text over a column of
+numbers (none when the first row holds a number), extended over a header
+cell's rowspan; `\toprule`, `\midrule` after the header, `\cmidrule(lr)`
+under a spanning cell in a header row above another, `\bottomrule`;
+`\multicolumn{n}{c}` and `\multirow{n}{*}` (multirow), the places a merged
+cell covers left empty (`\multicolumn{n}{c}{}` under one that spans columns
+too); lined up by Tidy Table's own code, spaces only. *Placing*
+(`tablePlace`, from the tokeniser's facts): in the body, a `table` float
+(`[htbp]`, `\centering`, the tabular, `\caption{}` and `\label{tab:}` as
+fields, as Insert → Table has them, Tab between them); inside a float or a
+box (`table`, `figure`, `minipage`, `center` …) the tabular alone; inside a
+`tabular` and its relatives (`tabularx`, `longtable`, `tblr` …) only the rows,
+without rules, after the cursor's row (a row is never split), at its
+indentation, a notice when their columns differ from the specification's
+(`columnCount` reads `*{n}{…}`, `p{}`, `@{}`, `>{}`, siunitx's `S[…]`); in
+mathematics, verbatim, a comment, the preamble, a command's argument or a
+picture (`tikzpicture`, `axis` …), the ordinary paste. On lines of its own as
+an image's figure is (a line of prose is broken between words). *Packages:*
+booktabs (and multirow) not loaded by the file are added to its preamble
+with insert.ts's `usepackageChange` in the same transaction when it is the
+main file (one undo step takes both); otherwise main file's own edit through
+`EditorHost.addPackage` (shell → extras `addPackage`, which opens the main
+file if need be), and the notice says so. The table is one undo step
+(`isolateHistory`), user event `assist.table`, outside the wrap filter. Its
+notice ("Pasted as a table (booktabs)") offers Paste as Text: straight after
+the paste, Undo and the clipboard's text pasted as CodeMirror pastes it
+(`input.paste`, which hard wrap fills as any paste); after other edits, the
+table alone replaced, if it is as it was inserted (`pasteRecord`, mapped
+through the edits). Edit → Paste and Match Style (`edit.paste-plain`, ⌥⇧⌘V,
+Ctrl+Shift+V elsewhere) always pastes text; Edit → Paste as Table
+(`edit.paste-table`, also Insert → Figures and Tables → Table from Clipboard)
+converts anything with a table's shape. The two commands read the clipboard
+through main (`assist:clipboard`; the window's permissions deny
+`navigator.clipboard`), headless from `texforgeClipboardTest` so tests never
+touch the computer's clipboard. `editor.pasteTables` (default on) turns the
+automatic conversion off; the commands work either way.
 
 **Ctrl-L and typewriter mode** (`src/assist/typewriter.ts`). On a Mac, Ctrl-L
 puts the cursor's line in the middle of the pane (Emacs's C-l): the registry
@@ -893,6 +1049,112 @@ Problems rows and the error count alike (`renderer/shell.ts`
 the pane's `heldChanged` asks for them to be shown again when a hold is let go.
 A diagnostic that asks for something (`needs`) is never held. Unit:
 `field-hold.test.ts`; e2e `insert` (`dm` with snippets on).
+
+**Quick fixes** (2026-12-19; `editor/src/fixes/`, `app/src/renderer/quick-fixes.ts`,
+`app/src/main/assist/package-index.ts`; help "Fixes"). When TeX's message and
+the place it shows leave no doubt, the problem carries a fix: the first as a
+button on its Problems row (the rest under *More Fixes…*, a menu), all of
+them as buttons in the error mark's tooltip (CodeMirror lint `actions`, from
+`EditorHost.fixes`, passed through `lintSpec`), and Typeset → Apply Fix
+(Cmd-.) for an error on the cursor's line (one fix applied at once, several a
+menu at the cursor). Never applied by itself. The rule is fewer, right fixes
+rather than many guesses: no fix is offered unless it is certain.
+
+*What they read.* Each error's diagnostic carries the context TeX's terminal
+showed (`Diagnostic.context`, docs/03 §3: the levels innermost first, down to
+`l.N`, each with what was read and what was still to be read). From the file
+level the fixes find the column TeX stood at in the line as it is now
+(`scan.ts` `columnOf`; a line that no longer reads as TeX showed it gives no
+place, and no fix that needs one); from the innermost level, the control
+sequence just read (an undefined command's name, which must be written in the
+document: a package's inner command is never "fixed"). The diagnostic's line
+is mapped through the edits since (`lineNow`), and every fix is computed again
+against the text when it is clicked (by its `id`): when it no longer applies,
+a notice says so and nothing changes.
+
+*The fixes* (`plan.ts` `quickFixes(d, world)`, plain functions of the
+diagnostic and a `FixWorld`: texts, the main file, its packages, the definers
+of a name, the project's files, the other diagnostics):
+
+- *Undefined control sequence* / *Environment x undefined*: "Add
+  `\usepackage{graphicx}`" (with options where a package needs them: ulem's
+  `normalem`), from the packages that define the name. For a name the curated
+  table knows, only its packages (the installed ones, at most three; none when
+  none is installed); otherwise the tree index's, at most three (of more, only
+  the curated, commonly used ones). None when a package that defines it is
+  loaded (the name is undefined for another reason), none that conflicts with
+  a loaded one (natbib beside biblatex), none for the class's own names
+  (`\chapter`, beamer's `frame`).
+- *A misspelling* ("Change to `\textbf`"; an environment's `\begin` and its
+  `\end` together): only for a name no package defines, curated or in the
+  index; the nearest of the names the document can use (completion's kernel
+  commands, the curated names of its loaded packages, its own `\newcommand`s
+  and kin, and the live engine's names through `FixWorld.defined`, a seam for
+  the engine's list of defined names) by an edit distance in which a swap
+  counts once and a change of case half (`names.ts`), within one edit up to
+  seven letters and two from eight, and only when one or two are that close.
+  Before a package only the index knows (a near miss of a common command that
+  some package happens to define).
+- *Command \Box not provided in base LaTeX2e*: amssymb or latexsym.
+- *File `x' not found* (`\includegraphics`, `\input`, `\include` on the line):
+  "Use figures/plot" for project files that differ in case or extension (at
+  most three, named as the main file's folder sees them), and "Choose File…"
+  (the file dialog, the path relative to the main file's folder, as the image
+  drop names it; `.tex` dropped for `\input`).
+- *Paragraph ended before … / File ended while scanning use of … / Missing }
+  inserted*: "Go to the Unclosed Brace", by a scan back through the text from
+  the blank line above the place (TeX names the line after it) to the `{` no
+  `}` closes, within the paragraph. *Too many }'s / Extra }*: "Go to the
+  Unmatched Brace", only when nothing before it opens it.
+- *\begin{x} … ended by \end{y}*: when y is open further out, "Insert
+  `\end{x}` Before" (at the `\begin`'s indentation); else "Change to
+  `\end{x}`". Not for `document`, nor when x is itself undefined.
+- *Missing $ inserted* at `_`/`^` in text (context exactly `<inserted text>`
+  `$` over the file level ending at the character): "Write `$x_1$`" for a
+  symbol with indices or powers, "Escape as `\_`" for a name made of words
+  (`file_name`); neither for what may be either (`H_2O`).
+- *Misplaced alignment tab character &* in running text (at file level, only
+  text environments open, no `\\` on the line), *macro parameter character #*:
+  "Escape as `\&`", "Escape as `\#`".
+
+Left out as unsound: a `%` (a comment cuts the line before TeX sees anything
+wrong); a runaway argument's command (LaTeX shows `\textbf` as
+`\text@command`); `\begin{document}` ended by another `\end` (the cascade of
+an undefined environment).
+
+*Applying.* A package goes in through `ShellExtras.#addPackage` (`usepackageChange`,
+one undo step of the main file, opened if need be); an edit through the
+pane's `replaceIn` (one undo step, user event `input.fix`, which hard wrap
+does not refill), then the cursor after it; a place through `reveal`.
+
+*The package map.* The curated table (`packages.ts`, 108 packages in
+popularity order, 546 of their common commands and 95 environments, `PREFERRED` orders
+for shared names, `CONFLICTS`, the classes' own names) is checked against TeX
+Live by `fix-packages.test.ts`: no curated name is defined by the kernel, each
+package defines its names (TikZ's picture commands inside `tikzpicture`), the
+kernel's completion names need no package. For the rest, main indexes the
+trees' `.sty` files under `tex/latex` and `tex/generic` (the per-user tree
+first, as kpathsea finds them; `engine-scan.ts`'s `ls-R` reader): the
+letters-only names each defines at its top level (`\newcommand`, `\def`,
+`\DeclareRobustCommand`, `\NewDocumentCommand`, `\DeclareMathOperator`,
+`\newenvironment`, `\def\x` with `\def\endx`…; not inside a group, not
+`\renewcommand`, not `\let` to `\relax`). Made the first time a name the table
+does not know is asked about (TeX Live 2025: 6,071 packages, 79,000 commands
+and 2,400 environments, 1.5–3 s, giving way between files), kept in
+`<data>/package-index-v1.json` (3.4 MB, 70 ms to read) under the trees'
+identity (paths and `ls-R` times; a walked tree's file list), looked at again
+after a minute. A package that is not installed is never answered; the trees
+are only read. The window asks main once per name (`assist:definers`) and
+keeps the answer; what comes later (an answer, the file list, a closed file's
+text) shows the problems again, and what was learnt is kept while it is asked
+again, so a row drawn on the next run has its buttons at once.
+
+Tests: `editor/test/fixes.test.ts` (distance, scans, each fix's edit, the
+tooltip's actions), `fix-packages.test.ts` (the table against TeX Live),
+`app/test/package-index.test.ts` (a made-up tree: index, ranking, cache and
+its identity, installed only; TeX Live's), core integration
+`quick-fixes.test.ts` (real errors carry their context and give the right
+fix), e2e `assist` ("quick fixes").
 
 **Input the page carries out** (`src/input-guard.ts`). No input changes text
 outside the lines it touches and the paragraph hard wrap may refill (a test

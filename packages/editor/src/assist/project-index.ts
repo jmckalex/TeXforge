@@ -12,6 +12,7 @@
 import type { Text } from '@codemirror/state';
 import type { PackedBib } from './bib.ts';
 import type { BibSource, LabelOption } from './completion.ts';
+import type { ProjectCommands } from './engine-names.ts';
 import { scanFile, type FileScan } from './project-scan.ts';
 
 /** What main answers for one bibliography name (shared/assist-api.ts in the app, structurally). */
@@ -183,6 +184,26 @@ export class ProjectIndex implements BibSource {
       for (const u of s.used) used.add(u);
     }
     return { packages: [...packages], defined: [...defined], used: [...used] };
+  }
+
+  #commands: { scans: FileScan[]; value: ProjectCommands } | null = null;
+
+  /**
+   * The commands the project defines, and how often each command is written, across the project:
+   * the same object while no file's scan has changed (completion makes its list once for each).
+   */
+  async commands(): Promise<ProjectCommands> {
+    const scans = await this.scans();
+    const kept = this.#commands;
+    if (kept && kept.scans.length === scans.length && kept.scans.every((s, i) => s === scans[i])) return kept.value;
+    const defined = new Set<string>();
+    const counts = new Map<string, number>();
+    for (const s of scans) {
+      for (const c of s.commands) defined.add(c);
+      for (const [c, k] of s.uses) counts.set(c, (counts.get(c) ?? 0) + k);
+    }
+    this.#commands = { scans, value: { defined, counts } };
+    return this.#commands.value;
   }
 
   /** The first folder of the main file's `\graphicspath`, or null. */

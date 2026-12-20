@@ -30,6 +30,7 @@ import { askToAllowPrograms, programGrants } from './programs.ts';
 import { askToAllowOutside, OutsideGrants } from './outside.ts';
 import { RunEngineStore } from './run-engines.ts';
 import type { GrantStore } from '@texforge/texdist';
+import { windowIcon } from './linux-icon.ts';
 
 export interface WindowRecord {
   id: number;
@@ -161,6 +162,7 @@ export class WindowManager {
     const saved = this.#o.settings.get().window;
     const offset = this.#records.size * 24;
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       width: saved.width,
       height: saved.height,
       ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x + offset, y: saved.y + offset } : {}),

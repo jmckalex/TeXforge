@@ -5,6 +5,7 @@
  */
 #include "tf_xdv.h"
 
+int tf_xdv_prepare(void) { return 0; }
 int tf_xdv_open(const char *pdf_name) { (void) pdf_name; return 0; }
 int tf_xdv_pre(const unsigned char *pre, int len) { (void) pre; (void) len; return 0; }
 int tf_xdv_page(const unsigned char *page, int len) { (void) page; (void) len; return 0; }

@@ -1,0 +1,5 @@
+% A house style for the main index, set in the project rather than the document.
+heading_prefix "\\textbf{"
+heading_suffix "}\\par\\nopagebreak\n"
+headings_flag 1
+delim_0 ", page~"

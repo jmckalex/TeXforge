@@ -35,6 +35,8 @@ export interface CommandContext {
     /** Ask for a name, offering `suggestions`. */
     askName(title: string, label: string, suggestions: readonly string[]): Promise<string | null>;
     nextProblem(dir: 1 | -1): void;
+    /** Apply Fix: the fix of the error on the cursor's line (a menu when there are several). */
+    applyFix(): void;
     /** The tab on screen closes (saved first); with one tab or none, the window. */
     closeTab(): void;
     /** The next (1) or previous (-1) tab, wrapping round. */
@@ -122,6 +124,7 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'view.previous-tab': (c) => void c.ui.cycleTab(-1),
   'typeset.next-problem': (c) => c.ui.nextProblem(1),
   'typeset.previous-problem': (c) => c.ui.nextProblem(-1),
+  'typeset.apply-fix': (c) => c.ui.applyFix(),
   'file.export-pdf': (c) => c.ui.menuItem('export-pdf'),
   // Find in Project, the preview's layout, change marks, the word count (project-tools/commands.ts)
   ...PROJECT_TOOLS_WINDOW_COMMANDS,

@@ -429,6 +429,43 @@ async function run(proj: string, userData: string): Promise<void> {
     await settled();
   }
 
+  // cells pasted from a spreadsheet: a booktabs table, the cursor in its caption, the notice with Paste as Text
+  if (wanted('paste-table')) {
+    const at = MAIN.indexOf('gives the payoffs of a simple coordination game.') + 'gives the payoffs of a simple coordination game.'.length;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().page.getByTestId('editor-text').focus();
+    // a copy of a table, made up: HTML with a header row (short, so the rows fit the pane), and the same cells tab-separated
+    const rows = [
+      ['Round', 'Agreed (%)', 'Payoff'],
+      ['1', '48', '0.96'],
+      ['5', '71', '1.42'],
+      ['10', '89', '1.78'],
+    ];
+    const html = `<table>${rows.map((r, i) => `<tr>${r.map((c) => (i === 0 ? `<th>${c}</th>` : `<td>${c}</td>`)).join('')}</tr>`).join('')}</table>`;
+    const tsv = rows.map((r) => r.join('\t')).join('\n');
+    await app().page.getByTestId('editor-text').evaluate((el, d) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', d.tsv);
+      dt.setData('text/html', d.html);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, { html, tsv });
+    await waitUntil('the pasted table', async () => (await probe(app().page, (ed) => ed.text())).includes('Agreed (\\%)'));
+    const notice = app().page.locator('[data-testid="notice"][data-id="assist-table"]');
+    await notice.waitFor({ state: 'visible' });
+    await app().page.getByTestId('editor-text').evaluate((el) => el.closest('.cm-scroller')?.scrollTo({ left: 0 }));
+    // the notice's button is at the strip's right end: the editor and the preview, the table typeset there
+    await settled();
+    await sleep(1500);
+    // (the notice stays 15 s: the run of a short paper settles well within it)
+    await notice.waitFor({ state: 'visible', timeout: 1000 });
+    const pane = await box('editor-pane');
+    const strip = await box('notices');
+    await shoot('paste-table', app().page, { x: strip.x, y: strip.y, width: strip.width, height: pane.y + pane.height - strip.y });
+    await app().page.keyboard.press('Escape');
+    await setText(MAIN);
+    await settled();
+  }
+
   // a minted listing: its code coloured in the editor as in the PDF beside it
   if (wanted('code')) {
     await setText(CODE);
@@ -457,6 +494,8 @@ async function run(proj: string, userData: string): Promise<void> {
   if (wanted('problems')) {
     await setText(MAIN.replace('\\section{Results}', '\\sectoin{Results}'));
     await waitUntil('a problem listed', async () => (await phase()) !== 'typesetting' && (await app().page.getByTestId('problem').count()) > 0, 120_000);
+    // its fix, Change to \section (the first time, after the TeX trees are indexed)
+    await waitUntil('its fix', async () => (await app().page.getByTestId('problem-fix').count()) > 0, 60_000);
     await app().clickMenu('show-problems');
     await app().clickMenu('cmd:typeset.show-log');
     await app().page.getByTestId('log-panel').waitFor({ state: 'visible' });

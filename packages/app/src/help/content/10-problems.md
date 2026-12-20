@@ -6,11 +6,35 @@ TeXforge shows what TeX says: each problem on its line and in a list, with TeX�
 
 TeX’s errors and warnings appear in two places at once: in the editor, marked in the gutter and underlined on their line, and in the side bar’s Problems tab ([[View → Problems]]), with their number on the tab. A click on a row goes to its line, in a tab of its own if the problem is in a file that is not open (a `.bbl`, say). The marks stay on the right line as you edit above them.
 
-![A misspelt command: marked in the gutter, listed in the Problems tab, and the Log panel open below the editor.](problems)
+![A misspelt command: marked in the gutter, listed in the Problems tab with its fix, and the Log panel open below the editor.](problems)
 
 TeX carries on after most errors, as in its non-stop mode on the command line, so the preview shows what it could make of the text.
 
 [[Typeset → Next Problem]] and [[Typeset → Previous Problem]] go from one problem to the next in the source.
+
+## Fixes {#fixes}
+
+When TeX’s message and the place it shows leave no doubt about what is wrong, the problem comes with a fix: a button on its row in Problems, the same in the tooltip of its mark in the editor, and [[Typeset → Apply Fix]] (⌘.) for the error on the cursor’s line. When there are several, the row has **More Fixes…** and the command shows a menu at the cursor.
+
+| TeX says | The fix |
+| --- | --- |
+| `Undefined control sequence` at `\includegraphics` | **Add `\usepackage{graphicx}`**, in the main file’s preamble. Two or three packages when several define the command (`\url`: url or hyperref). |
+| `Environment align undefined` | **Add `\usepackage{amsmath}`**. |
+| `Undefined control sequence` at `\txetbf` | **Change to `\textbf`**: the nearest commands the document can use (its packages’, its own `\newcommand`s, and once it has been typeset every command its preamble defines), when one or two are that close. |
+| `Environment enumarate undefined` | **Change to enumerate**, at the `\begin` and its `\end`. |
+| `File ‘figures/Plot’ not found` | **Use figures/plot**, for a file in the project that differs only in case or extension; and **Choose File…**, which puts the chosen file’s path in place, relative to the main file’s folder. |
+| `Paragraph ended before … was complete`, `File ended while scanning use of …`, `Missing } inserted` | **Go to the Unclosed Brace**: where the group began, found in the text. |
+| `Too many }’s`, `Extra }, or forgotten …` | **Go to the Unmatched Brace**, when nothing before it opens it. |
+| `\begin{itemize} … ended by \end{enumerate}` | **Change to `\end{itemize}`**; or **Insert `\end{tabular}` Before**, when the `\end` met belongs to an environment further out. |
+| `Missing $ inserted` at `x_1` in text | **Write `$x_1$`**; at `file_name`, **Escape as `\_`**. |
+| `Misplaced alignment tab character &` in running text | **Escape as `\&`**. |
+| `You can’t use ‘macro parameter character #’` | **Escape as `\#`**. |
+
+A fix is never applied by itself, and each is one change you can undo. It is worked out again from the text when you click it: if the text has changed so that it no longer fits, a notice says so and nothing is changed. The document is typeset again as after any edit.
+
+A package is offered only when it is installed. The common commands and environments come from a table TeXforge carries; the rest are found in the `.sty` files of your TeX installation, read the first time a command the table does not know is undefined (a few seconds), and kept in TeXforge’s data folder until the installation changes. TeXforge only reads the installation.
+
+No fix is offered where the right one is a guess: a misspelling with several equally close names, a command defined by many packages none of them common, a `%` that may have been meant as a comment, an `&` inside a table.
 
 ## Errors explained {#errors-explained}
 

@@ -15,7 +15,7 @@ export interface LogEntry {
   num: number;
   name: string;
   kind: 'engine' | 'terminal' | 'tool';
-  tool?: 'bibtex' | 'biber' | 'makeindex';
+  tool?: 'bibtex' | 'biber' | 'makeindex' | 'citeproc';
   failed?: true;
   epoch: number;
   stamp: string;

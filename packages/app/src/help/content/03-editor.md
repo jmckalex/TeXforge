@@ -33,9 +33,15 @@ A list of suggestions opens by itself where it helps, and nowhere else, so Retur
 
 - **After `\ref{`** and its relatives (`\eqref`, `\pageref`, `\autoref`, `\cref` and others): the labels of every file of the project, including one typed a moment ago, each with what it labels (a section’s title, a figure’s caption) and its number and page.
 - **After `\cite{`** and every natbib and biblatex citation command, and after a comma inside one: the entries of the bibliography the document names, with key, authors, year and title. Typing matches any of these, accents ignored, so an entry can be found by an author or a word of its title. The `.bib` file may be outside the project; it is read in the background, so even a very large bibliography never holds up a keystroke, and an entry added in another program is offered a moment later. For a fuller search of the bibliography, see [Searching the bibliography](#bibliography-search).
-- **After `\begin{`**: LaTeX’s environments, those of the packages the document loads that TeXforge knows, and those the document defines and uses. Choosing one writes its `\end` too. After `\end{`: the environments still open, innermost first.
+- **After `\begin{`**: LaTeX’s environments, those of the packages the document loads that TeXforge knows, and those the document defines and uses; once the document has been typeset, every environment its preamble defines, its packages’ included. Choosing one writes its `\end` too. After `\end{`: the environments still open, innermost first.
 - **File names** of the project in `\input`, `\include`, `\includegraphics` and the bibliography commands.
-- **Command names** only when you ask, with ⌃Space.
+- **Command names** only when you ask, with ⌃Space: LaTeX’s commands and the ones the document defines; once the document has been typeset, every command its preamble defines too, its own and its packages’, even of packages TeXforge knows nothing of. The document’s own commands come first, then its packages’, then the ones it uses most. Beside each, its arguments as far as they are known (`[x]{}`: an optional argument whose default is `x`, then one to be given), read from its definition: `\newcommand`’s count and optional first argument, or the argument specification of `\NewDocumentCommand`. Choosing a command writes a field for each argument to be given; Tab goes to the next. LaTeX’s internal names, those with `@`, `_` or `:`, are offered only once you have typed one of these characters.
+
+Before the document is first typeset, or when its preamble does not typeset, the commands and environments offered are LaTeX’s, those of the packages TeXforge knows and those the document defines. A change to the preamble brings a new list a moment after it has been typeset; nothing waits for it.
+
+## Definitions of commands {#command-definitions}
+
+Rest the pointer on a command and, once the document has been typeset, what it means after the preamble appears below it: its arguments, whether LaTeX or the preamble defined it, and its definition as TeX has it, shortened if it is long. For a command with an optional argument, or one defined with `\DeclareRobustCommand` or `\NewDocumentCommand`, it is the macro that does the work, as it was written; for `\NewDocumentCommand`, the argument specification too. Moving the pointer away, or pressing a key, closes it. The **Reference previews** setting turns these off with the previews of references.
 
 ## Previews of references {#reference-previews}
 
@@ -58,6 +64,8 @@ Right-click a marked word for suggestions, **Learn Spelling** and **Ignore Spell
 **Drop** a PNG, JPEG or PDF file on the text and TeXforge writes a figure for it where you dropped it: `\centering`, the `\includegraphics` line, an empty `\caption` with the cursor in it, and a `\label`. Dropped inside a `figure`, only the `\includegraphics` line is written. The path is relative to the main file’s folder for a file in the project, and the full path for one outside it.
 
 **Paste** a picture, a screenshot say, and TeXforge saves it as a PNG file in the first folder of the document’s `\graphicspath`, or else in a `figures` folder beside the main file, named for the date and time (it never overwrites a file), and inserts the same figure. A notice names the file and offers to show it in the Finder. Undo takes back the text and leaves the file.
+
+Cells copied in a spreadsheet are pasted as a table ([Tables from a spreadsheet](#tables-from-a-spreadsheet)).
 
 ## Centring the line, and typewriter mode {#typewriter-mode}
 

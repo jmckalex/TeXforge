@@ -16,7 +16,7 @@ export { latex, latexLanguage, texFoldRange, envTagAt, matchingEnvTag, type EnvT
 export { codeHighlighting, codeRegions, type CodeRegion } from './code.ts';
 export { texCompletion, type CompletionData, type Label, type Citation } from './completion.ts';
 export { pairs, environmentRename } from './pairs.ts';
-export { DiagnosticStore, lintSpec, rangeOf } from './diagnostics.ts';
+export { DiagnosticStore, lintSpec, rangeOf, type DiagnosticAction } from './diagnostics.ts';
 export { FileBuffer } from './buffer.ts';
 export { LineBytes, VersionLog, byteEdits, applyByteEdits, type ByteEdit } from './adapter.ts';
 export { encodeText, encodable, describeFormat, type TextFormat, type Encoding, type Eol } from './bytes.ts';
@@ -26,7 +26,7 @@ export {
 } from './insert.ts';
 export { EDITOR_COMMANDS, type EditorCommandFn } from './commands.ts';
 export { normalKey, withoutKeys } from './released-keys.ts';
-export { assistExtensions, EditorAssist, recenter, tidyTableCommand, tidyTableSpec, type AssistApi, type AssistProbe } from './assist/index.ts';
+export { assistExtensions, EditorAssist, recenter, tidyTableCommand, tidyTableSpec, type AssistApi, type AssistProbe, type PackageAdded } from './assist/index.ts';
 export * as projectTools from './project-tools/index.ts';
 export {
   expandSnippet, findMatches, insertSnippet, scriptsSettled, snippetConfig, snippetSpec,

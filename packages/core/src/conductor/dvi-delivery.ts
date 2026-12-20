@@ -32,6 +32,7 @@ import type { PageRecord } from '../host/engine-host.ts';
 import { mediaBox } from '../host/engine-host.ts';
 import type { SyncPage } from '../sync/synctex.ts';
 import { xxh64Hex } from '../vfs/hash.ts';
+import { errorText } from '../session/error-text.ts';
 
 /** A file view dvips reads through: texdist's ToolWorld, which core's `Vfs.view` gives. */
 export type DvipsFiles = ToolWorld;
@@ -700,7 +701,7 @@ export async function madePage(o: {
   try {
     r = await o.converter.page({ dvi: o.dvi, page: o.page, files: view, ...(o.jobName ? { jobName: o.jobName } : {}), ...(o.signal ? { signal: o.signal } : {}), ...(o.started ? { started: o.started } : {}) });
   } catch (e) {
-    r = { status: 'error', pdf: null, diagnostics: [{ severity: 'error', source: 'converter', message: `the conversion failed: ${(e as Error)?.message ?? String(e)}` }], log: '', reads: [], denied: [] };
+    r = { status: 'error', pdf: null, diagnostics: [{ severity: 'error', source: 'converter', message: `the conversion failed: ${errorText(e, { stack: false })}` }], log: '', reads: [], denied: [] };
   }
   if (o.signal?.aborted) return null;
   if (r.probes) narrowListings(seen, r.probes);

@@ -245,6 +245,8 @@ checkpoints and generations (`06-checkpoints.md` §7); installers for the
 three systems; licences panel; the robustness tests of `12-testing.md` §8.
 **Gate:** exported PDFs byte-identical to mp-tikz-wasm's for the corpus;
 warm open within budget; installers pass their smoke test on each system.
+**Persistence as built (2026-12-19):** saved typesetting, a whole session at
+rest with its checkpoints and generation (`06-checkpoints.md` §7).
 
 ---
 

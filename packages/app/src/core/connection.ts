@@ -6,6 +6,7 @@
  */
 
 import type { ClientMessage, SessionFactory, SessionHost, SessionMemory, SessionMessage } from '@texforge/protocol';
+import { errorText } from '@texforge/core';
 
 /** The transport, as the connection sees it. */
 export interface Channel {
@@ -19,7 +20,7 @@ export interface Grant {
   cacheDir: string;
 }
 
-const CLIENT_TYPES = new Set(['open', 'files', 'disk', 'view', 'settle', 'forward', 'inverse', 'export', 'resource', 'clear-cache']);
+const CLIENT_TYPES = new Set(['open', 'files', 'disk', 'view', 'settle', 'forward', 'inverse', 'export', 'resource', 'clear-cache', 'definition']);
 
 export class Connection {
   readonly grant: Grant;
@@ -58,7 +59,7 @@ export class Connection {
     try {
       this.#session.receive(message);
     } catch (err) {
-      this.#fail(`session error: ${(err as Error)?.stack ?? String(err)}`, true);
+      this.#fail(`session error: ${errorText(err)}`, true);
     }
   }
 

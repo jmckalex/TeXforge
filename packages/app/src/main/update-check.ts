@@ -73,9 +73,37 @@ export function compareVersionText(a: string, b: string): number | null {
 /** Why an answer was not one to act on. */
 export type UnexpectedWhy = 'no-release' | 'limited' | 'unavailable' | 'unreadable';
 
+/**
+ * A file attached to a release, as GitHub's API describes it (update-download.ts chooses among
+ * them): its name, `browser_download_url`, `size` in bytes and `digest` (`sha256:…`, null when
+ * GitHub gives none). Read as given: nothing here is trusted until update-download.ts checks it.
+ */
+export interface ReleaseAsset {
+  name: string;
+  url: string;
+  size: number;
+  digest: string | null;
+}
+
 export type ReleaseAnswer =
-  | { kind: 'release'; version: string; page: string; prerelease: boolean; draft: boolean }
+  | { kind: 'release'; version: string; page: string; prerelease: boolean; draft: boolean; tag: string; assets: ReleaseAsset[] }
   | { kind: 'unexpected'; why: UnexpectedWhy };
+
+/** More than this many files is not one of TeXforge's releases (each has two disk images). */
+const MAX_ASSETS = 100;
+
+/** The release's files that have the four fields, each of the right type; the rest are left out. */
+function readAssets(raw: unknown): ReleaseAsset[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReleaseAsset[] = [];
+  for (const a of raw.slice(0, MAX_ASSETS)) {
+    if (typeof a !== 'object' || a === null) continue;
+    const r = a as Record<string, unknown>;
+    if (typeof r.name !== 'string' || typeof r.browser_download_url !== 'string' || typeof r.size !== 'number') continue;
+    out.push({ name: r.name, url: r.browser_download_url, size: r.size, digest: typeof r.digest === 'string' ? r.digest : null });
+  }
+  return out;
+}
 
 /** What GitHub said, from the response's status and text. */
 export function readRelease(status: number, text: string): ReleaseAnswer {
@@ -96,11 +124,12 @@ export function readRelease(status: number, text: string): ReleaseAnswer {
   const version = `${v.major}.${v.minor}.${v.patch}${v.pre.length ? `-${v.pre.join('.')}` : ''}`;
   // the release's own page if it is one of the repository's; otherwise the list of releases
   const page = typeof r.html_url === 'string' && r.html_url.startsWith(`${RELEASES_PAGE}/`) && !/[\s"'<>\\]/.test(r.html_url) ? r.html_url : RELEASES_PAGE;
-  return { kind: 'release', version, page, prerelease: r.prerelease === true, draft: r.draft === true };
+  return { kind: 'release', version, page, prerelease: r.prerelease === true, draft: r.draft === true, tag: r.tag_name as string, assets: readAssets(r.assets) };
 }
 
 export type UpdateOutcome =
-  | { kind: 'newer'; latest: string; current: string; page: string }
+  /** `tag` and `assets`: the release's, for Download and Open (update-download.ts). */
+  | { kind: 'newer'; latest: string; current: string; page: string; tag: string; assets: ReleaseAsset[] }
   /** `latest`: the newest release, when there is one to name (it may be older than a test build). */
   | { kind: 'current'; latest: string | null; current: string }
   | { kind: 'offline' }
@@ -114,23 +143,45 @@ export function decide(current: string, answer: ReleaseAnswer | 'offline'): Upda
   const theirs = parseVersion(answer.version);
   if (!mine || !theirs) return { kind: 'unexpected', why: 'unreadable' };
   if (answer.draft || (answer.prerelease && mine.pre.length === 0)) return { kind: 'current', latest: null, current };
-  if (compareVersions(theirs, mine) > 0) return { kind: 'newer', latest: answer.version, current, page: answer.page };
+  if (compareVersions(theirs, mine) > 0) return { kind: 'newer', latest: answer.version, current, page: answer.page, tag: answer.tag, assets: answer.assets };
   return { kind: 'current', latest: answer.version, current };
 }
 
-/** The dialog for Check for Updates…; for `newer`, button 0 opens the release page. */
-export function updateDialog(o: UpdateOutcome): PromptOptions {
+/** The buttons of the dialog for a newer version, by what each does (`updateDialog`). */
+export type NewerButton = 'get' | 'page' | 'later';
+
+/** Which button of the dialog for a newer version was pressed, from its index. */
+export function newerButton(download: boolean, index: number): NewerButton {
+  const order: NewerButton[] = download ? ['get', 'page', 'later'] : ['page', 'later'];
+  return order[index] ?? 'later';
+}
+
+/**
+ * The dialog for Check for Updates…. For `newer` on a Mac (`download`, update-download.ts
+ * `canDownload`), Download and Open first and the default, then Open Release Page and Later;
+ * elsewhere Open Release Page and Later (`newerButton` reads the answer).
+ */
+export function updateDialog(o: UpdateOutcome, options: { download?: boolean } = {}): PromptOptions {
   const plain = (message: string, detail: string): PromptOptions => ({ type: 'info', message, detail, buttons: ['OK'], defaultId: 0, cancelId: 0 });
   switch (o.kind) {
     case 'newer':
-      return {
-        type: 'info',
-        message: `TeXforge ${o.latest} is available. You have ${o.current}.`,
-        detail: 'The release page has the disk images and what has changed.',
-        buttons: ['Open Release Page', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-      };
+      return options.download
+        ? {
+            type: 'info',
+            message: `TeXforge ${o.latest} is available. You have ${o.current}.`,
+            detail: 'Download and Open saves the disk image for this Mac in your Downloads folder, checks that it is the one released and that it is signed by TeXforge’s developer and notarised by Apple, and opens it. The release page has the disk images and what has changed.',
+            buttons: ['Download and Open', 'Open Release Page', 'Later'],
+            defaultId: 0,
+            cancelId: 2,
+          }
+        : {
+            type: 'info',
+            message: `TeXforge ${o.latest} is available. You have ${o.current}.`,
+            detail: 'The release page has the disk images and what has changed.',
+            buttons: ['Open Release Page', 'Later'],
+            defaultId: 0,
+            cancelId: 1,
+          };
     case 'current':
       return plain(
         'TeXforge is up to date.',

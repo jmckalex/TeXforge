@@ -16,7 +16,7 @@ import path from 'node:path';
 import { parse, TomlError } from 'smol-toml';
 
 import type { BuildSettings } from '@texforge/protocol';
-import { nativeProgramsUnavailable } from '@texforge/texdist';
+import { indexStyleProblem, nativeProgramsUnavailable } from '@texforge/texdist';
 import type { AskedEngines, WrapSummary } from '../shared/api.ts';
 import { ASKED_ENGINES, ENGINE_LABELS, engineKey, pathKey, type AskedEngine } from '../shared/standalone.ts';
 import { renameTomlKey, setTomlValue, TomlEditRefused } from './toml-edit.ts';
@@ -27,6 +27,8 @@ export const PROJECT_FILE = '.texforge.toml';
 export const ENGINES: readonly AskedEngine[] = ASKED_ENGINES;
 const SHELL_ESCAPE = ['off', 'restricted', 'full'] as const;
 const BIBLIOGRAPHY = ['auto', 'bibtex', 'biber', 'none'] as const;
+/** `[build] biber`: TeXforge's own biber, or the one installed with TeX Live (which also needs the grant). */
+const BIBER = ['builtin', 'native'] as const;
 /** `[wrap] mode`: hard wrap (`fill`, `sentence`) or soft wrap; `"off"`, its earlier name for soft, is read as `soft`. */
 const WRAP_MODES = ['fill', 'sentence', 'soft'] as const;
 /** `[wrap] overflow`, which the wrap package reads (`settingsFromWrapTable`). */
@@ -50,7 +52,8 @@ export interface ProjectKey {
   label: string;
   /** The help's inline Markdown. */
   help: string;
-  kind: 'file' | 'choice' | 'integer' | 'list' | 'boolean';
+  /** `text`: a name typed in, checked by the reader (an index style). */
+  kind: 'file' | 'choice' | 'integer' | 'list' | 'boolean' | 'text';
   /** A choice's values: the readers' own lists. */
   values?: readonly string[];
   /** The window's words for them (default: the value); for a boolean, for `true` and `false`. */
@@ -125,6 +128,22 @@ export const PROJECT_KEYS: readonly ProjectKey[] = [
   },
   {
     table: 'build',
+    key: 'biber',
+    label: 'Biber',
+    kind: 'choice',
+    values: BIBER,
+    labels: { builtin: 'TeXforge’s own', native: 'Installed on this computer' },
+    help: 'Which biber makes a biblatex bibliography ([biber](#biber)): TeXforge’s own, for biblatex 3.21, or the one installed with TeX Live, which also needs your permission for this project to run programs.',
+  },
+  {
+    table: 'build',
+    key: 'index-style',
+    label: 'Index style',
+    kind: 'text',
+    help: 'The makeindex style for the main index, such as `house.ist`, used in place of one the document gives: a file in the project, else in the TeX trees ([The index’s style](#index-style)). Not set: the document’s, if it gives one.',
+  },
+  {
+    table: 'build',
     key: 'shell-escape',
     label: 'Shell escape',
     kind: 'choice',
@@ -141,14 +160,14 @@ export interface ProjectFileSettings {
   /** `[engines]`: a document's own engine, by its path (`engineKey`), the entries taken. */
   engines: Record<string, AskedEngine>;
   wrap: WrapSummary;
-  build: { shellEscape: BuildSettings['shellEscape']; bibliography: BuildSettings['bibliography'] };
+  build: { shellEscape: BuildSettings['shellEscape']; bibliography: BuildSettings['bibliography']; biber: NonNullable<BuildSettings['biber']>; indexStyle?: string };
 }
 
 export function defaultProjectSettings(): ProjectFileSettings {
   return {
     engines: {},
     wrap: { mode: 'fill', column: 80, table: {} },
-    build: { shellEscape: 'restricted', bibliography: 'auto' },
+    build: { shellEscape: 'restricted', bibliography: 'auto', biber: 'builtin' },
   };
 }
 
@@ -217,6 +236,14 @@ export function parseProjectToml(text: string): { settings: ProjectFileSettings;
     for (const [k, v] of Object.entries(build)) {
       if (k === 'shell-escape') oneOf(v, SHELL_ESCAPE) ? (s.build.shellEscape = v) : bad('build.shell-escape', v, SHELL_ESCAPE.join(' | '));
       else if (k === 'bibliography') oneOf(v, BIBLIOGRAPHY) ? (s.build.bibliography = v) : bad('build.bibliography', v, BIBLIOGRAPHY.join(' | '));
+      else if (k === 'biber') oneOf(v, BIBER) ? (s.build.biber = v) : bad('build.biber', v, BIBER.join(' | '));
+      else if (k === 'index-style') {
+        // a file name, or a path inside the project (texdist indexStyleProblem: as makeindex is given one in restricted shell escape)
+        const why = indexStyleProblem(v);
+        if (why === null) s.build.indexStyle = v as string;
+        else if (typeof v === 'string') warnings.push(`${PROJECT_FILE}: build.index-style = ${JSON.stringify(v)} ${why}; ignored`);
+        else bad('build.index-style', v, 'a file name, such as "house.ist"');
+      }
       else if (/native|program|trust|grant|allow/i.test(k)) warnings.push(`${PROJECT_FILE}: build.${k} ignored; a project cannot allow itself to run programs (TeXforge asks you instead)`);
       else if (/outside|path|read/i.test(k)) warnings.push(`${PROJECT_FILE}: build.${k} ignored; a project cannot allow itself to read files outside its folder (your own setting outsideFiles decides)`);
       else warnings.push(`${PROJECT_FILE}: unknown key build.${k} ignored`);
@@ -359,8 +386,8 @@ export function moveProjectPaths(text: string, from: string, to: string): string
 
 /**
  * The build settings a session is opened with: what the project file asks for, with programs
- * outside the sandbox (biber, `full` shell escape) only when the user has allowed this project
- * to run them. `programs` comes from main's grant store, never from the project.
+ * outside the sandbox (the installed biber, `full` shell escape) only when the user has allowed
+ * this project to run them. `programs` comes from main's grant store, never from the project.
  *
  * `wantsPrograms`, when the project asks for `full` without the grant: why it wants to run
  * programs, for the window to offer the grant at once. The session cannot ask for it later: in
@@ -388,7 +415,17 @@ export function effectiveBuild(
     wantsPrograms = `${PROJECT_FILE} asks for full shell escape. Until you allow it, the project is typeset with restricted shell escape, which refuses any command not on TeX Live’s list.`;
   }
   const nativePrograms = programs && !nativeProgramsUnavailable(platform);
+  let biber = file.build.biber;
+  if (biber === 'native' && nativeProgramsUnavailable(platform)) {
+    // Windows: the installed biber is a program on the computer, which is not started there; the
+    // project gets TeXforge's own, which runs everywhere.
+    biber = 'builtin';
+    warnings.push(`${PROJECT_FILE} asks for the biber installed on this computer, and TeXforge does not run such programs on Windows yet, so TeXforge’s own biber is used`);
+  }
   const build: BuildSettings = { shellEscape, bibliography: file.build.bibliography, date: 'today', nativePrograms };
+  // The installed biber still runs only with the grant (texdist biber.ts): asking for it allows nothing.
+  if (biber === 'native') build.biber = 'native';
+  if (file.build.indexStyle) build.indexStyle = file.build.indexStyle;
   // Files outside the project: anything (the user setting `outsideFiles: allow`, the default), or
   // what the user allowed (outside.ts); from main, never the project.
   if (outside === 'any') build.outside = 'any';

@@ -18,6 +18,13 @@ export type EngineName = 'pdflatex' | 'lualatex' | 'xelatex' | 'latex' | 'pdftex
 export interface BuildSettings {
   shellEscape: 'off' | 'restricted' | 'full';
   bibliography: 'auto' | 'bibtex' | 'biber' | 'none';
+  /**
+   * Which biber runs biblatex's bibliographies. `'builtin'` or absent: TeXforge's own (biblify's
+   * biber 2.21, for biblatex 3.21), which runs inside TeXforge like BibTeX and needs no grant.
+   * `'native'`: the biber installed with TeX Live, for a biblatex whose control files TeXforge's
+   * own does not read; it runs only with `nativePrograms`, like any program on the computer.
+   */
+  biber?: 'builtin' | 'native';
   /** What the engine is told the time is: local noon today, or a fixed number of seconds since 1970. */
   date: 'today' | { fixed: number };
   /**
@@ -51,6 +58,13 @@ export interface BuildSettings {
    * session only. The application sends `'write'` unless the user has turned it off.
    */
   figures?: 'write' | 'memory';
+  /**
+   * The project's makeindex style for the main index (`-s`), a file name or a path inside the
+   * project, found as makeindex finds a style: in the project, then the TeX trees. It replaces a
+   * style the document gives (imakeidx's options), in the session's own makeindex runs and in
+   * the document's through shell escape. Absent: the document's, else none.
+   */
+  indexStyle?: string;
 }
 
 // ---------------------------------------------------------------- client → session
@@ -108,7 +122,8 @@ export type Request =
   | { type: 'inverse'; page: number; x: number; y: number; id: number }
   | { type: 'export'; to: string; engine: 'wasm' | 'native'; id: number }
   | { type: 'resource'; objects: number[] }
-  | { type: 'clear-cache' };
+  | { type: 'clear-cache' }
+  | { type: 'definition'; name: string; id: number };
 
 export type ClientMessage = OpenProject | FilesChanged | DiskChanged | View | Request;
 
@@ -182,6 +197,23 @@ export interface Sync {
   files: FileId[];
 }
 
+/**
+ * One level of the context TeX prints after an error's message (docs/03 §3): the text of an
+ * input level split where TeX stood.
+ */
+export interface ContextLevel {
+  /**
+   * The level: `l.12` (line 12 of the file being read), `<argument>`, `<recently read>`,
+   * `<inserted text>`, `<to be read again>` and TeX's other token lists, a macro with its
+   * parameters (`\foo #1->`), or `...` for levels TeX left out.
+   */
+  where: string;
+  /** What had been read, up to the error: it ends with the token just read. Cut at its start with `...` when long. */
+  before: string;
+  /** What was still to be read. Cut at its end with `...` when long. */
+  after: string;
+}
+
 export interface Diagnostic {
   severity: 'error' | 'warning' | 'info';
   kind: 'tex' | 'latex' | 'package' | 'box' | 'font' | 'file' | 'tool' | 'internal';
@@ -202,6 +234,12 @@ export interface Diagnostic {
   needs?: 'native-programs' | 'outside-file';
   /** With `needs: 'outside-file'`: the absolute path that was asked for and not allowed. */
   path?: string;
+  /**
+   * A TeX error's context as the terminal showed it, innermost level first, down to the line of
+   * the file (`l.N`) when TeX showed it: where the error is on its line, and what was just read
+   * (an undefined control sequence's name). What the quick fixes read (docs/11 §5c).
+   */
+  context?: ContextLevel[];
 }
 
 export interface Diagnostics {
@@ -251,6 +289,52 @@ export interface Destinations {
 }
 
 /**
+ * A name the engine has defined once the preamble is read (docs/03 "Defined names"): a command
+ * (`vect` for `\vect`) or an environment (`theorem`, whose `\endtheorem` is defined too).
+ */
+export interface DefinedName {
+  name: string;
+  kind: 'command' | 'environment';
+  /**
+   * Defined by the format (LaTeX itself, whatever the preamble made of it since), or first
+   * defined while the preamble was read (by the class, a package or the document).
+   */
+  origin: 'format' | 'preamble';
+  /** How: a macro, a robust command (`\DeclareRobustCommand`), a document command (`\NewDocumentCommand`), a primitive, a register, a character, a font, or another kind. */
+  how: 'macro' | 'robust' | 'document' | 'primitive' | 'register' | 'char' | 'font' | 'other';
+  /** Its arguments in xparse's letters (`m m`, `O{x} m`, `s o m`), when the definition shows them. */
+  args?: string;
+}
+
+/**
+ * The names the engine has defined after the preamble, sent when they have been worked out
+ * (in the background, once for each preamble that typesets; docs/03 "Defined names"). Each
+ * message is the whole list.
+ */
+export interface Names {
+  type: 'names';
+  /** The engine that defined them. */
+  engine: 'pdftex' | 'luatex' | 'xetex';
+  names: DefinedName[];
+  /** Internal names defined (with `@`, or expl3's `_` and `:`; never expl3's private `__` ones): names only. */
+  internal: string[];
+}
+
+/** What a name means now (the reply to a `definition` request). */
+export interface Definition {
+  name: string;
+  how: DefinedName['how'];
+  origin: DefinedName['origin'];
+  /** TeX's `\meaning`, shortened for reading. */
+  meaning: string;
+  args?: string;
+  /** ltcmd's argument specification, as the definition gives it. */
+  spec?: string;
+  /** The macro that does the work (a robust command's, an optional argument's, a document command's code), and its meaning. */
+  inner?: { name: string; meaning: string };
+}
+
+/**
  * Replies carry the `id` of the request they answer. A `forward` reply with `id: 0` answers no
  * request: the session sends one when `View.follow` is set and the page holding the cursor's line
  * has just been delivered, which is how the preview follows the cursor (request ids start at 1).
@@ -258,7 +342,9 @@ export interface Destinations {
 export type Reply =
   | { type: 'forward'; id: number; hits: Array<{ page: number; rect: [number, number, number, number] }> }
   | { type: 'inverse'; id: number; file: FileId; line: number; column?: number; version: Version }
-  | { type: 'export'; id: number; ok: boolean; path?: string; diagnostics: Diagnostic[] };
+  | { type: 'export'; id: number; ok: boolean; path?: string; diagnostics: Diagnostic[] }
+  /** `definition`: null when the name is not defined, or nothing is known yet (no preamble typeset). */
+  | { type: 'definition'; id: number; name: string; definition: Definition | null };
 
 export type SessionMessage =
   | Page
@@ -269,4 +355,5 @@ export type SessionMessage =
   | Status
   | Structure
   | Destinations
+  | Names
   | Reply;

@@ -8,8 +8,9 @@
  *
  * Requests arrive synchronously from inside the engine. Native programs run with spawnSync; the
  * wasm programs run on instances made ahead of time (`prepare`), since making one is
- * asynchronous. A request that finds no instance ready runs natively if a TeX Live is present,
- * else is refused and marked `retryable` (see handover/dist.md on the protocol).
+ * asynchronous. A request that finds no instance ready runs natively if a TeX Live is present and
+ * the project may run programs, else is refused and marked `retryable` (see handover/dist.md on
+ * the protocol).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import type { Cnf } from '../cnf.ts';
 import { findOnPath, findProgramIn } from '../discover.ts';
 import { nodeHost } from '../platform.ts';
 import type { NativeGrant } from '../tools/native.ts';
+import { indexStyleProblem, styleFile, styleNames, withStyle } from '../tools/makeindex.ts';
 import { isNativeGrant, nativeEnv, nativeProgramsUnavailable, runNativeSync } from '../tools/native.ts';
 import type { ToolWorld, WasmTools } from '../tools/wasm.ts';
 import { isFigureEngine, parseFigureRequest } from './figure.ts';
@@ -29,6 +31,8 @@ import type { ShellEscapePolicy, Verdict } from './policy.ts';
 
 /** What the runner needs of the VFS. core's `Vfs` provides all of it. */
 export interface ShellEscapeHost {
+  /** The job name: `<jobname>.idx` is the main index (`indexStyle`). core's Vfs has it. */
+  readonly jobname?: string;
   view(): ToolWorld;
   overlayFile(path: string): Uint8Array | null;
   overlayOutputs(): Array<[string, Uint8Array | null]>;
@@ -79,6 +83,13 @@ export interface ShellEscapeRunnerOptions {
    * `restricted`: only what runs in wasm or by the tree service (bibtex, makeindex, kpsewhich).
    */
   grant?: NativeGrant | null;
+  /**
+   * The project's style for the main index (BuildSettings.indexStyle). A makeindex request on
+   * `<jobname>.idx` (imakeidx running makeindex itself) runs with it in place of the document's
+   * `-s`, as the rerun loop's makeindex does (tools/makeindex.ts), since the document reads the
+   * `.ind` at once. If makeindex finds no such style, the request runs as the document asked.
+   */
+  indexStyle?: string;
 }
 
 /** What the runner gets from the figure hook (docs/19 §4.1). */
@@ -239,13 +250,13 @@ export class ShellEscapeRunner {
     // `/usr/local/texlive/2025/bin/universal-darwin/pdflatex` are pdflatex too.
     const first = (command.trim().split(/[\s'"]+/).find(Boolean) ?? '').replace(/^.*\//, '');
     if (isFigureEngine(first)) return this.#figure(command, first);
-    const verdict = decide(command, this.options.policy);
-    const out: ShellEscapeOutcome = { verdict, status: -1, stdout: new Uint8Array(0), outputs: [], replayed: false, ranBy: null, diagnostics: [] };
-    if (!verdict.allow) {
+    const asked = decide(command, this.options.policy);
+    const out: ShellEscapeOutcome = { verdict: asked, status: -1, stdout: new Uint8Array(0), outputs: [], replayed: false, ranBy: null, diagnostics: [] };
+    if (!asked.allow) {
       // Where no native program is started (Windows), no grant would help: say so, offer none.
-      const unavailable = verdict.reason === 'needs-grant' ? nativeProgramsUnavailable() : null;
-      this.#say(out, unavailable ? `shell escape refused: ${verdict.name ?? 'the command'} ${unavailable}` : `shell escape refused: ${verdict.message}`);
-      if (verdict.reason === 'needs-grant' && !unavailable) this.options.onNeedsGrant?.(command);
+      const unavailable = asked.reason === 'needs-grant' ? nativeProgramsUnavailable() : null;
+      this.#say(out, unavailable ? `shell escape refused: ${asked.name ?? 'the command'} ${unavailable}` : `shell escape refused: ${asked.message}`);
+      if (asked.reason === 'needs-grant' && !unavailable) this.options.onNeedsGrant?.(command);
       return out;
     }
     const view = runView(this.options.host);
@@ -256,6 +267,10 @@ export class ShellEscapeRunner {
       this.options.host.recordTool(command, hit.inputs.map(([p]) => p).filter((p) => !view.inOverlay(p)), hit.outputs.map(([p]) => p));
       return { ...out, status: hit.status, stdout: hit.stdout, outputs: hit.outputs.map(([p]) => p), replayed: true, ranBy: 'replay' };
     }
+    // The project's index style, for imakeidx's own makeindex on the main index (`indexStyle`).
+    const styleProbes: string[] = [];
+    const verdict = this.#withIndexStyle(asked, command, view, styleProbes);
+    out.verdict = verdict;
 
     const fullShell = verdict.mode === 'full' && SHELL_META.test(command);
     const wasm = this.options.wasm ?? null;
@@ -294,7 +309,9 @@ export class ShellEscapeRunner {
     } else {
       const unavailable = nativeProgramsUnavailable();
       const program = unavailable ? null : this.#program(verdict, fullShell);
-      if (!program) {
+      // A wasm program not ready yet runs natively only with the grant; without it the request is
+      // refused as retryable, never as one that needs the grant (TeXforge has the program).
+      if (!program || (runner === 'wasm' && !isNativeGrant(this.options.grant))) {
         if (runner === 'wasm') {
           out.retryable = true;
           if (wasm) wasm.poolSize++;
@@ -338,6 +355,8 @@ export class ShellEscapeRunner {
       for (const x of r.refused) this.#say(out, `shell escape: output of ${verdict.name} not taken: ${x}`);
     }
     this.executed++;
+    // where the project's index style was looked for: one made later is a changed input
+    if (styleProbes.length > 0) reads = [...new Set([...reads, ...styleProbes])];
     if (status !== 0 && out.ranBy !== 'tree' && out.ranBy !== 'builtin') this.#say(out, `shell escape: ${verdict.name} exited with status ${status}`);
     this.#apply(view, outputs);
     const inputs: Array<[string, string | null]> = reads.map((p) => [p, hashOf(view.read(p))]);
@@ -346,6 +365,30 @@ export class ShellEscapeRunner {
     list.unshift({ inputs, outputs, status, stdout });
     this.#cache.set(command, list.slice(0, 8));
     return { ...out, status, stdout, outputs: outputs.map(([p]) => p) };
+  }
+
+  /**
+   * `verdict` with the project's index style (`indexStyle`) in place of the document's, if it is a
+   * makeindex request on the main index (`<jobname>.idx`, or `<jobname>`) that runs without the
+   * shell, and makeindex would find the style: in the project, then the trees (INDEXSTYLE, by the
+   * tree service). Else `verdict` as it is: the rerun loop's makeindex says that the style is
+   * missing. The style is checked as an argument is in restricted mode (indexStyleProblem). The
+   * paths the answer depends on are added to `probes`.
+   */
+  #withIndexStyle(verdict: Verdict & { allow: true }, command: string, view: ToolWorld, probes: string[]): Verdict & { allow: true } {
+    const style = this.options.indexStyle;
+    const job = this.options.host.jobname;
+    if (!style || !job || verdict.name !== 'makeindex') return verdict;
+    if (indexStyleProblem(style) !== null || (verdict.mode === 'full' && SHELL_META.test(command))) return verdict;
+    const input = verdict.args.at(-1);
+    if (input !== `${job}.idx` && input !== job) return verdict;
+    probes.push(...styleNames(style).map((n) => `/p/${n}`));
+    if (styleFile(view, style) === null) {
+      const k = kpsewhich(['-format=ist', style], view, this.options.cnf, { progname: 'makeindex' });
+      probes.push(...k.probes);
+      if (k.status !== 0) return verdict;
+    }
+    return { ...verdict, args: [...withStyle(verdict.args.slice(0, -1), style), input] };
   }
 
   /**

@@ -13,6 +13,8 @@ export interface NoticeAction {
   /** The action closes the notice (default true). */
   closes?: boolean;
   testId?: string;
+  /** The default action, drawn in the accent colour. */
+  primary?: boolean;
 }
 
 /** A line of a notice with its own buttons (several files, each with its own Allow or Remove). */
@@ -36,6 +38,8 @@ export interface Notice {
   sticky?: boolean;
   /** The user closed it with its close button. */
   onClose?: () => void;
+  /** A progress bar: a fraction from 0 to 1, or null for one that only says work goes on. */
+  progress?: number | null;
 }
 
 export class Notices {
@@ -56,10 +60,11 @@ export class Notices {
     el.setAttribute('role', n.tone === 'error' ? 'alert' : 'status');
     el.append(h('span', { class: 'notice-text', 'data-testid': 'notice-text' }, n.text));
     if (n.detail) el.append(h('span', { class: 'notice-detail muted', 'data-testid': 'notice-detail' }, n.detail));
+    if (n.progress !== undefined) el.append(progressBar(n.progress));
     el.append(h('span', { class: 'spacer' }));
     const button = (a: NoticeAction): HTMLElement =>
       h('button', {
-        class: 'notice-action',
+        class: a.primary ? 'notice-action primary' : 'notice-action',
         'data-testid': a.testId ?? 'notice-action',
         onclick: () => {
           if (a.closes !== false) this.close(n.id);
@@ -91,6 +96,20 @@ export class Notices {
     return this.#items.has(id);
   }
 
+  /**
+   * Move a shown notice's progress bar and change its detail, in place: its buttons stay the same
+   * elements, so a click under way is not lost. False if the notice has no progress bar.
+   */
+  progress(id: string, fraction: number | null, detail?: string): boolean {
+    const el = this.#items.get(id)?.el;
+    const bar = el?.querySelector<HTMLProgressElement>('progress.notice-progress');
+    if (!el || !bar) return false;
+    setProgress(bar, fraction);
+    const d = el.querySelector('.notice-detail');
+    if (d && detail !== undefined) d.textContent = detail;
+    return true;
+  }
+
   close(id: string): void {
     const item = this.#items.get(id);
     if (!item) return;
@@ -104,4 +123,15 @@ export class Notices {
   closeAll(prefix = ''): void {
     for (const id of [...this.#items.keys()]) if (id.startsWith(prefix)) this.close(id);
   }
+}
+
+function progressBar(fraction: number | null): HTMLProgressElement {
+  const bar = h('progress', { class: 'notice-progress', 'data-testid': 'notice-progress', max: 1 });
+  setProgress(bar, fraction);
+  return bar;
+}
+
+function setProgress(bar: HTMLProgressElement, fraction: number | null): void {
+  if (fraction === null) bar.removeAttribute('value');
+  else bar.value = Math.min(1, Math.max(0, fraction));
 }

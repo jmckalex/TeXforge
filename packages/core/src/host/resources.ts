@@ -26,6 +26,12 @@ export interface SessionResources {
    * dvips route (core's dvips/). Absent or null: none, and DVI documents get no preview or PDF.
    */
   ghostscriptDir?: string | null;
+  /**
+   * biblify (`biblify.wasm`), the bibliography program that runs BibTeX's, biber's and CSL's jobs
+   * (texdist tools/biblify.ts). Absent or null: none, so BibTeX runs as bibtex.wasm and biber
+   * only as the installed program; a session never looks for it elsewhere.
+   */
+  biblify?: string | null;
   /** texdist's data: `texmf-tl2025.cnf`, the base texmf.cnf for trees that bring none. */
   texdistData: string;
   /** The built-in TeX tree (a texmf tree with its ls-R), used when no TeX Live is found. null: none. */
@@ -67,6 +73,7 @@ export function defaultDataDir(env: Readonly<Record<string, string | undefined>>
  *   engineDir    $TEXFORGE_ENGINE_DIR, else <repo>/engines/dist
  *   toolDir      $MPTIKZ_DIR/dist, else <repo>/../mp-tikz-wasm/dist (if bibtex.mjs is there)
  *   ghostscriptDir  <that mp-tikz-wasm>/dist/ghostscript-pdf (if its gs.wasm is there)
+ *   biblify      $TEXFORGE_BIBLIFY, else <repo>/engines/dist/biblify.wasm (if it is there)
  *   texdistData  $TEXFORGE_TEXDIST_DIR/data, else <repo>/packages/texdist/data
  *   builtinTree  $MPTIKZ_DIR/build/texmf, else <repo>/../mp-tikz-wasm/build/texmf (if its ls-R is there)
  *   xetexSupport $MPTIKZ_DIR/dist/bundles/xetex/files (mp-tikz-wasm's `xetex` bundle), if its ICU data is there
@@ -79,10 +86,12 @@ export function developmentResources(env: Readonly<Record<string, string | undef
   const tree = path.join(mptikz, 'build', 'texmf');
   const xetex = path.join(mptikz, 'dist', 'bundles', 'xetex', 'files');
   const gs = path.join(mptikz, 'dist', 'ghostscript-pdf');
+  const biblify = env.TEXFORGE_BIBLIFY !== undefined ? env.TEXFORGE_BIBLIFY : path.join(root, 'engines', 'dist', 'biblify.wasm');
   return {
     engineDir: env.TEXFORGE_ENGINE_DIR || path.join(root, 'engines', 'dist'),
     toolDir: fs.existsSync(path.join(tools, 'bibtex.mjs')) ? tools : null,
     ghostscriptDir: fs.existsSync(path.join(gs, 'gs.wasm')) ? gs : null,
+    biblify: biblify && fs.existsSync(biblify) ? biblify : null,
     texdistData: env.TEXFORGE_TEXDIST_DIR ? path.join(env.TEXFORGE_TEXDIST_DIR, 'data') : path.join(root, 'packages', 'texdist', 'data'),
     builtinTree: fs.existsSync(path.join(tree, 'ls-R')) ? tree : null,
     xetexSupport: fs.existsSync(path.join(xetex, ICU_DATA_FILE)) ? xetex : null,
@@ -94,15 +103,15 @@ export function developmentResources(env: Readonly<Record<string, string | undef
  * A packaged layout: one directory holding
  *
  *   engine/    tfpdftex.mjs, tfpdftex.wasm
- *   tools/     bibtex.mjs, bibtex.wasm, makeindex.mjs, makeindex.wasm, dvips.mjs, dvips.wasm,
- *              mf.mjs, mf.wasm, gftopk.mjs, gftopk.wasm, metafont/ (mf.base and its sources)
+ *   tools/     biblify.wasm, bibtex.mjs, bibtex.wasm, makeindex.mjs, makeindex.wasm, dvips.mjs,
+ *              dvips.wasm, mf.mjs, mf.wasm, gftopk.mjs, gftopk.wasm, metafont/ (mf.base and its sources)
  *   ghostscript/  gs.mjs, gs.wasm (Ghostscript with pdfwrite)
  *   texdist/   texmf-tl2025.cnf
  *   texmf/     the built-in tree, with its ls-R
  *   xetex/     icu/icudt76l.dat
  *
- * A part that is missing is null where the value allows it (tools, Ghostscript, tree, XeTeX's
- * support).
+ * A part that is missing is null where the value allows it (tools, biblify, Ghostscript, tree,
+ * XeTeX's support).
  */
 export function resourcesIn(dir: string, dataDir: string = defaultDataDir()): SessionResources {
   const tools = path.join(dir, 'tools');
@@ -113,6 +122,7 @@ export function resourcesIn(dir: string, dataDir: string = defaultDataDir()): Se
     engineDir: path.join(dir, 'engine'),
     toolDir: fs.existsSync(path.join(tools, 'bibtex.mjs')) ? tools : null,
     ghostscriptDir: fs.existsSync(path.join(gs, 'gs.wasm')) ? gs : null,
+    biblify: fs.existsSync(path.join(tools, 'biblify.wasm')) ? path.join(tools, 'biblify.wasm') : null,
     texdistData: path.join(dir, 'texdist'),
     builtinTree: fs.existsSync(path.join(tree, 'ls-R')) ? tree : null,
     xetexSupport: fs.existsSync(path.join(xetex, ICU_DATA_FILE)) ? xetex : null,
@@ -130,5 +140,5 @@ export function defaultResources(): SessionResources {
 
 /** A stable key for memoising by resources. */
 export function resourcesKey(r: SessionResources): string {
-  return JSON.stringify([r.engineDir, r.toolDir, r.ghostscriptDir ?? null, r.texdistData, r.builtinTree, r.xetexSupport ?? null, r.dataDir]);
+  return JSON.stringify([r.engineDir, r.toolDir, r.ghostscriptDir ?? null, r.biblify ?? null, r.texdistData, r.builtinTree, r.xetexSupport ?? null, r.dataDir]);
 }

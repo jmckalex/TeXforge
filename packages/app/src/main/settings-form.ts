@@ -23,6 +23,7 @@ const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: 'editor.wrap.', id: 'wrap', title: 'Wrapping' },
   { prefix: 'ui.', id: 'window', title: 'Window' },
   { prefix: 'snippets.', id: 'snippets', title: 'Snippets and Scripts' },
+  { prefix: 'savedTypesetting.', id: 'saved', title: 'Saved Typesetting' },
   { prefix: '', id: 'general', title: 'General' },
 ];
 
@@ -133,14 +134,41 @@ export function settingFields(): Array<Omit<FormField, 'value'> & { section: str
 
 const plain = (md: string): string => md.replace(/`([^`]*)`/g, '$1');
 
+/** What the window says beside the settings, from elsewhere than the file. */
+export interface FormFacts {
+  /** Bytes saved typesetting takes now (null: not known). */
+  savedBytes?: number | null;
+}
+
+/** `1.4 GB`, `230 MB`, for the window. */
+export function sizeWords(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return bytes > 0 ? 'under 1 MB' : 'nothing';
+}
+
 /** The window's form for these settings. */
-export function settingsForm(s: Readonly<UserSettings>): FormModel {
+export function settingsForm(s: Readonly<UserSettings>, facts: FormFacts = {}): FormModel {
   const sections: FormSection[] = SECTIONS.map((x) => ({ id: x.id, title: x.title, fields: [] }));
   for (const f of settingFields()) {
     const { section, ...field } = f;
     const v = valueAt(s, f.id);
     const value = typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string' ? v : '';
     sections.find((x) => x.id === section)!.fields.push({ ...field, value });
+  }
+  // Saved typesetting: what it takes now, and the button that clears it.
+  const saved = sections.find((x) => x.id === 'saved');
+  if (saved && saved.fields.length > 0) {
+    const b = facts.savedBytes;
+    saved.notes = [
+      {
+        id: 'saved-typesetting-size',
+        label: 'In use',
+        text: b === undefined || b === null ? 'TeXforge’s data folder.' : `${sizeWords(b)}, in TeXforge’s data folder.`,
+        help: helpPieces('Clear removes every document’s saved typesetting; each is typeset from the beginning when it next opens. Documents open now are saved again when they change.'),
+        action: { id: 'clear-saved-typesetting', label: 'Clear' },
+      },
+    ];
   }
   return { sections: sections.filter((x) => x.fields.length > 0) };
 }

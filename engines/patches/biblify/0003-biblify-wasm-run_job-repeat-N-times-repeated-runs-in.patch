@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sat, 19 Dec 2026 15:15:45 +0000
+Subject: [PATCH 3/6] biblify-wasm: run_job --repeat N times repeated runs in
+ one process
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ crates/biblify-wasm/examples/run_job.rs | 39 +++++++++++++++++++++++--
+ 1 file changed, 36 insertions(+), 3 deletions(-)
+
+diff --git a/crates/biblify-wasm/examples/run_job.rs b/crates/biblify-wasm/examples/run_job.rs
+index f7619249..77ea7596 100644
+--- a/crates/biblify-wasm/examples/run_job.rs
++++ b/crates/biblify-wasm/examples/run_job.rs
+@@ -4,7 +4,9 @@
+ //!
+ //! `cargo run -p biblify-wasm --example run_job -- MODE JOB`
+ 
++use std::cell::RefCell;
+ use std::io::Write;
++use std::rc::Rc;
+ 
+ use biblify_core::resolve::{FileKind, Resolver, ResolverConfig, SearchOrder};
+ use biblify_wasm::{Files, Kind, Mode, Read, Request, run};
+@@ -47,6 +49,28 @@ impl Files for Fs {
+     }
+ }
+ 
++/// One [`Fs`] shared by repeated runs, so that kpathsea's answers are
++/// cached across them (`--repeat N` times the runs alone).
++struct Shared(Rc<RefCell<Fs>>);
++
++impl Files for Shared {
++    fn read(&mut self, path: &str) -> Read {
++        self.0.borrow_mut().read(path)
++    }
++    fn kind(&mut self, path: &str) -> Kind {
++        self.0.borrow_mut().kind(path)
++    }
++    fn find(&mut self, kind: FileKind, name: &str) -> Option<String> {
++        self.0.borrow_mut().find(kind, name)
++    }
++    fn list(&mut self, dir: &str) -> Option<Vec<String>> {
++        self.0.borrow_mut().list(dir)
++    }
++    fn now_ms(&mut self) -> f64 {
++        self.0.borrow_mut().now_ms()
++    }
++}
++
+ fn main() {
+     let args: Vec<String> = std::env::args().skip(1).collect();
+     let mode = match args.first().map(String::as_str) {
+@@ -68,12 +92,21 @@ fn main() {
+     let mut config = ResolverConfig::new(program);
+     config.order = SearchOrder::Kpathsea;
+     config.must_exist = mode == Mode::Bibtex;
+-    let fs = Fs {
++    let fs = Rc::new(RefCell::new(Fs {
+         resolver: Resolver::new(config),
+         start: std::time::Instant::now(),
+-    };
++    }));
+     let request = Request::new(mode, &args[1]);
+-    let r = run(&request, Box::new(fs));
++    let repeat: usize = match args.get(2).map(String::as_str) {
++        Some("--repeat") => args.get(3).and_then(|n| n.parse().ok()).unwrap_or(1),
++        _ => 1,
++    };
++    let mut r = run(&request, Box::new(Shared(fs.clone())));
++    for _ in 1..repeat {
++        let t = std::time::Instant::now();
++        r = run(&request, Box::new(Shared(fs.clone())));
++        eprintln!("run: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
++    }
+     for p in &r.remove {
+         let _ = std::fs::remove_file(p);
+     }

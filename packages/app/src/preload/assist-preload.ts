@@ -24,6 +24,8 @@ export const assistApi: AssistApi = {
   describeDrop: (paths) => ipcRenderer.invoke(ASSIST_INVOKE.describeDrop, paths),
   saveImage: (bytes, options) => ipcRenderer.invoke(ASSIST_INVOKE.saveImage, bytes, options),
   reveal: (file) => ipcRenderer.invoke(ASSIST_INVOKE.reveal, file),
+  definers: (queries) => ipcRenderer.invoke(ASSIST_INVOKE.definers, queries),
+  clipboard: () => ipcRenderer.invoke(ASSIST_INVOKE.clipboard),
   pathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file);

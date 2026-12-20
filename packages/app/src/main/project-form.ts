@@ -84,6 +84,8 @@ export function projectMessage(k: ProjectKey): string {
       return `Enter words separated by commas, each at most ${MAX_WORD} characters.`;
     case 'boolean':
       return `Choose ${labelOf(k, 'true')} or ${labelOf(k, 'false')}.`;
+    case 'text':
+      return 'Enter a file name, such as house.ist, or a path inside the project’s folder with “/”.';
   }
 }
 
@@ -96,6 +98,7 @@ function unsetText(k: ProjectKey, input: ProjectFormInput): string {
   if (id === 'wrap.column') return `${input.user.editor.wrap.column}, your setting`;
   if (id === 'wrap.brace-indent') return `your setting (${labelOf(k, String(input.user.editor.wrap.braceIndent))})`;
   if (id === 'wrap.item-indent') return `your setting (${labelOf(k, input.user.editor.wrap.itemIndent)})`;
+  if (id === 'build.index-style') return 'the document’s style, else none';
   if (k.table === 'wrap') {
     const d = (DEFAULT_SETTINGS as unknown as Obj)[k.key];
     if (Array.isArray(d)) return d.length === 0 ? 'none' : d.join(', ');
@@ -129,9 +132,14 @@ function fieldFor(k: ProjectKey, raw: unknown, input: ProjectFormInput): FormFie
     }
     case 'choice': {
       const choices = [{ value: '', label: `Not set: ${unset}` }, ...(k.values ?? []).map((v) => ({ value: v, label: labelOf(k, v) }))];
-      // full shell escape is only asked for: without the permission the project is typeset restricted
-      const waiting = id === 'build.shell-escape' && raw === 'full' && !input.info.build.nativePrograms;
-      const notice = waiting ? { notice: 'Programs stay restricted until you allow this project to run them.', action: ALLOW } : {};
+      // full shell escape and the installed biber are only asked for: without the permission the
+      // project is typeset restricted, and the installed biber does not run
+      const shell = id === 'build.shell-escape' && raw === 'full';
+      const biber = id === 'build.biber' && raw === 'native';
+      const waiting = (shell || biber) && !input.info.build.nativePrograms;
+      const notice = waiting
+        ? { notice: shell ? 'Programs stay restricted until you allow this project to run them.' : 'The installed biber runs only once you allow this project to run programs.', action: ALLOW }
+        : {};
       return { ...base, ...notice, control: { kind: 'choice', choices }, value: typeof raw === 'string' ? raw : '' };
     }
     case 'integer':
@@ -148,6 +156,8 @@ function fieldFor(k: ProjectKey, raw: unknown, input: ProjectFormInput): FormFie
       const choices = [{ value: '', label: `Not set: ${unset}` }, ...['true', 'false'].map((v) => ({ value: v, label: labelOf(k, v) }))];
       return { ...base, control: { kind: 'choice', choices }, value: typeof raw === 'boolean' ? String(raw) : '' };
     }
+    case 'text':
+      return { ...base, control: { kind: 'text', maxLength: MAX_WORD, placeholder: unset }, value: typeof raw === 'string' ? raw : '' };
   }
 }
 
@@ -316,6 +326,12 @@ export function projectSet(text: string | null, id: string, raw: unknown, docume
       else if (raw === 'true' || raw === 'false') value = raw === 'true';
       else return refuse();
       break;
+    case 'text': {
+      if (typeof raw !== 'string') return refuse();
+      const t = raw.trim();
+      value = t === '' ? undefined : t;
+      break;
+    }
   }
   if (value !== undefined && readerWarnings(k, value).length > 0) return refuse();
   if (text === null && value === undefined) return { ok: true, text: null };

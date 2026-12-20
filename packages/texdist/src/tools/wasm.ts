@@ -466,6 +466,12 @@ export class WorldMount {
     FS.writeFile(`/bin/${this.name}`, ''); // kpathsea wants dirname(argv[0]) to exist
     let cwd = req.cwd ?? '/p';
     if (root !== null) {
+      // Emscripten's own /home (with /home/web_user, an empty folder of its runtime) would hide the
+      // host's /home, where a Linux user's projects and HOME are: the project folder could not be
+      // reached, and the program's chdir there failed (ErrnoError, ENOENT). Taken out, so that
+      // /home is looked up in the world like any other host directory (a kept instance gets it
+      // back from `unmount` as a world directory too, and drops it again).
+      dropOwnHome(FS);
       // The host's directories at the top, beside the mounts: a name the root does not hold is
       // looked up in the world, read only. (A host directory named like a mount, /p, /t, /tmp, /bin,
       // /dev or /proc, is hidden by it.)
@@ -481,7 +487,10 @@ export class WorldMount {
           return materialize(parent, nm, p, k, false);
         },
       };
-      if (cwd === '/p' || cwd.startsWith('/p/')) cwd = root + cwd.slice(2);
+      // A project folder under a directory the module keeps for itself (/tmp, the mounts, /dev,
+      // /proc, /bin: hidden from the world by those) is not reached by its host path: the program
+      // runs in /p, as the engine does then (core vfs/outside.ts `engineLayout`).
+      if ((cwd === '/p' || cwd.startsWith('/p/')) && !ownTop(root)) cwd = root + cwd.slice(2);
     }
     if (!FS.analyzePath('/home').exists) FS.mkdir('/home');
     FS.chdir(cwd);
@@ -532,15 +541,7 @@ export class WorldMount {
     }
     if (this.#savedRootOps) FS.root.node_ops = this.#savedRootOps;
     this.#savedRootOps = null;
-    const drop = (node: WorldNode) => {
-      if (FS.isDir(node.mode) && node.contents && typeof node.contents === 'object') for (const child of Object.values(node.contents) as WorldNode[]) drop(child);
-      try {
-        FS.hashRemoveNode(node);
-      } catch {
-        // not in the name table
-      }
-      if (node.parent?.contents) delete node.parent.contents[node.name];
-    };
+    const drop = (node: WorldNode) => dropNode(FS, node);
     const top = FS.root.contents as Record<string, WorldNode>;
     for (const [nm, node] of Object.entries(top)) {
       // what the world put at the top (/p, host directories), and /tmp's files
@@ -551,6 +552,34 @@ export class WorldMount {
       if (node) for (const child of Object.values(node.contents) as WorldNode[]) drop(child);
     }
   }
+}
+
+/**
+ * The top-level directories a tool's file system keeps for itself: the mounts, /bin (`argv[0]`'s),
+ * and Emscripten's /tmp, /dev and /proc. A host directory of the same name is hidden by them.
+ */
+export const TOOL_OWN_TOP = new Set(['p', 't', 'tmp', 'bin', 'dev', 'proc']);
+
+/** Whether host path `p` begins with a directory the tool's file system keeps (TOOL_OWN_TOP). */
+export function ownTop(p: string): boolean {
+  return TOOL_OWN_TOP.has(p.split('/').filter(Boolean)[0] ?? '');
+}
+
+/** Take a node out of the module's file system, with everything under it. */
+function dropNode(FS: any, node: WorldNode): void {
+  if (FS.isDir(node.mode) && node.contents && typeof node.contents === 'object') for (const child of Object.values(node.contents) as WorldNode[]) dropNode(FS, child);
+  try {
+    FS.hashRemoveNode(node);
+  } catch {
+    // not in the name table
+  }
+  if (node.parent?.contents) delete node.parent.contents[node.name];
+}
+
+/** Take out Emscripten's own /home (made by its runtime, holding /home/web_user), if it is there. */
+function dropOwnHome(FS: any): void {
+  const node = (FS.root.contents as Record<string, WorldNode | undefined>).home;
+  if (node && node.tfPath === undefined) dropNode(FS, node);
 }
 
 function execute(name: WasmToolName, M: EmModule, sink: { lines: string[]; exit: number | null }, req: WasmRunRequest): WasmRunResult {

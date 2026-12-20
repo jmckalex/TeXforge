@@ -19,6 +19,14 @@ import type { SpellChoice } from '../../shared/assist-api.ts';
 /** Chromium's Hunspell dictionaries (spellcheck_hunspell_dictionary.cc), and nothing else. */
 const DICTIONARY_URL = /^https:\/\/(redirector\.gvt1\.com|[a-z0-9-]+\.gvt1\.com|dl\.google\.com)\/edgedl\/chrome\/dict\/[a-z0-9_-]+\.bdic$/i;
 
+/** Where Chromium downloads its Hunspell dictionaries from (its default, put back when spelling is on). */
+export const DICTIONARY_BASE = 'https://redirector.gvt1.com/edgedl/chrome/dict/';
+/**
+ * Where it is pointed while spelling is off: a file URL, which the network service refuses
+ * (ERR_UNKNOWN_URL_SCHEME) without opening a connection or looking up a name.
+ */
+export const NO_DICTIONARY_BASE = 'file:///dev/null/texforge-spelling-is-off/';
+
 let enabled = false;
 
 /** Whether the network lock lets this request through: a dictionary, off the Mac, with spelling on. */
@@ -26,16 +34,40 @@ export function spellDownloadAllowed(url: string): boolean {
   return enabled && process.platform !== 'darwin' && DICTIONARY_URL.test(url);
 }
 
-/** Apply `editor.spellcheck` to a session. */
-export function applySpellcheck(ses: Session, on: boolean): void {
+/** What applySpellcheck asks of the session (Electron's Session has it). */
+export type SpellSession = Pick<Session, 'setSpellCheckerEnabled' | 'setSpellCheckerLanguages' | 'setSpellCheckerDictionaryDownloadURL' | 'availableSpellCheckerLanguages'>;
+
+/**
+ * Apply `editor.spellcheck` to a session; main.ts calls it with `false` before anything else, off
+ * the Mac, so that the first start asks for nothing either.
+ *
+ * Off the Mac the checker is Chromium's Hunspell, and Chromium downloads a dictionary for each of
+ * the session's languages (by default the locale's, `en-US`) as soon as its spell-check service
+ * starts, whether spelling is on or not: the Linux 0.7.1 build fetched `en-US-10-1.bdic` from
+ * Google about 2 s after a first start with spelling off. `webRequest` (main.ts lockDown) never
+ * sees that download: Chromium makes it in the browser process, through the storage partition's
+ * own URL loader factory, which Electron's web-request proxy is not installed on (it wraps only
+ * the loaders made for web contents: frames, workers, navigations). So spelling off means: no
+ * languages (nothing to download, and Chromium's checker off), and the download address pointed
+ * at a file URL, so that even a download started before this ran goes nowhere. Spelling on puts
+ * Chromium's address back and asks for the user's languages; only then is a dictionary fetched.
+ * On a Mac the checker is the system's: Electron has no Hunspell there and these calls do nothing.
+ */
+export function applySpellcheck(ses: SpellSession, on: boolean, platform: NodeJS.Platform = process.platform): void {
   enabled = on;
-  ses.setSpellCheckerEnabled(on);
-  if (on && process.platform !== 'darwin') {
-    // the user's languages that Chromium has dictionaries for (English if none)
-    const available = new Set(ses.availableSpellCheckerLanguages);
-    const wanted = app.getPreferredSystemLanguages().flatMap((l) => [l, l.split('-')[0]!]).filter((l) => available.has(l));
-    ses.setSpellCheckerLanguages(wanted.length > 0 ? [...new Set(wanted)].slice(0, 3) : available.has('en-US') ? ['en-US'] : []);
+  if (platform !== 'darwin') {
+    if (on) {
+      ses.setSpellCheckerDictionaryDownloadURL(DICTIONARY_BASE);
+      // the user's languages that Chromium has dictionaries for (English if none)
+      const available = new Set(ses.availableSpellCheckerLanguages);
+      const wanted = app.getPreferredSystemLanguages().flatMap((l) => [l, l.split('-')[0]!]).filter((l) => available.has(l));
+      ses.setSpellCheckerLanguages(wanted.length > 0 ? [...new Set(wanted)].slice(0, 3) : available.has('en-US') ? ['en-US'] : []);
+    } else {
+      ses.setSpellCheckerDictionaryDownloadURL(NO_DICTIONARY_BASE);
+      ses.setSpellCheckerLanguages([]);
+    }
   }
+  ses.setSpellCheckerEnabled(on);
 }
 
 /** Test seam (headless): picks a menu item by its label, or null to close the menu. */

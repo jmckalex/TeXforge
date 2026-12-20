@@ -56,6 +56,7 @@ export function traceSent(connection: number, m: SessionMessage): void {
   } else if (m.type === 'status') {
     e.phase = m.phase;
     if (m.ms) e.ms = m.ms;
+    if (m.detail) e.detail = m.detail;
   } else if (m.type === 'resources') e.objects = m.objects.length;
   push(e);
 }

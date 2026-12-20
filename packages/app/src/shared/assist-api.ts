@@ -1,7 +1,7 @@
 /**
  * The window's API for editing assistance (docs/09 §7 "Assistance", docs/11): the
- * bibliographies citation completion searches, images dropped and pasted, the platform's spell
- * checker and its menu. `window.texforge.assist` and `window.texforge.spelling`
+ * bibliographies citation completion searches, images dropped and pasted, the clipboard for Paste
+ * as Table and Paste and Match Style, the platform's spell checker and its menu. `window.texforge.assist` and `window.texforge.spelling`
  * (preload/assist-preload.ts); main's side is main/assist/.
  */
 
@@ -13,7 +13,15 @@ export const ASSIST_INVOKE = {
   saveImage: 'assist:save-image',
   reveal: 'assist:reveal',
   spellMenu: 'assist:spell-menu',
+  definers: 'assist:definers',
+  clipboard: 'assist:clipboard',
 } as const;
+
+/** The clipboard as Paste as Table and Paste and Match Style read it (main reads it: the window may not). */
+export interface ClipboardContent {
+  text: string;
+  html: string;
+}
 
 export const ASSIST_EVENT = {
   /** A bibliography a window asked for changed on disk (its absolute path). */
@@ -62,8 +70,17 @@ export interface AssistApi {
   saveImage(bytes: Uint8Array, options: { type: string; folder: string | null }): Promise<SavedImage | { error: string }>;
   /** Show a file this window saved (a pasted image) in Finder / Explorer. */
   reveal(file: string): Promise<boolean>;
+  /**
+   * The installed packages that define each name, best first (the quick fixes' "Add
+   * `\usepackage{…}`"; main/assist/package-index.ts): keys `command:name` / `environment:name`,
+   * an empty list when none does. Slow the first time a name the curated table does not know is
+   * asked about (the TeX trees are indexed), then quick.
+   */
+  definers(queries: Array<{ name: string; kind: 'command' | 'environment' }>): Promise<Record<string, string[]>>;
   /** The absolute path of a dropped file (Electron's `webUtils.getPathForFile`). */
   pathForFile(file: File): string;
+  /** The clipboard's text and HTML, for Edit → Paste as Table and Edit → Paste and Match Style. */
+  clipboard(): Promise<ClipboardContent>;
   platform: string;
 }
 

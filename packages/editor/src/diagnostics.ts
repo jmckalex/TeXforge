@@ -60,17 +60,25 @@ export function rangeOf(buffer: FileBuffer, state: EditorState, d: Diagnostic): 
   return { from: doc.line(n).from, to: doc.line(m).to };
 }
 
-export function lintSpec(buffer: FileBuffer, state: EditorState, items: readonly Diagnostic[]): TransactionSpec {
+/** A fix offered in an error mark's tooltip (the quick fixes, docs/09 §7): its button's name, and what it does. */
+export interface DiagnosticAction {
+  name: string;
+  run(): void;
+}
+
+export function lintSpec(buffer: FileBuffer, state: EditorState, items: readonly Diagnostic[], fixes?: (d: Diagnostic) => readonly DiagnosticAction[]): TransactionSpec {
   const out: LintDiagnostic[] = [];
   for (const d of items) {
     const r = rangeOf(buffer, state, d);
     if (r === null) continue;
+    const actions = fixes?.(d) ?? [];
     out.push({
       from: r.from,
       to: r.to,
       severity: d.severity,
       message: d.message + (d.help ? `\n${d.help}` : ''),
       source: d.kind,
+      ...(actions.length > 0 ? { actions: actions.map((a) => ({ name: a.name, apply: () => a.run() })) } : {}),
     });
   }
   out.sort((a, b) => a.from - b.from);

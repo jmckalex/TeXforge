@@ -288,6 +288,8 @@ export class DocumentSessions {
       const at = this.#floor + 1;
       k.offset = Math.max(0, at + 1 - low);
       this.#host.switched();
+      // the other document's defined names go (none: completion's own lists)
+      if (!replay.some((m) => m.type === 'names')) this.#deliverAs({ type: 'names', engine: 'pdftex', names: [], internal: [] });
       this.#deliverAs({ type: 'invalidated', epoch: at, from: 0, total: 0 });
       this.#deliverAs({ type: 'destinations', epoch: at, names: {} });
       if (!replay.some((m) => m.type === 'structure')) this.#deliverAs({ type: 'structure', outline: [], labels: [], citations: [], inputs: [] });

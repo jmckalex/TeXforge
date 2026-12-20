@@ -17,6 +17,7 @@ EM_JS(void, tf_xdv_probe_call, (int what, const unsigned char *p, int len), {
   if (f) f(what, HEAPU8.slice(p, p + len));
 });
 
+int tf_xdv_prepare(void) { return 0; }   /* not handed over: nothing for the host to see */
 int tf_xdv_open(const char *pdf_name) { tf_xdv_probe_call(0, (const unsigned char *) pdf_name, (int) strlen(pdf_name)); return 0; }
 int tf_xdv_pre(const unsigned char *pre, int len) { tf_xdv_probe_call(1, pre, len); return 0; }
 int tf_xdv_page(const unsigned char *page, int len) { tf_xdv_probe_call(2, page, len); return 0; }

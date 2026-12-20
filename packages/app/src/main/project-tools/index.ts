@@ -19,6 +19,7 @@ import { SEARCH_LIMITS, type ExpectedMatch, type ReplaceRequest, type SearchOpti
 import { PROJECT_TOOLS_INVOKE, type GitHeadReply, type LastPages, type ReplaceReply, type SessionView, type UndoReplaceReply } from '../../shared/project-tools-api.ts';
 import { listProjectFiles, normalizeFileId } from '../files.ts';
 import { LastPagesStore } from '../last-pages.ts';
+import { holdQuit } from '../quit-hold.ts';
 import { checkRelative, isWithin } from '../paths.ts';
 import { realPathOf } from '../outside.ts';
 import { setMenuView } from '../registry-menu.ts';
@@ -211,13 +212,7 @@ export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): voi
     if (record.project && root === record.project.root) await lastPages.write(root, raw);
   });
   // pages kept as the last window closes are written before the app quits (for a moment at most)
-  let held = false;
-  app.on('will-quit', (event) => {
-    if (held || !lastPages.busy) return;
-    held = true;
-    event.preventDefault();
-    void Promise.race([lastPages.idle(), new Promise((r) => setTimeout(r, QUIT_WAIT_MS))]).finally(() => app.quit());
-  });
+  holdQuit(app, { busy: () => lastPages.busy, idle: () => lastPages.idle(), maxMs: QUIT_WAIT_MS });
 
   // A TeX input for the word count, outside the project only as the outside rule allows (read-input.ts).
   handle(PROJECT_TOOLS_INVOKE.readInput, async (record, raw) => {

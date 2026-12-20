@@ -9,7 +9,7 @@
  *   epoch, can reach: the newest version not later than its epoch, as the preview resolves them
  *   (preview/raster/store.ts);
  * - the `invalidated` messages newer than the oldest kept page (they say which pages are stale);
- * - the newest `structure`, `destinations` and `status`;
+ * - the newest `structure`, `destinations`, `names` and `status`;
  * - the diagnostics merged into one message that replaces them all (`from: 0`).
  *
  * Logs (resources below zero) and replies are not kept: they answer the window's requests.
@@ -19,7 +19,7 @@
 
 import type { Diagnostic, PdfObject, SessionMessage } from '@texforge/protocol';
 
-type Kept = Exclude<SessionMessage, { type: 'forward' | 'inverse' | 'export' }>;
+type Kept = Exclude<SessionMessage, { type: 'forward' | 'inverse' | 'export' | 'definition' }>;
 
 /** Compact after this many messages (and on each settled status). */
 const COMPACT_EVERY = 400;
@@ -37,6 +37,7 @@ export class DocumentState {
       case 'forward':
       case 'inverse':
       case 'export':
+      case 'definition':
         return;
       case 'resources': {
         const objects = m.objects.filter((o) => o.num >= 0);
@@ -90,6 +91,7 @@ export class DocumentState {
     const syncAt = new Map<number, number>();
     let structureAt = -1;
     let destinationsAt = -1;
+    let namesAt = -1;
     let statusAt = -1;
     let diagnosticsAt = -1;
     let newest = -Infinity;
@@ -100,6 +102,7 @@ export class DocumentState {
       else if (m.type === 'sync') syncAt.set(m.index, i);
       else if (m.type === 'structure') structureAt = i;
       else if (m.type === 'destinations') destinationsAt = i;
+      else if (m.type === 'names') namesAt = i;
       else if (m.type === 'status') statusAt = i;
       else if (m.type === 'diagnostics') diagnosticsAt = i;
     }
@@ -115,7 +118,7 @@ export class DocumentState {
       const e = pageEpoch.get(index);
       if (e === undefined || (log[i] as { epoch: number }).epoch >= e) keep.add(i);
     }
-    for (const i of [structureAt, destinationsAt, statusAt]) if (i >= 0) keep.add(i);
+    for (const i of [structureAt, destinationsAt, namesAt, statusAt]) if (i >= 0) keep.add(i);
     const oldestPage = pageEpoch.size > 0 ? Math.min(...pageEpoch.values()) : newest;
     let lastInvalidated = -1;
     for (let i = 0; i < log.length; i++) {

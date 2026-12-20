@@ -44,7 +44,7 @@ import { createHost } from '../vfs/host.ts';
 import type { Host } from '../vfs/host.ts';
 import { defaultResources } from './resources.ts';
 import type { EngineKind, FormatKind, TexTree } from './tree.ts';
-import { formatEngine, memoised, texEnvironment, withFormat } from './tree.ts';
+import { formatEngine, formatTreeOf, memoised, texEnvironment, withFormat } from './tree.ts';
 
 /** 2025-01-01T00:00:00Z: the date a format records (`format=pdflatex 2025.1.1`). */
 export const FORMAT_DATE = 1735689600;
@@ -113,10 +113,10 @@ export function engineBuildId(dir: string = defaultResources().engineDir, engine
   return id;
 }
 
-/** The cache key of a format: engine build, trees, recipe. */
+/** The cache key of a format: engine build, trees (at the default shell-escape level: `TexTree.formatBase`), recipe. */
 export function formatKey(tree: TexTree, recipe: FormatRecipe, buildId: string): string {
   return createHash('sha256')
-    .update(`texforge-format ${FORMAT_RECIPE_VERSION}\n${buildId}\n${tree.fingerprint}\n${recipe.args.join(' ')}\n`)
+    .update(`texforge-format ${FORMAT_RECIPE_VERSION}\n${buildId}\n${formatTreeOf(tree).fingerprint}\n${recipe.args.join(' ')}\n`)
     .digest('hex')
     .slice(0, 32);
 }
@@ -188,7 +188,9 @@ export class FormatBuild {
     });
   }
 
-  static async start(tree: TexTree, kind: FormatKind, o: { engineDir?: string } = {}): Promise<FormatBuild> {
+  static async start(given: TexTree, kind: FormatKind, o: { engineDir?: string } = {}): Promise<FormatBuild> {
+    // Built on the trees at the default shell-escape level, whatever the project's (TexTree.formatBase).
+    const tree = formatTreeOf(given);
     const recipe = formatRecipe(kind);
     const dir = o.engineDir ?? defaultResources().engineDir;
     const engine = formatEngine(kind);
@@ -278,7 +280,8 @@ export class FormatCache {
   }
 
   /** Write atomically (a temporary directory renamed into place); a failure only costs a rebuild. */
-  put(r: FormatResult, tree: TexTree): void {
+  put(r: FormatResult, given: TexTree): void {
+    const tree = formatTreeOf(given);
     const final = path.join(this.dir, r.key);
     if (fs.existsSync(this.file(r.key, r.name))) return;
     const tmp = path.join(this.dir, `.${r.key}.${process.pid}.${Date.now()}`);

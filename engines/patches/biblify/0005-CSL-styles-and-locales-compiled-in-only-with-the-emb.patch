@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sat, 19 Dec 2026 17:39:38 +0000
+Subject: [PATCH 5/6] CSL styles and locales compiled in only with the
+ embedded-csl feature
+
+The CSL locale files and the 15 package styles are CC BY-SA 3.0, which
+is not GPL-compatible. biblify-csl's `embedded-locales` feature and
+biblify-csl-driver's and biblify-wasm's `embedded-csl` feature (on by
+default, so the program and the tests are unchanged) compile them in;
+without them nothing of the kind is in the build, and every style and
+locale comes from the host's `find` (a TeX installation's
+citation-style-language package: `<style>.csl`,
+`csl-locales-<lang>.xml`). biblify-csl-driver takes biblify-csl without
+its default features and passes the feature on.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ crates/biblify-csl-driver/Cargo.toml     | 10 +++++++++-
+ crates/biblify-csl-driver/src/manager.rs |  5 +++--
+ crates/biblify-csl-driver/src/styles.rs  |  8 +++++++-
+ crates/biblify-csl/Cargo.toml            |  8 ++++++++
+ crates/biblify-csl/src/locale.rs         |  9 +++++++++
+ crates/biblify-wasm/Cargo.toml           | 11 ++++++++++-
+ 6 files changed, 46 insertions(+), 5 deletions(-)
+
+diff --git a/crates/biblify-csl-driver/Cargo.toml b/crates/biblify-csl-driver/Cargo.toml
+index 13116ce9..7d56aee9 100644
+--- a/crates/biblify-csl-driver/Cargo.toml
++++ b/crates/biblify-csl-driver/Cargo.toml
+@@ -9,9 +9,17 @@ license.workspace = true
+ [lints]
+ workspace = true
+ 
++[features]
++default = ["embedded-csl"]
++# The 15 styles of `styles/` and the locales of `biblify-csl` (CC BY-SA
++# 3.0) compiled in, for runs without a TeX installation. Without it
++# nothing of the kind is compiled in, and styles and locales come only
++# from the host (`Host::find`, which a TeX installation answers).
++embedded-csl = ["biblify-csl/embedded-locales"]
++
+ [dependencies]
+ biblify-core = { path = "../biblify-core" }
+-biblify-csl = { path = "../biblify-csl" }
++biblify-csl = { path = "../biblify-csl", default-features = false }
+ biblify-bib2csl = { path = "../biblify-bib2csl" }
+ serde_json = "1"
+ roxmltree = "0.21"
+diff --git a/crates/biblify-csl-driver/src/manager.rs b/crates/biblify-csl-driver/src/manager.rs
+index 1712fa68..6274ee7f 100644
+--- a/crates/biblify-csl-driver/src/manager.rs
++++ b/crates/biblify-csl-driver/src/manager.rs
+@@ -369,7 +369,8 @@ impl CitationInfo {
+ /// citeproc-lua's `read_file`: finds `name` (default format, or `kind`),
+ /// reads it and removes a UTF-8 byte order mark; reports what fails.
+ /// Reads the style `id` (`id.csl` through kpathsea); without a TeX
+-/// installation, a style compiled into biblify stands in.
++/// installation, a style compiled into biblify stands in (when built with
++/// the `embedded-csl` feature).
+ fn read_style(sh: &mut Shared, id: &str) -> Option<Vec<u8>> {
+     let name = format!("{id}.csl");
+     let found = sh.find(FileKind::Tex, &name);
+@@ -476,7 +477,7 @@ fn scan_style(text: &str) -> (Option<String>, Option<String>) {
+ 
+ /// The engine's `sys.retrieveLocale`: `csl-locales-LANG.xml` through
+ /// kpathsea. Without a TeX installation, the locales compiled into
+-/// `biblify-csl` stand in.
++/// `biblify-csl` stand in (when built with the `embedded-csl` feature).
+ struct Locales {
+     ctx: Ctx,
+ }
+diff --git a/crates/biblify-csl-driver/src/styles.rs b/crates/biblify-csl-driver/src/styles.rs
+index 44fee131..468c62b1 100644
+--- a/crates/biblify-csl-driver/src/styles.rs
++++ b/crates/biblify-csl-driver/src/styles.rs
+@@ -5,6 +5,7 @@
+ //! `styles/NOTICE`).
+ 
+ /// (style id, the `.csl` file), sorted by id.
++#[cfg(feature = "embedded-csl")]
+ pub(crate) const STYLES: &[(&str, &[u8])] = &[
+     ("american-chemical-society", include_bytes!("../styles/american-chemical-society.csl")),
+     ("american-medical-association", include_bytes!("../styles/american-medical-association.csl")),
+@@ -23,12 +24,17 @@ pub(crate) const STYLES: &[(&str, &[u8])] = &[
+     ("vancouver", include_bytes!("../styles/vancouver.csl")),
+ ];
+ 
++/// No style is compiled in: the crate was built without its `embedded-csl`
++/// feature, so styles come only from the host.
++#[cfg(not(feature = "embedded-csl"))]
++pub(crate) const STYLES: &[(&str, &[u8])] = &[];
++
+ /// The compiled-in style `id` (`apa` for `apa.csl`), if there is one.
+ pub(crate) fn embedded_style(id: &str) -> Option<&'static [u8]> {
+     STYLES.binary_search_by(|(k, _)| (*k).cmp(id)).ok().map(|i| STYLES[i].1)
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, feature = "embedded-csl"))]
+ mod tests {
+     use super::*;
+ 
+diff --git a/crates/biblify-csl/Cargo.toml b/crates/biblify-csl/Cargo.toml
+index 333e1bdd..153f7fde 100644
+--- a/crates/biblify-csl/Cargo.toml
++++ b/crates/biblify-csl/Cargo.toml
+@@ -9,6 +9,14 @@ license.workspace = true
+ [lints]
+ workspace = true
+ 
++[features]
++default = ["embedded-locales"]
++# The CSL locale files of `locales/` (CC BY-SA 3.0) compiled into the
++# crate, for runs without a TeX installation. Without it no locale is
++# compiled in: `EmbeddedLocales` has none, and a host supplies every
++# locale (a TeX installation's `csl-locales-*.xml`).
++embedded-locales = []
++
+ [dependencies]
+ biblify-core = { path = "../biblify-core" }
+ biblify-text = { path = "../biblify-text" }
+diff --git a/crates/biblify-csl/src/locale.rs b/crates/biblify-csl/src/locale.rs
+index 24d9167e..ea5340ce 100644
+--- a/crates/biblify-csl/src/locale.rs
++++ b/crates/biblify-csl/src/locale.rs
+@@ -161,6 +161,7 @@ impl Locale {
+     }
+ }
+ 
++#[cfg(feature = "embedded-locales")]
+ macro_rules! embedded_locales {
+     ($($lang:literal),* $(,)?) => {
+         /// The locale files compiled into the crate, by language tag.
+@@ -170,6 +171,7 @@ macro_rules! embedded_locales {
+     };
+ }
+ 
++#[cfg(feature = "embedded-locales")]
+ embedded_locales!(
+     "af-ZA", "ar", "bal-PK", "bg-BG", "brh-PK", "ca-AD", "cs-CZ", "cy-GB", "da-DK", "de-AT", "de-CH", "de-DE",
+     "el-GR", "en-GB", "en-US", "es-CL", "es-ES", "es-MX", "et-EE", "eu", "fa-IR", "fi-FI", "fr-CA", "fr-FR", "gl-ES",
+@@ -179,6 +181,13 @@ embedded_locales!(
+     "vi-VN", "zh-CN", "zh-TW",
+ );
+ 
++/// The locale files compiled into the crate: none, because the crate was
++/// built without its `embedded-locales` feature. Every locale then comes
++/// from a [`LocaleProvider`] that reads it from elsewhere (a TeX
++/// installation's `csl-locales-*.xml`), and [`EmbeddedLocales`] has none.
++#[cfg(not(feature = "embedded-locales"))]
++pub const EMBEDDED_LOCALES: &[(&str, &str)] = &[];
++
+ /// Supplies the XML of CSL locale files (`sys.retrieveLocale` in
+ /// citeproc-lua).
+ pub trait LocaleProvider {
+diff --git a/crates/biblify-wasm/Cargo.toml b/crates/biblify-wasm/Cargo.toml
+index 056ed044..7ca774a1 100644
+--- a/crates/biblify-wasm/Cargo.toml
++++ b/crates/biblify-wasm/Cargo.toml
+@@ -16,9 +16,18 @@ unsafe_code = "deny"
+ [lib]
+ crate-type = ["cdylib", "rlib"]
+ 
++[features]
++default = ["embedded-csl"]
++# The CSL styles and locales (CC BY-SA 3.0) compiled into the module, for
++# runs whose host has no TeX tree (`"tex": false`). A host that always has
++# one, and reads styles and locales from its citation-style-language
++# package, builds with `--no-default-features`: the module then asks it
++# through `find` for every `<style>.csl` and `csl-locales-<lang>.xml`.
++embedded-csl = ["biblify-csl-driver/embedded-csl"]
++
+ [dependencies]
+ biblify-core = { path = "../biblify-core" }
+ biblify-bst = { path = "../biblify-bst" }
+ biblify-biber = { path = "../biblify-biber" }
+-biblify-csl-driver = { path = "../biblify-csl-driver" }
++biblify-csl-driver = { path = "../biblify-csl-driver", default-features = false }
+ serde_json = "1"

@@ -30,6 +30,7 @@ import { inputGuard } from './input-guard.ts';
 import { withoutKeys } from './released-keys.ts';
 import { followAppearance } from './appearance.ts';
 import { referencePreviewCompartment, referencePreviews } from './ref-preview.ts';
+import { commandHovers } from './assist/engine-names.ts';
 
 export type KeymapName = 'default' | 'emacs' | 'vim';
 
@@ -165,8 +166,9 @@ export function editorExtensions(o: EditorOptions): Extension {
     // long lines on several rows in every mode, bounded by the fill column in soft mode (soft-wrap.ts)
     screenWrap(),
     diagnosticsExtension(),
-    // what a reference points to, typeset, when the pointer rests on it (ref-preview.ts)
-    referencePreviewCompartment.of(referencePreviews(o.referencePreviews ?? true)),
+    // what a reference points to, typeset, and what a command means, when the pointer rests on it
+    // (ref-preview.ts, assist/engine-names.ts)
+    referencePreviewCompartment.of([referencePreviews(o.referencePreviews ?? true), commandHovers(o.referencePreviews ?? true)]),
     // snippets' Tab comes before the fields' own, so that a trigger inside a field expands (docs/18)
     snippetSupport(),
     insertSupport(),

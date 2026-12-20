@@ -49,7 +49,7 @@ describe('which platforms run native programs', () => {
     expect(nativeProgramsUnavailable('linux')).toBeNull();
     const why = nativeProgramsUnavailable('win32');
     expect(why).toMatch(/does not run such programs on Windows yet/);
-    expect(why).toMatch(/BibTeX, makeindex, kpsewhich, latexminted and TikZ’s figures/);
+    expect(why).toMatch(/BibTeX, biber, makeindex, kpsewhich, latexminted and TikZ’s figures/);
   });
 });
 
@@ -67,7 +67,7 @@ describe('on Windows', () => {
     expect(nativeSpawns.count).toBe(n);
   });
 
-  it('biber reports why, offers no grant, and starts nothing', async () => {
+  it('the installed biber reports why, offers no grant, and starts nothing', async () => {
     const ctx = {
       jobname: 'doc',
       read: (p: string) => (p === '/p/doc.bcf' ? new TextEncoder().encode('<bcf:controlfile></bcf:controlfile>') : null),
@@ -81,7 +81,7 @@ describe('on Windows', () => {
       expect(r.diagnostics).toEqual([BIBER_UNAVAILABLE]);
     }
     expect(BIBER_UNAVAILABLE).not.toHaveProperty('needs');
-    expect(BIBER_UNAVAILABLE.message).toMatch(/backend=bibtex/);
+    expect(BIBER_UNAVAILABLE.message).toMatch(/TeXforge’s own biber works/);
     expect(spawned.length).toBe(before);
   });
 

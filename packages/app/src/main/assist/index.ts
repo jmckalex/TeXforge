@@ -1,7 +1,8 @@
 /**
  * Main's side of editing assistance (docs/09 §7 "Assistance"; shared/assist-api.ts): the
- * bibliographies for citation completion, images dropped and pasted, the spell checker's
- * setting and menu, and the registry commands that switch typewriter mode and spelling.
+ * bibliographies for citation completion, images dropped and pasted, the clipboard for the paste
+ * commands, the spell checker's setting and menu, and the registry commands that switch typewriter
+ * mode and spelling.
  *
  * Every handler identifies the window by its sender, as ipc.ts does, and works inside that
  * window's project; nothing the renderer sends is trusted for its shape.
@@ -9,18 +10,19 @@
 
 import path from 'node:path';
 
-import { ipcMain, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { clipboard, ipcMain, session, shell, type IpcMainInvokeEvent } from 'electron';
 
-import { ASSIST_EVENT, ASSIST_INVOKE, type BibResult } from '../../shared/assist-api.ts';
+import { ASSIST_EVENT, ASSIST_INVOKE, type BibResult, type ClipboardContent } from '../../shared/assist-api.ts';
 import type { BibPanelData } from '../../shared/bib-panel-api.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
 import { BibService } from './bib-service.ts';
 import { describeDrop, savePastedImage } from './images.ts';
+import { PackageIndex, validQueries } from './package-index.ts';
 import { spellcheckSetting } from './commands.ts';
 import { applySpellcheck, spellMenu } from './spelling.ts';
 
-export { spellDownloadAllowed } from './spelling.ts';
+export { applySpellcheck, spellDownloadAllowed } from './spelling.ts';
 export { ASSIST_MAIN_COMMANDS, spellcheckSetting } from './commands.ts';
 
 export interface AssistContext {
@@ -29,6 +31,8 @@ export interface AssistContext {
   headless: boolean;
   /** out/bib-worker.cjs; null parses on main's thread (tests). */
   workerFile: string | null;
+  /** The data folder: the per-user tree, and where the quick fixes' package index is kept. */
+  dataDir?: string;
 }
 
 interface Seams {
@@ -36,6 +40,31 @@ interface Seams {
   texforgeRevealed?: string[];
   /** The parse times of bibliographies, headless (the end-to-end test reports them). */
   texforgeBibTimings?: BibService['timings'];
+  /**
+   * What Paste as Table and Paste and Match Style read, headless, in place of the clipboard: the
+   * end-to-end tests set it, so they never read or change the computer's clipboard.
+   */
+  texforgeClipboardTest?: Partial<ClipboardContent>;
+}
+
+/** The most of the clipboard's text or HTML a window is given (a spreadsheet's selection fits many times over). */
+const CLIPBOARD_MAX = 8 * 1024 * 1024;
+
+/** The clipboard's plain text and its HTML (empty when it has none). */
+async function readClipboard(): Promise<ClipboardContent> {
+  const text = await clipboard.readText().catch(() => '');
+  let html = '';
+  try {
+    for (const item of await clipboard.read()) {
+      if (!item.types.includes('text/html')) continue;
+      const blob = await item.getType('text/html');
+      html = blob instanceof Blob ? await blob.text() : '';
+      break;
+    }
+  } catch {
+    html = '';
+  }
+  return { text, html };
 }
 
 /**
@@ -121,6 +150,15 @@ export function registerAssist(ctx: AssistContext): { bibs: BibService; panel: B
     return true;
   });
   handle(ASSIST_INVOKE.spellMenu, (r, request) => spellMenu(r.win, r.win.webContents.session, headless, request));
+  // the quick fixes' packages: read from the TeX trees, the same for every window
+  const packages = new PackageIndex(ctx.dataDir !== undefined ? { dataDir: ctx.dataDir } : {});
+  handle(ASSIST_INVOKE.definers, (_r, queries) => packages.definers(validQueries(queries)));
+  // the clipboard, for the commands that paste it (the window's own paste event carries it otherwise)
+  handle(ASSIST_INVOKE.clipboard, async (): Promise<ClipboardContent> => {
+    const fake = headless ? (globalThis as Seams).texforgeClipboardTest : undefined;
+    const read = fake ? { text: fake.text ?? '', html: fake.html ?? '' } : await readClipboard();
+    return { text: read.text.length <= CLIPBOARD_MAX ? read.text : '', html: read.html.length <= CLIPBOARD_MAX ? read.html : '' };
+  });
 
   // the spell checker follows the setting, in this session and at every change
   let on = spellcheckSetting(settings.get());

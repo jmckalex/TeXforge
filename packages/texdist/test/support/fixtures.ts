@@ -1,7 +1,7 @@
 /**
  * Test fixtures made with the native TeX Live, used only to produce *inputs* and *references*
  * (the gate of handover/dist.md): `pdflatex` run once on each document in test/fixtures/docs
- * gives the .aux / .idx / .glo / .bcf; then the native bibtex, makeindex and biber run on copies
+ * gives the .aux / .idx / .glo / .bcf; then the native bibtex, makeindex, biber and citeproc-lua run on copies
  * of those give the reference outputs. Everything is written under packages/texdist/build/fixtures.
  *
  * Native programs run one at a time, and a lock directory keeps two test workers from building
@@ -103,6 +103,8 @@ const STEPS: Record<string, { inputs: string[]; tools: Array<[string, string[]]>
     ],
   },
   biblatex: { inputs: ['doc.bcf', 'refs.bib'], tools: [['biber', ['doc']]] },
+  // the citation-style-language package: citeproc-lua reads the .aux (its style and locale from TeX Live)
+  csl: { inputs: ['doc.aux', 'refs.bib'], tools: [['citeproc-lua', ['doc.aux']]] },
 };
 
 /** Build (if needed) and return the fixture. Throws if there is no native TeX Live. */

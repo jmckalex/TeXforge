@@ -6,7 +6,8 @@
  *   settings     ⌘, opens the Settings window, with its own preload; a change is written to
  *                settings.json at once, keeping what the window does not know, and applies in the
  *                project window; a value it refuses is shown and not saved; an edit of the file by
- *                hand shows in the window; Open settings.json opens the file
+ *                hand shows in the window; Open settings.json opens the file; Saved Typesetting
+ *                says what the cache takes, and Clear empties it (through the core)
  *   project      Project Settings… edits .texforge.toml one key at a time, keeping its comments: the
  *                engine and the main document, and the window's session follows (the sessions it
  *                asks for are recorded, not started: nothing is typeset); a value it refuses is
@@ -17,6 +18,8 @@
  *                Allow grants, Stop Allowing Programs takes it back); no control, and nothing the
  *                page can send, grants programs or writes a key that would
  *
+ *   index style  the main index's makeindex style, in [build]: written, and the session follows; a
+ *                path out of the project is refused and not saved; emptied, the key goes
  *   engines      a document's own engine, in [engines]: written with the comments kept, that document
  *                typeset with it and the other with its own; a rename in the file list moves the key
  *   engine menu  Typeset → Engine: XeLaTeX for the document shown writes its entry, the status bar,
@@ -26,6 +29,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,7 +66,7 @@ async function enter(p: Page, id: string, value: string): Promise<void> {
   await field.blur();
 }
 
-const opens = async (): Promise<Array<{ main: string; engine: string; settings: { nativePrograms?: boolean; shellEscape: string } }>> =>
+const opens = async (): Promise<Array<{ main: string; engine: string; settings: { nativePrograms?: boolean; shellEscape: string; indexStyle?: string } }>> =>
   (await a.log()).filter((r) => r.dir === 'out' && r.type === 'open').map((r) => r.m as never);
 
 before(async () => {
@@ -98,6 +102,13 @@ test('welcome: Project Settings… is greyed out without a project; then the pro
 });
 
 test('Settings…: ⌘,; a change goes to settings.json and the project window at once; a refused value is shown and not saved; a hand edit shows', async () => {
+  // a saved session of another document in the data folder (userData on a Mac): 3 MB, with its manifest (one without is a half-made entry, removed by the next save)
+  const entry = path.join(userData, 'typeset-cache', 'ab'.repeat(16));
+  const sha = 'cd'.repeat(32);
+  await mkdir(entry, { recursive: true });
+  await writeFile(path.join(entry, `${sha}.ck`), new Uint8Array(3_000_000));
+  const manifest = { format: 1, key: 'ef'.repeat(32), root: '/elsewhere', main: 'main.tex', engine: 'pdflatex', saved: Date.now(), pages: 1, total: 3_000_000, state: { file: `state-${sha}.bin`, sha256: sha, size: 1, raw: 1 }, nodes: [{ file: `${sha}.ck`, sha256: sha, size: 3_000_000, parent: null, memory: 4096 }] };
+  await writeFile(path.join(entry, 'manifest.json'), JSON.stringify(manifest));
   const item = await a.menuItem('open-settings');
   assert.ok(item, 'Settings… is in the menu');
   assert.equal(item.label, 'Settings…');
@@ -114,7 +125,7 @@ test('Settings…: ⌘,; a change goes to settings.json and the project window a
   assert.equal(shape.api, 'object', 'its own preload');
   assert.equal(shape.texforge, 'undefined', 'not the project window’s API');
   assert.equal(shape.process, 'undefined');
-  assert.deepEqual(shape.sections, ['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'General']);
+  assert.deepEqual(shape.sections, ['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Saved Typesetting', 'General']);
   assert.equal(shape.labelled, true, 'every control has its label');
   assert.equal(shape.title, 'Settings');
   assert.equal(await p.getByTestId('setting-tree.choice').count(), 0, 'tree.choice is not offered');
@@ -169,6 +180,15 @@ test('Settings…: ⌘,; a change goes to settings.json and the project window a
   await waitUntil('the window shows 21', async () => (await p.getByTestId('setting-editor.fontSize').inputValue()) === '21', 10_000);
   assert.equal(await p.getByTestId('setting-ui.theme').inputValue(), 'dark');
   await p.getByTestId('setting-ui.theme').selectOption('system');
+
+  // saved typesetting: what it takes, and Clear (the core empties the folder); the switch writes the file
+  assert.equal(await p.getByTestId('note-saved-typesetting-size').locator('.note-text').innerText(), '3 MB, in TeXforge’s data folder.');
+  await p.getByTestId('action-saved-typesetting-size').click();
+  await waitUntil('the saved session gone', async () => !existsSync(entry), 10_000);
+  await waitUntil('the window says so', async () => (await p.getByTestId('note-saved-typesetting-size').locator('.note-text').innerText()) === 'nothing, in TeXforge’s data folder.', 10_000);
+  await p.getByTestId('setting-savedTypesetting.enabled').uncheck();
+  await waitUntil('saved typesetting off in the file', async () => ((await settingsFile()).savedTypesetting as { enabled: boolean }).enabled === false, 5000);
+  await p.getByTestId('setting-savedTypesetting.enabled').check();
 
   // the file itself
   await p.getByTestId('settings-open-file').click();
@@ -353,6 +373,34 @@ test('Project Settings…: shell escape is written like any key and grants nothi
   assert.deepEqual(await granted(), [], 'no grant stored');
   assert.equal(await asked(), 2, 'nothing else asked');
   assert.equal(await noteText(), 'This project may not run programs on your computer.');
+});
+
+test('Project Settings…: the index style goes into [build] and the session gets it; a path out of the project is refused and not saved', async () => {
+  const p = pagesAt('project-settings.html')[0] ?? (await openWindow('cmd:project.settings', 'project-settings.html', 'moonbase'));
+  const field = p.getByTestId('setting-build.index-style');
+  const last = async () => (await opens()).at(-1)!.settings;
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await field.getAttribute('placeholder'), 'the document’s style, else none');
+  const before = await toml();
+  assert.doesNotMatch(before, /index-style|\[build\]/);
+
+  await enter(p, 'build.index-style', 'styles/house.ist');
+  await waitUntil('in the file', async () => (await toml()).includes('index-style = "styles/house.ist"'), 5000);
+  assert.equal(await toml(), `${before}\n[build]\nindex-style = "styles/house.ist"\n`, 'the rest of the file as it was');
+  await waitUntil('a session with it', async () => (await last()).indexStyle === 'styles/house.ist', 15_000);
+
+  // refused: shown, not written
+  await enter(p, 'build.index-style', '../shared/house.ist');
+  await waitUntil('the reason shown', async () => (await p.getByTestId('error-build.index-style').isVisible()) === true, 5000);
+  assert.equal(await p.getByTestId('error-build.index-style').innerText(), 'Enter a file name, such as house.ist, or a path inside the project’s folder with “/”.');
+  await sleep(300);
+  assert.equal(await toml(), `${before}\n[build]\nindex-style = "styles/house.ist"\n`);
+  assert.equal((await last()).indexStyle, 'styles/house.ist');
+
+  // emptied: the key goes, its table with it, and the session has none
+  await enter(p, 'build.index-style', '');
+  await waitUntil('gone', async () => (await toml()) === before, 5000);
+  await waitUntil('a session without it', async () => (await last()).indexStyle === undefined, 15_000);
 });
 
 test('Project Settings…: a document’s own engine goes into [engines], comments kept; that document is typeset with it, the other keeps its own; a rename in the file list moves the key', async () => {

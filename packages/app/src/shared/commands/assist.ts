@@ -1,17 +1,46 @@
 /**
  * Editing assistance (docs/09 §7 "Assistance"; handover/editor-assist.md): Tidy Table, the
- * recentre, typewriter mode, spell checking. The editor's functions are in
+ * recentre, typewriter mode, spell checking, and tables from a spreadsheet (Paste as Table, Paste
+ * and Match Style, Insert → Figures and Tables → Table from Clipboard). The editor's functions are in
  * packages/editor/src/assist/ (`ASSIST_EDITOR_COMMANDS`), main's in main/assist/
  * (`ASSIST_MAIN_COMMANDS`).
  *
  * Ctrl-L on a Mac is the recentre, Emacs's own key, taken on purpose from the reserved sets
  * (taken.ts): CodeMirror's select line there is released while the command has it. It shows on
  * the Keyboard Shortcuts page and can be rebound; off the Mac there is no default key.
+ *
+ * Paste and Match Style has ⌥⇧⌘V, the Mac's own key for it, and Ctrl+Shift+V elsewhere, the
+ * browsers' key for pasting text alone. The two paste commands stand after Edit → Paste; main reads
+ * the clipboard for them (an ordinary paste's event carries it to the editor itself).
  */
 
 import type { Command } from './types.ts';
 
 export const ASSIST_COMMANDS: Command[] = [
+  {
+    id: 'edit.paste-plain',
+    title: 'Paste and Match Style',
+    run: 'editor',
+    key: { mac: 'Alt-Shift-Cmd-v', other: 'Ctrl-Shift-v' },
+    menu: { menu: 'Edit', after: 'paste' },
+    detail: 'Paste the clipboard’s text as it is: cells from a spreadsheet stay text, never a table',
+  },
+  {
+    id: 'edit.paste-table',
+    title: 'Paste as Table',
+    run: 'editor',
+    menu: { menu: 'Edit', after: 'paste' },
+    detail: 'Paste cells from a spreadsheet, or tab- or comma-separated text, as a booktabs table (inside a tabular, as its rows)',
+  },
+  {
+    // Paste as Table again, where tables are inserted; the palette lists it once, as Paste as Table
+    id: 'insert.table-from-clipboard',
+    title: 'Table from Clipboard',
+    run: 'editor',
+    menu: { menu: 'Insert', submenu: 'Figures and Tables', group: 'tables' },
+    palette: false,
+    detail: 'The clipboard’s cells, or its tab- or comma-separated text, as a booktabs table (Edit → Paste as Table)',
+  },
   {
     id: 'edit.tidy-table',
     title: 'Tidy Table',

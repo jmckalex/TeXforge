@@ -43,7 +43,7 @@ const FILTERS: Array<{ id: LogFilter; label: string }> = [
 
 function tabTitle(e: LogEntry): string {
   if (e.kind === 'terminal') return e.failed ? 'Terminal (stopped run)' : 'Terminal';
-  if (e.kind === 'tool') return `${e.name}${e.tool ? ` (${e.tool === 'bibtex' ? 'BibTeX' : e.tool === 'biber' ? 'biber' : 'makeindex'})` : ''}`;
+  if (e.kind === 'tool') return `${e.name}${e.tool ? ` (${e.tool === 'bibtex' ? 'BibTeX' : e.tool === 'biber' ? 'biber' : e.tool === 'citeproc' ? 'CSL' : 'makeindex'})` : ''}`;
   return e.failed ? `${e.name.replace(/^failed: /, '')} (stopped run)` : e.name;
 }
 

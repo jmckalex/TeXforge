@@ -25,6 +25,8 @@ import path from 'node:path';
 import { developmentResources } from '../../core/src/host/resources.ts';
 import { appDir, repoRoot } from './identity.ts';
 
+/** biblify's public repository; the commit SOURCES.lock pins is on its main branch. */
+const BIBLIFY_REPOSITORY = 'https://github.com/jmckalex/biblify';
 const LICENCE_FILES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENCE.md', 'License', 'license', 'COPYING', 'COPYING.md'];
 
 export interface BundledPackage {
@@ -146,6 +148,12 @@ export async function generateNotices(): Promise<string> {
   const mpCommit = /^# mp-tikz-wasm (\S+), commit ([0-9a-f]{40})/m.exec(sourcesLock);
   const mfCommit = /branch `metafont` builds them, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
   const dvipsCommit = /branch `dvips-prepare` builds it, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
+  const biblifyCommit = /^biblify-src\s+[0-9a-f]{40}\s+([0-9a-f]{40})\s*$/m.exec(sourcesLock)?.[1] ?? null;
+  // biblify's notice, written by its build beside the module (engines/scripts/biblify-notice.ts).
+  const biblifyWasm = developmentResources().biblify ?? path.join(repoRoot, 'engines', 'dist', 'biblify.wasm');
+  const biblifyNotice = path.join(path.dirname(biblifyWasm), 'biblify-notice.txt');
+  if (!existsSync(biblifyNotice)) throw new Error(`notices: ${biblifyNotice} is missing (engines/scripts/build-biblify.sh writes it, gate-biblify.sh installs it)`);
+  if (!biblifyCommit) throw new Error('notices: engines/SOURCES.lock has no biblify-src line');
 
   const packages = await bundledPackages();
   const out: string[] = [];
@@ -336,7 +344,8 @@ export async function generateNotices(): Promise<string> {
   p('Where they are in the application: Contents/Resources/tex, with engine/');
   p('(tfpdftex.*, tfluatex.* and tfxetex.*: pdfTeX, LuaTeX and XeTeX with');
   p('xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*, dvips.*, mf.*');
-  p('and gftopk.*, and metafont/, the Metafont base and its sources), ghostscript/');
+  p('and gftopk.*, and metafont/, the Metafont base and its sources; biblify.wasm,');
+  p('section 7b), ghostscript/');
   p('(gs.*: Ghostscript, section 7a), texdist/ (texmf-tl2025.cnf),');
   p('xetex/ (icu/icudt76l.dat, ICU\'s data) and licenses/ (the licence texts that');
   p('apply, with a README naming whose each is). The TeX tree itself (macros,');
@@ -399,6 +408,36 @@ export async function generateNotices(): Promise<string> {
   p();
   for (const line of notice) if (/^\| Ghostscript with `pdfwrite`/.test(line)) p(line);
 
+  p(rule('7b. biblify (the bibliography program)'));
+  p('biblify runs BibTeX\'s, biber\'s and citeproc-lua\'s jobs (bibtex 0.99d, bibtexu,');
+  p('bibtex8, biber 2.21 and citeproc-lua 0.8.2, rewritten in Rust): tools/biblify.wasm');
+  p('in Contents/Resources/tex. TeXforge runs every bibliography with it, unless a');
+  p('project chooses the biber installed with TeX Live.');
+  p();
+  p('Copyright (C) 2026 J. McKenzie Alexander. GNU General Public License, version 3');
+  p('or (at your option) any later version; its text is in section 8. The AGPL-3.0,');
+  p('TeXforge\'s licence, permits combining it with work under the GPL-3.0 (section 13');
+  p('of each), as for the file icons\' table (section 5).');
+  p();
+  p('Its corresponding source: biblify at commit');
+  p(`  ${biblifyCommit},`);
+  p(`  ${BIBLIFY_REPOSITORY},`);
+  p('with TeXforge\'s patches and build (engines/patches/biblify/ and');
+  p('engines/scripts/build-biblify.sh in TeXforge\'s source, pinned in');
+  p('engines/SOURCES.lock). One of the patches changes what the BibTeX modes print');
+  p('first: their logs and terminal output begin "This is biblify, compatible with');
+  p('BibTeX 0.99d" (bibtexu and bibtex8 likewise), naming biblify, not BibTeX.');
+  p();
+  p('Its build leaves out the CSL styles and locales (CC BY-SA 3.0) that biblify can');
+  p('compile in: TeXforge reads them from the citation-style-language package of the');
+  p('TeX Live installed on the computer, and ships none.');
+  p();
+  p('biblify\'s notice for this module, as its build writes it (biblify-notice.txt):');
+  p('its copyright, the third-party material compiled into it with its terms, and the');
+  p('Rust crates compiled into it with their licence texts.');
+  p();
+  p(read(biblifyNotice).trim());
+
   p(rule('8. Licence texts'));
   p(sub('GNU General Public License, version 2 (pdfTeX, LuaTeX, xdvipdfmx, libpaper, the web2c library)'));
   p('From the TeX Live source, texk/web2c/pdftexdir/COPYINGv2:');
@@ -412,7 +451,7 @@ export async function generateNotices(): Promise<string> {
   p('From mp-tikz-wasm, licenses/LGPL-3.0.txt:');
   p();
   p(read(path.join(mp, 'licenses', 'LGPL-3.0.txt')).trim());
-  p(sub('GNU General Public License, version 3 (referred to by the LGPL-3.0)'));
+  p(sub('GNU General Public License, version 3 (biblify; referred to by the LGPL-3.0)'));
   p('From mp-tikz-wasm, licenses/GPL-3.0.txt:');
   p();
   p(read(path.join(mp, 'licenses', 'GPL-3.0.txt')).trim());

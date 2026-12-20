@@ -10,7 +10,8 @@
 import './extras.css';
 
 import type { Diagnostic, FileId, Request, SessionMessage } from '@texforge/protocol';
-import type { FileRead, InsertSpec } from '@texforge/editor';
+import type { DiagnosticAction, FileRead, InsertSpec } from '@texforge/editor';
+import type { QuickFix } from '@texforge/editor/fixes';
 import { usepackageChange } from '@texforge/editor';
 import { SCRIPT_COMMAND_ID } from '@texforge/editor/snippets';
 
@@ -27,8 +28,9 @@ import { contextAt } from './log-parse.ts';
 import { LogPanel } from './log-panel.ts';
 import { LogSource } from './log-source.ts';
 import type { Notices } from './notices.ts';
-import type { EditorPane } from './panes.ts';
-import { Popover } from './popover.ts';
+import type { EditorPane, PackageAdded } from './panes.ts';
+import { Popover, menuList } from './popover.ts';
+import { QuickFixes } from './quick-fixes.ts';
 import { ScriptsController } from './scripts/controller.ts';
 import { ShortcutsPage } from './shortcuts-page.ts';
 import { Toolbar } from './toolbar.ts';
@@ -44,8 +46,10 @@ export interface ExtrasHost {
   send(m: Request): void;
   project(): ProjectInfo | null;
   settings(): RendererSettings;
-  /** Open the file if needed and put the cursor at the line. */
-  reveal(file: FileId, line: number): void;
+  /** Open the file if needed and put the cursor at the line (and column, 1-based). */
+  reveal(file: FileId, line: number, column?: number): void | Promise<void>;
+  /** Show the problems again (their fixes changed). */
+  problemsChanged(): void;
   /** File → Close Tab: the tab on screen (saved first), or with one tab or none the window. */
   closeTab(): void;
   /** Show the next (1) or previous (-1) tab. False with fewer than two. */
@@ -78,10 +82,26 @@ export class ShellExtras {
   /** The root of the project last told by `projectChanged`. */
   #root: string | null = null;
   readonly #expanded = new Set<string>();
+  /** One-click fixes (docs/09 §7 "Quick fixes"). */
+  readonly fixes: QuickFixes;
 
   constructor(host: ExtrasHost) {
     this.#host = host;
     this.#editor = registryEditor(host.editor);
+    this.fixes = new QuickFixes({
+      api: host.api,
+      editor: host.editor,
+      project: () => host.project(),
+      packages: () => this.#packages,
+      addPackage: async (pkg, options) => {
+        await this.#addPackage(pkg, options);
+      },
+      reveal: async (file, line, column) => {
+        await host.reveal(file, line, column);
+      },
+      notice: (text, tone = 'info') => host.notices.show({ id: 'command', tone, text, timeoutMs: 6000 }),
+      changed: () => host.problemsChanged(),
+    });
     this.runner = new CommandRunner({
       editor: this.#editor,
       hasProject: () => host.project() !== null,
@@ -148,7 +168,9 @@ export class ShellExtras {
       project: () => host.project(),
       packages: () => this.#packages,
       askName: (title, label, suggestions) => this.#prompt.ask(title, label, suggestions),
-      addPackage: (name, options) => this.#addPackage(name, options),
+      addPackage: async (name, options) => {
+        await this.#addPackage(name, options);
+      },
     });
     this.applySettings(host.settings());
   }
@@ -167,6 +189,7 @@ export class ShellExtras {
       this.#mainText = null;
       this.#packages = [];
       this.scripts.projectChanged();
+      this.fixes.projectChanged();
     }
     this.toolbar.refresh();
     this.#factsSoon(0);
@@ -212,6 +235,7 @@ export class ShellExtras {
   /** Every session message, before the panes: the logs are taken out of `resources`. */
   receive(m: SessionMessage): SessionMessage | null {
     if (m.type === 'resources') return this.logs.take(m);
+    if (m.type === 'names') this.fixes.namesReceived(m);
     if (m.type === 'status') {
       this.logs.status(m);
       if (m.phase === 'settled' || m.phase === 'failed') this.#factsSoon(400);
@@ -219,9 +243,10 @@ export class ShellExtras {
     return m;
   }
 
-  /** The problems as the shell shows them now. */
+  /** The problems as the shell shows them now (before the editor and Problems draw them). */
   problemsShown(items: readonly Diagnostic[]): void {
     this.#problems = items;
+    this.fixes.problemsShown(items);
     const errors = items.filter((d) => d.severity === 'error').length;
     if (errors === this.#badge) {
       if (this.#badgeTimer) clearTimeout(this.#badgeTimer);
@@ -340,8 +365,69 @@ export class ShellExtras {
       } else this.#expanded.delete(key);
     });
     box.addEventListener('click', (e) => e.stopPropagation());
-    box.append(h('div', { class: 'problem-buttons' }, exp || d.help ? toggle : null, showLog), details);
+    box.append(h('div', { class: 'problem-buttons' }, ...this.#fixButtons(d), exp || d.help ? toggle : null, showLog), details);
     return box;
+  }
+
+  /** A Problems row's fixes: the first as a button, and the others in a menu (More Fixes…). */
+  #fixButtons(d: Diagnostic): HTMLElement[] {
+    const fixes = this.fixes.fixesFor(d);
+    if (fixes.length === 0) return [];
+    const first = fixes[0]!;
+    const button = h('button', { class: 'problem-fix', type: 'button', 'data-testid': 'problem-fix', 'data-fix': first.id, title: fixDetail(first) }, first.title);
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.fixes.apply(d, first.id);
+    });
+    if (fixes.length === 1) return [button];
+    const more = h('button', { class: 'problem-fix-more', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-testid': 'problem-fix-more' }, 'More Fixes…');
+    more.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.#fixMenu(d, fixes, more, e.detail === 0);
+    });
+    return [button, more];
+  }
+
+  /** The fixes of a problem as a menu, at `anchor` or at a point. */
+  #fixMenu(d: Diagnostic, fixes: readonly QuickFix[], anchor: HTMLElement | null, keyboard: boolean, at?: { x: number; y: number }): void {
+    const rows = fixes.map((f) => ({ label: f.title, detail: fixDetail(f), testid: `fix-${f.id}`, run: () => void this.fixes.apply(d, f.id) }));
+    this.#popover.open(anchor, menuList(rows, () => this.#popover.close(false)), { label: 'Fixes', keyboard, ...(at ? { at } : {}) });
+  }
+
+  /** The fixes of a diagnostic as the error mark's tooltip shows them (editor/src/diagnostics.ts). */
+  fixActions(d: Diagnostic): DiagnosticAction[] {
+    return this.fixes.fixesFor(d).map((f) => ({ name: f.title, run: () => void this.fixes.apply(d, f.id) }));
+  }
+
+  /**
+   * Apply Fix: the fixes of an error on the cursor's line (only there, so that what is fixed is
+   * what the cursor is at). One fix is applied at once; several are a menu at the cursor.
+   */
+  #applyFix(): void {
+    const editor = this.#host.editor;
+    const at = editor.cursorPosition();
+    if (!at) return;
+    const here = this.#problems.filter((d) => d.severity === 'error' && d.file === at.file && d.line !== undefined && editor.lineNow(d.file, d.line, d.version) === at.line);
+    for (const d of here) {
+      const fixes = this.fixes.fixesFor(d);
+      if (fixes.length === 0) continue;
+      if (fixes.length === 1) {
+        void this.fixes.apply(d, fixes[0]!.id);
+        return;
+      }
+      this.#fixMenu(d, fixes, null, true, this.#caretPoint());
+      return;
+    }
+    this.#host.notices.show({ id: 'command', tone: 'info', text: here.length > 0 ? 'TeXforge has no fix for this problem.' : 'No problem with a fix on this line.', timeoutMs: 4000 });
+  }
+
+  /** Where the cursor is on screen (a menu opens under it), or the editor's corner. */
+  #caretPoint(): { x: number; y: number } {
+    const view = (this.#host.editor as unknown as { view?: { state: { selection: { main: { head: number } } }; coordsAtPos(p: number): { left: number; bottom: number } | null } | null }).view;
+    const c = view ? view.coordsAtPos(view.state.selection.main.head) : null;
+    if (c) return { x: c.left, y: c.bottom + 4 };
+    const r = this.#host.editorEl.getBoundingClientRect();
+    return { x: r.left + 40, y: r.top + 40 };
   }
 
   /** Insert a construct, and offer the package it needs when the document does not load it. */
@@ -380,6 +466,7 @@ export class ShellExtras {
           }),
         askName: (title, label, suggestions) => this.#prompt.ask(title, label, suggestions),
         nextProblem: (dir) => this.#nextProblem(dir),
+        applyFix: () => this.#applyFix(),
         closeTab: () => this.#host.closeTab(),
         cycleTab: (step) => this.#host.cycleTab(step),
         menuItem: (id) => void this.#host.api.commands.menuCommand(id),
@@ -429,13 +516,21 @@ export class ShellExtras {
     });
   }
 
+  /**
+   * Add `\usepackage{pkg}` to the main file's preamble for the editor (a pasted table's booktabs,
+   * editor assist/paste-table.ts), which says what was done in its own notice.
+   */
+  addPackage(pkg: string): Promise<PackageAdded> {
+    return this.#addPackage(pkg, '', true);
+  }
+
   /** Add `\usepackage[options]{pkg}` to the main file's preamble, as an edit of that file (undoable there). */
-  async #addPackage(pkg: string, options = ''): Promise<void> {
+  async #addPackage(pkg: string, options = '', quiet = false): Promise<PackageAdded> {
     // a script's `tf.ensurePackage` gives these: a package's name, options on one line
     if (!/^[A-Za-z0-9@_.+-]{1,80}$/.test(pkg) || !/^[^\n{}\\]{0,200}$/.test(options)) throw new Error(`“${pkg}” is not a package name with options TeXforge can add`);
     const main = this.#host.project()?.main;
     const editor = this.#editor;
-    if (!main || !editor) return;
+    if (!main || !editor) return { error: 'the project has no main file' };
     let text = editor.textOf(main);
     if (text === null) {
       const read = (await this.#host.api.fs.read(main)) as FileRead;
@@ -443,17 +538,18 @@ export class ShellExtras {
       pane.open(read, false);
       text = editor.textOf(main);
     }
-    if (text === null) return;
-    if (documentPackages(text).includes(pkg)) return;
+    if (text === null) return { error: `${main} could not be read` };
+    if (documentPackages(text).includes(pkg)) return { loaded: true };
     const change = usepackageChange(text, pkg);
     if (!change) {
-      this.#host.notices.show({ id: `package-${pkg}`, tone: 'warning', text: `${main} has no \\documentclass line to put \\usepackage{${pkg}} after.`, timeoutMs: 8000 });
-      return;
+      if (!quiet) this.#host.notices.show({ id: `package-${pkg}`, tone: 'warning', text: `${main} has no \\documentclass line to put \\usepackage{${pkg}} after.`, timeoutMs: 8000 });
+      return { error: `${main} has no \\documentclass line to put it after` };
     }
     const line = options.trim() ? `\\usepackage[${options.trim()}]{${pkg}}` : `\\usepackage{${pkg}}`;
     editor.insertInto(main, change.from, `\n${line}`);
-    this.#host.notices.show({ id: `package-${pkg}`, tone: 'info', text: `Added ${line} to ${main}.`, timeoutMs: 5000 });
+    if (!quiet) this.#host.notices.show({ id: `package-${pkg}`, tone: 'info', text: `Added ${line} to ${main}.`, timeoutMs: 5000 });
     this.#factsSoon(0);
+    return { added: line, file: main };
   }
 
   #factsSoon(ms: number): void {
@@ -500,6 +596,20 @@ export class ShellExtras {
     const target = dir === 1 ? (list.find((x) => cmp(x) > 0) ?? list[0]!) : ([...list].reverse().find((x) => cmp(x) < 0) ?? list[list.length - 1]!);
     this.#host.reveal(target.file, target.line);
     this.#host.notices.show({ id: 'command', tone: target.d.severity === 'error' ? 'error' : 'info', text: target.d.message, timeoutMs: 4000 });
+  }
+}
+
+/** A fix's tooltip: what it will do. */
+function fixDetail(f: QuickFix): string {
+  switch (f.kind) {
+    case 'package':
+      return 'Adds the line to the main file’s preamble';
+    case 'edit':
+      return `Changes ${f.file}`;
+    case 'goto':
+      return 'Shows where the group began';
+    case 'choose-file':
+      return 'Choose the file, and put its path here';
   }
 }
 

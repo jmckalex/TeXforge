@@ -61,11 +61,15 @@ export const REQUIRED_APP_FILES = [
   'out/renderer/help-images/window-light.png',
   'out/renderer/help-images/window-dark.png',
   // workers: without them main would parse a bibliography, search a project or read git on its
-  // own thread, the core would fill XeTeX's font cache and run dvips and Ghostscript on its, and
-  // the window would diff and count words on its
+  // own thread, the core would build formats and font caches, fill XeTeX's font cache and run
+  // dvips and Ghostscript on its (and
+  // run no biblify: BibTeX, biber and CSL need its thread), and the window would diff and count
+  // words on its
   'out/bib-worker.cjs',
   'out/xetex-seed-worker.cjs',
+  'out/prepare-worker.cjs',
   'out/dvips-worker.cjs',
+  'out/biblify-worker.cjs',
   'out/project-search-worker.cjs',
   'out/project-git-worker.cjs',
   'out/renderer/tools-worker.js',

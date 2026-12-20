@@ -7,7 +7,7 @@ TeXforge typesets with real TeX engines from TeX Live, built for WebAssembly and
 You do not start a build: the document is typeset when the project opens and again after every change, in any file of the project, saved or not.
 
 - The engine keeps checkpoints as it runs. After a change it goes back to the latest checkpoint before the first place the change makes a difference and runs on from there. Editing chapter 7 of a book does not typeset chapters 1 to 6 again.
-- Passes, BibTeX, biber and makeindex run when they are needed, as latexmk would run them, and only the part of the document that read what they wrote is typeset again ([Bibliographies and indexes](#bibliographies)).
+- Passes, BibTeX, biber, CSL and makeindex run when they are needed, as latexmk would run them, and only the part of the document that read what they wrote is typeset again ([Bibliographies and indexes](#bibliographies)).
 - Files the document reads, in the project or outside it, are watched: when another program changes one, such as a `.bib` your reference manager exports, the pages are brought up to date ([Multi-file documents](#multi-file-documents)).
 - Images are included as usual: JPEG, PNG and PDF figures. When a figure is made again on disk, by a plotting script say, the document is typeset again from the page where it appears.
 
@@ -19,7 +19,7 @@ You do not start a build: the document is typeset when the project opens and aga
 | --- | --- |
 | pdfLaTeX | The default. pdfTeX with the LaTeX format. |
 | pdfTeX (plain) | The same engine with the plain TeX format. It can be chosen, but has been tested much less than pdfLaTeX. |
-| LuaLaTeX | Typeset live, but slower than pdfLaTeX ([below](#lualatex)). |
+| LuaLaTeX | Typeset live; slower than pdfLaTeX on a page that changes fonts ([below](#lualatex)). |
 | LuaTeX (plain) | Not yet: refused, with a notice. |
 | XeLaTeX | Typeset live ([below](#xelatex)). |
 | XeTeX (plain) | The same engine with the plain TeX format. |
@@ -81,23 +81,27 @@ The pages are the same as TeX Live’s, page for page. A few things differ insid
 
 A project is typeset with LuaLaTeX when its `.texforge.toml` says `engine = "lualatex"`, or its main file has a line `% !TeX program = lualatex` near the top, or its preamble loads a package that needs it, such as fontspec ([above](#which-engines)). What you will notice:
 
-- **The first open is slow, once.** TeXforge builds the LuaLaTeX format, a database of the names of the fonts in your TeX trees and on your Mac, and a cache for each font face; that takes 10 to 30 seconds (the preview and the status bar say *Preparing LuaLaTeX’s fonts* and count the seconds), and while the database is built every TeXforge window waits. They are kept, so later opens are quick. TeXforge keeps its own caches: your own luaotfload cache is neither used nor changed.
-- **Typing is slower** than under pdfLaTeX: a few tenths of a second from a key to the page, against under a tenth.
-- **A font face used for the first time** costs up to about a second while its cache is built (a few seconds for a large Chinese, Japanese or Korean font, or an emoji font), and every TeXforge window waits meanwhile.
+- **The first open can be slow, once.** LuaLaTeX needs its format, a database of the names of the fonts in your TeX trees and on your Mac, and a cache for each font face. TeXforge makes the format, the database and Latin Modern’s caches by itself, in the background, soon after it first starts ([Before the first page](#before-the-first-page)), so they are usually ready before you need them. A LuaLaTeX document opened before then waits for them, 10 to 30 seconds (the preview and the status bar say *Preparing LuaLaTeX’s fonts* and count the seconds); other windows go on typesetting meanwhile. They are kept, so later opens are quick. TeXforge keeps its own caches: your own luaotfload cache is neither used nor changed.
+- **Typing can be slower** than under pdfLaTeX. Usually a key reaches the page about as quickly, in a few hundredths of a second; on a page that changes fonts after the place you type, with fontspec’s `\addfontfeatures` or a face used there for the first time, it takes about a tenth of a second, and up to two tenths for the first keys typed after moving there.
+- **A font face used for the first time** costs up to about a second while its cache is built (a few seconds for a large Chinese, Japanese or Korean font, or an emoji font). When other TeXforge windows are open, the cache is built aside so that they go on typesetting, and the window that needs it waits about half a second longer; alone, the window builds it itself.
 - **No HarfBuzz.** The engine is LuaTeX, not LuaHBTeX, so fontspec’s `Renderer=HarfBuzz` is ignored. Latin, Greek and Cyrillic look the same; scripts that need HarfBuzz’s shaping, such as Arabic and the Indic scripts, may come out differently from TeX Live’s `lualatex`.
 - **Your Mac’s fonts are found by name**, as with TeX Live’s `lualatex`: by family name (`\setmainfont{Helvetica Neue}`), full name or PostScript name, collections (`.ttc`) included. They are the fonts in `~/Library/Fonts`, `/Library/Fonts` and `/System/Library/Fonts`, and those macOS has downloaded; a font Font Book lists as available for download must be downloaded first.
-- **A font installed or removed** is noticed the next time a LuaLaTeX project is opened, or at [[Typeset → Typeset from Scratch]]: the status bar says *Your fonts have changed*, and the database is brought up to date in a few seconds, while every TeXforge window waits. A project already open keeps the fonts it had until then.
+- **A font installed or removed** is noticed the next time a LuaLaTeX project is opened, or at [[Typeset → Typeset from Scratch]]: the status bar says *Your fonts have changed*, and the database is brought up to date in a few seconds; other windows go on typesetting meanwhile. A project already open keeps the fonts it had until then.
 - **An endless Lua loop** is stopped after about five seconds, during which TeXforge does not respond. An endless MetaPost loop, through luamplib, is not stopped at all.
 - A `luaotfload.conf` in the project takes precedence over TeXforge’s, as on the command line.
+- **TeX Live 2024 or later.** The engine is TeX Live 2025’s LuaTeX, and the luaotfload of TeX Live 2023 and earlier finds no fonts under it: the problems list says *LuaLaTeX’s font name database could not be made*. On Linux this is the case with the distribution’s TeX Live on Ubuntu 24.04 and earlier ([Windows and Linux](#windows-linux)).
 
 ## XeLaTeX {#xelatex}
 
 A project is typeset with XeLaTeX when its `.texforge.toml` says `engine = "xelatex"`, or its main file has a line `% !TeX program = xelatex` near the top, or its preamble loads a package only XeLaTeX has, such as xeCJK or bidi ([above](#which-engines)). `engine = "xetex"` and `% !TeX program = xetex` mean plain XeTeX. The engine is TeX Live 2025’s XeTeX, with HarfBuzz, ICU and fontconfig as in TeX Live, and xdvipdfmx makes its PDF. What you will notice:
 
-- **The font list is made once, usually before you need it.** XeTeX looks fonts up by name in a list of the fonts in your TeX trees and on your Mac. Reading every font for that list takes up to half a minute, so TeXforge makes it by itself, in the background, half a minute after it starts, while you work on anything else. If you open a XeLaTeX document before it is ready, the preview and the status bar say *Preparing XeLaTeX’s fonts* and count the seconds; other windows go on typesetting meanwhile. The list is kept, and made again only when TeX Live, the fonts on your Mac or TeXforge’s engine change. The first XeLaTeX document still builds the XeLaTeX format, which takes a few seconds.
+- **The font list is made once, usually before you need it.** XeTeX looks fonts up by name in a list of the fonts in your TeX trees and on your Mac. Reading every font for that list takes up to half a minute, so TeXforge makes it by itself, in the background, soon after it starts, while you work on anything else. If you open a XeLaTeX document before it is ready, the preview and the status bar say *Preparing XeLaTeX’s fonts* and count the seconds; other windows go on typesetting meanwhile. The list is kept, and made again only when TeX Live, the fonts on your Mac or TeXforge’s engine change. The XeLaTeX format is prepared in the background the same way; a document opened before it is ready waits a few seconds for it.
 - **Fonts are found by name**: by family name (`\setmainfont{TeX Gyre Pagella}`, `\fontspec{Helvetica Neue}`), full name or PostScript name, among the OpenType and TrueType fonts of your TeX trees and those in `~/Library/Fonts`, `/Library/Fonts` and `/System/Library/Fonts`, and the fonts macOS has downloaded. A font Font Book lists as available for download must be downloaded first. A font named by its file name (`\setmainfont{texgyrepagella-regular.otf}`) is found as on the command line. Type 1 fonts cannot be named this way. TeX Live’s `xelatex` on a Mac finds the Mac’s fonts by name but not TeX Live’s own; TeXforge finds both.
+- **Typing is about as quick as under pdfLaTeX:** a key reaches the page in about two hundredths of a second, on the first page too. A first page with many fonts, or with large TrueType fonts such as those on your Mac, takes up to about five hundredths, since the page's fonts are written again each time it is typeset.
+- **More memory than pdfLaTeX.** XeTeX's tables cover all of Unicode, so a XeLaTeX document's engine takes about 350 MB, against pdfLaTeX's 130 MB, and its kept checkpoints about 170 MB more (pdfLaTeX's: 35 MB) ([More than one document](#several-documents)).
 - **A font installed or removed** is noticed the next time an XeLaTeX project is opened, or at [[Typeset → Typeset from Scratch]]: the status bar says *Your fonts have changed*, and the fonts in your Mac’s font folders are read again, in a few seconds. A project already open keeps the fonts it had until then.
 - **What works:** fontspec, polyglossia, unicode-math, xeCJK, bidi, ucharclasses and the other XeTeX packages, the `\XeTeX…` commands, TECkit mappings (`Mapping=tex-text` among them), and HarfBuzz’s shaping for Arabic, the Indic scripts and the rest.
+- **TeX Live 2022 or later.** With shell escape on, LaTeX’s XeTeX driver in TeX Live 2021 and earlier asks for a program’s version by reading its output (`\input|"extractbb --version"`), which TeXforge’s engines never run, and the document stops at once with a message saying so. Set `shell-escape = "off"` for such a project, or use a later TeX Live. On Linux this is the case with the distribution’s TeX Live on Ubuntu 22.04.
 
 [[File → Export PDF…]] runs XeLaTeX and then xdvipdfmx, as `xelatex` does.
 
@@ -119,7 +123,7 @@ A project is typeset to DVI when its `.texforge.toml` says `engine = "latex"`, o
 A document asks for a program through `\write18`, or in LuaLaTeX through `os.execute`. `shell-escape` in `.texforge.toml` says which it may have, as TeX Live’s option of that name does (set it in [[Project → Project Settings…]], or in the file); the default is `"restricted"`, TeX Live’s list of programs that are safe to run with checked arguments. Of that list, TeXforge runs these inside the app, with no permission needed:
 
 - `latexminted`, for minted ([Code listings](#code-listings));
-- `bibtex` and `makeindex`, for packages such as imakeidx that run them during the typesetting;
+- `bibtex` and `makeindex`, for packages such as imakeidx that run them during the typesetting (with the project’s index style, when it has one: [The index’s style](#index-style));
 - `kpsewhich`, which finds files in the TeX trees.
 
 The rest of the list (`repstopdf`, `extractbb` and others) are programs of your TeX Live installation. They run only in a project you have allowed to run programs ([Programs](#programs)), and only when TeX Live is installed.

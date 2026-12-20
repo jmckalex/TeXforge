@@ -25,6 +25,7 @@ import type { DocFacts } from '../shared/commands-api.ts';
 import type { BibPanelSource } from './assist/index.ts';
 import type { UserSettingsStore } from './settings.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
+import { windowIcon } from './linux-icon.ts';
 
 const WIDTH = 560;
 const HEIGHT = 620;
@@ -118,6 +119,7 @@ export class BibPanelManager {
     if (x + width > area.x + area.width) x = Math.max(area.x, area.x + area.width - width - 8);
     if (y + height > area.y + area.height) y = Math.max(area.y, area.y + area.height - height - 8);
     const win = new BrowserWindow({
+      ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       parent: record.win,
       x,
       y,

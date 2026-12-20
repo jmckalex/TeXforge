@@ -89,7 +89,7 @@ interface Opened {
   texts: () => string[];
 }
 
-async function open(dir: string, nativePrograms = true): Promise<Opened> {
+async function open(dir: string, nativePrograms = true, biber?: 'builtin' | 'native'): Promise<Opened> {
   const client = new ClientView();
   const shared = new Map<number, PdfObject>();
   const details: string[] = [];
@@ -113,7 +113,7 @@ async function open(dir: string, nativePrograms = true): Promise<Opened> {
     }
   };
   // biber is a native program: the gate's documents are opened with the grant (docs/03).
-  session.receive({ type: 'open', root: dir, main: 'main.tex', engine: 'pdflatex', settings: { shellEscape: 'off', bibliography: 'auto', date: { fixed: NOW }, nativePrograms } });
+  session.receive({ type: 'open', root: dir, main: 'main.tex', engine: 'pdflatex', settings: { shellEscape: 'off', bibliography: 'auto', date: { fixed: NOW }, nativePrograms, ...(biber ? { biber } : {}) } });
   await quiet();
   return { session, client, shared, details, quiet, texts: () => sessionTexts(client, shared) };
 }
@@ -146,34 +146,59 @@ describe.skipIf(!latexmk)('gate 3: the tool documents settle as a native latexmk
 });
 
 describe('native programs only with the grant (docs/03)', () => {
-  it('biblatex with biber, not allowed: settles, one needs-native-programs diagnostic, nothing spawned', { timeout: 300_000 }, async () => {
+  /** Runs `f` counting the programs started (child_process and texdist's own count). */
+  async function counting(f: (spawned: () => string[]) => Promise<void>): Promise<void> {
     const cp = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process');
     const original = { spawn: cp.spawn, spawnSync: cp.spawnSync, execFile: cp.execFile, execFileSync: cp.execFileSync };
     const spawned: string[] = [];
-    const wrap = <F extends (...a: never[]) => unknown>(f: F) => ((file: string, ...rest: unknown[]) => {
+    const wrap = <F extends (...a: never[]) => unknown>(g: F) => ((file: string, ...rest: unknown[]) => {
       spawned.push(file);
-      return (f as unknown as (...a: unknown[]) => unknown)(file, ...rest);
+      return (g as unknown as (...a: unknown[]) => unknown)(file, ...rest);
     }) as unknown as F;
     Object.assign(cp, { spawn: wrap(original.spawn), spawnSync: wrap(original.spawnSync), execFile: wrap(original.execFile), execFileSync: wrap(original.execFileSync) });
     syncBuiltinESMExports();
     const before = nativeSpawns.count;
-    let o: Opened | null = null;
     try {
-      o = await open(path.join(REPO_ROOT, 'corpus', 'biblatex-biber'), false);
-      expect(o.client.phase).toBe('settled');
-      const needs = o.client.diagnostics.filter((d) => d.needs === 'native-programs');
-      expect(needs).toHaveLength(1);
-      expect(needs[0]).toMatchObject({ severity: 'warning', kind: 'tool' });
-      expect(needs[0]!.message).toMatch(/biber/);
-      // Locating TeX Live may ask its kpsewhich (not the project's doing); nothing else ran.
-      expect(spawned.filter((f) => !/kpsewhich(\.exe)?$/.test(f))).toEqual([]);
+      await f(() => spawned.filter((x) => !/kpsewhich(\.exe)?$/.test(x)));
       expect(nativeSpawns.count).toBe(before);
-      expect(o.texts().join('\n')).not.toMatch(/Brüggemann-Klein/);
     } finally {
       Object.assign(cp, original);
       syncBuiltinESMExports();
-      o?.session.dispose();
     }
+  }
+
+  it('biblatex with TeXforge’s own biber, not allowed to run programs: the citations resolve, no grant is asked for, nothing spawned', { timeout: 300_000 }, async () => {
+    await counting(async (spawned) => {
+      let o: Opened | null = null;
+      try {
+        o = await open(path.join(REPO_ROOT, 'corpus', 'biblatex-biber'), false);
+        expect(o.client.phase).toBe('settled');
+        expect(o.client.diagnostics.filter((d) => d.needs === 'native-programs')).toEqual([]);
+        expect(o.texts().join('\n')).toMatch(/Brüggemann-Klein/);
+        // Locating TeX Live may ask its kpsewhich (not the project's doing); nothing else ran.
+        expect(spawned()).toEqual([]);
+      } finally {
+        o?.session.dispose();
+      }
+    });
+  });
+
+  it('the installed biber chosen, not allowed: settles, one needs-native-programs diagnostic, nothing spawned', { timeout: 300_000 }, async () => {
+    await counting(async (spawned) => {
+      let o: Opened | null = null;
+      try {
+        o = await open(path.join(REPO_ROOT, 'corpus', 'biblatex-biber'), false, 'native');
+        expect(o.client.phase).toBe('settled');
+        const needs = o.client.diagnostics.filter((d) => d.needs === 'native-programs');
+        expect(needs).toHaveLength(1);
+        expect(needs[0]).toMatchObject({ severity: 'warning', kind: 'tool' });
+        expect(needs[0]!.message).toMatch(/biber/);
+        expect(spawned()).toEqual([]);
+        expect(o.texts().join('\n')).not.toMatch(/Brüggemann-Klein/);
+      } finally {
+        o?.session.dispose();
+      }
+    });
   });
 });
 

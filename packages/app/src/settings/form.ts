@@ -46,6 +46,8 @@ interface Row {
   timer: ReturnType<typeof setTimeout> | null;
   /** The field holds text main refused, or text not yet handed over. */
   pending: boolean;
+  /** The value handed to main and not yet answered: what main will hold, ahead of `saved`. */
+  sent: string | null;
 }
 
 /** The control's value as the page hands it to main. */
@@ -202,7 +204,7 @@ export class SettingsForm {
         break;
     }
     const error = h('p', { class: 'error', id: errorId, role: 'alert', 'data-testid': `error-${f.id}`, hidden: true });
-    const row: Row = { field: f, control, error, saved: '', timer: null, pending: false };
+    const row: Row = { field: f, control, error, saved: '', timer: null, pending: false, sent: null };
     this.#rows.set(f.id, row);
     this.#show(row, f);
     if (control instanceof HTMLInputElement && (control.type === 'text' || control.type === 'number')) {
@@ -298,11 +300,15 @@ export class SettingsForm {
     if (row.timer) clearTimeout(row.timer);
     row.timer = null;
     const value = current(row);
-    if (String(value) === row.saved && row.error.hidden) {
+    // unchanged from what main holds, or will once the value handed over is written (main writes
+    // them in turn): a field emptied while its value is still being written is handed over too
+    if (String(value) === (row.sent ?? row.saved) && row.error.hidden) {
       row.pending = false;
       return;
     }
+    row.sent = String(value);
     const r = await this.#host.set(row.field.id, value);
+    if (row.sent === String(value)) row.sent = null;
     // typed on since: that is handed over in its turn
     if (String(current(row)) !== String(value)) return;
     if (r.ok) {

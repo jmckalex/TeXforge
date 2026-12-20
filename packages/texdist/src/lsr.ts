@@ -18,9 +18,9 @@ function ignoredDir(rel: string): boolean {
 /**
  * Parse an ls-R. Directory lines end in ':' and start with './' (relative to the tree) or '/'
  * (absolute: kept only if under `absRoot`). Entries before the first directory line are ignored,
- * as are '.', '..' and blank lines.
+ * as are '.', '..' and blank lines. With `keep`, only the names it accepts are indexed.
  */
-export function parseLsR(text: string, absRoot?: string): LsRIndex {
+export function parseLsR(text: string, absRoot?: string, keep?: (name: string) => boolean): LsRIndex {
   const index: LsRIndex = new Map();
   let cur: string | null = null;
   const root = absRoot?.replace(/\/+$/, '');
@@ -38,6 +38,7 @@ export function parseLsR(text: string, absRoot?: string): LsRIndex {
       continue;
     }
     if (cur === null || line === '' || line === '.' || line === '..') continue;
+    if (keep && !keep(line)) continue;
     let dirs = index.get(line);
     if (!dirs) index.set(line, (dirs = []));
     dirs.push(cur);

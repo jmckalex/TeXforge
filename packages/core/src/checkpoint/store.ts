@@ -314,7 +314,7 @@ export class PagedCheckpointStore implements CheckpointStore {
 
   stats(): StoreStats {
     return {
-      checkpoints: this.nodes.size,
+      checkpoints: this.nodes.size - (this.zeroRoot !== null && this.nodes.has(this.zeroRoot.id) ? 1 : 0),
       pagesLive: this.pool.live,
       bytesLive: this.pool.live * PAGE_SIZE + this.leafCount * LEAF_BYTES,
       bytesCold: this.coldBytes,
@@ -433,7 +433,209 @@ export class PagedCheckpointStore implements CheckpointStore {
     return node.id;
   }
 
+  // ------------------------------------------------------------------ persistence (docs/06 §7)
+
+  /**
+   * A checkpoint as a delta, to be written out (core/src/persist/): its pages XORed with its
+   * parent's, zstd level 1, the form of a cold checkpoint; with no parent, its nonzero pages (a
+   * delta against zero pages). Changes nothing in the store. A cold checkpoint gives its cold
+   * form, a raw one with a valid form made ahead gives that, any other is computed here (a page
+   * table walk, the pages that differ XORed and compressed). `parent` is the checkpoint's own
+   * parent in the store, always a live checkpoint, or null.
+   */
+  coldForm(id: CheckpointId): { parent: CheckpointId | null; bytes: number; pages: Uint32Array; blob: Uint8Array } {
+    const x = this.get(id);
+    const parentId = x.parent === null || x.parent === this.zeroRoot ? null : x.parent.id;
+    const out = (c: Cold) => ({ parent: parentId, bytes: x.bytes, pages: c.pages, blob: c.blob });
+    if (x.cold !== null) return out(x.cold);
+    if (this.readyFor(x)) return out(x.ready!.cold);
+    const pool = this.pool;
+    const xl = x.leaves!;
+    const { root, acc } = x.parent !== null ? this.sparse(x.parent) : { root: null, acc: new Map<number, Int32Array>() };
+    const keys = [...acc.keys()].sort((a, b) => a - b);
+    const rl = root?.leaves ?? [];
+    const pagesOut: number[] = [];
+    let buf = new Int32Array(64 * PAGE_WORDS);
+    const room = (): Int32Array => {
+      if ((pagesOut.length + 1) * PAGE_WORDS > buf.length) { const b = new Int32Array(buf.length * 2); b.set(buf); buf = b; }
+      return buf;
+    };
+    let j = 0;
+    for (let L = 0; L < xl.length; L++) {
+      const lx = xl[L]!;
+      const lr = L < rl.length ? rl[L]! : this.zeroLeaf;
+      const first = L << LEAF_SHIFT;
+      const limit = first + LEAF_PAGES;
+      const j0 = j;
+      while (j < keys.length && keys[j]! < limit) j++;
+      if (lx === lr) {
+        for (let q = j0; q < j; q++) {
+          const a = acc.get(keys[q]!)!;
+          if (pageIsZero(a, 0)) continue;
+          room().set(a, pagesOut.length * PAGE_WORDS);
+          pagesOut.push(keys[q]!);
+        }
+        continue;
+      }
+      const n = Math.min(LEAF_PAGES, x.pages - first);
+      for (let i = 0; i < n; i++) {
+        const p = first + i;
+        const sx = lx.slots[i]!, sr = lr.slots[i]!;
+        const a = acc.get(p);
+        if (sx === sr && a === undefined) continue;
+        const b = room();
+        const at = pagesOut.length * PAGE_WORDS;
+        xorPage(b, at, pool.slab(sx).i32, pool.offset(sx) >>> 2, pool.slab(sr).i32, pool.offset(sr) >>> 2);
+        if (a !== undefined) xorPageInto(b, at, a, 0);
+        if (pageIsZero(b, at)) continue;
+        pagesOut.push(p);
+      }
+    }
+    return out({ pages: Uint32Array.from(pagesOut), blob: zstd(new Uint8Array(buf.buffer, 0, pagesOut.length * PAGE_SIZE)) });
+  }
+
+  /** The checkpoint's parent in the store (what `coldForm` is a delta against), or null. */
+  parentOf(id: CheckpointId): CheckpointId | null {
+    const p = this.get(id).parent;
+    return p === null || p === this.zeroRoot ? null : p.id;
+  }
+
+  /**
+   * A checkpoint read back from `coldForm`'s output (core/src/persist/), as a cold checkpoint
+   * against `parent` (a checkpoint of this store, adopted before it) or, for null, against zero
+   * pages. Nothing is decompressed until it is restored or taken against, as for any cold
+   * checkpoint; beyond the store's bound on cold runs it is made raw at once. The caller has
+   * checked the bytes (persist/ keeps a hash of each); the shape is checked here.
+   */
+  adoptCold(parent: CheckpointId | null, bytes: number, pages: Uint32Array, blob: Uint8Array): CheckpointId {
+    checkLength(bytes);
+    const p = parent === null ? this.zeroRootNode() : this.get(parent);
+    if (bytes < p.bytes) throw new RangeError(`adoptCold: ${bytes} bytes is shorter than its parent ${p.id} (${p.bytes})`);
+    const count = bytes / PAGE_SIZE;
+    for (let i = 0; i < pages.length; i++) {
+      if (pages[i]! >= count || (i > 0 && pages[i]! <= pages[i - 1]!)) throw new Error('adoptCold: delta pages out of order or beyond the length');
+    }
+    const node: Node = {
+      id: this.nextId++, refs: 1, bytes, pages: count, leaves: null, cold: null, parent: p,
+      children: new Set(), keyframe: false, depth: p.depth + 1, used: ++this.tick, ready: null, jobs: 0, delta: null,
+    };
+    p.children.add(node);
+    this.nodes.set(node.id, node);
+    this.setCold(node, { pages, blob });
+    if (this.coldRunAbove(node) > this.maxColdRun) this.thaw(node);
+    return node.id;
+  }
+
+  /** The parent of checkpoints adopted against zero pages: an empty raw checkpoint, kept for the store's life. */
+  private zeroRoot: Node | null = null;
+
+  private zeroRootNode(): Node {
+    if (this.zeroRoot !== null && this.nodes.get(this.zeroRoot.id) === this.zeroRoot) return this.zeroRoot;
+    const n: Node = {
+      id: this.nextId++, refs: 1, bytes: 0, pages: 0, leaves: [], cold: null, parent: null,
+      children: new Set(), keyframe: true, depth: 0, used: ++this.tick, ready: null, jobs: 0, delta: null,
+    };
+    this.nodes.set(n.id, n);
+    this.zeroRoot = n;
+    return n;
+  }
+
   // ------------------------------------------------------------------ beyond the contract
+
+  /**
+   * The memory of checkpoint `id` copied into `memory` (a whole copy, zeros above it), for an
+   * instance other than the one the store serves: a side instance that reads a checkpoint
+   * (core/src/names, the defined names after the preamble). Unlike `restore` it leaves the
+   * store's own account of its instance alone: no use stamp, no `lastRestore`, and the checkpoint
+   * is not taken for the instance's base (which keeps a checkpoint raw). A cold checkpoint is not
+   * thawed: its raw ancestor is copied and the cold forms above it XORed in, in `memory` itself,
+   * so the store's tables and pool are as they were. `fresh`: the memory is known to be zeros
+   * outside `fresh.dirty` (byte ranges: an instance that has not run holds its module's data and
+   * what its start-up wrote, nothing else); those ranges are made zeros first where they are not,
+   * and elsewhere pages of zeros are skipped, never touched, so that they stay out of the
+   * process's resident memory (a page read is a page made resident, on macOS as well). Absent:
+   * pages are compared before they are written (as 'compare' restores). Returns the bytes of the
+   * checkpoint.
+   */
+  copyInto(id: CheckpointId, memory: Uint8Array, fresh?: { dirty: ReadonlyArray<readonly [number, number]> }): number {
+    const t = this.get(id);
+    checkLength(memory.byteLength);
+    const { root, acc } = this.sparse(t);
+    const need = Math.max(t.bytes, root.bytes);
+    if (memory.byteLength < need) throw new RangeError(`copyInto: memory (${memory.byteLength} bytes) is smaller than checkpoint ${id} (${need}); grow it first`);
+    const mem = toBuffer(memory);
+    if (fresh) {
+      for (const [from, to] of fresh.dirty) {
+        const a = Math.floor(from / PAGE_SIZE) * PAGE_SIZE;
+        const b = Math.min(mem.byteLength, Math.ceil(to / PAGE_SIZE) * PAGE_SIZE);
+        if (a < b) this.zeroRange(mem, a, b);
+      }
+      this.restoreFull(root, mem, true);
+      if (acc.size > 0) {
+        const w = new Int32Array(mem.buffer, mem.byteOffset, mem.byteLength >>> 2);
+        for (const [p, a] of acc) if (p * PAGE_SIZE < t.bytes) xorPageInto(w, p * PAGE_WORDS, a, 0);
+      }
+      if (root.bytes > t.bytes) mem.fill(0, t.bytes, root.bytes);
+      return t.bytes;
+    }
+    this.restoreCompare(root, mem);
+    this.zeroRange(mem, root.bytes, mem.byteLength);
+    if (acc.size > 0) {
+      const w = new Int32Array(mem.buffer, mem.byteOffset, mem.byteLength >>> 2);
+      for (const [p, a] of acc) xorPageInto(w, p * PAGE_WORDS, a, 0);
+    }
+    this.zeroRange(mem, t.bytes, mem.byteLength);
+    return t.bytes;
+  }
+
+  /** Zeros in `mem` from `from` to `to` (page multiples), writing only the pages that are not zero already. */
+  private zeroRange(mem: Buffer, from: number, to: number): void {
+    const zeros = this.pool.zeros;
+    for (let off = from; off < to; off += PAGE_SIZE) {
+      const end = Math.min(off + PAGE_SIZE, to);
+      if (mem.compare(zeros, 0, end - off, off, end) !== 0) mem.fill(0, off, end);
+    }
+  }
+
+  /**
+   * The byte ranges of checkpoint `id` that are not all zeros (whole pages, in order, adjacent ones
+   * merged). A side reader searches these and nothing else, since reading a page of a fresh
+   * instance's memory makes it resident. A cold checkpoint's are its raw ancestor's and the pages
+   * its cold forms change (which may be zeros after all: a superset).
+   */
+  nonzeroRuns(id: CheckpointId): Array<[number, number]> {
+    const t = this.get(id);
+    const { root, acc } = this.sparse(t);
+    const pages = new Uint8Array(t.pages);
+    const leaves = root.leaves!;
+    for (let L = 0; L < leaves.length; L++) {
+      const slots = leaves[L]!.slots;
+      const first = L << LEAF_SHIFT;
+      const n = Math.min(LEAF_PAGES, t.pages - first, root.pages - first);
+      for (let i = 0; i < n; i++) if (slots[i] !== 0) pages[first + i] = 1;
+    }
+    for (const p of acc.keys()) if (p < t.pages) pages[p] = 1;
+    const runs: Array<[number, number]> = [];
+    for (let p = 0; p < t.pages; p++) {
+      if (!pages[p]) continue;
+      let q = p + 1;
+      while (q < t.pages && pages[q]) q++;
+      runs.push([p << PAGE_SHIFT, q << PAGE_SHIFT]);
+      p = q;
+    }
+    return runs;
+  }
+
+  /** The memory `copyInto(id, …)` needs: the checkpoint's bytes, or its raw ancestor's if larger. */
+  copyBytes(id: CheckpointId): number {
+    let n = this.get(id);
+    let need = n.bytes;
+    while (n.cold !== null) {
+      n = n.parent!;
+      need = Math.max(need, n.bytes);
+    }
+    return need;
+  }
 
   /**
    * restore() with the strategy chosen by the caller (§4):
@@ -480,7 +682,8 @@ export class PagedCheckpointStore implements CheckpointStore {
 
   /** Every live checkpoint id, oldest first. */
   ids(): CheckpointId[] {
-    return [...this.nodes.keys()];
+    const z = this.zeroRoot;
+    return z === null ? [...this.nodes.keys()] : [...this.nodes.keys()].filter((id) => id !== z.id);
   }
 
   has(id: CheckpointId): boolean {
@@ -875,7 +1078,7 @@ export class PagedCheckpointStore implements CheckpointStore {
   // ------------------------------------------------------------------ restore
 
   /** Copy every page, as runs of adjacent slots (and runs of zero pages, as fills). */
-  private restoreFull(t: Node, mem: Buffer): number {
+  private restoreFull(t: Node, mem: Buffer, skipZeros = false): number {
     const pool = this.pool;
     const leaves = t.leaves!;
     let runPage = 0;        // first page of the pending run
@@ -884,8 +1087,9 @@ export class PagedCheckpointStore implements CheckpointStore {
     const flush = (endPage: number): void => {
       const off = runPage << PAGE_SHIFT;
       const end = endPage << PAGE_SHIFT;
-      if (runSlot === 0) mem.fill(0, off, end);
-      else {
+      if (runSlot === 0) {
+        if (!skipZeros) mem.fill(0, off, end);
+      } else {
         const so = pool.offset(runSlot);
         pool.slab(runSlot).buf.copy(mem, off, so, so + (end - off));
       }

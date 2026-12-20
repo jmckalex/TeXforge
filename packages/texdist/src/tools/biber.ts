@@ -1,7 +1,17 @@
 /**
- * biber as a rerun-loop tool (docs/05 §7, docs/10 §6): the native program of the machine's
- * TeX Live, run in a scratch directory populated from the file layer (the `.bcf` and the data
- * sources it names), with a time limit. Its `.bbl` and `.blg` go into the generation.
+ * biber as a rerun-loop tool (docs/05 §7, docs/10 §6). Two routes:
+ *
+ * - TeXforge's own (default, `route: 'builtin'`): biblify's `biber` (biblify.ts), biber 2.21 for
+ *   biblatex 3.21's control files (version 3.11). It runs inside TeXforge like BibTeX, so it needs
+ *   no permission to run programs and works on every platform. It reads the `.bcf` and the data
+ *   sources through the world, so the rules for files outside the project apply as they do to the
+ *   engines. A control file of another version is not run: the message names biblatex 3.21 and
+ *   the other route.
+ * - The installed one (`route: 'native'`, or when biblify is not there): the native program of
+ *   the machine's TeX Live, run only with the project's grant, as below.
+ *
+ * The native program runs in a scratch directory populated from the file layer (the `.bcf` and
+ * the data sources it names), with a time limit. Its `.bbl` and `.blg` go into the generation.
  *
  * Data sources outside the project (core vfs/outside.ts: `/Users/me/refs.bib`, `~/refs.bib`,
  * `../refs/all.bib`) are read through the world like the project's, so they are journalled and
@@ -20,6 +30,8 @@ import { fingerprintOf } from '../hash.ts';
 import type { Kpse } from '../kpse.ts';
 import { formatById } from '../kpse.ts';
 import { bcfSources, projectRelative, renameBcfSources, text, toolPath } from './aux.ts';
+import { BiblifyFailure, departureDiagnostics } from './biblify.ts';
+import type { Biblify } from './biblify.ts';
 import { formatMessage, parseBiberLog } from './logs.ts';
 import type { NativeGrant } from './native.ts';
 import { isNativeGrant, nativeEnv, nativeProgramsUnavailable, runNative } from './native.ts';
@@ -46,6 +58,29 @@ export interface BiberToolOptions {
   mode?: 'auto' | 'force';
   args?: string[];
   scratchParent?: string;
+  /** biblify, for TeXforge's own biber. */
+  biblify?: Biblify | null;
+  /**
+   * BuildSettings.biber: 'builtin' (default) runs biblify when it is given, else the installed
+   * program; 'native' always the installed program (with the grant).
+   */
+  route?: 'builtin' | 'native';
+}
+
+/** The control-file version TeXforge's own biber reads (biber 2.21, biblatex 3.21). */
+export const BIBLIFY_BCF_VERSION = '3.11';
+
+/** The version a `.bcf` declares (`<bcf:controlfile version="3.11" …>`), or null. */
+export function bcfVersion(bcf: string): string | null {
+  return /<bcf:controlfile\b[^>]*?\sversion="([^"]*)"/.exec(bcf)?.[1] ?? null;
+}
+
+/** What a document whose biblatex writes another control-file version is told. */
+export function bcfVersionMessage(version: string, platform: NodeJS.Platform = process.platform): string {
+  const other = nativeProgramsUnavailable(platform)
+    ? 'Update biblatex to 3.21, or use biblatex with backend=bibtex.'
+    : 'Update biblatex to 3.21, or set the project to use the biber installed on this computer (Project Settings, Biber: Installed on this computer), which also needs the project to be allowed to run programs.';
+  return `error: this document’s biblatex writes control files of version ${version}, and TeXforge’s own biber reads those of biblatex 3.21 (version ${BIBLIFY_BCF_VERSION}), so its citations stay unresolved. ${other}`;
 }
 
 function isRemote(name: string, location: string | null): boolean {
@@ -91,14 +126,58 @@ export const BIBER_NEEDS_GRANT = {
 } as const;
 
 /**
- * What a document that needs biber is told where TeXforge starts no native program
+ * What a document set to use the installed biber is told where TeXforge starts no native program
  * (`nativeProgramsUnavailable`: Windows). No `needs`: no grant would help, so none is offered.
  */
 export const BIBER_UNAVAILABLE = {
   severity: 'warning',
   message:
-    'The bibliography needs biber, a program installed on this computer, and TeXforge does not run such programs on Windows yet, so its citations stay unresolved. biblatex with backend=bibtex works: TeXforge runs BibTeX itself.',
+    'This project is set to use the biber installed on this computer, and TeXforge does not run such programs on Windows yet, so its citations stay unresolved. TeXforge’s own biber works: choose it in Project Settings (Biber: TeXforge’s own).',
 } as const;
+
+/** TeXforge's own biber on the job's `.bcf`. */
+async function runBuiltin(ctx: ToolContext, biblify: Biblify, options: BiberToolOptions): Promise<ToolResult> {
+  const job = ctx.jobname;
+  const bcfBytes = ctx.read(`/p/${job}.bcf`);
+  if (!bcfBytes) return { outputs: [], diagnostics: [] };
+  const bcf = text(bcfBytes)!;
+  const version = bcfVersion(bcf);
+  if (version !== null && version !== BIBLIFY_BCF_VERSION) return { outputs: [], diagnostics: [bcfVersionMessage(version)] };
+  const sources = bcfSources(bcf);
+  const remote = sources.filter((s) => isRemote(s.name, s.location));
+  if (remote.length) {
+    return {
+      outputs: [],
+      diagnostics: remote.map((s) => `error: remote bibliography data source ${s.name} refused: TeXforge does not fetch documents' data from the network; download it into the project`),
+    };
+  }
+  // Each data source that may not be read is reported, as the installed route does: biber stops at
+  // the first source it cannot find, and would name only that one.
+  const denied = new Set<string>();
+  for (const s of sources) {
+    if (s.type !== 'file') continue;
+    const p = projectRelative(s.name) ?? toolPath(s.name);
+    if (!p || ctx.kind(p) === 'file') continue;
+    const d = ctx.denied?.(p) ?? null;
+    if (d) denied.add(d);
+  }
+  let r;
+  try {
+    r = await biblify.run(ctx, { mode: 'biber', job, ...(options.args?.length ? { args: options.args } : {}) });
+  } catch (e) {
+    if (!(e instanceof BiblifyFailure)) throw e;
+    return { outputs: [], diagnostics: [`error: biber stopped: ${e.message}`] };
+  }
+  const diagnostics: Array<string | generation.ToolDiagnostic> = [];
+  for (const path of r.denied) denied.add(path);
+  for (const path of denied) diagnostics.push({ severity: 'warning', message: `${path} is outside the project folder`, needs: 'outside-file', path });
+  const blg = r.files.get(`/p/${job}.blg`);
+  diagnostics.push(...parseBiberLog(blg ? new TextDecoder().decode(blg) : r.log).map(formatMessage));
+  diagnostics.push(...departureDiagnostics(r.departures));
+  if (r.status !== 0 && !diagnostics.some((d) => typeof d === 'string' && d.startsWith('error'))) diagnostics.push(`error: biber failed (exit ${r.status})`);
+  for (const x of r.refused) diagnostics.push(`warning: biber output not taken: ${x}`);
+  return { outputs: r.outputs, diagnostics };
+}
 
 export function biberTool(options: BiberToolOptions): Tool {
   return {
@@ -106,6 +185,7 @@ export function biberTool(options: BiberToolOptions): Tool {
     fingerprint: (ctx) => biberFingerprint(ctx, options),
     async run(ctx): Promise<ToolResult> {
       const job = ctx.jobname;
+      if (options.biblify && options.route !== 'native') return runBuiltin(ctx, options.biblify, options);
       if (!options.program || !options.binDir) {
         return {
           outputs: [],

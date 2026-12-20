@@ -1,6 +1,7 @@
 /**
  * Allowing a project to run programs on this computer (docs/03 "Programs outside the sandbox",
- * docs/10 §6). The engines, BibTeX and makeindex are WebAssembly and need nothing; biber and
+ * docs/10 §6). The engines, BibTeX, TeXforge's own biber and makeindex are WebAssembly and need
+ * nothing; the biber installed with TeX Live (a project's choice, `[build] biber = "native"`) and
  * `full` shell escape are native programs steered by the project's files, so a project that may
  * start them may run anything. One grant covers both, one question to the user.
  *
@@ -30,7 +31,7 @@ export function programsQuestion(name: string, root: string): { message: string;
   return {
     message: `Allow “${name}” to run programs on this computer?`,
     detail:
-      `Allowing lets this project’s files run programs on this computer with your own permissions: biber for its bibliography, ` +
+      `Allowing lets this project’s files run programs on this computer with your own permissions: the biber installed on this computer, if the project is set to use it, ` +
       `and any command if it asks for full shell escape. Only allow projects whose source you trust.\n\n` +
       `${root}\n\n` +
       `TeXforge remembers this for this folder only, outside the project: a copy or a moved folder is not allowed. ` +
@@ -50,9 +51,8 @@ export function programsUnavailableNotice(platform: NodeJS.Platform = process.pl
   return {
     message: 'TeXforge does not run programs installed on the computer on Windows yet.',
     detail:
-      'biber and the programs of full shell escape are not started on Windows, whatever a project is allowed. ' +
-      'BibTeX, makeindex, kpsewhich, latexminted and TikZ’s figures work: TeXforge runs them itself. ' +
-      'For a biblatex bibliography, use backend=bibtex.',
+      'The biber installed with TeX Live and the programs of full shell escape are not started on Windows, whatever a project is allowed. ' +
+      'BibTeX, biber, makeindex, kpsewhich, latexminted and TikZ’s figures work: TeXforge runs them itself.',
     buttons: ['OK'],
     defaultId: 0,
     cancelId: 0,

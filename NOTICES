@@ -98,11 +98,11 @@ out/renderer/*.js). Listed from the bundler's own record of its inputs.
   @codemirror/autocomplete 6.20.4             MIT                 renderer
   @codemirror/commands 6.11.2                 MIT                 renderer
   @codemirror/language 6.13.1                 MIT                 renderer
-  @codemirror/legacy-modes 6.5.5              MIT                 core, dvips-worker, main, renderer, xetex-seed-worker
+  @codemirror/legacy-modes 6.5.5              MIT                 core, dvips-worker, main, prepare-worker, renderer, xetex-seed-worker
   @codemirror/lint 6.9.8                      MIT                 renderer
   @codemirror/search 6.7.3                    MIT                 renderer
   @codemirror/state 6.7.6                     MIT                 renderer
-  @codemirror/streamparser 6.0.0              MIT                 core, dvips-worker, main, renderer, xetex-seed-worker
+  @codemirror/streamparser 6.0.0              MIT                 core, dvips-worker, main, prepare-worker, renderer, xetex-seed-worker
   @codemirror/view 6.44.3                     MIT                 renderer
   @jitl/quickjs-ffi-types 0.32.0              MIT                 script-worker
   @jitl/quickjs-wasmfile-release-sync 0.32.0  MIT                 script-worker
@@ -118,7 +118,7 @@ out/renderer/*.js). Listed from the bundler's own record of its inputs.
   smol-toml 1.9.1                             BSD-3-Clause        main
   style-mod 4.1.5                             MIT                 renderer
   w3c-keyname 2.2.8                           MIT                 renderer
-  xz-decompress 0.2.3                         MIT                 core, dvips-worker, main, xetex-seed-worker
+  xz-decompress 0.2.3                         MIT                 core, dvips-worker, main, prepare-worker, xetex-seed-worker
 
 @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/language 6.13.1, @codemirror/legacy-modes 6.5.5, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.3
 ------------------------------------------------------------------------------
@@ -545,7 +545,8 @@ mktextfm would.
 Where they are in the application: Contents/Resources/tex, with engine/
 (tfpdftex.*, tfluatex.* and tfxetex.*: pdfTeX, LuaTeX and XeTeX with
 xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*, dvips.*, mf.*
-and gftopk.*, and metafont/, the Metafont base and its sources), ghostscript/
+and gftopk.*, and metafont/, the Metafont base and its sources; biblify.wasm,
+section 7b), ghostscript/
 (gs.*: Ghostscript, section 7a), texdist/ (texmf-tl2025.cnf),
 xetex/ (icu/icudt76l.dat, ICU's data) and licenses/ (the licence texts that
 apply, with a README naming whose each is). The TeX tree itself (macros,
@@ -1790,6 +1791,736 @@ mp-tikz-wasm's notice for it, reproduced from its NOTICE.md:
 | Ghostscript with `pdfwrite` (`dist/ghostscript-pdf/`: `gs.mjs`, `gs.wasm`; for `ps2pdf()`, released as an archive of its own) | **GNU AGPL v3** (`dist/ghostscript-pdf/COPYING`; `LICENSE` says which parts it covers) | Artifex Software. Ghostscript 10.08.0 built to WebAssembly by the same Ghostscript port, in its lean-pdf variant (the lean variant plus the `pdfwrite` device), pinned in the second section of `vendor/GHOSTSCRIPT.lock` (the port's commit 5f235aa: the upstream source with the port's changes, which its README lists; among them the `svg` device, not built into this variant, and pdfwrite's subset-font prefixes hashed in 64 bits, as native 64-bit builds do). A separate module, never linked into the engines here: `ps2pdf()` loads it through `src/ts/ghostscript.ts` when it is called. Anyone serving or shipping it must offer its corresponding source: each release carries it as `mp-tikz-wasm-ghostscript-pdf-<version>-source.tar.gz` (the port's tree at that commit), and `dist/ghostscript-pdf/SOURCE.md` says so. Its fonts carry the AGPL with Artifex's font exception. |
 
 ==============================================================================
+7b. biblify (the bibliography program)
+==============================================================================
+
+biblify runs BibTeX's, biber's and citeproc-lua's jobs (bibtex 0.99d, bibtexu,
+bibtex8, biber 2.21 and citeproc-lua 0.8.2, rewritten in Rust): tools/biblify.wasm
+in Contents/Resources/tex. TeXforge runs every bibliography with it, unless a
+project chooses the biber installed with TeX Live.
+
+Copyright (C) 2026 J. McKenzie Alexander. GNU General Public License, version 3
+or (at your option) any later version; its text is in section 8. The AGPL-3.0,
+TeXforge's licence, permits combining it with work under the GPL-3.0 (section 13
+of each), as for the file icons' table (section 5).
+
+Its corresponding source: biblify at commit
+  96310c5d6332f6cbfffee3a11eb975c539e46717,
+  https://github.com/jmckalex/biblify,
+with TeXforge's patches and build (engines/patches/biblify/ and
+engines/scripts/build-biblify.sh in TeXforge's source, pinned in
+engines/SOURCES.lock). One of the patches changes what the BibTeX modes print
+first: their logs and terminal output begin "This is biblify, compatible with
+BibTeX 0.99d" (bibtexu and bibtex8 likewise), naming biblify, not BibTeX.
+
+Its build leaves out the CSL styles and locales (CC BY-SA 3.0) that biblify can
+compile in: TeXforge reads them from the citation-style-language package of the
+TeX Live installed on the computer, and ships none.
+
+biblify's notice for this module, as its build writes it (biblify-notice.txt):
+its copyright, the third-party material compiled into it with its terms, and the
+Rust crates compiled into it with their licence texts.
+
+biblify: a successor to BibTeX and Biber
+Copyright (C) 2026 J. McKenzie Alexander
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+more details.
+
+The full text of the licence is in the file LICENSE. If it is missing, see
+<https://www.gnu.org/licenses/>.
+
+Parts of biblify are copied or derived from other projects and stay under
+those projects' own terms; they are listed in THIRD-PARTY.md.
+
+Third-party material compiled into this module, as biblify's THIRD-PARTY.md lists it
+(path in biblify's source | where it comes from | its licence | what was taken):
+
+crates/biblify-text/data/recode_data.xml | Biber 2.21, lib/Biber/LaTeX/recode_data.xml | Artistic License 2.0 | Verbatim copy (provenance comment added), compiled into the binary
+crates/biblify-text/src/recode/ | Biber 2.21, lib/Biber/LaTeX/Recode.pm | Artistic License 2.0 | New Rust code reproducing the behaviour of the Perl original
+crates/biblify-text/src/collate.rs (LOCALE_MAP, LOCALE_MAP_R) | Biber 2.21, lib/Biber/Constants.pm | Artistic License 2.0 | Data tables transcribed
+crates/biblify-text/src/collate.rs (locale fallback and tailoring tables) | Perl Unicode::Collate::Locale 1.29, SADAHIRO Tomoyuki | Same terms as Perl (Artistic License 1.0 or GPL) | Logic and tables transcribed
+crates/biblify-text/src/brace.rs (CSL_STOP_WORDS) | CSL 1.0.2 specification | CC BY-SA 3.0 | Word list
+crates/biblify-btx/src/ | BibTeX 0.99d, bibtex.web (Oren Patashnik) | BibTeX's own terms (see the header of bibtex.web) | New Rust code reproducing the behaviour of the original, including the exact wording of its warnings
+crates/biblify-btx/src/tables.rs (CMR10_WIDTHS) | bibtex.web, the char_width table (cmr10 metrics) | BibTeX's own terms | Data table transcribed
+crates/biblify-btx/src/tables.rs (BIBTEXU_WIDTHS) | bibtex-x (bibtex8/bibtexu) 4.02 | GPL 1 or later | Data table transcribed
+crates/biblify-btx/src/tables.rs (East Asian Width; scripts; decompositions of Greek letters, Soft_Dotted, combining classes) | Unicode Character Database 16.0 (EastAsianWidth.txt, Scripts.txt, UnicodeData.txt, PropList.txt) | Unicode License v3 | Data tables generated by tools/gen_tables.py
+crates/biblify-btx/src/tables.rs (case mapping, Cased, Case_Ignorable) | Unicode Character Database 16.0 (from TeX Live's unicode-data) | Unicode License v3 | Data tables generated
+crates/biblify-uca/src/data/ducet.bin | allkeys.txt, DUCET 13.0.0 (Unicode, Inc.), as shipped with Perl Unicode::Collate 1.29 | Unicode License | Data table generated
+crates/biblify-uca/src/data/tailor.bin, cjk.bin, locales.rs | Perl Unicode::Collate 1.29, Locale/*.pl and CJK/*.pm (SADAHIRO Tomoyuki; derived from CLDR) | Same terms as Perl (Artistic License 1.0 or GPL) | Data tables generated
+crates/biblify-uca/src/data/norm.bin | Perl's unicore data for Unicode 13 and 15 | Unicode License | Data tables generated
+crates/biblify-uca/src/ (the algorithm) | UCA specification (UTS #10) and the observable behaviour of Unicode::Collate | n/a | New Rust code; no code copied
+crates/biblify-bib/src/biber.rs | libbtparse (Text::BibTeX 0.89, btparse/; Gregory P. Ward) | LGPL 2 or later | Derived code: a function-by-function translation, with the PCCTS-generated scanner and error-set tables transcribed
+crates/biblify-bib/src/biber.rs (decoded_buffer, BiberSection::cache_data) | Biber 2.21, Biber::Input::file::bibtex | Artistic License 2.0 | New code following the Perl original; message texts copied
+crates/biblify-biber/src/ | Biber 2.21 (lib/Biber.pm and the modules under lib/Biber/; François Charette, Philip Kime) | Artistic License 2.0 | Derived code: Biber mode is a module-by-module port of the Perl original; each file's header names the modules it derives from. Message texts copied. Other sources, named in the files: names.rs also translates the name functions of libbtparse (names.c, format_name.c, util.c; LGPL 2 or later); encoding.rs follows the alias rules of Perl's Encode::Alias (same terms as Perl); isbn.rs and validate.rs are written from the behaviour of Business::ISBN, ISSN and ISMN (Artistic License 2.0), no code copied
+crates/biblify-biber/src/encoding_tables.rs | Perl 5.34 Encode (single-byte encoding tables, from the Unicode Consortium's and vendors' mapping files) | "Same terms as Perl" | Data tables generated by data/gen_encodings.pl
+crates/biblify-biber/data/cp936.txt (with its generator data/gen_multibyte.pl) | Perl 5.34 Encode 3.08 (Encode::CN): the cp936 (GBK) table, whose mappings are Microsoft's code page 936 | "Same terms as Perl" (Artistic License or GPL) | Data table generated, compiled into the binary; header in both files
+crates/biblify-biber/src/sort/numeric_data.rs | Numeric_Value table from Perl 5.38's lib/unicore/To/Nv.pl (Unicode 15.0 Character Database) | Unicode License v3 | Data table generated
+crates/biblify-biber/src/sort/translit_data.rs | Lingua::Translit 0.29 (Alex Linke, Rona Linke): the IAST Devanagari, ALA-LC RUS and BGN/PCGN RUS Standard tables | "Same terms as Perl" | Data tables generated; attributed in the file's header
+crates/biblify-biber/src/sort/ (other files) | Biber 2.21 sorting code; behaviour of Unicode::GCString (sombok), Text::Roman, Unicode::UCD::num, Sort::Key | Artistic License 2.0 (Biber); the others observed by running them, no code copied | Derived code (Biber); new code from observed behaviour (the rest)
+crates/biblify-biber/src/sourcemap/perlcase.rs | Case-mapping and quotemeta exception tables, obtained by running Biber's Perl 5.38.2 (Unicode 15.0 character data) | Unicode License v3 | Data tables generated
+crates/biblify-biber/src/perlre.rs | Perl's documented regular-expression behaviour (perlre, perlop) | n/a | New code; nothing copied from Perl
+crates/biblify-biber/src/tool/biber-tool.conf | Biber 2.21, data/biber-tool.conf | Artistic License 2.0 | Verbatim copy, compiled into the binary as the default tool-mode configuration
+crates/biblify-biber/src/tool.rs, src/output.rs, src/output/ | Biber 2.21 (Biber.pm tool mode, Biber::Output::base, bibtex, biblatexml, bblxml, dot, the schema generators of Biber::DataModel); behaviour of XML::Writer 0.900 and Text::Wrap | Artistic License 2.0 (Biber); the two Perl modules reimplemented from their behaviour, no code copied | Derived code (Biber)
+crates/biblify-biber/src/bltxml.rs, src/bltxml/ | Biber 2.21 (Biber::Input::file::biblatexml, fetch_data in Biber.pm, validate_biber_xml in Biber::Utils, generate_bltxml_schema in Biber::DataModel); behaviour of Perl's URI 5.27 (uri.rs); libxml2 2.9's error-message texts (parse.rs, otherwise written from XML 1.0); XPath 1.0 (xpath.rs, written from the specification) | Artistic License 2.0 (Biber); "same terms as Perl" (URI, behaviour only); MIT (libxml2, message texts reproduced) | Derived code (Biber); the XML parser, XPath subset and validator are new code
+crates/biblify-biber/src/isbn_data.rs | RangeMessage.xml as bundled with Business::ISBN::Data (data published by the International ISBN Agency), reduced as that module reduces it | Artistic License 2.0 | Data table generated
+crates/biblify-bib/src/bibtex.rs, chars.rs, message.rs | bibtex.web (Oren Patashnik) | BibTeX's own terms | Derived code: translated from the WEB source; message texts copied
+crates/biblify-csl/src/ | citeproc-lua 0.8.2 (Zeping Lee) | MIT | A port: Rust code derived throughout from the Lua original. MIT requires its copyright and permission notice to be kept with copies. sort.rs also ports the quicksort of Lua 5.3.6's ltablib.c (MIT, Lua.org, PUC-Rio)
+crates/biblify-csl/data/, src/collate.rs | lua-uca 0.1e (Michal Hoftich), with the DUCET data it contains | MIT; Unicode License v3 | Collation data copied; logic ported
+crates/biblify-csl/src/unicode_tables.rs | slnunicode case tables and character classes, obtained from the running program | slnunicode's MIT-style terms | Data tables generated
+crates/biblify-bib2csl/src/ | citeproc-lua 0.8.2 (Zeping Lee): its .bib parser, LaTeX parser and bibtex2csl code | MIT | New Rust code reproducing the Lua original's behaviour, including ten of its defects behind named switches (defects.rs)
+crates/biblify-bib2csl/src/tables/bibtex_data.rs, latex_data.rs | citeproc-lua 0.8.2 data tables (types, fields, macros, languages, LaTeX commands) | MIT | Data tables generated by data/generate.lua
+crates/biblify-bib2csl/src/tables/journals.z | citeproc-lua's journal abbreviation lists, from JabRef's | CC0 | Data, compressed, compiled into the binary
+crates/biblify-bib2csl/src/tables/unidata.rs | Unicode 16.0 CaseFolding | Unicode License v3 | Data table generated
+crates/biblify-bib2csl/src/tables/slnunicode.rs | Character classes and case maps of LuaTeX 1.22's slnunicode, obtained by probing the running program | slnunicode's MIT-style terms | Data table generated
+crates/biblify-text/src/words/ | Unicode Standard Annex #29 (revision 45); tables.rs generated from Unicode 16.0 WordBreakProperty.txt and emoji-data.txt | Unicode License v3 (data) | New code written from the published rules by an agent that was barred from reading lua-uni-words and the earlier port; that module was only run, as a black box, to record where it fails
+crates/biblify-bib2csl/src/json.rs | lualibs util-jsn.lua (ConTeXt, Hans Hagen) | GPL 2 | New code reproducing the writer's output layout
+crates/biblify-bib2csl/src/luatable.rs | Lua 5.3 ltable.c, ltablib.c | MIT | New code reproducing how a Lua table splits into array and hash parts
+crates/biblify-csl-driver/src/ | citeproc-lua 0.8.2 (Zeping Lee): its LaTeX manager (citeproc-manager.lua), command-line program and utilities; lualibs' JSON reader | MIT; GPL 2 | New Rust code reproducing behaviour; message texts copied
+crates/biblify-csl-driver/src/yaml.rs | lua-tinyyaml (tinyyaml.lua as TeX Live 2025 ships it; api7/lua-tinyyaml) and citeproc-lua 0.8.2's citeproc-yaml.lua (Zeping Lee) | MIT (both) | Derived code: a function-by-function port, so that the same files give the same tables and errors; header names the sources
+crates/biblify-bst/src/ (except collate.rs) | bibtex.web 0.99d (Oren Patashnik) and TeX Live's bibtex.ch | BibTeX's own terms | Derived code: ported from the WEB source; message texts copied
+crates/biblify-bst/src/ (bibtexu behaviour) | bibtex-x 4.02 | GPL 1 or later | New code reproducing behaviour; message texts copied
+crates/biblify-bst/data/han-radical-stroke.bin, han-radicals.txt | ICU 76.1's collation data (the radical-stroke order of Unicode 16 Han characters and the place of the CJK radicals), as observed by running bibtexu (crates/biblify-bst/tools/han_order.py) | Unicode License v3 | Data tables generated; no ICU code copied
+crates/biblify-core/src/kpse.rs | kpathsea 6.4.1 (Karl Berry, Olaf Weber and others) | LGPL 2.1 or later | New code following the algorithms of the C sources; one refusal message copied
+crates/biblify-core/src/auxfile/bibtex.rs | bibtex.web / bibtex.ch | BibTeX's own terms | New code reproducing behaviour; message texts copied
+
+The CSL styles and locales (CC BY-SA 3.0) are not in this module: TeXforge reads them from
+the citation-style-language package of the TeX Live installed on the computer.
+
+Rust crates compiled into this module (49), with the licences they state:
+
+  adler2 2.0.1                 0BSD OR MIT OR Apache-2.0
+  aho-corasick 1.1.5           Unlicense OR MIT
+  bit-set 0.8.0                Apache-2.0 OR MIT
+  bit-vec 0.8.0                Apache-2.0 OR MIT
+  block-buffer 0.10.4          MIT OR Apache-2.0
+  cfg-if 1.0.5                 MIT OR Apache-2.0
+  crypto-common 0.1.7          MIT OR Apache-2.0
+  digest 0.10.7                MIT OR Apache-2.0
+  fancy-regex 0.14.0           MIT
+  generic-array 0.14.7         MIT
+  icu_collator 2.1.2           Unicode-3.0
+  icu_collator_data 2.1.1      Unicode-3.0
+  icu_collections 2.1.1        Unicode-3.0
+  icu_locale 2.1.1             Unicode-3.0
+  icu_locale_core 2.1.1        Unicode-3.0
+  icu_locale_data 2.1.2        Unicode-3.0
+  icu_normalizer 2.1.1         Unicode-3.0
+  icu_normalizer_data 2.1.1    Unicode-3.0
+  icu_properties 2.1.2         Unicode-3.0
+  icu_properties_data 2.1.2    Unicode-3.0
+  icu_provider 2.1.1           Unicode-3.0
+  itoa 1.0.19                  MIT OR Apache-2.0
+  litemap 0.8.3                Unicode-3.0
+  md-5 0.10.6                  MIT OR Apache-2.0
+  memchr 2.8.3                 Unlicense OR MIT
+  miniz_oxide 0.8.9            MIT OR Zlib OR Apache-2.0
+  potential_utf 0.1.6          Unicode-3.0
+  regex 1.13.2                 MIT OR Apache-2.0
+  regex-automata 0.4.19        MIT OR Apache-2.0
+  regex-syntax 0.8.12          MIT OR Apache-2.0
+  roxmltree 0.21.2             MIT OR Apache-2.0
+  serde_core 1.0.229           MIT OR Apache-2.0
+  serde_json 1.0.154           MIT OR Apache-2.0
+  smallvec 1.16.6              MIT OR Apache-2.0
+  stable_deref_trait 1.2.1     MIT OR Apache-2.0
+  tinystr 0.8.5                Unicode-3.0
+  typenum 1.20.1               MIT OR Apache-2.0
+  unicode-segmentation 1.13.3  MIT OR Apache-2.0
+  unicode-width 0.2.3          MIT OR Apache-2.0
+  utf_types 1.0.0              Apache-2.0 OR MIT
+  utf16_iter 1.1.0             Apache-2.0 OR MIT
+  utf8_iter 1.1.0              Apache-2.0 OR MIT
+  write16 1.0.0                Apache-2.0 OR MIT
+  writeable 0.6.4              Unicode-3.0
+  yoke 0.8.4                   Unicode-3.0
+  zerofrom 0.1.8               Unicode-3.0
+  zerotrie 0.2.5               Unicode-3.0
+  zerovec 0.11.9               Unicode-3.0
+  zmij 1.0.23                  MIT
+
+A crate offered under several licences is used under the MIT licence where that is among
+them, else under the first named. The licence files of the crates follow, for the licence
+each is used under (with any file that names no licence, such as a NOTICE), each distinct
+text once with the crates that ship it.
+
+---- adler2 2.0.1 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), serde_core 1.0.229 (LICENSE-MIT), serde_json 1.0.154 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT)
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- aho-corasick 1.1.5 (COPYING), memchr 2.8.3 (COPYING)
+
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+---- aho-corasick 1.1.5 (LICENSE-MIT), memchr 2.8.3 (LICENSE-MIT)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- bit-set 0.8.0 (LICENSE-MIT), bit-vec 0.8.0 (LICENSE-MIT)
+
+Copyright (c) 2023 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- block-buffer 0.10.4 (LICENSE-MIT)
+
+Copyright (c) 2018-2019 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- cfg-if 1.0.5 (LICENSE-MIT)
+
+Copyright (c) 2014 Alex Crichton
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- crypto-common 0.1.7 (LICENSE-MIT)
+
+Copyright (c) 2021 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- digest 0.10.7 (LICENSE-MIT)
+
+Copyright (c) 2017 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- fancy-regex 0.14.0 (LICENSE)
+
+The MIT License
+
+Copyright 2015 The Fancy Regex Authors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- generic-array 0.14.7 (LICENSE)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Bartłomiej Kamiński
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- icu_collator 2.1.2 (LICENSE), icu_collator_data 2.1.1 (LICENSE), icu_collections 2.1.1 (LICENSE), icu_locale 2.1.1 (LICENSE), icu_locale_core 2.1.1 (LICENSE), icu_locale_data 2.1.2 (LICENSE), icu_normalizer 2.1.1 (LICENSE), icu_normalizer_data 2.1.1 (LICENSE), icu_properties 2.1.2 (LICENSE), icu_properties_data 2.1.2 (LICENSE), icu_provider 2.1.1 (LICENSE), litemap 0.8.3 (LICENSE), potential_utf 0.1.6 (LICENSE), tinystr 0.8.5 (LICENSE), writeable 0.6.4 (LICENSE), yoke 0.8.4 (LICENSE), zerofrom 0.1.8 (LICENSE), zerotrie 0.2.5 (LICENSE), zerovec 0.11.9 (LICENSE)
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2020-2024 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+
+—
+
+Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
+ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+
+---- md-5 0.10.6 (LICENSE-MIT)
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- miniz_oxide 0.8.9 (LICENSE)
+
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- miniz_oxide 0.8.9 (LICENSE-MIT.md)
+
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- regex 1.13.2 (LICENSE-MIT), regex-automata 0.4.19 (LICENSE-MIT), regex-syntax 0.8.12 (LICENSE-MIT)
+
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- roxmltree 0.21.2 (LICENSE-MIT)
+
+The MIT License (MIT)
+
+Copyright (c) 2018 Yevhenii Reizner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- smallvec 1.16.6 (LICENSE-MIT)
+
+Copyright (c) 2018 The Servo Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- stable_deref_trait 1.2.1 (LICENSE-MIT)
+
+Copyright (c) 2017 Robert Grosse
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- typenum 1.20.1 (LICENSE)
+
+MIT OR Apache-2.0
+
+---- typenum 1.20.1 (LICENSE-MIT)
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Paho Lurie-Gregg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- unicode-segmentation 1.13.3 (LICENSE-MIT), unicode-width 0.2.3 (LICENSE-MIT)
+
+Copyright (c) 2015 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+---- utf_types 1.0.0 (LICENSE-MIT), utf16_iter 1.1.0 (LICENSE-MIT), utf8_iter 1.1.0 (LICENSE-MIT), write16 1.0.0 (LICENSE-MIT)
+
+Copyright Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
 8. Licence texts
 ==============================================================================
 
@@ -2816,8 +3547,8 @@ apply, that proxy's public statement of acceptance of any version is
 permanent authorization for you to choose that version for the
 Library.
 
-GNU General Public License, version 3 (referred to by the LGPL-3.0)
--------------------------------------------------------------------
+GNU General Public License, version 3 (biblify; referred to by the LGPL-3.0)
+----------------------------------------------------------------------------
 
 From mp-tikz-wasm, licenses/GPL-3.0.txt:
 

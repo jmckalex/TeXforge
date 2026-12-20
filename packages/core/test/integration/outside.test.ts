@@ -3,12 +3,13 @@
 // The owner's case: a project whose bibliography is named by its full path,
 // `\bibliography{/Users/<name>/Miscellaneous/Bibliography.bib}` with plainnat. With
 // `outside: 'any'` (what the application and `tf` send by default) it settles as a native latexmk
-// build: the pages' text, and the `.bbl` and `.blg` byte for byte. Without the extension, through
-// a climbing relative name, and with `~` (kpathsea expands it with HOME) the same. Editing the
-// `.bib` in another program reruns BibTeX. A folder linked into the project typesets and follows
-// edits to the linked file. Confined (a list): a file outside is not found and is reported once,
-// the document still settles; allowed, it is read. A link out of the project is refused unless
-// allowed. Nothing is written outside the project.
+// build: the pages' text, and the `.bbl` and `.blg` byte for byte (the `.blg` but for its first
+// line, biblify's banner). Without the extension, through a climbing relative name, and with `~`
+// (kpathsea expands it with HOME) the same. Editing the `.bib` in another program reruns BibTeX.
+// A folder linked into the project typesets and follows edits to the linked file. Confined (a
+// list): a file outside is not found and is reported once, the document still settles; allowed,
+// it is read. A link out of the project is refused unless allowed. Nothing is written outside the
+// project.
 //
 // Native builds run here, one at a time, in scratch folders. Skipped without latexmk.
 import { execFileSync } from 'node:child_process';
@@ -85,6 +86,16 @@ function textOf(doc: mupdf.Document, i: number): string {
 }
 
 const biber = which('biber');
+
+/** biblify's `.blg` is native BibTeX's byte for byte but for the first line, its banner, which
+ *  names biblify (engines/patches/biblify/0007). */
+function expectBlg(ours: string | null, theirs: string): void {
+  const [a, ...aRest] = (ours ?? '').split('\n');
+  const [b, ...bRest] = theirs.split('\n');
+  expect(a).toBe('This is biblify, compatible with BibTeX 0.99d');
+  expect(b).toMatch(/^This is BibTeX, Version 0\.99d/);
+  expect(aRest.join('\n')).toBe(bRest.join('\n'));
+}
 
 /** A native latexmk build of a copy of `proj` (the dates fixed as the session fixes them). */
 function native(proj: string, env: Record<string, string> = {}): { texts: string[]; bbl: string; blg: string } {
@@ -278,7 +289,7 @@ describe.skipIf(!latexmk)("outside: 'any' (the default the application sends)", 
       expect(o.session.conductor!.phase).toBe('settled');
       expect(outsideDiags(o)).toEqual([]);
       expect(o.generated('main.bbl')).toBe(nat.bbl);
-      expect(o.generated('main.blg')).toBe(nat.blg);
+      expectBlg(o.generated('main.blg'), nat.blg);
       const texts = o.texts();
       expect(texts.length).toBe(nat.texts.length);
       texts.forEach((t, i) => expect(t, `page ${i + 1}`).toBe(nat.texts[i]));
@@ -317,7 +328,7 @@ describe.skipIf(!latexmk)("outside: 'any' (the default the application sends)", 
         expect(texts.join('\n')).toContain('A part kept at home.');
         expect(texts).toEqual(nat.texts);
         expect(o.generated('main.bbl')).toBe(nat.bbl);
-        expect(o.generated('main.blg')).toBe(nat.blg);
+        expectBlg(o.generated('main.blg'), nat.blg);
       } finally {
         o.session.dispose();
       }

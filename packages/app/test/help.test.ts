@@ -243,7 +243,7 @@ describe('the help and the code agree', () => {
     const src = await readFile(path.join(CONTENT_DIR, '11-projects.md'), 'utf8');
     const rows = [...src.matchAll(/^\| `\[(project|wrap|build)\] ([a-z-]+)` \| ([^|]*) \| ([^|]*) \|/gm)].map((m) => ({ table: m[1]!, key: m[2]!, values: m[3]!, def: m[4]! }));
     expect(rows.map((r) => `${r.table}.${r.key}`).sort()).toEqual(
-      ['build.bibliography', 'build.shell-escape', 'project.engine', 'project.main', 'wrap.abbreviations', 'wrap.brace-indent', 'wrap.column', 'wrap.indent', 'wrap.item-indent', 'wrap.mode', 'wrap.overflow', 'wrap.protect'].sort(),
+      ['build.bibliography', 'build.biber', 'build.index-style', 'build.shell-escape', 'project.engine', 'project.main', 'wrap.abbreviations', 'wrap.brace-indent', 'wrap.column', 'wrap.indent', 'wrap.item-indent', 'wrap.mode', 'wrap.overflow', 'wrap.protect'].sort(),
     );
     const sample = (r: (typeof rows)[number]): unknown[] => {
       const quoted = [...r.values.matchAll(/`"([^"]+)"`/g)].map((m) => m[1]!);
@@ -271,6 +271,9 @@ describe('the help and the code agree', () => {
     expect(def('item-indent')).toBe(`\`${JSON.stringify(DEFAULT_SETTINGS.itemIndent)}\``);
     expect(def('bibliography')).toBe(`\`${JSON.stringify(defaultProjectSettings().build.bibliography)}\``);
     expect(def('shell-escape')).toBe(`\`${JSON.stringify(defaultProjectSettings().build.shellEscape)}\``);
+    expect(def('biber')).toBe(`\`${JSON.stringify(defaultProjectSettings().build.biber)}\``);
+    expect(def('index-style')).toBe('none');
+    expect(defaultProjectSettings().build.indexStyle).toBeUndefined();
   });
 });
 

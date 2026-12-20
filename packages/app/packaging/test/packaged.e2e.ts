@@ -278,6 +278,10 @@ async function launch(mode: Run['mode']): Promise<Run> {
   await cp(corpusArticle, project, { recursive: true });
   const userData = path.join(tmp, 'user-data');
   await mkdir(userData);
+  // The first-wrap question answered, as the development harness does: otherwise typing into the
+  // article is the first time hard wrap breaks a line, and the question's notice resizes the
+  // preview just as the new page arrives (0.7.2's packaged test, 47/49 without this).
+  await writeFile(path.join(userData, 'settings.json'), JSON.stringify({ version: 1, editor: { wrapChoice: 'hard' } }));
 
   const exe = path.join(bundle, 'Contents', 'MacOS', 'TeXforge');
   let executablePath = exe;

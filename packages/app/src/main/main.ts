@@ -12,6 +12,8 @@ import { app, session, type Session } from 'electron';
 import { APP_ORIGIN } from '../shared/api.ts';
 import { handleAppScheme, registerAppScheme } from './app-protocol.ts';
 import { CoreHost } from './core-host.ts';
+import { holdQuit } from './quit-hold.ts';
+import { savedTypesettingControl, savedTypesettingDir, savedTypesettingSize } from './saved-typesetting.ts';
 import { sessionBudget } from './session-memory.ts';
 import { registerIpc, requestTrust } from './ipc.ts';
 import { foldersFromArgv, readLaunch } from './launch.ts';
@@ -19,7 +21,7 @@ import { installMenu } from './menu.ts';
 import { registerCommandIpc } from './commands-ipc.ts';
 import { registerProjectTools } from './project-tools/index.ts';
 import { registerSnippets } from './snippets.ts';
-import { registerAssist, spellDownloadAllowed } from './assist/index.ts';
+import { applySpellcheck, registerAssist, spellDownloadAllowed } from './assist/index.ts';
 import { HelpWindow } from './help.ts';
 import { PaletteManager } from './palette.ts';
 import { BibPanelManager } from './bib-panel.ts';
@@ -35,6 +37,7 @@ import { WindowManager } from './windows.ts';
 import { engineScanner } from './engine-scan.ts';
 import { memorySwitches } from './chromium-switches.ts';
 import { coreDataDir } from './data-dir.ts';
+import { windowIcon } from './linux-icon.ts';
 
 // A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
 if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
@@ -55,6 +58,8 @@ registerAppScheme();
 
 let windows: WindowManager | null = null;
 let core: CoreHost | null = null;
+/** How long quitting waits for the core's sessions to save their typesetting. */
+const CORE_FLUSH_MS = 5000;
 
 /** The renderer may load nothing from the network or the disk: everything comes from texforge://. */
 function lockDown(ses: Session): void {
@@ -92,7 +97,15 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' || launch.headless) app.quit();
   });
-  app.on('will-quit', () => core?.stop());
+  // Quitting: the core closes every session first, each saving its typesetting (a moment at most:
+  // core-host.ts `flush`), then stops.
+  let coreFlushed = false;
+  holdQuit(app, {
+    busy: () => core !== null && core.pid !== undefined && !coreFlushed,
+    idle: () => (core ? core.flush(CORE_FLUSH_MS) : Promise.resolve()).finally(() => (coreFlushed = true)),
+    maxMs: CORE_FLUSH_MS + 500,
+  });
+  app.on('quit', () => core?.stop());
   // macOS: a .tex file or a folder opened with TeXforge (Finder, the Dock, `open -a`) opens its
   // project, the folder itself or the one holding the file; queued until the windows exist.
   const opened: string[] = [];
@@ -104,6 +117,9 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(async () => {
+    // Off the Mac, no spelling dictionary until spelling is turned on (assist/spelling.ts): before
+    // any window, and before the settings are read, so that a first start asks Google for nothing.
+    applySpellcheck(session.defaultSession, false);
     lockDown(session.defaultSession);
     handleAppScheme(path.join(__dirname, 'renderer'));
 
@@ -121,8 +137,10 @@ if (!app.requestSingleInstanceLock()) {
       broadcast: (state) => windows?.broadcast('core-state', state),
       log: (line) => console.log(`texforge: ${line}`),
       budget: sessionBudget(os.totalmem()),
+      savedTypesetting: () => savedTypesettingControl(settings.get()),
     });
     core = coreHost;
+    settings.onChange(() => coreHost.savedTypesettingChanged());
     const wm = new WindowManager({
       preload: path.join(__dirname, 'preload.cjs'),
       headless: launch.headless,
@@ -138,7 +156,7 @@ if (!app.requestSingleInstanceLock()) {
     let helpWindow: HelpWindow | null = null;
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
-    const assist = registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs') });
+    const assist = registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir });
     // the command registry's main side: the symbol palette, the bibliography panel, main's commands, their IPC (docs/11 §5a–b)
     const palette = new PaletteManager({ windows: wm, settings, preload: path.join(__dirname, 'palette-preload.cjs'), devTools: !app.isPackaged });
     const bibPanel = new BibPanelManager({ windows: wm, settings, preload: path.join(__dirname, 'bib-panel-preload.cjs'), devTools: !app.isPackaged, source: assist.panel });
@@ -148,7 +166,14 @@ if (!app.requestSingleInstanceLock()) {
     // Help → Report a Problem…: the facts for a bug report, which the user sends (report.ts)
     const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
-    const settingsWindow = new SettingsWindow({ settings, preload: path.join(__dirname, 'settings-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, help });
+    const settingsWindow = new SettingsWindow({
+      settings,
+      preload: path.join(__dirname, 'settings-preload.cjs'),
+      headless: launch.headless,
+      devTools: !app.isPackaged,
+      help,
+      savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
+    });
     const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
     setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, projectSettings });
     registerCommandIpc({ windows: wm, palette, bibPanel });
@@ -165,8 +190,9 @@ if (!app.requestSingleInstanceLock()) {
       applicationVersion: app.getVersion(),
       credits,
       // Help → About on Linux: its panel shows no credits, so the same words go in its copyright line
-      // (Windows' message box shows the credits; macOS's panel as ever)
-      ...(process.platform === 'linux' ? { copyright: credits } : {}),
+      // (Windows' message box shows the credits; macOS's panel as ever), and it shows GTK's
+      // missing-image icon unless given a file (linux-icon.ts)
+      ...(process.platform === 'linux' ? { copyright: credits, ...(windowIcon().icon ? { iconPath: windowIcon().icon } : {}) } : {}),
     });
     // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
     const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });

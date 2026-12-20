@@ -1,0 +1,386 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "J. McKenzie Alexander" <jmckalex@gmail.com>
+Date: Sat, 19 Dec 2026 17:41:57 +0000
+Subject: [PATCH 6/6] biblify-wasm: a request's options, as the tool's command
+ line gives them
+
+A request's `args` carries options before the job, applied after the
+request's own fields: bibtex's `-terse` and `-min-crossrefs=N`;
+bibtexu's and bibtex8's `-M`/`--min_crossrefs`, `-s`; bibtexu's `-o`
+and `-l`; Biber's options that change how entries are processed and
+written (`--sortlocale`, `--mincrossrefs`, `-q`, `--collate-options`,
+the encodings, `--noconf`, `--validate-datamodel`, `--isbn-normalise`
+and the like); citeproc-lua's `-q`. Options that name files or
+directories, set capacities, or turn on the tool mode or debugging are
+refused before the run starts, naming the option, as is an argument
+that is not an option.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MEFfdiVXniA14GG7XAbrYh
+---
+ crates/biblify-wasm/src/job.rs | 278 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 273 insertions(+), 5 deletions(-)
+
+diff --git a/crates/biblify-wasm/src/job.rs b/crates/biblify-wasm/src/job.rs
+index 2d436328..846812d9 100644
+--- a/crates/biblify-wasm/src/job.rs
++++ b/crates/biblify-wasm/src/job.rs
+@@ -88,6 +88,13 @@ pub struct Request {
+     /// citeproc-lua's corrections that biblify's automatic mode turns on
+     /// (`fix_citeyear_suffix`, `fix_note_modes`); off as in citeproc-lua.
+     pub csl_corrections: bool,
++    /// Options as the tool's command line gives them, before the job
++    /// (`-min-crossrefs=3`; `--sortlocale de`, `-q`). They are applied
++    /// after the fields above, so they win. Only the options that make
++    /// sense without a file system of the module's own are taken (see
++    /// [`bibtex_options`], [`biber_options`], [`csl_options`]); any other
++    /// fails the run before it starts, naming the option.
++    pub args: Vec<String>,
+ }
+ 
+ impl Request {
+@@ -104,14 +111,15 @@ impl Request {
+             location: None,
+             language: None,
+             csl_corrections: false,
++            args: Vec::new(),
+         }
+     }
+ 
+     /// Reads a request written as JSON: `{"mode": "bibtex" | "bibtexu" |
+     /// "bibtex8" | "biber" | "csl", "job": "paper", "localTime": "...",
+     /// "tex": true, "quiet": false, "minCrossrefs": 2, "location": "de",
+-    /// "language": "de", "cslCorrections": false}`; only `mode` and `job`
+-    /// are required.
++    /// "language": "de", "cslCorrections": false, "args": ["-terse"]}`;
++    /// only `mode` and `job` are required.
+     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
+         let v: serde_json::Value =
+             serde_json::from_slice(bytes).map_err(|e| format!("request: {e}"))?;
+@@ -136,6 +144,16 @@ impl Request {
+         r.location = s("location");
+         r.language = s("language");
+         r.csl_corrections = b("cslCorrections").unwrap_or(false);
++        if let Some(a) = v.get("args") {
++            let list = a.as_array().ok_or("request: args is not a list")?;
++            for x in list {
++                r.args.push(
++                    x.as_str()
++                        .ok_or("request: an argument is not a string")?
++                        .to_string(),
++                );
++            }
++        }
+         Ok(r)
+     }
+ }
+@@ -289,6 +307,166 @@ fn diagnostic_line(d: &Diagnostic) -> String {
+     line
+ }
+ 
++// ---- Options ---------------------------------------------------------------
++
++/// The request's options, one at a time: `--name=value`, `--name value`,
++/// `-x value` and single-dash long names (`-min-crossrefs=3`, as
++/// kpathsea's getopt takes them).
++struct Opts<'a> {
++    args: &'a [String],
++    at: usize,
++}
++
++impl<'a> Opts<'a> {
++    fn new(args: &'a [String]) -> Self {
++        Opts { args, at: 0 }
++    }
++
++    /// The next option's name (without its dashes) and a value given with
++    /// `=`, or an error for an argument that is not an option.
++    fn next(&mut self) -> Option<Result<(String, Option<String>), String>> {
++        let a = self.args.get(self.at)?;
++        self.at += 1;
++        let Some(body) = a.strip_prefix("--").or_else(|| a.strip_prefix('-')) else {
++            return Some(Err(format!(
++                "{a}: not an option (the job is the request's \"job\")"
++            )));
++        };
++        if body.is_empty() {
++            return Some(Err(format!("{a}: not an option")));
++        }
++        Some(Ok(match body.split_once('=') {
++            Some((n, v)) => (n.to_string(), Some(v.to_string())),
++            None => (body.to_string(), None),
++        }))
++    }
++
++    /// The option's value: given with `=`, else the next argument.
++    fn value(&mut self, name: &str, given: Option<String>) -> Result<String, String> {
++        if let Some(v) = given {
++            return Ok(v);
++        }
++        let v = self
++            .args
++            .get(self.at)
++            .ok_or_else(|| format!("option {name} needs a value"))?;
++        self.at += 1;
++        Ok(v.clone())
++    }
++}
++
++fn integer(name: &str, v: &str) -> Result<i64, String> {
++    v.trim()
++        .parse::<i64>()
++        .map_err(|_| format!("option {name}: {v:?} is not a number"))
++}
++
++fn refused(name: &str) -> String {
++    format!("option {name} is not available in the module")
++}
++
++/// The BibTeX options a module takes: `-terse`, `-min-crossrefs=N`
++/// (bibtex), and bibtexu's and bibtex8's `-M N` / `--min_crossrefs N`,
++/// `-o`/`--location`, `-l`/`--language`, `-s`/`--statistics`. Options
++/// that name files or set capacities are refused.
++pub fn bibtex_options(args: &[String], flavor: Flavor, o: &mut Options) -> Result<(), String> {
++    let mut it = Opts::new(args);
++    while let Some(opt) = it.next() {
++        let (name, given) = opt?;
++        let x = flavor != Flavor::Bibtex;
++        match name.as_str() {
++            "terse" if !x => o.terse = true,
++            "min-crossrefs" if !x => {
++                o.min_crossrefs = integer("-min-crossrefs", &it.value("-min-crossrefs", given)?)?
++            }
++            "M" | "min_crossrefs" | "min-crossrefs" if x => {
++                o.min_crossrefs = integer("--min_crossrefs", &it.value("--min_crossrefs", given)?)?;
++            }
++            "o" | "location" if flavor == Flavor::Bibtexu => {
++                o.location = Some(it.value("--location", given)?)
++            }
++            "l" | "language" if flavor == Flavor::Bibtexu => {
++                o.language = Some(it.value("--language", given)?)
++            }
++            "s" | "statistics" if x => o.statistics = true,
++            _ => return Err(refused(&format!("-{name}"))),
++        }
++    }
++    Ok(())
++}
++
++/// The Biber options a module takes: those that change how entries are
++/// processed and written, not where files are (`--input-directory`,
++/// `--output-file`, `--logfile` and the like are refused, as are the tool
++/// mode and the debugging options).
++pub fn biber_options(args: &[String], a: &mut BiberArgs) -> Result<(), String> {
++    let mut it = Opts::new(args);
++    while let Some(opt) = it.next() {
++        let (name, given) = opt?;
++        let flag = |given: &Option<String>| given.is_none();
++        match name.as_str() {
++            "q" | "quiet" => a.quiet += 1,
++            "m" | "mincrossrefs" => a.mincrossrefs = Some(it.value("--mincrossrefs", given)?),
++            "l" | "sortlocale" => a.sortlocale = Some(it.value("--sortlocale", given)?),
++            "sortcase" => a.sortcase = Some(it.value("--sortcase", given)?),
++            "sortupper" => a.sortupper = Some(it.value("--sortupper", given)?),
++            "c" | "collate-options" => {
++                let v = it.value("--collate-options", given)?;
++                let (k, val) = v
++                    .split_once('=')
++                    .ok_or_else(|| format!("option --collate-options: {v:?} is not key=value"))?;
++                a.collate_options.insert(k.to_string(), val.to_string());
++            }
++            "e" | "input-encoding" | "bibencoding" | "u" => {
++                a.input_encoding = Some(it.value("--input-encoding", given)?)
++            }
++            "E" | "output-encoding" | "bblencoding" | "U" => {
++                a.output_encoding = Some(it.value("--output-encoding", given)?)
++            }
++            "decodecharsset" => a.decodecharsset = Some(it.value("--decodecharsset", given)?),
++            "output-safecharsset" => {
++                a.output_safecharsset = Some(it.value("--output-safecharsset", given)?)
++            }
++            "w" | "wraplines" => {
++                a.wraplines = Some(match given {
++                    Some(v) => integer("--wraplines", &v)?,
++                    None => 80,
++                });
++            }
++            "output-safechars" | "bblsafechars" if flag(&given) => a.output_safechars = true,
++            "noconf" if flag(&given) => a.noconf = true,
++            "V" | "validate-datamodel" if flag(&given) => a.validate_datamodel = true,
++            "nodieonerror" if flag(&given) => a.nodieonerror = true,
++            "dieondatamodel" if flag(&given) => a.dieondatamodel = true,
++            "fixinits" if flag(&given) => a.fixinits = true,
++            "isbn10" if flag(&given) => a.isbn10 = true,
++            "isbn13" if flag(&given) => a.isbn13 = true,
++            "isbn-normalise" if flag(&given) => a.isbn_normalise = true,
++            "noskipduplicates" if flag(&given) => a.noskipduplicates = true,
++            "nostdmacros" if flag(&given) => a.nostdmacros = true,
++            "noxname" if flag(&given) => a.noxname = true,
++            "clrmacros" if flag(&given) => a.clrmacros = true,
++            "strip-comments" if flag(&given) => a.strip_comments = true,
++            "W" | "winunicode" if flag(&given) => a.winunicode = true,
++            _ => return Err(refused(&format!("--{name}"))),
++        }
++    }
++    Ok(())
++}
++
++/// The citeproc-lua options a module takes: `-q`, `--quiet`.
++pub fn csl_options(args: &[String], o: &mut biblify_csl_driver::Options) -> Result<(), String> {
++    let mut it = Opts::new(args);
++    while let Some(opt) = it.next() {
++        let (name, given) = opt?;
++        match name.as_str() {
++            "q" | "quiet" if given.is_none() => o.quiet = true,
++            _ => return Err(refused(&format!("--{name}"))),
++        }
++    }
++    Ok(())
++}
++
+ // ---- BibTeX ---------------------------------------------------------------
+ 
+ /// The `.aux`, `.bib`, `.bst` (and bibtex8's CS) files, as `bibtex` opens
+@@ -355,7 +533,7 @@ fn bibtex(request: &Request, mut files: Box<dyn Files>, flavor: Flavor) -> Respo
+     // LC_ALL, LC_MESSAGES or LANG; a module has no environment, which is
+     // the C locale: en_US_POSIX, as the personality gives with none set.
+     let default_locale = || biblify_bst::default_location(&Env::empty());
+-    let options = Options {
++    let mut options = Options {
+         flavor,
+         terse: request.quiet,
+         min_crossrefs: request
+@@ -369,6 +547,9 @@ fn bibtex(request: &Request, mut files: Box<dyn Files>, flavor: Flavor) -> Respo
+         statistics: false,
+         csf: Csf::default(),
+     };
++    if let Err(e) = bibtex_options(&request.args, flavor, &mut options) {
++        return Response::failure(&e);
++    }
+     // TeX Live 2025's texmf.cnf values, read as the program reads them.
+     let params = || {
+         Params::read(
+@@ -508,7 +689,7 @@ fn biber(request: &Request, mut files: Box<dyn Files>) -> Response {
+     } else {
+         format!("{}.bcf", request.job)
+     };
+-    let args = BiberArgs {
++    let mut args = BiberArgs {
+         control_file,
+         arguments: vec![request.job.clone()],
+         output_format: "bbl".to_string(),
+@@ -516,6 +697,9 @@ fn biber(request: &Request, mut files: Box<dyn Files>) -> Response {
+         mincrossrefs: request.min_crossrefs.map(|n| n.to_string()),
+         ..BiberArgs::default()
+     };
++    if let Err(e) = biber_options(&request.args, &mut args) {
++        return Response::failure(&e);
++    }
+     let start = files.now_ms();
+     let mut host = BiberHost {
+         files,
+@@ -592,12 +776,15 @@ impl biblify_csl_driver::Host for CslHost {
+ }
+ 
+ fn csl(request: &Request, files: Box<dyn Files>) -> Response {
+-    let options = biblify_csl_driver::Options {
++    let mut options = biblify_csl_driver::Options {
+         quiet: request.quiet,
+         fix_citeyear_suffix: request.csl_corrections,
+         fix_note_modes: request.csl_corrections,
+         ..biblify_csl_driver::Options::default()
+     };
++    if let Err(e) = csl_options(&request.args, &mut options) {
++        return Response::failure(&e);
++    }
+     let out = biblify_csl_driver::run(
+         &request.job,
+         &options,
+@@ -644,6 +831,87 @@ mod tests {
+         assert!(Request::from_json(br#"{"mode":"x","job":"j"}"#).is_err());
+     }
+ 
++    #[test]
++    fn options_from_the_request() {
++        let r = Request::from_json(
++            br#"{"mode":"bibtex","job":"j","args":["-min-crossrefs=3","-terse"]}"#,
++        )
++        .unwrap();
++        assert_eq!(r.args, vec!["-min-crossrefs=3", "-terse"]);
++        assert!(Request::from_json(br#"{"mode":"bibtex","job":"j","args":"-terse"}"#).is_err());
++
++        let mut o = Options::default();
++        bibtex_options(&r.args, Flavor::Bibtex, &mut o).unwrap();
++        assert_eq!((o.min_crossrefs, o.terse), (3, true));
++        let mut o = Options::default();
++        bibtex_options(
++            &["-min-crossrefs".into(), "5".into()],
++            Flavor::Bibtex,
++            &mut o,
++        )
++        .unwrap();
++        assert_eq!(o.min_crossrefs, 5);
++        let mut o = Options::default();
++        bibtex_options(
++            &["-o".into(), "de".into(), "--statistics".into()],
++            Flavor::Bibtexu,
++            &mut o,
++        )
++        .unwrap();
++        assert_eq!((o.location.as_deref(), o.statistics), (Some("de"), true));
++        assert!(
++            bibtex_options(&["-terse".into()], Flavor::Bibtexu, &mut Options::default()).is_err()
++        );
++        assert!(
++            bibtex_options(
++                &["-o".into(), "x".into()],
++                Flavor::Bibtex,
++                &mut Options::default()
++            )
++            .is_err()
++        );
++        assert!(
++            bibtex_options(&["paper".into()], Flavor::Bibtex, &mut Options::default()).is_err()
++        );
++
++        let mut a = BiberArgs::default();
++        let args: Vec<String> = [
++            "--sortlocale=de",
++            "-q",
++            "--mincrossrefs",
++            "4",
++            "-c",
++            "level=2",
++            "--noconf",
++            "-w",
++        ]
++        .iter()
++        .map(|s| s.to_string())
++        .collect();
++        biber_options(&args, &mut a).unwrap();
++        assert_eq!(a.sortlocale.as_deref(), Some("de"));
++        assert_eq!(
++            (a.quiet, a.mincrossrefs.as_deref(), a.noconf, a.wraplines),
++            (1, Some("4"), true, Some(80))
++        );
++        assert_eq!(
++            a.collate_options.get("level").map(String::as_str),
++            Some("2")
++        );
++        let e = biber_options(
++            &["--output-directory".into(), "x".into()],
++            &mut BiberArgs::default(),
++        )
++        .unwrap_err();
++        assert!(e.contains("--output-directory"), "{e}");
++        assert!(biber_options(&["--noconf=1".into()], &mut BiberArgs::default()).is_err());
++
++        let mut c = biblify_csl_driver::Options::default();
++        csl_options(&["-q".into()], &mut c).unwrap();
++        assert!(c.quiet);
++        assert!(csl_options(&["--output=x".into()], &mut c).is_err());
++    }
++
+     #[test]
+     fn responses_encode_in_order() {
+         let r = Response {

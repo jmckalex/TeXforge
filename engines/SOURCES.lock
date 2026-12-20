@@ -28,6 +28,8 @@ file    2af3d0dffe45d45d87698d6508427b81d63f2a90d5d6bd2c47050e57f39aac59  vendor
 file    12ed0bf2c5f7637e5a93ea33aaa6e2ee55c8de647777a2b903185555f1103445  vendor/texlive-source/texk/web2c/pdftexdir/writefont.c
 file    fb8b203b2431eee2eafec0c6bb814b40fc207d4bdcdd3ae5b4c80ceee805d0c2  vendor/texlive-source/texk/web2c/pdftexdir/writeenc.c
 file    cb571e8a79c84988c0e6974c0fb8b92e035bf8c4cefe6c6c58cdb16f7999feb0  vendor/texlive-source/texk/web2c/pdftexdir/writet1.c
+# pdfTeX's patch 0022 (the default map file parsed at boot):
+file    349e3078008137395ed59a9c4694c2708a0cc5fcceea4263bcd46f6f8b20b051  vendor/texlive-source/texk/web2c/pdftexdir/mapfile.c
 #
 # PDF image inclusion (patch 0014, docs/04-engine-abi.md §9): pdfTeX's pdftoepdf.cc (patched),
 # the native build's xpdf configuration headers, and the whole xpdf source tree TeX Live
@@ -76,6 +78,12 @@ file    7b277f95dc7c4164cd483cfcaa86b9757234f444b53dec086e728bf6c0b0d98d  vendor
 file    24b85bd431a72018b33a66d8c93f90bbde88b42feecd2f786f264bf323814ea0  vendor/texlive-source/texk/web2c/luatexdir/tex/inputstack.c
 file    03f24b0a44b627810cc413aae8a96853f5580fa401fe461223811de246c1911f  vendor/texlive-source/texk/web2c/luatexdir/tex/conditional.c
 file    a5f2bd4c817a8cd31dbf55005ff8599411827bbfe15f94e486b6bf8dd244abe4  vendor/texlive-source/texk/web2c/luatexdir/tex/primitive.c
+# Patch 0021 (the font writer's character loops: font/tounicode.c), 0022 (the default map
+# file parsed at boot: font/mapfile.c), 0023 (whole font programs copied a run at a time:
+# font/writetype0.c, above, and font/writetype2.c).
+file    903a2189df9adf776d825aedcf8c1741b55acbb05855a284fcf848030fbc5292  vendor/texlive-source/texk/web2c/luatexdir/font/tounicode.c
+file    a07087e414dd9f12b0c4d1433b4349329fd6cff9ba10efb17c9d82a88cc3dd85  vendor/texlive-source/texk/web2c/luatexdir/font/mapfile.c
+file    ada77785a03b220fbace1f88cdc29efaea4dd02a0b94d1293525f7a413c2ed93  vendor/texlive-source/texk/web2c/luatexdir/font/writetype2.c
 file    65d3410a7881118a7a54184b857c88ae9142d5df8f8321ede300e1ad449d491f  vendor/texlive-source/libs/lua53/lua53-src/src/lstate.c
 file    cd2b5dbed9a56b1fb2008e5cc59908ad2a0cf1d74316deb6aef347bc856b6ae8  vendor/texlive-source/libs/lua53/lua53-src/src/lstate.h
 file    c7018cc32d13382617715d7c3c0363d72c3c928c1d3aa964727024c3e2595fb8  build/luatex/compile-list.tsv
@@ -151,3 +159,16 @@ tool    030e6ab4bfd99aa1786198f9977961c369dee6ff34d21dab43375f4a9bd14c5a  dist/m
 tool    4e3415b927702a1c73e17f660e57fdf162c04402ae030453ade3f46c3aa9353f  dist/metafont/plain.mf
 tool    e25508e221b3851b64c71d020aad79cbcce2e6165aad059db0f8ca9a39e1c246  dist/metafont/modes.mf
 tool    3218a2fe7de309874c669993af05edd7335d30189f75c405b2390e7eb18d8250  dist/metafont/cp227.tcx
+#
+# biblify, the bibliography program that runs BibTeX's, biber's and citeproc-lua's jobs (texdist
+# tools/biblify.ts, handover/biblify.md), built by engines/scripts/build-biblify.sh: the source is
+# biblify's commit below (`biblify-src`: its tree id, then the commit), taken read-only from a git
+# repository that holds it ($BIBLIFY_SRC) and patched with engines/patches/biblify/NNNN-*.patch;
+# it is built in Docker with the official Rust image below (`biblify-rust`: the image's digest,
+# then its tag), and the module it makes is `biblify` (the sha256 of biblify.wasm, which the
+# build checks its output against and packaging checks the staged file against). The build
+# writes only to its own output folder; engines/scripts/gate-biblify.sh puts a gated module into
+# engines/dist.
+biblify-src   1e34c66bef2dc994909d642804849ec67911cdce  96310c5d6332f6cbfffee3a11eb975c539e46717
+biblify-rust  sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a  rust:1.100.1-slim-bookworm
+biblify       2d14a270360f823b440fc454a1ba36c19a1681d0f5e72da3ea67932f1cc70324  biblify.wasm

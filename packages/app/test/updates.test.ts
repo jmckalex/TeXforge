@@ -14,6 +14,7 @@ import {
   decide,
   FIRST_CHECK_MS,
   LOOK_EVERY_MS,
+  newerButton,
   noticeWindow,
   parseVersion,
   readRelease,
@@ -35,7 +36,7 @@ const release = (tag: string, extra: Record<string, unknown> = {}): string =>
     draft: false,
     prerelease: false,
     published_at: '2026-12-16T12:00:00Z',
-    assets: [{ name: `TeXforge-${tag.slice(1)}-arm64.dmg`, browser_download_url: `${RELEASES_PAGE}/download/${tag}/TeXforge-${tag.slice(1)}-arm64.dmg` }],
+    assets: [{ name: `TeXforge-${tag.slice(1)}-arm64.dmg`, browser_download_url: `${RELEASES_PAGE}/download/${tag}/TeXforge-${tag.slice(1)}-arm64.dmg`, size: 125766931, digest: `sha256:${'ab'.repeat(32)}`, content_type: 'application/x-apple-diskimage' }],
     body: 'What changed.',
     ...extra,
   });
@@ -78,8 +79,34 @@ describe('versions', () => {
 
 describe('GitHub’s answer', () => {
   it('a release: its version and its page', () => {
-    expect(readRelease(200, release('v0.5.2'))).toEqual({ kind: 'release', version: '0.5.2', page: `${RELEASES_PAGE}/tag/v0.5.2`, prerelease: false, draft: false });
+    expect(readRelease(200, release('v0.5.2'))).toEqual({
+      kind: 'release',
+      version: '0.5.2',
+      page: `${RELEASES_PAGE}/tag/v0.5.2`,
+      prerelease: false,
+      draft: false,
+      tag: 'v0.5.2',
+      assets: [{ name: 'TeXforge-0.5.2-arm64.dmg', url: `${RELEASES_PAGE}/download/v0.5.2/TeXforge-0.5.2-arm64.dmg`, size: 125766931, digest: `sha256:${'ab'.repeat(32)}` }],
+    });
     expect(readRelease(200, release('v0.6.0-beta.1', { prerelease: true }))).toMatchObject({ version: '0.6.0-beta.1', prerelease: true });
+  });
+
+  it('its files: those with a name, an address and a size; the digest when there is one', () => {
+    const assets = [
+      { name: 'a.dmg', browser_download_url: 'https://x/a.dmg', size: 10, digest: 'sha256:00' },
+      { name: 'b.dmg', browser_download_url: 'https://x/b.dmg', size: 20, digest: null },
+      { name: 'c.dmg', browser_download_url: 'https://x/c.dmg', size: '30' },
+      { name: 'd.dmg', size: 40 },
+      null,
+      'e.dmg',
+    ];
+    expect(readRelease(200, release('v0.5.2', { assets }))).toMatchObject({
+      assets: [
+        { name: 'a.dmg', url: 'https://x/a.dmg', size: 10, digest: 'sha256:00' },
+        { name: 'b.dmg', url: 'https://x/b.dmg', size: 20, digest: null },
+      ],
+    });
+    expect(readRelease(200, release('v0.5.2', { assets: 'none' }))).toMatchObject({ assets: [] });
   });
 
   it('a page anywhere but the repository’s releases is not used', () => {
@@ -102,7 +129,14 @@ describe('what the answer means', () => {
   const r = (tag: string, extra: Record<string, unknown> = {}) => readRelease(200, release(tag, extra));
 
   it('a newer release is offered; the same or an older one is not', () => {
-    expect(decide('0.5.1', r('v0.5.2'))).toEqual({ kind: 'newer', latest: '0.5.2', current: '0.5.1', page: `${RELEASES_PAGE}/tag/v0.5.2` });
+    expect(decide('0.5.1', r('v0.5.2'))).toEqual({
+      kind: 'newer',
+      latest: '0.5.2',
+      current: '0.5.1',
+      page: `${RELEASES_PAGE}/tag/v0.5.2`,
+      tag: 'v0.5.2',
+      assets: [{ name: 'TeXforge-0.5.2-arm64.dmg', url: `${RELEASES_PAGE}/download/v0.5.2/TeXforge-0.5.2-arm64.dmg`, size: 125766931, digest: `sha256:${'ab'.repeat(32)}` }],
+    });
     expect(decide('0.5.1', r('v0.5.1'))).toEqual({ kind: 'current', latest: '0.5.1', current: '0.5.1' });
     expect(decide('0.6.0-beta.1', r('v0.5.1'))).toEqual({ kind: 'current', latest: '0.5.1', current: '0.6.0-beta.1' });
     // a release after the pre-release one has
@@ -121,8 +155,15 @@ describe('what the answer means', () => {
   });
 
   it('the dialogs', () => {
-    const newer = updateDialog({ kind: 'newer', latest: '0.5.2', current: '0.5.1', page: RELEASES_PAGE });
-    expect(newer).toMatchObject({ message: 'TeXforge 0.5.2 is available. You have 0.5.1.', buttons: ['Open Release Page', 'Later'], defaultId: 0, cancelId: 1 });
+    const o: UpdateOutcome = { kind: 'newer', latest: '0.5.2', current: '0.5.1', page: RELEASES_PAGE, tag: 'v0.5.2', assets: [] };
+    // Windows and Linux: the release page, as ever
+    expect(updateDialog(o)).toMatchObject({ message: 'TeXforge 0.5.2 is available. You have 0.5.1.', buttons: ['Open Release Page', 'Later'], defaultId: 0, cancelId: 1 });
+    expect(updateDialog(o, { download: false })).toEqual(updateDialog(o));
+    expect([0, 1, 7].map((i) => newerButton(false, i))).toEqual(['page', 'later', 'later']);
+    // a Mac: Download and Open first, the default; Later cancels
+    expect(updateDialog(o, { download: true })).toMatchObject({ message: 'TeXforge 0.5.2 is available. You have 0.5.1.', buttons: ['Download and Open', 'Open Release Page', 'Later'], defaultId: 0, cancelId: 2 });
+    expect(updateDialog(o, { download: true }).detail).toMatch(/Downloads folder/);
+    expect([0, 1, 2, -1].map((i) => newerButton(true, i))).toEqual(['get', 'page', 'later', 'later']);
     expect(updateDialog({ kind: 'current', latest: '0.5.1', current: '0.5.1' })).toMatchObject({ message: 'TeXforge is up to date.', detail: 'You have 0.5.1, the latest version.', buttons: ['OK'] });
     expect(updateDialog({ kind: 'current', latest: '0.5.1', current: '0.6.0-beta.1' }).detail).toBe('You have 0.6.0-beta.1; the latest release is 0.5.1.');
     expect(updateDialog({ kind: 'offline' })).toMatchObject({ message: 'TeXforge could not reach GitHub to check for updates.', buttons: ['OK'] });
@@ -178,7 +219,7 @@ describe('the automatic check', () => {
       kept: { ...o.kept } as UpdateState,
       enabled: o.enabled ?? true,
       windows: o.windows ?? true,
-      answer: o.answer ?? ({ kind: 'newer', latest: '0.5.2', current: '0.5.1', page: RELEASES_PAGE } as UpdateOutcome),
+      answer: o.answer ?? ({ kind: 'newer', latest: '0.5.2', current: '0.5.1', page: RELEASES_PAGE, tag: 'v0.5.2', assets: [] } as UpdateOutcome),
       checks: [] as number[],
       offers: [] as string[],
       schedule: null as unknown as UpdateSchedule,
@@ -267,7 +308,7 @@ describe('the automatic check', () => {
     expect(t.checks).toHaveLength(1);
     expect(t.offers).toEqual([]);
     vi.advanceTimersByTime(CHECK_INTERVAL_MS);
-    t.answer = { kind: 'newer', latest: '0.5.3', current: '0.5.1', page: RELEASES_PAGE };
+    t.answer = { kind: 'newer', latest: '0.5.3', current: '0.5.1', page: RELEASES_PAGE, tag: 'v0.5.3', assets: [] };
     expect(await t.schedule.look()).toBe('newer');
     expect(t.offers).toEqual(['0.5.3']);
   });

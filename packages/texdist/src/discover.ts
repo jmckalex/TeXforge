@@ -163,7 +163,7 @@ export function selfAuto(host: HostEnv, binDir: string): Record<string, string> 
 }
 
 /** A path kpathsea produced, in the host's syntax. */
-function hostPath(host: HostEnv, s: string): string {
+export function hostPath(host: HostEnv, s: string): string {
   if (host.platform !== 'win32') return host.path.normalize(s);
   const p = host.path.normalize(s.replace(/\//g, '\\'));
   return /^[a-z]:/.test(p) ? p[0]!.toUpperCase() + p.slice(1) : p;

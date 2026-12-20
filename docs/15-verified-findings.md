@@ -304,3 +304,260 @@ Each is a boot, TikZ's preamble and the whole document with the other
 pictures optimised away; a longer document costs its own length per job. The
 figures are byte-identical in `.md5` and `.dpth` to TeX Live 2025's, and drawn
 pixel for pixel the same (`tikz-native.test.ts`).
+
+### 7.4 LuaLaTeX keystrokes (2026-12-19)
+
+Where a LuaLaTeX keystroke's time went, and what four preview-only engine
+patches (`04-engine-abi.md` §7.4, 0021 to 0024) took out without changing a
+byte of output. Apple M4 Max, Node 23.10, TeX Live 2025's tree; load average
+3 to 8 (another agent's tests running). Before: tfluatex `9da5842c…`; after:
+`71081a30…`.
+
+**Session** (`core/bench/mid-document/keys.ts`, a key every 150 ms, 30 keys;
+first changed page, median, ms):
+
+| Document, place | pdfLaTeX | LuaLaTeX before | LuaLaTeX after |
+| --- | --- | --- | --- |
+| `corpus/article`, page 1 | 10 | 82 | 10 |
+| `corpus/article`, page 3 | 11 | 17 | 10 |
+| `corpus/article`, page 6 | 16 | 42 | 15 |
+| a one-page article | 61 | 70 | 15 |
+| `corpus/fontspec`, page 1, line 40 | — | 191 (7 keys of 27 held: 320–388 with the wait) | 108 (none held) |
+| `corpus/fontspec`, page 1, line 58 | — | 168 (8 held) | 82 |
+| `corpus/fontspec`, page 2 | — | 45 | 27 |
+
+**Application** (`app/test/measure/keystroke.ts`, 60 keys 300 ms apart; key
+to new pixels, median / 95th percentile, ms):
+
+| Document, place | pdfLaTeX | LuaLaTeX before | LuaLaTeX after |
+| --- | --- | --- | --- |
+| article, page 1 | 14.8 / 19.2 | 86.1 / 90.0 | 18.8 / 23.3 |
+| article, page 3 | 15.9 / 21.0 | 25.7 / 29.8 | 20.3 / 25.4 |
+| fontspec, page 1 | — | 192.5 / 205.8 | 112.9 / 118.1 |
+
+In the application the session is all of the difference: editor 1.3 ms, the
+trip to the core 0.1, back 0.1, the viewer 6.5 (rasterising 1.5) for fontspec
+before and after, as for pdfLaTeX. Lua's collector was not a cost. The
+application test that types `Indeed, ` into fontspec at once after placing the
+cursor (`core/test/integration/app.e2e.ts`) saw its first updated page 283 ms
+after the first key before, 204–212 ms after (pdfLaTeX's article: 66 ms).
+
+Memory is unchanged: the instance's linear memory after opening is the same
+(128, 154 and 382 MiB for the one-page article, `article` and fontspec), and
+the checkpoint store holds +5, −8 and −3 MiB (the map file's bytes and parse
+are in the boot checkpoint; faster runs take fewer checkpoints).
+
+**Where the session's time went** (fontspec, page 1, line 40; a CPU profile
+of a build with function names, ms per key, before → after): writing the
+page's fonts whole 95 → 15 (a million character codes per font through
+`get_sa_item`, 0021; the CFF table copied a byte at a time, 0023); parsing
+`pdftex.map` 41 → 0.5 (0022; what is left is the `memcmp`); luaotfload
+defining the fonts the rest of the page uses (`\addfontfeatures`, `\textsf`)
+21 → 21; its node callbacks 10 → 10; at the end of the run, closing the Lua
+state 30 → 18 (0024). The page checkpoint after the page (29 MiB changed: the
+new font instances) costs 10 ms, after the page is sent. In `corpus/article`
+the fonts and the map file were all of LuaLaTeX's extra cost.
+
+**Output:** every file of 12 documents in preview mode (the fidelity
+documents and `text`, `math`, `corpus/fontspec`, `article`, `hello`,
+`microtype`, and made-up ones with `\pdfextension mapline`, an unprefixed
+`mapfile`, a project `pdftex.map` with a duplicate entry), run straight
+through and from checkpoints at boot and after page 1, and the PDF, `.aux`,
+`.toc`, `.synctex` and log of sessions with keystrokes on TeX Live's tree, are
+byte for byte the old engine's, but for what moves with the memory layout and
+moves the same way when the old engine's layout is moved: the log's "N fonts
+using M bytes" and the cache luaotfload writes cold for Garamond-Math.
+
+### 7.5 pdfLaTeX keystrokes and the font map (2026-12-19)
+
+Where a pdfLaTeX keystroke's time went when its run went back to before
+pdfTeX's first use of the font map, and what two preview-only patches
+(`04-engine-abi.md` §7.4, 0022 and 0024, ported from LuaTeX's) took out
+without changing a byte of output. Apple M4 Max, Node 23.10, TeX Live 2025's
+tree; load average 11 to 19 (four other agents at work), noted with each
+table. Before: tfpdftex `76d40dcb…`; after: `1d376593…`. Made-up documents:
+a one-page article, a twelve-page article; and `corpus/article`.
+
+**Session** (`core/bench/mid-document/keys.ts`, a key every 150 ms, 30 keys;
+first changed page, median, ms; load 11 to 16):
+
+| Document, place | Before | After |
+| --- | --- | --- |
+| one-page article, its second paragraph | 60 | 8 |
+| twelve pages: page 1 / page 6 / page 12 | 8 / 3 / 3 | 8 / 3 / 3 |
+| `corpus/article`: page 1 / page 3 / page 6 | 6 / 5 / 7 | 6 / 6 / 7 |
+| a comment in the preamble (key to the run's end): one-page article | 67 | 16 |
+| the same, twelve pages | 89 | 33 |
+| the same, `corpus/article` | 72 | 20 |
+| plain TeX (`pdftex`), one page | 59 | 8 |
+
+**Application** (`app/test/measure/keystroke.ts one`, 60 keys 300 ms apart;
+key to new pixels, median / 95th percentile, ms; load 14 to 20): the
+one-page article 59.2 / 62.9 before, 14.4 / 18.6 after; the session's part
+51 → 5.8 ms; editor, trip to the core and back, and the viewer unchanged.
+
+Which keys gain: those whose run starts before the map is first used. The
+format reads it at the end of `\begin{document}` (`\pdfmapline{+}`,
+`core/src/host/format.ts`), so most keys on page 1 of a longer document
+already started after it and gain nothing: the conductor keeps a checkpoint
+after `\begin{document}` when the document is long enough to need one. A key
+in the preamble runs again from the boot checkpoint; in a short document the
+nearest checkpoint before a key is often the preamble's (in the one-page
+article, line 2 for a key on line 9); plain TeX reads the map at its first
+page.
+
+**Where the time went** (one-page article; a CPU profile of a build with
+function names, 20 keys, ms per key, before → after): `fm_read_info` 55 →
+0.75 (46,028 lines read a character at a time through stdio; what is left is
+reading the file again and the `memcmp`, 0.55); at the end of the run,
+`fm_free` freeing the trees 3.2 → 0.3 (`tf_finish` as a whole). The engine's
+part of a key is now about 6 ms. pdfTeX's font writers (Type 1 decrypted and
+encrypted again a byte at a time, TrueType rebuilt) cost 1 to 3 ms on a first
+page with several fonts: LuaTeX's 0023 was not ported.
+
+**Memory and opening:** the checkpoint store holds 3 to 5 MiB more (the
+map's bytes and parse are in the boot checkpoint), and faster runs take
+fewer page checkpoints (one is taken only 50 ms of engine time after the
+last). Opening (to the session settled) was quicker in all ten pairs
+measured, by 40 to 270 ms, median 95 (under load).
+
+**Output:** every file of 33 documents in preview mode on mp-tikz-wasm's
+tree (the corpus's, among them `article`, `beamer`, `tikz`, `natbib-bibtex`,
+`includeonly`, `pdf-figures`; `text`, `math`, `hello`, `microtype`; and
+made-up ones with `\pdfmapline` early and late, `\pdfmapfile` with `+`, with
+`=` and without a prefix, before and after the first page, a project
+`pdftex.map` identical to the tree's, with a duplicate entry, with CRLF
+line ends, without a final line end, with a subfont entry, with a line of
+1,011 bytes, `\pdfsuppresswarningdupmap`, the map changed after boot, a
+document using no font from the map), run straight through and from
+checkpoints at boot and after page 1, and the PDF, log, `.aux`, `.toc` and
+`.synctex` of sessions with keystrokes on TeX Live's tree (11 projects,
+TrueType Arvo with Type 1 CM, lmodern with the tree's map copied in, plain
+TeX among them), are byte for byte the old engine's. The master oracle, the
+preview fidelity tests and eight pdfLaTeX fuzz runs (`article` 60 edits and
+40 twice, `includeonly`, `natbib-bibtex`, `math`, `longtable-multicol` 40,
+`tikz` 30) pass.
+
+### 7.6 XeLaTeX keystrokes (2026-12-19)
+
+Where a XeLaTeX keystroke's time went, and what four preview-only xdvipdfmx
+patches and one XeTeX patch (`04-engine-abi.md` §7.9, xdvipdfmx 0012 to 0015,
+XeTeX 0021) took out without changing a byte of output. Apple M4 Max, Node
+23.10, TeX Live 2025's tree; load average 7 to 14 (six other agents at
+work). Before: tfxetex `96a4ab5e…` (the shipped `d36efd0c…`'s sources, rebuilt;
+they differ only by an unrelated import); after: `a3926f08…`, with the object
+store comparing a page's fonts with Node's `Buffer.equals` instead of a loop
+(`core/src/objects/store.ts`; a whole TrueType font is megabytes). The
+pdfLaTeX column is tfpdftex `76d40dcb…`, before §7.5's patches.
+
+**Session** (`core/bench/mid-document/keys.ts`, a key every 150 ms, 30 keys;
+first changed page, median, ms):
+
+| Document, place | pdfLaTeX | LuaLaTeX | XeLaTeX before | XeLaTeX after |
+| --- | --- | --- | --- | --- |
+| `corpus/article`, page 1 (XeLaTeX: with fontspec, Latin Modern) | 5–9 | 10–11 | 70 | 19 |
+| `corpus/article`, page 3 | — | — | 11 | 11 |
+| `corpus/article-xelatex` (Pagella, Heros, Latin Modern Mono), page 1 | — | — | 69 | 16 |
+| the same, page 3 | — | — | 12 | 12 |
+| five system fonts (Georgia, Helvetica Neue, Menlo, Baskerville, Hoefler Text), page 1 | — | — | 99 | 27 |
+| the same, page 3 | — | — | 12 | 12 |
+| system and TeX fonts, unicode-math, TikZ, Arabic, Hebrew and Hindi by polyglossia, `\XeTeXpicfile`, page 1 | — | — | 126 | 46 |
+| a one-page article | 9 | 16–17 | 87 | 25 |
+
+**Application** (`app/test/measure/keystroke.ts article-xe`, the article
+under XeLaTeX with fontspec, `MEASURE_AT=0.1`, 40 keys 300 ms apart; key to
+new pixels, ms): median 80.1 → 29.2, 95th percentile 87.8 → 34.0; the
+session 71.3 → 19.9, the viewer 7.3 → 7.6, the editor and both trips as
+for the other engines. A new glyph in a font already used: 76–79 → 24–28; a
+font not used before (`\textsf{Q}` pasted): 94.5 → 44.1. (pdfLaTeX's
+article on page 1 is 14.8 in §7.4's run.)
+
+**Where the session's time went** (`corpus/article` with fontspec, page 1; a
+CPU profile of a build with function names, ms per key over the whole run,
+before → after): parsing `pdftex.map` (5.5 MB, 46,000 lines, every
+keystroke on page 1 restores a memory image from before it is read) 60 →
+2.2 (0012; what is left is the `memcmp` and `kanjix.map` and `ckx.map`
+added to the big table); the glyph lists 2.6 → 0.3 (0013); freeing the map
+at the end of the run 5.1 → 0.6 (0014); writing the fonts whole 26 → 25
+(about 13 of them on page 1: Latin Modern's charstrings, the Computer Modern
+maths fonts converted from Type 1, and ToUnicode maps through GSUB); finding
+the fonts' files 7.5 → 7.1. With TrueType fonts, writing them whole also ran
+two linear searches per glyph: on the document with five system fonts
+`tt_get_index` took 6 ms and `tt_find_glyph` (inside `tt_build_tables`) most
+of its 11 ms per key; both are table lookups now (0015). The page
+checkpoint after the page costs 8–9 ms, after the page is sent.
+
+**Memory** is unchanged: the instance's linear memory is 290 MiB after boot
+and 348–360 MiB after the first page, before and after (pdfTeX: 128 MiB,
+LuaLaTeX's article 154 MiB). It is XeTeX's arrays as `texmf.cnf` sizes them
+(`eqtb` covers all of Unicode; `font_mem_size` and `main_memory` as for
+pdfTeX) and Emscripten's growth in 20% steps; smaller arrays would change
+what a document may do, so they stay. The checkpoint store holds +1 to
++8 MiB (the map's parse is in the boot checkpoint).
+
+**Output:** every file and every object hook of 28 documents in preview
+mode, run straight through and from checkpoints at boot and after page 1 on
+the test tree (the three fidelity documents; golden 01 and 03 to 10; made-up
+ones with Amiri, David CLM and Shobhika, `\XeTeXpicfile` PNG and JPEG, EB
+Garamond and Garamond-Math by unicode-math, the computer's TrueType fonts and
+collections, a project `pdftex.map` with a duplicate entry or a line
+xdvipdfmx warns about, a project glyph list (with an unencoded glyph whose
+ToUnicode comes from it) or one with an invalid line, a `pdftex.map` or glyph
+list changed after boot, `dvipdfmx.cfg` loading another map first or in
+append mode, `pdf:mapline` and `pdf:mapfile`), and the PDF, `.aux`, `.toc`,
+`.synctex` and log of sessions on TeX Live's tree with keystrokes on pages 1
+and 3, are byte for byte the old engine's.
+
+### 7.7 First open and cold start (2026-12-19)
+
+What a user waits through the first time, and the first time after an update
+(`10-tex-distribution.md` §3a). Apple M4 Max, 16 cores, 64 GB, TeX Live 2025;
+load average 6 to 23 from other work throughout. Launches are measured with
+`packages/app/test/measure/startup.ts` (hidden Electron, a data folder of its
+own; ms from the main process's creation), one at a time.
+
+| | before | after |
+| --- | --- | --- |
+| Launch to window | 230–340 ms | 235–325 ms |
+| Launch to the welcome screen (no project) | 390–500 ms | 395–435 ms |
+| Warm open to first page: pdfLaTeX, hello | 250–260 ms | 180–190 ms |
+| LuaLaTeX, a short document / fontspec (EB Garamond) | not measured / 1.6 s | 475–490 ms / 1.6–1.7 s |
+| XeLaTeX, `corpus/article-xelatex` | 740–820 ms | 645–665 ms |
+| DVI, `corpus/pstricks` | 475–530 ms | 505–530 ms |
+| Empty data folder, project opened at launch: pdfLaTeX | 6.6 s | 6.6 s |
+| LuaLaTeX hello / fontspec | 18.1 / 23.8 s | 19.1 / 24.4 s |
+| XeLaTeX / DVI | 7.0 / 7.6 s | 7.2 / 8.0 s |
+| Empty data folder, project opened 10 s after launch: pdfLaTeX | 5.8 s | 0.30 s |
+| Opened 40 s after launch: LuaLaTeX | 17.5 s | 0.55 s |
+| XeLaTeX | 6.5 s | 0.69 s |
+| DVI | 5.9 s | 0.56 s |
+| A project at shell escape `off` or `full`, other projects' formats made | builds its own (about 6 s; LuaLaTeX also its names database, about 10 s, and every face) | none |
+| The core's thread held while a LuaLaTeX names database is made (another window open) | 9.9 s | 0.38 s |
+| ... while a new face is cached (FandolSong, another window open) | about 1.1 s | 0.12 s |
+
+- The warm pdfLaTeX and XeLaTeX opens gained 70 to 150 ms, probably from
+  the warm-up: before, it looked for a format at shell escape `off`, which
+  a launch with a project never let it finish, and built it in the core's
+  thread, slice by slice, until the project's open cancelled it; now it
+  finds the format made and only warms the engine.
+- Unchanged within the noise where nothing is prepared ahead: a project
+  opened at the first launch waits for what it needs (format, names
+  database, faces) as before. Before, the warm-up built pdfLaTeX's format
+  at shell escape `off`, which the default project (`restricted`) could not
+  use, so even a project opened later at the first launch waited for it.
+- Ahead of time on this machine, from launch: pdfLaTeX's format by about
+  6 s, every item by about 30 s with two workers (each item limited to 1 s
+  of waiting for a quiet machine in these runs, `TEXFORGE_PREPARE_WAIT_MS`,
+  since the load per core stayed above 0.6). At later launches the check
+  costs 10 to 50 ms per item in a worker.
+- A face made in a worker costs its own window about half a second more
+  (the worker's start, the distribution opened, LuaTeX booted): measured
+  per face 1.2 to 1.8 s against 0.6 to 1.1 s in the run. So it is used only
+  while other sessions are open.
+- Memory, the first LuaLaTeX open on an empty data folder in one process:
+  peak 1.61 GB with the worker, 1.80 GB in the thread; afterwards 1.50 GB
+  against 1.80 GB (the worker's memory goes when it ends).
+- Bare Electron 44 on this machine: `ready` at 140 ms, a window at 190 ms;
+  TeXforge's window at about 245 ms. Compiling `main.cjs` takes 11 ms (1.5 ms
+  from a code cache), `core.cjs` 12 ms; the renderer already has a code
+  cache (`codeCache: true` on its scheme).
