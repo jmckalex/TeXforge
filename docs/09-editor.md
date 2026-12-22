@@ -611,6 +611,21 @@ alone, and reads standard input for the file name `-`. Exit status: 0 done,
 
 ## 7. Everything else
 
+**Package documentation** (2026-12-22; docs/11 §5g). `package-docs.ts`
+`packageAt(text, pos)` finds the package name at a position: back from it, at
+most six backslashes and 1 500 characters, to a command that names packages or
+a class (`\usepackage`, `\RequirePackage`, `\documentclass`, `\LoadClass`, the
+`WithOptions` forms: the names are the first brace group after the options;
+`\PassOptionsToPackage`/`Class`: the second), then the name in the list under
+the position, or the only one; a trailing `[date]` is allowed, anything else
+after the group is not. Spaces around a name are skipped; an entry with a
+comment, a brace or a command in it is not a name (`keysOf`, as for keys).
+`EditorPane.packageAtCursor()` gives it to the command. A right click on
+such a name, or on a label or citation key, is the editor's context menu
+(`context-menu.ts` `contextTargetAt`, `editorContextMenu`; with
+`EditorHost.contextMenu` set, the host asks main for one native menu: docs/11
+§5d) and the browser's menu does not show.
+
 **Light and dark.** The editor draws in the window's appearance (2026-12-18):
 `editor/src/appearance.ts` `followAppearance()` puts `EditorView.darkTheme` in
 a compartment of every state, from the page's appearance when the state is
@@ -1512,6 +1527,72 @@ tooltip's actions), `fix-packages.test.ts` (the table against TeX Live),
 its identity, installed only; TeX Live's), core integration
 `quick-fixes.test.ts` (real errors carry their context and give the right
 fix), e2e `assist` ("quick fixes").
+
+**Lint** (2026-12-22; `editor/src/lint/`, `app/src/main/assist/chktex-*.ts`;
+help "Lint: ChkTeX's hints"). ChkTeX 1.7.9, compiled to WebAssembly
+(docs/04 §13), checks the TeX file shown (`.tex`, `.ltx`) as the editor holds
+it, 500 ms after typing pauses, and its warnings are hints: a faint dotted
+underline (`.cm-lintRange-hint.tf-lint`), listed in Problems in a group of
+their own, "ChkTeX (n)", after TeX's rows and left out of the tab's count.
+They are kept apart from TeX's problems throughout: `Diagnostic.kind` `lint`,
+severity `info`, the message ending "(ChkTeX n)", at most 200 listed (2,000
+marked).
+
+*Where it runs.* Main, not the window: `assist:lint` carries `{file, text}`;
+main reads the project's `.chktexrc` (its root only, 256 KiB at most) and
+turns the settings into ChkTeX's `-nN`/`-wN`, and a `worker_threads` worker
+(`out/chktex-worker.cjs`) runs one check at a time, each in a fresh instance of
+the module compiled once. A check has 4 s: past that the worker is terminated
+and the next check starts a new one; the worker's V8 heap is limited to 96 MB
+and the module's memory to 64 MB. A check waiting for the same window and file
+is superseded by a newer one, never run. In the instance's own memory file
+system are only `/chktex/chktexrc` (the global one, made from ChkTeX's
+`chktexrc.in`), `/work/.chktexrc` (the project's) and `/work/texforge.tex`; HOME
+is unset, so no `~/.chktexrc` is read, and `-I0` stops it following
+`\input`. ChkTeX runs no programs (no `system`, `popen`, `exec` or `fork` in
+its source); its imports are file calls into that memory and the clock; it
+writes nothing outside it (`-o` is never given). The run's output is
+`-f'%k\t%n\t%l\t%c\t%d\t%m\n'`: kind, number, line, column, length and
+message.
+
+*Positions.* ChkTeX counts columns in bytes of UTF-8, from 1, after expanding
+tabs to its `TabSize` (8; a `.chktexrc` may change it, and main reports it
+back). `offsetOfColumn` walks the line the same way; a column that falls inside
+a tab's expansion is the tab's start, and an end inside one is its end. The
+warnings are placed on the text that was checked and mapped through the edits
+made since (the `ChangeSet`s composed while the check ran), so they stay put as
+you type; the next check replaces them.
+
+*Fixes* only where the change cannot be wrong, worked out again from the text
+when applied (`fixAt`) and applied as one undo step (`input.fix`), like the
+`.bib` fixes: 2 (the space before `\cite`, `\ref` and the like becomes `~`;
+not at a line start, where the warning is the line break), 8 (a single `-`
+between digits becomes `--`; other dashes are a choice), 11 (`...` becomes the
+command ChkTeX names, `\ldots` or `\cdots`, with `{}` before a letter or a
+space), 24 and 26 (the space run before is deleted; never a line's
+indentation). Nothing for the rest: 1 (a command terminated with space) or 13
+(intersentence spacing) depend on what the author meant.
+
+*Settings* (`lint.` section): `lint.chktex`, on by default, since its hints are
+faint, listed apart, cost nothing while typing and find mistakes otherwise seen
+only in the PDF; `lint.warnings`, a list such as `-24 +46` (`-n` leaves a
+warning out, `+n` turns on one ChkTeX leaves off; 1–49). In a file, `% chktex
+n` on a line and `% chktex-file n` are ChkTeX's own and work as they do on the
+command line.
+
+*Not done.* ChkTeX checks one file: it does not follow `\input` (`-I0`), so
+each file of a project is checked when shown. No lint for files not open. The
+project's `.chktexrc` is read only at the project's root.
+
+Measured (e2e `lint`, a made-up 3,000-line document, 600 sections each with
+four warnings): keystroke to frame 4.6 ms median, 9.2 ms p95 with the lint on
+and checks running, 4.9 and 8.0 with it off; ChkTeX takes about 30 ms for that
+document in the worker (135 ms for 5,000 paragraphs) and the round trip about
+35 ms. Tests: `editor/test/lint.test.ts` (columns, recorded ChkTeX output placed
+on the text, fixes, the settings list, `LintWatch`), `app/test/chktex.test.ts`
+(arguments, output, the service: time limit, superseding, no module; with the
+module: positions, suppressions, `.chktexrc`, the worker), e2e `lint`, and the
+gate's comparison with TeX Live's `chktex` (`engines/scripts/gate-chktex.sh`).
 
 **Input the page carries out** (`src/input-guard.ts`). No input changes text
 outside the lines it touches and the paragraph hard wrap may refill (a test

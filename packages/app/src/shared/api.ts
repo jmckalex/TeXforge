@@ -6,7 +6,9 @@
  */
 
 import type { ScriptsApi } from './scripts-api.ts';
-import type { BuildSettings, EngineName, FileId } from '@texforge/protocol';
+import type { DocsOpened } from './docs-api.ts';
+import type { TexFilesApi } from './tex-files-api.ts';
+import type { BuildSettings, DocumentEngine as EngineName, FileId } from '@texforge/protocol';
 import type { TextFormat } from './text-format.ts';
 import type { CommandsApi } from './commands-api.ts';
 import type { ProjectToolsApi } from './project-tools-api.ts';
@@ -33,7 +35,7 @@ export type MainSource = 'toml' | 'magic-root' | 'documentclass' | 'only-tex' | 
  * a message that it needs LuaTeX or XeTeX (shared/engine-fallback.ts), so the window typesets it
  * with that engine.
  */
-export type EngineSource = 'toml-file' | 'toml' | 'magic' | 'plain' | 'package' | 'pstricks' | 'run' | 'default';
+export type EngineSource = 'toml-file' | 'toml' | 'magic' | 'plain' | 'context' | 'package' | 'pstricks' | 'run' | 'default';
 
 /**
  * The engines `.texforge.toml` asks for: `[project] engine`, for every document, and the
@@ -129,6 +131,25 @@ export interface FileTarget {
 
 /** What was chosen in the file list's context menu. */
 export type FileAction = 'open' | 'rename' | 'trash' | 'new-file' | 'new-folder';
+
+/**
+ * What a right click in the editor was on, for its context menu (editor/src/context-menu.ts): a
+ * package name, a class name, a label (or a reference to one), a citation key. Only the name: main
+ * builds the menu from it, and the window does what is chosen.
+ */
+export interface EditorMenuTarget {
+  kind: 'package' | 'class' | 'label' | 'cite';
+  key: string;
+}
+
+/**
+ * What was chosen in the editor's context menu: the package's documentation, its file of the TeX
+ * installation in a read-only tab, or Rename (Cut, Copy and Paste are the menu's own).
+ */
+export type EditorMenuChoice = 'docs' | 'source' | 'rename';
+
+/** The file a package or class name stands for (`siunitx.sty`, `article.cls`), for the menu's Open item. */
+export const packageFileOf = (t: EditorMenuTarget): string => `${t.key}.${t.kind === 'class' ? 'cls' : 'sty'}`;
 
 /**
  * What the window says after a file operation that was done but left something as it was: a
@@ -271,6 +292,24 @@ export interface RendererSettings {
   notes?: NoteSettings;
   /** Bibliography (`.bib`) files (docs/09 §7 "Bibliography files"). Each absent: the default. */
   bib?: BibSettings;
+  /** The lint: ChkTeX's warnings on TeX files as hints (docs/09 §7 "Lint"). Each absent: the default. */
+  lint?: LintSettings;
+}
+
+/**
+ * The lint (editor lint/watch.ts, main/assist/chktex-service.ts). On by default: its marks are
+ * hints, faint and listed apart from TeX's errors, it runs off the interface thread after typing
+ * pauses, and what it finds (a missing `~` before `\cite`, `-` for a range) is otherwise seen only
+ * in the PDF, if at all.
+ */
+export interface LintSettings {
+  /** ChkTeX checks the TeX file shown as it is typed. */
+  chktex?: boolean;
+  /**
+   * The warnings changed, after ChkTeX's defaults and the project's `.chktexrc`: `-N` leaves
+   * warning N out, `+N` turns on one ChkTeX leaves off (`"-24 -36 +46"`). Empty: none changed.
+   */
+  warnings?: string;
 }
 
 /**
@@ -433,6 +472,8 @@ export interface AppEvents {
   'files-changed': { paths: FileId[]; listing: boolean };
   /** Open this file of the project in the editor (File → Open File…). */
   'open-file': FileId;
+  /** Open this file of the project at this line (an AI assistant's `open_in_app`, through main.ts; docs/23-mcp.md). */
+  'reveal-file': { file: FileId; line: number };
   /** A registry command chosen in the native menu (`viaKey`: by its key); docs/11 §5a. */
   'run-command': { id: string; viaKey: boolean };
   /** A click in the symbol palette: insert the table entry `id` (or add the `\usepackage` it needs). */
@@ -563,7 +604,8 @@ export interface TexforgeApi {
      * The save dialog of *Export PDF*: an absolute path the user chose, or null. Main remembers
      * it, so that `shell.reveal` may show it later.
      */
-    exportDialog(): Promise<string | null>;
+    /** `document`: the file shown, whose name the PDF's is made from (else the project's main file). */
+    exportDialog(document?: FileId): Promise<string | null>;
   };
   shell: {
     /**
@@ -608,6 +650,8 @@ export interface TexforgeApi {
     close(): void;
     /** Open the help at a section (its anchor, such as `wrapping`). */
     openHelp(anchor: string): void;
+    /** The editor's context menu (native, shown by main) on a package name, a label or a citation key: what was chosen, or null. */
+    editorMenu(target: EditorMenuTarget): Promise<EditorMenuChoice | null>;
   };
   /** The command registry's side of main (shared/commands-api.ts). */
   commands: CommandsApi;
@@ -625,6 +669,13 @@ export interface TexforgeApi {
   bibTools: BibToolsApi;
   /** Snippet files and the Scripts menu (shared/scripts-api.ts). */
   scripts: ScriptsApi;
+  /** Package documentation (shared/docs-api.ts): main shows it in a window of its own. */
+  docs: {
+    /** Show a package's documentation (or why there is none) in a documentation window. */
+    open(name: string): Promise<DocsOpened>;
+  };
+  /** Files of the TeX installation for read-only tabs (shared/tex-files-api.ts; main/tex-files.ts). */
+  texFiles: TexFilesApi;
   updates: {
     /**
      * The update notices' buttons, for a version main offered (`update-available`) or is
@@ -650,6 +701,7 @@ export const INVOKE = {
   projectFiles: 'project:files',
   projectListing: 'project:listing',
   projectFileMenu: 'project:file-menu',
+  editorMenu: 'editor:menu',
   projectRename: 'project:rename',
   projectTrash: 'project:trash',
   projectNewFolder: 'project:new-folder',

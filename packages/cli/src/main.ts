@@ -5,6 +5,7 @@
 //   tf replay <script.json> [--real] [--check both|step|settled|none] [--json out.json]
 //   tf bench <main.tex> [--file f] [--at 0.8] [--keys 60] [--interval 150] [--json out.json]
 //   tf fuzz <dir> <main> [--edits 2000] [--per 50] [--seed 1] [--check both] [--convergent]
+//   tf mcp --project <dir> [--user-data <dir>] [--resources <dir>]   the MCP server for an AI assistant (docs/23)
 import { bench } from './bench.ts';
 import { fuzz } from './fuzz.ts';
 import { replayCommand } from './replay.ts';
@@ -14,7 +15,8 @@ const USAGE = `usage:
   tf watch <main.tex> [--once] [--quiet]
   tf replay <script.json> [--real] [--check both|step|settled|none] [--json out.json]
   tf bench <main.tex> [--file <file>] [--at <0..1>] [--keys <n>] [--interval <ms>] [--json out.json]
-  tf fuzz <dir> <main> [--edits <n>] [--per <n>] [--seed <n>] [--check both|step|settled] [--convergent] [--no-minimize]`;
+  tf fuzz <dir> <main> [--edits <n>] [--per <n>] [--seed <n>] [--check both|step|settled] [--convergent] [--no-minimize]
+  tf mcp --project <dir> [--user-data <dir>] [--resources <dir>]`;
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -27,6 +29,9 @@ export async function main(argv: string[]): Promise<number> {
       return bench(rest);
     case 'fuzz':
       return fuzz(rest);
+    case 'mcp':
+      // the MCP server (docs/23-mcp.md), loaded only when asked for: it brings MuPDF and the app's project code
+      return (await import('@texforge/app/mcp')).mcp(rest);
     default:
       console.error(USAGE);
       return cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 2;

@@ -7,7 +7,7 @@
  * program or write outside the project.
  */
 
-import type { BuildSettings, EngineName, FileId, SessionMessage } from '@texforge/protocol';
+import type { BuildSettings, DocumentEngine as EngineName, FileId, SessionMessage } from '@texforge/protocol';
 
 import type { ReplaceRequest, SearchRequest, SearchResponse } from './project-search.ts';
 
@@ -116,6 +116,11 @@ export interface SessionView {
   active: FileId | null;
   preview?: PreviewPlace;
   folders?: string[];
+  /**
+   * The tabs whose text has changes not saved: not used to restore, but read by the MCP server's
+   * `list_tabs` (mcp/app-link.ts), which sees the files on disk only.
+   */
+  unsaved?: FileId[];
 }
 
 /** What the last session's pages were typeset as: they are shown again only for the same (renderer/last-pages.ts). */

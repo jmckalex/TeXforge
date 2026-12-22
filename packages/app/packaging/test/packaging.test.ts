@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
@@ -24,7 +24,8 @@ import { runSecret } from '../macos.ts';
 import { ICONSET } from '../make-icon.ts';
 import { generateNotices, noticesFile } from '../notices.ts';
 import { parseArgs, takeAppleCredentials } from '../package.ts';
-import { forbidden, stagedPackageJson } from '../stage.ts';
+import { forbidden, REQUIRED_APP_FILES, stagedPackageJson } from '../stage.ts';
+import { MCP_LAUNCHER, stageOneResources } from '../resources.ts';
 
 const plistJson = (file: string): Record<string, unknown> => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' })) as Record<string, unknown>;
 
@@ -78,7 +79,7 @@ describe('arguments and credentials', () => {
 
   test('TEXFORGE_PACKAGE_VERSION overrides the release version and must be a semantic version', () => {
     assert.equal(packageVersion({}), RELEASE_VERSION);
-    assert.equal(RELEASE_VERSION, '0.7.4');
+    assert.equal(RELEASE_VERSION, '0.8.0');
     assert.equal(packageVersion({ TEXFORGE_PACKAGE_VERSION: '0.1.1-dev.3' }), '0.1.1-dev.3');
     assert.throws(() => packageVersion({ TEXFORGE_PACKAGE_VERSION: 'latest' }), /not a semantic version/);
   });
@@ -147,7 +148,7 @@ describe('the packaged core resources and the fuses', () => {
     const dir = lockResources(env, '/Applications/TeXforge.app/Contents/Resources');
     assert.equal(dir, '/Applications/TeXforge.app/Contents/Resources/tex');
     assert.deepEqual(env, { HOME: '/Users/x', TEXFORGE_DATA_DIR: '/d', TEXFORGE_WARM_UP: '0', TEXFORGE_RESOURCES_DIR: dir });
-    for (const k of ['TEXFORGE_RESOURCES_DIR', 'TEXFORGE_ENGINE_DIR', 'TEXFORGE_TEXDIST_DIR', 'MPTIKZ_DIR', 'TEXFORGE_TEXMF']) assert.ok((RESOURCE_OVERRIDES as readonly string[]).includes(k), k);
+    for (const k of ['TEXFORGE_RESOURCES_DIR', 'TEXFORGE_ENGINE_DIR', 'TEXFORGE_TEXDIST_DIR', 'MPTIKZ_DIR', 'TEXFORGE_TEXMF', 'TEXFORGE_CHKTEX_DIR']) assert.ok((RESOURCE_OVERRIDES as readonly string[]).includes(k), k);
   });
 
   test('the release guard: a debugging switch is refused unless the inspect fuse is on', () => {
@@ -206,6 +207,35 @@ describe('staging rules', () => {
   });
 });
 
+describe('the MCP server’s launcher (docs/23-mcp.md)', () => {
+  test('staged as Resources/bin/texforge-mcp; the server’s bundle and MuPDF’s wasm are required files', () => {
+    const r = stageOneResources().find((x) => x.to === `bin/${MCP_LAUNCHER}`);
+    assert.ok(r && existsSync(r.from), 'staged from packaging/bin');
+    for (const f of ['out/mcp.mjs', 'out/mupdf-wasm.wasm', 'out/chktex-worker.cjs']) assert.ok(REQUIRED_APP_FILES.includes(f), f);
+  });
+
+  test('it starts the app’s own binary with TEXFORGE_MCP=1 and its arguments, nothing loosened, through a link too', () => {
+    const src = stageOneResources().find((x) => x.to === `bin/${MCP_LAUNCHER}`)!.from;
+    const text = readFileSync(src, 'utf8');
+    assert.ok(!/RUN_AS_NODE=1|--no-sandbox|--inspect|remote-debugging|NODE_OPTIONS/.test(text), 'nothing that a fuse or the release guard keeps off');
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'texforge-launcher-'));
+    try {
+      const app = path.join(tmp, `${PRODUCT_NAME}.app`, 'Contents');
+      execFileSync('mkdir', ['-p', path.join(app, 'Resources', 'bin'), path.join(app, 'MacOS')]);
+      execFileSync('cp', ['-p', src, path.join(app, 'Resources', 'bin', MCP_LAUNCHER)]);
+      // a stand-in for the app's binary: says what it was given
+      const fake = path.join(app, 'MacOS', PRODUCT_NAME);
+      writeFileSync(fake, '#!/bin/sh\necho "MCP=$TEXFORGE_MCP RAN=${ELECTRON_RUN_AS_NODE-unset} $*"\n', { mode: 0o755 });
+      const run = (file: string): string => execFileSync(file, ['--project', '/a b'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' } }).trim();
+      assert.equal(run(path.join(app, 'Resources', 'bin', MCP_LAUNCHER)), 'MCP=1 RAN=unset --project /a b');
+      symlinkSync(path.join(app, 'Resources', 'bin', MCP_LAUNCHER), path.join(tmp, 'texforge-mcp'));
+      assert.equal(run(path.join(tmp, 'texforge-mcp')), 'MCP=1 RAN=unset --project /a b');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('icon', () => {
   test('icon.icns holds all ten images, from the SVG sources kept beside it', () => {
     assert.ok(existsSync(path.join(buildResourcesDir, 'icon.svg')) && existsSync(path.join(buildResourcesDir, 'icon-small.svg')));
@@ -233,7 +263,7 @@ describe('licences', () => {
   test('NOTICES is up to date and names every component that ships or will ship', async () => {
     const text = await generateNotices();
     assert.equal(readFileSync(noticesFile, 'utf8'), text, 'NOTICES is out of date: npm run notices -w @texforge/app');
-    for (const name of ['Electron 44', 'LICENSES.chromium.html', 'MuPDF', '@codemirror/view', '@lezer/common', 'smol-toml', 'Material Icon Theme', 'pdfTeX', 'LuaTeX', 'kpathsea', 'BibTeX', 'makeindex', 'MakeIndex Distribution Notice', 'dvips(k) 2025.1', 'the Dvips copyright', 'Metafont 2.71828182', 'GFtoPK 2.4', 'modes.mf', 'Ghostscript 10.08.0', 'Artifex Software', 'GNU GENERAL PUBLIC LICENSE\n                       Version 2', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1', '7b. biblify', 'https://github.com/jmckalex/biblify', 'engines/patches/biblify/', 'This is biblify, compatible with', 'reads them from the citation-style-language package', 'GNU GENERAL PUBLIC LICENSE\n                       Version 3', 'Rust crates compiled into this module']) {
+    for (const name of ['Electron 44', 'LICENSES.chromium.html', 'MuPDF', '@codemirror/view', '@lezer/common', 'smol-toml', 'Material Icon Theme', 'pdfTeX', 'LuaTeX', 'kpathsea', 'BibTeX', 'makeindex', 'MakeIndex Distribution Notice', 'dvips(k) 2025.1', 'the Dvips copyright', 'Metafont 2.71828182', 'GFtoPK 2.4', 'modes.mf', 'Ghostscript 10.08.0', 'Artifex Software', 'GNU GENERAL PUBLIC LICENSE\n                       Version 2', 'GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1', '7b. biblify', 'https://github.com/jmckalex/biblify', 'engines/patches/biblify/', 'This is biblify, compatible with', 'reads them from the citation-style-language package', 'GNU GENERAL PUBLIC LICENSE\n                       Version 3', 'Rust crates compiled into this module', '7d. ChkTeX', 'chktex-1.7.9.tar.gz', 'engines/src/chktex/']) {
       assert.ok(text.includes(name), `NOTICES names ${JSON.stringify(name)}`);
     }
   });

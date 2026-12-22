@@ -35,10 +35,16 @@ import type { EngineOptions } from '../src/index.ts';
 import { CNF, ENV, MPTIKZ, ROOT, SDE, TEXMF, sha } from './helpers.ts';
 import type { Files, Outputs } from './helpers.ts';
 
-export const STOCK_LUATEX = path.join(MPTIKZ, 'dist/luatex.mjs');
+/**
+ * The build these tests run: tfluatex, or with TEXFORGE_LUATEX_BUILD=luahbtex tfluahbtex (LuaHBTeX,
+ * the same patches), against mp-tikz-wasm's stock luahbtex.wasm (MPTIKZ_DIR: a built checkout of
+ * its branch luahbtex-2) and with its own cache tree, engines/dist/luahbtex-var.
+ */
+export const LUA_BUILD: 'luatex' | 'luahbtex' = process.env.TEXFORGE_LUATEX_BUILD === 'luahbtex' ? 'luahbtex' : 'luatex';
+export const STOCK_LUATEX = path.join(MPTIKZ, `dist/${LUA_BUILD}.mjs`);
 let stockModule: Promise<WebAssembly.Module> | undefined;
-export const LUAVAR = process.env.TEXFORGE_LUATEX_VAR ?? path.join(ROOT, 'engines/dist/luatex-var');
-export const haveLuaEngine = fs.existsSync(path.join(defaultEngineDir(), 'tfluatex.wasm'));
+export const LUAVAR = process.env.TEXFORGE_LUATEX_VAR ?? path.join(ROOT, `engines/dist/${LUA_BUILD}-var`);
+export const haveLuaEngine = fs.existsSync(path.join(defaultEngineDir(), `tf${LUA_BUILD}.wasm`));
 export const haveLuaReference = fs.existsSync(STOCK_LUATEX) && fs.existsSync(path.join(TEXMF, 'tex/latex/tex-ini-files/lualatex.ini'));
 
 /** LuaLaTeX on `job`.tex. --utc: local time is UTC, as with TfMode.CLOCK; the stock run needs it to match. */
@@ -366,7 +372,7 @@ export function newLuaFs(files: Files, opts: LuaFsOptions = {}): DirFs {
 }
 
 export async function newLuaEngine(dfs: DirFs, opts: Partial<EngineOptions> = {}): Promise<Engine> {
-  return Engine.create({ kind: 'luatex', fs: dfs, env: LUA_ENV, now: SDE, ...opts });
+  return Engine.create({ kind: 'luatex', build: LUA_BUILD, fs: dfs, env: LUA_ENV, now: SDE, ...opts });
 }
 
 /** What a run wrote under /v (DirFs's overlay), by path relative to /v. */
@@ -491,7 +497,7 @@ export function gcNow(): void {
  * tfluatex build: the format, then luaotfload's cache, seeded until stable. Returns its manifest.
  */
 export async function ensureLuaVar(log: (s: string) => void = () => {}): Promise<LuaVarManifest> {
-  const engineId = createHash('sha256').update(fs.readFileSync(path.join(defaultEngineDir(), 'tfluatex.wasm'))).digest('hex');
+  const engineId = createHash('sha256').update(fs.readFileSync(path.join(defaultEngineDir(), `tf${LUA_BUILD}.wasm`))).digest('hex');
   const manifestPath = path.join(LUAVAR, MANIFEST);
   if (fs.existsSync(manifestPath)) {
     const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as LuaVarManifest;

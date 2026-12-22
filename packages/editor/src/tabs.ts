@@ -16,6 +16,11 @@ import type { FileId } from '@texforge/protocol';
 export interface TabInfo {
   file: FileId;
   dirty: boolean;
+  /**
+   * A read-only tab (a file of the TeX installation, pane.ts `openReadOnly`): marked with a lock,
+   * labelled `label`, its tooltip `title`; never dirty.
+   */
+  readOnly?: { label: string; title: string };
 }
 
 export interface TabStripHost {
@@ -119,15 +124,17 @@ export class TabStrip {
 
   /** Draw the tabs (cheap when only the dirty marks or the active tab changed). */
   render(tabs: readonly TabInfo[], active: FileId | null): void {
-    const files = tabs.map((t) => t.file);
-    const labels = tabLabels(files);
-    const key = files.map((f, i) => `${f}\u0000${labels[i]!.dir}`).join('\u0001');
+    // a read-only tab's label is its own; the others tell each other apart by their folders
+    const own = tabs.filter((t) => !t.readOnly).map((t) => t.file);
+    const ownLabels = tabLabels(own);
+    const labels = tabs.map((t): TabLabel => (t.readOnly ? { name: t.readOnly.label, dir: '' } : ownLabels[own.indexOf(t.file)]!));
+    const key = tabs.map((t, i) => `${t.file}\u0000${labels[i]!.dir}\u0000${t.readOnly ? 'ro' : ''}`).join('\u0001');
     const focused = this.element.contains(this.#doc.activeElement);
     if (key !== this.#key) {
       this.#key = key;
       const old = this.#tabs;
       this.#tabs = new Map();
-      files.forEach((f, i) => this.#tabs.set(f, this.#make(f, labels[i]!, old.get(f))));
+      tabs.forEach((t, i) => this.#tabs.set(t.file, this.#make(t.file, labels[i]!, old.get(t.file), t.readOnly !== undefined)));
       for (const [f, t] of old) if (!this.#tabs.has(f)) t.remove();
       this.element.replaceChildren(...this.#tabs.values(), this.#empty);
     }
@@ -138,6 +145,11 @@ export class TabStrip {
       el.setAttribute('aria-selected', String(on));
       el.tabIndex = on || (active === null && t === tabs[0]) ? 0 : -1;
       el.dataset['dirty'] = String(t.dirty);
+      if (t.readOnly) {
+        el.title = t.readOnly.title;
+        el.setAttribute('aria-label', `${el.dataset['label']}, read-only`);
+        continue;
+      }
       el.title = t.dirty ? `${t.file} (unsaved changes)` : t.file;
       el.setAttribute('aria-label', `${el.dataset['label']}${t.dirty ? ', unsaved changes' : ''}`);
     }
@@ -154,7 +166,7 @@ export class TabStrip {
     return file === null ? null : (this.#tabs.get(file)?.id ?? null);
   }
 
-  #make(file: FileId, label: TabLabel, reuse: HTMLElement | undefined): HTMLElement {
+  #make(file: FileId, label: TabLabel, reuse: HTMLElement | undefined, readOnly: boolean): HTMLElement {
     const doc = this.#doc;
     const tab = reuse ?? doc.createElement('div');
     tab.className = 'ed-tab';
@@ -162,9 +174,17 @@ export class TabStrip {
     tab.dataset['testid'] = 'editor-tab';
     tab.dataset['file'] = file;
     tab.dataset['label'] = `${label.dir}${label.name}`;
+    tab.dataset['readOnly'] = String(readOnly);
     if (!tab.id) tab.id = `ed-tab-${++this.#ids}`;
     const text = doc.createElement('span');
     text.className = 'ed-tab-label';
+    if (readOnly) {
+      // a lock before the name (drawn by the style sheet; the tab's label says "read-only")
+      const lock = doc.createElement('span');
+      lock.className = 'ed-tab-lock';
+      lock.setAttribute('aria-hidden', 'true');
+      text.append(lock);
+    }
     if (label.dir) {
       const dir = doc.createElement('span');
       dir.className = 'ed-tab-dir';

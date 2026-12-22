@@ -103,9 +103,9 @@ describe('engine', () => {
   });
 
   it('warns about an engine it does not know', async () => {
-    const d = await detectMainAndEngine(project({ 'a.tex': '% !TeX program = context\n' + doc() }));
+    const d = await detectMainAndEngine(project({ 'a.tex': '% !TeX program = optex\n' + doc() }));
     expect(d.engine).toBe('pdflatex');
-    expect(d.warnings[0]).toMatch(/context.*not supported/);
+    expect(d.warnings[0]).toMatch(/optex.*not supported/);
   });
 
   it('XeLaTeX, asked for or needed by the preamble, is XeLaTeX; fontspec alone is LuaLaTeX', async () => {

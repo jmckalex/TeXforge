@@ -28,6 +28,23 @@ export const APP_COMMANDS: Command[] = [
     detail: 'What to put in a bug report, for you to read, change, copy or open on GitHub',
   },
   {
+    // a package's manual from the TeX installation (main/package-docs.ts): a window with a field
+    id: 'help.package-docs',
+    title: 'Package Documentation…',
+    run: 'main',
+    menu: { menu: 'Help', group: 'help' },
+    project: false,
+    detail: 'A package’s manual from the TeX installation, in a window of its own',
+  },
+  {
+    // the name under the cursor: \usepackage{siunitx}, \documentclass{…} (editor/src/package-docs.ts)
+    id: 'help.package-docs-at-cursor',
+    title: 'Documentation for Package at Cursor',
+    run: 'window',
+    menu: { menu: 'Help', group: 'help' },
+    detail: 'The manual of the package or class named where the cursor is, as in \\usepackage{siunitx}',
+  },
+  {
     id: 'app.command-palette',
     title: 'Command Palette…',
     run: 'window',
@@ -85,6 +102,15 @@ export const APP_COMMANDS: Command[] = [
     key: 'Mod-.',
     menu: { menu: 'Typeset', group: 'log' },
     detail: 'The fix TeXforge offers for the error on the cursor’s line',
+  },
+  {
+    // a file of the TeX installation in a read-only tab (main/tex-files.ts): a field that completes
+    // package and class names, and takes any file by its full name (renderer/tex-file-picker.ts)
+    id: 'file.open-tex-file',
+    title: 'Open TeX Installation File…',
+    run: 'window',
+    menu: { menu: 'File', after: 'open-recent' },
+    detail: 'A package, class or other file of the TeX installation, read-only, in a tab of the editor',
   },
   {
     id: 'file.close-tab',

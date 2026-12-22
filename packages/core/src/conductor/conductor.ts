@@ -193,6 +193,12 @@ export interface ConductorOptions {
    * stepped here; their landings applied as changes are; nothing settles while one is pending.
    */
   figures?: FigureWork | null;
+  /**
+   * Files converted by the built-in epstopdf (graphics/eps-convert.ts): the outputs a change to
+   * their EPS files makes stale, taken out of the generation with the change (held, so that the
+   * run asks for them again rather than reading a copy in the project folder).
+   */
+  conversions?: { staleBy(files: readonly string[], has: (path: string) => boolean): string[] } | null;
 }
 
 interface Target {
@@ -388,6 +394,18 @@ export function missingAdvice(message: string, missing: string | null, miktexPac
   return missingPackage(message, missing, miktexPackage)?.advice ?? null;
 }
 
+/**
+ * A file of the TeX trees by its path in its tree (`/t/3/tex/latex/foo/foo.sty` →
+ * `tex/latex/foo/foo.sty`; the trees are mounted at `/t/<n>`, host/tree.ts), or null.
+ */
+export function treeFileOf(enginePath: string | null | undefined): string | null {
+  if (!enginePath?.startsWith('/t/')) return null;
+  const rest = enginePath.slice(3);
+  const slash = rest.indexOf('/');
+  const rel = slash > 0 ? rest.slice(slash + 1) : '';
+  return rel && !rel.split('/').some((s) => s === '' || s === '.' || s === '..') ? rel : null;
+}
+
 export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined, miktexPackage?: (name: string) => string | null): Diagnostic {
   if (d.kind === 'outside') return { severity: 'warning', kind: 'file', message: d.message, needs: 'outside-file', path: d.path ?? '', page: d.page, order: d.order };
   if (d.kind === 'shell') return { severity: 'warning', kind: 'tool', message: d.message, ...(d.needs ? { needs: d.needs } : {}), page: d.page, order: d.order };
@@ -419,6 +437,9 @@ export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | u
     out.file = d.path.slice(3);
     const v = versionOf(out.file);
     if (v !== undefined) out.version = v;
+  } else {
+    const t = treeFileOf(d.path);
+    if (t) out.treeFile = t;
   }
   if (d.line > 0) out.line = d.line;
   if (d.lineTo !== undefined && d.lineTo > 0) out.lineTo = d.lineTo;
@@ -508,7 +529,7 @@ export class Conductor {
     takes: { boot: 0, preamble: 0, page: 0, time: 0, line: 0, edit: 0 } as Record<CheckpointKind, number>,
   };
 
-  readonly #o: Required<Omit<ConductorOptions, 'host' | 'emit' | 'delivered' | 'repositioning' | 'epoch' | 'auxUseCapacity' | 'dvi' | 'fonts' | 'faces' | 'figures'>>;
+  readonly #o: Required<Omit<ConductorOptions, 'host' | 'emit' | 'delivered' | 'repositioning' | 'epoch' | 'auxUseCapacity' | 'dvi' | 'fonts' | 'faces' | 'figures' | 'conversions'>>;
   readonly #emit: ConductorOptions['emit'];
   readonly #delivered: ConductorOptions['delivered'];
   readonly #repositioning: ConductorOptions['repositioning'];
@@ -634,6 +655,8 @@ export class Conductor {
   #afterFonts: (() => void) | null = null;
   /** TikZ's figures (figure-work.ts). */
   readonly #figures: FigureWork | null;
+  /** The built-in epstopdf's outputs (eps-convert.ts). */
+  readonly #conversions: ConductorOptions['conversions'];
 
   constructor(o: ConductorOptions) {
     this.host = o.host;
@@ -674,6 +697,7 @@ export class Conductor {
     this.#fonts = o.fonts ?? null;
     this.#faces = o.faces ?? null;
     this.#figures = o.figures ?? null;
+    this.#conversions = o.conversions ?? null;
     if (this.host.preview && this.host.output === 'dvi' && !this.#dvi) throw new Error('the latex route needs a page converter in preview mode');
   }
 
@@ -1101,6 +1125,12 @@ export class Conductor {
       const dropped = this.#figures?.droppedBy(changes, host.vfs.generation) ?? [];
       if (disk.length > 0 && this.#figures) dropped.push(...this.#figures.droppedOnDisk(disk, host.vfs.generation, (f) => host.vfs.project.disk.source.read(f)));
       if (dropped.length > 0) inv = host.vfs.promote(host.vfs.generation.without(dropped));
+      // An EPS file changed: its PDF from the built-in epstopdf leaves the generation, held.
+      const stale = this.#conversions?.staleBy([...new Set([...changes.map((c) => c.file), ...disk])], (p) => {
+        const gen = host.vfs.generation;
+        return gen.has(p) || (!gen.everHeld(p) && host.vfs.project.disk.source.stat(p.slice(3))?.kind === 'file');
+      });
+      if (stale && stale.length > 0) inv = host.vfs.promote(host.vfs.generation.withChanges(stale.map((p) => [p, null] as const)));
       const outside = batches.flatMap((b) => b.outside ?? []);
       if (outside.length > 0) inv = host.outsideChanged(outside);
       // TikZ figures: a change stops the jobs given the world as it was; an answer ready sends

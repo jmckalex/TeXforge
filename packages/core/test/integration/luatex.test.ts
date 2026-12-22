@@ -14,7 +14,7 @@ import path from 'node:path';
 import * as mupdf from 'mupdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PdfObjectsOutput } from '../../src/objects/index.ts';
-import { REPO_ROOT } from '../../src/host/tree.ts';
+import { REPO_ROOT, formatBuild } from '../../src/host/tree.ts';
 import { LUA_LOCK_WAIT_MS, lockLuaTests, unlockLuaTests } from '../../../engine-wasm/test/luatex-helpers.ts';
 import { bundleDoc, NOW, openSession, pageText, pixmap, same, which } from './session-driver.ts';
 import type { Opened } from './session-driver.ts';
@@ -191,7 +191,7 @@ async function coldCopy(faces: RegExp): Promise<string> {
   const { defaultResources } = await import('../../src/host/resources.ts');
   const r = defaultResources();
   const d = await resolveDistribution({ kinds: ['lualatex'] });
-  const seeded = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, 'luatex') });
+  const seeded = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, formatBuild('lualatex')) });
   const dir = fs.mkdtempSync(path.join(scratch, 'luavar-'));
   fs.cpSync(seeded, dir, { recursive: true });
   const otl = path.join(dir, 'texmf-var/luatex-cache/generic/fonts/otl');
@@ -273,7 +273,7 @@ describe('a face not yet cached while another window is open (conductor/face-wor
     const { defaultResources } = await import('../../src/host/resources.ts');
     const r = defaultResources();
     const d = await resolveDistribution({ kinds: ['lualatex'] });
-    const tree = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, 'luatex') });
+    const tree = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, formatBuild('lualatex')) });
     const otl = path.join(tree, 'texmf-var/luatex-cache/generic/fonts/otl');
     const forget = () => {
       for (const f of fs.existsSync(otl) ? fs.readdirSync(otl) : []) if (/^fandolsong-regular\./.test(f)) fs.rmSync(path.join(otl, f));
@@ -331,7 +331,7 @@ describe('a face not yet cached while another window is open (conductor/face-wor
     const { defaultResources } = await import('../../src/host/resources.ts');
     const r = defaultResources();
     const d = await resolveDistribution({ kinds: ['lualatex'] });
-    const tree = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, 'luatex') });
+    const tree = await ensureLuaVar({ resources: r, tree: d.tree, buildId: engineBuildId(r.engineDir, formatBuild('lualatex')) });
     const otl = path.join(tree, 'texmf-var/luatex-cache/generic/fonts/otl');
     for (const f of fs.existsSync(otl) ? fs.readdirSync(otl) : []) if (/^fandolsong-regular\./.test(f)) fs.rmSync(path.join(otl, f));
     const dir = path.join(scratch, 'face-steps');

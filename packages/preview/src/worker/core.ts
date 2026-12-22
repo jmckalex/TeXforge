@@ -9,7 +9,8 @@
  * cannot change a stale page that is still displayed.
  *
  * `pdf-objects` pages go to the live document. `pdf-file` pages (a whole PDF and a page number,
- * what the session sends until the engine's preview back end exists) get a document each.
+ * what the session sends until the engine's preview back end exists) get a document each, unless
+ * they name a PDF sent once as a `file` (a manual in the documentation window): those share it.
  */
 import * as mupdf from 'mupdf';
 import type { Page } from '@texforge/protocol';
@@ -44,6 +45,13 @@ interface FilePage {
   page: Page;
   doc: mupdf.Document;
   mu: mupdf.Page;
+  /** The shared PDF's id: its document is not this page's to destroy. */
+  shared?: number;
+}
+
+interface SharedFile {
+  bytes: Uint8Array;
+  doc: mupdf.Document | null;
 }
 
 export interface RenderOutcome<T> {
@@ -56,6 +64,8 @@ export class RasterCore {
   readonly rasteriser = new MupdfRasteriser({ strategy: 'live' });
   readonly #versions = new Map<number, number>();
   readonly #files = new Map<number, FilePage>();
+  /** PDFs sent once (`file`), by id, opened at their first page. */
+  readonly #shared = new Map<number, SharedFile>();
   #queue: Job[] = [];
   #dropped: number[] = [];
 
@@ -65,9 +75,21 @@ export class RasterCore {
         this.rasteriser.setResources(m.epoch, m.objects);
         break;
       case 'page':
-        this.#setPage(m.index, m.version, m.page);
+        this.#setPage(m.index, m.version, m.page, m.file);
         if (m.render) this.#enqueue({ kind: 'render', req: m.render, sentAt: m.sentAt });
         break;
+      case 'file':
+        if (!this.#shared.has(m.id)) this.#shared.set(m.id, { bytes: m.bytes, doc: null });
+        break;
+      case 'forget-file': {
+        const f = this.#shared.get(m.id);
+        if (!f) break;
+        // a page still naming it (a message out of order) keeps it
+        if ([...this.#files.values()].some((p) => p.shared === m.id)) break;
+        f.doc?.destroy();
+        this.#shared.delete(m.id);
+        break;
+      }
       case 'render':
         for (const req of m.requests) this.#enqueue({ kind: 'render', req });
         break;
@@ -167,13 +189,20 @@ export class RasterCore {
     return performance.now() - t0;
   }
 
+  /** How many shared PDFs are held, and how many of them are open (tests). */
+  sharedFiles(): { held: number; open: number } {
+    return { held: this.#shared.size, open: [...this.#shared.values()].filter((f) => f.doc !== null).length };
+  }
+
   dispose(): void {
     for (const i of [...this.#files.keys()]) this.#drop(i);
+    for (const f of this.#shared.values()) f.doc?.destroy();
+    this.#shared.clear();
     this.rasteriser.dispose();
     this.#queue = [];
   }
 
-  #setPage(index: number, version: number, page: Page): void {
+  #setPage(index: number, version: number, page: Page, file?: number): void {
     const kind = page.output.kind;
     if (kind === 'pdf-objects') {
       this.#dropFile(index);
@@ -182,8 +211,15 @@ export class RasterCore {
       if (this.#versions.has(index)) this.rasteriser.drop(index);
       this.#dropFile(index);
       const out = page.output as Extract<Page['output'], { kind: 'pdf-file' }>;
-      const doc = mupdf.Document.openDocument(out.bytes, 'application/pdf');
-      this.#files.set(index, { page, doc, mu: doc.loadPage(out.pageInFile) });
+      const shared = file === undefined ? undefined : this.#shared.get(file);
+      if (file !== undefined && !shared) throw new Error(`raster worker: page ${index} names PDF ${file}, which was not sent`);
+      if (shared) {
+        shared.doc ??= mupdf.Document.openDocument(shared.bytes, 'application/pdf');
+        this.#files.set(index, { page, doc: shared.doc, mu: shared.doc.loadPage(out.pageInFile), shared: file });
+      } else {
+        const doc = mupdf.Document.openDocument(out.bytes, 'application/pdf');
+        this.#files.set(index, { page, doc, mu: doc.loadPage(out.pageInFile) });
+      }
     } else throw new Error(`raster worker: page ${index} is ${kind}, which the viewer draws itself`);
     this.#versions.set(index, version);
     // Queued jobs for older versions of this page are of no use any more.
@@ -218,7 +254,7 @@ export class RasterCore {
     const f = this.#files.get(index);
     if (!f) return;
     f.mu.destroy();
-    f.doc.destroy();
+    if (f.shared === undefined) f.doc.destroy();
     this.#files.delete(index);
   }
 

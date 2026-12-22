@@ -1,0 +1,37 @@
+This is METAFONT, Version 2.71828182 (preloaded base=mf 2025.1.1)  22 DEC 2026 12:00
+**\mode:=proof; nonstopmode; input fixture.mf; end
+(fixture.mf
+The letter A [65] [66]
+(a-rather-long-file-name-for-a-test-of-the-wrapping-of-the-log.mf [67])
+a message, long enough that Metafont gives it a line of its own [68]
+>> x9
+! Undefined x coordinate has been replaced by 0.
+<to be read again> 
+                   {
+--->{
+     curl1}..{curl1}
+l.8 beginchar("E",em#,cap#,0); draw (z9--
+                                         (1,2)); fill unitsquare xscaled w y...
+I need a `known' x value for this part of the path.
+The value I found (see above) was no good;
+so I'll try to keep going by using zero instead.
+(Chapter 27 of The METAFONTbook explains that
+you might want to type `I ???' now.)
+
+>> y9
+! Undefined y coordinate has been replaced by 0.
+<to be read again> 
+                   {
+--->{
+     curl1}..{curl1}
+l.8 beginchar("E",em#,cap#,0); draw (z9--
+                                         (1,2)); fill unitsquare xscaled w y...
+I need a `known' y value for this part of the path.
+The value I found (see above) was no good;
+so I'll try to keep going by using zero instead.
+(Chapter 27 of The METAFONTbook explains that
+you might want to type `I ???' now.)
+
+[69] [70] [71] [72] [73] [74] [75] [76] [77] [78] [79] [80] [81] [82] [83]
+[90] )
+Output written on fixture.2602gf (20 characters, 23744 bytes).

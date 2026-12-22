@@ -58,8 +58,8 @@ import type { StoreMark, StoreSave } from '../objects/store.ts';
 import { SyncSplitter } from '../sync/synctex.ts';
 import type { SyncMark, SyncSave } from '../sync/synctex.ts';
 import type { RerunSave } from '../generation/rerun.ts';
-import type { EngineKind, FormatKind, OutputKind, TexTree } from './tree.ts';
-import { engineArgs, formatEngine, formatOutput, texEnvironment } from './tree.ts';
+import type { EngineBuild, EngineKind, FormatKind, OutputKind, TexTree } from './tree.ts';
+import { engineArgs, formatBuild, formatEngine, formatOutput, texEnvironment } from './tree.ts';
 import { fontconfigView } from './xetex-var.ts';
 import { FONT_REQUEST_DIR } from '@texforge/texdist';
 import { lastBitmapAsked, metafontFailure, metafontMessage, missingFontOf, nativeCommand, pkRequestOf } from './metafont.ts';
@@ -82,8 +82,10 @@ export interface HostedEngineOptions {
   mode: number;
   /** Where the engine's `.mjs` and `.wasm` are (SessionResources.engineDir). */
   engineDir: string;
-  /** Which engine build: `tf<kind>.{mjs,wasm}`. */
+  /** Which engine. */
   kind: EngineKind;
+  /** Which build of it: `tf<build>.{mjs,wasm}` (tree.ts `formatBuild`). Default: the kind's own. */
+  build?: EngineBuild;
   /** Where the VFS is mounted and the working directory (default /p, /t, /v, /tmp; /p). */
   mounts?: string[];
   /** The directories from a mount point down to `cwd`, `cwd` last (OutsideAccess.engineLayout). */
@@ -97,7 +99,7 @@ export interface HostedEngineOptions {
 export type EngineFactory = (o: HostedEngineOptions) => Promise<EngineInstance>;
 
 export const wasmEngine: EngineFactory = (o) =>
-  Engine.create({ kind: o.kind, fs: o.fs, events: o.events, now: o.now, env: o.env, mode: o.mode, engineDir: o.engineDir, ...(o.mounts ? { mounts: o.mounts } : {}), ...(o.way ? { way: o.way } : {}), ...(o.cwd ? { cwd: o.cwd } : {}), ...(o.print ? { print: o.print, printErr: o.print } : {}) });
+  Engine.create({ kind: o.kind, ...(o.build ? { build: o.build } : {}), fs: o.fs, events: o.events, now: o.now, env: o.env, mode: o.mode, engineDir: o.engineDir, ...(o.mounts ? { mounts: o.mounts } : {}), ...(o.way ? { way: o.way } : {}), ...(o.cwd ? { cwd: o.cwd } : {}), ...(o.print ? { print: o.print, printErr: o.print } : {}) });
 
 /**
  * The poll watchdog's default limit, by engine (`EngineHostOptions.pollLimit`). pdfTeX polls every
@@ -107,7 +109,7 @@ export const wasmEngine: EngineFactory = (o) =>
  * take (1,025 polls; handover/engine-luatex.md). XeTeX polls as pdfTeX does; fontconfig's scan of
  * a font folder is one call without polls, and so never counts.
  */
-export const POLL_LIMIT: Record<EngineKind, number> = { pdftex: 120_000, luatex: 20_000, xetex: 120_000 };
+export const POLL_LIMIT: Record<EngineKind, number> = { pdftex: 120_000, luatex: 20_000, xetex: 120_000, luametatex: 20_000 };
 
 /**
  * Where luaotfload finds its configuration (luaotfload.conf, `[db] scan-local = false`): in the
@@ -292,11 +294,19 @@ export interface EngineHostOptions {
   figureOf?: { jobname: string; interaction?: string; haltOnError?: boolean };
   /** `tf.now`, seconds since 1970. */
   now: number;
-  /** The trees, with the format named by `format` among their `formats`. */
+  /** The trees, with the format named by `format` among their `formats` (unless `run` is given). */
   tree: TexTree;
   /**
-   * 'latex' (pdfLaTeX, the default), 'plain' (pdfTeX with e-TeX's format) or 'lualatex' (LuaLaTeX:
-   * tfluatex, which also wants `cache`).
+   * A run that is not of a format of the trees: ConTeXt LMTX's (context-live.ts), whose format
+   * and Lua start-up are in its cache tree. The engine, and its arguments (the program's name
+   * not among them); the environment is then `env` alone (and HOME for files outside).
+   * `generatedExtensions`: added to the VFS's (vfs.ts `generatedExtensions`).
+   */
+  run?: { kind: EngineKind; args: string[]; generatedExtensions?: string[] };
+  /**
+   * 'latex' (pdfLaTeX, the default), 'plain' (pdfTeX with e-TeX's format), 'lualatex' (LuaLaTeX:
+   * tfluahbtex) or 'luatex' (plain LuaTeX: tfluatex), both of which also want `cache`; and XeTeX's
+   * and the `latex` route's (tree.ts `FormatKind`).
    */
   format?: FormatKind;
   /**
@@ -370,8 +380,10 @@ export class EngineHost {
   readonly pdfPath: string;
   readonly args: string[];
   readonly preview: boolean;
-  /** Which engine build runs the format. */
+  /** Which engine runs the format. */
   readonly kind: EngineKind;
+  /** The engine build (`tf<build>.wasm`): LuaLaTeX's is LuaHBTeX (tree.ts `formatBuild`). */
+  readonly build: EngineBuild;
   /** What the engine writes: PDF, XeTeX's XDV, or DVI (the `latex` route). */
   readonly output: OutputKind;
   /** The DVI file (`<job>.dvi`) the `latex` route writes outside preview mode. */
@@ -413,6 +425,12 @@ export class EngineHost {
   readonly #cacheMisses = new Map<string, number>();
   /** Of those, the ones the run then wrote and has not removed again. */
   readonly #cacheBuilt = new Map<string, number>();
+  /**
+   * Paths whose building has already sent the run back once (for the life of the host). A second
+   * miss and write of the same path is not a cache being built but a document writing its own file
+   * under /v at every run; taking it again would never end.
+   */
+  readonly #cacheRebuilt = new Set<string>();
   /** A face's cache was missing and is made elsewhere (`faceMiss`): the run stops at the next poll. */
   #faceStop: { face: string; file: string | null; index: number } | null = null;
   #lastBox: [number, number, number, number] = DEFAULT_BOX;
@@ -465,19 +483,27 @@ export class EngineHost {
     this.jobname = o.jobname ?? o.main.replace(/^.*\//, '').replace(/\.tex$/, '');
     this.pdfPath = `/p/${this.jobname}.pdf`;
     this.preview = o.preview ?? true;
-    const kind = o.format ?? 'latex';
-    const format = o.tree.formats[kind];
-    if (!format) throw new Error(`EngineHost: the trees (${o.tree.label}) have no ${kind} format`);
-    this.kind = formatEngine(kind);
-    this.output = formatOutput(kind);
     this.dviPath = `/p/${this.jobname}.dvi`;
-    this.args = engineArgs(format, o.main, this.jobname, {
-      synctex: this.preview,
-      engine: this.kind,
-      dvi: this.output === 'dvi',
-      ...(o.figureOf?.interaction ? { interaction: o.figureOf.interaction } : {}),
-      ...(o.figureOf?.haltOnError ? { haltOnError: true } : {}),
-    });
+    if (o.run) {
+      this.kind = o.run.kind;
+      this.build = o.run.kind;
+      this.output = 'pdf';
+      this.args = [...o.run.args];
+    } else {
+      const kind = o.format ?? 'latex';
+      const format = o.tree.formats[kind];
+      if (!format) throw new Error(`EngineHost: the trees (${o.tree.label}) have no ${kind} format`);
+      this.kind = formatEngine(kind);
+      this.build = formatBuild(kind);
+      this.output = formatOutput(kind);
+      this.args = engineArgs(format, o.main, this.jobname, {
+        synctex: this.preview,
+        engine: this.kind,
+        dvi: this.output === 'dvi',
+        ...(o.figureOf?.interaction ? { interaction: o.figureOf.interaction } : {}),
+        ...(o.figureOf?.haltOnError ? { haltOnError: true } : {}),
+      });
+    }
     this.store = o.store ?? new PagedCheckpointStore({ zeroExcess: true, compressor: 'worker', maxColdRun: Infinity });
     this.#ownsStore = !o.store;
     if (!this.store.zeroExcess) throw new Error('EngineHost: the checkpoint store must zero memory above a smaller checkpoint (zeroExcess)');
@@ -492,6 +518,7 @@ export class EngineHost {
       clock: o.now,
       generation: o.generation,
       tools: o.tools,
+      ...(o.run?.generatedExtensions ? { generatedExtensions: o.run.generatedExtensions } : {}),
       ...(o.cache ? { cache: this.#recordCache(o.cache) } : {}),
       // Never promoted (docs/05 §6): outputs no run reads back. The log is among them: TeX looks it
       // up at boot before opening it for writing, so a generation holding it would change that
@@ -563,7 +590,7 @@ export class EngineHost {
       write: (rel, bytes) => {
         const ok = base.write(rel, bytes);
         const j = this.#cacheMisses.get(rel);
-        if (ok && j !== undefined) this.#cacheBuilt.set(rel, j);
+        if (ok && j !== undefined) this.#built(rel, j);
         return ok;
       },
       mkdir: (rel) => base.mkdir(rel),
@@ -575,10 +602,17 @@ export class EngineHost {
         const j = this.#cacheBuilt.get(from) ?? this.#cacheMisses.get(to);
         this.#cacheBuilt.delete(from);
         const ok = base.rename(from, to);
-        if (ok && j !== undefined) this.#cacheBuilt.set(to, j);
+        if (ok && j !== undefined) this.#built(to, j);
         return ok;
       },
     };
+  }
+
+  /** `rel`, missed at journal index `j`, was written: the run goes back before `j`, once per path. */
+  #built(rel: string, j: number): void {
+    if (this.#cacheRebuilt.has(rel)) return;
+    this.#cacheRebuilt.add(rel);
+    this.#cacheBuilt.set(rel, j);
   }
 
   /**
@@ -786,7 +820,7 @@ export class EngineHost {
     if (!pipe) return;
     const format = this.options.format ?? 'latex';
     const latex = format !== 'plain' && format !== 'xetex';
-    const ran = latex ? { pdftex: 'pdfLaTeX', luatex: 'LuaLaTeX', xetex: 'XeLaTeX' }[this.kind] : engineName(this.kind);
+    const ran = latex ? { pdftex: 'pdfLaTeX', luatex: 'LuaLaTeX', xetex: 'XeLaTeX', luametatex: 'ConTeXt' }[this.kind] : engineName(this.kind);
     const w = pipeInputWords(pipe, ran);
     if (r.logText === undefined) r.logText = r.message;
     r.message = w.message;
@@ -808,6 +842,7 @@ export class EngineHost {
 
   /** The engine's environment. With files outside the project, HOME is the user's: kpathsea expands `~/refs` with it. */
   #engineEnv(): Record<string, string> {
+    if (this.options.run) return { ...(this.options.outside ? { HOME: this.options.outside.home } : {}), ...this.options.env };
     return { ...texEnvironment(this.options.now, this.options.tree), ...(this.options.outside ? { HOME: this.options.outside.home } : {}), ...(this.kind === 'luatex' ? LUATEX_ENV : {}), ...this.options.env };
   }
 
@@ -822,6 +857,7 @@ export class EngineHost {
       mode: TF_MODE_DEFAULT | (this.preview ? TfMode.PREVIEW : 0),
       engineDir: this.options.engineDir ?? defaultResources().engineDir,
       kind: this.kind,
+      build: this.build,
       ...(this.#layout ?? {}),
       print: (line) => this.terminal.push(line),
     });
@@ -842,6 +878,7 @@ export class EngineHost {
       mode: TF_MODE_DEFAULT | (this.preview ? TfMode.PREVIEW : 0),
       engineDir: this.options.engineDir ?? defaultResources().engineDir,
       kind: this.kind,
+      build: this.build,
       ...(this.#layout ?? {}),
       print: print ?? (() => {}),
     });

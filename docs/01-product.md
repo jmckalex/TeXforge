@@ -153,8 +153,9 @@ packed.
 
 ## 7. In scope for the first release
 
-- pdfTeX (plain TeX, e-TeX, LaTeX) and LuaTeX (plain, LuaLaTeX with OpenType
-  fonts through luaotfload's node mode), both in PDF mode; XeTeX (plain,
+- pdfTeX (plain TeX, e-TeX, LaTeX) and LuaTeX (plain; LuaLaTeX on LuaHBTeX,
+  as in TeX Live, with OpenType fonts through luaotfload's node mode or
+  HarfBuzz), both in PDF mode; XeTeX (plain,
   XeLaTeX), its XDV made into PDF by xdvipdfmx, fonts found by name through
   fontconfig; and `latex` (pdfTeX writing DVI) for PSTricks and other DVI
   documents, each page made into PDF by dvips and Ghostscript
@@ -172,8 +173,6 @@ packed.
 
 Each is discussed in `16-later-stages.md` unless noted.
 
-- **LuaHBTeX.** The HarfBuzz renderer of `fontspec` (`Renderer=HarfBuzz`),
-  needed for Arabic, Indic and other complex scripts. Node mode works.
 - **`dvipdfmx` for DVI documents**, and links between pages in the preview of
   a DVI document (each page is a PDF of its own). DVI documents are typeset
   with `latex`, `dvips` and Ghostscript (§7).

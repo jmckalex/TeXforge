@@ -45,7 +45,7 @@ engine = "pdflatex"
   it('ignores, with a warning each, a bad value, a path that is not a document’s, an unquoted name and a second key for one document', () => {
     const { settings, warnings } = parseProjectToml(`
 [engines]
-"a.tex" = "context"
+"a.tex" = "optex"
 "b.tex" = 3
 "/abs/c.tex" = "lualatex"
 "../up.tex" = "lualatex"
@@ -60,7 +60,7 @@ slides.tex = "lualatex"
     expect(settings.engines).toEqual({ 'e.tex': 'lualatex' });
     expect(warnings).toHaveLength(10);
     expect(warnings.every((w) => w.startsWith('.texforge.toml: [engines] ') && w.endsWith('; ignored'))).toBe(true);
-    expect(warnings.join('\n')).toMatch(/"a\.tex" = "context" is not valid \(expected pdflatex \| lualatex/);
+    expect(warnings.join('\n')).toMatch(/"a\.tex" = "optex" is not valid \(expected pdflatex \| lualatex/);
     expect(warnings.join('\n')).toMatch(/"\/abs\/c\.tex" is not a path from the project’s folder/);
     expect(warnings.join('\n')).toMatch(/"\.\.\/up\.tex" has “\.\.”/);
     expect(warnings.join('\n')).toMatch(/has a “\\”: write the path with “\/”/);
@@ -93,6 +93,7 @@ describe('the engine of a document, strongest first', () => {
     expect(engineFor(doc('', '\\usepackage{fontspec}\n'), undefined)).toMatchObject({ engine: 'lualatex', source: 'package', found: 'fontspec' });
     expect(engineFor(doc('', '\\usepackage{pstricks}\n'), undefined)).toMatchObject({ engine: 'latex', source: 'pstricks' });
     expect(engineFor(texFacts('Hi.\n\\bye\n'), undefined)).toMatchObject({ engine: 'pdftex', source: 'plain' });
+    expect(engineFor(texFacts('Hi \\directlua{tex.sprint(1)}.\n\\bye\n'), undefined)).toMatchObject({ engine: 'luatex', source: 'plain', found: '\\directlua' });
     expect(engineFor(doc(''), undefined)).toEqual({ engine: 'pdflatex', source: 'default', unsupported: null });
     // an entry for plain TeX wins over \bye too
     expect(engineFor(texFacts('Hi.\n\\bye\n'), undefined, 'luatex')).toMatchObject({ engine: 'luatex', source: 'toml-file' });
@@ -171,15 +172,15 @@ describe('Project Settings: a document’s own engine', () => {
     ]);
     const c = rows[0]!.control;
     expect(c.kind === 'choice' && c.choices[0]).toEqual({ value: '', label: 'As the project: pdfLaTeX' });
-    expect(c.kind === 'choice' && c.choices.length).toBe(8);
+    expect(c.kind === 'choice' && c.choices.length).toBe(9);
     expect(fields(null, DOCS).some((x) => x.id === ADD_FILE_ENGINE)).toBe(false);
     const none = fields(null, DOCS).find((x) => x.id === 'engines:main.tex')!.control;
     expect(none.kind === 'choice' && none.choices[0]!.label).toBe('As the project: from the document');
   });
 
   it('a bad value and an entry for a file that is not a document have rows, with what is wrong', () => {
-    const f = fields('[engines]\n"slides.tex" = "context"\n"gone.tex" = "latex"\n', DOCS);
-    expect(f.find((x) => x.id === 'engines:slides.tex')).toMatchObject({ value: '', problem: expect.stringMatching(/"slides\.tex" = "context" is not valid/) });
+    const f = fields('[engines]\n"slides.tex" = "optex"\n"gone.tex" = "latex"\n', DOCS);
+    expect(f.find((x) => x.id === 'engines:slides.tex')).toMatchObject({ value: '', problem: expect.stringMatching(/"slides\.tex" = "optex" is not valid/) });
     expect(f.find((x) => x.id === 'engines:gone.tex')).toMatchObject({ value: 'latex', label: 'Engine for gone.tex (not a document of the project)' });
   });
 
@@ -212,7 +213,7 @@ describe('Project Settings: a document’s own engine', () => {
   });
 
   it('refuses an engine it does not have, a file that is not a document, and a file it cannot edit', () => {
-    expect(projectSet(null, 'engines:slides.tex', 'context', DOCS)).toMatchObject({ ok: false });
+    expect(projectSet(null, 'engines:slides.tex', 'optex', DOCS)).toMatchObject({ ok: false });
     expect(projectSet(null, 'engines:slides.tex', true, DOCS)).toMatchObject({ ok: false });
     expect(projectSet(null, 'engines:macros.tex', 'lualatex', DOCS)).toEqual({ ok: false, message: 'Choose a document of the project.' });
     expect(projectSet('[engines\n', 'engines:slides.tex', 'lualatex', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/not valid TOML/) });

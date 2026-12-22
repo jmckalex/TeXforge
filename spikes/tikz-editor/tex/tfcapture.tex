@@ -1,0 +1,113 @@
+% tfcapture.tex: a spike. Instruments PGF/TikZ (pgf 3.1.11) so that the one picture marked with
+% \tfthis reports, as it is typeset, what the picture editor needs: each path statement and the
+% line it began on, each path operation TikZ dispatched with the point it left, each node with
+% its shape, anchors and text box, each soft path used, and the picture's box; then ships a copy
+% of the picture as a page of its own, exactly its size. Nothing here changes what is typeset.
+% Records go to \jobname.tfcap, one per line, opened as the picture begins and closed before its
+% page is shipped (an open file's last lines are still in the engine's buffer); the host does all
+% arithmetic.
+%
+% The file is read where the marked picture is, not in the preamble: the job's first line defines
+% \tfthis to read it (in a group, with the catcodes it needs and no end-of-line character, so that
+% reading it in the middle of a paragraph adds nothing) and then to mark. So every definition
+% here is global, and a document needs no hook: plain TeX would do, and so would text injected at
+% a checkpoint. With no end-of-line character a number at the end of a line needs its \relax.
+\newwrite\tf@out
+% \newif, with global definitions
+\def\tf@newif#1#2{\global\let#1\iffalse
+  \expandafter\gdef\csname tf@#2true\endcsname{\let#1\iftrue}%
+  \expandafter\gdef\csname tf@#2false\endcsname{\let#1\iffalse}}
+\tf@newif\iftf@on{on}\tf@newif\iftf@want{want}\tf@newif\iftf@first{first}
+\newcount\tf@depth \newcount\tf@anon
+\newbox\tf@box
+\gdef\tf@ev#1{\immediate\write\tf@out{#1}}
+% the transformation in force: pgf's matrix and shift, then the x, y and z unit vectors
+\gdef\tf@M{\pgf@pt@aa\space\pgf@pt@ab\space\pgf@pt@ba\space\pgf@pt@bb\space\the\pgf@pt@x\space\the\pgf@pt@y
+  \space\the\pgf@xx\space\the\pgf@xy\space\the\pgf@yx\space\the\pgf@yy}
+% --- which picture: \tfthis before \begin{tikzpicture} (or \tikz) marks the next one
+\protected\gdef\tfthis{\global\tf@wanttrue}
+\global\let\tf@o@pic\pgfpicture
+\gdef\pgfpicture{\tf@picbegin\tf@o@pic}
+\gdef\tf@picbegin{%
+  \iftf@on \global\advance\tf@depth1 \tf@ev{< \the\inputlineno}%
+  \else\iftf@want \global\tf@wantfalse\global\tf@ontrue\global\tf@depth=1\relax
+    \immediate\openout\tf@out=\jobname.tfcap\relax\tf@ev{BEGIN \the\inputlineno}\fi\fi}
+\global\let\tf@o@tpb\pgfsys@typesetpicturebox
+\gdef\pgfsys@typesetpicturebox#1{%
+  \iftf@on
+    \global\advance\tf@depth-1\relax
+    \ifnum\tf@depth=0\relax
+      \tf@ev{BBOX \the\pgf@picminx\space\the\pgf@picminy\space\the\pgf@picmaxx\space\the\pgf@picmaxy\space\pgf@shift@baseline}%
+      \global\tf@onfalse
+      \setbox\tf@box\hbox{\tf@o@tpb#1}%
+      \tf@ev{BOX \the\wd\tf@box\space\the\ht\tf@box\space\the\dp\tf@box}%
+      \tf@ship
+      \leavevmode\box\tf@box
+    \else \tf@ev{>}\tf@o@tpb#1\fi
+  \else\tf@o@tpb#1\fi}
+% the picture alone on a page of its own size, past the output routine and LaTeX's shipout hooks
+\gdef\tf@ship{{%
+  \pdfpagewidth=\wd\tf@box \pdfpageheight=\ht\tf@box \advance\pdfpageheight\dp\tf@box
+  \pdfhorigin=0pt \pdfvorigin=0pt \hoffset=0pt \voffset=0pt
+  \tf@ev{PAGE}\immediate\closeout\tf@out % closed: the host sees the whole file before the page
+  \csname\ifcsname tex_shipout:D\endcsname tex_shipout:D\else shipout\fi\endcsname\vbox{\copy\tf@box}}}
+% --- marks: a picture TeX reads as part of an argument (a beamer frame, \resizebox) has one line
+% number for all of it, so the host writes \tfmark{i} before item i instead of relying on lines
+\protected\gdef\tfmark#1{\iftf@on\tf@ev{M #1}\fi}
+% --- statements: every \path, \draw, \node, ... is \tikz@command@path
+\global\let\tf@o@cpath\tikz@command@path
+\gdef\tikz@command@path{\xdef\tf@sline{\the\inputlineno}\tf@o@cpath}
+\global\let\tf@o@@cpath\tikz@@command@path
+\gdef\tikz@@command@path{\iftf@on\tf@ev{S \tf@sline}\global\tf@firsttrue\fi\tf@o@@cpath}
+\gdef\tf@E{\tf@ev{E \the\inputlineno}}
+% --- operations: TikZ's dispatcher, with the token it looked at and the point the path is at
+\global\let\tf@o@handle\tikz@handle
+\gdef\tikz@handle{\iftf@on\tf@op\fi\tf@o@handle}
+\gdef\tf@op{%
+  \iftf@first\global\tf@firstfalse\aftergroup\tf@E\fi
+  \begingroup
+    \edef\tf@keep{\global\pgf@x=\the\pgf@x\relax\global\pgf@y=\the\pgf@y\relax}%
+    \pgf@process{\pgfpointtransformed{\pgfqpoint{\tikz@lastx}{\tikz@lasty}}}%
+    \tf@ev{O \the\inputlineno\space
+      \the\tikz@lastx\space\the\tikz@lasty\space\the\pgf@x\space\the\pgf@y\space\tf@M|\meaning\pgf@let@token}%
+    \tf@keep
+  \endgroup}
+% --- the path as the user built it (before decoration), at the semicolon
+\global\let\tf@o@finish\tikz@finish
+\gdef\tikz@finish{\iftf@on\begingroup\pgfsyssoftpath@getcurrentpath\tf@p
+  \tf@ev{P \detokenize\expandafter{\tf@p}}\endgroup\fi\tf@o@finish}
+% --- nodes: shape, anchors on the canvas, the text box, the transformation
+\global\let\tf@o@mpn\pgfmultipartnode
+\gdef\pgfmultipartnode#1#2#3#4{%
+  \iftf@on
+    \edef\tf@nn{#3}%
+    \ifx\tf@nn\pgfutil@empty \global\advance\tf@anon1 \edef\tf@nn{tf@anon@\the\tf@anon}\fi
+    \edef\tf@tb{\the\wd\pgfnodeparttextbox\space\the\ht\pgfnodeparttextbox\space\the\dp\pgfnodeparttextbox}%
+    \tf@o@mpn{#1}{#2}{\tf@nn}{#4}%
+    \tf@node{\tf@nn}{#1}{#2}%
+  \else\tf@o@mpn{#1}{#2}{#3}{#4}\fi}
+\gdef\tf@node#1#2#3{\begingroup
+  \edef\tf@keep{\global\pgf@x=\the\pgf@x\relax\global\pgf@y=\the\pgf@y\relax}%
+  \pgftransformreset
+  \gdef\tf@acc{}%
+  \def\tf@a##1{\ifcsname pgf@anchor@#2@##1\endcsname
+    \pgf@process{\pgfpointanchor{#1}{##1}}\xdef\tf@acc{\tf@acc;##1=\the\pgf@x,\the\pgf@y}\fi}%
+  \tf@a{center}\tf@a{north}\tf@a{south}\tf@a{east}\tf@a{west}%
+  \tf@a{north east}\tf@a{north west}\tf@a{south east}\tf@a{south west}\tf@a{text}\tf@a{base}%
+  \tf@ev{N #1|#2|#3|\the\inputlineno|\tf@tb|\csname pgf@sh@nt@#1\endcsname|\tf@acc}%
+  \tf@keep
+  \endgroup}
+% --- what reaches the driver: every soft path invoked, how it is used, text boxes, scopes
+\global\let\tf@o@inv\pgfsyssoftpath@invokecurrentpath
+\gdef\pgfsyssoftpath@invokecurrentpath{\iftf@on\begingroup\pgfsyssoftpath@getcurrentpath\tf@p
+  \tf@ev{I \detokenize\expandafter{\tf@p}}\endgroup\fi\tf@o@inv}
+\gdef\tf@wrapuse#1#2{\global\expandafter\let\csname tf@o@#1\expandafter\endcsname\csname pgfsys@#1\endcsname
+  \expandafter\xdef\csname pgfsys@#1\endcsname{\noexpand\iftf@on\noexpand\tf@ev{U #2}\noexpand\fi
+    \expandafter\noexpand\csname tf@o@#1\endcsname}}
+\tf@wrapuse{stroke}{stroke}\tf@wrapuse{fill}{fill}\tf@wrapuse{fillstroke}{fillstroke}
+\tf@wrapuse{clipnext}{clip}\tf@wrapuse{discardpath}{discard}
+\tf@wrapuse{beginscope}{scope+}\tf@wrapuse{endscope}{scope-}
+\global\let\tf@o@cm\pgfsys@transformcm
+\gdef\pgfsys@transformcm#1#2#3#4#5#6{\iftf@on\tf@ev{T #1 #2 #3 #4 #5 #6}\fi\tf@o@cm{#1}{#2}{#3}{#4}{#5}{#6}}
+\global\let\tf@o@hbs\pgfsys@hboxsynced
+\gdef\pgfsys@hboxsynced#1{\iftf@on\tf@ev{H \the\wd#1\space\the\ht#1\space\the\dp#1\space\tf@M}\fi\tf@o@hbs#1}

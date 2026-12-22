@@ -8,6 +8,7 @@
 
 import { lintGutter, setDiagnostics, type Diagnostic as LintDiagnostic } from '@codemirror/lint';
 import type { EditorState, Extension, TransactionSpec } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import type { Diagnostic, Diagnostics } from '@texforge/protocol';
 import type { FileBuffer } from './buffer.ts';
 
@@ -86,6 +87,12 @@ export function lintSpec(buffer: FileBuffer, state: EditorState, items: readonly
   return setDiagnostics(state, out);
 }
 
+/** ChkTeX's hints (lint/watch.ts): a dotted line, quieter than a warning's wave. */
+const lintTheme = EditorView.baseTheme({
+  '.cm-lintRange-hint.tf-lint': { backgroundImage: 'none', textDecoration: 'underline dotted rgba(90, 90, 210, 0.7)', textUnderlineOffset: '3px' },
+  '&dark .cm-lintRange-hint.tf-lint': { textDecoration: 'underline dotted rgba(150, 150, 255, 0.7)' },
+});
+
 export function diagnosticsExtension(): Extension {
-  return [lintGutter()];
+  return [lintGutter(), lintTheme];
 }

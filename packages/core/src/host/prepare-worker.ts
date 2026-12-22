@@ -7,10 +7,11 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { openDistribution } from './distribution.ts';
 import { engineBuildId, FormatBuild, FormatCache, formatKey, formatRecipe, mountFormat } from './format.ts';
 import type { FormatResult } from './format.ts';
-import { buildLuaFaces, LuaVarSeed, luaVarDir, luaVarDisk, luaVarState, prepareLuaVar } from './luatex-var.ts';
+import { buildLuaFaces, LuaVarSeed, luaVarDir, luaVarPrepDisk, luaVarState, prepareLuaVar } from './luatex-var.ts';
 import type { PrepareOutcome, PrepareProgress, PrepareRequest } from './prepare.ts';
 import type { TexTree } from './tree.ts';
-import { formatEngine } from './tree.ts';
+import { CONTEXT_TREES, contextBuildId, contextVarDir, prepareContextVar } from './context-var.ts';
+import { formatBuild, formatEngine } from './tree.ts';
 
 const req = workerData as PrepareRequest;
 const post = (p: PrepareProgress): void => parentPort?.postMessage(p);
@@ -32,14 +33,25 @@ async function format(tree: TexTree, kind: FormatResult['kind'], cache: FormatCa
   return { result: b.result, built: true };
 }
 
+/** ConTeXt LMTX's cache tree (context-var.ts), when the trees here lead to the directory the session named. */
+async function context(r: Extract<PrepareRequest, { job: 'context' }>, t0: number): Promise<PrepareOutcome> {
+  const d = await openDistribution({ resources: r.resources, engine: CONTEXT_TREES, prefer: r.prefer });
+  const buildId = contextBuildId(r.resources.engineDir);
+  const dir = contextVarDir(r.resources, d.tree, buildId);
+  if (dir !== r.dir) return { ok: false, ms: performance.now() - t0, elsewhere: true, error: 'the preparation thread found other trees' };
+  const made = await prepareContextVar({ tree: d.tree, dir, buildId, engineDir: r.resources.engineDir });
+  return made.ok ? { ok: true, ms: performance.now() - t0, ...(made.ready ? { ready: true } : {}) } : { ok: false, ms: performance.now() - t0, error: made.error ?? 'ConTeXt could not be prepared' };
+}
+
 async function run(): Promise<PrepareOutcome> {
   const t0 = performance.now();
   const ms = (): number => performance.now() - t0;
   if (req.job === 'xeseed') return { ok: false, ms: 0, elsewhere: true, error: 'made by xetex-seed.ts' };
+  if (req.job === 'context') return context(req, t0);
   const cache = new FormatCache(req.cacheDir);
   if (req.job === 'format') {
     const d = await openDistribution({ resources: req.resources, engine: formatEngine(req.kind), prefer: req.prefer });
-    const key = formatKey(d.tree, formatRecipe(req.kind), engineBuildId(req.resources.engineDir, formatEngine(req.kind)));
+    const key = formatKey(d.tree, formatRecipe(req.kind), engineBuildId(req.resources.engineDir, formatBuild(req.kind)));
     if (req.key !== null && key !== req.key) return { ok: false, ms: ms(), elsewhere: true, error: 'the preparation thread found other trees' };
     post({ type: 'alias', id: `format:${key}` });
     try {
@@ -52,13 +64,14 @@ async function run(): Promise<PrepareOutcome> {
       return { ok: false, ms: ms(), error: (e as Error).message };
     }
   }
-  // LuaLaTeX: the trees with lualatex's format mounted (built first if it is not made yet).
+  // LuaLaTeX (or plain LuaTeX): the trees with its format mounted (built first if it is not made yet).
+  const kind = req.format;
   const d = await openDistribution({ resources: req.resources, engine: 'luatex', prefer: req.prefer });
-  const buildId = engineBuildId(req.resources.engineDir, 'luatex');
-  const key = formatKey(d.tree, formatRecipe('lualatex'), buildId);
+  const buildId = engineBuildId(req.resources.engineDir, formatBuild(kind));
+  const key = formatKey(d.tree, formatRecipe(kind), buildId);
   let tree: TexTree;
   try {
-    tree = mountFormat(d.tree, (await format(d.tree, 'lualatex', cache, key)).result);
+    tree = mountFormat(d.tree, (await format(d.tree, kind, cache, key)).result);
   } catch (e) {
     return { ok: false, ms: ms(), error: (e as Error).message };
   }
@@ -66,14 +79,14 @@ async function run(): Promise<PrepareOutcome> {
   if (req.dir !== null && dir !== req.dir) return { ok: false, ms: ms(), elsewhere: true, error: 'the preparation thread found another cache tree' };
   prepareLuaVar(dir);
   if (req.job === 'luaface') {
-    const made = await buildLuaFaces({ tree, dir, engineDir: req.resources.engineDir, now: req.now, faces: req.faces });
+    const made = await buildLuaFaces({ tree, dir, engineDir: req.resources.engineDir, now: req.now, faces: req.faces, format: kind });
     return { ok: true, ms: ms(), made };
   }
   post({ type: 'alias', id: `luaseed:${dir}` });
   const state = luaVarState(dir, tree.systemFonts?.fingerprint() ?? null);
   if (state === 'ready') return { ok: true, ms: ms(), ready: true };
   const refresh = req.refresh ?? state === 'fonts-changed';
-  const seed = await LuaVarSeed.start({ dir, tree, cache: luaVarDisk(dir, (miss) => post({ type: 'miss', miss })), engineDir: req.resources.engineDir, now: req.now, buildId, refresh });
+  const seed = await LuaVarSeed.start({ dir, tree, cache: luaVarPrepDisk(dir, (miss) => post({ type: 'miss', miss })), engineDir: req.resources.engineDir, now: req.now, buildId, refresh, format: kind });
   let s: ReturnType<LuaVarSeed['step']>;
   do s = seed.step(1 << 20);
   while (s === 'running');

@@ -24,6 +24,7 @@ import { onRegistryMenuChanged, registryMenu, type RegistryMenu } from './regist
 import { onScriptMenuChanged, scriptMenuState } from './snippets.ts';
 import type { UserSettingsStore } from './settings.ts';
 import { openSettingsFile } from './settings-window.ts';
+import { readOnlyShown } from './tex-files.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface MenuContext {
@@ -39,6 +40,11 @@ export interface MenuContext {
   openSettings?: () => void;
   /** Project Settings… with the focus on one setting (Project → Wrap → Fill Column…). Absent: the item is left out. */
   openProjectSettings?: (record: WindowRecord, focus: string) => void;
+  /**
+   * A menu command chosen in a package documentation window (zoom, find; package-docs.ts): true
+   * if that window took it. Absent: such windows get no menu commands.
+   */
+  docsCommand?: (win: Electron.BaseWindow | undefined, id: MenuCommand) => boolean;
 }
 
 /** Build the menu, set it, and build it again whenever what it shows changes. */
@@ -75,6 +81,8 @@ export function buildMenu(ctx: MenuContext): Menu {
     enabled,
     ...(accelerator ? { accelerator } : {}),
     click: (_item, win) => {
+      // a documentation window in front: its viewer zooms and finds (it is no project window)
+      if (ctx.docsCommand?.(win ?? BrowserWindow.getFocusedWindow() ?? undefined, id)) return;
       const r = recordOf(win);
       if (r) ctx.windows.send(r, 'command', id);
     },
@@ -182,7 +190,8 @@ export function buildMenu(ctx: MenuContext): Menu {
           ],
         },
         { type: 'separator' },
-        command('save', 'Save', 'CmdOrCtrl+S', hasProject),
+        // a read-only tab on screen (a file of the TeX installation, tex-files.ts): nothing to save
+        command('save', 'Save', 'CmdOrCtrl+S', hasProject && !readOnlyShown(focused)),
         command('save-all', 'Save All', 'CmdOrCtrl+Alt+S', hasProject),
         {
           id: 'autosave',

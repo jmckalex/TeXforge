@@ -7,7 +7,8 @@
   "description": "The Electron application",
   "main": "out/main.cjs",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./mcp": "./src/mcp/index.ts"
   },
   "scripts": {
     "build": "node bin/build.ts",
@@ -23,7 +24,14 @@
     "e2e:tabs": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/tabs.e2e.ts",
     "e2e:insert": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/insert.e2e.ts",
     "e2e:editing": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/editing.e2e.ts",
+    "e2e:context": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/context.e2e.ts",
     "e2e:help": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/help.e2e.ts",
+    "e2e:mcp": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/mcp.e2e.ts",
+    "e2e:docs": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/package-docs.e2e.ts",
+    "e2e:context-menu": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/context-menu.e2e.ts",
+    "e2e:graphics": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/graphics.e2e.ts",
+    "e2e:eps": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/eps.e2e.ts",
+    "e2e:tex-files": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/tex-files.e2e.ts",
     "e2e:hover": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/hover.e2e.ts",
     "e2e:report": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/report.e2e.ts",
     "e2e:updates": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/updates.e2e.ts",
@@ -31,6 +39,8 @@
     "e2e:scripts": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/scripts.e2e.ts",
     "e2e:progress": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/progress.e2e.ts",
     "e2e:watch": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/watch.e2e.ts",
+    "e2e:harfbuzz": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=1200000 test/smoke/harfbuzz.e2e.ts",
+    "e2e:plain-luatex": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=1200000 test/smoke/plain-luatex.e2e.ts",
     "e2e:restore": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/restore.e2e.ts",
     "e2e:preview-restore": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/preview-restore.e2e.ts",
     "e2e:notes": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/notes.e2e.ts",
@@ -38,6 +48,7 @@
     "e2e:bib-edit": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-edit.e2e.ts",
     "e2e:bib-doi": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-doi.e2e.ts",
     "e2e:bib-check": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-check.e2e.ts",
+    "e2e:lint": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/lint.e2e.ts",
     "e2e:bib-write": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-write.e2e.ts",
     "e2e:bib-linked": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-linked.e2e.ts",
     "help:screenshots": "node bin/build.ts && node --no-warnings test/smoke/help-screenshots.ts",

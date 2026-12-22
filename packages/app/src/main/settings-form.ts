@@ -26,6 +26,7 @@ const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: 'snippets.', id: 'snippets', title: 'Snippets and Scripts' },
   { prefix: 'notes.', id: 'notes', title: 'Notes' },
   { prefix: 'bib.', id: 'bib', title: 'Bibliography Files' },
+  { prefix: 'lint.', id: 'lint', title: 'Lint (ChkTeX)' },
   { prefix: 'savedTypesetting.', id: 'saved', title: 'Saved Typesetting' },
   { prefix: '', id: 'general', title: 'General' },
 ];
@@ -204,6 +205,12 @@ export function settingMessage(field: Pick<FormField, 'control'>, value: unknown
   }
 }
 
+/** Why `lint.warnings` refused a value (within its length): its form. */
+function lintWarningsMessage(id: string, value: unknown): string | null {
+  if (id !== 'lint.warnings' || typeof value !== 'string' || value.length > 300) return null;
+  return 'Write ChkTeX’s warning numbers, 1 to 49, each after - (left out) or + (turned on), such as -24 -36 +46.';
+}
+
 /** A number as typed in the window: what it says, or NaN. */
 function numberFrom(v: unknown): number {
   if (typeof v === 'number') return v;
@@ -221,7 +228,7 @@ export function checkSetting(id: string, raw: unknown): { ok: true; value: unkno
   const value = field.control.kind === 'number' ? numberFrom(raw) : raw;
   if (field.control.kind === 'number' && Number.isNaN(value)) return { ok: false, message: settingMessage(field, raw) };
   const { settings, problems } = sanitizeUserSettings(objectWith(id, value));
-  if (problems.some((p) => p === id || p.startsWith(`${id}.`))) return { ok: false, message: keyPatternMessage(id, value) ?? settingMessage(field, value) };
+  if (problems.some((p) => p === id || p.startsWith(`${id}.`))) return { ok: false, message: keyPatternMessage(id, value) ?? lintWarningsMessage(id, value) ?? settingMessage(field, value) };
   return { ok: true, value: valueAt(settings, id) };
 }
 

@@ -371,7 +371,7 @@ mount points and `/dev`.
 | --- | --- |
 | `/p` | The project folder and the overlay; the working directory |
 | `/t/<n>` | The TeX trees, read-only, in search order |
-| `/v` | The engine's writable cache (`TEXMFVAR`: luaotfload's names and font cache), kept per TeX tree and engine build |
+| `/v` | The engine's cache tree (`TEXMFVAR`: luaotfload's names and font cache; fontconfig's; ConTeXt's file database, format and font caches), kept per TeX tree and engine build and shared by every project. Written only by preparation jobs; a document's runs see it read-only, their writes kept in the session's memory (§10) |
 | `/tmp` | Scratch, part of the overlay |
 
 **Files outside the project** (docs/03; core `vfs/outside.ts`). When the
@@ -1137,10 +1137,40 @@ its 90th percentile from 6.3 to 4.6 MiB but did not help Latin Modern (+5 to
 so one checkpoint waited 124,000 points and took 31 MiB) and is not
 recommended. Neither changes an output byte.
 
+**The cache tree is written only by preparation jobs.** `/v` is shared by
+every project and session of a TeX tree and engine build, so only TeXforge's
+own preparation writes it on disk: fixed code on fixed inputs (luaotfload's
+names database and its `luaseed` and `luaface` jobs, fontconfig's filling,
+ConTeXt's file database, format and seeding run; `host/prepare.ts` and the
+in-thread fallbacks, through `luaVarPrepDisk`, `contextVarPrepDisk` and
+`runXeSeed`'s disk). The formats of the other engines are a tree of their
+own (`format.ts`), mounted read-only. Every route that runs a document (pdfTeX, XeTeX,
+LuaLaTeX, plain LuaTeX, ConTeXt whole and live runs, exports, TikZ figure
+jobs) sees `/v` through one view per session (`vfs/disk.ts` `OverlayDisk`,
+made by `luaVarDisk`, `xeVarDisk` and `contextVarDisk`): the directory read,
+never written, and what the session's runs write kept in memory, seen by no
+other session and never persisted. pdfTeX and the graphics jobs have no `/v`
+at all (a write there is `EROFS`). luaotfload works unchanged: it finds the
+view writable and saves a new face's cache there, for the session; the face
+is also made in the tree by a `luaface` job, in a worker (in the background
+when the session is alone: `conductor/face-work.ts`), so the next session
+finds it on disk. A face whose font is not in the trees (a project's font,
+an instance of a variable font) is made in each session's view. The
+oracle's reference runs read the session's view (`replay.ts` `sessionView`),
+as a clean run reads the tree once the faces are made there. ConTeXt's
+manifest records the sha256 of `cont-en.fmt` and `cont-en.lui`, checked before
+the tree is used (`contextVarReady`), and the session compares its module
+`tf-lmtx.lua` with the engine folder's before each use
+(`installContextModule`); luaotfload's configuration is compared and
+rewritten at each open (`prepareLuaVar`). Trees written before the rule are not used:
+`LUATEX_VAR_VERSION`, `XETEX_VAR_VERSION` and `CONTEXT_VAR_VERSION` are 2,
+which keys a fresh directory made by the preparation alone (the old ones are
+left on disk; a first open pays one seeding).
+
 **luaotfload's cache** under `/v` is written during the first run with a new
-font, and a run that writes it is 1.4 to 2.8 times slower. It persists on disk
-across sessions. Files written there are outside the overlay's generations:
-they are a cache keyed by font file, valid in any world. Two things it needs:
+font, and a run that writes it is 1.4 to 2.8 times slower. Files written there
+are outside the overlay's generations: they are a cache keyed by font file,
+valid in any world. Two things it needs:
 a `luaotfload.conf` with `scan-local = false` (mp-tikz-wasm's
 tree sets it to true, and luaotfload then refuses to save its names database,
 "table contains local entries"), and `PATH` must be set (lualibs does
@@ -1178,6 +1208,8 @@ cache file was built: the engine host notes each `/v` file a run looked for
 and did not find, and when the run then writes it, the conductor takes the
 run again from the latest checkpoint before that miss, the cache now there
 (`EngineHost.cacheInvalidation`, `handover/session-beta.md`, "LuaLaTeX").
+Once per path for the life of the engine host: a document that writes a file
+of its own under `/v` at every run would otherwise be taken again forever.
 WebAssembly memory never shrinks, and building a large font's cache grows the
 instance far beyond what loading it needs (a CJK collection's: 551 MiB, where
 the run that reads the cache needs 230). When the instance is 64 MiB or more
@@ -1221,6 +1253,24 @@ longest slice measured) and 4.5 a millisecond for a tight loop.
 size, so it is built by the wasm engine itself, as mp-tikz-wasm does. Note
 that mp-tikz-wasm's `dvilualatex.fmt` is switched to PDF with
 `-output-format=pdf`; TeXforge builds a `lualatex.fmt` in PDF mode directly.
+
+**Plain LuaTeX** (`luatex`) runs on tfluatex, as TeX Live's `luatex` runs
+on the `luatex` binary while its `lualatex` runs on `luahbtex` (§11). Its
+`luatex.fmt` is built by tfluatex from TeX Live's `luatex.ini`, as
+fmtutil.cnf's `luatex` line (`host/format.ts`): luatexconfig, every
+primitive enabled, the Unicode data, e-TeX's plain with `language.def`; no
+luaotfload. Gate: `engine-wasm/test/luatex-plain-native.test.ts`, against
+LuaTeX built natively from the same pinned source (mp-tikz-wasm's
+`vendor/native-build`), each side with the format it dumps: byte-identical
+PDFs, hooks off and on, for Computer Modern with mathematics over two pages,
+`\directlua` (a computed table, a `pre_linebreak_filter`, `\latelua`) and
+luaotfload (EB Garamond by file with features, Latin Modern by name).
+Measured in the app (`test/measure/keystroke.ts plain-lua` and `plain-pdf`,
+the same made-up plain document of a few pages, typing in its middle; M4
+Max, load 8 to 11): a key reaches the screen in 15.1 ms at the median under
+plain LuaTeX (p95 19.2, worst 23.2), as under plain pdfTeX (15.1, 19.5,
+23.2); the session's part 3.5 ms against 2.9 (p95 3.9 against 7.1). The
+core's memory after the first open 430 MB against 405.
 
 ## XeTeX
 
@@ -1340,6 +1390,91 @@ the tree must have them.
 stock `xetex.wasm` as TeX Live's fmtutil does (`-ini -etex`, no translation
 file).
 
+## LuaMetaTeX (ConTeXt LMTX)
+
+LuaMetaTeX 2.11 (TeX Live 2025's `luametatex` source) with the interface of
+§2 to §8, for ConTeXt LMTX. LuaMetaTeX reads every file through ConTeXt's Lua
+(the `open_data_file` callback) and has no PDF back end: ConTeXt writes the
+PDF in Lua. So the C patches (`engines/patches/luametatex/`) cover what TeX
+itself does, and the rest is a Lua module of TeXforge's,
+`engines/src/tf-lmtx.lua`, that works through ConTeXt's own Lua without
+changing any file of ConTeXt's. The two meet in the Lua library `texforge`
+(`engines/src/tf_glue_luametatex.c`), which exists only when the mode has
+TF_MODE_LINES, DIAG or PREVIEW when the Lua state is made, and which the
+module takes into locals and removes from the globals before the format
+loads. A whole run (TF_MODE_CLOCK alone, ConTeXt's own stub) has no
+`texforge`.
+
+**Building.** `engines/scripts/build-luametatex.sh` (stage 1's) applies the
+series through `engines/patches/luametatex/FILES` (paths in the unpacked
+zip), compiles `tf_glue_luametatex.c` with LuaMetaTeX's include paths and
+definitions as CMake has them, exports `_tf_run`, `_tf_finish` and
+`_tf_set_now`, and puts `tf-lmtx.lua` beside the engine; the manifest records
+the module's sha256 (`luaModuleSha256`), and the gate checks it
+(`20-context.md` §7). The session copies the module into the cache tree's
+`formats/` (`/v/formats/tf-lmtx.lua`) and gives that path.
+
+**Loading.** The host runs `--fmt=<dir>/cont-en.fmt
+--lua=<dir>/tf-lmtx.lua` where ConTeXt's `mtxrun` would give
+`--lua=<dir>/cont-en.lui`. The module loads that stub (the format's name with
+`.lui`) and wraps `texconfig.init`: ConTeXt's init runs first, then what the
+mode asks for. In mode 0 the host gives ConTeXt's own stub and the engine runs
+as the stock program.
+
+| # | In LuaMetaTeX's C | Files |
+| --- | --- | --- |
+| 0001 | Sliced run: `tex_main_body` returns before `tex_main_control`; the quiescent point at the head of its loop (`goto_next_state`); `tf_run`, `tf_finish`; the nesting guard is `local_level` plus an active Lua function on the main state; TF_EV_PAGE from the pages `texforge.page` counted | `source/tex/texmaincontrol.c`, `source/tex/texmainbody.c` |
+| 0002 | Line boundaries: the innermost file level, used up, whose `in_stack` slot was bound to a host line stream by `texforge.openlines` inside `tex_lua_a_open_in`'s callback | `source/tex/texmaincontrol.c`, `source/tex/texfileio.c` |
+| 0003 | `poll` in `tex_aux_macro_call`; the Lua count hook and the library `texforge`, made in `lmt_initialize` | `source/tex/texexpand.c`, `source/lua/lmtenginelib.c` |
+| 0005 | Time from `tf.now`: the start time and `\time`..`\year` (UTC), `tf_clock_read` on reading or assigning them, `tf_set_now`; Lua's clocks by import replacement (§6), so the link keeps import names (`-O2`, as tfluatex) | `source/utilities/auxsystem.c`, `source/tex/texscanning.c`, `source/tex/texmaincontrol.c` |
+| 0006 | `tf_diag`: the message printed from `tex_aux_start_error` to the handling of the error, with the help text and the innermost line-read file and its line; `tex_normal_error` as fatal; a Lua error before ConTeXt's `intercept_lua_error` | `source/tex/texerrors.c`, `source/tex/texprinting.c` |
+| 0013 | `system()` and `popen()` replaced at link time (`engines/src/tf_system.c`, stage 1's build) | — |
+| 0016 | Stat reason and size (with 0061): `lfs.attributes` hints `full`, `size` for the size alone, nothing for `mode` | `source/luarest/lmtfilelib.c` |
+
+**In the module.**
+
+- *Lines* (TF_MODE_LINES; LuaTeX's 0004). `resolvers.openers.file` is
+  replaced by the same handler as `data-tex.lua`'s, reading a line from the
+  host when TeX asks for one (`texforge.readline`, nothing read ahead), when
+  that gives the same lines as reading the file whole: no file action but
+  `luat-mac`'s two is enabled, and they would do nothing (suffix none of
+  `mkvi`, `mklx`, `mkix`, `mkxi`; no `macros=` on a first line starting with
+  `%`), and no UTF-16 or UTF-32 byte order mark. Otherwise the stock opener
+  reads the file whole, and the file has no line boundaries.
+- *Errors* (TF_MODE_DIAG). Whether an error ends the run is ConTeXt's own
+  directive, which the host sets as for whole runs (`system.quitonerror=no`:
+  TeX carries on, a fatal Lua error ends the run). The module changes one
+  thing: `tracers.showlines`, which reads the whole source file again to show
+  the lines around the error (and would make the run depend on all of it),
+  shows nothing; the engine has reported the error with its file and line.
+- *Preview* (TF_MODE_PREVIEW). 7.1: `lpdf.setcompression(0, 0, true)`, frozen.
+  7.2: the PDF file is opened through a stand-in for its handle (`io.open`
+  wrapped for the duration of the driver's `prepare`) that reports each `N 0
+  obj` as its first byte is written, a stream object's data not scanned. 7.3:
+  after the driver's `convert`, if a page was registered, its page dictionary
+  (captured in `lpdf.finalizepage`) is written with `/Parent` an object
+  reserved once and left free; `texforge.page` follows once ConTeXt has
+  finished the page (its `stop_page_number`, after `synctex.stop` has closed
+  the page's SyncTeX sheet, which the host splits at the page hook). ConTeXt
+  writes the dictionary again at the end with the real page tree, and the
+  cross-reference table takes that one. The box is the shipped box
+  (`0 0 w h+d`), `mag` 1000, no inherited attributes; `counts[0]`, the page's
+  label, is `\userpageno`, the number ConTeXt prints. 7.4: not whole fonts: at the end of each page every
+  font whose set of used glyphs has grown is written again by ConTeXt's own
+  writer (`lpdf.flushfonts` over those fonts only), under the same object
+  number; a glyph keeps the slot it got at first use, so a larger subset still
+  serves the pages before it (the slot allocator the writer removes is put
+  back). SyncTeX by page is ConTeXt's own (`node-syn.lmt` writes a sheet per
+  page), split by the host. 7.6 (destinations), 7.10 and 0011 are not done.
+
+Not ported: 0015 (expl3's size readers; ConTeXt has none), 0018 and 0019
+(LaTeX's `.aux` mechanisms; ConTeXt's references come from its `.tuc` file),
+0060 (date cells, and `tf_clock_known`, which would need a list of ConTeXt's
+Lua callers whose clock reads cannot reach the output), box warnings (ConTeXt
+sets the `hpack_quality` and `vpack_quality` callbacks, `typo-bld.lmt`), 0007
+to 0011 and 0021 to 0024 in C (no PDF back end in C; ConTeXt's slots are
+stable already).
+
 ## 11. Building
 
 `engines/scripts/build-pdftex.sh` and `build-luatex.sh`, modelled on
@@ -1370,6 +1505,15 @@ flags mp-tikz-wasm recorded for each (`build/luatex/compile-list.tsv`), with
 `tf_glue.c`, `tf_glue_luatex.c` and `tf_lua_gc.c`; the other objects are
 mp-tikz-wasm's, less its `system()` stub. It writes `tfluatex.{mjs,wasm,json}`.
 
+`build-luatex.sh luahbtex` builds `tfluahbtex`, LuaHBTeX (LuaLaTeX's engine,
+as in TeX Live), the same way from mp-tikz-wasm's branch `luahbtex-2`: the
+same sources patched by the same series, compiled with the flags of its
+`build/luahbtex/compile-list.tsv` (`-DLUATEX_HARFBUZZ_ENABLED` and HarfBuzz's
+headers), and linked by em++ with its other objects, HarfBuzz's, Graphite2's
+and luaharfbuzz's among them. It checks the `file` lines under
+`vendor/texlive-source` and the `luahbtex` lines of `SOURCES.lock`, and writes
+`tfluahbtex.{mjs,wasm,json}`.
+
 `engines/scripts/build-xetex.sh` builds `tfxetex` from mp-tikz-wasm's
 branch `xetex` (commit `23f68de`) in about a minute: `xetex0.c`,
 `xetexini.c`, `xetexextra.c` with the `texmfmp.c` it includes,
@@ -1387,6 +1531,57 @@ to link instead: `engines/src/tf_xdv_stub.c` does nothing,
 `_tf_xdv_convert` besides §2.2's and writes `tfxetex.{mjs,wasm,json}`.
 `apply-patches.py --pool-base 65536` checks XeTeX's pool strings, which are
 numbered from 65536.
+
+`engines/scripts/build-luametatex.sh` builds `tfluametatex`, ConTeXt LMTX's
+engine (`20-context.md`; `EngineKind` `luametatex`, its clock, sockets and
+environment handled as LuaTeX's), in about 15 seconds. Its source is not
+mp-tikz-wasm's: it is the zip TeX Live 2025 ships beside its `luametatex`
+binary (`texmf-dist/source/context/base/luametatex-20250816.src.zip`,
+LuaMetaTeX 2.11.07), read from the TeX Live installed and checked against its
+sha256 in `SOURCES.lock` (`luametatex-src`). The script unpacks it, applies
+`engines/patches/luametatex/NNNN-*.py` with `apply-patches.py` if there are any
+(none on this branch: the program is the stock one; `FILES` there lists the
+files the series patches), configures LuaMetaTeX's own CMake with `emcmake`,
+builds its library targets (those its link names) and `luametatex.c.o`, not
+CMake's own link, compiles `tf_glue.c` and `tf_system.c` (`GLUE`, with `-I
+engines/src`), and links explicitly (`EXPORTS`) with Emscripten at
+`-O2` (at `-O3` the imports are renamed, and the host finds the clock's and the
+sockets' by name: `luatex-imports.ts`). `SOURCE_DATE_EPOCH` fixes the build
+date the program prints, so the build id depends on the inputs alone. It
+exports `_main`, `_malloc`, `_free`, `_tf_ctl` and `_tf_ensure_memory`, no
+`_tf_run`: the program runs whole (`runWhole`), not sliced. It writes
+`tfluametatex.{mjs,wasm,json}` and `tfluametatex-notice.txt`, LuaMetaTeX's
+licence and the licence of each library linked in (Lua 5.5, LPeg, LuaSocket,
+MetaPost, decNumber, SoftPosit, miniz, pplib, potrace and others, as each
+file's source states it: `luametatex-notice.py`). `gate-luametatex.sh`
+compares it with TeX Live's own `context` (`20-context.md` §7), checks the
+sha256 `SOURCES.lock` pins for it (`luametatex`), and installs it into
+`engines/dist` only beside no earlier copy.
+
+ChkTeX, the editor's lint (2026-12-22; `09-editor.md` §7 "Lint"), is built
+the same way but is not an engine: `build-chktex.sh` compiles ChkTeX 1.7.9's
+release tarball (`chktex-src` in `SOURCES.lock`, the same source as TeX Live
+2025's `texk/chktex`, which only adds C89 declarations) with a hand-written
+`engines/src/chktex/config.h` (POSIX regular expressions from musl, no PCRE,
+no kpathsea, `SYSCONFDIR` `/chktex`), unchanged, into `chktex.mjs` and
+`chktex.wasm` (105 KB, 47 KB gzipped): a Node module (`-sENVIRONMENT=node`,
+memory 16 MB growing to 64 MB at most, run with `callMain`). The global
+`chktexrc` is made from its `chktexrc.in` by `engines/scripts/chktex-rc.ts`
+(what `MakeChkTeXRC.pl --chktexrc` does; byte-identical to TeX Live's). The
+build refuses a glue that names `child_process`, `NODEFS` or `NODERAWFS`, and
+writes `chktex-notice.txt` and `chktex.json` (sums, source, emcc). Two builds
+in different directories are byte-identical. `gate-chktex.sh <dir>` checks the
+sums against the `chktex` lines of `SOURCES.lock`, then `gate-chktex.ts`: the
+module's imports are an allowlist of file and environment calls, its
+`chktexrc` is TeX Live's, and for each made-up document in
+`engines/test/chktex/` (with a `.chktexrc` and arguments of its own where
+given) its output equals TeX Live's `chktex` run on the same files, line,
+column and message, and the output recorded in `expected/`; then
+`app/test/chktex.test.ts` with the module, none skipped. Only then does it
+copy the five files into `engines/dist` (earlier ones kept in
+`engines/build/chktex/dist-backup-*`). The app ships `chktex.mjs`,
+`chktex.wasm` and `chktexrc` in `Resources/tex/tools` (`packaging/resources.ts`,
+checked against the lock by `package:check`; NOTICES section 7d).
 
 The build id does not depend on where a module is built: every script maps
 the paths of the sources it compiles (`-ffile-prefix-map`, which is what
@@ -1438,6 +1633,13 @@ The pdfTeX and XeTeX patches are Python scripts,
 `engines/scripts/apply-patches.py`: each says why in its docstring,
 matches every anchor exactly once (whitespace aside) or fails, and checks
 the pool strings it depends on by number.
+
+**LuaMetaTeX** (`tfluametatex`, `20-context.md`): its series is
+`engines/patches/luametatex/NNNN-*.py`, run by `apply-patches.py` the same way
+on the files `engines/patches/luametatex/FILES` lists (`build-luametatex.sh`).
+The first build has none: ConTeXt runs whole, as `context` runs it, with the
+clock, the sockets and `system()` handled at the imports and at link time
+(§6, §8), so no line of the program is changed.
 
 **xdvipdfmx** (`libtfxdv.a`, §7.9): `engines/patches/xdvipdfmx/NNNN-*.py`,
 run the same way by `engines/scripts/build-xdvipdfmx.sh`, on

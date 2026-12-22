@@ -55,6 +55,8 @@ export interface ExtrasHost {
   closeTab(): void;
   /** Show the next (1) or previous (-1) tab. False with fewer than two. */
   cycleTab(step: number): boolean;
+  /** File → Open TeX Installation File…: its field. */
+  openTexFile(): void;
 }
 
 /** How long a new error count must hold before the toolbar shows it (no blinking, docs/08 §4). */
@@ -329,8 +331,8 @@ export class ShellExtras {
   }
 
   problemExtra(d: Diagnostic): HTMLElement | null {
-    // a .bib file's own check: its fixes, and nothing from a run's log
-    if (d.kind === 'bib') {
+    // a .bib file's own check, or ChkTeX's: its fixes, and nothing from a run's log
+    if (d.kind === 'bib' || d.kind === 'lint') {
       const buttons = this.#fixButtons(d);
       if (buttons.length === 0) return null;
       const box = h('div', { class: 'problem-more', 'data-testid': 'problem-more' }, h('div', { class: 'problem-buttons' }, ...buttons));
@@ -490,6 +492,7 @@ export class ShellExtras {
         closeTab: () => this.#host.closeTab(),
         cycleTab: (step) => this.#host.cycleTab(step),
         menuItem: (id) => void this.#host.api.commands.menuCommand(id),
+        openTexFile: () => this.#host.openTexFile(),
         notice: (text, tone = 'info') => this.#host.notices.show({ id: 'command', tone, text, timeoutMs: 6000 }),
       },
     };

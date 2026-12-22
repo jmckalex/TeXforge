@@ -43,6 +43,10 @@ describe('describeStatus', () => {
     expect(changed.text).toMatch(/fonts have changed/);
     expect(changed.counting).toBe(true);
     expect(describeStatus(st('booting', { detail: 'LuaLaTeX: building the font cache for lmroman10-regular (once per font: up to a second, a few for a large CJK or emoji font)' })).text).toBe('Preparing the font lmroman10-regular for its first use…');
+    // plain LuaTeX's own cache tree, in the same words with its own name
+    expect(describeStatus(st('booting', { detail: "LuaTeX: preparing the font cache, once for this TeX distribution (the font name database and Latin Modern)" }), 'luatex').text).toBe('Preparing LuaTeX’s fonts for their first use (10 to 30 seconds)…');
+    expect(describeStatus(st('booting', { detail: 'LuaTeX: font cache ready in 11.0 s' }), 'luatex').text).toBe('LuaTeX’s fonts are ready (prepared in 11.0 s)');
+    expect(describeStatus(st('booting', { detail: 'LuaTeX: building the font cache for lmroman10-regular (once per font: up to a second, a few for a large CJK or emoji font)' })).text).toBe('Preparing the font lmroman10-regular for its first use…');
     expect(describeStatus(st('booting', { detail: 'LuaLaTeX: font name database up to date in 5.7 s' })).text).toMatch(/ready \(prepared in 5\.7 s\)/);
     // While typesetting a face's cache is in the tooltip only.
     expect(describeStatus(st('typesetting', { detail: 'LuaLaTeX: building the font cache for x (once per font)' })).text).toBe('Typesetting…');

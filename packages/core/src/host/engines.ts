@@ -3,12 +3,14 @@
  * engine build, which format, its checkpoint budget and its writable cache tree. The one place
  * that knows them.
  *
- * LuaLaTeX runs on tfluatex with its own format and luaotfload's cache tree (luatex-var.ts);
+ * LuaLaTeX runs on tfluahbtex, LuaHBTeX as TeX Live's (tree.ts `formatBuild`; kind `luatex`), with its
+ * own format and luaotfload's cache tree (luatex-var.ts);
  * XeLaTeX and plain XeTeX on tfxetex with their formats and fontconfig's cache tree (xetex-var.ts).
  * `latex` is pdfTeX writing DVI with TeX Live's `latex.fmt`; its pages are made into PDF by dvips
  * and Ghostscript (dvips.ts), page by page in preview mode and whole for an export.
- * Plain LuaTeX (`luatex`) is not connected: such a project gets one clear diagnostic instead of
- * a run, and is not typeset by another engine in its place.
+ * Plain LuaTeX (`luatex`) on tfluatex, as TeX Live's `luatex` runs on the `luatex` binary, with
+ * TeX Live's `luatex.fmt` and a cache tree of its own, kept apart from LuaLaTeX's by the build
+ * (luatex-var.ts; seeded only once a document loads luaotfload, session.ts `#ready`).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -66,6 +68,7 @@ const PROFILES: Partial<Record<EngineName, EngineProfile>> = {
   // (docs/04 §10): the checkpoints get at most 1 GiB, half pdfTeX's most, so that the live
   // instance, a spare for an export and the store stay within about 2.5 GiB.
   lualatex: { name: 'lualatex', kind: 'luatex', format: 'lualatex', checkpointBytes: checkpointAllowance('luatex'), cacheTree: 'texmf-var/luatex' },
+  luatex: { name: 'luatex', kind: 'luatex', format: 'luatex', checkpointBytes: checkpointAllowance('luatex'), cacheTree: 'texmf-var/luatex' },
   // XeTeX: fontconfig's cache tree (xetex-var.ts). An instance is 290 MiB after booting xelatex.fmt
   // (tables sized for Unicode, ICU's data) and about 360 MiB once fontconfig's list and a document's
   // fonts are in; the checkpoints of a 28-page fontspec document take 155-180 MiB in preview mode
@@ -77,9 +80,7 @@ const PROFILES: Partial<Record<EngineName, EngineProfile>> = {
   latex: { name: 'latex', kind: 'pdftex', format: 'dvilatex', checkpointBytes: checkpointAllowance('pdftex'), cacheTree: null },
 };
 
-const NOT_YET: Record<string, string> = {
-  luatex: 'plain LuaTeX',
-};
+const NOT_YET: Record<string, string> = {};
 
 /** What runs a project that names `name`, or why nothing does. */
 export function engineFor(name: EngineName | string): EngineChoice {

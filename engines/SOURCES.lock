@@ -92,6 +92,20 @@ file    bd25add8fde0af85c805defd045ef4164013a35142cbc2e9a64cdd3a02daa04d  dist/l
 file    cee2a38c011ff99c9cae1218548ccd20d67df0e5a121f3a70b682d02c272778f  build/texmf/web2c/format-config/language.dat
 file    7da6bdc9d9411937b1ca738b394a1bea5ab26af39482fb46fc1490bfffc1e8bb  build/texmf/tex/latex/tex-ini-files/lualatex.ini
 #
+# LuaHBTeX 1.21.0 (TeX Live 2025's luahbtex, the engine of its lualatex: LuaTeX with HarfBuzz
+# 10.2.0, Graphite2 1.3.14 and luaharfbuzz), for `engines/scripts/build-luatex.sh luahbtex`, as
+# mp-tikz-wasm's branch `luahbtex-2` builds it, commit 7ad7b163cb941c0f9e3f27e43468ed08f584f609
+# (on its branch `dvips` at 1253321). That build checks the `file` lines under vendor/texlive-source
+# above (the same TeX Live source, which match there too) and the `luahbtex` lines below: the
+# per-file compile flags mp-tikz-wasm recorded and the parity reference luahbtex.{wasm,mjs}. The
+# objects it links as they are (HarfBuzz's, Graphite2's and luaharfbuzz's among them) are recorded
+# by their sha256 in tfluahbtex.json (linkedObjectsSha256), as tfluatex's are. The gate
+# (packages/engine-wasm/test/luahbtex-native.test.ts) compares with the native LuaHBTeX of the same
+# checkout (vendor/native-luahbtex, its scripts/native-luahbtex.sh).
+luahbtex 02fffc578d692ef46598e3195a39ddaef2d912f422065afbf0b27868e8854b18  build/luahbtex/compile-list.tsv
+luahbtex 8cd44c63db5c836e752542be1a4100ac892483b7bc9c434c852391ca944cb8ed  dist/luahbtex.wasm
+luahbtex 35816e7ba7f15f2e8d8aeec0a3182a1987012be781a9b8664abc4bc4ee7d5d50  dist/luahbtex.mjs
+#
 # XeTeX 3.141592653-2.6-0.999997 (TeX Live 2025), for engines/scripts/build-xetex.sh
 # (mp-tikz-wasm 23f68de): web2c's generated xetex0.c, xetexini.c and pool, the
 # sources its patches touch (and xetexextra.c, which includes lib/texmfmp.c), the
@@ -159,6 +173,10 @@ tool    030e6ab4bfd99aa1786198f9977961c369dee6ff34d21dab43375f4a9bd14c5a  dist/m
 tool    4e3415b927702a1c73e17f660e57fdf162c04402ae030453ade3f46c3aa9353f  dist/metafont/plain.mf
 tool    e25508e221b3851b64c71d020aad79cbcce2e6165aad059db0f8ca9a39e1c246  dist/metafont/modes.mf
 tool    3218a2fe7de309874c669993af05edd7335d30189f75c405b2390e7eb18d8250  dist/metafont/cp227.tcx
+# MetaPost's mplib, which draws MetaPost files in the preview (core graphics/), from the same
+# build of `dvips-prepare` (commit above), unmodified.
+tool    f7aa2275d5d88ae606e621182c4d9bbb0dd5da1ac0b728c95ac03d3b55e801d8  dist/mplib.mjs
+tool    1c56b1ed9ec6a3a4a64d06b38df3eeaa84986f0c6c4b5bc99a745ab9eea51066  dist/mplib.wasm
 #
 # biblify, the bibliography program that runs BibTeX's, biber's and citeproc-lua's jobs (texdist
 # tools/biblify.ts, handover/biblify.md), built by engines/scripts/build-biblify.sh: the source is
@@ -172,3 +190,24 @@ tool    3218a2fe7de309874c669993af05edd7335d30189f75c405b2390e7eb18d8250  dist/m
 biblify-src   1e34c66bef2dc994909d642804849ec67911cdce  96310c5d6332f6cbfffee3a11eb975c539e46717
 biblify-rust  sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a  rust:1.100.1-slim-bookworm
 biblify       2d14a270360f823b440fc454a1ba36c19a1681d0f5e72da3ea67932f1cc70324  biblify.wasm
+#
+# LuaMetaTeX, ConTeXt LMTX's engine (tfluametatex, engines/scripts/build-luametatex.sh): the source
+# zip TeX Live 2025 ships beside its luametatex binary (LuaMetaTeX 2.11.07), path under the TeX
+# Live root ($TEXLIVE, default /usr/local/texlive/2025), read and never written, patched with
+# engines/patches/luametatex/ (the live mode; its Lua module engines/src/tf-lmtx.lua goes beside
+# the engine). `luametatex` is the gated module (engines/scripts/gate-luametatex.sh), the sha256 of
+# tfluametatex.wasm.
+luametatex-src  a2cc911289cc06afee525a205f64323fcba9786ab8db3669bdcf9e353f42ba5a  texmf-dist/source/context/base/luametatex-20250816.src.zip
+luametatex      0bc7c87fd339f25f987653a55a404a7cb52eca23a77c16b2e5dacaf81e58ee60  tfluametatex.wasm
+#
+# ChkTeX 1.7.9, the editor's LaTeX lint (engines/scripts/build-chktex.sh): the release tarball
+# (`chktex-src`: its sha256, its name, where it is downloaded from), identical to TeX Live 2025's
+# texk/chktex/chktex-src but for FindErrs.c, where TeX Live moves three declarations for C89
+# compilers (its TLpatches/patch-03-late-decl). Compiled unchanged with engines/src/chktex/config.h;
+# the global chktexrc is made from its chktexrc.in (engines/scripts/chktex-rc.ts; byte-identical
+# to TeX Live's texmf-dist/chktex/chktexrc). The `chktex` lines are the gated module's files
+# (engines/scripts/gate-chktex.sh installs them into engines/dist; packaging checks them).
+chktex-src  df6ee31632a4f4a8e18849b804657e27e3d96deb3f237edbd25656415eb31195  chktex-1.7.9.tar.gz  https://download.savannah.gnu.org/releases/chktex/chktex-1.7.9.tar.gz
+chktex      9e952168f78bac3307569cd94da409a9a63aff556d734cdda2d1a867cb30cdf3  chktex.wasm
+chktex      5fc43483961b3f1ce25a9d4f05abfe4dd8d1ab08fa77c735898f87ce48f193da  chktex.mjs
+chktex      9209ba7a5f816111ec0f74b7e7d7769a14b947783b504732235a49fc6280fdd4  chktexrc

@@ -15,7 +15,7 @@
  * far a pass has got is in the tooltip. No DOM here.
  */
 
-import type { EngineName, Status } from '@texforge/protocol';
+import type { DocumentEngine as EngineName, Status } from '@texforge/protocol';
 
 export type Tone = 'idle' | 'busy' | 'warning' | 'error';
 
@@ -41,10 +41,10 @@ export interface StatusWords {
 }
 
 /** The session's engine names, as a writer knows them. */
-const ENGINE_LABELS: Record<string, string> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', xelatex: 'XeLaTeX', latex: 'LaTeX (dvips)', pdftex: 'pdfTeX', luatex: 'LuaTeX', xetex: 'XeTeX' };
+const ENGINE_LABELS: Record<string, string> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', xelatex: 'XeLaTeX', latex: 'LaTeX (dvips)', pdftex: 'pdfTeX', luatex: 'LuaTeX', xetex: 'XeTeX', context: 'ConTeXt' };
 
 function engineLabel(engine: EngineName | undefined): string {
-  return engine === 'pdftex' || engine === 'luatex' || engine === 'xetex' ? 'plain TeX' : engine === 'lualatex' ? 'LuaLaTeX' : engine === 'xelatex' ? 'XeLaTeX' : engine === 'latex' ? 'LaTeX (dvips)' : 'LaTeX';
+  return engine === 'pdftex' || engine === 'luatex' || engine === 'xetex' ? 'plain TeX' : engine === 'lualatex' ? 'LuaLaTeX' : engine === 'xelatex' ? 'XeLaTeX' : engine === 'latex' ? 'LaTeX (dvips)' : engine === 'context' ? 'ConTeXt' : 'LaTeX';
 }
 
 function plural(n: number, word: string): string {
@@ -72,7 +72,7 @@ export function workWords(detail: string): { text: string; note?: string } | nul
   if (mf) return { text: `Making the font${mf[1]!.includes(',') ? 's' : ''} ${mf[1]} with Metafont…`, note: 'Once for each font, in about a second; it is kept for later runs.' };
   const figures = /^Making TikZ figures: (\d+ of \d+)/.exec(detail);
   if (figures) return { text: `Making TikZ figures (${figures[1]})…` };
-  const face = /^LuaLaTeX: building the font cache for (\S+)(?: \((.*)\))?/.exec(detail);
+  const face = /^Lua(?:La)?TeX: building the font cache for (\S+)(?: \((.*)\))?/.exec(detail);
   if (face) return { text: `Preparing the font ${face[1]} for its first use…`, ...(face[2] ? { note: `${sentence(face[2])}.` } : {}) };
   if (/^XeLaTeX: reading the fonts in /.test(detail)) return { text: 'Reading new fonts for XeLaTeX’s list of fonts…' };
   if (/biber/i.test(detail)) return { text: 'Running Biber…' };
@@ -119,18 +119,19 @@ export function describeStatus(m: Status, engine?: EngineName): StatusWords {
       }
       const built = /^built (\S+?)\.fmt in ([\d.]+) s/.exec(detail);
       if (built) return { ...base, text: `${engineLabel(engine)} is ready (prepared in ${built[2]} s)`, pages: '', tone: 'busy' };
-      // LuaLaTeX's font cache (core's luatex-var.ts): the names database is one long step, during
-      // which every window waits; the words say so and the seconds are counted.
-      if (/^LuaLaTeX: (preparing the font cache|building the font name database)/.test(detail)) {
-        const lead = 'Preparing LuaLaTeX’s fonts for their first use';
+      // LuaLaTeX's (or plain LuaTeX's) font cache (core's luatex-var.ts): the names database is one
+      // long step, during which every window waits; the words say so and the seconds are counted.
+      const lua = /^(LuaLaTeX|LuaTeX): /.exec(detail)?.[1] ?? 'LuaLaTeX';
+      if (/^Lua(?:La)?TeX: (preparing the font cache|building the font name database)/.test(detail)) {
+        const lead = `Preparing ${lua}’s fonts for their first use`;
         return { ...base, text: `${lead} (${LUA_FONTS_ABOUT})…`, pages: '', tone: 'busy', title: `${detail}. ${ONCE}`, counting: true, lead: `${lead}…`, note: `${sentence(LUA_FONTS_ABOUT)}. ${ONCE}` };
       }
-      if (/^LuaLaTeX: the computer's fonts have changed/.test(detail)) {
-        const lead = 'Your fonts have changed: updating LuaLaTeX’s list of fonts';
+      if (/^Lua(?:La)?TeX: the computer's fonts have changed/.test(detail)) {
+        const lead = `Your fonts have changed: updating ${lua}’s list of fonts`;
         return { ...base, text: `${lead} (a few seconds)…`, pages: '', tone: 'busy', counting: true, lead: `${lead}…`, note: 'A few seconds.' };
       }
-      const ready = /^LuaLaTeX: (font cache ready|font name database up to date) in ([\d.]+) s/.exec(detail);
-      if (ready) return { ...base, text: `LuaLaTeX’s fonts are ready (prepared in ${ready[2]} s)`, pages: '', tone: 'busy' };
+      const ready = /^Lua(?:La)?TeX: (font cache ready|font name database up to date) in ([\d.]+) s/.exec(detail);
+      if (ready) return { ...base, text: `${lua}’s fonts are ready (prepared in ${ready[2]} s)`, pages: '', tone: 'busy' };
       // XeLaTeX's list of fonts (core's xetex-var.ts): made in a thread of its own, so only this
       // document waits for it.
       if (/^XeLaTeX: preparing the font list/.test(detail)) {

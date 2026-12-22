@@ -46,6 +46,8 @@ export interface CommandContext {
     cycleTab(step: number): boolean;
     /** Choose a menu.ts item by its id, as if clicked (`'export-pdf'`). */
     menuItem(id: string): void;
+    /** File → Open TeX Installation File…: the field for a name (renderer/tex-file-picker.ts). */
+    openTexFile(): void;
     notice(text: string, tone?: 'info' | 'error'): void;
   };
 }
@@ -129,6 +131,13 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'typeset.previous-problem': (c) => c.ui.nextProblem(-1),
   'typeset.apply-fix': (c) => c.ui.applyFix(),
   'file.export-pdf': (c) => c.ui.menuItem('export-pdf'),
+  'file.open-tex-file': (c) => c.ui.openTexFile(),
+  // the package or class named at the cursor; elsewhere, the documentation window's field
+  'help.package-docs-at-cursor': async (c) => {
+    const name = c.editor.packageAtCursor();
+    if (name) await c.api.docs.open(name);
+    else await c.api.commands.run('help.package-docs');
+  },
   // Find in Project, the preview's layout, change marks, the word count (project-tools/commands.ts)
   ...PROJECT_TOOLS_WINDOW_COMMANDS,
   ...RENAME_WINDOW_COMMANDS,

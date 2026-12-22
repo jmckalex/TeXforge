@@ -14,8 +14,12 @@ export type SettingCheck =
   | { range: readonly [number, number]; integer?: true }
   | { oneOf: readonly string[] }
   | { boolean: true }
-  /** Text, at most `maxLength` characters, none of `refuses`. */
-  | { text: true; maxLength: number; refuses: string };
+  /**
+   * Text, at most `maxLength` characters, none of `refuses`. `sample`: for text of a form of its
+   * own (a list of ChkTeX's warnings), a valid value that stays valid repeated (the help's test
+   * checks the limits with it rather than with letters).
+   */
+  | { text: true; maxLength: number; refuses: string; sample?: string };
 
 export interface SettingDoc {
   path: string;
@@ -305,6 +309,20 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     values: '`true`, `false`',
     what: 'A `.bib` file in the project that is a symbolic link to a `.bib` file outside the project counts as one of the project’s own: [[Edit → Rename Label or Citation Key…]] changes it with the others, ticked and without asking first, Find in Project searches it, and [[Insert → References → Add Entry from DOI or arXiv…]] adds entries to it rather than putting them on the clipboard. These write to the file outside the project that the link points to; the link stays as it is. Off (the default): those tools treat it as a file outside the project. Opening and saving it in the editor work either way ([A linked bibliography](#bib-linked)). It does nothing when `outsideFiles` is `"ask"`. Only you can set it: a project cannot.',
     check: { boolean: true },
+  },
+  {
+    path: 'lint.chktex',
+    label: 'Check TeX files with ChkTeX',
+    values: '`true`, `false`',
+    what: 'ChkTeX checks the TeX file shown when you pause typing, and marks what it finds with a faint dotted line: a space before `\\cite` or `\\ref` that should be `~`, `-` where a range wants `--`, `...` for `\\ldots`, spacing after an abbreviation, quotes the wrong way round. They are listed in Problems under ChkTeX, apart from TeX’s own errors, some with a fix ([Lint](#lint)). A project’s `.chktexrc` and `% chktex N` in a file are honoured. Off: nothing is checked.',
+    check: { boolean: true },
+  },
+  {
+    path: 'lint.warnings',
+    label: 'Warnings changed',
+    values: 'ChkTeX’s warning numbers, each with `-` (left out) or `+` (turned on), separated by blanks or commas, such as `"-24 -36 +46"`; at most 300 characters',
+    what: 'Which of ChkTeX’s warnings you see, after its own choice and the project’s `.chktexrc`: `-24` leaves out warning 24, `+46` turns on warning 46, which ChkTeX leaves off. Each mark’s message ends with its number. To hide one place only, put `% chktex 24` at the end of its line ([Lint](#lint)).',
+    check: { text: true, maxLength: 300, refuses: '{}%"', sample: '-1 ' },
   },
   {
     path: 'ui.gitMarks',

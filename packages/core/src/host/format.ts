@@ -5,13 +5,17 @@
  *
  *   pdflatex  -ini -etex -translate-file=cp227.tcx -jobname=pdflatex -progname=pdflatex pdflatex.ini
  *   pdftex    -ini -etex -translate-file=cp227.tcx -jobname=pdftex   -progname=pdftex   pdfetex.ini
- *   lualatex  -ini -jobname=lualatex -progname=lualatex --utc lualatex.ini           (tfluatex)
+ *   lualatex  -ini -jobname=lualatex -progname=lualatex --utc lualatex.ini           (tfluahbtex)
+ *   luatex    -ini -jobname=luatex   -progname=luatex   --utc luatex.ini             (tfluatex)
  *   xelatex   -ini -etex -jobname=xelatex -progname=xelatex xelatex.ini              (tfxetex)
  *   xetex     -ini -etex -jobname=xetex   -progname=xetex   xetex.ini                (tfxetex)
  *   latex     -ini -etex -translate-file=cp227.tcx -jobname=latex -progname=latex latex.ini   (`dvilatex`)
  *
- * LuaLaTeX's format holds Lua bytecode, so it is built by tfluatex itself and keyed by tfluatex's
- * build (docs/04 §10; handover/engine-luatex.md, "For the session"). XeTeX's formats are built by
+ * LuaLaTeX's format holds Lua bytecode, so it is built by its engine itself, LuaHBTeX as TeX Live's
+ * fmtutil.cnf builds it (`tree.ts` `formatBuild`), and keyed by that build; plain LuaTeX's
+ * `luatex.fmt` by tfluatex, from TeX Live's `luatex.ini` (luatexconfig, the primitives enabled,
+ * the Unicode data, e-TeX's plain; no luaotfload, which a document loads itself) (docs/04 §10;
+ * handover/engine-luatex.md, "For the session"). XeTeX's formats are built by
  * tfxetex and keyed by its build in the same way: a format records the engine's own constants and
  * is refused by another build, so mp-tikz-wasm's prebuilt `xelatex.fmt` (made by its own
  * xetex.wasm from its bundles) is not used, as its `latex.fmt` is not.
@@ -43,8 +47,8 @@ import type { DiskSource } from '../vfs/disk.ts';
 import { createHost } from '../vfs/host.ts';
 import type { Host } from '../vfs/host.ts';
 import { defaultResources } from './resources.ts';
-import type { EngineKind, FormatKind, TexTree } from './tree.ts';
-import { formatEngine, formatTreeOf, memoised, texEnvironment, withFormat } from './tree.ts';
+import type { EngineBuild, FormatKind, TexTree } from './tree.ts';
+import { formatBuild, formatEngine, formatTreeOf, memoised, texEnvironment, withFormat } from './tree.ts';
 
 /** 2025-01-01T00:00:00Z: the date a format records (`format=pdflatex 2025.1.1`). */
 export const FORMAT_DATE = 1735689600;
@@ -60,6 +64,8 @@ export interface FormatRecipe {
 
 export function formatRecipe(kind: FormatKind): FormatRecipe {
   if (kind === 'lualatex') return { kind, name: 'lualatex', args: ['-ini', '-jobname=lualatex', '-progname=lualatex', '-interaction=nonstopmode', '--utc', 'lualatex.ini'] };
+  // TeX Live's fmtutil.cnf: `luatex luatex language.def,language.dat.lua luatex.ini`.
+  if (kind === 'luatex') return { kind, name: 'luatex', args: ['-ini', '-jobname=luatex', '-progname=luatex', '-interaction=nonstopmode', '--utc', 'luatex.ini'] };
   // TeX Live's fmtutil.cnf: `xelatex xetex language.dat -etex xelatex.ini`, `xetex xetex language.def -etex xetex.ini`.
   if (kind === 'xelatex' || kind === 'xetex') return { kind, name: kind, args: ['-ini', '-etex', `-jobname=${kind}`, `-progname=${kind}`, '-interaction=nonstopmode', `${kind}.ini`] };
   // TeX Live's fmtutil.cnf: `latex pdftex language.dat -translate-file=cp227.tcx *latex.ini`.
@@ -103,7 +109,7 @@ export const PDFLATEX_INI =
 const buildIds = new Map<string, string>();
 
 /** sha256 of the engine's wasm (`tf<engine>.wasm`), as `Engine.buildId` gives it. */
-export function engineBuildId(dir: string = defaultResources().engineDir, engine: EngineKind = 'pdftex'): string {
+export function engineBuildId(dir: string = defaultResources().engineDir, engine: EngineBuild = 'pdftex'): string {
   const k = `${engine}:${dir}`;
   let id = buildIds.get(k);
   if (!id) {
@@ -195,10 +201,10 @@ export class FormatBuild {
     const tree = formatTreeOf(given);
     const recipe = formatRecipe(kind);
     const dir = o.engineDir ?? defaultResources().engineDir;
-    const engine = formatEngine(kind);
-    const b = new FormatBuild(tree, recipe, formatKey(tree, recipe, engineBuildId(dir, engine)));
+    const build = formatBuild(kind);
+    const b = new FormatBuild(tree, recipe, formatKey(tree, recipe, engineBuildId(dir, build)));
     b.#t0 = performance.now();
-    const e = await Engine.create({ kind: engine, fs: b.host.fs, now: FORMAT_DATE, env: texEnvironment(FORMAT_DATE, tree), mode: TF_MODE_DEFAULT, engineDir: dir });
+    const e = await Engine.create({ kind: formatEngine(kind), build, fs: b.host.fs, now: FORMAT_DATE, env: texEnvironment(FORMAT_DATE, tree), mode: TF_MODE_DEFAULT, engineDir: dir });
     b.#engine = e;
     try {
       e.boot(recipe.args);
@@ -342,7 +348,7 @@ export function mountFormat(tree: TexTree, r: Pick<FormatResult, 'kind' | 'name'
 export async function ensureFormat(tree: TexTree, kind: FormatKind, cache: FormatCache | null, o: { engineDir?: string } = {}): Promise<{ tree: TexTree; result: FormatResult }> {
   if (tree.formats[kind]) return { tree, result: { kind, name: tree.formats[kind]!.progname, key: '', bytes: new Uint8Array(0), log: '', ms: 0, cached: true } };
   const recipe = formatRecipe(kind);
-  const key = formatKey(tree, recipe, engineBuildId(o.engineDir ?? defaultResources().engineDir, formatEngine(kind)));
+  const key = formatKey(tree, recipe, engineBuildId(o.engineDir ?? defaultResources().engineDir, formatBuild(kind)));
   const hit = cache?.get(key, recipe.name);
   if (hit) {
     const result: FormatResult = { kind, name: recipe.name, key, bytes: hit, log: '', ms: 0, cached: true };

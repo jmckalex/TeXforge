@@ -1,0 +1,327 @@
+This is METAFONT, Version 2.71828182 (preloaded base=mf 2025.1.1)  22 DEC 2026 12:00
+**\mode:=proof; nonstopmode; def texforge_beginchar_=batchmode;begingroup inter
+im showstopping:=1;show "texforge-beginchar "&decimal charcode;endgroup;nonstop
+mode enddef;extra_beginchar:=extra_beginchar&"texforge_beginchar_;"; input fixt
+ure.mf; end
+(fixture.mf
+The letter A
+>> "texforge-beginchar 65"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+l.3 "The letter A"; beginchar("A",em#,cap#,0)
+                                             ; fill unitsquare xscaled w ysc...
+
+
+
+[65]
+>> "texforge-beginchar 66"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+l.4 beginchar("B",em#,cap#,0)
+                             ; fill unitsquare xscaled w yscaled h; endchar;
+
+
+[66] (a-rather-long-file-name-for-a-test-of-the-wrapping-of-the-log.mf
+>> "texforge-beginchar 67"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+l.1 beginchar("C",em#,cap#,0)
+                             ; fill unitsquare xscaled w yscaled h; endchar;
+
+
+[67])
+>> "texforge-beginchar 68"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+l.6 beginchar("D",em#,cap#,0)
+                             ; message "a message, long enough that Metafont...
+
+
+
+a message, long enough that Metafont gives it a line of its own [68]
+>> "texforge-beginchar 69"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+l.8 beginchar("E",em#,cap#,0)
+                             ; draw (z9--(1,2)); fill unitsquare xscaled w y...
+
+
+
+>> x9
+! Undefined x coordinate has been replaced by 0.
+<to be read again> 
+                   {
+--->{
+     curl1}..{curl1}
+l.8 beginchar("E",em#,cap#,0); draw (z9--
+                                         (1,2)); fill unitsquare xscaled w y...
+I need a `known' x value for this part of the path.
+The value I found (see above) was no good;
+so I'll try to keep going by using zero instead.
+(Chapter 27 of The METAFONTbook explains that
+you might want to type `I ???' now.)
+
+>> y9
+! Undefined y coordinate has been replaced by 0.
+<to be read again> 
+                   {
+--->{
+     curl1}..{curl1}
+l.8 beginchar("E",em#,cap#,0); draw (z9--
+                                         (1,2)); fill unitsquare xscaled w y...
+I need a `known' y value for this part of the path.
+The value I found (see above) was no good;
+so I'll try to keep going by using zero instead.
+(Chapter 27 of The METAFONTbook explains that
+you might want to type `I ???' now.)
+
+[69]
+>> "texforge-beginchar 70"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("F")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[70]
+>> "texforge-beginchar 71"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("G")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[71]
+>> "texforge-beginchar 72"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("H")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[72]
+>> "texforge-beginchar 73"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("I")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[73]
+>> "texforge-beginchar 74"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("J")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[74]
+>> "texforge-beginchar 75"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("K")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[75]
+>> "texforge-beginchar 76"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("L")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[76]
+>> "texforge-beginchar 77"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("M")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[77]
+>> "texforge-beginchar 78"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("N")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[78]
+>> "texforge-beginchar 79"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("O")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[79]
+>> "texforge-beginchar 80"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("P")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[80]
+>> "texforge-beginchar 81"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("Q")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[81]
+>> "texforge-beginchar 82"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("R")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[82]
+>> "texforge-beginchar 83"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+<for("S")> beginchar((EXPR0),em#,cap#,0)
+                                        ;fill.unitsquare.xscaled.w.yscaled.h...
+l.10 ...quare xscaled w yscaled h; endchar; endfor
+                                                  
+
+
+[83]
+>> "texforge-beginchar 90"
+! OK.
+texforge_beginchar_->...inchar "&decimal.charcode;
+                                                  endgroup;nonstopmode
+<scantokens> texforge_beginchar_
+                                ;
+<to be read again> 
+                   ;
+l.12   "Z",em#,cap#,0)
+                      ; fill unitsquare xscaled w yscaled h; endchar;
+
+
+[90] )
+Output written on fixture.2602gf (20 characters, 23744 bytes).

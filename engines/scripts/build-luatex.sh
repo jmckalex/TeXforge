@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 # build-luatex.sh -- build tfluatex.{mjs,wasm}: LuaTeX with TeXforge's engine
-# interface (docs/04-engine-abi.md §10, §11).
+# interface (docs/04-engine-abi.md §10, §11); with the argument `luahbtex`,
+# tfluahbtex.{mjs,wasm}: LuaHBTeX (LuaTeX with HarfBuzz, TeX Live's engine for
+# lualatex) with the same patches.
 #
 #   scripts/locked.sh build bash engines/scripts/build-luatex.sh
+#   MPTIKZ_DIR=<a built checkout of mp-tikz-wasm's luahbtex-2> \
+#     scripts/locked.sh build bash engines/scripts/build-luatex.sh luahbtex
+#
+# LuaHBTeX is LuaTeX's C plus luaharfbuzz, HarfBuzz and Graphite2: the patched
+# sources are the same files, compiled with the flags mp-tikz-wasm recorded in
+# build/luahbtex/compile-list.tsv (-DLUATEX_HARFBUZZ_ENABLED and HarfBuzz's
+# headers), and linked with its build/luahbtex objects by em++ (HarfBuzz and
+# Graphite2 are C++).  Its inputs are the `file` lines under vendor/texlive-source
+# (the same TeX Live source in both checkouts) and the `luahbtex` lines of
+# engines/SOURCES.lock; the luatex build checks every `file` line, as before.
 #
 # Reads a built mp-tikz-wasm checkout ($MPTIKZ_DIR, default ../mp-tikz-wasm
 # beside this repository) and never writes to it.  The LuaTeX sources the
@@ -18,7 +30,8 @@
 # (build/luatex/obj), except its system() stub, which engines/src/tf_glue_luatex.c
 # replaces with one that asks the host.
 #
-# Writes engines/build/luatex/ (intermediates) and engines/dist/:
+# Writes engines/build/luatex/ (intermediates) and engines/dist/ (luahbtex:
+# engines/build/luahbtex/ and tfluahbtex.*):
 #   tfluatex.mjs, tfluatex.wasm   the module
 #   tfluatex.json                 build id (sha256 of the wasm), patches, inputs
 #
@@ -30,16 +43,25 @@
 # to the link (for measurement builds only, with TF_OUT: --profiling-funcs keeps
 # the function names a CPU profile shows).
 set -euo pipefail
+V="${1:-luatex}"
+case "$V" in luatex|luahbtex) ;; *) echo "usage: $0 [luatex|luahbtex]" >&2; exit 2;; esac
 ENG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$ENG/.." && pwd)"
 REPO="$(cd "${MPTIKZ_DIR:-$ROOT/../mp-tikz-wasm}" && pwd)"
 export PATH="${EMSDK_BIN:-$HOME/emsdk/upstream/emscripten}:$PATH"
 JOBS="${JOBS:-4}"
-TL="$REPO/vendor/texlive-source"; OUT="$REPO/build/luatex"; W2C="$TL/texk/web2c"; LUA="$TL/libs/lua53/lua53-src/src"
+TL="$REPO/vendor/texlive-source"; OUT="$REPO/build/$V"; W2C="$TL/texk/web2c"; LUA="$TL/libs/lua53/lua53-src/src"
 if [ -n "${TF_OUT:-}" ]; then
   mkdir -p "$TF_OUT"; DIST="$(cd "$TF_OUT" && pwd)"; B="$DIST/build"
 else
-  B="$ENG/build/luatex"; DIST="$ENG/dist"
+  B="$ENG/build/$V"; DIST="$ENG/dist"
+fi
+if [ "$V" = luahbtex ]; then
+  CC=em++; EXPORT_NAME=createTfLuahbtex
+  # mp-tikz-wasm compiled build/luahbtex with the checkout mapped to /mp-tikz-wasm; so are these.
+  RMAP="-ffile-prefix-map=$REPO=/mp-tikz-wasm"
+else
+  CC=emcc; EXPORT_NAME=createTfLuatex; RMAP=""
 fi
 mkdir -p "$B/obj" "$DIST"
 
@@ -80,7 +102,11 @@ have_emcc="$(emcc --version | sed -n '1s/.* \([0-9][0-9.]*\) .*/\1/p')"
 [ "$have_emcc" = "$want_emcc" ] || { echo "error: emcc $have_emcc, SOURCES.lock wants $want_emcc" >&2; exit 1; }
 bad=0
 while read -r kind sum path; do
-  [ "$kind" = file ] || continue
+  if [ "$V" = luahbtex ]; then
+    case "$kind:$path" in file:vendor/texlive-source/*|luahbtex:*) ;; *) continue;; esac
+  else
+    [ "$kind" = file ] || continue
+  fi
   got="$(shasum -a 256 "$REPO/$path" 2>/dev/null | cut -d' ' -f1 || true)"
   if [ "$got" != "$sum" ]; then echo "SOURCES.lock: $path differs (${got:-missing})" >&2; bad=1; fi
 done < "$ENG/SOURCES.lock"
@@ -102,7 +128,7 @@ python3 "$ENG/scripts/apply-patches.py" --patches "$ENG/patches/luatex" --out "$
 # ---- 2. compile what changed, with mp-tikz-wasm's recorded flags ----------------------------------
 # The compiled sources' paths (__FILE__, in assertions' messages) are mapped to fixed ones, so
 # that the build id does not depend on where the build is made.
-PMAP="-ffile-prefix-map=$B=/tf/build/luatex -ffile-prefix-map=$ENG=/tf/engines"
+PMAP="-ffile-prefix-map=$B=/tf/build/$V -ffile-prefix-map=$ENG=/tf/engines${RMAP:+ $RMAP}"
 COMMON="-O2 -w -fno-strict-aliasing -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -I$OUT/include $PMAP"
 LIST="$OUT/compile-list.tsv"
 echo "==> compiling ${#PATCHED[@]} files (at most $JOBS at a time)"
@@ -136,10 +162,10 @@ REPLACED="$(printf '%s\n' "${names[@]}" stub-nosystem | sed 's/.*/\/&.o$/' | pas
 OBJS=$(ls "$OUT"/obj/*.o | grep -Ev "$REPLACED")
 want=$(( $(ls "$OUT"/obj/*.o | wc -l) - ${#names[@]} - 1 ))
 [ "$(echo "$OBJS" | wc -l)" -eq "$want" ] || { echo "error: expected to replace $(( ${#names[@]} + 1 )) objects" >&2; exit 1; }
-echo "==> linking $DIST/tfluatex.mjs"
+echo "==> linking $DIST/tf$V.mjs"
 # shellcheck disable=SC2086
-emcc -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfluatex.mjs" $OBJS "$B"/obj/*.o \
-  -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createTfLuatex -sENVIRONMENT=node \
+$CC -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tf$V.mjs" $OBJS "$B"/obj/*.o \
+  -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=$EXPORT_NAME -sENVIRONMENT=node \
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 -sMAXIMUM_MEMORY=2147483648 \
   -sSTACK_SIZE=8388608 \
   -sFILESYSTEM=1 -sFORCE_FILESYSTEM=1 \
@@ -151,12 +177,12 @@ emcc -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfluatex.mjs" $OBJS "$B"/obj/*.o 
   -Wno-unused-command-line-argument ${TF_LINK_EXTRA:-}
 
 # ---- 4. build record ------------------------------------------------------------------------------
-build_id="$(shasum -a 256 "$DIST/tfluatex.wasm" | cut -c1-64)"
+build_id="$(shasum -a 256 "$DIST/tf$V.wasm" | cut -c1-64)"
 objs_id="$(cat $OBJS | shasum -a 256 | cut -c1-64)"
 patches="$(sed 's/.*/"&"/' "$B/src/PATCHES" | paste -sd, -)"
-cat > "$DIST/tfluatex.json" <<EOF
+cat > "$DIST/tf$V.json" <<EOF
 {
-  "engine": "luatex",
+  "engine": "$V",
   "buildId": "$build_id",
   "abi": 1,
   "patches": [$patches],
@@ -165,5 +191,5 @@ cat > "$DIST/tfluatex.json" <<EOF
   "emscripten": "$have_emcc"
 }
 EOF
-ls -l "$DIST/tfluatex.mjs" "$DIST/tfluatex.wasm"
+ls -l "$DIST/tf$V.mjs" "$DIST/tf$V.wasm"
 echo "build id $build_id"

@@ -155,7 +155,7 @@ async function makeDecoy(dir: string): Promise<{ dir: string; marker: string; en
   const marker = path.join(dir, 'LOADED');
   const js = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, import.meta.url); export default function () { throw new Error('decoy'); }\n`;
   for (const d of ['engine', 'tools', 'dist', 'texdist', 'data', 'build/texmf', 'texmf']) await mkdir(path.join(dir, d), { recursive: true });
-  for (const f of ['tfpdftex.mjs', 'tfluatex.mjs']) {
+  for (const f of ['tfpdftex.mjs', 'tfluatex.mjs', 'tfluahbtex.mjs']) {
     await writeFile(path.join(dir, f), js);
     await writeFile(path.join(dir, 'engine', f), js);
   }

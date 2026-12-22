@@ -1,0 +1,147 @@
+/* A documentation window (main/package-docs.ts): a field, the manual in the preview's viewer. Light and dark. */
+
+:root {
+  --bg-pane: #ffffff;
+  --bg-side: #ececea;
+  --fg: #1c1c1e;
+  --muted: #6b6b70;
+  --line: #d4d4d1;
+  --accent: #2f6fde;
+  --error: #c62828;
+  --stale: #c98a00;
+  --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-pane: #26272b;
+    --bg-side: #1b1c1f;
+    --fg: #e6e6e6;
+    --muted: #9a9aa0;
+    --line: #3a3b40;
+    --accent: #6ea0ff;
+    --error: #ff6b6b;
+    --stale: #e0b040;
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg-side);
+  color: var(--fg);
+  font: 13px/1.4 var(--ui);
+}
+#root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.dz-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-pane);
+}
+.dz-bar label {
+  color: var(--muted);
+}
+.dz-bar input,
+.dz-bar select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+.dz-bar input {
+  width: 14em;
+}
+.dz-bar select {
+  max-width: 26em;
+}
+.dz-bar input:focus,
+.dz-bar select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.dz-where {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 12px;
+}
+
+.dz-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dz-viewer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* read-only: nothing to follow, no session to inspect */
+.dz-viewer [data-testid='viewer-follow'] {
+  display: none;
+}
+
+.dz-text {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  padding: 16px 20px;
+  background: var(--bg-pane);
+  font: 12.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dz-message {
+  margin: 48px auto;
+  max-width: 34em;
+  padding: 0 20px;
+}
+.dz-message h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+.dz-message p {
+  margin: 0 0 16px;
+  color: var(--muted);
+  user-select: text;
+}
+.dz-message button {
+  font: inherit;
+  padding: 4px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg-pane);
+  color: var(--fg);
+}
+.dz-message button:hover {
+  border-color: var(--accent);
+}
+
+[hidden] {
+  display: none !important;
+}

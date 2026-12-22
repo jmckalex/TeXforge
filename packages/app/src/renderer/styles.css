@@ -508,6 +508,27 @@ button {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
+/* ChkTeX's hints (editor lint/watch.ts): a group of their own under TeX's problems, quieter */
+.sb-problem-group {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 12px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem.lint .sev {
+  color: color-mix(in srgb, #5a5ad2 75%, var(--muted));
+}
+
 .problem .problem-message,
 .problem .problem-path {
   user-select: text;
@@ -711,6 +732,45 @@ button {
   width: auto;
   height: auto;
   background: none;
+}
+
+/* A read-only tab (a file of the TeX installation): a lock before its name, the name in italics;
+   the header says "Read-only" and where the file is. */
+.ed-tab[data-read-only='true'] .ed-tab-label {
+  font-style: italic;
+}
+
+.ed-tab-lock {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 6px;
+  margin: 0 5px 0 0;
+  border-radius: 1.5px;
+  background: currentColor;
+}
+
+.ed-tab-lock::before {
+  content: '';
+  position: absolute;
+  left: 1.5px;
+  bottom: 5px;
+  width: 5px;
+  height: 4px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+}
+
+.ed-readonly {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }
 
 /* The wrap mode: a real <select>, drawn as the header's other text, with a chevron of its own. */

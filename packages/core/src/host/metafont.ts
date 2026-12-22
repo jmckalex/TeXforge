@@ -110,6 +110,8 @@ export function nativeCommand(format: string, main: string): string {
       return `pdftex ${file}`;
     case 'lualatex':
       return `lualatex ${file}`;
+    case 'luatex':
+      return `luatex ${file}`;
     case 'xelatex':
       return `xelatex ${file}`;
     case 'xetex':

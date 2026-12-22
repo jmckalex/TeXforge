@@ -1,0 +1,15 @@
+{
+ "stdout": [
+  "Warning\t2\t4\t18\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t2\t4\t31\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t1\t5\t9\t1\tCommand terminated with space.",
+  "Warning\t11\t5\t34\t3\tYou should use \\ldots to achieve an ellipsis.",
+  "Warning\t12\t5\t35\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t8\t5\t43\t1\tWrong length of dash may have been used.",
+  "Warning\t13\t6\t5\t1\tIntersentence spacing (`\\@') should perhaps be used.",
+  "Warning\t20\t6\t1\t5\tUser-specified pattern found: TODO:.",
+  "Warning\t44\t7\t12\t6\tUser Regex: Use-\\hfill-sparingly."
+ ],
+ "stderr": [],
+ "exit": 2
+}

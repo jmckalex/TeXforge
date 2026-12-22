@@ -16,10 +16,12 @@ import {
   type TexforgeApi,
 } from '../shared/api.ts';
 import { COMMANDS_INVOKE, COMMANDS_SEND } from '../shared/commands-api.ts';
+import { DOCS_INVOKE } from '../shared/docs-api.ts';
 import { PROJECT_TOOLS_INVOKE } from '../shared/project-tools-api.ts';
 import { RENAME_INVOKE } from '../shared/rename-api.ts';
 import { BIB_FETCH_INVOKE } from '../shared/bib-fetch-api.ts';
 import { SCRIPTS_INVOKE, SCRIPTS_SEND } from '../shared/scripts-api.ts';
+import { TEX_FILES_INVOKE, TEX_FILES_SEND } from '../shared/tex-files-api.ts';
 import { assistApi, spellingApi } from './assist-preload.ts';
 import { bibToolsApi } from './bib-tools-preload.ts';
 
@@ -70,7 +72,7 @@ const api: TexforgeApi = {
     showDocument: (file) => ipcRenderer.invoke(INVOKE.projectShowDocument, file),
     engineNeeds: (file, loads) => ipcRenderer.invoke(INVOKE.projectEngineNeeds, file, loads),
     runEngine: (file, run) => ipcRenderer.invoke(INVOKE.projectRunEngine, file, run),
-    exportDialog: () => ipcRenderer.invoke(INVOKE.projectExportDialog),
+    exportDialog: (document) => ipcRenderer.invoke(INVOKE.projectExportDialog, document),
   },
   shell: {
     openExternal: (url) => ipcRenderer.invoke(INVOKE.shellOpenExternal, url),
@@ -95,6 +97,7 @@ const api: TexforgeApi = {
     closeAfterSave: () => ipcRenderer.send(SEND.windowCloseAfterSave),
     close: () => ipcRenderer.send(SEND.windowClose),
     openHelp: (anchor) => ipcRenderer.send(SEND.windowOpenHelp, anchor),
+    editorMenu: (target) => ipcRenderer.invoke(INVOKE.editorMenu, target),
   },
   commands: {
     run: (id) => ipcRenderer.invoke(COMMANDS_INVOKE.run, id),
@@ -138,6 +141,14 @@ const api: TexforgeApi = {
     openFolder: () => ipcRenderer.invoke(SCRIPTS_INVOKE.openFolder),
     importDialog: () => ipcRenderer.invoke(SCRIPTS_INVOKE.importDialog),
     write: (source, name, text, expect) => ipcRenderer.invoke(SCRIPTS_INVOKE.write, source, name, text, expect),
+  },
+  docs: {
+    open: (name) => ipcRenderer.invoke(DOCS_INVOKE.open, typeof name === 'string' ? name.slice(0, 120) : ''),
+  },
+  texFiles: {
+    open: (request) => ipcRenderer.invoke(TEX_FILES_INVOKE.open, request),
+    complete: (prefix) => ipcRenderer.invoke(TEX_FILES_INVOKE.complete, typeof prefix === 'string' ? prefix.slice(0, 100) : ''),
+    shown: (readOnly) => ipcRenderer.send(TEX_FILES_SEND.shown, readOnly === true),
   },
   updates: {
     answer: (version, choice) => ipcRenderer.invoke(INVOKE.updatesAnswer, version, choice),

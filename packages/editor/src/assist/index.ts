@@ -11,6 +11,7 @@
  * file work through `window.texforge`, the settings, the window's notices.
  */
 
+import type { LintReply, LintRequest } from '../lint/chktex.ts';
 import { Compartment, Facet, type Extension, type StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { CompletionData } from '../completion.ts';
@@ -72,6 +73,8 @@ export interface AssistApi extends IndexApi {
     platform?: string;
     /** The clipboard's text and HTML (Paste as Table, Paste as LaTeX, Paste and Match Style). */
     clipboard?(): Promise<{ text: string; html: string }>;
+    /** ChkTeX on a file's text, in main (lint/watch.ts; main/assist/chktex-service.ts). */
+    lint?(request: LintRequest): Promise<LintReply>;
   };
   spelling?: {
     misspelt(words: string[]): boolean[];

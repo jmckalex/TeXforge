@@ -1,7 +1,8 @@
 /**
  * LuaTeX's writable cache tree /v (docs/04 §4.2 and §10; handover/engine-luatex.md, "The cold font
  * cache"): luaotfload's names database and one cache file per font face it has loaded, and its
- * configuration. One directory per tfluatex build and tree fingerprint under the data directory,
+ * configuration. One directory per engine build (LuaLaTeX's: tfluahbtex; plain LuaTeX's: tfluatex,
+ * so the two never share one) and tree fingerprint under the data directory,
  * `<data>/texmf-var/luatex/<key>/`, shared by every session and export (and by other processes:
  * NodeDisk writes a file whole under a temporary name and renames it):
  *
@@ -11,13 +12,21 @@
  *   texmf-var/luatex-cache/generic/fonts/otl/ <face>.lua and .luc, one pair per face loaded
  *   texforge-luatex-var.json                  written when seeding has finished
  *
- * The VFS writes /v through: never journalled, never rolled back (vfs.ts). A cache file is valid
- * in any world (M9 checked that a cold and a warm run give the same .pdf, .aux and .toc), and
- * luaotfload compares the font file's time and size, which the journal does see.
+ * The tree is written only by preparation jobs: seeding (`LuaVarSeed`), the faces made elsewhere
+ * (`buildLuaFaces`), and `prepareLuaVar`'s configurations, each through `luaVarPrepDisk`. A
+ * document's runs see it through `luaVarDisk`, the directory read with the session's own writes
+ * over it in memory (vfs/disk.ts `OverlayDisk`): what luaotfload saves in a document's run serves
+ * that session and goes no further. /v is never journalled and never rolled back (vfs.ts). A cache
+ * file is valid in any world (M9 checked that a cold and a warm run give the same .pdf, .aux and
+ * .toc), and luaotfload compares the font file's time and size, which the journal does see.
  *
  * Seeded once, when the trees are first prepared for LuaLaTeX (`LuaVarSeed`): a hello document
  * with fontspec and unicode-math builds the names database and the caches of Latin Modern and
- * Latin Modern Math. A document's own families are built by its first run and never again; while
+ * Latin Modern Math. Plain LuaTeX's format has no luaotfload: its tree is seeded (`PLAIN_SEED_DOC`,
+ * under the plain format) only once a document loads luaotfload (session.ts `#ready`). A face a
+ * document loads for the first time is made in the tree by a `luaface` job (`buildLuaFaces`, in a
+ * worker: conductor/face-work.ts), and meanwhile, when the session is alone, by its own run into
+ * the session's view; while
  * one is built the slice cannot be interrupted (up to 0.9 s a face of TeX Live's, 2.6 s for a large
  * CJK collection or the emoji font of macOS), and the session says so (`CacheWatch`).
  *
@@ -33,15 +42,18 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DiskSource, DiskStat, WritableDisk } from '../vfs/disk.ts';
-import { MemoryDisk, NodeDisk } from '../vfs/disk.ts';
+import { MemoryDisk, NodeDisk, OverlayDisk } from '../vfs/disk.ts';
 import { EngineHost, FACE_CACHE_PATH } from './engine-host.ts';
 import type { DiagRecord } from './engine-host.ts';
 import type { SessionResources } from './resources.ts';
 import type { TexTree } from './tree.ts';
 import { atFormatBase, formatTreeOf } from './tree.ts';
 
-/** Bump when the layout or the configuration changes. */
-export const LUATEX_VAR_VERSION = 1;
+/**
+ * Bump when the layout or the configuration changes. 2: a fresh directory, made only by the
+ * preparation (document runs write the cache tree only in their own session's view).
+ */
+export const LUATEX_VAR_VERSION = 2;
 export const LUATEX_VAR_MANIFEST = 'texforge-luatex-var.json';
 export const LUAOTFLOAD_CONF_PATH = 'texmf-config/luaotfload/luaotfload.conf';
 export const LUAOTFLOAD_SEED_CONF_PATH = 'texmf-seed/luaotfload/luaotfload.conf';
@@ -66,13 +78,21 @@ export const LUAOTFLOAD_SEED_CONF_PATH = 'texmf-seed/luaotfload/luaotfload.conf'
 export const LUAOTFLOAD_CONF = '; TeXforge (packages/core/src/host/luatex-var.ts)\n[db]\n  scan-local = false\n  update-live = false\n[run]\n  resolver = normal\n';
 export const LUAOTFLOAD_SEED_CONF = '; TeXforge (packages/core/src/host/luatex-var.ts): seeding\n[db]\n  scan-local = false\n';
 
+/** The formats a LuaTeX cache tree serves: LuaLaTeX's, or plain LuaTeX's (each build has a tree of its own). */
+export type LuaFormat = 'lualatex' | 'luatex';
+
+/** How the status line and messages name the engine of a LuaTeX format. */
+export function luaWho(format: LuaFormat): 'LuaLaTeX' | 'LuaTeX' {
+  return format === 'luatex' ? 'LuaTeX' : 'LuaLaTeX';
+}
+
 /** The trees' fingerprint without the formats mounted on them (format.ts `mountFormat`). */
 export function baseFingerprint(tree: Pick<TexTree, 'fingerprint'>): string {
   return tree.fingerprint.split('+').filter((s) => !s.startsWith('fmt:')).join('+');
 }
 
 /**
- * Where a tree's cache tree is: `<data>/texmf-var/luatex/<key>`, keyed by tfluatex's build and the
+ * Where a tree's cache tree is: `<data>/texmf-var/luatex/<key>`, keyed by the engine's build and the
  * trees (with or without formats mounted: the same directory; at any shell-escape level: the
  * default level's, `TexTree.formatBase`).
  */
@@ -180,7 +200,7 @@ export function faceRequest(face: string, file: string | null): FaceRequest | nu
  * run never builds one in the thread that serves every window. Returns the faces whose cache file
  * is there afterwards.
  */
-export async function buildLuaFaces(o: { tree: TexTree; dir: string; engineDir: string; now: number; faces: FaceRequest[] }): Promise<string[]> {
+export async function buildLuaFaces(o: { tree: TexTree; dir: string; engineDir: string; now: number; faces: FaceRequest[]; format?: LuaFormat }): Promise<string[]> {
   const lua =
     '-- TeXforge (packages/core/src/host/luatex-var.ts): the caches of these faces, as their first run would make them\n' +
     'local otf = fonts and fonts.handlers and fonts.handlers.otf\n' +
@@ -190,12 +210,12 @@ export async function buildLuaFaces(o: { tree: TexTree; dir: string; engineDir: 
       .join('\n') +
     '\n';
   const host = new EngineHost({
-    project: new MemoryDisk({ 'texforge-faces.tex': FACES_DOC, 'texforge-faces.lua': lua }),
+    project: new MemoryDisk({ 'texforge-faces.tex': o.format === 'luatex' ? PLAIN_FACES_DOC : FACES_DOC, 'texforge-faces.lua': lua }),
     main: 'texforge-faces.tex',
     now: o.now,
     tree: o.tree,
-    format: 'lualatex',
-    cache: luaVarDisk(o.dir),
+    format: o.format ?? 'lualatex',
+    cache: luaVarPrepDisk(o.dir),
     preview: false,
     engineDir: o.engineDir,
     pollLimit: 10_000_000,
@@ -219,6 +239,8 @@ function luaString(s: string): string {
 
 /** The document `buildLuaFaces` runs: LaTeX has loaded luaotfload by `\begin{document}`. */
 const FACES_DOC = '\\documentclass{article}\n\\begin{document}\n\\directlua{dofile("texforge-faces.lua")}\n\\end{document}\n';
+/** The same under plain LuaTeX, which loads luaotfload only when asked. */
+const PLAIN_FACES_DOC = '\\input luaotfload.sty\n\\directlua{dofile("texforge-faces.lua")}\n\\bye\n';
 
 /** What a cache miss means: luaotfload is about to build its names database or a face's cache. */
 export type CacheMiss = { what: 'names' } | { what: 'font'; face: string };
@@ -226,10 +248,10 @@ export type CacheMiss = { what: 'names' } | { what: 'font'; face: string };
 const NAMES = /^texmf-var\/luatex-cache\/generic\/names\/luaotfload-names\.lu[ac]/;
 
 /** A cache miss's description for the status line. */
-export function cacheMissDetail(m: CacheMiss): string {
+export function cacheMissDetail(m: CacheMiss, who: 'LuaLaTeX' | 'LuaTeX' = 'LuaLaTeX'): string {
   return m.what === 'names'
-    ? "LuaLaTeX: building the font name database of the TeX distribution and the computer's fonts (once; this can take a while)"
-    : `LuaLaTeX: building the font cache for ${m.face} (once per font: up to a second, a few for a large CJK or emoji font)`;
+    ? `${who}: building the font name database of the TeX distribution and the computer's fonts (once; this can take a while)`
+    : `${who}: building the font cache for ${m.face} (once per font: up to a second, a few for a large CJK or emoji font)`;
 }
 
 /**
@@ -291,8 +313,16 @@ export class CacheWatch implements WritableDisk {
   }
 }
 
-/** The cache tree for a directory: written through to disk, misses reported to `onMiss`. */
+/**
+ * The cache tree for a directory as a document's runs see it: read from disk, never written; what
+ * a run writes is kept in memory for the session (`OverlayDisk`). Misses reported to `onMiss`.
+ */
 export function luaVarDisk(dir: string, onMiss: ((m: CacheMiss) => void) | null = null): CacheWatch {
+  return new CacheWatch(new OverlayDisk(new NodeDisk(dir)), onMiss);
+}
+
+/** The cache tree for a directory as a preparation job writes it: through to disk. Misses reported to `onMiss`. */
+export function luaVarPrepDisk(dir: string, onMiss: ((m: CacheMiss) => void) | null = null): CacheWatch {
   return new CacheWatch(new NodeDisk(dir, { writable: true }), onMiss);
 }
 
@@ -315,14 +345,28 @@ export const SEED_DOC =
  * never updates. A luaotfload without the function, or an update that fails, is reported in the
  * run's terminal output and leaves the database as it was.
  */
-export const REFRESH_DOC = SEED_DOC.replace(
-  '\\begin{document}',
+const NAMES_UPDATE =
   '\\directlua{local n = fonts and fonts.names\n' +
-    'if n and n.update then\n' +
-    '  local ok, err = pcall(n.update, (n.access_font_index and n.access_font_index()) or (n.data and n.data()) or nil, false, false)\n' +
-    '  if not ok then texio.write_nl("term and log", "TeXforge: the font name database was not updated: " .. tostring(err)) end\n' +
-    'else texio.write_nl("term and log", "TeXforge: this luaotfload cannot update its font name database") end}\n\\begin{document}',
-);
+  'if n and n.update then\n' +
+  '  local ok, err = pcall(n.update, (n.access_font_index and n.access_font_index()) or (n.data and n.data()) or nil, false, false)\n' +
+  '  if not ok then texio.write_nl("term and log", "TeXforge: the font name database was not updated: " .. tostring(err)) end\n' +
+  'else texio.write_nl("term and log", "TeXforge: this luaotfload cannot update its font name database") end}\n';
+export const REFRESH_DOC = SEED_DOC.replace('\\begin{document}', `${NAMES_UPDATE}\\begin{document}`);
+
+/**
+ * Plain LuaTeX's seeding document (its format has no luaotfload): luaotfload loaded as a plain
+ * document loads it, its names database asked for, and Latin Modern Roman's cache where the font
+ * is installed. `PLAIN_REFRESH_DOC` brings the database up to date instead, as `REFRESH_DOC`.
+ */
+const PLAIN_SEED_TAIL =
+  '\\directlua{tex.count[255] = kpse.find_file("lmroman10-regular.otf", "opentype fonts") and 1 or 0}\n' +
+  '\\ifnum\\count255=1 \\font\\texforgeseed={file:lmroman10-regular.otf} at 10pt \\texforgeseed\\fi\n' +
+  'Hello\n\\bye\n';
+export const PLAIN_SEED_DOC =
+  '\\input luaotfload.sty\n' +
+  '\\directlua{local n = fonts and fonts.names if n then if n.access_font_index then n.access_font_index() elseif n.data then n.data() end end}\n' +
+  PLAIN_SEED_TAIL;
+export const PLAIN_REFRESH_DOC = '\\input luaotfload.sty\n' + NAMES_UPDATE + PLAIN_SEED_TAIL;
 
 /** Whether the cache tree in `dir` holds luaotfload's names database (any of the forms it saves). */
 export function namesDatabaseIn(dir: string): boolean {
@@ -344,12 +388,12 @@ export const LUAOTFLOAD_FIRST_COMPATIBLE = '3.27';
  * refuse outside the output folder when shell escape is not unrestricted (luatex-core.lua); it
  * then finds no font at all, and saves nothing. TeXforge's LuaTeX is TeX Live 2025's (1.21).
  */
-export function namesMissingWords(version: string | null): string {
+export function namesMissingWords(version: string | null, who: 'LuaLaTeX' | 'LuaTeX' = 'LuaLaTeX'): string {
   const older = version !== null && Number(version) < Number(LUAOTFLOAD_FIRST_COMPATIBLE);
   const what = version ? `this TeX Live's luaotfload (${version})` : "this TeX Live's luaotfload";
   return older
-    ? `LuaLaTeX's font name database could not be made: ${what} is older than ${LUAOTFLOAD_FIRST_COMPATIBLE}, and finds no fonts under TeXforge's LuaTeX (TeX Live 2025's). LuaLaTeX needs TeX Live 2024 or later; pdfLaTeX works with this TeX Live`
-    : `LuaLaTeX's font name database could not be made: ${what} saved none`;
+    ? `${who}'s font name database could not be made: ${what} is older than ${LUAOTFLOAD_FIRST_COMPATIBLE}, and finds no fonts under TeXforge's LuaTeX (TeX Live 2025's). ${who} needs TeX Live 2024 or later; ${who === 'LuaTeX' ? 'pdfTeX' : 'pdfLaTeX'} works with this TeX Live`
+    : `${who}'s font name database could not be made: ${what} saved none`;
 }
 
 /**
@@ -364,31 +408,36 @@ export class LuaVarSeed {
   readonly #t0 = performance.now();
   readonly #manifest: Omit<LuaVarManifest, 'seededMs' | 'seeded'>;
   readonly refresh: boolean;
+  readonly format: LuaFormat;
   error: string | null = null;
   /** The run ended and luaotfload saved no names database (`namesMissingWords`): a document's run cannot make one either. */
   namesMissing = false;
   ms = 0;
 
-  private constructor(dir: string, host: EngineHost, manifest: Omit<LuaVarManifest, 'seededMs' | 'seeded'>, refresh: boolean) {
+  private constructor(dir: string, host: EngineHost, manifest: Omit<LuaVarManifest, 'seededMs' | 'seeded'>, refresh: boolean, format: LuaFormat) {
     this.dir = dir;
     this.host = host;
     this.#manifest = manifest;
     this.refresh = refresh;
+    this.format = format;
   }
 
   /**
-   * `tree` with the lualatex format mounted; `cache` the directory's disk (luaVarDisk). The poll
-   * watchdog is set far out: building the names database is one Lua call.
+   * `tree` with the format mounted (`format`, default lualatex; plain LuaTeX's seeds with
+   * `PLAIN_SEED_DOC`); `cache` the directory's disk (luaVarPrepDisk). The poll watchdog is set far
+   * out: building the names database is one Lua call.
    */
-  static async start(o: { dir: string; tree: TexTree; cache: WritableDisk; engineDir: string; now: number; buildId: string; project?: DiskSource; refresh?: boolean }): Promise<LuaVarSeed> {
+  static async start(o: { dir: string; tree: TexTree; cache: WritableDisk; engineDir: string; now: number; buildId: string; project?: DiskSource; refresh?: boolean; format?: LuaFormat }): Promise<LuaVarSeed> {
     // At the default shell-escape level, whatever the project's: every level shares the cache tree.
     const tree = atFormatBase(o.tree);
+    const format = o.format ?? 'lualatex';
+    const plain = format === 'luatex';
     const host = new EngineHost({
-      project: o.project ?? new MemoryDisk({ 'texforge-seed.tex': o.refresh ? REFRESH_DOC : SEED_DOC }),
+      project: o.project ?? new MemoryDisk({ 'texforge-seed.tex': o.refresh ? (plain ? PLAIN_REFRESH_DOC : REFRESH_DOC) : plain ? PLAIN_SEED_DOC : SEED_DOC }),
       main: 'texforge-seed.tex',
       now: o.now,
       tree,
-      format: 'lualatex',
+      format,
       cache: o.cache,
       preview: false,
       engineDir: o.engineDir,
@@ -396,7 +445,7 @@ export class LuaVarSeed {
       env: { XDG_CONFIG_HOME: '/v/texmf-seed' },
     });
     const fonts = tree.systemFonts?.fingerprint();
-    const s = new LuaVarSeed(o.dir, host, { version: LUATEX_VAR_VERSION, engine: o.buildId, fingerprint: baseFingerprint(formatTreeOf(tree)), ...(fonts ? { fonts } : {}) }, o.refresh === true);
+    const s = new LuaVarSeed(o.dir, host, { version: LUATEX_VAR_VERSION, engine: o.buildId, fingerprint: baseFingerprint(formatTreeOf(tree)), ...(fonts ? { fonts } : {}) }, o.refresh === true, format);
     await host.boot();
     return s;
   }
@@ -434,7 +483,7 @@ export class LuaVarSeed {
     h.dispose();
     if (!namesDatabaseIn(this.dir)) {
       // the run ended well and luaotfload saved nothing: no document can use LuaLaTeX's fonts
-      this.error = namesMissingWords(log ? luaotfloadVersionOf(new TextDecoder('latin1').decode(log)) : null);
+      this.error = namesMissingWords(log ? luaotfloadVersionOf(new TextDecoder('latin1').decode(log)) : null, luaWho(this.format));
       this.namesMissing = true;
       return 'failed';
     }
@@ -467,15 +516,15 @@ export class LuaVarSeed {
 }
 
 /**
- * The cache tree for `tree` (the lualatex format mounted), made and seeded if it is not yet: for
- * the oracle, `tf` and tests. Returns its directory.
+ * The cache tree for `tree` (the format mounted: `format`, default lualatex), made and seeded if
+ * it is not yet: for the oracle, `tf` and tests. Returns its directory.
  */
-export async function ensureLuaVar(o: { resources: Pick<SessionResources, 'dataDir' | 'engineDir'>; tree: TexTree; buildId: string; now?: number }): Promise<string> {
+export async function ensureLuaVar(o: { resources: Pick<SessionResources, 'dataDir' | 'engineDir'>; tree: TexTree; buildId: string; now?: number; format?: LuaFormat }): Promise<string> {
   const dir = luaVarDir(o.resources, o.tree, o.buildId);
   prepareLuaVar(dir);
   const state = luaVarState(dir, o.tree.systemFonts?.fingerprint() ?? null);
   if (state === 'ready') return dir;
-  const seed = await LuaVarSeed.start({ dir, tree: o.tree, cache: luaVarDisk(dir), engineDir: o.resources.engineDir, now: o.now ?? 1735732800, buildId: o.buildId, refresh: state === 'fonts-changed' });
+  const seed = await LuaVarSeed.start({ dir, tree: o.tree, cache: luaVarPrepDisk(dir), engineDir: o.resources.engineDir, now: o.now ?? 1735732800, buildId: o.buildId, refresh: state === 'fonts-changed', ...(o.format ? { format: o.format } : {}) });
   seed.runToEnd();
   return dir;
 }

@@ -12,6 +12,7 @@ import { INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 import type { CoreHost } from './core-host.ts';
 import { displayUrl, externalUrl } from './external.ts';
+import { editorMenu } from './editor-menu.ts';
 import { fileMenu } from './file-menu.ts';
 import { listProject, listProjectFiles, normalizeFileId, readProjectBytes, readProjectFile, writeProjectFile } from './files.ts';
 import { engineScanner } from './engine-scan.ts';
@@ -93,6 +94,8 @@ export function registerIpc(ctx: IpcContext): void {
     projectRoot(r);
     return fileMenu(r.win, windows.headless, target);
   });
+  // The editor's menu (editor-menu.ts): a package name, a label or a key comes in, a choice goes back
+  handle(INVOKE.editorMenu, (r, target) => editorMenu(r.win, windows.headless, target));
   handle(INVOKE.projectRename, (r, rel, name) => windows.renameEntry(r, rel, name));
   handle(INVOKE.projectTrash, (r, rel, unsaved) => windows.trashEntry(r, rel, unsaved));
   handle(INVOKE.projectNewFolder, (r, parent) => windows.newFolder(r, parent));
@@ -160,9 +163,11 @@ export function registerIpc(ctx: IpcContext): void {
     if (rawRun !== null && run === null) throw new Error('refused: not an engine a run asked for');
     windows.setRunEngine(r, file, run);
   });
-  handle(INVOKE.projectExportDialog, async (r) => {
+  handle(INVOKE.projectExportDialog, async (r, document) => {
     const root = projectRoot(r);
-    const stem = path.posix.basename(r.project?.main ?? 'document.tex').replace(/\.[^.]*$/, '');
+    // the file the window shows (a graphics file, docs/21), for its name only
+    const shown = typeof document === 'string' && document !== '' ? document : (r.project?.main ?? 'document.tex');
+    const stem = path.posix.basename(shown.replace(/\\/g, '/')).replace(/\.[^.]*$/, '') || 'document';
     const options = {
       title: 'Export PDF',
       buttonLabel: 'Export',

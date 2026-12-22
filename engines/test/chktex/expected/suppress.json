@@ -1,0 +1,12 @@
+{
+ "stdout": [
+  "Warning\t2\t5\t4\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t12\t7\t10\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t26\t7\t8\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t2\t8\t4\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t12\t8\t19\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t26\t8\t17\t1\tYou ought to remove spaces in front of punctuation."
+ ],
+ "stderr": [],
+ "exit": 2
+}

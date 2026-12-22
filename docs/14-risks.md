@@ -132,9 +132,9 @@ rename.
 2. **Which of your documents should be the acceptance corpus?** A book with
    `\include`d chapters, heavy mathematics, TikZ, biblatex. They would stay
    outside the repository, referenced by a manifest.
-3. **LuaHBTeX.** If your own LuaLaTeX documents use `Renderer=HarfBuzz` (or
-   need complex scripts), it moves from stage 3 to stage 1. It needs
-   HarfBuzz built to wasm and linked into the engine.
+3. **LuaHBTeX.** Answered (2026-12-22): LuaLaTeX runs on LuaHBTeX, as TeX
+   Live's does, so `Renderer=HarfBuzz` and complex scripts work
+   (`16-later-stages.md` §5).
 4. **PDF inclusion under pdfTeX** needs the real `pdftoepdf` in the wasm
    build. The design assumes TeXforge builds it; would you rather it went
    into mp-tikz-wasm, so both projects have it?

@@ -22,12 +22,16 @@ import type { NativeGrant } from '../tools/native.ts';
 import { indexStyleProblem, styleFile, styleNames, withStyle } from '../tools/makeindex.ts';
 import { isNativeGrant, nativeEnv, nativeProgramsUnavailable, runNativeSync } from '../tools/native.ts';
 import type { ToolWorld, WasmTools } from '../tools/wasm.ts';
+import type { BuiltinRun } from './latexminted.ts';
+import { runEpstopdf } from './epstopdf.ts';
+import type { EpsConverter } from './epstopdf.ts';
+import { runExtractbb } from './extractbb.ts';
 import { isFigureEngine, parseFigureRequest } from './figure.ts';
 import type { FigureRequest } from './figure.ts';
 import { kpsewhich } from './kpsewhich.ts';
 import { runLatexminted } from './latexminted.ts';
 import { decide, runnerFor } from './policy.ts';
-import type { ShellEscapePolicy, Verdict } from './policy.ts';
+import type { Runner, ShellEscapePolicy, Verdict } from './policy.ts';
 
 /** What the runner needs of the VFS. core's `Vfs` provides all of it. */
 export interface ShellEscapeHost {
@@ -77,6 +81,12 @@ export interface ShellEscapeRunnerOptions {
    * refused. Whatever it is, a command naming one of FIGURE_ENGINES never runs natively.
    */
   figures?: FigureHook | null;
+  /**
+   * TeXforge's Ghostscript, which answers repstopdf (and epstopdf under `full`) built in, without
+   * the native-programs grant (shell/epstopdf.ts). Absent: they are TeX Live's programs, run
+   * natively with the grant.
+   */
+  eps?: EpsConverter | null;
   /**
    * The project's grant to run native programs (`nativeProgramsGrant`, from
    * BuildSettings.nativePrograms). Without it no command runs natively, and `full` is
@@ -129,6 +139,8 @@ interface CacheEntry {
   outputs: Array<[string, Uint8Array | null]>;
   status: number;
   stdout: Uint8Array;
+  /** What the run said (a program's errors): said again when it is replayed, for the run that replays it. */
+  said: string[];
 }
 
 const SHELL_META = /[|&;<>()$`\\*?[\]#~\n\r]/;
@@ -263,6 +275,7 @@ export class ShellEscapeRunner {
     // Replay: the same command with every input as it was.
     const hit = (this.#cache.get(command) ?? []).find((e) => e.inputs.every(([p, h]) => hashOf(view.read(p)) === h));
     if (hit) {
+      for (const m of hit.said) this.#say(out, m);
       this.#apply(view, hit.outputs);
       this.options.host.recordTool(command, hit.inputs.map(([p]) => p).filter((p) => !view.inOverlay(p)), hit.outputs.map(([p]) => p));
       return { ...out, status: hit.status, stdout: hit.stdout, outputs: hit.outputs.map(([p]) => p), replayed: true, ranBy: 'replay' };
@@ -274,31 +287,29 @@ export class ShellEscapeRunner {
 
     const fullShell = verdict.mode === 'full' && SHELL_META.test(command);
     const wasm = this.options.wasm ?? null;
-    const runner = fullShell ? 'native' : runnerFor(verdict.name, (n) => !!wasm?.has(n));
+    let runner: Runner = fullShell ? 'native' : runnerFor(verdict.name, (n) => !!wasm?.has(n), !!this.options.eps);
     let reads: string[] = [];
     let outputs: Array<[string, Uint8Array | null]> = [];
     let status = -1;
     let stdout: Uint8Array = new Uint8Array(0);
 
+    // Built in: latexminted, extractbb, and repstopdf/epstopdf with TeXforge's Ghostscript. Under
+    // `full`, an epstopdf command only TeX Live's unrestricted epstopdf can run goes on natively.
+    const builtin = runner === 'builtin' ? this.#builtin(verdict, view) : null;
+    if (runner === 'builtin' && !builtin) runner = 'native';
     if (runner === 'tree') {
       const r = kpsewhich(verdict.args, view, this.options.cnf, { progname: this.options.progname ?? 'pdflatex' });
       status = r.status;
       stdout = enc.encode(r.stdout);
       reads = r.probes;
       out.ranBy = 'tree';
-    } else if (runner === 'builtin') {
-      const progname = this.options.progname ?? 'pdflatex';
-      const find = (name: string): string | null => {
-        const k = kpsewhich([name], view, this.options.cnf, { progname });
-        const p = k.status === 0 ? k.stdout.split('\n')[0]!.trim() : '';
-        return p ? p.replace(/^\.\//, '') : null;
-      };
-      const r = runLatexminted(verdict.args, view, find);
-      status = r.status;
-      stdout = enc.encode(r.stdout);
-      reads = r.reads;
-      outputs = r.outputs;
+    } else if (builtin) {
+      status = builtin.status;
+      stdout = enc.encode(builtin.stdout);
+      reads = builtin.reads;
+      outputs = builtin.outputs;
       out.ranBy = 'builtin';
+      for (const m of builtin.messages ?? []) this.#say(out, `shell escape: ${m}`);
     } else if (runner === 'wasm' && wasm && (verdict.name === 'bibtex' || verdict.name === 'makeindex') && wasm.ready(verdict.name)) {
       const r = wasm.runSync(verdict.name, { args: verdict.args, world: view, cwd: '/p' })!;
       status = r.exitCode;
@@ -362,9 +373,35 @@ export class ShellEscapeRunner {
     const inputs: Array<[string, string | null]> = reads.map((p) => [p, hashOf(view.read(p))]);
     this.options.host.recordTool(command, reads.filter((p) => !view.inOverlay(p)), outputs.map(([p]) => p));
     const list = this.#cache.get(command) ?? [];
-    list.unshift({ inputs, outputs, status, stdout });
+    list.unshift({ inputs, outputs, status, stdout, said: [...out.diagnostics] });
     this.#cache.set(command, list.slice(0, 8));
     return { ...out, status, stdout, outputs: outputs.map(([p]) => p) };
+  }
+
+  /** A built-in program's run (`runnerFor`'s 'builtin'), or null when this one must run natively. */
+  #builtin(verdict: Verdict & { allow: true }, view: ToolWorld & { inOverlay(path: string): boolean }): (BuiltinRun & { messages?: string[] }) | null {
+    const progname = this.options.progname ?? 'pdflatex';
+    if (verdict.name === 'latexminted') {
+      const find = (name: string): string | null => {
+        const k = kpsewhich([name], view, this.options.cnf, { progname });
+        const p = k.status === 0 ? k.stdout.split('\n')[0]!.trim() : '';
+        return p ? p.replace(/^\.\//, '') : null;
+      };
+      return runLatexminted(verdict.args, view, find);
+    }
+    if (verdict.name === 'extractbb') {
+      // kpathsea's graphic/figure search (TEXPICTS: the folder, then TEXINPUTS): a project file by
+      // its name, else as TeX would find it in the trees.
+      const find = (name: string) => {
+        const own = normalizePath(`/p/${name}`);
+        if (!name.startsWith('/') && view.kind(own) === 'file') return { path: own, probes: [own] };
+        const k = kpsewhich(['-format=tex', name], view, this.options.cnf, { progname });
+        const p = k.status === 0 ? k.stdout.split('\n')[0]!.trim() : '';
+        return { path: p ? p.replace(/^\.\//, '') : null, probes: [own, ...k.probes] };
+      };
+      return runExtractbb(verdict.args, view, find, () => this.options.host.clockRead?.() ?? Math.floor(Date.now() / 1000));
+    }
+    return runEpstopdf(verdict.args, view, this.options.eps ?? null, verdict.mode === 'restricted' || verdict.name === 'repstopdf', verdict.name);
   }
 
   /**

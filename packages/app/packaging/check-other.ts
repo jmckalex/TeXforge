@@ -28,7 +28,7 @@ import { FUSES, electronVersion } from './config.ts';
 import { readFusesIn } from './fuses.ts';
 import { PRODUCT_NAME, packageVersion, repoRoot } from './identity.ts';
 import { DEB_DEPENDS, DEB_PACKAGE, DESKTOP_NAME, LINUX_EXECUTABLE, LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, artifactNames, checkTarget, executableOf, nsisPayload, otherOutDir, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
-import { BIBLIFY_FILE, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
+import { BIBLIFY_FILE, CHKTEX_FILES, lockedChktex, CONTEXT_ENGINE_FILES, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
 
 /** electron-builder's AppArmor profile for the .deb (abi 4.0, userns, unconfined otherwise). */
@@ -161,8 +161,10 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   const tex = path.join(resources, TEX_DIR);
   const want = [
     ...ENGINE_FILES.map((f) => `engine/${f}`),
+    ...CONTEXT_ENGINE_FILES.map((f) => `engine/${f}`),
     ...TOOL_FILES.map((f) => `tools/${f}`),
     `tools/${BIBLIFY_FILE}`,
+    ...CHKTEX_FILES.map((f) => `tools/${f}`),
     ...METAFONT_FILES.map((f) => `tools/${f}`),
     ...TEXDIST_FILES.map((f) => `texdist/${f}`),
     ...XETEX_FILES.map((f) => `xetex/${f}`),
@@ -175,6 +177,12 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   const biblify = path.join(tex, 'tools', BIBLIFY_FILE);
   const biblifySha = existsSync(biblify) ? createHash('sha256').update(readFileSync(biblify)).digest('hex') : null;
   check(biblifySha !== null && biblifySha === lockedBiblify(), `resources/${TEX_DIR}/tools/${BIBLIFY_FILE} is the module engines/SOURCES.lock pins`, `${biblifySha} vs ${lockedBiblify()}`);
+  const chktexPins = lockedChktex();
+  const chktexBad = CHKTEX_FILES.filter((f) => {
+    const file = path.join(tex, 'tools', f);
+    return !existsSync(file) || createHash('sha256').update(readFileSync(file)).digest('hex') !== chktexPins.get(f);
+  });
+  check(chktexBad.length === 0, `resources/${TEX_DIR}/tools/chktex.mjs, chktex.wasm and chktexrc are the files engines/SOURCES.lock pins`, chktexBad.join(', '));
   const extra = existsSync(tex) ? walk(tex).filter((f) => !want.includes(f.rel)).map((f) => f.rel) : [];
   check(extra.length === 0, `resources/${TEX_DIR} holds nothing else`, extra.slice(0, 20).join('\n'));
   const links = walk(dir).filter((f) => f.link);

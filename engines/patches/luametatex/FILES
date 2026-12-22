@@ -1,0 +1,11 @@
+# The sources the series touches, relative to the unpacked zip (build-luametatex.sh).
+source/tex/texmaincontrol.c
+source/tex/texmainbody.c
+source/tex/texexpand.c
+source/tex/texerrors.c
+source/tex/texprinting.c
+source/tex/texscanning.c
+source/tex/texfileio.c
+source/lua/lmtenginelib.c
+source/luarest/lmtfilelib.c
+source/utilities/auxsystem.c

@@ -175,8 +175,9 @@ export async function writeProjectFile(
 const KINDS: Array<[RegExp, FileKind]> = [
   [/\.(tex|ltx|sty|cls|dtx|ins|def|cfg|clo|fd|bbx|cbx|lbx|tikz|ldf)$/i, 'tex'],
   [/\.(bib|bst)$/i, 'bib'],
-  [/\.(toml|txt|md|markdown|json|yaml|yml|ist|mp|lua|csv|dat|bbl)$|^\.?(latexmkrc|editorconfig)$/i, 'text'],
-  [/\.(png|jpe?g|gif|svg|eps|webp)$/i, 'image'],
+  // MetaPost, Metafont and PostScript are edited and drawn (docs/21)
+  [/\.(toml|txt|md|markdown|json|yaml|yml|ist|mp|mf|ps|eps|epsf|epsi|lua|csv|dat|bbl)$|^\.?(latexmkrc|editorconfig)$/i, 'text'],
+  [/\.(png|jpe?g|gif|svg|webp)$/i, 'image'],
   [/\.pdf$/i, 'pdf'],
 ];
 

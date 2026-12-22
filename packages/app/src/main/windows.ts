@@ -279,10 +279,11 @@ export class WindowManager {
   }
 
   /**
-   * File → Open File…: a file of a project already open goes to that window's editor; any other
-   * file opens its folder as a project (in `target` if it has none) and then the file.
+   * File → Open File… and an assistant's open_in_app: a file of a project already open goes to
+   * that window's editor; any other file opens its project (`root` if the file is inside it, else
+   * the file's folder; in `target` if it has none) and then the file, at `line` if given.
    */
-  async openFile(file: string, target: WindowRecord | null): Promise<void> {
+  async openFile(file: string, target: WindowRecord | null, at: { line?: number | null; root?: string | null } = {}): Promise<void> {
     let real: string;
     try {
       if (!path.isAbsolute(file)) throw new Error('not an absolute path');
@@ -293,11 +294,12 @@ export class WindowManager {
       return;
     }
     let record = this.all().find((r) => r.project && isWithin(r.project.root, real)) ?? null;
-    if (!record) record = await this.openFolder(path.dirname(real), target);
+    if (!record) record = await this.openFolder(at.root && isWithin(at.root, real) ? at.root : path.dirname(real), target);
     if (!record?.project) return;
     if (!this.#o.headless) record.win.show();
     record.win.focus();
-    this.send(record, 'open-file', toFileId(record.project.root, real));
+    if (at.line) this.send(record, 'reveal-file', { file: toFileId(record.project.root, real), line: at.line });
+    else this.send(record, 'open-file', toFileId(record.project.root, real));
   }
 
   async pickFile(target: WindowRecord | null): Promise<void> {

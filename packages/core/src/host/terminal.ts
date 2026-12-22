@@ -221,8 +221,8 @@ function levelOf(a: string): { where: string; before: string } {
 // ------------------------------------------------------------------ why a run stopped
 
 /** The engine's name for messages. */
-export function engineName(kind: 'pdftex' | 'luatex' | 'xetex'): string {
-  return kind === 'luatex' ? 'LuaTeX' : kind === 'xetex' ? 'XeTeX' : 'pdfTeX';
+export function engineName(kind: 'pdftex' | 'luatex' | 'xetex' | 'luametatex'): string {
+  return kind === 'luatex' ? 'LuaTeX' : kind === 'xetex' ? 'XeTeX' : kind === 'luametatex' ? 'ConTeXt' : 'pdfTeX';
 }
 
 /**

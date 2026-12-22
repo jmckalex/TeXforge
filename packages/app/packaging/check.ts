@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 
 import { listAsar, readAsarHeaderText } from './asar.ts';
 import { makeInspectable, readFuses } from './fuses.ts';
-import { BIBLIFY_FILE, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
+import { MCP_LAUNCHER, BIBLIFY_FILE, CHKTEX_FILES, lockedChktex, CONTEXT_ENGINE_FILES, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { APP_ID, ARCH, CATEGORY, MACHO_ARCH, PRODUCT_NAME, appBundle, packageVersion, repoRoot } from './identity.ts';
 import { capture } from './macos.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
@@ -339,13 +339,61 @@ function checkDebuggingSwitches(app: string): void {
   }
 }
 
+/**
+ * The MCP server's launcher (docs/23-mcp.md): Resources/bin/texforge-mcp is there, executable,
+ * sealed by the app's signature (signed builds), and starts the app's binary as the server: it
+ * answers `initialize` on standard output, with nothing else there, and quits when its input
+ * closes. Run hidden, with its user data in a temporary directory, on a made-up project.
+ */
+function checkMcpLauncher(app: string, unsigned: boolean): void {
+  const launcher = path.join(app, 'Contents', 'Resources', 'bin', MCP_LAUNCHER);
+  if (!check(existsSync(launcher) && (statSync(launcher).mode & 0o111) !== 0, `Resources/bin/${MCP_LAUNCHER} ships, executable`)) return;
+  if (!unsigned) {
+    // (an XML plist with <data> values, which plutil cannot give as JSON: read as text)
+    let sealed = '';
+    try {
+      sealed = readFileSync(path.join(app, 'Contents', '_CodeSignature', 'CodeResources'), 'utf8');
+    } catch {
+      // no seal: reported below
+    }
+    check(sealed.includes(`<key>Resources/bin/${MCP_LAUNCHER}</key>`), `the launcher is sealed by the app's signature (CodeResources names Resources/bin/${MCP_LAUNCHER})`);
+  }
+  const slow = ARCH !== process.arch ? 6 : 1;
+  const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'texforge-check-mcp-')));
+  try {
+    const proj = path.join(tmp, 'project');
+    spawnSync('mkdir', ['-p', proj]);
+    const env = { HOME: os.homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8', TEXFORGE_USER_DATA: path.join(tmp, 'user-data') };
+    const init = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'check', version: '1' } } })}\n`;
+    const t0 = Date.now();
+    const r = spawnSync(launcher, ['--project', proj], { env, cwd: tmp, input: init, encoding: 'utf8', timeout: 30_000 * slow });
+    const lines = (r.stdout ?? '').split('\n').filter(Boolean);
+    let answer: { id?: number; result?: { serverInfo?: { name?: string; version?: string } } } = {};
+    try {
+      answer = JSON.parse(lines[0] ?? '{}') as typeof answer;
+    } catch {
+      // not JSON: reported below
+    }
+    check(
+      lines.length === 1 && answer.id === 1 && answer.result?.serverInfo?.name === 'texforge' && r.status === 0,
+      `${MCP_LAUNCHER} starts the server: answers initialize (and nothing else) on stdout, quits when its input closes`,
+      `exit ${r.status ?? r.signal} after ${Date.now() - t0} ms; stdout: ${(r.stdout ?? '').slice(0, 300)}; stderr: ${(r.stderr ?? '').trim().slice(-300)}`,
+    );
+  } finally {
+    stopUnder(tmp);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 /** What the core typesets with (stage 2), in Contents/Resources/tex. */
 function checkTexResources(app: string): void {
   const tex = path.join(app, 'Contents', 'Resources', TEX_DIR);
   const want = [
     ...ENGINE_FILES.map((f) => `engine/${f}`),
+    ...CONTEXT_ENGINE_FILES.map((f) => `engine/${f}`),
     ...TOOL_FILES.map((f) => `tools/${f}`),
     `tools/${BIBLIFY_FILE}`,
+    ...CHKTEX_FILES.map((f) => `tools/${f}`),
     ...METAFONT_FILES.map((f) => `tools/${f}`),
     ...TEXDIST_FILES.map((f) => `texdist/${f}`),
     ...XETEX_FILES.map((f) => `xetex/${f}`),
@@ -354,10 +402,22 @@ function checkTexResources(app: string): void {
     'licenses/README.txt',
   ];
   const missing = want.filter((f) => !existsSync(path.join(tex, f)) || statSync(path.join(tex, f)).size === 0);
-  check(missing.length === 0, `Resources/${TEX_DIR} holds the engines (pdfTeX, LuaTeX, XeTeX), biblify, BibTeX, makeindex, dvips, Metafont and GFtoPK with the Metafont base, Ghostscript, texdist's texmf.cnf, ICU's data and their licences (${want.length} files)`, missing.join('\n'));
+  check(missing.length === 0, `Resources/${TEX_DIR} holds the engines (pdfTeX, LuaTeX, LuaHBTeX, XeTeX), biblify, BibTeX, makeindex, dvips, MetaPost (mplib), Metafont and GFtoPK with the Metafont base, Ghostscript, texdist's texmf.cnf, ICU's data and their licences (${want.length} files)`, missing.join('\n'));
   const biblify = path.join(tex, 'tools', BIBLIFY_FILE);
   const biblifySha = existsSync(biblify) ? createHash('sha256').update(readFileSync(biblify)).digest('hex') : null;
   check(biblifySha !== null && biblifySha === lockedBiblify(), `Resources/${TEX_DIR}/tools/${BIBLIFY_FILE} is the module engines/SOURCES.lock pins`, `${biblifySha} vs ${lockedBiblify()}`);
+  // ConTeXt typesets live only with the patched engine and its module, as the manifest names it
+  const ctxManifest = path.join(tex, 'engine', 'tfluametatex.json');
+  const ctxModule = path.join(tex, 'engine', 'tf-lmtx.lua');
+  const m = existsSync(ctxManifest) ? (JSON.parse(readFileSync(ctxManifest, 'utf8')) as { patches?: unknown; luaModuleSha256?: unknown }) : {};
+  const moduleSha = existsSync(ctxModule) ? createHash('sha256').update(readFileSync(ctxModule)).digest('hex') : null;
+  check(Array.isArray(m.patches) && m.patches.length > 0 && moduleSha !== null && moduleSha === m.luaModuleSha256, `Resources/${TEX_DIR}/engine: ConTeXt's live mode (the patched LuaMetaTeX and tf-lmtx.lua, as its manifest names it)`, `${moduleSha} vs ${String(m.luaModuleSha256)}`);
+  const chktexPins = lockedChktex();
+  const chktexBad = CHKTEX_FILES.filter((f) => {
+    const file = path.join(tex, 'tools', f);
+    return !existsSync(file) || createHash('sha256').update(readFileSync(file)).digest('hex') !== chktexPins.get(f);
+  });
+  check(chktexBad.length === 0, `Resources/${TEX_DIR}/tools/chktex.mjs, chktex.wasm and chktexrc are the files engines/SOURCES.lock pins`, chktexBad.join(', '));
   const extra = existsSync(tex) ? walk(tex).filter((f) => !f.link && !want.includes(f.rel)).map((f) => f.rel) : [];
   check(extra.length === 0, `Resources/${TEX_DIR} holds nothing else`, extra.slice(0, 20).join('\n'));
   check(!existsSync(path.join(tex, 'texmf')), 'no built-in tree in this beta (TeX Live is required; handover/packaging.md)');
@@ -461,6 +521,7 @@ export function runChecks(o: { app: string; dmg: string | null; notarized: boole
   checkDebuggingSwitches(o.app);
   checkContents(o.app);
   checkTexResources(o.app);
+  checkMcpLauncher(o.app, o.unsigned);
   if (o.dmg) {
     if (check(existsSync(o.dmg), 'the dmg exists') && !o.unsigned) checkDmg(o.dmg, o.app, team);
   }

@@ -8,16 +8,17 @@
  *         standalone.ts), preferring one named after the folder, then main.tex, then the shallowest
  *         → failing those, a .tex file by the same preference. Nothing is asked.
  * engine: the document's own entry in `.texforge.toml` [engines] → [project] engine → `% !TeX
- *         program = …` in the document → what it needs: pdfTeX for plain TeX, XeLaTeX or LuaLaTeX
- *         for a preamble that needs a Unicode engine (fontspec), or whose class or packages need
- *         one (engine-scan.ts reads them), `latex` for PSTricks → pdfLaTeX (standalone.ts
- *         `engineFor`).
+ *         program = …` in the document → what it needs: pdfTeX for plain TeX (LuaTeX for plain
+ *         TeX using it), XeLaTeX or LuaLaTeX for a preamble that needs a Unicode engine
+ *         (fontspec), or whose class or packages need one (engine-scan.ts reads them), `latex` for
+ *         PSTricks → pdfLaTeX (standalone.ts `engineFor`).
  */
 
 import path from 'node:path';
 
 import type { FileId } from '@texforge/protocol';
 import type { AskedEngines, FileEntry, MainSource, ProjectInfo } from '../shared/api.ts';
+import { graphicsFileKind } from '../shared/graphics.ts';
 import { ASKED_ENGINES, engineForFile, engineInfo, fileEngine, isTexSource, magicProgram, magicRoot, resolveRoot, texFacts, wantsDeep, type TexFacts } from '../shared/standalone.ts';
 import { askedEnginesOf, PROJECT_FILE, type ProjectFileSettings } from './project-settings.ts';
 
@@ -137,7 +138,20 @@ export async function detectMainAndEngine(input: DetectInput): Promise<Detection
       main = preferCandidate(texFiles, input.folderName);
       mainSource = 'only-tex';
       if (texFiles.length > 1) warnings.push(`no file looks like a document of its own (one with \\documentclass and \\begin{document}, or plain TeX ending in \\bye); using ${main}`);
-    } else warnings.push('no .tex file found in the project');
+    } else {
+      // 6. No .tex file at all: a graphics file (docs/21), drawn rather than typeset: the one shown
+      // last time, else a MetaPost file, else a Metafont file, else a PostScript file.
+      const graphics = input.files.map((f) => f.path).filter((f) => graphicsFileKind(f) !== null);
+      const mp = graphics.filter((f) => graphicsFileKind(f) === 'metapost');
+      const mf = graphics.filter((f) => graphicsFileKind(f) === 'metafont');
+      if (input.remembered !== undefined && graphics.includes(input.remembered)) {
+        main = input.remembered;
+        mainSource = 'remembered';
+      } else if (graphics.length > 0) {
+        main = preferCandidate(mp.length > 0 ? mp : mf.length > 0 ? mf : graphics, input.folderName);
+        mainSource = 'guess';
+      } else warnings.push('no .tex file found in the project');
+    }
   }
 
   const engine = await documentEngine(main, askedEnginesOf(input.settings), input.read, input.needs);

@@ -19,7 +19,7 @@
  *   (`\XeTeXinterchartoks`), at the end of the error's first line of context.
  */
 
-import type { Diagnostic, EngineName } from '@texforge/protocol';
+import type { Diagnostic, DocumentEngine as EngineName } from '@texforge/protocol';
 import type { EngineSource } from './api.ts';
 
 /** What a run asked for: the engine, what asked for it (a package, `\directlua`), and its words. */

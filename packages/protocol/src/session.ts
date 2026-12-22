@@ -14,6 +14,11 @@ export type Epoch = number;
 
 /** `latex`: pdfTeX writing DVI, made into PDF by dvips and Ghostscript (PSTricks and other PostScript documents). */
 export type EngineName = 'pdflatex' | 'lualatex' | 'xelatex' | 'latex' | 'pdftex' | 'luatex' | 'xetex';
+/**
+ * What a project is typeset with: a TeX engine and format (EngineName), or `context`, ConTeXt
+ * LMTX, run whole in a session of its own (core context-session.ts, docs/20-context.md).
+ */
+export type DocumentEngine = EngineName | 'context';
 
 export interface BuildSettings {
   shellEscape: 'off' | 'restricted' | 'full';
@@ -74,7 +79,7 @@ export interface OpenProject {
   /** Absolute path of the project folder. */
   root: string;
   main: FileId;
-  engine: EngineName;
+  engine: DocumentEngine;
   settings: BuildSettings;
 }
 
@@ -216,14 +221,23 @@ export interface ContextLevel {
 
 export interface Diagnostic {
   severity: 'error' | 'warning' | 'info';
-  /** `bib`: a `.bib` file's own checks, found by the editor as it is typed (not by a run). */
-  kind: 'tex' | 'latex' | 'package' | 'box' | 'font' | 'file' | 'tool' | 'internal' | 'bib';
+  /**
+   * `bib`: a `.bib` file's own checks, found by the editor as it is typed (not by a run). `lint`:
+   * ChkTeX's warnings on a TeX file, likewise (editor lint/watch.ts); listed apart from TeX's.
+   */
+  kind: 'tex' | 'latex' | 'package' | 'box' | 'font' | 'file' | 'tool' | 'internal' | 'bib' | 'lint';
   message: string;
   /** What it means and what to do: short, shown with the message (an editor's hover, Problems). */
   help?: string;
   /** The end of the terminal when the engine stopped ("Last lines of the terminal: …"): for Problems' details, not the hover. */
   terminal?: string;
   file?: FileId;
+  /**
+   * Where it is when that is a file of the TeX trees, not of the project (an error inside a
+   * package's `.sty`): the file's path in its tree, `/`-separated (`tex/latex/foo/foo.sty`), at
+   * `line`. The client may open it read-only (docs/11 §5h).
+   */
+  treeFile?: string;
   line?: number;
   lineTo?: number;
   /** The version of `file` that `line` refers to. */
@@ -275,7 +289,12 @@ export interface Status {
 
 export interface Structure {
   type: 'structure';
-  outline: Array<{ level: number; title: string; page: number; file?: FileId; line?: number }>;
+  /**
+   * `elsewhere`: the entry's own place when that is not a project file (a Metafont character made
+   * in TeX Live's `romanu.mf`), as an `inverse` reply gives it; `file` and `line` are then the
+   * project's line that reads that file.
+   */
+  outline: Array<{ level: number; title: string; page: number; file?: FileId; line?: number; elsewhere?: { path: string; line: number | null; tree: boolean } }>;
   /**
    * From the `.aux` file's `\newlabel`s: the printed number, the printed page, and with hyperref
    * the anchor (`equation.2.3`), the name of the label's destination, and its kind (`equation`).
@@ -322,8 +341,8 @@ export interface DefinedName {
  */
 export interface Names {
   type: 'names';
-  /** The engine that defined them. */
-  engine: 'pdftex' | 'luatex' | 'xetex';
+  /** The engine that defined them; `luametatex`: ConTeXt's commands, from its interface file (no LaTeX names with them). */
+  engine: 'pdftex' | 'luatex' | 'xetex' | 'luametatex';
   names: DefinedName[];
   /** Internal names defined (with `@`, or expl3's `_` and `:`; never expl3's private `__` ones): names only. */
   internal: string[];
@@ -383,7 +402,21 @@ export interface BibliographyFiles {
  */
 export type Reply =
   | { type: 'forward'; id: number; hits: Array<{ page: number; rect: [number, number, number, number] }> }
-  | { type: 'inverse'; id: number; file: FileId; line: number; column?: number; version: Version }
+  | {
+      type: 'inverse';
+      id: number;
+      /** '' when the place has no line the editor can show. */
+      file: FileId;
+      line: number;
+      column?: number;
+      version: Version;
+      /**
+       * The place itself when it is in a file the editor does not open (a Metafont character made
+       * in TeX Live's `romanu.mf`): its path, in the TeX trees (`tree`, from a tree's root) or on the
+       * computer, and line; `file` and `line` are then the project's line that reads that file.
+       */
+      elsewhere?: { path: string; line: number | null; tree: boolean };
+    }
   | { type: 'export'; id: number; ok: boolean; path?: string; diagnostics: Diagnostic[] }
   /** `definition`: null when the name is not defined, or nothing is known yet (no preamble typeset). */
   | { type: 'definition'; id: number; name: string; definition: Definition | null };

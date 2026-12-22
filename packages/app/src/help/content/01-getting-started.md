@@ -47,6 +47,8 @@ A folder can hold several documents: a paper and its slides, a letter, a test fi
 
 A file that is part of a document, such as a chapter, a file of macros or a `.bib` file, opens in a tab and leaves the preview as it is. If it has a `% !TeX root` line, the document that line names is typeset.
 
+A MetaPost file (`.mp`), a Metafont file (`.mf`) or a PostScript file (`.ps`, `.eps`) is drawn in the preview while its tab is shown, and the document comes back, as it was left, with a tab that is not one ([MetaPost and PostScript files](#graphics-files)).
+
 TeXforge decides from a file’s text whether it is a document of its own:
 
 - It has `\documentclass` before `\begin{document}`, with no heading or environment before the class. Comments don’t count, and neither does verbatim material such as `lstlisting` or `minted`, so a chapter that shows a whole document in a listing stays a chapter.
@@ -61,7 +63,7 @@ A kept document holds memory: about 200 to 300 MB for a pdfLaTeX document, and a
 
 ## The engine {#choosing-the-engine}
 
-The engine is the document’s own entry under `[engines]` in `.texforge.toml`, else `engine` there for the whole project, else a line `% !TeX program = xelatex` (or `lualatex`, `latex`, or `% !TeX TS-program`) near the top of the document, else pdfTeX for a document in plain TeX (one that ends with `\bye`), else XeLaTeX for a document whose preamble loads a package only XeLaTeX has, such as xeCJK or bidi, else LuaLaTeX for one whose preamble loads a package that needs XeLaTeX or LuaLaTeX, such as fontspec, polyglossia or unicode-math, else LaTeX (dvips) for one whose preamble loads PSTricks, else pdfLaTeX. [Engines](#engines) says what each engine supports.
+The engine is the document’s own entry under `[engines]` in `.texforge.toml`, else `engine` there for the whole project, else a line `% !TeX program = xelatex` (or `lualatex`, `latex`, or `% !TeX TS-program`) near the top of the document, else pdfTeX for a document in plain TeX (one that ends with `\bye`), or plain LuaTeX for one that uses `\directlua` or loads luaotfload ([Plain TeX](#plain-tex)), else XeLaTeX for a document whose preamble loads a package only XeLaTeX has, such as xeCJK or bidi, else LuaLaTeX for one whose preamble loads a package that needs XeLaTeX or LuaLaTeX, such as fontspec, polyglossia or unicode-math, else LaTeX (dvips) for one whose preamble loads PSTricks, else pdfLaTeX. [Engines](#engines) says what each engine supports.
 
 The status bar shows the engine; its tooltip says where the choice came from, such as *from fontspec in the preamble*. [[Typeset → Engine]] gives the document shown an engine of its own, or takes it away ([Choosing the engine from the menu](#engine-menu)).
 

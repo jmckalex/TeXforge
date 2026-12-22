@@ -312,6 +312,16 @@ const theme = EditorView.baseTheme({
   '.cm-tf-completion-extra': { flex: '1 1 auto', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: '0.6', maxWidth: '30em' },
 });
 
+/** The completion sources the language at the cursor gives (`autocomplete` language data): the first that answers. */
+function languageSource(cx: CompletionContext): CompletionResult | null | Promise<CompletionResult | null> {
+  for (const source of cx.state.languageDataAt<CompletionSource | readonly (string | Completion)[]>('autocomplete', cx.pos)) {
+    if (typeof source !== 'function') continue;
+    const r = source(cx);
+    if (r) return r;
+  }
+  return null;
+}
+
 export function assistCompletion(data: CompletionData, assist?: AssistData): Extension {
   return [
     autocompletion({
@@ -323,6 +333,8 @@ export function assistCompletion(data: CompletionData, assist?: AssistData): Ext
         fileSource(data),
         // in a .bib file: entry types, field names, values the project uses (bib/write.ts)
         bibCompletionSource,
+        // a language's own (MetaPost's words, metapost/)
+        languageSource,
       ],
       activateOnTyping: true,
       icons: false,

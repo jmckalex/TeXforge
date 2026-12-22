@@ -1,11 +1,12 @@
 /**
  * The window's API for editing assistance (docs/09 §7 "Assistance", docs/11): the
  * bibliographies citation completion searches, images dropped and pasted, the clipboard for Paste
- * as Table and Paste and Match Style, the platform's spell checker and its menu. `window.texforge.assist` and `window.texforge.spelling`
+ * as Table and Paste and Match Style, the platform's spell checker and its menu, the lint (ChkTeX). `window.texforge.assist` and `window.texforge.spelling`
  * (preload/assist-preload.ts); main's side is main/assist/.
  */
 
 import type { PackedBib } from '@texforge/editor/bib';
+import type { LintReply, LintRequest } from '@texforge/editor/lint';
 
 export const ASSIST_INVOKE = {
   bibs: 'assist:bibs',
@@ -15,6 +16,7 @@ export const ASSIST_INVOKE = {
   spellMenu: 'assist:spell-menu',
   definers: 'assist:definers',
   clipboard: 'assist:clipboard',
+  lint: 'assist:lint',
 } as const;
 
 /** The clipboard as Paste as Table, Paste as LaTeX and Paste and Match Style read it (main reads it: the window may not). */
@@ -81,6 +83,8 @@ export interface AssistApi {
   pathForFile(file: File): string;
   /** The clipboard's text and HTML, for Edit → Paste as Table, Paste as LaTeX and Paste and Match Style. */
   clipboard(): Promise<ClipboardContent>;
+  /** ChkTeX on a TeX file's text as the editor holds it (the lint, docs/09 §7; main/assist/chktex-service.ts). */
+  lint(request: LintRequest): Promise<LintReply>;
   platform: string;
 }
 

@@ -173,7 +173,8 @@ interface Built {
 /** The completion options for commands, from the table, the engine's names and the project's. */
 export function commandOptions(engine: Names | null, project: ProjectCommands | null): { user: Completion[]; internal: Completion[] } {
   const byName = new Map<string, { args: ArgSpec[] | null; table: boolean; origin: DefinedName['origin'] | null; how?: DefinedName['how'] }>();
-  for (const c of COMMANDS) byName.set(c.name, { args: c.args === '' ? [] : tableArgs(c.args), table: true, origin: null });
+  // ConTeXt's names come alone: the shipped table is LaTeX's
+  if (engine?.engine !== 'luametatex') for (const c of COMMANDS) byName.set(c.name, { args: c.args === '' ? [] : tableArgs(c.args), table: true, origin: null });
   const env = new Set<string>();
   if (engine) {
     for (const n of engine.names) {

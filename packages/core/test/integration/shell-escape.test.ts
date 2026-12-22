@@ -11,7 +11,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { EngineName } from '@texforge/protocol';
-import { REPO_ROOT } from '../../src/host/tree.ts';
 import { LOG_ENGINE } from '../../src/session/logs.ts';
 import { bundleDoc, openSession, pageText } from './session-driver.ts';
 import type { Opened } from './session-driver.ts';
@@ -28,15 +27,17 @@ const FULL = String.raw`\documentclass{article}
 \end{document}
 `;
 
+// r-mpost: on TeX Live's list, and not one TeXforge has inside (extractbb and repstopdf are: eps.test.ts).
 const LISTED = String.raw`\documentclass{article}
 \usepackage{shellesc}
 \begin{document}
-\ShellEscape{extractbb bars17.pdf}
-\IfFileExists{bars17.xbb}{Bounding box made.}{No bounding box.}
+\ShellEscape{r-mpost fig.mp}
+\IfFileExists{fig.1}{Figure made.}{No figure.}
 \end{document}
 `;
+const FIG_MP = 'beginfig(1); draw (0,0)--(10,10); endfig; end\n';
 
-const texlive = fs.existsSync('/usr/local/texlive/2025/bin') || !!process.env.PATH?.split(':').some((d) => fs.existsSync(path.join(d, 'extractbb')));
+const texlive = fs.existsSync('/usr/local/texlive/2025/bin') || !!process.env.PATH?.split(':').some((d) => fs.existsSync(path.join(d, 'r-mpost')));
 
 let dirs = 0;
 function project(files: Record<string, string | Uint8Array>): string {
@@ -85,24 +86,23 @@ describe.each<EngineName>(['pdflatex', 'lualatex'])('native shell escape with %s
   });
 
   it.skipIf(!texlive)('restricted: a listed program runs from TeX Live with the grant, and asks for it without', { timeout: 600_000 }, async () => {
-    const pdf = fs.readFileSync(path.join(REPO_ROOT, 'corpus/pdf-figures/figures/bars17.pdf'));
-    const granted = project({ 'main.tex': LISTED, 'bars17.pdf': pdf });
+    const granted = project({ 'main.tex': LISTED, 'fig.mp': FIG_MP });
     const a = await openSession(granted, { cacheDir, engine, settings: { shellEscape: 'restricted', nativePrograms: true } });
     try {
       expect(a.client.phase).toBe('settled');
-      expect(text(a)).toContain('Bounding box made.');
+      expect(text(a)).toContain('Figure made.');
       expect(asking(a)).toEqual([]);
-      expect(fs.readdirSync(granted).sort()).toEqual(['bars17.pdf', 'main.tex']);
+      expect(fs.readdirSync(granted).sort()).toEqual(['fig.mp', 'main.tex']);
     } finally {
       a.session.dispose();
     }
-    const refused = project({ 'main.tex': LISTED, 'bars17.pdf': pdf });
+    const refused = project({ 'main.tex': LISTED, 'fig.mp': FIG_MP });
     const b = await openSession(refused, { cacheDir, engine, settings: { shellEscape: 'restricted', nativePrograms: false } });
     try {
       expect(b.client.phase).toBe('settled');
-      expect(text(b)).toContain('No bounding box.');
+      expect(text(b)).toContain('No figure.');
       expect(asking(b).length).toBe(1);
-      expect(asking(b)[0]!.message).toMatch(/extractbb/);
+      expect(asking(b)[0]!.message).toMatch(/r-mpost/);
     } finally {
       b.session.dispose();
     }

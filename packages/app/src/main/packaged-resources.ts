@@ -28,6 +28,10 @@ export const RESOURCE_OVERRIDES = [
   'TEXFORGE_LUATEX_VAR',
   // the dvips route's PDF step on the computer's Ghostscript, a stand-in for tests (core's dvips/)
   'TEXFORGE_DVIPS_PDF',
+  // ChkTeX's folder for the lint in development (main reads it only when not packaged: assist/chktex-service.ts)
+  'TEXFORGE_CHKTEX_DIR',
+  // package documentation from a TeX Live root named for the tests (main/package-docs.ts)
+  'TEXFORGE_DOC_TREE',
 ] as const;
 
 /** Removes the overrides from `env` and points the core at `<resourcesPath>/tex`; returns that. */

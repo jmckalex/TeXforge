@@ -17,6 +17,7 @@ import type { BibPanelData } from '../../shared/bib-panel-api.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
 import { BibService } from './bib-service.ts';
+import { answerLint, ChktexService } from './chktex-service.ts';
 import { describeDrop, savePastedImage } from './images.ts';
 import { PackageIndex, validQueries } from './package-index.ts';
 import { spellcheckSetting } from './commands.ts';
@@ -33,6 +34,8 @@ export interface AssistContext {
   workerFile: string | null;
   /** The data folder: the per-user tree, and where the quick fixes' package index is kept. */
   dataDir?: string;
+  /** The lint: ChkTeX's folder (chktex.mjs, chktex.wasm, chktexrc) and out/chktex-worker.cjs; absent or null: no lint. */
+  chktex?: { dir: string | null; workerFile: string | null };
 }
 
 interface Seams {
@@ -149,6 +152,9 @@ export function registerAssist(ctx: AssistContext): { bibs: BibService; panel: B
     else shell.showItemInFolder(abs);
     return true;
   });
+  // the lint: ChkTeX on a TeX file's text as the editor holds it, in a worker thread (chktex-service.ts)
+  const chktex = new ChktexService({ dir: ctx.chktex?.dir ?? null, workerFile: ctx.chktex?.workerFile ?? null });
+  handle(ASSIST_INVOKE.lint, (r, request) => answerLint(chktex, settings.get().lint, project(r).root, r.id, request));
   handle(ASSIST_INVOKE.spellMenu, (r, request) => spellMenu(r.win, r.win.webContents.session, headless, request));
   // the quick fixes' packages: read from the TeX trees, the same for every window
   const packages = new PackageIndex(ctx.dataDir !== undefined ? { dataDir: ctx.dataDir } : {});

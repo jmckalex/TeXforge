@@ -34,6 +34,10 @@ this way; this file says how to read the rest and how to work.
 | `17-code-listings.md` | Program code: listings, minted, highlighting |
 | `18-scripting.md` | Snippets and scripts: the snippet language, JavaScript in QuickJS, commands, safety |
 | `19-tikz-externalisation.md` | TikZ externalisation: figure sub-jobs, exactness, the write into the project (design) |
+| `20-context.md` | ConTeXt LMTX: LuaMetaTeX in WebAssembly, whole runs and passes, the cache, diagnostics, Outline, completion |
+| `21-graphics-files.md` | MetaPost, Metafont and PostScript files: their sessions, the worker and its limits, labels, proof sheets, the editor's modes |
+| `22-tikz-editor.md` | A picture editor for TikZ in a window of its own: reading a picture by a parse checked against an instrumented run, minimal edits written back, the picture session, the tools, a staged plan (design; mockup in `mockups/tikz-editor.html`) |
+| `23-mcp.md` | The MCP server for an AI assistant: stage A (stdio, one confined project, a headless session, read-only tools, the open tabs and open-at-line through the app's own launch), the lock on shared preparation, and what stage B (the open window) needs |
 
 ## 2. Vocabulary
 

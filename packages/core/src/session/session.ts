@@ -60,11 +60,11 @@ import type { FormatCache, FormatResult } from '../host/format.ts';
 import { defaultResources } from '../host/resources.ts';
 import type { SessionResources } from '../host/resources.ts';
 import type { FormatKind, TexTree } from '../host/tree.ts';
-import { formatEngine } from '../host/tree.ts';
-import { cacheMissDetail, LuaVarSeed, luaVarDir, luaVarDisk, luaVarState, prepareLuaVar } from '../host/luatex-var.ts';
+import { formatBuild } from '../host/tree.ts';
+import { cacheMissDetail, LuaVarSeed, luaVarDir, luaVarDisk, luaVarPrepDisk, luaVarState, luaWho, prepareLuaVar } from '../host/luatex-var.ts';
 import { noteActivity, PrepareFailed, prepareFormat, prepareLuaFaces, prepareLuaSeed } from '../host/prepare.ts';
 import { FaceWork } from '../conductor/face-work.ts';
-import type { CacheMiss } from '../host/luatex-var.ts';
+import type { CacheMiss, LuaFormat } from '../host/luatex-var.ts';
 import { seedXeVar } from '../host/xetex-seed.ts';
 import type { XeSeedResult } from '../host/xetex-seed.ts';
 import { prepareXeVar, xeVarDir, xeVarDisk, xeVarState } from '../host/xetex-var.ts';
@@ -80,6 +80,7 @@ import { OutsideAccess, within } from '../vfs/outside.ts';
 import { isMetafontDiagnostic } from '../host/metafont.ts';
 import { fontMakerFor } from '../host/font-maker.ts';
 import { FigureWork } from '../figures/figure-work.ts';
+import { epsAvailable, EpsConversions } from '../graphics/eps-convert.ts';
 import { FigureLedger, refusalMessage, writeFigures } from '../figures/write.ts';
 import type { FigureFiles } from '../figures/write.ts';
 import { sameBytes } from '../journal/change.ts';
@@ -97,6 +98,7 @@ import { DISK, LineHistory } from './lines.ts';
 import { structureOf } from './structure.ts';
 import { BIBLIOGRAPHY_FILES, bibliographyFiles } from './bibliography.ts';
 import { Logs } from './logs.ts';
+import { ContextSession } from './context-session.ts';
 import { errorText } from './error-text.ts';
 import { NAMES_SLICE_MS, SessionNames } from '../names/session-names.ts';
 import { TypesetCache, entryName } from '../persist/cache.ts';
@@ -249,6 +251,9 @@ type OpenState =
 /** Sessions running in this process (one thread serves them all): face-work.ts asks whether others are open. */
 const live = new Set<Session>();
 
+/** The built-in programs an export may run (besides TikZ's figures): never one installed on the computer. */
+const EXPORT_BUILTINS = new Set(['repstopdf', 'epstopdf', 'extractbb']);
+
 export class Session implements SessionHost {
   readonly context: SessionContext;
   readonly options: SessionOptions;
@@ -262,6 +267,8 @@ export class Session implements SessionHost {
   /** Messages before the conductor exists. */
   #early: ClientMessage[] = [];
   #disposed = false;
+  /** A ConTeXt document's own session, which every message goes to (context-session.ts). */
+  #context: ContextSession | null = null;
   #state: OpenState = { kind: 'none' };
   #lines: LineHistory | null = null;
   readonly #held = new Map<number, HeldPage>();
@@ -272,13 +279,23 @@ export class Session implements SessionHost {
   readonly #logs = new Logs();
   #openMessage: OpenProject | null = null;
   #profile: EngineProfile | null = null;
-  /** LuaTeX's or XeTeX's cache tree /v, once prepared (luatex-var.ts, xetex-var.ts). */
+  /**
+   * LuaTeX's or XeTeX's cache tree /v, once prepared (luatex-var.ts, xetex-var.ts), as the document's
+   * runs see it: read, with what they write kept in memory for this open (vfs/disk.ts `OverlayDisk`).
+   */
   cache: WritableDisk | null = null;
   /** XeTeX's cache tree and its filling, started as soon as the trees are known (xetex-seed.ts). */
   #xe: { dir: string; seed: Promise<XeSeedResult> | null; refresh: boolean } | null = null;
   /** The last filling of XeTeX's font cache this session waited for (tests, the handover). */
   xeSeed: XeSeedResult | null = null;
   #restartPending = false;
+  /**
+   * Plain LuaTeX, whose format has no luaotfload: its cache tree is not seeded until a document's run
+   * looks for luaotfload's names database (`#watchNames`, heard by #cacheMiss); then it is seeded
+   * (`#luaSeedWanted`) and the session starts again (#ready).
+   */
+  #watchNames = false;
+  #luaSeedWanted = false;
   /** The epoch the client saw last from a conductor this session has dropped (#restart). */
   #lastEpoch = 0;
   /** The last unasked forward reply (page and position), so that it is not sent twice. */
@@ -303,6 +320,7 @@ export class Session implements SessionHost {
   #figureWork: FigureWork | null = null;
 
   #exportFigures: ExportSpec['figures'] | null = null;
+  #eps: EpsConversions | null = null;
   /** TikZ figure files not saved, said once each in this session (docs/19 §6): file → warning. */
   readonly #figureNotes = new Map<string, Diagnostic>();
   readonly #figuresWarned = new Set<string>();
@@ -365,6 +383,18 @@ export class Session implements SessionHost {
 
   receive(m: ClientMessage): void {
     if (this.#disposed) return;
+    // A ConTeXt document has a session of its own (context-session.ts).
+    if (this.#context) return this.#context.receive(m);
+    if (m.type === 'open' && m.engine === 'context' && this.#state.kind === 'none') {
+      this.#context = new ContextSession(this.context, {
+        resources: this.resources,
+        ...(this.options.distribution ? { distribution: this.options.distribution } : {}),
+        ...(this.options.project ? { project: this.options.project } : {}),
+        mayPrepare: this.#mayPrepare(),
+      });
+      this.#context.open(m);
+      return;
+    }
     switch (m.type) {
       case 'open':
         this.#open(m);
@@ -546,19 +576,20 @@ export class Session implements SessionHost {
     );
   }
 
-  /** LuaLaTeX's faces made in a worker (face-work.ts), in the cache tree the session's runs use. */
+  /** LuaLaTeX's (or plain LuaTeX's) faces made in a worker (face-work.ts), in the cache tree the session's runs use. */
   #faceWork(tree: TexTree, dist: Distribution, now: number): FaceWork {
-    const dir = luaVarDir(this.resources, tree, engineBuildId(this.resources.engineDir, 'luatex'));
+    const format = this.#luaFormat();
+    const dir = luaVarDir(this.resources, tree, engineBuildId(this.resources.engineDir, formatBuild(format)));
     const mode = process.env.TEXFORGE_LUA_FACES;
     return new FaceWork(
-      (faces) => prepareLuaFaces({ tree, dir, faces, now, resources: this.resources, cacheDir: dist.formats.dir }),
+      (faces) => prepareLuaFaces({ tree, dir, faces, now, resources: this.resources, cacheDir: dist.formats.dir, format }),
       () => (mode === 'worker' ? true : mode === 'here' ? false : [...live].some((x) => x !== this)),
     );
   }
 
   #cachedFormat(base: TexTree, kind: FormatKind, cache: FormatCache): TexTree | null {
     const recipe = formatRecipe(kind);
-    const key = formatKey(base, recipe, engineBuildId(this.resources.engineDir, formatEngine(kind)));
+    const key = formatKey(base, recipe, engineBuildId(this.resources.engineDir, formatBuild(kind)));
     const bytes = cache.get(key, recipe.name);
     if (!bytes) return null;
     this.format = { kind, name: recipe.name, key, bytes, log: '', ms: 0, cached: true };
@@ -582,28 +613,43 @@ export class Session implements SessionHost {
     this.#ready(s.m, mountFormat(s.base, result), s.dist);
   }
 
+  /** The LuaTeX format the session runs: LuaLaTeX's, or plain LuaTeX's. */
+  #luaFormat(): LuaFormat {
+    return this.#profile?.format === 'luatex' ? 'luatex' : 'lualatex';
+  }
+
   /**
    * The format is mounted. LuaLaTeX also needs its cache tree /v (luatex-var.ts): made, and seeded
    * once (the font name database and Latin Modern's caches) before the document's first run; and
    * when the computer's fonts have changed since, its names database brought up to date first.
+   * Plain LuaTeX's tree (one of its own: tfluatex's) is made at once and seeded only once a run of
+   * the document has looked for luaotfload's names database (#cacheMiss); until then, nothing
+   * delays the first run of a document that never loads luaotfload.
    */
   #ready(m: OpenProject, tree: TexTree, dist: Distribution | null): void {
     const profile = this.#profile!;
     if (profile.kind === 'xetex') return this.#readyXe(m, tree, dist);
     if (profile.kind !== 'luatex') return this.#start(m, tree, dist);
+    const format = this.#luaFormat();
+    const who = luaWho(format);
+    this.#watchNames = false;
     const engineDir = this.resources.engineDir;
     let buildId: string;
     let dir: string;
     try {
-      buildId = engineBuildId(engineDir, 'luatex');
+      buildId = engineBuildId(engineDir, formatBuild(profile.format));
       dir = this.options.luaVar ?? luaVarDir(this.resources, tree, buildId);
       prepareLuaVar(dir);
     } catch (e) {
-      return this.#fail(`LuaLaTeX's font cache directory could not be made: ${(e as Error).message}`, 'no font cache');
+      return this.#fail(`${who}'s font cache directory could not be made: ${(e as Error).message}`, 'no font cache');
     }
     this.cache = luaVarDisk(dir, (miss) => this.#cacheMiss(miss));
     const state = luaVarState(dir, tree.systemFonts?.fingerprint() ?? null);
     if (state === 'ready') return this.#start(m, tree, dist);
+    if (format === 'luatex' && state === 'unseeded' && !this.#luaSeedWanted) {
+      this.#watchNames = true;
+      return this.#start(m, tree, dist);
+    }
     const refresh = state === 'fonts-changed';
     this.#emit({
       type: 'status',
@@ -611,17 +657,17 @@ export class Session implements SessionHost {
       epoch: 0,
       current: 0,
       detail: refresh
-        ? "LuaLaTeX: the computer's fonts have changed; bringing the font name database up to date"
-        : `LuaLaTeX: preparing the font cache, once for this TeX distribution${tree.systemFonts ? " and the computer's fonts" : ''} (the font name database and Latin Modern)`,
+        ? `${who}: the computer's fonts have changed; bringing the font name database up to date`
+        : `${who}: preparing the font cache, once for this TeX distribution${tree.systemFonts ? " and the computer's fonts" : ''} (the font name database and Latin Modern)`,
     });
     const opening: { kind: 'opening'; promise: Promise<void> } = { kind: 'opening', promise: Promise.resolve() };
     this.#state = opening;
     const here = async (): Promise<void> => {
       try {
-        const seed = await LuaVarSeed.start({ dir, tree, cache: this.cache!, engineDir, now: this.#now(m), buildId, refresh });
+        const seed = await LuaVarSeed.start({ dir, tree, cache: luaVarPrepDisk(dir, (miss) => this.#cacheMiss(miss)), engineDir, now: this.#now(m), buildId, refresh, format });
         this.#state = { kind: 'seed', seed, tree, dist, m };
       } catch (e) {
-        this.#fail(`LuaLaTeX could not be started: ${(e as Error).message}`, 'no engine');
+        this.#fail(`${who} could not be started: ${(e as Error).message}`, 'no engine');
       }
     };
     // In a worker (host/prepare.ts): the names database is one Lua call of 6–15 s, during which
@@ -629,7 +675,7 @@ export class Session implements SessionHost {
     // said here as the run's would be.
     const shared =
       this.#mayPrepare() && this.options.luaVar === undefined && dist
-        ? prepareLuaSeed({ tree, dir, refresh, now: this.#now(m), resources: this.resources, cacheDir: dist.formats.dir, onMiss: (miss) => this.#cacheMiss(miss) })
+        ? prepareLuaSeed({ tree, dir, refresh, now: this.#now(m), resources: this.resources, cacheDir: dist.formats.dir, onMiss: (miss) => this.#cacheMiss(miss), format })
         : null;
     if (!shared) {
       opening.promise = here();
@@ -638,7 +684,7 @@ export class Session implements SessionHost {
     opening.promise = shared.then(
       (r) => {
         if (this.#disposed || this.#state !== opening) return;
-        this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `LuaLaTeX: ${r.refresh ? 'font name database up to date' : 'font cache ready'} in ${(r.ms / 1000).toFixed(1)} s` });
+        this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `${who}: ${r.refresh ? 'font name database up to date' : 'font cache ready'} in ${(r.ms / 1000).toFixed(1)} s` });
         this.#start(m, tree, dist);
       },
       async (e: unknown) => {
@@ -646,25 +692,26 @@ export class Session implements SessionHost {
         if (!(e instanceof PrepareFailed) || e.elsewhere) return here();
         if (!e.namesMissing) this.#emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'warning', kind: 'tool', message: `${e.message}; the document's first run builds what it needs` }] });
         this.#start(m, tree, dist);
-        if (e.namesMissing) this.conductor?.setNotes('LuaLaTeX fonts', [{ severity: 'error', kind: 'tool', message: e.message }]);
+        if (e.namesMissing) this.conductor?.setNotes(`${who} fonts`, [{ severity: 'error', kind: 'tool', message: e.message }]);
       },
     );
   }
 
-  /** One slice of seeding LuaLaTeX's cache tree. A failure is reported, and the document runs anyway. */
+  /** One slice of seeding LuaLaTeX's (or plain LuaTeX's) cache tree. A failure is reported, and the document runs anyway. */
   #seedStep(s: Extract<OpenState, { kind: 'seed' }>): void {
+    const who = luaWho(s.seed.format);
     const r = s.seed.step();
     if (r === 'running') return;
     if (r === 'failed' && !s.seed.namesMissing) {
       this.#emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'warning', kind: 'tool', message: `${s.seed.error}; the document's first run builds what it needs` }] });
     } else if (r !== 'failed') {
-      this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `LuaLaTeX: ${s.seed.refresh ? 'font name database up to date' : 'font cache ready'} in ${(s.seed.ms / 1000).toFixed(1)} s` });
+      this.#emit({ type: 'status', phase: 'booting', epoch: 0, current: 0, detail: `${who}: ${s.seed.refresh ? 'font name database up to date' : 'font cache ready'} in ${(s.seed.ms / 1000).toFixed(1)} s` });
     }
     this.#start(s.m, s.tree, s.dist);
     // No names database at all (luatex-var.ts `namesMissingWords`): the document's runs, with
     // update-live off, cannot make one either, and every font of fontspec's fails. Said with the
     // document's own diagnostics, first, for as long as the project is open.
-    if (r === 'failed' && s.seed.namesMissing) this.conductor?.setNotes('LuaLaTeX fonts', [{ severity: 'error', kind: 'tool', message: s.seed.error ?? '' }]);
+    if (r === 'failed' && s.seed.namesMissing) this.conductor?.setNotes(`${who} fonts`, [{ severity: 'error', kind: 'tool', message: s.seed.error ?? '' }]);
   }
 
   /**
@@ -727,11 +774,22 @@ export class Session implements SessionHost {
     this.#emit({ type: 'status', phase, epoch: c?.epoch ?? 0, current: c?.deliveredUpTo ?? 0, detail: 'XeLaTeX: reading the fonts in a folder that changed, for the font list' });
   }
 
-  /** luaotfload is about to build a cache file (luatex-var.ts `CacheWatch`): say why the preview pauses. */
+  /**
+   * luaotfload is about to build a cache file (luatex-var.ts `CacheWatch`): say why the preview
+   * pauses. Plain LuaTeX's unseeded tree (#ready): a run looked for the names database, which
+   * luaotfload will not build in a document's run (update-live off), so the tree is seeded as
+   * LuaLaTeX's is and the document typeset again from the start (#restart, at the next step).
+   */
   #cacheMiss(miss: CacheMiss): void {
+    if (miss.what === 'names' && this.#watchNames) {
+      this.#watchNames = false;
+      this.#luaSeedWanted = true;
+      this.#restartPending = true;
+      return;
+    }
     const c = this.conductor;
     const phase = !c ? 'booting' : c.phase === 'settled' || c.phase === 'failed' ? 'typesetting' : c.phase;
-    this.#emit({ type: 'status', phase, epoch: c?.epoch ?? 0, current: c?.deliveredUpTo ?? 0, detail: cacheMissDetail(miss) });
+    this.#emit({ type: 'status', phase, epoch: c?.epoch ?? 0, current: c?.deliveredUpTo ?? 0, detail: cacheMissDetail(miss, luaWho(this.#luaFormat())) });
   }
 
   #now(m: OpenProject): number {
@@ -772,7 +830,7 @@ export class Session implements SessionHost {
     let shell: ReturnType<NonNullable<Distribution['shellEscape']>> | null = null;
     let heard: string[] = [];
     let needsGrant = false;
-    // LuaLaTeX: a face's cache is made in a worker when other sessions share this thread (face-work.ts).
+    // LuaLaTeX and plain LuaTeX: a face's cache is made in a worker when other sessions share this thread (face-work.ts).
     const faces = profile.kind === 'luatex' && this.cache && dist && this.#mayPrepare() && this.options.luaVar === undefined ? this.#faceWork(tree, dist, now) : null;
     this.host = new EngineHost({
       ...(faces ? { faceMiss: (face: string, file: string | null) => faces.wants(face, file) !== null } : {}),
@@ -807,11 +865,18 @@ export class Session implements SessionHost {
       },
     });
     const host = this.host;
-    const progname = profile.format === 'lualatex' || profile.format === 'xelatex' || profile.format === 'xetex' ? profile.format : profile.format === 'plain' ? 'pdftex' : profile.format === 'dvilatex' ? 'latex' : 'pdflatex';
+    const progname = profile.format === 'lualatex' || profile.format === 'luatex' || profile.format === 'xelatex' || profile.format === 'xetex' ? profile.format : profile.format === 'plain' ? 'pdftex' : profile.format === 'dvilatex' ? 'latex' : 'pdflatex';
     // TikZ's figures (docs/19): figure jobs of the document's own engine, which answer the requests
     // `\tikzexternalize` makes through shell escape. A job's own shell escape has the session's
     // level and grant, and no figures (no nesting).
     const level = m.settings.shellEscape;
+    // repstopdf and epstopdf answered with TeXforge's Ghostscript (graphics/eps-convert.ts), in the
+    // session's runs, its figure jobs and its export alike.
+    const eps =
+      level !== 'off' && dist?.shellEscape && epsAvailable(this.resources)
+        ? new EpsConversions({ resources: this.resources, root: m.root, dirs: tree.texLiveDirs ?? [] })
+        : null;
+    this.#eps = eps;
     const figures =
       level !== 'off' && dist?.shellEscape
         ? new FigureWork({
@@ -831,7 +896,7 @@ export class Session implements SessionHost {
               ...(outside ? { outside } : {}),
               ...(this.options.xdvToPdf ? { xdvToPdf: this.options.xdvToPdf } : {}),
               system: (vfs) => {
-                const r = dist.shellEscape!(vfs, level, progname, { diagnostic: () => undefined, needsGrant: () => undefined });
+                const r = dist.shellEscape!(vfs, level, progname, { diagnostic: () => undefined, needsGrant: () => undefined, eps: eps?.converter ?? null });
                 return (command) => r.system(command);
               },
             },
@@ -839,12 +904,22 @@ export class Session implements SessionHost {
         : null;
     this.#figureWork?.dispose();
     this.#figureWork = figures;
-    // The export's figure requests (export.ts): only those; any other request of the export's is refused.
+    // The export's figure requests (export.ts) and the built-in conversions (repstopdf, epstopdf,
+    // extractbb), never a program installed on the computer; any other request of the export's is refused.
     this.#exportFigures = figures
       ? {
           system: (vfs) => {
-            const r = dist!.shellEscape!(vfs, level, progname, { diagnostic: () => undefined, needsGrant: () => undefined, figures: figures.hookFor(vfs) });
-            return (command) => (isFigureEngine((command.trim().split(/[\s'"]+/).find(Boolean) ?? '').replace(/^.*\//, '')) ? r.system(command) : -1);
+            const r = dist!.shellEscape!(vfs, level, progname, {
+              diagnostic: () => undefined,
+              needsGrant: () => undefined,
+              figures: figures.hookFor(vfs),
+              eps: eps?.converter ?? null,
+              builtinOnly: true,
+            });
+            return (command) => {
+              const first = (command.trim().split(/[\s'"]+/).find(Boolean) ?? '').replace(/^.*\//, '');
+              return isFigureEngine(first) || EXPORT_BUILTINS.has(first) ? r.system(command) : -1;
+            };
           },
           runAll: () => figures.runAll(),
         }
@@ -853,6 +928,7 @@ export class Session implements SessionHost {
             diagnostic: (msg) => void heard.push(msg),
             needsGrant: () => void (needsGrant = true),
             ...(figures ? { figures: figures.hook } : {}),
+            eps: eps?.converter ?? null,
           }) ?? null) : null;
     void shell?.prepare().catch(() => undefined);
     this.#lines = new LineHistory((f) => host.vfs.project.disk.file(f)?.bytes ?? null);
@@ -876,6 +952,7 @@ export class Session implements SessionHost {
       fonts: this.#fontWork,
       faces,
       figures: this.#figureWork,
+      conversions: eps,
       epoch: this.#lastEpoch,
       host: this.host,
       emit: (x, t) => this.#emit(x, t),
@@ -921,7 +998,7 @@ export class Session implements SessionHost {
       const format = this.format?.bytes ? formatIdentity(this.format.bytes) : (tree.formats[profile.format] ? `tree:${tree.fingerprint}` : null);
       const key = savedKey({
         engine: m.engine,
-        build: engineBuildId(this.resources.engineDir, profile.kind),
+        build: engineBuildId(this.resources.engineDir, formatBuild(profile.format)),
         format,
         formatKind: profile.format,
         trees: tree.fingerprints,
@@ -1378,6 +1455,7 @@ export class Session implements SessionHost {
 
   /** Resolves when the actor loop is next idle (autoRun only). */
   idle(): Promise<void> {
+    if (this.#context) return this.#context.idle();
     return this.#actor?.idle() ?? Promise.resolve();
   }
 
@@ -1654,6 +1732,17 @@ export class Session implements SessionHost {
     const host = this.host;
     const m0 = this.#openMessage;
     if (!host || !m0 || !this.#lines || this.#state.kind !== 'ready') return refuse('The project is not open yet: nothing to export.');
+    const changes = this.#lines.changes();
+    // An EPS file edited since the session last applied the buffers: its converted PDF, still in the
+    // generation and as new as the EPS file to epstopdf-base, is left out, to be made again (the
+    // conductor does the same when it applies the edit).
+    let generation = host.vfs.generation;
+    const unapplied = changes.filter((c) => {
+      const now = host.vfs.project.file(c.file);
+      return c.deleted ? now !== null : !now || !c.text || !sameBytes(now.bytes, c.text);
+    });
+    const stale = this.#eps?.staleBy(unapplied.map((c) => c.file), (p) => generation.has(p)) ?? [];
+    if (stale.length > 0) generation = generation.withChanges(stale.map((p) => [p, null] as const));
     const job = new ExportJob({
       to: m.to,
       project: host.options.project,
@@ -1661,8 +1750,8 @@ export class Session implements SessionHost {
       now: host.options.now,
       tree: host.options.tree,
       format: this.#profile!.format,
-      changes: this.#lines.changes(),
-      generation: host.vfs.generation,
+      changes,
+      generation,
       tools: host.options.tools ?? [],
       engine: this.options.engine,
       engineDir: this.resources.engineDir,
@@ -1724,6 +1813,7 @@ export class Session implements SessionHost {
    * until compaction (docs/06 §2) empties the slab and drops it.
    */
   memory(): SessionMemory {
+    if (this.#context) return this.#context.memory();
     const h = this.host;
     if (!h || this.#disposed) return { engine: 0, checkpoints: 0 };
     const s = h.store.stats();
@@ -1732,6 +1822,7 @@ export class Session implements SessionHost {
   }
 
   dispose(): void {
+    this.#context?.dispose();
     // What is new since the last save is saved before the session goes (persist/).
     try {
       this.#saver?.flush();

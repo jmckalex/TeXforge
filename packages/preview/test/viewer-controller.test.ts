@@ -884,3 +884,46 @@ describe('the bitmap cache: no page on screen is blank, at any cap', () => {
     expect(viewer.cache.evicted).toBeGreaterThan(0);
   });
 });
+
+describe('pdf-file pages: a PDF sent to each worker once (the documentation window’s manuals)', () => {
+  const filePage = (index: number, epoch: number, bytes: Uint8Array): Page => ({ ...fakePage(index, epoch), output: { kind: 'pdf-file', bytes, pageInFile: index } });
+  const shape = (pool: FakePool): string[] =>
+    pool.posts.filter((p) => ['file', 'forget-file', 'page'].includes(p.m.type)).map((p) => (p.m.type === 'page' ? `${p.worker}:page${p.m.index}${p.m.file !== undefined ? `@${p.m.file}` : ''}` : `${p.worker}:${p.m.type}${(p.m as { id: number }).id}`));
+
+  it('pages of one bytes object name one file per worker, posted without the bytes; a new PDF is sent once and the old one forgotten after its last page', async () => {
+    const { pool, viewer } = setup();
+    const manual = new Uint8Array([1, 2, 3]);
+    viewer.receive(status('booting', 0, 0));
+    viewer.receive(invalidated(1, 0, 4));
+    for (let i = 0; i < 4; i++) viewer.receive(filePage(i, 1, manual));
+    await flush();
+    expect(shape(pool)).toEqual(['0:file1', '0:page0@1', '1:file1', '1:page1@1', '0:page2@1', '1:page3@1']);
+    const file = pool.posts.find((p) => p.m.type === 'file')!.m as Extract<ToWorker, { type: 'file' }>;
+    expect(file.bytes).toBe(manual);
+    for (const p of pool.pagesPosted()) expect(p.page.output).toEqual({ kind: 'pdf-file', bytes: new Uint8Array(0), pageInFile: p.index });
+
+    pool.posts = [];
+    const other = new Uint8Array([4, 5]);
+    viewer.receive(invalidated(2, 0, 3));
+    for (let i = 0; i < 3; i++) viewer.receive(filePage(i, 2, other));
+    await flush();
+    // page 3 went (the document has three pages now): worker 1 forgets the old PDF once page 1 is
+    // replaced and page 3 dropped, worker 0 after page 2
+    expect(shape(pool)).toEqual(['0:file2', '0:page0@2', '1:file2', '1:page1@2', '1:forget-file1', '0:page2@2', '0:forget-file1']);
+  });
+
+  it('pages each with their own bytes (the session’s pages) keep a PDF each, forgotten as the page is replaced; a restarted worker is sent its PDF again', async () => {
+    const { pool, viewer } = setup();
+    viewer.receive(status('booting', 0, 0));
+    viewer.receive(invalidated(1, 0, 2));
+    viewer.receive(filePage(0, 1, new Uint8Array([1])));
+    viewer.receive(filePage(1, 1, new Uint8Array([2])));
+    await flush();
+    viewer.receive(filePage(0, 2, new Uint8Array([3])));
+    await flush();
+    expect(shape(pool)).toEqual(['0:file1', '0:page0@1', '1:file2', '1:page1@2', '0:file3', '0:page0@3', '0:forget-file1']);
+    pool.posts = [];
+    viewer.workerRestarted(1);
+    expect(shape(pool)).toEqual(['1:file2', '1:page1@2']);
+  });
+});

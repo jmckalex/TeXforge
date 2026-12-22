@@ -4,7 +4,7 @@ TeXforge shows what TeX says: each problem on its line and in a list, with TeX�
 
 ## Problems {#the-problems-tab}
 
-TeX’s errors and warnings appear in two places at once: in the editor, marked in the gutter and underlined on their line, and in the side bar’s Problems tab ([[View → Problems]]), with their number on the tab. A click on a row goes to its line, in a tab of its own if the problem is in a file that is not open (a `.bbl`, say). The marks stay on the right line as you edit above them. Mistakes in a `.bib` file, found as you type it, are listed there too ([Mistakes caught as you type](#bib-checks)).
+TeX’s errors and warnings appear in two places at once: in the editor, marked in the gutter and underlined on their line, and in the side bar’s Problems tab ([[View → Problems]]), with their number on the tab. A click on a row goes to its line, in a tab of its own if the problem is in a file that is not open (a `.bbl`, say); a problem in a file of the TeX installation (a package’s `.sty`) opens that file at the line, read-only ([Files of the TeX installation](#installation-files)). The marks stay on the right line as you edit above them. Mistakes in a `.bib` file, found as you type it, are listed there too ([Mistakes caught as you type](#bib-checks)). So are ChkTeX’s hints on a TeX file, in a group of their own ([Lint](#lint)).
 
 ![A misspelt command: marked in the gutter, listed in the Problems tab with its fix, and the Log panel open below the editor.](problems)
 
@@ -35,6 +35,29 @@ A fix is never applied by itself, and each is one change you can undo. It is wor
 A package is offered only when it is installed. The common commands and environments come from a table TeXforge carries; the rest are found in the `.sty` files of your TeX installation, read the first time a command the table does not know is undefined (a few seconds), and kept in TeXforge’s data folder until the installation changes. TeXforge only reads the installation.
 
 No fix is offered where the right one is a guess: a misspelling with several equally close names, a command defined by many packages none of them common, a `%` that may have been meant as a comment, an `&` inside a table.
+
+## Lint: ChkTeX’s hints {#lint}
+
+TeX only complains about what stops it. ChkTeX, the LaTeX checker that comes with TeX Live, finds what TeX accepts but typesets badly: a space before `\cite` or `\ref` where `~` keeps the number on the same line, `-` between two numbers where a range wants `--`, `...` where `\ldots` is spaced properly, a full stop after an abbreviation that TeX takes for the end of a sentence, quotes typed `"` or the wrong way round, a space before `\label` or a comma. TeXforge runs it on the TeX file shown a moment after you stop typing, as the editor holds it, saved or not, and never while you type: it runs apart from the window, and a check that takes too long is stopped.
+
+![ChkTeX’s hints in a made-up paper: faint dotted lines in the text, the tooltip with its fix, and the ChkTeX group in Problems.](lint)
+
+What it finds is marked with a faint dotted line, quieter than TeX’s warnings, and listed in the Problems tab under **ChkTeX**, apart from TeX’s own problems; the number on the tab counts TeX’s only. A click on the group’s heading folds it. Each message ends with ChkTeX’s number for the warning, `(ChkTeX 2)`. Where the change cannot be wrong there is a fix, on the row and in the mark’s tooltip, one step to undo:
+
+| ChkTeX says | The fix |
+| --- | --- |
+| Non-breaking space (`~`) should have been used (2) | **Replace the space with ~**, before `\cite`, `\ref` and the like. |
+| Wrong length of dash may have been used (8) | **Use -- for the range**, for a hyphen between two numbers (`1-5`); other dashes are left to you. |
+| You should use `\ldots` to achieve an ellipsis (11) | **Replace ... with `\ldots`** (or `\cdots`, as ChkTeX says), with `{}` after it when a word or a space follows, so the space is kept. |
+| Delete this space to maintain correct pagereferences (24), You ought to remove spaces in front of punctuation (26) | **Delete the space**. |
+
+To quiet ChkTeX:
+
+- in one place, `% chktex 2` at the end of the line (several numbers: `% chktex 2 chktex 8`); for a whole file, `% chktex-file 2`;
+- for a project, a `.chktexrc` in the project’s folder, in ChkTeX’s own form (its manual, `texdoc chktex`): your own commands that take a reference (`Linker { \myref }`), commands it should not warn about, warnings of your own. TeXforge reads it, and no other `.chktexrc`;
+- for every project, **Settings → Lint (ChkTeX) → Warnings changed** ([[TeXforge → Settings…]]): `-24 -36` leaves out warnings 24 and 36, `+46` turns on one ChkTeX leaves off; **Check TeX files with ChkTeX** turns the lint off (`"chktex"` and `"warnings"` in the `"lint"` section of the [settings file](#settings)).
+
+ChkTeX looks at one file at a time and does not follow `\input` or `\include`: each file is checked when it is shown. It is ChkTeX 1.7.9, TeX Live 2025’s, compiled to WebAssembly and carried by TeXforge, so the lint works without TeX Live too; it reads only the file and the project’s `.chktexrc`, writes nothing and can run no program.
 
 ## Errors explained {#errors-explained}
 

@@ -156,6 +156,8 @@ interface PageRecord {
 const METRICS_KEPT = 2000;
 /** Places kept for Back (`followLink`); the oldest go first. */
 const HISTORY_LIMIT = 100;
+/** A `pdf-file` page as posted to a worker that holds its PDF already (`ToWorker` `file`). */
+const NO_BYTES = new Uint8Array(0);
 
 /** A place in the document: a page and a point on it, in points from its top left. */
 interface Place {
@@ -197,6 +199,13 @@ export class ViewerController {
   #follow: boolean;
   #hlock: boolean;
   #nextJob = 1;
+  /** `pdf-file` PDFs by identity: pages sharing one bytes object (a manual's) share one id, and one document in each worker. */
+  readonly #fileIds = new WeakMap<Uint8Array, number>();
+  #nextFile = 1;
+  /** Per worker: the PDFs it holds and the pages there that name each. */
+  readonly #workerFiles = new Map<number, Map<number, Set<number>>>();
+  /** Per worker: the PDF each page there names. */
+  readonly #pageFiles = new Map<number, Map<number, number>>();
   #nextLayer = 1;
   #nextRequest = 1;
   #anchor: Anchor | null = null;
@@ -445,6 +454,9 @@ export class ViewerController {
 
   /** A worker was replaced: send it everything it held, and draw again what it was drawing. */
   workerRestarted(worker: number): void {
+    // a fresh worker holds no PDF: each is sent again with the first page that names it
+    this.#workerFiles.delete(worker);
+    this.#pageFiles.delete(worker);
     for (const [job, c] of [...this.#crops]) {
       if (c.worker !== worker) continue;
       this.#crops.delete(job);
@@ -947,14 +959,49 @@ export class ViewerController {
     const rec = this.#record(index);
     const worker = this.#pool.home(index);
     const msg: ToWorker = { type: 'page', index, version: held.version, page: held.page, sentAt: now() };
+    const before = this.#pageFiles.get(worker)?.get(index);
+    const out = held.page.output;
+    let file: number | undefined;
+    if (out.kind === 'pdf-file') {
+      // the PDF once per worker, the page without it (worker/messages.ts `file`)
+      file = this.#fileIds.get(out.bytes);
+      if (file === undefined) this.#fileIds.set(out.bytes, (file = this.#nextFile++));
+      const files = this.#workerFiles.get(worker) ?? new Map<number, Set<number>>();
+      this.#workerFiles.set(worker, files);
+      if (!files.has(file)) {
+        this.#pool.post(worker, { type: 'file', id: file, bytes: out.bytes });
+        files.set(file, new Set());
+      }
+      files.get(file)!.add(index);
+      const pages = this.#pageFiles.get(worker) ?? new Map<number, number>();
+      this.#pageFiles.set(worker, pages);
+      pages.set(index, file);
+      msg.page = { ...held.page, output: { kind: 'pdf-file', bytes: NO_BYTES, pageInFile: out.pageInFile } };
+      msg.file = file;
+    }
     if (render) {
       msg.render = render;
       const p = this.#pending.get(render.job)!;
       if (p.metric) p.metric.postedAt = msg.sentAt;
     }
     this.#pool.post(worker, msg);
+    // after the page that replaces it: the worker lets a PDF go only when no page names it
+    if (before !== undefined && before !== file) this.#releaseFile(worker, index, before);
     rec.sentVersion = held.version;
     rec.sentEpoch = held.epoch;
+  }
+
+  /** Page `index` on `worker` no longer names PDF `file`; the worker forgets it when no page does. */
+  #releaseFile(worker: number, index: number, file: number): void {
+    const pages = this.#pageFiles.get(worker);
+    if (pages?.get(index) === file) pages.delete(index);
+    const files = this.#workerFiles.get(worker);
+    const users = files?.get(file);
+    if (!files || !users) return;
+    users.delete(index);
+    if (users.size > 0) return;
+    files.delete(file);
+    this.#pool.post(worker, { type: 'forget-file', id: file });
   }
 
   #newRequest(index: number, version: number, scale: number, rect: Tile, priority: number, list: boolean, arrivedAt?: number): RenderRequest {
@@ -975,7 +1022,10 @@ export class ViewerController {
       for (const l of [...rec.layers, ...rec.back]) this.#discard(l);
       if (rec.placed) this.#surface.remove(index);
       this.#records.delete(index);
-      this.#pool.post(this.#pool.home(index), { type: 'drop', index });
+      const worker = this.#pool.home(index);
+      this.#pool.post(worker, { type: 'drop', index });
+      const file = this.#pageFiles.get(worker)?.get(index);
+      if (file !== undefined) this.#releaseFile(worker, index, file);
     }
     for (const [job, p] of [...this.#pending]) if (p.index >= count) this.#pending.delete(job);
   }

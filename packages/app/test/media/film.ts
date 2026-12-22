@@ -19,9 +19,13 @@
  * words are typed into its first sentence; then a new paragraph after it and a displayed equation
  * in two lines, the Schrödinger equation for charged particles in an electromagnetic field. The
  * align environment and the two fractions come from the editor's own commands by their keys
- * (Align, Fraction), \mathbf from the completion list (Ctrl-Space); the rest is typed key by key.
- * The copy of the article loads amsmath. Follow is off, so the view stays where the script put
- * it.
+ * (Align, Fraction), \mathbf from the completion list (Ctrl-Space), \partial is pasted (⌘V, the
+ * system clipboard); the rest is typed key by key. In the sentence before the equation and in a
+ * new paragraph after it, an inline TikZ node (`remember picture`) with its formula typed into
+ * it, and then an arrow from the first to the second in an overlay picture: TikZ's code is
+ * pasted, the formulas typed. The copy of the article loads amsmath and tikz. Follow is off, so
+ * the view stays where the script put it. The clipboard's earlier contents are put back at the
+ * end.
  *
  * Environment, for trying layouts: FILM_PROBE=1 (stop before typing, after probe-wide.png and
  * probe-zoomed.png), FILM_FAST=1 (type without pauses: a dry run of what the editor ends up
@@ -34,6 +38,14 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { MediaApp, REPO, sleep } from './lib.ts';
+
+/** Electron's clipboard in the main process, as this version has it: the web's asynchronous one. */
+type ElectronClipboard = {
+  readText(): Promise<string>;
+  writeText(t: string): Promise<void>;
+  read(): Promise<unknown[]>;
+  write(items: unknown[]): Promise<void>;
+};
 
 const work = path.resolve(process.argv[2] ?? '');
 if (!process.argv[2]) throw new Error('usage: film.ts <work-dir> [--no-capture]');
@@ -50,7 +62,7 @@ await rm(path.join(dir, 'manifest.json'), { force: true });
 {
   const main = path.join(dir, 'main.tex');
   const text = await readFile(main, 'utf8');
-  await writeFile(main, text.replace('\\documentclass[11pt]{article}\n', '\\documentclass[11pt]{article}\n\\usepackage{amsmath}\n'));
+  await writeFile(main, text.replace('\\documentclass[11pt]{article}\n', '\\documentclass[11pt]{article}\n\\usepackage{amsmath}\n\\usepackage{tikz}\n'));
 }
 
 // A seeded pseudo-random pace: 90–230 ms between characters, longer after a space or a full
@@ -73,17 +85,48 @@ const gapAfter = (ch: string): number => {
 const m = await MediaApp.launch({
   userData,
   settings: {
-    editor: { autosave: 'off', wrap: { mode: process.env.FILM_WRAP ?? 'fill', column: 78 }, fontSize: 13 },
+    // wrapChoice: hard wrap chosen already, so that its first-use question does not come up
+    editor: { autosave: 'off', wrap: { mode: process.env.FILM_WRAP ?? 'fill', column: 78 }, wrapChoice: 'hard', fontSize: 13 },
     ui: { sidebar: false, sidebarTab: 'files', split: 0.5, swapped: false, previewTheme: 'paper', theme: 'light' },
   },
 });
 const p = m.page;
+// What is pasted goes through the system clipboard (Electron's, in the main process), as ⌘V
+// takes it; what was there before is put back at the end, unless something else has been
+// copied meanwhile.
+await m.app.evaluate(async (electron) => {
+  const clipboard = electron.clipboard as unknown as ElectronClipboard;
+  const g = globalThis as unknown as { __heldClipboard?: { items: unknown[] | null; text: string } };
+  g.__heldClipboard = { items: await clipboard.read().catch(() => null), text: await clipboard.readText().catch(() => '') };
+});
+let lastPasted: string | null = null;
+const restoreClipboard = async (): Promise<void> => {
+  if (lastPasted === null) return;
+  await m.app
+    .evaluate(async (electron, last) => {
+      const clipboard = electron.clipboard as unknown as ElectronClipboard;
+      const h = (globalThis as unknown as { __heldClipboard?: { items: unknown[] | null; text: string } }).__heldClipboard;
+      if (!h || (await clipboard.readText()) !== last) return;
+      if (h.items) {
+        try {
+          await clipboard.write(h.items);
+          return;
+        } catch {
+          // as text, below
+        }
+      }
+      await clipboard.writeText(h.text);
+    }, lastPasted)
+    .catch(() => undefined);
+};
 const frames: Array<{ file: string; t: number }> = [];
 /** When each part began (ms), and how each editor command was reached (its key, or its menu item). */
 const marks: Record<string, number> = {};
 const via: Record<string, string> = {};
 /** How many rows down each completed command was in its list. */
 const picks: Record<string, number> = {};
+/** What was pasted, in order. */
+const pasted: string[] = [];
 let writing = Promise.resolve();
 try {
   await m.openFolder(dir);
@@ -193,6 +236,29 @@ try {
     } else via[id] = 'key';
     await sleep(gapAfter('x'));
   };
+  /**
+   * Text pasted as plain text: put on the system clipboard (Electron's, nothing but text/plain,
+   * so that pasting formatted text as LaTeX has nothing to convert), then ⌘V; Edit → Paste if
+   * the hidden window does not take the key. A pause before it, as a person reaching for it.
+   */
+  const paste = async (t: string): Promise<void> => {
+    await sleep(fast ? 50 : 500);
+    // writeText leaves nothing on the clipboard but the text
+    await m.app.evaluate((electron, s) => (electron.clipboard as unknown as ElectronClipboard).writeText(s), t);
+    lastPasted = t;
+    const before = await text();
+    await p.keyboard.press('Meta+v');
+    await sleep(40);
+    if ((await text()) === before) {
+      via.paste = 'menu';
+      await m.menu('paste');
+    } else via.paste ??= 'key';
+    await sleep(40);
+    const after = await text();
+    if (after.length - before.length !== t.length) console.log(`paste: ${after.length - before.length} characters for ${t.length}: ${t}`);
+    pasted.push(t);
+    await sleep(fast ? 50 : 500);
+  };
   /** A fraction: the Fraction command, the numerator, Tab, the denominator, and a step out of it. */
   const frac = async (num: string, den: string): Promise<void> => {
     await command('Control+Meta+Slash', 'insert.fraction');
@@ -225,10 +291,35 @@ try {
     await type(letter);
     await key('ArrowRight');
   };
+  /** Escape, if the completion list is open, so that the next arrow key or Return is the editor's. */
+  const closeList = async (): Promise<void> => {
+    if (await p.locator('.cm-tooltip-autocomplete').isVisible()) await key('Escape');
+  };
+  /** `n` presses of `k`. */
+  const keys = async (k: string, n: number): Promise<void> => {
+    for (let i = 0; i < n; i++) await key(k);
+  };
+  // TikZ: what would pass through states TeX cannot set if typed (a bracket or brace not yet
+  // closed, half an option name, a path without its end) is pasted whole, and what TeX can set at
+  // every key, the mathematics in each node, is typed. A node is pasted with its formula empty
+  // and the cursor is taken into it. Each node's formula is pasted as `$ $` and its space taken
+  // out at the end: a backslash is never typed just before a `$` (`\$` is a dollar sign, and the
+  // formula would not end), and the editor closes a brace typed before a space but not one before
+  // a `$`. In the second node the bars come first and \psi between them, and the square's braces
+  // before the `^`, so that a `^` is never last in the formula.
+  const nodeA = '\\tikz[remember picture, baseline=(a.base)] \\node[circle, draw=blue!60!black, fill=blue!10, inner sep=1pt] (a) {$ $};';
+  const nodeB = '\\tikz[remember picture, baseline=(b.base)] \\node[rounded corners, draw=orange!70!black, fill=orange!15, inner sep=2pt] (b) {$ $};';
   await m.cursorAfter('added since.');
   await sleep(fast ? 100 : 700);
   marks.sentence = Date.now();
-  await type('\n\nThe Schrödinger equation for charged particles in an electromagnetic field:');
+  await type('\n\nThe Schrödinger equation for the wave function ');
+  marks.nodeA = Date.now();
+  await paste(nodeA);
+  await keys('ArrowLeft', 4); // between `$` and the space
+  await type('\\psi');
+  await key('Delete'); // the space
+  await keys('ArrowRight', 3); // past `$};`
+  await type(' of charged particles in an electromagnetic field:');
   await sleep(fast ? 100 : 700);
   marks.equation = Date.now();
   // \begin{align}, a line "left &= right" with the cursor on its left, \end{align}
@@ -239,8 +330,9 @@ try {
   // just inside a closing brace (a lone backslash there hides the brace, and TeX gives the whole
   // equation up); \mathbf comes from the completion list with both its braces; the two bars of
   // the distance are typed before what goes between them; and a new line is put before a
-  // character already typed, so that no line of the environment is ever blank. What is left is
-  // \partial, which is \par and then \part on the way.
+  // character already typed, so that no line of the environment is ever blank. \partial is
+  // pasted, not typed: typed, it is \par and then \part on the way, and for a key the page shows
+  // what a sectioning command makes of the rest (right, but it looks like a fault).
   /** A new line before `ch`: the character, a step back, Return, a step forward. */
   const breakBefore = async (ch: string): Promise<void> => {
     await type(ch);
@@ -248,7 +340,9 @@ try {
     await key('Enter');
     await key('ArrowRight');
   };
-  await type('i\\hbar\\partial_t\\psi');
+  await type('i\\hbar');
+  await paste('\\partial');
+  await type('_t\\psi');
   // to the end of the line, after "&= " (End scrolls, as on a Mac)
   await key('Meta+ArrowRight');
   await type('\\sum_{k=1}^{N} ');
@@ -280,8 +374,45 @@ try {
   await key('ArrowRight');
   await key('ArrowRight');
   await type('\\psi');
+  marks.equationTyped = Date.now();
+  // 4. A paragraph after the equation with the second node, then the arrow from the first node
+  // to the second. `remember picture` places it from where each picture was on the page in the
+  // previous pass (\pgfsyspdfmark lines in the .aux): a picture that was not there yet is taken
+  // to be at the page's corner, so an arrow pasted whole would be drawn, for one pass, from
+  // somewhere else. So the overlay picture is pasted empty first, the passes that follow put its
+  // place in the .aux (no key until the page is settled), and the arrow is pasted into it.
+  await closeList();
+  await key('ArrowDown'); // to \end{align}
+  await key('Meta+ArrowRight');
+  await sleep(fast ? 100 : 700);
+  marks.after = Date.now();
+  await type("\n\nThe joint probability density of the particles' positions is ");
+  marks.nodeB = Date.now();
+  await paste(nodeB);
+  await keys('ArrowLeft', 4); // between `$` and the space
+  await type('||');
+  await key('ArrowLeft');
+  await type('\\psi');
+  await key('ArrowRight');
+  await type('{'); // and its partner
+  await key('ArrowLeft');
+  await type('^');
+  await key('ArrowRight');
+  await type('2');
+  await key('ArrowRight');
+  await key('Delete'); // the space
+  await keys('ArrowRight', 3); // past `$};`
+  await type('.');
+  await closeList();
+  await key('Enter');
+  marks.arrow = Date.now();
+  await paste('\\tikz[remember picture, overlay]{}');
+  await m.settled('the overlay picture in the .aux', 30_000);
+  await sleep(fast ? 100 : 900);
+  await key('ArrowLeft'); // between the braces
+  await paste('\\draw[->, >=stealth, thick, black!70] (a) to[bend left=50] (b);');
   marks.typed = Date.now();
-  await m.settled('after the equation', 30_000);
+  await m.settled('after the arrow', 30_000);
   await sleep(fast ? 500 : 3000);
   if (fast) await writeFile(path.join(filmDir, 'editor.txt'), await p.getByTestId('editor-text').evaluate((el) => (el as unknown as { texforgeEditor: { text(): string } }).texforgeEditor.text()));
   const t1 = Date.now() / 1000;
@@ -304,9 +435,28 @@ try {
   }
   lat.sort((a, b) => a - b);
   const pct = (q: number): number => Math.round((lat[Math.min(lat.length - 1, Math.ceil(q * lat.length) - 1)] ?? NaN) * 10) / 10;
-  const summary = { capture, keys: timing.keys.length, measured: lat.length, p50: pct(0.5), p95: pct(0.95), worst: Math.round((lat.at(-1) ?? NaN) * 10) / 10, wallSeconds: Math.round((t1 - t0) * 10) / 10, frames: frames.length };
+  // The page's figures: the words typed into the paragraph (every key but a space), and the keys
+  // of the equation that change the page (a page arrives before the next key).
+  const part = (from: number, to: number, changing: boolean): { n: number; p50: number; p95: number } => {
+    const ks = timing.keys.filter((k) => k.at >= from && k.at < to);
+    const xs: number[] = [];
+    ks.forEach((k, i) => {
+      if (k.key === ' ') return;
+      const next = timing.metrics.find((x) => x.arrivedAt > k.at && x.frameAt !== undefined);
+      if (!next || next.frameAt! - k.at >= 1000) return;
+      if (changing && ks[i + 1] && next.arrivedAt > ks[i + 1]!.at) return;
+      xs.push(next.frameAt! - k.at);
+    });
+    xs.sort((x, y) => x - y);
+    const q = (f: number): number => Math.round((xs[Math.min(xs.length - 1, Math.ceil(f * xs.length) - 1)] ?? NaN) * 10) / 10;
+    return { n: xs.length, p50: q(0.5), p95: q(0.95) };
+  };
+  const prose = part(marks.paragraph!, marks.sentence!, false);
+  const equation = part(marks.equation!, marks.equationTyped!, true);
+  const summary = { capture, keys: timing.keys.length, measured: lat.length, p50: pct(0.5), p95: pct(0.95), worst: Math.round((lat.at(-1) ?? NaN) * 10) / 10, prose, equation, wallSeconds: Math.round((t1 - t0) * 10) / 10, frames: frames.length };
   console.log(JSON.stringify(summary));
   await writeFile(path.join(filmDir, 'frames.json'), JSON.stringify({ start: t0, end: t1, frames, summary, timing, marks, via, picks }));
 } finally {
+  await restoreClipboard();
   await m.close();
 }

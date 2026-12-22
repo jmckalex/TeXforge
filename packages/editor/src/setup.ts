@@ -20,6 +20,10 @@ import { assistExtensions, type AssistOptions } from './assist/index.ts';
 import { diagnosticsExtension } from './diagnostics.ts';
 import { latex } from './latex.ts';
 import { bibtex } from './bib/editor.ts';
+import { context } from './context.ts';
+import { metafont } from './metafont/index.ts';
+import { metapost } from './metapost/index.ts';
+import { postscript } from './postscript/index.ts';
 import { codeHighlighting } from './code.ts';
 import { pairs } from './pairs.ts';
 import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
@@ -50,14 +54,53 @@ export interface EditorOptions {
   referencePreviews?: boolean;
   /** Tab re-indents the line, as AUCTeX's does (`tabKey`); off, Tab indents by a unit. Default on. */
   tabReindents?: boolean;
-  /** The buffer's language: LaTeX (default), or BibTeX for a `.bib` file (bib/editor.ts: no hard wrap there). */
-  language?: 'latex' | 'bibtex';
+  /**
+   * The buffer's language: LaTeX (default), BibTeX for a `.bib` file (bib/editor.ts: no hard wrap
+   * there), ConTeXt (context.ts), or MetaPost, Metafont or PostScript for a graphics file (docs/21:
+   * metapost/, metafont/, postscript/).
+   */
+  language?: EditorLanguage;
+}
+
+export type EditorLanguage = 'latex' | 'bibtex' | 'context' | 'metapost' | 'metafont' | 'postscript';
+
+/**
+ * The language of a file by its name (pane.ts); `latex` for a TeX file, which the pane turns into
+ * ConTeXt when the document is typeset with ConTeXt.
+ */
+export function languageOfFile(file: string): EditorLanguage {
+  if (/\.bib$/i.test(file)) return 'bibtex';
+  if (/\.mp$/i.test(file)) return 'metapost';
+  if (/\.mf$/i.test(file)) return 'metafont';
+  if (/\.(?:ps|eps|epsf|epsi)$/i.test(file)) return 'postscript';
+  if (/\.(?:mkxl|mkiv|mkvi|mkii)$/i.test(file)) return 'context';
+  return 'latex';
+}
+
+/** A language's own extensions: TeX's pairs only for TeX and BibTeX; a TeX file's language in its compartment. */
+function languageExtensions(language: EditorLanguage | undefined): Extension {
+  switch (language) {
+    case 'bibtex':
+      return [bibtex(), pairs()];
+    case 'metapost':
+      return metapost();
+    case 'metafont':
+      return metafont();
+    case 'postscript':
+      return postscript();
+    default:
+      // program code in minted and listings coloured as minted colours it in the PDF (texLanguage);
+      // ConTeXt's colours its MetaPost and Lua itself (context.ts)
+      return [languageCompartment.of(texLanguage(language === 'context' ? 'context' : 'latex')), pairs()];
+  }
 }
 
 export const wrapCompartment = new Compartment();
 export const keymapCompartment = new Compartment();
 export const themeCompartment = new Compartment();
 export const baseKeymapCompartment = new Compartment();
+/** A TeX file's language: LaTeX's, or ConTeXt's for a document typeset with ConTeXt (Pane.setTexLanguage). */
+export const languageCompartment = new Compartment();
 
 /** The view to the start or the end of the document; the cursor stays where it is. */
 export const scrollToEdge = (end: boolean): Command => (view) => {
@@ -142,6 +185,11 @@ const baseTheme = EditorView.theme({
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 18%, var(--bg-pane, #fff))' },
 });
 
+/** A TeX file's language extensions. */
+export function texLanguage(language: 'latex' | 'context'): Extension {
+  return language === 'context' ? context() : [latex(), codeHighlighting()];
+}
+
 /** Every extension of a buffer's state. */
 export function editorExtensions(o: EditorOptions): Extension {
   return [
@@ -158,10 +206,9 @@ export function editorExtensions(o: EditorOptions): Extension {
     highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
-    // a `.bib` file has its own language, folding and Outline (bib/editor.ts); everything else is LaTeX,
-    // with program code in minted and listings coloured as minted colours it in the PDF
-    o.language === 'bibtex' ? bibtex() : [latex(), codeHighlighting()],
-    pairs(),
+    // a `.bib` file has its own language, folding and Outline (bib/editor.ts), a graphics file its
+    // own (metapost/, metafont/, postscript/); everything else is LaTeX
+    languageExtensions(o.language),
     // completion, the recentre key, typewriter mode (assist/; texCompletion's sources, opened only where they serve)
     assistExtensions(o.completion, o.assist),
     wrapCompartment.of(wrapExtension(o.wrap, o.ruler ?? true)),
@@ -183,6 +230,38 @@ export function editorExtensions(o: EditorOptions): Extension {
     themeCompartment.of(fontTheme(o.fontSize, o.fontFamily)),
     baseTheme,
     // dark when the window is: the TeX colours for dark, CodeMirror's dark cursor and selection (appearance.ts)
+    followAppearance(),
+  ];
+}
+
+/**
+ * A read-only tab's state (a file of the TeX installation, pane.ts `openReadOnly`): coloured and
+ * folded as its language, with line numbers, Find, Go to Line, selection and copying, and nothing
+ * that changes the text: the state is read-only and refuses every change, whoever makes it.
+ * No completion, wrapping, snippets, spelling or diagnostics; long lines on several rows.
+ */
+export function readOnlyExtensions(o: { language: EditorLanguage; keymap: KeymapName; fontSize: number; fontFamily?: string; released?: readonly string[] }): Extension {
+  return [
+    EditorState.readOnly.of(true),
+    EditorState.changeFilter.of(() => false),
+    keymapCompartment.of(keymapExtension(o.keymap)),
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    highlightSpecialChars(),
+    drawSelection(),
+    EditorState.allowMultipleSelections.of(true),
+    rectangularSelection(),
+    crosshairCursor(),
+    highlightActiveLine(),
+    highlightSelectionMatches(),
+    search({ top: true }),
+    // its language outside the compartment the project's TeX files switch (setTexLanguage)
+    o.language === 'latex' || o.language === 'context' ? [texLanguage(o.language), pairs()] : languageExtensions(o.language),
+    EditorView.lineWrapping,
+    goToLineSupport(),
+    baseKeymapCompartment.of(baseKeymap(o.released ?? [], false)),
+    themeCompartment.of(fontTheme(o.fontSize, o.fontFamily ?? '')),
+    baseTheme,
     followAppearance(),
   ];
 }

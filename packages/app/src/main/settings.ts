@@ -12,6 +12,7 @@ import path from 'node:path';
 
 import type { FileId } from '@texforge/protocol';
 import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
+import { parseWarningList } from '@texforge/editor/lint';
 import { SIDEBAR_WIDTH, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
@@ -126,6 +127,8 @@ export function defaultUserSettings(): UserSettings {
     // of new citation keys (bibfile makeKey; Google Scholar's form unless set); a link in the
     // project to a .bib file outside it left to the link rule (treatLinkedAsProject, main only)
     bib: { checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: DEFAULT_KEY_PATTERN, keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false },
+    // the lint: ChkTeX's warnings as hints, on (shared/api.ts LintSettings says why); its warnings as ChkTeX and the project's .chktexrc have them
+    lint: { chktex: true, warnings: '' },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -227,6 +230,12 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
       if (typeof v === 'string' && keyPatternProblem(v.trim()) === null) dst.bib = { ...dst.bib, [k]: v.trim() };
       else problems.push(`bib.${k}`);
     }
+  }
+  const li = src.lint;
+  if (li !== undefined && !isObj(li)) problems.push('lint');
+  if (isObj(li)) {
+    if (li.chktex !== undefined) typeof li.chktex === 'boolean' ? (dst.lint = { ...dst.lint, chktex: li.chktex }) : problems.push('lint.chktex');
+    if (li.warnings !== undefined) typeof li.warnings === 'string' && li.warnings.length <= 300 && parseWarningList(li.warnings) !== null ? (dst.lint = { ...dst.lint, warnings: li.warnings.trim() }) : problems.push('lint.warnings');
   }
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
@@ -342,7 +351,7 @@ export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererS
 }
 
 export function rendererView(s: UserSettings): RendererSettings {
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}) };
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}) };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */
@@ -357,7 +366,7 @@ export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does

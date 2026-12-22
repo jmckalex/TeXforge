@@ -68,6 +68,12 @@ export interface Tool {
    */
   fingerprint(ctx: ToolContext): string | null;
   run(ctx: ToolContext): ToolResult | Promise<ToolResult>;
+  /**
+   * Run after every pass whose fingerprint is not null, whatever the last one was, and without a
+   * status of its own: a rename of a file the run writes, which must not stay in the generation
+   * (ConTeXt's `.tua`, which a pass looks for and the tool makes the `.tuc`: context-live.ts).
+   */
+  everyPass?: boolean;
 }
 
 const encoder = new TextEncoder();

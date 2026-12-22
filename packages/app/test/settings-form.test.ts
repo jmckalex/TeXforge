@@ -30,7 +30,7 @@ describe('the Settings window’s form', () => {
     s.editor.fontSize = 15;
     s.ui.theme = 'dark';
     const model = settingsForm(s);
-    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Notes', 'Bibliography Files', 'Saved Typesetting', 'General']);
+    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Notes', 'Bibliography Files', 'Lint (ChkTeX)', 'Saved Typesetting', 'General']);
     const by = new Map(fieldsOf(model).map((f) => [f.id, f]));
     expect(by.get('editor.fontSize')).toMatchObject({ label: 'Font size', value: 15, control: { kind: 'number', min: 6, max: 72, step: 1, integer: false }, hint: 'a number from 6 to 72' });
     expect(by.get('editor.wrap.column')?.control).toEqual({ kind: 'number', min: 10, max: 1000, step: 1, integer: true });

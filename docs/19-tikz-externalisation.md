@@ -158,8 +158,9 @@ all three engines) reaches the session's `system` handler, and the
   the new `<N>.md5`), then the generation the main run reads, the buffers
   at their versions (unsaved text included, as the main job sees it), the
   disk, the files outside the project under the session's `OutsideAccess`,
-  the trees, and the cache tree `/v` (shared, written through, as for the
-  export). The clock is the session's `tf.now`, so `\today` agrees. The
+  the trees, and the cache tree `/v` as the session sees it (the session's
+  view, shared with the main run and the export: read-only on disk, its
+  writes kept in memory for the session; `04-engine-abi.md` §10). The clock is the session's `tf.now`, so `\today` agrees. The
   project folder is read through the main run's cache of it
   (`CachedTree.asRead`), and the main job's own files (`<J>.log`, …) are
   generated for the job's VFS as for the main run's (`VfsOptions.otherJobs`),

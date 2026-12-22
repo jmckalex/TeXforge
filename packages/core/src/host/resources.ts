@@ -12,7 +12,7 @@ import path from 'node:path';
 import { repoRoot } from './locate.ts';
 
 export interface SessionResources {
-  /** The engine: `tfpdftex.mjs` and `tfpdftex.wasm` (and `tfluatex.*` once LuaTeX is connected). */
+  /** The engines: `tf<build>.{mjs,wasm,json}` for pdftex, luatex, luahbtex (LuaLaTeX's) and xetex. */
   engineDir: string;
   /**
    * BibTeX, makeindex and dvips in WebAssembly: `bibtex.{mjs,wasm}`, `makeindex.{mjs,wasm}`,

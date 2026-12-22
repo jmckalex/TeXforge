@@ -26,6 +26,7 @@ export const assistApi: AssistApi = {
   reveal: (file) => ipcRenderer.invoke(ASSIST_INVOKE.reveal, file),
   definers: (queries) => ipcRenderer.invoke(ASSIST_INVOKE.definers, queries),
   clipboard: () => ipcRenderer.invoke(ASSIST_INVOKE.clipboard),
+  lint: (request) => ipcRenderer.invoke(ASSIST_INVOKE.lint, request),
   pathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file);

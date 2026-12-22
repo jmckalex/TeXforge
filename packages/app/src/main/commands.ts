@@ -11,6 +11,7 @@ import { ENGINE_CHOICES } from '../shared/engine-menu.ts';
 import { engineCommandId } from '../shared/commands/typeset.ts';
 import { ASSIST_MAIN_COMMANDS } from './assist/commands.ts';
 import type { HelpWindow } from './help.ts';
+import type { PackageDocsManager } from './package-docs.ts';
 import type { PaletteManager } from './palette.ts';
 import type { BibPanelManager } from './bib-panel.ts';
 import type { ReportWindow } from './report.ts';
@@ -27,6 +28,8 @@ export interface MainCommandContext {
   help: HelpWindow;
   /** Help → Report a Problem… (report.ts). */
   report: ReportWindow;
+  /** Help → Package Documentation… (package-docs.ts). */
+  docs: PackageDocsManager;
   /** Project → Project Settings… (project-settings-window.ts). */
   projectSettings: ProjectSettingsManager;
 }
@@ -45,6 +48,9 @@ export const MAIN_COMMANDS: Record<string, MainCommandFn> = {
   },
   'help.report-problem': (ctx, record) => {
     ctx.report.open(record);
+  },
+  'help.package-docs': (ctx) => {
+    ctx.docs.openPicker();
   },
   'project.settings': (ctx, record) => {
     if (record) ctx.projectSettings.open(record);

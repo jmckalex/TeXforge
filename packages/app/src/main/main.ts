@@ -24,8 +24,11 @@ import { registerRename } from './rename.ts';
 import { registerBibFetch } from './bib-fetch.ts';
 import { registerSnippets } from './snippets.ts';
 import { applySpellcheck, registerAssist, spellDownloadAllowed } from './assist/index.ts';
+import { chktexDir } from './assist/chktex-service.ts';
 import { registerBibTools } from './bib-tools.ts';
 import { HelpWindow } from './help.ts';
+import { PackageDocsManager } from './package-docs.ts';
+import { TexFilesManager } from './tex-files.ts';
 import { PaletteManager } from './palette.ts';
 import { BibPanelManager } from './bib-panel.ts';
 import { ReportWindow } from './report.ts';
@@ -41,6 +44,8 @@ import { engineScanner } from './engine-scan.ts';
 import { memorySwitches } from './chromium-switches.ts';
 import { coreDataDir } from './data-dir.ts';
 import { windowIcon } from './linux-icon.ts';
+import { isMcpLaunch, startMcpMode } from './mcp-mode.ts';
+import { openRequestOf } from './open-request.ts';
 
 // A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
 if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
@@ -82,11 +87,20 @@ app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 
-if (!app.requestSingleInstanceLock()) {
+if (isMcpLaunch(process.env)) {
+  // Contents/Resources/bin/texforge-mcp: the MCP server for an AI assistant, no window (mcp-mode.ts, docs/23)
+  startMcpMode(launch.userData);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv, cwd) => {
     if (!windows) return;
+    // a file of a project at a line: an AI assistant's open_in_app (open-request.ts)
+    const asked = openRequestOf(argv);
+    if (asked) {
+      void windows.openFile(asked.file, null, { line: asked.line, root: asked.root });
+      return;
+    }
     const folders = foldersFromArgv(argv, app.isPackaged, cwd);
     if (folders.length === 0) {
       const w = windows.all()[0];
@@ -159,7 +173,11 @@ if (!app.requestSingleInstanceLock()) {
     let helpWindow: HelpWindow | null = null;
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
-    const assist = registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir });
+    const assist = registerAssist({
+      windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir,
+      // the lint: ChkTeX in its worker thread (assist/chktex-service.ts)
+      chktex: { dir: chktexDir(app.isPackaged, process.resourcesPath, process.env, __dirname), workerFile: path.join(__dirname, 'chktex-worker.cjs') },
+    });
     // Project → Extract Cited References…: the cited entries' .bib, read like the panel's (bib-tools.ts)
     registerBibTools({ windows: wm, bibs: assist.bibs, headless: launch.headless });
     // the command registry's main side: the symbol palette, the bibliography panel, main's commands, their IPC (docs/11 §5a–b)
@@ -169,6 +187,10 @@ if (!app.requestSingleInstanceLock()) {
     const help = new HelpWindow({ headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     helpWindow = help;
     // Help → Report a Problem…: the facts for a bug report, which the user sends (report.ts)
+    // Help → Package Documentation…: manuals from the TeX installation, each in a window of its own (package-docs.ts)
+    const docs = new PackageDocsManager({ windows: wm, preload: path.join(__dirname, 'docs-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged });
+    // files of the TeX installation for the editor's read-only tabs (docs/11 §5h)
+    new TexFilesManager({ windows: wm });
     const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
     const settingsWindow = new SettingsWindow({
@@ -180,7 +202,7 @@ if (!app.requestSingleInstanceLock()) {
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
     });
     const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
-    setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, projectSettings });
+    setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, docs, projectSettings });
     registerCommandIpc({ windows: wm, palette, bibPanel });
     // Find in Project, change marks from git, the preview's view per project (handover/project-tools.md)
     // The last session's pages are a cache: with the core's data (data-dir.ts), out of Windows' roaming profile.
@@ -205,13 +227,15 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
     const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });
-    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open(), openProjectSettings: (r, focus) => void projectSettings.open(r, focus) });
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open(), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id) });
 
     coreHost.start();
     if (launch.folders.length > 0) {
       for (const f of launch.folders) await wm.openFolder(f, null);
     }
     for (const f of opened.splice(0)) await wm.openFolder(f, null);
+    const asked = openRequestOf(process.argv);
+    if (asked) await wm.openFile(asked.file, null, { line: asked.line, root: asked.root });
     if (wm.all().length === 0) wm.create();
 
     app.on('activate', () => {

@@ -98,11 +98,11 @@ out/renderer/*.js). Listed from the bundler's own record of its inputs.
   @codemirror/autocomplete 6.20.4             MIT                 renderer
   @codemirror/commands 6.11.2                 MIT                 renderer
   @codemirror/language 6.13.1                 MIT                 renderer
-  @codemirror/legacy-modes 6.5.5              MIT                 core, dvips-worker, main, prepare-worker, renderer, xetex-seed-worker
+  @codemirror/legacy-modes 6.5.5              MIT                 core, dvips-worker, graphics-worker, main, mcp, prepare-worker, renderer, xetex-seed-worker
   @codemirror/lint 6.9.8                      MIT                 renderer
   @codemirror/search 6.7.3                    MIT                 renderer
   @codemirror/state 6.7.6                     MIT                 renderer
-  @codemirror/streamparser 6.0.0              MIT                 core, dvips-worker, main, prepare-worker, renderer, xetex-seed-worker
+  @codemirror/streamparser 6.0.0              MIT                 core, dvips-worker, graphics-worker, main, mcp, prepare-worker, renderer, xetex-seed-worker
   @codemirror/view 6.44.3                     MIT                 renderer
   @jitl/quickjs-ffi-types 0.32.0              MIT                 script-worker
   @jitl/quickjs-wasmfile-release-sync 0.32.0  MIT                 script-worker
@@ -113,12 +113,12 @@ out/renderer/*.js). Listed from the bundler's own record of its inputs.
   @replit/codemirror-vim 6.4.0                MIT                 renderer
   @replit/codemirror-vim-core 0.1.0           MIT                 renderer
   crelt 1.0.7                                 MIT                 renderer
-  mupdf 1.28.6                                AGPL-3.0-or-later   raster-worker
+  mupdf 1.28.6                                AGPL-3.0-or-later   mcp, raster-worker
   quickjs-emscripten-core 0.32.0              MIT                 script-worker
-  smol-toml 1.9.1                             BSD-3-Clause        main
+  smol-toml 1.9.1                             BSD-3-Clause        main, mcp
   style-mod 4.1.5                             MIT                 renderer
   w3c-keyname 2.2.8                           MIT                 renderer
-  xz-decompress 0.2.3                         MIT                 core, dvips-worker, main, prepare-worker, xetex-seed-worker
+  xz-decompress 0.2.3                         MIT                 core, dvips-worker, graphics-worker, main, mcp, prepare-worker, xetex-seed-worker
 
 @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/language 6.13.1, @codemirror/legacy-modes 6.5.5, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.3
 ------------------------------------------------------------------------------
@@ -503,6 +503,11 @@ and build of mp-tikz-wasm. Each keeps its licence:
                        derived from FontForge (BSD-3-Clause), kpathsea, and
                        MetaPost's mplib (public domain; its avl.c is
                        LGPL-3.0-or-later)
+  LuaHBTeX 1.21.0      GPL-2.0-or-later: LuaTeX, as above, with HarfBuzz 10.2.0
+                       (Old MIT, below), Graphite2 1.3.14 (LGPL-2.1-or-later,
+                       or MPL or GPL-2.0-or-later at the user's choice) and
+                       luaharfbuzz (Deepak Jois; MIT, below), from the same
+                       TeX Live source, unmodified; the engine LuaLaTeX runs on
   XeTeX 0.999997       the X11 licence (SIL International, Jonathan Kew and
                        others; below); it contains ICU 76.1 (Unicode License
                        v3, below; its data, icudt76l.dat, ships beside it under
@@ -534,6 +539,11 @@ and build of mp-tikz-wasm. Each keeps its licence:
                        name), modes.mf (Karl Berry: "not copyrighted and may be
                        used freely"), mf.ini and cp227.tcx (public domain), and
                        mf.base, dumped from them
+  MetaPost 2.11        mplib (mp.w, psout.w, svgout.w, mpxout.w with dvitomp),
+                       public domain (Taco Hoekwater, Luigi Scarso, John Hobby);
+                       it contains avl.c (LGPL-3.0-or-later) and decNumber (the
+                       ICU License, in ICU's licence below), so mplib.wasm is
+                       distributed under the LGPL-3.0-or-later
   texmf.cnf (TeX Live 2025, as texmf-tl2025.cnf)   public domain
 
 mp-tikz-wasm makes its builds of Metafont and GFtoPK, which contain kpathsea,
@@ -542,11 +552,14 @@ bitmaps (PK files) and metrics (TFM files) of fonts that TeX Live has only as
 Metafont source, into TeXforge's own data folder, as TeX Live's mktexpk and
 mktextfm would.
 
+TeXforge runs mp-tikz-wasm's mplib.wasm to draw MetaPost files in the
+preview; mplib.mjs and mplib.wasm are its build, unmodified.
+
 Where they are in the application: Contents/Resources/tex, with engine/
-(tfpdftex.*, tfluatex.* and tfxetex.*: pdfTeX, LuaTeX and XeTeX with
-xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*, dvips.*, mf.*
-and gftopk.*, and metafont/, the Metafont base and its sources; biblify.wasm,
-section 7b), ghostscript/
+(tfpdftex.*, tfluatex.*, tfluahbtex.* and tfxetex.*: pdfTeX, LuaTeX, LuaHBTeX
+and XeTeX with xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*,
+dvips.*, mf.*, gftopk.* and mplib.*, and metafont/, the Metafont base and its sources;
+biblify.wasm, section 7b; chktex.* and chktexrc, section 7d), ghostscript/
 (gs.*: Ghostscript, section 7a), texdist/ (texmf-tl2025.cnf),
 xetex/ (icu/icudt76l.dat, ICU's data) and licenses/ (the licence texts that
 apply, with a README naming whose each is). The TeX tree itself (macros,
@@ -559,8 +572,10 @@ Complete corresponding source, as the GPL and the MakeIndex notice require:
   mp-tikz-wasm 0.5.1, commit e407f44acc022ca100d09d4de64ac61395e97735;
   Metafont, GFtoPK and the Metafont base: mp-tikz-wasm's branch metafont,
     commit d944ab46499bb23806b2130ace3c0d8e6e8b7075;
-  dvips, with its patch patches/dvips/0001: mp-tikz-wasm's branch dvips-prepare,
-    commit 409519887ef5dae0d7569a47421224f643f02954;
+  dvips, with its patch patches/dvips/0001, and MetaPost (mplib):
+    mp-tikz-wasm's branch dvips-prepare, commit 409519887ef5dae0d7569a47421224f643f02954;
+  LuaHBTeX's build (HarfBuzz, Graphite2 and luaharfbuzz with it): mp-tikz-wasm's
+    branch luahbtex-2, commit 7ad7b163cb941c0f9e3f27e43468ed08f584f609;
   TeXforge's engine patches, glue and build scripts: engines/ in TeXforge's
   source, which is offered under the AGPL with every copy of the application.
 
@@ -570,6 +585,7 @@ ship):
 
 | MetaPost (`mplib`: `mp.w`, `psout.w`, `svgout.w`, …) | public domain | Taco Hoekwater, Luigi Scarso, John Hobby; TeX Live 2025 |
 | `avl.c` (in `mplib.wasm`) | LGPL-3.0-or-later | hence `mplib.wasm` is LGPL-3.0-or-later; the sources, the patches in `patches/` and a reproducible build (`make wasm`) are in this repository |
+| decNumber (in `mplib.wasm`) | ICU licence | |
 | pdfTeX, kpathsea (`tex.wasm`) | GPL-2.0-or-later / LGPL-2.1-or-later | `tex.wasm` is distributed under the GPL |
 | LuaTeX (`luatex.wasm`) | GPL-2.0-or-later | includes Lua 5.3 (MIT), pplib (Paweł Jackowski, permissive; see `libs/pplib` in the TeX Live source), zziplib (LGPL-2.1-or-later or MPL-1.1), the fontforge-derived font loader (BSD-3-Clause), kpathsea, and our patched mplib; `luatex.wasm` is distributed under the GPL |
 | XeTeX (`xetex.wasm`) | X11 (MIT) licence (`licenses/COPYING.xetex`) / LGPL-2.1-or-later (kpathsea, TECkit, Graphite2) | XeTeX 0.999997 from the pinned TeX Live 2025 source, unmodified: SIL International, Jonathan Kew, Han The Thanh, Khaled Hosny, Jiang Jiang; Knuth's TeX underneath. Linked in: ICU 76.1 (**Unicode License v3**, `licenses/LICENSE.icu`; its data, `icudt76l.dat`, ships in the `xetex` bundle under the same licence), HarfBuzz (Old MIT, `licenses/COPYING.harfbuzz`), Graphite2 (LGPL-2.1-or-later, or MPL or GPL at the user's choice), TECkit (LGPL-2.1-or-later or CPL 0.5), FreeType (FTL), pplib (permissive; see `libs/pplib` in the TeX Live source), SyncTeX (MIT), fontconfig 2.18.4 (MIT-style, `licenses/COPYING.fontconfig`) and expat 2.11.0 (MIT, `licenses/COPYING.expat`), the last two from their upstream releases (`vendor/SOURCES.lock`), unmodified. Its LGPL parts make `xetex.wasm` distributable under the LGPL (here: 3.0 or later, as this project's own code); the sources and a reproducible build (`scripts/native-xetex.sh`, `scripts/build-xetex-wasm.sh`) are in this repository |
@@ -718,8 +734,8 @@ shall not be used in advertising or otherwise to promote the sale,
 use or other dealings in this Software without prior written
 authorization from the copyright holders.
 
-ICU (in XeTeX, and its data): Unicode License v3
-------------------------------------------------
+ICU (in XeTeX, and its data): Unicode License v3; decNumber (in mplib): the ICU License, within it
+------------------------------------------------------------------------------
 
 UNICODE LICENSE V3
 
@@ -1259,8 +1275,8 @@ written prior permission.  M.I.T. makes no representations about the
 suitability of this software for any purpose.  It is provided "as is"
 without express or implied warranty.
 
-HarfBuzz (in XeTeX)
--------------------
+HarfBuzz (in XeTeX and LuaHBTeX)
+--------------------------------
 
 HarfBuzz is licensed under the so-called "Old MIT" license.  Details follow.
 For parts of HarfBuzz that are licensed under different licenses see individual
@@ -1303,6 +1319,31 @@ BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
 FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
 ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
 PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+
+luaharfbuzz (in LuaHBTeX)
+-------------------------
+
+The MIT License (MIT)
+
+Copyright (c) 2015-16 Deepak Jois
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 fontconfig (in XeTeX)
 ---------------------
@@ -2521,10 +2562,540 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
+7c. LuaMetaTeX (ConTeXt LMTX's engine)
+==============================================================================
+
+LuaMetaTeX, the engine of ConTeXt LMTX (Hans Hagen, Taco Hoekwater, Wolfgang
+Schuster and the ConTeXt development team), built for WebAssembly with
+TeXforge's engine glue: engine/tfluametatex.mjs and tfluametatex.wasm in
+Contents/Resources/tex, and TeXforge's Lua module for its live mode,
+engine/tf-lmtx.lua (TeXforge's own, under TeXforge's licence). TeXforge
+typesets ConTeXt documents with it, with the ConTeXt of the TeX Live
+installed on the computer; no ConTeXt macros or fonts are shipped. GNU General
+Public License, version 2 or later (its text is in section 8); the libraries
+linked into it keep their own terms, below.
+
+Its corresponding source: the LuaMetaTeX source TeX Live 2025 distributes,
+  texmf-dist/source/context/base/luametatex-20250816.src.zip
+    (sha256 a2cc911289cc06afee525a205f64323fcba9786ab8db3669bdcf9e353f42ba5a),
+in TeX Live and on CTAN (https://ctan.org/pkg/context), with TeXforge's glue and
+build (engines/src/ and engines/scripts/build-luametatex.sh in TeXforge's
+source, pinned in engines/SOURCES.lock).
+
+The notice its build writes (tfluametatex-notice.txt): LuaMetaTeX's licence, and
+each library linked into it with its terms as its source carries them.
+
+LuaMetaTeX, as tfluametatex links it
+====================================
+------------------------------------------------------------------------------------------
+PREAMBLE
+------------------------------------------------------------------------------------------
+
+The LuaMetaTeX program is a light weight variant of LuaTeX. This program finds its origin
+in parts of TeX (the original program, eTeX (some extensions), pdfTeX (more extensions)
+Aleph (based on Omega, directions) and of course LuaTeX (lots of things).
+
+So, basically we follow up on LuaTeX which itself is a follow up on TeX, eTeX, pdfTeX and
+Aleph. The actual starting point (in 2005) was a special Lua enhanced version of pdfTeX
+by Hartmut Henkel that we experimented with and triggered a follow up. However, the code
+base is no longer Pascal (which then gets converted to C) but regular C code instead. That
+conversion was done by Taco Hoekwater as part of the Oriental TeX project.
+
+There are many articles (presentations and documents) that discuss the development history.
+These articles and documents describing the projects shed more light on what functionality
+showed up when and why. As these projects closely relate to ConTeXt development you can
+find those documents in the ConTeXt distribution.
+
+After this conversion quite some implementation details changed over the decade that
+followed: memory management was adapted, string handling became dynamic, managing the
+table of equivalents was tuned to the mix, callbacks were added. The opening up resulted in
+some adaption of the internals too. Font handling changed, math support for opentype math
+has been introduced. Hyphenation handling, ligature building and kerning are clearly
+separated and language support has been rewritten from scratch. In addition to Lua, the
+TeX engine is also complemented by the MetaPost library. Luigi Scarso added support for
+LuaJIT and ffi and over time makes sure that the code works out okay in the regular
+TeXLive build too.
+
+In 2018-2019 the conversion from LuaTeX to LuaMetaTeX was done by Hans Hagen as part of
+an attempt to simplify the build and get rid of code that might have been useful when we
+started but no longer makes sense. Because the LuaTeX interfaces had to stabelize, this
+follow up also provides us a new testbed. The LuaMetaTeX source code is distributed as
+part of the ConTeXt distribution which is also used for testing and development. Most
+tests are done by those involved in ConTeXt development, so issues should be reported to
+the mailing lists related to this macro package.
+
+In the process the code base has been adapted substantially, although the decade of
+LuaTeX development already prepared for that. This also leads occasionally instable
+setups. We're grateful to ConTeXt community for their patience in testing these continuous
+developments.
+
+The license below is from LuaTeX and also applies to LuaMetaTeX. Although other team
+members contribute(d) to the code, we stick to this description. The --credits option
+provides more information.
+
+------------------------------------------------------------------------------------------
+EXCUSE
+------------------------------------------------------------------------------------------
+
+Although some code comes from pdfTeX and Aleph, the majority comes from good old TeX and
+eTeX or is completely new. Original TeX is a well documented program written in WEB and
+those building upon it have added comments. In LuaMetaTeX we use plain C files but the
+comments are still mostly present. When you read them you really need to keep in mind that
+some refer to good old TeX! The nice comments come from Don Knuth, the bad and fuzzy ones
+originate at us. We appologize to Don for this.
+
+------------------------------------------------------------------------------------------
+CREDITS
+------------------------------------------------------------------------------------------
+
+LuaMetaTeX builds upon the code from LuaTeX which comes from:
+
+    tex        : Donald Knuth
+    etex       : Peter Breitenlohner, Phil Taylor and friends
+
+The expansion and protrusion code is derived from:
+
+    pdftex     : Han The Thanh and friends
+
+Some of the bidirectional text flow model is taken from:
+
+    omega      : John Plaice and Yannis Haralambous
+    aleph      : Giuseppe Bilotta
+
+Graphic support is provided by:
+
+    metapost   : John Hobby, Taco Hoekwater, Luigi Scarso, Hans Hagen and friends
+
+All this is opened up with:
+
+    lua        : Roberto Ierusalimschy, Waldemar Celes and Luiz Henrique de Figueiredo
+    lpeg       : Roberto Ierusalimschy
+
+A few libraries are embedded, of which we mention:
+
+    avl        : Richard McGraw (adapted)
+    decnumber  : Mike Cowlishaw (IBM)
+    libcerf    : Joachim Wuttke (adapted to msvc)
+    md5        : Peter Deutsch (with partial code from pplib libraries)
+    pplib      : Paweł Jackowski (with partial code from libraries)
+    sha2       : Aaron D. Gifford (with partial code from pplib libraries)
+    socket     : Diego Nehab (partial and adapted)
+  # zlib       : Jean-loup Gailly and Mark Adler
+    miniz      : Rich Geldreich etc.
+    mimalloc   : Daan Leijen (Microsoft Research)
+
+The code base contains more names and references. Some libraries are partially adapted. We
+use an adapted version of the lfs from the Kepler Project. Also, MetaPost used decNumber
+for decimal number mode.
+
+Depending on demand a few optional libraries can be used, for instance curl, imagemagick,
+lz4, lzo, mujs, mysql, sqlite and zint but there are no dependencies and only very limited
+interfaces are provided (ConTeXt provides \LUA\ layers on top).
+
+------------------------------------------------------------------------------------------
+TEAM
+------------------------------------------------------------------------------------------
+
+LuaTeX     : Hans Hagen, Hartmut Henkel, Taco Hoekwater, Luigi Scarso
+LuaMetaTeX : Hans Hagen, Wolfgang Schuster, Mojca Miklavec, Alan Braslau
+
+------------------------------------------------------------------------------------------
+MAIN LICENSE (consider it part of each file that refers to this file)
+------------------------------------------------------------------------------------------
+
+Copyright Taco Hoekwater & Hans Hagen & Wolfgang Schuster
+
+This file is part of LuaMetaTeX.
+
+LuaMetaTeX is free software; you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation; either
+version 2 of the License, or (at your option) any later version.
+
+LuaMetaTeX is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See the GNU Lesser General Public License for more details.
+
+You could have received a copy of the GNU General Public License along with LuaMetaTeX; if
+not, see <http://www.gnu.org/licenses/>.
+
+------------------------------------------------------------------------------------------
+REMARK
+------------------------------------------------------------------------------------------
+
+The Lua(Meta)TeX team can always decide to relicense to a variant licence in the future,
+but please don't start one of these religious licence discussions with us. We like what
+we're doing, we permits others to use it, and that is the bottomline.
+
+------------------------------------------------------------------------------------------
+OTHER LICENSES
+------------------------------------------------------------------------------------------
+
+The files taken from elsewhere have their own license information at the top of the files
+or in a file their path. It's a mixed bag but basically all permit usage and extensions.
+
+------------------------------------------------------------------------------------------
+BUILD | FARM | REPOSITORIES
+------------------------------------------------------------------------------------------
+
+Mojca Miklavec, Hans Hagen, Alan Braslau
+
+------------------------------------------------------------------------------------------
+CONTEXT MKII | MKIV | LMTX
+------------------------------------------------------------------------------------------
+
+Hans Hagen, Wolfgang Schuster, etc
+
+------------------------------------------------------------------------------------------
+WEBSITE
+------------------------------------------------------------------------------------------
+
+http://www.luatex.org
+http://contextgarden.net
+http://www.pragma-ade.com / http://www.pragma-nl.com
+
+------------------------------------------------------------------------------------------
+SUPPORT
+------------------------------------------------------------------------------------------
+
+http://www.ntg.nl/mailman/listinfo/ntg-context
+http://www.ntg.nl/mailman/listinfo/dev-context
+
+------------------------------------------------------------------------------------------
+MORE LINKS
+------------------------------------------------------------------------------------------
+
+http://www.ntg.nl
+http://www.tug.org
+
+------------------------------------------------------------------------------------------
+
+The libraries linked into it, each under its own terms:
+  Lua 5.5                MIT (Lua.org, PUC-Rio)
+  LPeg                   MIT (Lua.org, PUC-Rio; the licence of lpeg.html, as Lua's below)
+  LuaSocket              MIT (Diego Nehab)
+  the MetaPost library   LuaMetaTeX's licence (GPL-2.0-or-later, above), derived from MetaPost
+  decNumber              the ICU License (IBM)
+  avl                    public domain (pyavl, Richard McGraw)
+  hnjhyphen              LGPL-2.0-or-later or MPL-1.1 (libhnj)
+  libcerf                MIT (MIT; Forschungszentrum Jülich)
+  miniz                  MIT (Rich Geldreich; RAD Game Tools and Valve Software)
+  pplib                  Pawel Jackowski's, as distributed with LuaTeX and LuaMetaTeX
+  potrace                GPL-2.0-or-later (Peter Selinger)
+  QR Code generator      MIT (Project Nayuki)
+  SoftPosit              BSD-3-Clause (A*STAR; S. H. Leong)
+  triangles              MIT (Tomas Akenine-Moller)
+
+Lua 5.5
+-------
+(from source/luacore/lua55/src/lua.h)
+
+/******************************************************************************
+* Copyright (C) 1994-2025 Lua.org, PUC-Rio.
+*
+* Permission is hereby granted, free of charge, to any person obtaining
+* a copy of this software and associated documentation files (the
+* "Software"), to deal in the Software without restriction, including
+* without limitation the rights to use, copy, modify, merge, publish,
+* distribute, sublicense, and/or sell copies of the Software, and to
+* permit persons to whom the Software is furnished to do so, subject to
+* the following conditions:
+*
+* The above copyright notice and this permission notice shall be
+* included in all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+******************************************************************************/
+
+LPeg
+----
+(from source/luacore/luapeg/lptypes.h)
+
+/*
+** LPeg - PEG pattern matching for Lua
+** Copyright 2007-2023, Lua.org & PUC-Rio  (see 'lpeg.html' for license)
+** written by Roberto Ierusalimschy
+*/
+
+LuaSocket
+---------
+(from source/luacore/luasocket/LICENSE)
+
+Copyright (C) 2004-2022 Diego Nehab
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+decNumber
+---------
+(from source/libraries/decnumber/decNumber.c)
+
+/* Copyright (c) IBM Corporation, 2000, 2009.  All rights reserved.   */
+
+avl
+---
+(from source/libraries/avl/readme.txt)
+
+Remark
+
+Usage of the avl library (irr) showed up in pdfTeX when Hartmut added some functionality. It therefore
+also ended up in being used in LuaTeX. The two files avl.c and avl.h come from pyavl and are in the 
+public domain:
+
+  license: this package, pyavl, is donated to the public domain
+  author : Richard McGraw
+  email  : dasnar@fastmail.fm
+
+In the pdfTeX/LuaTeX the files were just there but I could track them down to 
+
+  https://github.com/pankajp/pyavl
+
+where the dates indicate that nothing has changed in the meantime. In the copies used here I added the 
+information mentioned above. The files had some (experimental) code as well as optional testing on NULL 
+values. As I don't expect updates (the code has been okay for quite a while) I made the tests mandate 
+and removed the experimental code. 
+
+We can strip this library and save some 10K on the binary because we don't need that much of it. That 
+might happen at some point. 
+
+Hans Hagen
+
+hnjhyphen
+---------
+(from source/libraries/hnj/hnjhyphen.c)
+
+/*
+    See license.txt in the root of this project.
+*/
+
+libcerf
+-------
+(from source/libraries/libcerf/LICENSE)
+
+/* Copyright (c) 2012 Massachusetts Institute of Technology
+ * Copyright (c) 2013 Forschungszentrum Jülich GmbH
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining
+ * a copy of this software and associated documentation files (the
+ * "Software"), to deal in the Software without restriction, including
+ * without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sublicense, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to
+ * the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+ * LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+ * OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+miniz
+-----
+(from source/libraries/miniz/LICENSE)
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+
+All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+pplib
+-----
+(from source/libraries/pplib/readme.txt)
+
+This is (to be) added to util/utilflate.c:
+
+# include "../../utilities/auxzlib.h"
+
+potrace
+-------
+(from source/libraries/potrace/AUTHORS)
+
+Known contributors are listed here, in alphabetical order by their
+abbreviations (which are used in Changelog).
+
+Main author:
+
+ PS1 Peter Selinger <selinger at users.sourceforge.net>
+
+Contributors:
+
+ CH1 Christoph Hormann <chris_hormann at gmx.de> (GeoJSON backend)
+ TA1 Tor Andersson <tor at ghostscript.com> (PDF backend)
+
+QR Code generator
+-----------------
+(from source/libraries/qrcodegen/qrcodegen.c)
+
+/* 
+ * QR Code generator library (C)
+ * 
+ * Copyright (c) Project Nayuki. (MIT License)
+ * https://www.nayuki.io/page/qr-code-generator-library
+ * 
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to
+ * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ * the Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ * - The above copyright notice and this permission notice shall be included in
+ *   all copies or substantial portions of the Software.
+ * - The Software is provided "as is", without warranty of any kind, express or
+ *   implied, including but not limited to the warranties of merchantability,
+ *   fitness for a particular purpose and noninfringement. In no event shall the
+ *   authors or copyright holders be liable for any claim, damages or other
+ *   liability, whether in an action of contract, tort or otherwise, arising from,
+ *   out of or in connection with the Software or the use or other dealings in the
+ *   Software.
+ */
+
+SoftPosit
+---------
+(from source/libraries/softposit/LICENSE)
+
+BSD 3-Clause License
+
+This is part of the SoftPosit Posit Arithmetic Package by S. H. Leong (Cerlane).
+
+Copyright 2017 2018 A*STAR.  All rights reserved.
+
+Many of the C source files design were based on SoftFloat IEEE Floating-Point 
+Arithmetic Package, Release 3d, by John R. Hauser.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+triangles
+---------
+(from source/libraries/triangles/triangles.c)
+
+/*
+
+    Copyright 2020 Tomas Akenine-Moller
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+    to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial
+    portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+    OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
+    OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+*/
+
+==============================================================================
+7d. ChkTeX (the editor's lint)
+==============================================================================
+
+ChkTeX 1.7.9 (Jens T. Berger Thielemann; maintained by Ivan Andrus), which finds
+typographic errors in LaTeX, compiled to WebAssembly: tools/chktex.mjs and
+chktex.wasm in Contents/Resources/tex, with tools/chktexrc, its global settings
+file made from its chktexrc.in. TeXforge runs it on the TeX file shown in the
+editor and marks what it finds. GNU General Public License, version 2 or (at
+your option) any later version; its text is in section 8.
+
+Its corresponding source: ChkTeX's release
+  chktex-1.7.9.tar.gz
+    (sha256 df6ee31632a4f4a8e18849b804657e27e3d96deb3f237edbd25656415eb31195),
+  https://download.savannah.gnu.org/releases/chktex/chktex-1.7.9.tar.gz,
+compiled unchanged, with TeXforge's config.h and build (engines/src/chktex/ and
+engines/scripts/build-chktex.sh in TeXforge's source, pinned in
+engines/SOURCES.lock). TeX Live 2025 carries the same source (texk/chktex).
+
+The notice its build writes (chktex-notice.txt):
+
+ChkTeX 1.7.9, finds typographic errors in (La)TeX files.
+Copyright (C) 1995-96 Jens T. Berger Thielemann; maintained by Ivan Andrus.
+
+This program is free software; you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version. This program is distributed in the
+hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+more details.
+
+Its corresponding source: chktex-1.7.9.tar.gz (sha256 df6ee31632a4f4a8e18849b804657e27e3d96deb3f237edbd25656415eb31195),
+https://download.savannah.gnu.org/releases/chktex/chktex-1.7.9.tar.gz,
+compiled unchanged with TeXforge's config.h and build (engines/src/chktex/config.h,
+engines/scripts/build-chktex.sh in TeXforge's source, pinned in engines/SOURCES.lock).
+chktexrc is made from its chktexrc.in (engines/scripts/chktex-rc.ts).
+
+==============================================================================
 8. Licence texts
 ==============================================================================
 
-GNU General Public License, version 2 (pdfTeX, LuaTeX, xdvipdfmx, libpaper, the web2c library)
+GNU General Public License, version 2 (pdfTeX, LuaTeX, xdvipdfmx, libpaper, the web2c library, ChkTeX)
 ------------------------------------------------------------------------------
 
 From the TeX Live source, texk/web2c/pdftexdir/COPYINGv2:

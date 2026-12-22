@@ -34,6 +34,11 @@ export interface SpellChecker {
 
 export const spellChecker = Facet.define<SpellChecker | null, SpellChecker | null>({ combine: (v) => v.find((x) => x !== null) ?? null });
 export const spellcheckOn = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+/**
+ * In a program's file (MetaPost, PostScript: docs/21), the only tokens that are prose: their
+ * names (`comment`). Absent, the text is prose but for NOT_PROSE_TOKENS (TeX, BibTeX).
+ */
+export const codeProse = Facet.define<readonly string[], ReadonlySet<string> | null>({ combine: (v) => (v.length === 0 ? null : new Set(v.flat())) });
 
 /** Verdicts by word, for this window (the checker is the same for every file). */
 const verdicts = new Map<string, boolean>();
@@ -119,6 +124,8 @@ export function markedWords(state: EditorState): Array<{ from: number; to: numbe
 
 /** The stretches of [from, to) that the tokens say are not prose. */
 export function notProse(state: EditorState, from: number, to: number): Region[] {
+  const prose = state.facet(codeProse);
+  if (prose) return outsideTokens(state, from, to, prose);
   const out: Region[] = [];
   syntaxTree(state).iterate({
     from,
@@ -131,6 +138,23 @@ export function notProse(state: EditorState, from: number, to: number): Region[]
       }
     },
   });
+  return out;
+}
+
+/** A program's file: everything in [from, to) but the tokens named in `prose`. */
+function outsideTokens(state: EditorState, from: number, to: number, prose: ReadonlySet<string>): Region[] {
+  const out: Region[] = [];
+  let at = from;
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: (node) => {
+      if (!prose.has(node.name)) return;
+      if (node.from > at) out.push({ from: at, to: node.from });
+      at = Math.max(at, node.to);
+    },
+  });
+  if (at < to) out.push({ from: at, to });
   return out;
 }
 

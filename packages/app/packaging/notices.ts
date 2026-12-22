@@ -24,6 +24,7 @@ import path from 'node:path';
 
 import { developmentResources } from '../../core/src/host/resources.ts';
 import { appDir, repoRoot } from './identity.ts';
+import { chktexSourceDir } from './resources.ts';
 
 /** biblify's public repository; the commit SOURCES.lock pins is on its main branch. */
 const BIBLIFY_REPOSITORY = 'https://github.com/jmckalex/biblify';
@@ -148,12 +149,23 @@ export async function generateNotices(): Promise<string> {
   const mpCommit = /^# mp-tikz-wasm (\S+), commit ([0-9a-f]{40})/m.exec(sourcesLock);
   const mfCommit = /branch `metafont` builds them, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
   const dvipsCommit = /branch `dvips-prepare` builds it, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
+  const hbCommit = /branch `luahbtex-2` builds it, commit ([0-9a-f]{40})/.exec(sourcesLock.replace(/\n#\s*/g, ' '));
   const biblifyCommit = /^biblify-src\s+[0-9a-f]{40}\s+([0-9a-f]{40})\s*$/m.exec(sourcesLock)?.[1] ?? null;
   // biblify's notice, written by its build beside the module (engines/scripts/biblify-notice.ts).
   const biblifyWasm = developmentResources().biblify ?? path.join(repoRoot, 'engines', 'dist', 'biblify.wasm');
   const biblifyNotice = path.join(path.dirname(biblifyWasm), 'biblify-notice.txt');
   if (!existsSync(biblifyNotice)) throw new Error(`notices: ${biblifyNotice} is missing (engines/scripts/build-biblify.sh writes it, gate-biblify.sh installs it)`);
   if (!biblifyCommit) throw new Error('notices: engines/SOURCES.lock has no biblify-src line');
+  // LuaMetaTeX's notice, written by its build beside the module (engines/scripts/luametatex-notice.py).
+  const lmtxNotice = path.join(developmentResources().engineDir, 'tfluametatex-notice.txt');
+  if (!existsSync(lmtxNotice)) throw new Error(`notices: ${lmtxNotice} is missing (engines/scripts/build-luametatex.sh writes it, gate-luametatex.sh installs it)`);
+  const lmtxSource = /^luametatex-src\s+([0-9a-f]{64})\s+(\S+)\s*$/m.exec(sourcesLock);
+  if (!lmtxSource) throw new Error('notices: engines/SOURCES.lock has no luametatex-src line');
+  // ChkTeX's notice, written by its build beside the module (engines/scripts/build-chktex.sh).
+  const chktexNotice = path.join(chktexSourceDir(), 'chktex-notice.txt');
+  if (!existsSync(chktexNotice)) throw new Error(`notices: ${chktexNotice} is missing (engines/scripts/build-chktex.sh writes it, gate-chktex.sh installs it)`);
+  const chktexSource = /^chktex-src\s+([0-9a-f]{64})\s+(\S+)\s+(\S+)\s*$/m.exec(sourcesLock);
+  if (!chktexSource) throw new Error('notices: engines/SOURCES.lock has no chktex-src line');
 
   const packages = await bundledPackages();
   const out: string[] = [];
@@ -302,6 +314,11 @@ export async function generateNotices(): Promise<string> {
   p('                       derived from FontForge (BSD-3-Clause), kpathsea, and');
   p('                       MetaPost\'s mplib (public domain; its avl.c is');
   p('                       LGPL-3.0-or-later)');
+  p('  LuaHBTeX 1.21.0      GPL-2.0-or-later: LuaTeX, as above, with HarfBuzz 10.2.0');
+  p('                       (Old MIT, below), Graphite2 1.3.14 (LGPL-2.1-or-later,');
+  p('                       or MPL or GPL-2.0-or-later at the user\'s choice) and');
+  p('                       luaharfbuzz (Deepak Jois; MIT, below), from the same');
+  p('                       TeX Live source, unmodified; the engine LuaLaTeX runs on');
   p('  XeTeX 0.999997       the X11 licence (SIL International, Jonathan Kew and');
   p('                       others; below); it contains ICU 76.1 (Unicode License');
   p('                       v3, below; its data, icudt76l.dat, ships beside it under');
@@ -333,6 +350,11 @@ export async function generateNotices(): Promise<string> {
   p('                       name), modes.mf (Karl Berry: "not copyrighted and may be');
   p('                       used freely"), mf.ini and cp227.tcx (public domain), and');
   p('                       mf.base, dumped from them');
+  p('  MetaPost 2.11        mplib (mp.w, psout.w, svgout.w, mpxout.w with dvitomp),');
+  p('                       public domain (Taco Hoekwater, Luigi Scarso, John Hobby);');
+  p('                       it contains avl.c (LGPL-3.0-or-later) and decNumber (the');
+  p('                       ICU License, in ICU\'s licence below), so mplib.wasm is');
+  p('                       distributed under the LGPL-3.0-or-later');
   p('  texmf.cnf (TeX Live 2025, as texmf-tl2025.cnf)   public domain');
   p();
   p('mp-tikz-wasm makes its builds of Metafont and GFtoPK, which contain kpathsea,');
@@ -341,11 +363,14 @@ export async function generateNotices(): Promise<string> {
   p('Metafont source, into TeXforge\'s own data folder, as TeX Live\'s mktexpk and');
   p('mktextfm would.');
   p();
+  p('TeXforge runs mp-tikz-wasm\'s mplib.wasm to draw MetaPost files in the');
+  p('preview; mplib.mjs and mplib.wasm are its build, unmodified.');
+  p();
   p('Where they are in the application: Contents/Resources/tex, with engine/');
-  p('(tfpdftex.*, tfluatex.* and tfxetex.*: pdfTeX, LuaTeX and XeTeX with');
-  p('xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*, dvips.*, mf.*');
-  p('and gftopk.*, and metafont/, the Metafont base and its sources; biblify.wasm,');
-  p('section 7b), ghostscript/');
+  p('(tfpdftex.*, tfluatex.*, tfluahbtex.* and tfxetex.*: pdfTeX, LuaTeX, LuaHBTeX');
+  p('and XeTeX with xdvipdfmx, kpathsea and web2c), tools/ (bibtex.*, makeindex.*,');
+  p('dvips.*, mf.*, gftopk.* and mplib.*, and metafont/, the Metafont base and its sources;');
+  p('biblify.wasm, section 7b; chktex.* and chktexrc, section 7d), ghostscript/');
   p('(gs.*: Ghostscript, section 7a), texdist/ (texmf-tl2025.cnf),');
   p('xetex/ (icu/icudt76l.dat, ICU\'s data) and licenses/ (the licence texts that');
   p('apply, with a README naming whose each is). The TeX tree itself (macros,');
@@ -356,7 +381,8 @@ export async function generateNotices(): Promise<string> {
   p('  from https://tug.org/texlive/ and its mirrors;');
   if (mpCommit) p(`  mp-tikz-wasm ${mpCommit[1]}, commit ${mpCommit[2]};`);
   if (mfCommit) p(`  Metafont, GFtoPK and the Metafont base: mp-tikz-wasm\'s branch metafont,\n    commit ${mfCommit[1]};`);
-  if (dvipsCommit) p(`  dvips, with its patch patches/dvips/0001: mp-tikz-wasm\'s branch dvips-prepare,\n    commit ${dvipsCommit[1]};`);
+  if (dvipsCommit) p(`  dvips, with its patch patches/dvips/0001, and MetaPost (mplib):\n    mp-tikz-wasm\'s branch dvips-prepare, commit ${dvipsCommit[1]};`);
+  if (hbCommit) p(`  LuaHBTeX\'s build (HarfBuzz, Graphite2 and luaharfbuzz with it): mp-tikz-wasm\'s\n    branch luahbtex-2, commit ${hbCommit[1]};`);
   p('  TeXforge\'s engine patches, glue and build scripts: engines/ in TeXforge\'s');
   p('  source, which is offered under the AGPL with every copy of the application.');
   p();
@@ -366,7 +392,7 @@ export async function generateNotices(): Promise<string> {
   p();
   const notice = read(path.join(mp, 'NOTICE.md')).split('\n');
   for (const line of notice) {
-    if (/^\| (pdfTeX|LuaTeX|XeTeX|xdvipdfmx|BibTeX|makeindex|dvips \(|Metafont|MetaPost|`avl\.c`)/.test(line)) p(line);
+    if (/^\| (pdfTeX|LuaTeX|XeTeX|xdvipdfmx|BibTeX|makeindex|dvips \(|Metafont|MetaPost|`avl\.c`|decNumber)/.test(line)) p(line);
   }
   p(sub('dvips: the Dvips copyright'));
   p(read(path.join(mp, 'licenses', 'COPYING.dvips')).trim());
@@ -376,10 +402,12 @@ export async function generateNotices(): Promise<string> {
   p(read(path.join(mp, 'licenses', 'COPYING.makeindex')).trim());
   p(sub('XeTeX: the X11 licence'));
   p(read(path.join(mp, 'licenses', 'COPYING.xetex')).trim());
-  p(sub('ICU (in XeTeX, and its data): Unicode License v3'));
+  p(sub('ICU (in XeTeX, and its data): Unicode License v3; decNumber (in mplib): the ICU License, within it'));
   p(read(path.join(mp, 'licenses', 'LICENSE.icu')).trim());
-  p(sub('HarfBuzz (in XeTeX)'));
+  p(sub('HarfBuzz (in XeTeX and LuaHBTeX)'));
   p(read(path.join(mp, 'licenses', 'COPYING.harfbuzz')).trim());
+  p(sub('luaharfbuzz (in LuaHBTeX)'));
+  p(read(tlFile('texk/web2c/luatexdir/luaharfbuzz/LICENSE')).trim());
   p(sub('fontconfig (in XeTeX)'));
   p(read(path.join(mp, 'licenses', 'COPYING.fontconfig')).trim());
   p(sub('expat (in XeTeX)'));
@@ -438,8 +466,51 @@ export async function generateNotices(): Promise<string> {
   p();
   p(read(biblifyNotice).trim());
 
+  p(rule('7c. LuaMetaTeX (ConTeXt LMTX\'s engine)'));
+  p('LuaMetaTeX, the engine of ConTeXt LMTX (Hans Hagen, Taco Hoekwater, Wolfgang');
+  p('Schuster and the ConTeXt development team), built for WebAssembly with');
+  p('TeXforge\'s engine glue: engine/tfluametatex.mjs and tfluametatex.wasm in');
+  p('Contents/Resources/tex, and TeXforge\'s Lua module for its live mode,');
+  p('engine/tf-lmtx.lua (TeXforge\'s own, under TeXforge\'s licence). TeXforge');
+  p('typesets ConTeXt documents with it, with the ConTeXt of the TeX Live');
+  p('installed on the computer; no ConTeXt macros or fonts are shipped. GNU General');
+  p('Public License, version 2 or later (its text is in section 8); the libraries');
+  p('linked into it keep their own terms, below.');
+  p();
+  p('Its corresponding source: the LuaMetaTeX source TeX Live 2025 distributes,');
+  p(`  ${lmtxSource[2]}`);
+  p(`    (sha256 ${lmtxSource[1]}),`);
+  p('in TeX Live and on CTAN (https://ctan.org/pkg/context), with TeXforge\'s glue and');
+  p('build (engines/src/ and engines/scripts/build-luametatex.sh in TeXforge\'s');
+  p('source, pinned in engines/SOURCES.lock).');
+  p();
+  p('The notice its build writes (tfluametatex-notice.txt): LuaMetaTeX\'s licence, and');
+  p('each library linked into it with its terms as its source carries them.');
+  p();
+  p(read(lmtxNotice).trim());
+
+  p(rule('7d. ChkTeX (the editor\'s lint)'));
+  p('ChkTeX 1.7.9 (Jens T. Berger Thielemann; maintained by Ivan Andrus), which finds');
+  p('typographic errors in LaTeX, compiled to WebAssembly: tools/chktex.mjs and');
+  p('chktex.wasm in Contents/Resources/tex, with tools/chktexrc, its global settings');
+  p('file made from its chktexrc.in. TeXforge runs it on the TeX file shown in the');
+  p('editor and marks what it finds. GNU General Public License, version 2 or (at');
+  p('your option) any later version; its text is in section 8.');
+  p();
+  p('Its corresponding source: ChkTeX\'s release');
+  p(`  ${chktexSource[2]}`);
+  p(`    (sha256 ${chktexSource[1]}),`);
+  p(`  ${chktexSource[3]},`);
+  p('compiled unchanged, with TeXforge\'s config.h and build (engines/src/chktex/ and');
+  p('engines/scripts/build-chktex.sh in TeXforge\'s source, pinned in');
+  p('engines/SOURCES.lock). TeX Live 2025 carries the same source (texk/chktex).');
+  p();
+  p('The notice its build writes (chktex-notice.txt):');
+  p();
+  p(read(chktexNotice).trim());
+
   p(rule('8. Licence texts'));
-  p(sub('GNU General Public License, version 2 (pdfTeX, LuaTeX, xdvipdfmx, libpaper, the web2c library)'));
+  p(sub('GNU General Public License, version 2 (pdfTeX, LuaTeX, xdvipdfmx, libpaper, the web2c library, ChkTeX)'));
   p('From the TeX Live source, texk/web2c/pdftexdir/COPYINGv2:');
   p();
   p(read(tlFile('texk/web2c/pdftexdir/COPYINGv2')).trim());

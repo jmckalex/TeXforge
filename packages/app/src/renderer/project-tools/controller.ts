@@ -138,7 +138,10 @@ export class ProjectTools {
       ...(host.fixes ? { fixes: (d: Parameters<NonNullable<EditorHost['fixes']>>[0]) => host.fixes!(d) } : {}),
       ...(host.addPackage ? { addPackage: (pkg: string) => host.addPackage!(pkg) } : {}),
       ...(host.bibProblems ? { bibProblems: (file: string, items: Parameters<NonNullable<EditorHost['bibProblems']>>[1]) => host.bibProblems!(file, items) } : {}),
+      ...(host.lintProblems ? { lintProblems: (file: string, items: Parameters<NonNullable<EditorHost['lintProblems']>>[1]) => host.lintProblems!(file, items) } : {}),
       ...(host.openAt ? { openAt: (file: string, line: number) => host.openAt!(file, line) } : {}),
+      ...(host.contextMenu ? { contextMenu: (...a: Parameters<NonNullable<EditorHost['contextMenu']>>) => host.contextMenu!(...a) } : {}),
+      ...(host.openInstallationFile ? { openInstallationFile: (what: string, line?: number) => host.openInstallationFile!(what, line) } : {}),
     };
   }
 

@@ -10,6 +10,7 @@
     "./bibfile": "./src/bib/index.ts",
     "./snippets": "./src/snippets/index.ts",
     "./fixes": "./src/fixes/index.ts",
+    "./lint": "./src/lint/chktex.ts",
     "./key-sites": "./src/key-sites.ts"
   },
   "dependencies": {

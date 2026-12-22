@@ -198,6 +198,23 @@ screen ahead in the scroll direction. Bitmaps are transferred to the UI
 thread as `ImageBitmap` and drawn on canvases. Tiles are for scrolling,
 zooming and the bitmap cache, not for the keystroke.
 
+**A whole PDF, shared** (2026-12-22, for the documentation window, docs/11
+§5g). A `pdf-file` page names one page of a PDF file. Given one bytes object
+for many pages, the controller sends each worker the file once (`file`, an id
+of the controller's, by the object's identity) and the pages by that id with
+no bytes; the worker opens the document once and keeps it while a page names
+it (`forget-file` when none does). Without this each page carried the whole
+file and opened its own document: a thousand-page manual a thousand times.
+The project window's pages are unchanged (each has its own bytes, so its own
+id).
+
+**Before `ready`.** A raster worker is a module whose top level waits for
+MuPDF; a message posted before its handler exists is lost. The pool
+(`viewer/pool.ts`) holds each worker's messages until its `ready` and then
+sends them in order; a replaced worker waits again. The project window never
+posted so early; a viewer given a PDF as soon as it is made did, and drew
+nothing.
+
 **The keystroke path** draws the visible part of the target page as one
 pixmap (or a few full-width bands), in the worker that holds the page in its
 live document: 1.0–1.2 ms for a text or mathematics page at 2× or 220 dpi

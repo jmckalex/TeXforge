@@ -20,7 +20,7 @@ import { readFile } from 'node:fs/promises';
 import type {
   ClientMessage,
   Diagnostic,
-  EngineName,
+  DocumentEngine,
   FileChange,
   FileId,
   OpenProject,
@@ -58,7 +58,7 @@ export class StubSession implements SessionHost {
 
   #root: string | null = null;
   #main: FileId | null = null;
-  #engine: EngineName = 'pdflatex';
+  #engine: DocumentEngine = 'pdflatex';
   readonly #texts = new Map<FileId, Uint8Array>();
   readonly #versions = new Map<FileId, Version>();
 

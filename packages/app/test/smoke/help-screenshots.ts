@@ -26,12 +26,13 @@ import type { Page } from 'playwright-core';
 import { developmentResources } from '@texforge/core';
 import type { EditorProbe } from '@texforge/editor';
 import { App, REPO, sleep, waitUntil } from './harness.ts';
+import { DOC_PACKAGE, makeDocTree } from './fake-docs.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(process.argv[2] ?? path.join(HERE, '../../src/help/images'));
 const ONLY = new Set(process.argv.slice(3));
 /** Pictures of windows that show no document: asked for alone, they are taken with nothing typeset. */
-const NO_DOCUMENT = new Set(['settings', 'bib-keys', 'project-settings', 'bib-doi']);
+const NO_DOCUMENT = new Set(['settings', 'bib-keys', 'project-settings', 'bib-doi', 'package-docs']);
 /** Pictures taken in a window of their own (`firstOpen`), not in `run`'s. */
 const OWN_WINDOW = new Set(['preview-progress']);
 const TYPESETS = ONLY.size === 0 || [...ONLY].some((n) => !NO_DOCUMENT.has(n) && !OWN_WINDOW.has(n));
@@ -103,6 +104,170 @@ Groups of players met the game of Table~\ref{tab:payoffs} for twenty rounds.
 \todo[inline]{Add the second session}
 % \rec{CUT: the learning paragraph}{Too long here.}
 Most groups settled on the better equilibrium.
+`;
+
+/** A MetaPost file of three figures (the metapost pictures): LaTeX labels, a macro of its own, `input boxes`. */
+const FIGURES_MP = String.raw`% Figures for the paper on coordination
+verbatimtex
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+etex
+
+input boxes
+
+u := 4cm;
+
+% an arrow from box to box, cut at their edges
+def connect(suffix a, b) =
+  drawarrow a.c -- b.c
+    cutbefore bpath a cutafter bpath b
+enddef;
+
+beginfig(1);
+  % the simplex, and a path of the dynamics
+  pair A, B, C;
+  A := (0, 0); B := (u, 0); C := u * dir 60;
+  fill A -- B -- C -- cycle withcolor (.92, .94, 1);
+  draw A -- B -- C -- cycle;
+  drawarrow (.14u, .05u) .. (.74u, .12u)
+    .. (.62u, .48u) .. (.4u, .36u) .. (.47u, .27u)
+    withpen pencircle scaled 1.2pt
+    withcolor (.2, .4, .8);
+  drawdot (.5u, .29u) withpen pencircle scaled 4pt
+    withcolor (.8, .3, .1);
+  label.llft(btex $e_1$ etex, A);
+  label.lrt(btex $e_2$ etex, B);
+  label.top(btex $e_3$ etex, C);
+  label.bot(btex $\dot x_i = x_i(f_i - \bar f)$ etex,
+    (.5u, -.12u));
+endfig;
+
+beginfig(2);
+  % a damped approach to equilibrium
+  numeric xs, ys; xs := .9cm; ys := 2cm;
+  drawarrow (-.2xs, 0) -- (8.6xs, 0);
+  drawarrow (0, -.1ys) -- (0, 1.2ys);
+  draw (0, .5ys) -- (8.4xs, .5ys) dashed evenly
+    withcolor .6white;
+  draw (0, ys) for k = 1 upto 80:
+    .. (k/10 * xs, (.5 + .5 * mexp(-256k/40)
+      * cosd(k/10 * 90)) * ys)
+  endfor withpen pencircle scaled 1.2pt
+    withcolor (.8, .3, .1);
+  label.rt(btex $t$ etex, (8.6xs, 0));
+  label.top(btex $x_1(t)$ etex, (0, 1.2ys));
+  label.lft(btex $x^* = \tfrac12$ etex, (0, .5ys));
+endfig;
+
+beginfig(3);
+  % how the parts of the study fit together
+  boxit.a(btex Experiment etex);
+  boxit.b(btex Model etex);
+  boxit.c(btex Predictions etex);
+  a.c = origin; b.c - a.c = c.c - b.c = (3.2cm, 0);
+  a.dx = b.dx = c.dx = 8pt;
+  a.dy = b.dy = c.dy = 6pt;
+  drawboxed(a, b, c);
+  connect(a, b);
+  connect(b, c);
+  z0 = b.c - (0, 1.2cm);
+  drawarrow c.s{down} .. {left}z0 .. {up}a.s
+    dashed evenly;
+  label.bot("compared", z0);
+endfig;
+end
+`;
+
+/** A PostScript file of two pages, marked by `%%Page:` (the postscript picture). */
+const SHAPES_PS = `%!PS-Adobe-3.0
+%%Title: Stars and a spiral
+%%Pages: 2
+%%EndComments
+%%BeginProlog
+% r star: a five-pointed star of radius r
+/star {
+  /r exch def
+  newpath 0 r moveto
+  4 { 144 rotate 0 r lineto } repeat
+  closepath
+} def
+% t point: the spiral's point at angle t
+/point {
+  dup 0.15 mul /r exch def
+  dup cos r mul exch sin r mul
+} def
+% string y title: centred on the page
+/title {
+  /Helvetica findfont 28 scalefont setfont
+  exch dup stringwidth pop 2 div neg
+  3 -1 roll moveto show
+} def
+%%EndProlog
+%%BeginSetup
+<< /PageSize [595 842] >> setpagedevice
+%%EndSetup
+%%Page: 1 1
+gsave
+297 440 translate
+0 30 330 {
+  /a exch def
+  gsave
+    a rotate 170 0 translate a neg rotate
+    a 360 div 0.6 0.9 sethsbcolor
+    32 star fill
+  grestore
+} for
+0 setgray (Twelve stars) -10 title
+grestore
+showpage
+%%Page: 2 2
+gsave
+297 440 translate
+2 setlinewidth 1 setlinecap
+0 2 1438 {
+  /t exch def
+  t 1440 div 0.7 0.85 sethsbcolor
+  newpath t point moveto
+  t 2 add point lineto stroke
+} for
+0 setgray (A spiral) -290 title
+grestore
+showpage
+%%EOF
+`;
+
+/** An EPS file whose drawing fills its bounding box (the postscript-eps picture). */
+const NIGHT_EPS = `%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 240 140
+%%Title: A night sky
+%%EndComments
+%%BeginProlog
+% x y r star: a five-pointed star of radius r
+/star {
+  /r exch def
+  gsave translate
+  newpath 0 r moveto
+  4 { 144 rotate 0 r lineto } repeat
+  closepath fill
+  grestore
+} def
+%%EndProlog
+% the sky fills the bounding box exactly
+0.08 0.12 0.3 setrgbcolor
+0 0 240 140 rectfill
+% the moon: a disc with a bite taken out of it
+1 0.93 0.6 setrgbcolor
+newpath 185 95 26 0 360 arc fill
+0.08 0.12 0.3 setrgbcolor
+newpath 197 103 24 0 360 arc fill
+% the stars
+1 0.96 0.8 setrgbcolor
+30 110 6 star  70 75 4 star  110 118 5 star
+45 40 5 star  140 55 7 star  95 25 3 star
+200 30 4 star
+showpage
+%%EOF
 `;
 
 /** A document with a minted listing (the code-listings picture). */
@@ -213,6 +378,8 @@ const app = (): App => {
   return current;
 };
 let theme: 'light' | 'dark' = 'light';
+/** The made-up TeX Live root whose documentation the package-docs picture shows (fake-docs.ts). */
+let docTree = '';
 
 const compose = (body: string): ((...x: unknown[]) => unknown) => new Function('el', 'x', body) as (...x: unknown[]) => unknown;
 const probe = <T>(p: Page, fn: (ed: EditorProbe, arg: never) => T, arg?: unknown): Promise<T> =>
@@ -270,6 +437,36 @@ async function childPage(file: string): Promise<Page> {
   return app().app.windows().find((w) => w.url().endsWith(`/${file}`))!;
 }
 
+/** A Metafont file (the metafont picture): two letters of a made-up font, drawn with broad pens. */
+const BROADPEN_MF = `% Two letters of a made-up font, drawn with broad pens
+mode_setup;
+font_size 10pt#;
+u# := 4/9pt#; cap# := 7pt#; xh# := 4.6pt#;
+thick# := .8pt#; thin# := .3pt#;
+define_pixels(u, thick, thin);
+
+beginchar("A", 13u#, cap#, 0);
+  "The letter A";
+  penpos1(thin, 0); penpos2(thick, 0); penpos3(thick, 0);
+  x1l = 1.5u; y1 = 0; x2 = .5w; y2 = h; x3r = w - 1.5u; y3 = 0;
+  penstroke z1e--z2e;
+  penstroke z2e--z3e;
+  pickup pencircle scaled thin;
+  y4 = y5 = .3h; z4 = whatever[z1, z2]; z5 = whatever[z2, z3];
+  draw z4--z5;
+  penlabels(1, 2, 3); labels(4, 5);
+endchar;
+
+beginchar("o", 10u#, xh#, 0);
+  "The letter o";
+  pickup pencircle xscaled thick yscaled thin rotated 40;
+  z1 = (.5w, h); z2 = (w - 1.5u, .5h); z3 = (.5w, 0); z4 = (1.5u, .5h);
+  draw z1{left}..z4{down}..z3{right}..z2{up}..cycle;
+  labels(1, 2, 3, 4);
+endchar;
+end
+`;
+
 async function run(proj: string, userData: string): Promise<void> {
   await mkdir(path.join(userData, 'snippets'), { recursive: true });
   await writeFile(path.join(userData, 'snippets', 'mine.snippets'), MY_SNIPPETS);
@@ -277,8 +474,11 @@ async function run(proj: string, userData: string): Promise<void> {
     userData,
     warmFormats: true,
     args: ['--force-device-scale-factor=2'],
-    // snippets are off until turned on (settings.ts); the gallery shows them at work
-    settings: { editor: { autosave: 'off' }, ui: { theme }, snippets: { enabled: true } },
+    // snippets are off until turned on (settings.ts); the gallery shows them at work. The paper's
+    // two ChkTeX hints (12: the full stop of "them." before \citet; 24: the indentation before
+    // \label) are left out, so that only the lint's own picture shows hints, those it types
+    settings: { editor: { autosave: 'off' }, ui: { theme }, snippets: { enabled: true }, lint: { warnings: '-12 -24' } },
+    env: { TEXFORGE_DOC_TREE: docTree },
   });
   await app().app.evaluate(({ nativeTheme, BrowserWindow }, [t, w, h]) => {
     nativeTheme.themeSource = t as 'light' | 'dark';
@@ -408,7 +608,7 @@ async function run(proj: string, userData: string): Promise<void> {
     await waitUntil('the places found', async () => (await p.getByTestId('rename-summary').getAttribute('data-changes')) !== null, 30_000);
     await p.getByTestId('rename-key-input').fill('lewis1969convention');
     await waitUntil('Rename enabled', async () => !(await p.getByTestId('rename-go').isDisabled()), 15_000);
-    const b = (await p.locator('.tf-rename-box').boundingBox())!;
+    const b = (await p.locator('.tf-rename-box:not(.tf-bibfetch-box)').boundingBox())!;
     await shoot('rename', p, around(b, 28));
     await p.getByTestId('rename-cancel').click();
     await p.getByTestId('rename-dialog').waitFor({ state: 'hidden' });
@@ -435,6 +635,132 @@ async function run(proj: string, userData: string): Promise<void> {
     await p.getByTestId('bib-fetch-dialog').waitFor({ state: 'hidden' });
   }
 
+  // MetaPost and PostScript files (docs/21), each drawn in the preview while its tab is shown. The
+  // side bar shows the Outline or Problems, never the file list; each file's edits are undone and
+  // its tab closed after, and the paper is shown again, as the pictures after these expect
+  const GRAPHICS_SHOTS = ['metapost', 'metapost-labels', 'metapost-error', 'metapost-editor', 'postscript', 'postscript-eps'];
+  if (GRAPHICS_SHOTS.some(wanted)) {
+    const p = app().page;
+    const entry = (f: string) => p.locator(`[data-testid="file-entry"][data-path="${f}"]`);
+    const problems = () => p.locator('[data-testid=problem][data-file="figures.mp"]');
+    const zoomTo = async (pct: number): Promise<void> => {
+      await app().clickMenu('zoom-actual');
+      for (let i = 0; i < 12 && parseInt(await p.getByTestId('viewer-zoom').innerText(), 10) < pct; i++) await app().clickMenu('zoom-in');
+    };
+    // the editor and the preview, without the side bar
+    const panes = async (): Promise<Box> => {
+      const ed = await box('editor-pane');
+      const pv = await box('preview-pane');
+      return { x: ed.x, y: ed.y, width: pv.x + pv.width - ed.x, height: ed.height };
+    };
+    const open = async (file: string, pages: number, listed = pages): Promise<void> => {
+      if (!(await entry(file).isVisible())) await app().clickMenu('show-files');
+      await entry(file).click();
+      await waitUntil(`${file} in the editor`, async () => (await probe(p, (ed) => ed.file())) === file, 10_000);
+      await waitUntil(`${file} drawn`, async () => (await phase()) === 'settled' && (await p.locator('[data-testid="viewer-page"]').count()) === pages, 120_000);
+      await app().clickMenu('show-outline');
+      await waitUntil(`${file} in the Outline`, async () => (await p.getByTestId('outline-entry').count()) === listed, 10_000);
+    };
+    const close = async (text: string): Promise<void> => {
+      await p.getByTestId('editor-text').focus();
+      for (let i = 0; i < 20 && (await probe(p, (ed) => ed.text())) !== text; i++) await p.keyboard.press('Meta+z');
+      await app().clickMenu('zoom-fit-width');
+      await app().clickMenu('cmd:file.close-tab');
+      await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+      await app().clickMenu('show-files');
+      await settled();
+    };
+
+    if (['metapost', 'metapost-labels', 'metapost-error', 'metapost-editor'].some(wanted)) {
+      await open('figures.mp', 3);
+      // the whole window: the three figures, each a page, listed in the Outline
+      await zoomTo(150);
+      await sleep(1500);
+      await shoot('metapost');
+
+      // labels typeset by LaTeX: the verbatimtex preamble and figure 1's labels, the figure large
+      if (wanted('metapost-labels')) {
+        const at = FIGURES_MP.indexOf('label.bot(btex');
+        await probe(p, (ed, x: number) => ed.select(x, x), at);
+        await zoomTo(250);
+        await app().clickMenu('forward-search');
+        await sleep(1000);
+        await p.getByTestId('viewer-page').first().evaluate((e) => e.scrollIntoView({ block: 'start', inline: 'center' }));
+        await sleep(2000);
+        await shoot('metapost-labels', p, await panes());
+        await zoomTo(150);
+      }
+
+      // an error: a colour plain MetaPost does not have, typed in figure 2 (not saved), listed in
+      // Problems and marked at its line, the last drawing kept; then undone
+      if (wanted('metapost-error')) {
+        const was = 'withcolor (.8, .3, .1);\n  label.rt';
+        const at = FIGURES_MP.indexOf(was);
+        await probe(p, (ed, x: number[]) => ed.select(x[0]!, x[1]!), [at, at + 'withcolor (.8, .3, .1)'.length]);
+        await p.getByTestId('editor-text').focus();
+        await p.keyboard.insertText('withcolor orange');
+        await app().clickMenu('show-problems');
+        await waitUntil('the error listed', async () => (await problems().count()) > 0, 20_000);
+        await problems().first().getByTestId('problem-toggle').click();
+        await sleep(1500);
+        await shoot('metapost-error');
+        await p.getByTestId('editor-text').focus();
+        await p.keyboard.press('Meta+z');
+        await waitUntil('drawn again', async () => (await problems().count()) === 0 && (await phase()) === 'settled', 20_000);
+        await app().clickMenu('show-outline');
+      }
+
+      // the editor: figures 1 and 2 folded, and completion offering the file's own macro
+      if (wanted('metapost-editor')) {
+        const lineOf = (s: string): number => FIGURES_MP.slice(0, FIGURES_MP.indexOf(s)).split('\n').length;
+        await probe(p, (ed) => ed.select(0, 0));
+        for (const fig of ['beginfig(2);', 'beginfig(1);']) {
+          const where = await probe(p, (ed, l: number) => ed.coords(ed.pos(l)), lineOf(fig));
+          const gutter = (await p.locator('.cm-foldGutter').first().boundingBox())!;
+          await p.mouse.click(gutter.x + gutter.width / 2, where!.y);
+          await sleep(300);
+        }
+        await waitUntil('two figures folded', async () => (await p.locator('.cm-foldPlaceholder').count()) === 2, 10_000);
+        const at = FIGURES_MP.indexOf('connect(b, c);') + 'conn'.length;
+        await probe(p, (ed, x: number) => ed.select(x, x), at);
+        await p.getByTestId('editor-text').focus();
+        await p.keyboard.press('Control+Space');
+        await p.locator('.cm-tooltip-autocomplete').waitFor({ state: 'visible', timeout: 10_000 });
+        await sleep(600);
+        // from the macro's comment to below the list
+        const pane = await box('editor-pane');
+        const top = (await probe(p, (ed, l: number) => ed.coords(ed.pos(l)), lineOf('% an arrow from')))!.y - 16;
+        const list = (await p.locator('.cm-tooltip-autocomplete').boundingBox())!;
+        await shoot('metapost-editor', p, { x: pane.x, y: top, width: pane.width, height: list.y + list.height + 24 - top });
+        await p.keyboard.press('Escape');
+      }
+      await close(FIGURES_MP);
+    }
+
+    // a PostScript file of two pages, side by side, listed in the Outline from its %%Page: comments
+    if (wanted('postscript')) {
+      await open('shapes.ps', 2);
+      await p.getByTestId('viewer-spread').click();
+      await app().clickMenu('zoom-fit-width');
+      await sleep(1500);
+      await shoot('postscript');
+      await p.getByTestId('viewer-spread').click();
+      await close(SHAPES_PS);
+    }
+
+    // an EPS file: the page is its %%BoundingBox, which the drawing fills
+    if (wanted('postscript-eps')) {
+      await open('night.eps', 1, 0);
+      await zoomTo(200);
+      await sleep(1500);
+      // down to just below the file's last line
+      const all = await panes();
+      const text = (await p.locator('.cm-content').first().boundingBox())!;
+      await shoot('postscript-eps', p, { ...all, height: Math.min(all.height, text.y + text.height + 24 - all.y) });
+      await close(NIGHT_EPS);
+    }
+  }
+
   // a .bib file: its entries folded to one line each, and listed in the side bar's Outline; then
   // the paper again, as the pictures after this one expect
   if (wanted('bib-files')) {
@@ -457,6 +783,36 @@ async function run(proj: string, userData: string): Promise<void> {
     await app().clickMenu('show-files');
     await entry('main.tex').click();
     await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+  }
+
+  // a Metafont file (docs/21): a sample line, then each character large with its box and its
+  // labelled points; written into the project here, then the paper again
+  if (wanted('metafont')) {
+    const p = app().page;
+    const entry = (f: string) => p.locator(`[data-testid="file-entry"][data-path="${f}"]`);
+    await writeFile(path.join(proj, 'broadpen.mf'), BROADPEN_MF);
+    if (!(await entry('broadpen.mf').isVisible())) await app().clickMenu('show-files');
+    await waitUntil('broadpen.mf in the file list', () => entry('broadpen.mf').isVisible(), 20_000);
+    await entry('broadpen.mf').click();
+    await waitUntil('broadpen.mf in the editor', async () => (await probe(p, (ed) => ed.file())) === 'broadpen.mf', 10_000);
+    await waitUntil('broadpen.mf drawn', async () => (await phase()) === 'settled' && (await p.locator('[data-testid="viewer-page"]').count()) === 3, 120_000);
+    await app().clickMenu('show-outline');
+    await app().clickMenu('zoom-actual');
+    await app().clickMenu('zoom-in');
+    await app().clickMenu('zoom-in');
+    await sleep(1500);
+    await shoot('metafont');
+    await app().clickMenu('zoom-fit-width');
+    await app().clickMenu('show-files');
+    await entry('main.tex').click();
+    await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+    // the file and its tab go again, so that the pictures after this one are as they were
+    const tab = p.locator('[data-testid="editor-tab"][data-file="broadpen.mf"]');
+    await tab.hover();
+    await tab.locator('[data-testid="editor-tab-close"]').click();
+    await waitUntil('broadpen.mf closed', async () => (await tab.count()) === 0, 10_000);
+    await rm(path.join(proj, 'broadpen.mf'), { force: true });
+    await settled();
   }
 
   // a .bib file's checks: an entry with mistakes typed at its top (not saved), the tooltip of its
@@ -483,6 +839,28 @@ async function run(proj: string, userData: string): Promise<void> {
     await app().clickMenu('show-files');
     await entry('main.tex').click();
     await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+  }
+
+  // the lint: a sentence with ChkTeX's commonest mistakes typed into the paper (not saved), the
+  // tooltip of the space before \cite with its fix, the ChkTeX group in Problems; then undone
+  if (wanted('lint')) {
+    const p = app().page;
+    const before = await probe(p, (ed) => ed.text());
+    const at = before.indexOf('due to \\citet{nash1950}.') + 'due to \\citet{nash1950}.'.length;
+    await probe(p, (ed, x: number) => ed.select(x), at);
+    await p.getByTestId('editor-text').focus();
+    await p.keyboard.insertText('\nThe payoffs on pages 2-3 of the survey ... are those of Table \\ref{tab:payoffs} , as in \\cite{lewis1969}.');
+    await app().clickMenu('show-problems');
+    await waitUntil('the hints listed', async () => (await p.locator('[data-testid=lint-problems] [data-testid=problem]').count()) >= 4, 15_000);
+    const mark = p.locator('.cm-lintRange-hint.tf-lint').last();
+    await mark.hover();
+    await waitUntil('the tooltip', async () => (await p.locator('.cm-tooltip-lint').count()) > 0, 10_000);
+    await shoot('lint');
+    await p.mouse.move(5, 5);
+    await p.getByTestId('editor-text').focus();
+    for (let i = 0; i < 5 && (await probe(p, (ed) => ed.text())) !== before; i++) await p.keyboard.press('Meta+z');
+    await waitUntil('the hints gone', async () => (await p.locator('[data-testid=lint-group]').count()) === 0, 15_000);
+    await app().clickMenu('show-files');
   }
 
   // a .bib file: a new entry from its template, the names the project uses offered for the
@@ -829,6 +1207,12 @@ async function run(proj: string, userData: string): Promise<void> {
     // back to the paper (Close Tab saves the notes first, and closes only their tab); the notes go
     await waitUntil('notes.tex in front', async () => (await probe(page, (ed) => ed.file())) === 'notes.tex', 5000);
     await app().clickMenu('cmd:file.close-tab');
+    await waitUntil('notes.tex closed', async () => (await probe(page, (ed) => ed.file()).catch(() => null)) !== 'notes.tex', 20_000);
+    const front = await probe(page, (ed) => ed.file()).catch(() => null);
+    if (front !== 'main.tex') {
+      console.log(`  (after Close Tab: ${String(front)} in front; main.tex's tab chosen)`);
+      await page.locator('[data-testid="editor-tab"][data-file="main.tex"]').click();
+    }
     await waitUntil('main.tex in the editor', async () => (await probe(page, (ed) => ed.file()).catch(() => null)) === 'main.tex', 20_000);
     await rm(notes);
   }
@@ -843,6 +1227,24 @@ async function run(proj: string, userData: string): Promise<void> {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await shoot('settings', page);
     await page.evaluate(() => (window as unknown as { settingsWindow: { close(): void } }).settingsWindow.close());
+  }
+
+  // Help → Package Documentation…: a made-up package's manual in the documentation window
+  if (wanted('package-docs')) {
+    await app().clickMenu('cmd:help.package-docs');
+    const page = await childPage('docs.html');
+    await page.locator('#root[data-ready]').waitFor({ state: 'attached' });
+    await page.emulateMedia({ colorScheme: theme });
+    await app().app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/docs.html'))?.setContentSize(720, 640);
+    });
+    await page.getByTestId('docs-name').fill(DOC_PACKAGE);
+    await page.getByTestId('docs-name').press('Enter');
+    await page.locator('#root[data-drawn="shown"]').waitFor({ state: 'attached', timeout: 20_000 });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await sleep(600);
+    await shoot('package-docs', page);
+    await page.close();
   }
 
   // Settings → Bibliography Files at the key patterns, with patterns of one's own and the keys
@@ -969,6 +1371,10 @@ try {
   await mkdir(proj, { recursive: true });
   await writeFile(path.join(proj, 'main.tex'), MAIN);
   await writeFile(path.join(proj, 'refs.bib'), BIB);
+  await writeFile(path.join(proj, 'figures.mp'), FIGURES_MP);
+  await writeFile(path.join(proj, 'shapes.ps'), SHAPES_PS);
+  await writeFile(path.join(proj, 'night.eps'), NIGHT_EPS);
+  docTree = await makeDocTree(tmp);
   await mkdir(OUT, { recursive: true });
   for (const t of ['light', 'dark'] as const) {
     theme = t;

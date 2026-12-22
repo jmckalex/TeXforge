@@ -24,11 +24,11 @@ export const REPO_ROOT = sourceRepoRoot() ?? path.resolve('.');
 
 /**
  * The formats a session uses: LaTeX for `pdflatex`, plain TeX with e-TeX for `pdftex`, LuaLaTeX's
- * for `lualatex` (built by tfluatex: it holds Lua bytecode), XeTeX's `xelatex` and plain `xetex`
- * (built by tfxetex), and `dvilatex`, TeX Live's `latex.fmt`: LaTeX on pdfTeX in DVI mode, for the
- * `latex` route (DVI, then dvips and Ghostscript).
+ * for `lualatex` (built by tfluahbtex: it holds Lua bytecode) and plain LuaTeX's `luatex` (built by
+ * tfluatex), XeTeX's `xelatex` and plain `xetex` (built by tfxetex), and `dvilatex`, TeX Live's
+ * `latex.fmt`: LaTeX on pdfTeX in DVI mode, for the `latex` route (DVI, then dvips and Ghostscript).
  */
-export type FormatKind = 'latex' | 'plain' | 'lualatex' | 'xelatex' | 'xetex' | 'dvilatex';
+export type FormatKind = 'latex' | 'plain' | 'lualatex' | 'luatex' | 'xelatex' | 'xetex' | 'dvilatex';
 
 /** What a format's engine writes: PDF, XeTeX's XDV, or DVI (`dvilatex`). */
 export type OutputKind = 'pdf' | 'xdv' | 'dvi';
@@ -37,11 +37,35 @@ export function formatOutput(kind: FormatKind): OutputKind {
   return kind === 'dvilatex' ? 'dvi' : kind === 'xelatex' || kind === 'xetex' ? 'xdv' : 'pdf';
 }
 
-/** The engine build a format is made by and used with: `tf<engine>.{mjs,wasm}`. */
-export type EngineKind = 'pdftex' | 'luatex' | 'xetex';
+/**
+ * The engine build a format is made by and used with: `tf<engine>.{mjs,wasm}`. `luametatex`
+ * (ConTeXt LMTX's) makes no format of the trees: its runs are a ConTeXt session's
+ * (EngineHostOptions.run).
+ */
+export type EngineKind = 'pdftex' | 'luatex' | 'xetex' | 'luametatex';
 
 export function formatEngine(kind: FormatKind): EngineKind {
-  return kind === 'lualatex' ? 'luatex' : kind === 'xelatex' || kind === 'xetex' ? 'xetex' : 'pdftex';
+  return kind === 'lualatex' || kind === 'luatex' ? 'luatex' : kind === 'xelatex' || kind === 'xetex' ? 'xetex' : 'pdftex';
+}
+
+/**
+ * The file an engine is loaded from, `tf<build>.{mjs,wasm}`: its kind's own, or `luahbtex`, LuaHBTeX
+ * (LuaTeX with HarfBuzz, of kind `luatex`). Formats, luaotfload's cache tree and kept sessions are
+ * keyed by the build's id, so the two builds never share them.
+ */
+export type EngineBuild = EngineKind | 'luahbtex';
+
+/**
+ * The build a format is made by and run with. LuaLaTeX's is LuaHBTeX, as TeX Live's (fmtutil.cnf:
+ * `lualatex luahbtex language.dat,language.dat.lua lualatex.ini`), so fontspec's
+ * `Renderer=HarfBuzz` works; `TEXFORGE_LUALATEX_BUILD=luatex` runs it on tfluatex instead
+ * (measurements). The others' build is their kind's: plain LuaTeX's is tfluatex, as TeX Live's
+ * `luatex` runs on the `luatex` binary (fmtutil.cnf: `luatex luatex language.def,language.dat.lua
+ * luatex.ini`).
+ */
+export function formatBuild(kind: FormatKind, env: Readonly<Record<string, string | undefined>> = process.env): EngineBuild {
+  if (kind === 'lualatex') return env.TEXFORGE_LUALATEX_BUILD === 'luatex' ? 'luatex' : 'luahbtex';
+  return formatEngine(kind);
 }
 
 /** How a format is named on the engine's command line. */

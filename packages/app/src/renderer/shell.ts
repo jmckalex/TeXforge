@@ -13,8 +13,10 @@
 
 import type { ClientMessage, Definition, Diagnostic, FileChange, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
 import {
+  packageFileOf,
   SIDEBAR_WIDTH,
   type CoreState,
+  type EditorMenuTarget,
   type FileEntry,
   type FileOpResult,
   type FileTarget,
@@ -34,6 +36,8 @@ import { automaticEngine, ENGINE_NAMES } from '../shared/engine-menu.ts';
 import { sessionFactsOf } from '../shared/report.ts';
 import { engineForFile, engineInfo, isTexSource, pathKey, resolveRoot, texFacts, wantsDeep, type TexFacts } from '../shared/standalone.ts';
 import { decodeText, describeFormat } from '../shared/text-format.ts';
+import { requestFor, type TexFileAnswer } from '../shared/tex-files-api.ts';
+import { TexFilePicker } from './tex-file-picker.ts';
 import { append, clear, h } from './dom.ts';
 import { documentApiOf, type DocumentApi } from './document-api.ts';
 import { DocumentSessions } from './document-sessions.ts';
@@ -48,6 +52,7 @@ import type { SessionLink } from './session-link.ts';
 import { restoreView, SessionViewKeeper, type RestoreHost } from './session-view.ts';
 import { ShellExtras } from './extras.ts';
 import { firstError, PreviewProgress } from './preview-progress.ts';
+import { GRAPHICS_DRAWN_BY, graphicsFileKind } from '../shared/graphics.ts';
 import { Sidebar } from './sidebar.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
@@ -59,6 +64,7 @@ export interface ShellFactories {
 }
 
 type EngineFields = Pick<ProjectInfo, 'engine' | 'engineSource' | 'engineFound'>;
+type WindowDocument = { main: FileId; mainSource: MainSource; facts: TexFacts | null } & EngineFields;
 
 /** The engine a project or document is typeset with, and why; the optional fields only when set. */
 function engineOf(x: EngineFields): EngineFields {
@@ -137,6 +143,10 @@ export class Shell {
   #epochAtChange = -1;
   #lastStatus: Status | null = null;
   #dirty = false;
+  /** Whether main was last told that a read-only tab is on screen (File → Save is disabled then). */
+  #readOnlyTold = false;
+  /** File → Open TeX Installation File…'s field (tex-file-picker.ts). */
+  #texFilePicker: TexFilePicker | null = null;
   #settingsTimer: ReturnType<typeof setTimeout> | null = null;
   #nextId = FIRST_SHELL_ID;
   #exports = new Map<number, { to: string; started: number }>();
@@ -187,7 +197,14 @@ export class Shell {
    * document of its own whose tab was last shown (#considerDocument). `facts`: what the window
    * read from it, for its engine when the project's settings change; null for main's choice.
    */
-  #document: ({ main: FileId; mainSource: MainSource; facts: TexFacts | null } & EngineFields) | null = null;
+  #document: WindowDocument | null = null;
+  /**
+   * The document shown before a graphics file's tab (docs/21), to come back to with a tab that is
+   * not one; undefined while no graphics file is shown.
+   */
+  #beforeGraphics: WindowDocument | null | undefined = undefined;
+  /** The project files the document shown reads (its session's `structure`). */
+  #inputs: FileId[] = [];
   /**
    * Engines a run asked for (#checkRun, shared/engine-fallback.ts), by project and document
    * (`runKey`): in place of the automatic choice of pdfTeX while the window lives, made here or
@@ -287,6 +304,7 @@ export class Shell {
     this.#api.on('settings', (s) => this.#applySettings(s));
     this.#api.on('files-changed', (c) => void this.#filesChanged(c.paths, c.listing));
     this.#api.on('open-file', (file) => void this.#projectReady.then(() => this.#openFile(file)));
+    this.#api.on('reveal-file', ({ file, line }) => void this.#projectReady.then(() => this.#reveal(file, line)));
     // Help → Report a Problem… (main/report.ts): the document, its engine and the errors shown
     this.#api.on('session-facts-wanted', ({ nonce }) => this.#api.commands.sessionFacts(nonce, sessionFactsOf(this.#project, this.#diagnostics.shown, this.#lastStatus)));
     this.#api.on('update-available', (u) => this.#notices.show(offerNotice(u, this.#answerUpdate)));
@@ -389,7 +407,13 @@ export class Shell {
       addPackage: async (pkg) => (this.#extras ? this.#extras.addPackage(pkg) : { error: 'the window is not ready' }),
       // a .bib file's own checks, listed with the session's problems; a "cited here" mark's place
       bibProblems: (file, items) => this.#sidebar.setFileProblems(file, items),
+      // ChkTeX's warnings on a TeX file: listed apart from TeX's own
+      lintProblems: (file, items) => this.#sidebar.setLintProblems(file, items),
       openAt: (file, line) => void this.#reveal(file, line),
+      // a right click on \usepackage{…}, a label or a citation key: main's menu, then what was chosen
+      contextMenu: (target, place) => void this.#contextMenu(target, place),
+      // a file of the TeX installation, read-only (the editor's own commands)
+      openInstallationFile: (what, line) => void this.openInstallationFile(what, line),
     });
     this.#preview = this.#factories.preview({
       send: (m) => {
@@ -423,7 +447,19 @@ export class Shell {
       problemsChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
       closeTab: () => void this.#closeTabCommand(),
       cycleTab: (step) => this.#editor.cycle(step),
+      openTexFile: () => this.#texFilePicker?.show(),
     });
+    this.#texFilePicker = new TexFilePicker({
+      complete: (prefix) => this.#api.texFiles.complete(prefix),
+      open: async (name) => {
+        const r = await this.#readInstallationFile(name);
+        if (!r.ok) return r.message;
+        return this.#editor.openReadOnly?.({ key: r.path, name: r.name, shown: r.shown, text: r.text }) ? null : 'The editor cannot show it.';
+      },
+    });
+    document.body.append(this.#texFilePicker.element);
+    // a page loaded again in the same window (another project) starts with no read-only tab
+    this.#api.texFiles.shown(false);
     this.#applySettings(this.#settings);
     this.#status.set('core', '', '', { 'data-state': 'starting' });
   }
@@ -456,6 +492,7 @@ export class Shell {
     this.#editor.setReferencePreviews(s.editor.referencePreviews !== false);
     this.#editor.setTabReindents(s.editor.tabReindents !== false);
     this.#editor.setBibChecks?.(s.bib?.checks !== false, s.bib?.hints !== false);
+    this.#editor.setLint?.(s.lint?.chktex !== false, s.lint?.warnings ?? '');
     if (before.editor.autosave !== s.editor.autosave || before.editor.autosaveDelayMs !== s.editor.autosaveDelayMs) {
       if (this.#autosaveTimer) clearTimeout(this.#autosaveTimer);
       this.#autosaveTimer = null;
@@ -599,6 +636,12 @@ export class Shell {
     const same = this.#fromMain?.root === info.root;
     this.#fromMain = info;
     const d = this.#document;
+    if (!same) this.#beforeGraphics = undefined;
+    else if (d && graphicsFileKind(d.main)) {
+      // a graphics file stays shown; its engine fields are the project's (they name no engine of its own)
+      this.#document = { ...d, ...engineOf(info) };
+      return this.#setProject(this.#shown(info));
+    }
     const keep = same && d !== null && info.main !== null && d.main !== info.main && d.facts !== null;
     const file = keep ? d!.main : info.main;
     const e = keep ? engineInfo(engineForFile(d!.facts!, info.askedEngines, d!.main)) : engineOf(info);
@@ -705,13 +748,54 @@ export class Shell {
     this.#documentTimer = null;
     const tabChanged = file !== this.#consideredTab;
     this.#consideredTab = file;
-    if (!file || !this.#fromMain || !isTexSource(file) || file === this.#document?.main) return;
+    if (!file || !this.#fromMain || file === this.#document?.main) return;
+    // a graphics file's tab: it is drawn, unless the drawing shown reads it (a font's `input chars`:
+    // a part of it, as a chapter is of a document); another tab after one: the TeX document again (docs/21)
+    if (graphicsFileKind(file)) {
+      const part = this.#document && graphicsFileKind(this.#document.main) && this.#inputs.includes(file);
+      if (tabChanged && !part) void this.#showGraphics(file);
+      return;
+    }
+    if (tabChanged && this.#document && graphicsFileKind(this.#document.main)) void this.#leaveGraphics();
+    if (!isTexSource(file)) return;
     const now = (): void => {
       const b = this.#editor.buffers().find((x) => x.file === file);
       if (b && this.#editor.active === file) void this.#chooseDocument(file, b.text);
     };
     if (tabChanged) now();
     else this.#documentTimer = setTimeout(now, 800);
+  }
+
+  /** Draw a graphics file in the preview, from its own session (document-sessions.ts), the TeX document kept. */
+  async #showGraphics(file: FileId): Promise<void> {
+    const info = this.#fromMain;
+    if (!info) return;
+    if (!this.#document || !graphicsFileKind(this.#document.main)) this.#beforeGraphics = this.#document;
+    this.#document = { main: file, mainSource: 'opened', facts: null, ...engineOf(this.#document ?? info) };
+    await this.#setProject(this.#shown(info));
+  }
+
+  /**
+   * The file the file list marks "main": the TeX document, also while a graphics file is shown
+   * (the one shown before it, else main's choice); never a graphics file, whose tab says what is
+   * drawn. In a folder with no TeX document, none.
+   */
+  #mainMark(): FileId | null {
+    const shown = this.#document?.main ?? null;
+    if (shown && !graphicsFileKind(shown)) return shown;
+    const doc = this.#beforeGraphics?.main ?? this.#fromMain?.main ?? null;
+    return doc && !graphicsFileKind(doc) ? doc : null;
+  }
+
+  /** Back to the document shown before graphics files, when there is a TeX document to go back to. */
+  async #leaveGraphics(): Promise<void> {
+    const info = this.#fromMain;
+    const back = this.#beforeGraphics;
+    const main = back ? back.main : info?.main;
+    if (!info || !main || graphicsFileKind(main)) return;
+    this.#document = back ?? null;
+    this.#beforeGraphics = undefined;
+    await this.#projectFromMain(info);
   }
 
   async #chooseDocument(file: FileId, text: string): Promise<void> {
@@ -762,7 +846,8 @@ export class Shell {
    */
   async #tellEngine(info: ProjectInfo): Promise<void> {
     const file = info.main;
-    if (file === null) return this.#api.commands.docEngine(null);
+    // a graphics file has no engine to choose
+    if (file === null || graphicsFileKind(file)) return this.#api.commands.docEngine(null);
     let automatic = automaticEngine(info, info.askedEngines, this.#document?.main === file ? this.#document.facts : null);
     if (automatic === null) {
       let text = this.#editor.buffers().find((b) => b.file === file)?.text;
@@ -786,8 +871,11 @@ export class Shell {
     this.#column.classList.remove('welcoming');
     this.#applyLayout();
     this.#sidebar.setAppProblems(info.warnings);
-    const engineFrom = { 'toml-file': '.texforge.toml, for this file', toml: '.texforge.toml', magic: 'a % !TeX program line', plain: 'plain TeX: it ends with \\bye', package: `${info.engineFound ?? 'a package'} in the preamble`, pstricks: `${info.engineFound ?? 'PSTricks'} in the preamble, which needs DVI and dvips`, run: `the last run: ${info.engineFound ?? 'a package'} needs it`, default: 'the default' }[info.engineSource];
-    this.#status.set('engine', ENGINE_NAMES[info.engine], `${info.main ?? 'No document'}: ${ENGINE_NAMES[info.engine]} (from ${engineFrom}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine, 'data-document': info.main ?? '' });
+    const engineFrom = { 'toml-file': '.texforge.toml, for this file', toml: '.texforge.toml', magic: 'a % !TeX program line', plain: info.engineFound ? `plain TeX that uses ${info.engineFound}` : 'plain TeX: it ends with \\bye', context: 'ConTeXt: \\starttext and no \\documentclass', package: `${info.engineFound ?? 'a package'} in the preamble`, pstricks: `${info.engineFound ?? 'PSTricks'} in the preamble, which needs DVI and dvips`, run: `the last run: ${info.engineFound ?? 'a package'} needs it`, default: 'the default' }[info.engineSource];
+    const graphics = graphicsFileKind(info.main);
+    if (graphics) this.#status.set('engine', GRAPHICS_DRAWN_BY[graphics], `${info.main}: drawn by ${GRAPHICS_DRAWN_BY[graphics]} (docs: Help → Graphics files)`, { 'data-engine': graphics, 'data-document': info.main ?? '' });
+    else this.#status.set('engine', ENGINE_NAMES[info.engine], `${info.main ?? 'No document'}: ${ENGINE_NAMES[info.engine]} (from ${engineFrom}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine, 'data-document': info.main ?? '' });
+    this.#editor.setTexLanguage?.(info.engine === 'context' ? 'context' : 'latex');
     void this.#tellEngine(info);
     this.#showWrap();
     if (info.build.nativePrograms) this.#notices.close('programs');
@@ -807,7 +895,7 @@ export class Shell {
       // document is shown from its own session, kept or new, and other engine or build settings
       // need a new session (document-sessions.ts).
       if (before!.main !== info.main) {
-        this.#sidebar.setMain(info.main);
+        this.#sidebar.setMain(this.#mainMark());
         if (info.main) this.#notices.close('no-main');
       }
       this.#typeset();
@@ -874,7 +962,9 @@ export class Shell {
     const tabs = this.#editor.places?.() ?? [];
     const preview = this.#preview.place?.() ?? this.#restoredPreview;
     const folders = this.#sidebar.openFolders();
-    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}) };
+    // which tabs have unsaved text: for an AI assistant's list_tabs (docs/23-mcp.md), which reads the disk
+    const unsaved = this.#editor.buffers().filter((b) => b.dirty && tabs.some((t) => t.file === b.file)).map((b) => b.file);
+    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}), ...(unsaved.length > 0 ? { unsaved } : {}) };
   }
 
   /**
@@ -914,6 +1004,7 @@ export class Shell {
     this.#extras?.documentChanged();
     this.#progress.switched();
     this.#lastSession.clear();
+    this.#inputs = [];
   }
 
   #send(m: ClientMessage): void {
@@ -969,6 +1060,7 @@ export class Shell {
         this.#offerMiktex(m.items);
         break;
       case 'structure':
+        this.#inputs = m.inputs;
         if (m.outline.length !== this.#outline.length || m.outline.some((o, i) => o.page !== this.#outline[i]!.page || o.title !== this.#outline[i]!.title)) {
           this.#headingTops = [];
           this.#outlineGen++;
@@ -987,7 +1079,14 @@ export class Shell {
         if (this.#diagnostics.progress(m)) this.#showDiagnostics(this.#diagnosticsEpoch);
         break;
       case 'inverse':
-        if (m.file) void this.#revealFromPreview(m.file, m.line, m.column);
+        // a place in a file of the TeX installation (a Metafont character made in TeX Live's
+        // romanu.mf): that file, read-only, at the line; else (or when it cannot be opened) the
+        // project's line that reads it, and the status bar says where the place is
+        if (m.elsewhere?.tree && m.elsewhere.line) void this.#openElsewhere(m.elsewhere, m.file ? { file: m.file, line: m.line, column: m.column } : null);
+        else {
+          if (m.file) void this.#revealFromPreview(m.file, m.line, m.column);
+          if (m.elsewhere) this.#placedElsewhere(m.elsewhere);
+        }
         break;
       case 'forward':
         this.#forwardHit(m.hits[0]);
@@ -996,6 +1095,52 @@ export class Shell {
         this.#exported(m);
         break;
     }
+  }
+
+  /**
+   * A place in a file of the TeX trees (`tree`: its path in its tree), from the preview or the
+   * Outline: that file in a read-only tab at the line. If it cannot be opened, the project's line
+   * that reads it (`fallback`) and the status bar's words, as before.
+   */
+  async #openElsewhere(e: { path: string; line: number | null; tree: boolean }, fallback: { file: FileId; line: number; column?: number } | null): Promise<void> {
+    this.#revealedAt = performance.now();
+    if (await this.openInstallationFile(e.path, e.line ?? undefined, false)) return;
+    if (fallback) await this.#revealFromPreview(fallback.file, fallback.line, fallback.column);
+    this.#placedElsewhere(e);
+  }
+
+  /**
+   * Open a file of the TeX installation in a read-only tab of the editor, at `line` (1-based):
+   * `what` is a file name as kpsewhich takes it (`amsmath.sty`; `amsmath` tries .sty, .cls, .tex)
+   * or its path in its tree (`tex/latex/amsmath/amsmath.sty`, as the session names a place).
+   * Main reads it, only from the TeX trees (main/tex-files.ts). True if it is shown; otherwise the
+   * status bar says why (unless `quiet`). For other code too (the editor's right-click menu goes
+   * through `EditorHost.openInstallationFile`).
+   */
+  async openInstallationFile(what: string, line?: number, say = true): Promise<boolean> {
+    const r = await this.#readInstallationFile(what);
+    if (r.ok && this.#editor.openReadOnly?.({ key: r.path, name: r.name, shown: r.shown, text: r.text }, line)) return true;
+    if (say) this.#status.set('message', r.ok ? `${r.name} cannot be shown` : r.message, '', { 'data-tex-file-refused': what });
+    return false;
+  }
+
+  async #readInstallationFile(what: string): Promise<TexFileAnswer> {
+    try {
+      return await this.#api.texFiles.open(requestFor(what));
+    } catch (err) {
+      return { ok: false, message: errorText(err) };
+    }
+  }
+
+  /**
+   * The preview pointed at a place in a file the editor does not open (a Metafont character made in
+   * a file outside the project and the TeX trees, docs/21 §5; or one TeXforge could not read): the
+   * status bar says where it is; the editor shows the project's line that reads that file, if any.
+   */
+  #placedElsewhere(e: { path: string; line: number | null; tree: boolean }): void {
+    const name = e.path.slice(e.path.lastIndexOf('/') + 1);
+    const whose = e.tree ? `the TeX installation’s ${e.path}` : `${e.path}, outside the project`;
+    this.#status.set('message', `Made in ${name}${e.line ? `, line ${e.line}` : ''} (${whose}), which the editor does not open`, '', { 'data-elsewhere': `${e.path}:${e.line ?? ''}` });
   }
 
   /** A new warning waits a moment before it is shown (held-diagnostics.ts): show it when it is due. */
@@ -1050,7 +1195,7 @@ export class Shell {
     if (m.phase !== 'settled' && m.phase !== 'failed') return;
     const info = this.#project;
     const d = this.#document;
-    if (!info || !d || info.main !== d.main || !mayFallBack(info.engine, info.engineSource)) return;
+    if (!info || !d || info.main !== d.main || graphicsFileKind(d.main) || !mayFallBack(info.engine, info.engineSource)) return;
     const key = runKey(info.root, d.main);
     if (this.#runEngines.has(key)) return;
     const errors = this.#diagnostics.session.filter((x) => x.severity === 'error');
@@ -1120,7 +1265,7 @@ export class Shell {
     } else if (detail === 'no engine') {
       text = 'The typesetting engine is missing from this copy of TeXforge.';
     } else if (engine && / is not available\b/.test(detail)) {
-      // the session refuses the engine (as built: plain LuaTeX), and says why in a diagnostic
+      // the session refuses the engine (one it does not run), and says why in a diagnostic
       const p = this.#project;
       const where = p?.engineSource === 'toml' || p?.engineSource === 'toml-file' ? ' (in .texforge.toml)' : p?.engineSource === 'magic' ? ' (in a % !TeX program line)' : '';
       text = `This project asks for ${ENGINE_NAMES[engine]}${where}, and live preview with ${ENGINE_NAMES[engine]} is not connected yet.`;
@@ -1479,6 +1624,10 @@ export class Shell {
   async #outlineChosen(i: number): Promise<void> {
     const o = this.#outline[i];
     if (!o) return;
+    if (o.elsewhere?.tree && o.elsewhere.line) {
+      await this.#openElsewhere(o.elsewhere, o.file && o.line ? { file: o.file, line: o.line } : null);
+      return;
+    }
     if (o.file && o.line) {
       await this.#reveal(o.file, o.line);
       return;
@@ -1493,6 +1642,9 @@ export class Shell {
   async #problemChosen(d: Diagnostic): Promise<void> {
     if (d.file && d.line) {
       if (await this.#openFile(d.file)) this.#editor.reveal(d.file, d.line, 1, d.version);
+    } else if (d.treeFile) {
+      // in a file of the TeX installation (a package's .sty): that file, read-only
+      if (!(await this.openInstallationFile(d.treeFile, d.line)) && d.page !== undefined) this.#preview.goToPage(d.page);
     } else if (d.page !== undefined) this.#preview.goToPage(d.page);
   }
 
@@ -1534,8 +1686,12 @@ export class Shell {
   /** File → Close Tab (⌘W): the tab on screen; with one tab or none, the window, as ⌘W always did. */
   async #closeTabCommand(): Promise<void> {
     const active = this.#editor.active;
-    if (this.#editor.tabs().length <= 1 || active === null) this.#api.window.close();
-    else await this.#closeTab(active);
+    const readOnly = this.#editor.readOnlyShown?.() ?? null;
+    // read-only tabs count as tabs; one has nothing to save
+    const count = this.#editor.tabs().length + (this.#editor.readOnlyTabs?.().length ?? 0);
+    if (count <= 1 || (active === null && readOnly === null)) this.#api.window.close();
+    else if (readOnly) this.#editor.close(readOnly.key);
+    else if (active !== null) await this.#closeTab(active);
   }
 
   // ---------------------------------------------------------------- the file list: rename, Trash, new
@@ -1547,7 +1703,7 @@ export class Shell {
     const listing = await this.#api.project.listing();
     if (this.#project?.root !== project.root) return;
     this.#listing = listing.files;
-    this.#sidebar.setFiles(listing.files, this.#project.main, listing.folders);
+    this.#sidebar.setFiles(listing.files, this.#mainMark(), listing.folders);
   }
 
   /** The file list's context menu: main shows it, natively, and says what was chosen. */
@@ -1712,6 +1868,12 @@ export class Shell {
     }
     if (dirty && this.#settings.editor.autosave === 'delay') this.#scheduleAutosave();
     this.#viewKeeper.changed();
+    // a read-only tab on screen: main disables File → Save meanwhile
+    const readOnly = (this.#editor.readOnlyShown?.() ?? null) !== null;
+    if (readOnly !== this.#readOnlyTold) {
+      this.#readOnlyTold = readOnly;
+      this.#api.texFiles.shown(readOnly);
+    }
     const active = buffers.find((b) => b.file === this.#editor.active);
     this.#sidebar.setActive(active?.file ?? null);
     this.#considerDocument(active?.file ?? null);
@@ -1882,12 +2044,19 @@ export class Shell {
   }
 
   async #export(): Promise<void> {
-    if (!this.#project?.main) return;
-    const to = await this.#api.project.exportDialog();
+    const main = this.#project?.main;
+    if (!main) return;
+    if (graphicsFileKind(main) === 'metafont') {
+      this.#notices.show({ id: 'export', tone: 'info', text: `${basename(main)} is not exported`, detail: 'A Metafont file’s characters are shown in the preview only.', timeoutMs: 10_000 });
+      return;
+    }
+    const to = await this.#api.project.exportDialog(main);
     if (!to) return;
     const id = this.#nextId++;
     this.#exports.set(id, { to, started: Date.now() });
-    this.#notices.show({ id: 'export', tone: 'info', text: `Exporting ${basename(to)}…`, detail: 'A clean build with the engine in its ordinary mode; the preview carries on.', sticky: true });
+    const graphics = graphicsFileKind(main);
+    const detail = graphics === 'metapost' ? 'Each figure a page, made by MetaPost and Ghostscript.' : graphics === 'postscript' ? 'Every page, made by Ghostscript.' : 'A clean build with the engine in its ordinary mode; the preview carries on.';
+    this.#notices.show({ id: 'export', tone: 'info', text: `Exporting ${basename(to)}…`, detail, sticky: true });
     this.#send({ type: 'export', to, engine: 'wasm', id });
   }
 
@@ -1913,6 +2082,19 @@ export class Shell {
   }
 
   // ---------------------------------------------------------------- commands
+
+  /**
+   * The editor's context menu (main/editor-menu.ts): the documentation of the package clicked, or
+   * its file in a read-only tab; Rename for the key clicked (the cursor put on it, then F2's
+   * command, so the same dialog).
+   */
+  async #contextMenu(target: EditorMenuTarget, place: () => boolean): Promise<void> {
+    const choice = await this.#api.window.editorMenu({ kind: target.kind, key: target.key }).catch(() => null);
+    const named = target.kind === 'package' || target.kind === 'class';
+    if (choice === 'docs' && named) await this.#api.docs.open(target.key);
+    else if (choice === 'source' && named) await this.openInstallationFile(packageFileOf(target));
+    else if (choice === 'rename' && !named && place()) await this.#extras?.runner.run('edit.rename-key', 'menu');
+  }
 
   async #command(cmd: MenuCommand): Promise<void> {
     switch (cmd) {

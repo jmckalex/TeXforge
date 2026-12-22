@@ -42,7 +42,7 @@ const RECORDER = (mitm: boolean): string => `
   const utf8 = new TextDecoder();
   const summary = (m) => {
     if (!m || typeof m !== 'object') return m;
-    if (m.type === 'page') return { type: 'page', epoch: m.epoch, index: m.index, label: m.label, provisional: m.provisional === true, versions: m.versions, kind: m.output && m.output.kind };
+    if (m.type === 'page') return { type: 'page', epoch: m.epoch, index: m.index, label: m.label, provisional: m.provisional === true, versions: m.versions, kind: m.output && m.output.kind, ...(m.output && m.output.kind === 'svg' ? { svg: new TextDecoder().decode(m.output.svg) } : {}) };
     if (m.type === 'resources') return { type: 'resources', epoch: m.epoch, objects: m.objects.length };
     if (m.type === 'sync') return { type: 'sync', index: m.index, epoch: m.epoch };
     // a page or Sync the window holds already, sent as a marker (core/dedup.ts)

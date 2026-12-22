@@ -17,7 +17,7 @@ const doc = (shown: EngineFields, automatic: EngineFields): DocEngine => ({ file
 const NONE = { files: {} };
 
 describe('Typeset → Engine: the items', () => {
-  it('Automatic, then every engine [engines] takes, named as Project Settings names them, LaTeX and plain TeX apart', () => {
+  it('Automatic, then every engine [engines] takes, named as Project Settings names them, LaTeX, plain TeX and ConTeXt apart', () => {
     const items = COMMANDS.filter((c) => c.engine !== undefined);
     expect(items.map((c) => c.engine)).toEqual([...ENGINE_CHOICES]);
     expect(items.map((c) => c.id)).toEqual(ENGINE_CHOICES.map(engineCommandId));
@@ -25,9 +25,9 @@ describe('Typeset → Engine: the items', () => {
     const engineKeyValues = PROJECT_KEYS.find((k) => k.table === 'project' && k.key === 'engine')!.values!;
     expect(items.slice(1).map((c) => c.engine)).toEqual([...engineKeyValues]);
     expect(items.map((c) => c.title)).toEqual(['Automatic', ...engineKeyValues.map((v) => labels[v])]);
-    expect(items.map((c) => c.title)).toEqual(['Automatic', 'pdfLaTeX', 'LuaLaTeX', 'XeLaTeX', 'LaTeX (dvips)', 'pdfTeX (plain TeX)', 'LuaTeX (plain TeX)', 'XeTeX (plain TeX)']);
+    expect(items.map((c) => c.title)).toEqual(['Automatic', 'pdfLaTeX', 'LuaLaTeX', 'XeLaTeX', 'LaTeX (dvips)', 'pdfTeX (plain TeX)', 'LuaTeX (plain TeX)', 'XeTeX (plain TeX)', 'ConTeXt (LMTX)']);
     expect(new Set(items.map((c) => `${c.menu?.menu} → ${c.menu?.submenu}`))).toEqual(new Set(['Typeset → Engine']));
-    expect(items.map((c) => c.menu?.group)).toEqual(['automatic', 'latex', 'latex', 'latex', 'latex', 'plain', 'plain', 'plain']);
+    expect(items.map((c) => c.menu?.group)).toEqual(['automatic', 'latex', 'latex', 'latex', 'latex', 'plain', 'plain', 'plain', 'context']);
     for (const c of items) {
       expect(c.run, c.id).toBe('main');
       expect(c.key, `${c.id}: no default key`).toBeUndefined();
@@ -42,6 +42,7 @@ describe('Typeset → Engine: the label and the item checked, for each reason', 
     ['the default', { engine: 'pdflatex', engineSource: 'default' }, { engine: 'pdflatex', engineSource: 'default' }, 'Automatic: pdfLaTeX', 'automatic'],
     ['a % !TeX program line', { engine: 'xelatex', engineSource: 'magic' }, { engine: 'xelatex', engineSource: 'magic' }, 'Automatic: XeLaTeX, from % !TeX program', 'automatic'],
     ['plain TeX', { engine: 'pdftex', engineSource: 'plain' }, { engine: 'pdftex', engineSource: 'plain' }, 'Automatic: pdfTeX, for plain TeX', 'automatic'],
+    ['plain TeX with Lua', { engine: 'luatex', engineSource: 'plain', engineFound: '\\directlua' }, { engine: 'luatex', engineSource: 'plain', engineFound: '\\directlua' }, 'Automatic: LuaTeX, for plain TeX with \\directlua', 'automatic'],
     ['a package', { engine: 'lualatex', engineSource: 'package', engineFound: 'fontspec' }, { engine: 'lualatex', engineSource: 'package', engineFound: 'fontspec' }, 'Automatic: LuaLaTeX, for fontspec', 'automatic'],
     ['PSTricks', { engine: 'latex', engineSource: 'pstricks', engineFound: 'pst-node' }, { engine: 'latex', engineSource: 'pstricks', engineFound: 'pst-node' }, 'Automatic: LaTeX (dvips), for pst-node', 'automatic'],
     ['the last run', { engine: 'lualatex', engineSource: 'run', engineFound: 'luacas' }, { engine: 'lualatex', engineSource: 'run', engineFound: 'luacas' }, 'Automatic: LuaLaTeX, for luacas, from the last run', 'automatic'],
@@ -87,7 +88,7 @@ describe('what a window may tell main', () => {
   it('nothing else', () => {
     expect(docEngineOf(null)).toBeNull();
     expect(docEngineOf({ ...good, file: '' })).toBeNull();
-    expect(docEngineOf({ ...good, engine: 'context' })).toBeNull();
+    expect(docEngineOf({ ...good, engine: 'optex' })).toBeNull();
     expect(docEngineOf({ ...good, engineSource: 'whim' })).toBeNull();
     expect(docEngineOf({ ...good, automatic: undefined })).toBeNull();
     expect(docEngineOf({ ...good, automatic: { engine: 'xelatex', engineSource: 'toml-file' } }), 'Automatic is never the entry itself').toBeNull();

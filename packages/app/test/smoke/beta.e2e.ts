@@ -958,21 +958,20 @@ test('item 7 · several documents over the memory budget: a hidden document’s 
   await b.close();
 });
 
-test('item 7 · an engine the preview cannot run, and no TeX installation: said plainly, in a notice', async () => {
-  // As built, the session runs LuaLaTeX and refuses plain LuaTeX, with its own explanation.
+test('item 7 · plain LuaTeX, named by the project, runs; no TeX installation: said plainly, in a notice', async () => {
+  // Plain LuaTeX, asked for in .texforge.toml, is what typesets the document (tfluatex, luatex.fmt).
   const lua = path.join(tmp, 'lua');
   await mkdir(lua);
   await writeFile(path.join(lua, '.texforge.toml'), '[project]\nengine = "luatex"\n');
-  await writeFile(path.join(lua, 'main.tex'), 'Plain Lua\\bye\n');
+  await writeFile(path.join(lua, 'main.tex'), 'Plain Lua \\directlua{tex.sprint(6 * 7)}\\bye\n');
   const w = await openInNewWindow(lua);
-  await waitUntil('the notice', async () => (await w.locator('[data-testid="notice"][data-id="session-failed"]').count()) === 1, 60_000);
-  const notice = await w.locator('[data-testid="notice"][data-id="session-failed"]').innerText();
-  console.log(`  LuaTeX: ${notice.replace(/\s+/g, ' ')}`);
-  assert.match(notice, /asks for LuaTeX \(in \.texforge\.toml\)/);
-  assert.match(notice, /cannot run yet/, 'the session’s own words are shown');
-  assert.equal(await text(w, 'status-phase'), 'LuaTeX preview is not available yet');
+  await settled(w, 'plain LuaTeX', -1, 300_000);
+  assert.equal(await attr(w, 'status-engine', 'data-engine'), 'luatex');
+  assert.match((await attr(w, 'status-engine', 'title')) ?? '', /LuaTeX \(from \.texforge\.toml\)/);
+  assert.equal(await w.locator('[data-testid="notice"][data-id="session-failed"]').count(), 0, 'no notice');
+  assert.match(await viewer(w, async (v) => ((await v.controller.textOf(0)) ?? []).map((l) => l.text).join(' ')), /Plain Lua 42/);
   // No TeX: what the session says when it finds no distribution (injected: this machine has one)
-  await inject(w, { type: 'status', epoch: 0, phase: 'failed', current: 0, detail: 'no TeX distribution' });
+  await inject(w, { type: 'status', epoch: await epochNow(w), phase: 'failed', current: 0, detail: 'no TeX distribution' });
   await waitUntil('explained', async () => /needs a TeX installation.*found none/.test(await w.locator('[data-testid="notice"][data-id="session-failed"]').innerText()), 3000);
   assert.match(await w.locator('[data-testid="notice"][data-id="session-failed"]').innerText(), /tug\.org\/texlive/);
   assert.equal(await text(w, 'status-phase'), 'No TeX installation found');

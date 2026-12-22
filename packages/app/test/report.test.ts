@@ -158,7 +158,7 @@ describe('the window’s account', () => {
   });
 
   test('main takes only known fields, cut to size', () => {
-    expect(checkSessionFacts({ engine: 'context', engineSource: 'default', errors: [] })).toBeNull();
+    expect(checkSessionFacts({ engine: 'optex', engineSource: 'default', errors: [] })).toBeNull();
     expect(checkSessionFacts({ engine: 'xelatex', engineSource: 'package', errors: [] })?.engine).toBe('xelatex');
     expect(checkSessionFacts({ engine: 'latex', engineSource: 'pstricks', errors: [] })).toMatchObject({ engine: 'latex', engineSource: 'pstricks' });
     expect(checkSessionFacts('nonsense')).toBeNull();

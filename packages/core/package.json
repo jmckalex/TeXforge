@@ -5,7 +5,8 @@
   "type": "module",
   "description": "VFS, journal, checkpoint store, conductor, session",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pdf-pages": "./src/session/pdf-pages.ts"
   },
   "dependencies": {
     "@texforge/engine-wasm": "*",

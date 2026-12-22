@@ -1,6 +1,6 @@
 // The WebAssembly TeX engines, their typed bindings and file-system back end (docs/04-engine-abi.md).
 export * from './abi.ts';
-export { Engine, EngineAbortError, EngineExitError, defaultEngineDir, localNoonAsUtc } from './engine.ts';
+export { Engine, EngineAbortError, EngineExitError, buildKind, defaultEngineDir, localNoonAsUtc } from './engine.ts';
 export { INJECT_MAX_BYTES } from './engine.ts';
 export type { EngineOptions, InjectResult, NameUse, UsesTaken } from './engine.ts';
 export { DirFs } from './dir-fs.ts';

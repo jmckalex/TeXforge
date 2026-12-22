@@ -44,7 +44,7 @@ describe('a document of its own', () => {
     expect(kind('\\newcommand\\R{\\mathbb{R}}\n')).toBe('part');
     expect(kind('\\section{How to start}\nType \\documentclass{article} and then \\begin{document}.\n')).toBe('part');
     expect(kind('\\documentclass{article}\n\\usepackage{amsmath}\n')).toBe('part');
-    expect(kind('\\starttext\nConTeXt.\n\\stoptext\n')).toBe('part');
+    expect(kind('\\startenvironment env\n\\setupbodyfont[11pt]\n\\stopenvironment\n')).toBe('part');
     expect(kind('')).toBe('part');
   });
 
@@ -74,8 +74,18 @@ describe('the engine', () => {
     expect(engineFor(latex, undefined)).toMatchObject({ engine: 'pdflatex', source: 'default' });
   });
   it('a program it does not know is named, and passed over', () => {
-    expect(engineFor(texFacts('% !TeX program = context\n\\documentclass{article}\\begin{document}'), undefined)).toEqual({ engine: 'pdflatex', source: 'default', unsupported: 'context' });
+    expect(engineFor(texFacts('% !TeX program = optex\n\\documentclass{article}\\begin{document}'), undefined)).toEqual({ engine: 'pdflatex', source: 'default', unsupported: 'optex' });
     expect(engineFor(texFacts('% !TeX program = latexmk\nHi.\\bye'), undefined)).toEqual({ engine: 'pdftex', source: 'plain', unsupported: 'latexmk' });
+  });
+  it('ConTeXt: by its program line, or by \\starttext, \\startcomponent or \\startproduct with no \\documentclass', () => {
+    expect(texFacts('\\starttext\nConTeXt.\n\\stoptext\n').kind).toBe('context');
+    expect(texFacts('\\environment env\n\\startcomponent one\nText.\n\\stopcomponent\n').kind).toBe('context');
+    expect(texFacts('\\startproduct book\n\\component one\n\\stopproduct\n').kind).toBe('context');
+    expect(engineFor(texFacts('\\setuppapersize[A5]\n\\starttext\nHi.\n\\stoptext\n'), undefined)).toEqual({ engine: 'context', source: 'context', unsupported: null });
+    expect(engineFor(texFacts('% !TeX program = context\nHi.\n'), undefined)).toEqual({ engine: 'context', source: 'magic', unsupported: null });
+    // a LaTeX document that mentions \starttext stays LaTeX
+    expect(engineFor(texFacts('\\documentclass{article}\n\\begin{document}\nType \\verb|\\starttext|.\n\\end{document}\n'), undefined).engine).toBe('pdflatex');
+    expect(engineFor(texFacts('\\starttext\nHi.\n\\stoptext\n'), 'lualatex')).toMatchObject({ engine: 'lualatex', source: 'toml' });
   });
   it('XeLaTeX and XeTeX, asked for by name, are what runs', () => {
     const asked = (program: string, body = '\\documentclass{article}\\begin{document}') => engineFor(texFacts(`% !TeX ${program}\n${body}`), undefined);
@@ -86,6 +96,21 @@ describe('the engine', () => {
     expect(asked('TS-program = lualatexmk')).toEqual({ engine: 'lualatex', source: 'magic', unsupported: null });
     expect(engineFor(latex, 'xelatex')).toEqual({ engine: 'xelatex', source: 'toml', unsupported: null });
     expect(engineFor(plain, 'xetex')).toEqual({ engine: 'xetex', source: 'toml', unsupported: null });
+  });
+  it('plain LuaTeX: asked for by name, or given to plain TeX that uses it (Lua primitives, luaotfload, luamplib, ltluatex)', () => {
+    expect(engineFor(texFacts('% !TeX program = luatex\nHi.\\bye'), undefined)).toEqual({ engine: 'luatex', source: 'magic', unsupported: null });
+    expect(engineFor(plain, 'luatex')).toEqual({ engine: 'luatex', source: 'toml', unsupported: null });
+    const auto = (text: string) => engineFor(texFacts(text), undefined);
+    expect(auto('Lua says \\directlua{tex.sprint(6*7)}.\n\\bye\n')).toEqual({ engine: 'luatex', source: 'plain', unsupported: null, found: '\\directlua' });
+    expect(auto('\\input luaotfload.sty\n\\font\\x={name:TeX Gyre Pagella}\\x Hi.\\bye')).toEqual({ engine: 'luatex', source: 'plain', unsupported: null, found: 'luaotfload' });
+    expect(auto('\\input{luamplib}\nHi.\\bye')).toMatchObject({ engine: 'luatex', found: 'luamplib' });
+    expect(auto('Hi.\\latelua{x()}\\bye')).toMatchObject({ engine: 'luatex', found: '\\latelua' });
+    // a test of the engine is not a need; nor a comment; nor a LaTeX document
+    expect(auto('\\ifx\\directlua\\undefined pdfTeX\\else LuaTeX\\fi\\bye')).toMatchObject({ engine: 'pdftex', source: 'plain' });
+    expect(auto('\\ifdefined\\directlua LuaTeX\\fi\\bye')).toMatchObject({ engine: 'pdftex' });
+    expect(auto('% \\directlua{}\nHi.\\bye')).toMatchObject({ engine: 'pdftex' });
+    expect(auto('\\documentclass{article}\\begin{document}\\directlua{x()}\\end{document}')).toMatchObject({ engine: 'pdflatex', source: 'default' });
+    expect(texFacts('\\documentclass{article}\\begin{document}\\directlua{x()}\\end{document}').lua).toBeUndefined();
   });
 });
 

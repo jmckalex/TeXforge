@@ -130,8 +130,18 @@ describe('user settings', () => {
     expect(s.recentProjects).toEqual([]);
     // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits;
     // `snippets`: what the window's snippets do (docs/18 §3.1); `notes`: what the Notes panel lists;
-    // `bib`: the checks of .bib files, writing in them, the patterns of new citation keys (docs/09 §7)
-    expect(Object.keys(rendererView(s)).sort()).toEqual(['bib', 'editor', 'keys', 'notes', 'snippets', 'ui']);
+    // `bib`: the checks of .bib files, writing in them, the patterns of new citation keys (docs/09 §7);
+    // `lint`: ChkTeX on, and the warnings changed (docs/09 §7 "Lint")
+    expect(Object.keys(rendererView(s)).sort()).toEqual(['bib', 'editor', 'keys', 'lint', 'notes', 'snippets', 'ui']);
+  });
+
+  it('take the lint on or off, and its warnings as ChkTeX’s numbers with - or +', () => {
+    expect(defaultUserSettings().lint).toEqual({ chktex: true, warnings: '' });
+    const ok = sanitizeUserSettings({ version: 1, lint: { chktex: false, warnings: ' -24, +46 ' } });
+    expect(ok.problems).toEqual([]);
+    expect(ok.settings.lint).toEqual({ chktex: false, warnings: '-24, +46' });
+    for (const bad of ['24', '-50', 'Menlo', 7]) expect(sanitizeUserSettings({ version: 1, lint: { warnings: bad } }).problems, String(bad)).toEqual(['lint.warnings']);
+    expect(sanitizeUserSettings({ version: 1, lint: { chktex: 'yes' } }).problems).toEqual(['lint.chktex']);
   });
 
   it('take the Notes panel’s tags and commands as lists of names, and refuse anything else', () => {
@@ -323,7 +333,7 @@ bibliography = "auto"        # auto | bibtex | biber | none
   it('warns about invalid values and unknown keys, and uses the defaults', () => {
     const { settings, warnings } = parseProjectToml(`
 [project]
-engine = "context"
+engine = "optex"
 colour = "blue"
 [wrap]
 mode = "justify"
@@ -336,7 +346,7 @@ shell-escape = "full"
     expect(settings.wrap.mode).toBe('fill');
     expect(settings.build.bibliography).toBe('auto');
     expect(warnings).toHaveLength(5);
-    expect(warnings.join('\n')).toMatch(/project\.engine.*context/);
+    expect(warnings.join('\n')).toMatch(/project\.engine.*optex/);
     expect(warnings.join('\n')).toMatch(/unknown table \[trust\]/);
   });
 

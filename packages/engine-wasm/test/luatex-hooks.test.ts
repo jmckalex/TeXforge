@@ -50,6 +50,7 @@ import {
   runStockLua,
   unlockLuaTests,
   walkDisk,
+  LUA_BUILD,
 } from './luatex-helpers.ts';
 
 const dec = new TextDecoder();
@@ -335,7 +336,8 @@ for _, n in ipairs({"USER", "LOGNAME", "PWD", "_", "TFTEST", "PATH", "HOME"}) do
     runEnd(e);
     expect(e.finish()).toBe(0);
     const got = tfLines(dfs.written('/p/tf.txt'));
-    const want = { ...env, LC_COLLATE: 'C', LC_CTYPE: 'C', LC_NUMERIC: 'C', engine: 'luatex' };
+    // kpathsea's engine: LuaHBTeX's is luahbtex, as TeX Live's
+    const want = { ...env, LC_COLLATE: 'C', LC_CTYPE: 'C', LC_NUMERIC: 'C', engine: LUA_BUILD };
     const wantList = Object.entries(want).map(([n, v]) => `${n}:${v}`).sort().join('|');
     expect(got.get('env')).toBe(wantList);
     expect(Object.fromEntries([...got].filter(([k]) => k !== 'env'))).toEqual({

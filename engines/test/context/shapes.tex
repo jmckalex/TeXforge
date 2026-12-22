@@ -1,0 +1,36 @@
+% !TeX program = context
+% A made-up test document: MetaFun graphics reused and unique, colours, a framed box, Lua.
+\setuppapersize[A6][A6]
+\setupbodyfont[heros,9pt]
+\definecolor[leaf][r=.2,g=.6,b=.3]
+
+\startuseMPgraphic{tile}
+  fill unitsquare xyscaled (OverlayWidth,OverlayHeight) withcolor .9white ;
+  draw unitsquare xyscaled (OverlayWidth,OverlayHeight) withpen pencircle scaled 1pt withcolor \MPcolor{leaf} ;
+\stopuseMPgraphic
+\defineoverlay[tile][\useMPgraphic{tile}]
+
+\starttext
+
+\startsection[title={Shapes}]
+
+\framed[background=tile,frame=off,width=4cm,height=1cm]{A framed box}
+
+\startMPcode
+  for i = 1 upto 5 :
+    draw fullcircle scaled (i * 4mm) withcolor (i/5)[\MPcolor{leaf},red] ;
+  endfor ;
+  drawarrow (0,0) -- (2cm,1cm) withpen pencircle scaled .5pt ;
+\stopMPcode
+
+The square of seven is \ctxlua{context(7 * 7)}, computed in Lua.
+
+\startluacode
+  for i = 1, 3 do
+    context("Line %s. ", i)
+  end
+\stopluacode
+
+\stopsection
+
+\stoptext

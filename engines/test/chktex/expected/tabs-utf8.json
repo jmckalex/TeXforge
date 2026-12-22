@@ -1,0 +1,19 @@
+{
+ "stdout": [
+  "Warning\t2\t3\t33\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t11\t4\t24\t3\tYou should use \\ldots to achieve an ellipsis.",
+  "Warning\t12\t4\t25\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t26\t4\t23\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t8\t4\t33\t1\tWrong length of dash may have been used.",
+  "Warning\t2\t5\t21\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t26\t5\t52\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t2\t6\t16\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t8\t6\t36\t1\tWrong length of dash may have been used.",
+  "Warning\t11\t7\t17\t3\tYou should use \\ldots to achieve an ellipsis.",
+  "Warning\t12\t7\t18\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t26\t7\t16\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t2\t7\t38\t1\tNon-breaking space (`~') should have been used."
+ ],
+ "stderr": [],
+ "exit": 2
+}

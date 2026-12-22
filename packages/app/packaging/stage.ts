@@ -35,6 +35,10 @@ export const REQUIRED_APP_FILES = [
   'out/renderer/palette.html',
   'out/renderer/palette.js',
   'out/renderer/palette.css',
+  // the MCP server (main/mcp-mode.ts, docs/23-mcp.md), MuPDF's wasm beside it, and the lint's worker it shares
+  'out/mcp.mjs',
+  'out/mupdf-wasm.wasm',
+  'out/chktex-worker.cjs',
   // the bibliography panel's window (main/bib-panel.ts)
   'out/bib-panel-preload.cjs',
   'out/renderer/bib-panel.html',
@@ -54,6 +58,11 @@ export const REQUIRED_APP_FILES = [
   'out/renderer/project-settings.html',
   'out/renderer/project-settings.js',
   'out/renderer/project-settings.css',
+  // a package documentation window (main/package-docs.ts)
+  'out/docs-preload.cjs',
+  'out/renderer/docs.html',
+  'out/renderer/docs.js',
+  'out/renderer/docs.css',
   // the help's window (main/help.ts)
   'out/renderer/help.html',
   'out/renderer/help.js',
@@ -69,7 +78,10 @@ export const REQUIRED_APP_FILES = [
   'out/xetex-seed-worker.cjs',
   'out/prepare-worker.cjs',
   'out/dvips-worker.cjs',
+  'out/graphics-worker.cjs',
   'out/biblify-worker.cjs',
+  // the lint's thread (ChkTeX; without it there is no lint)
+  'out/chktex-worker.cjs',
   'out/project-search-worker.cjs',
   'out/project-git-worker.cjs',
   'out/renderer/tools-worker.js',

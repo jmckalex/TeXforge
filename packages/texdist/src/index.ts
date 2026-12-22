@@ -55,6 +55,10 @@ export type { FigureAnswer, FigureHook, ShellEscapeHost, ShellEscapeOutcome, She
 export { FIGURE_ENGINES, figureNameProblem, isFigureEngine, parseFigureRequest } from './shell/figure.ts';
 export type { FigureContext, FigureParse, FigureRequest } from './shell/figure.ts';
 export { kpsewhich } from './shell/kpsewhich.ts';
+export { epstopdfGsArgs, parseEpstopdf, prepareEps, runEpstopdf, safeGsOption, SAFE_GS_OPTIONS } from './shell/epstopdf.ts';
+export type { EpsConversion, EpsConverter, EpstopdfOptions, EpstopdfParse, GsPdfOptions, PreparedEps } from './shell/epstopdf.ts';
+export { imageBox, pdfPages, runExtractbb } from './shell/extractbb.ts';
+export type { ImageBox } from './shell/extractbb.ts';
 export type { KpsewhichResult } from './shell/kpsewhich.ts';
 
 // Packages on demand
@@ -69,6 +73,10 @@ export { denyPackages, httpFetch, PackageInstaller, PINNED_REPOSITORY, presentIn
 export type { Fetch, InstallerOptions, InstallResult, InstallStatus, PackageConsent, PackageRequest } from './packages/installer.ts';
 export { indexFile, installerFor, loadPackageIndex, onMissing } from './packages/service.ts';
 export type { MissingOutcome, OnDemandOptions } from './packages/service.ts';
+
+// Package documentation (texdoc's lookup)
+export { docKind, docSource, PACKAGE_NAME, PackageDocs, parseAliases, parseManifestDocs, parseTlpdbDocs, texLiveRootSource } from './docs.ts';
+export type { DocDistribution, DocFile, DocKind, DocLookup, DocSource, MissingReason } from './docs.ts';
 
 // doctor
 export { doctor, formatDoctor } from './doctor.ts';

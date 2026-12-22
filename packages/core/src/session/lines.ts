@@ -192,6 +192,13 @@ export class LineHistory {
     for (const [f, x] of this.#files) x.prune(oldest(f));
   }
 
+  /** The current version of every file the client has changed. */
+  versions(): Record<FileId, number> {
+    const out: Record<FileId, number> = {};
+    for (const [file, x] of this.#files) if (x.version !== DISK) out[file] = x.version;
+    return out;
+  }
+
   /**
    * Every file the client has changed, as its whole current text (or deleted): the world as the
    * buffers have it, including changes the conductor has not applied yet (for an export).

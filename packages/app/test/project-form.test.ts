@@ -200,7 +200,7 @@ describe('Project Settings…', () => {
     expect(projectSet(FILE, 'wrap.column', '0', DOCS)).toEqual({ ok: false, message: 'Enter a whole number, 1 or more.' });
     expect(projectSet(FILE, 'wrap.column', '7.5', DOCS)).toEqual({ ok: false, message: 'Enter a whole number, 1 or more.' });
     expect(projectSet(FILE, 'wrap.indent', '-1', DOCS)).toEqual({ ok: false, message: 'Enter a whole number, 0 or more.' });
-    expect(projectSet(FILE, 'project.engine', 'context', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/^Choose one of: pdfLaTeX, LuaLaTeX, XeLaTeX/) });
+    expect(projectSet(FILE, 'project.engine', 'optex', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/^Choose one of: pdfLaTeX, LuaLaTeX, XeLaTeX/) });
     expect(projectSet(FILE, 'project.main', '../elsewhere.tex', DOCS)).toEqual({ ok: false, message: 'Choose a document of the project.' });
     expect(projectSet(FILE, 'project.main', 'notes.txt', DOCS)).toEqual({ ok: false, message: 'Choose a document of the project.' });
     expect(projectSet('wrap.mode = "fill"\n', 'wrap.mode', 'soft', DOCS)).toMatchObject({ ok: false, message: expect.stringMatching(/was not changed: .*by hand/) });

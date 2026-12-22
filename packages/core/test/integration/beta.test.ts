@@ -398,29 +398,29 @@ describe.skipIf(!latexmk)('gate 4: export with the wasm engine', () => {
 // ---------------------------------------------------------------- item 7: the engine
 
 describe('the engine is named by the project', () => {
-  it('a plain LuaTeX project gets one clear diagnostic, not a run with another engine', { timeout: 120_000 }, async () => {
+  it('a plain LuaTeX project is typeset by plain LuaTeX: tfluatex with luatex.fmt, not another engine', { timeout: 300_000 }, async () => {
     const dir = path.join(scratch, 'lua');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'main.tex'), 'Hello.\\bye\n');
+    fs.writeFileSync(path.join(dir, 'main.tex'), 'Hello from \\directlua{tex.sprint(string.upper("lua"))}.\\bye\n');
     const o = await open(dir, { engine: 'luatex' });
     try {
-      expect(o.client.phase).toBe('failed');
-      expect(o.messages.some((m) => m.type === 'page')).toBe(false);
-      expect(o.client.diagnostics).toHaveLength(1);
-      expect(o.client.diagnostics[0]!.message).toMatch(/plain LuaTeX/);
-      expect(o.session.host).toBeFalsy();
+      expect(o.client.phase).toBe('settled');
+      expect(o.client.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(o.session.host?.build).toBe('luatex');
+      expect(o.session.format?.name).toBe('luatex');
     } finally {
       o.session.dispose();
     }
   });
 
-  it('profiles: pdflatex, pdftex, lualatex, xelatex and xetex run; luatex is refused with a reason; unknown names too', () => {
+  it('profiles: pdflatex, pdftex, lualatex, luatex, xelatex and xetex run; unknown names are refused with a reason', () => {
     expect(engineFor('pdflatex')).toMatchObject({ ok: true, profile: { kind: 'pdftex', format: 'latex' } });
     expect(engineFor('pdftex')).toMatchObject({ ok: true, profile: { kind: 'pdftex', format: 'plain' } });
     expect(engineFor('lualatex')).toMatchObject({ ok: true, profile: { kind: 'luatex', format: 'lualatex', cacheTree: 'texmf-var/luatex' } });
+    expect(engineFor('luatex')).toMatchObject({ ok: true, profile: { kind: 'luatex', format: 'luatex', cacheTree: 'texmf-var/luatex' } });
     expect(engineFor('xelatex')).toMatchObject({ ok: true, profile: { kind: 'xetex', format: 'xelatex', cacheTree: 'texmf-var/xetex' } });
     expect(engineFor('xetex')).toMatchObject({ ok: true, profile: { kind: 'xetex', format: 'xetex', cacheTree: 'texmf-var/xetex' } });
-    for (const n of ['luatex', 'context']) expect(engineFor(n)).toMatchObject({ ok: false });
+    expect(engineFor('nosuchtex')).toMatchObject({ ok: false });
   });
 });
 

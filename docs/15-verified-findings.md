@@ -213,7 +213,10 @@ Stated so that nobody takes them for established.
   (`docs/04-engine-abi.md` §8).
 - mp-tikz-wasm's LuaTeX is `luatex`, not `luahbtex`: no HarfBuzz renderer.
   TeX Live's `lualatex` has been `luahbtex` since 2020
-  (`docs/16-later-stages.md` §5).
+  (`docs/16-later-stages.md` §5). Since 2026-12-22 mp-tikz-wasm also builds
+  `luahbtex` (branch `luahbtex-2`), and TeXforge's LuaTeX patches apply to
+  it unchanged: LuaHBTeX's C is LuaTeX's (the same files, compiled with
+  `-DLUATEX_HARFBUZZ_ENABLED`) plus luaharfbuzz, HarfBuzz and Graphite2.
 - The owner's TeX+ (`~/Source/TeX+`) takes its checkpoints at the same place
   for the same reason: "a restored VM therefore resumes at `big_switch`"
   (`docs/port/phase4-in1-notes.md` there). Its notes on what a checkpoint must
@@ -593,3 +596,44 @@ start; the cold column is that run.
   also when the log's date changes length (the 9th to the 10th, the 31st to
   the 1st).
 
+### 7.9 A TikZ picture read through an instrumented run (2026-12-22)
+
+Spikes for `22-tikz-editor.md` (`spikes/tikz-editor/`, with the commands in
+its README). Apple M4 Max, Node 23.10, tfpdftex in an `EngineHost` over an
+in-memory project, the built-in tree (pgf 3.1.11), load average 6 to 11. A
+made-up two-page paper with four pictures; wrappers round seventeen PGF and
+TikZ macros, read at the marked picture, report its statements, the tokens
+TikZ's dispatcher acted on with resolved points and frames, nodes, soft
+paths and the box, and ship the picture as a page of its own.
+
+- **Reading:** 28 of 33 items read whole by a subset parser and confirmed by
+  the run (same dispatcher tokens; plain-number coordinates where the parse
+  computes them, to 0.02 pt); 28 of 46 path points such coordinates, the
+  rest resolved by TeX; every node's anchors and text box.
+- **Nothing changes:** the paper's streams with the macros are byte for byte
+  those without, but for the name of a font resource the picture's page
+  uses first; a picture with a mark before each item has the page of the
+  unmarked one; the page's origin is where the captured box says, to
+  0.0005 bp.
+- **The round trip:** nine edits (points, a control, nodes, a relative
+  point, a text, a `positioning` distance, a new statement, options)
+  written back as one to four spans and verified by a second run, 23
+  checks.
+- **Cost**, medians of 9, capture on:
+
+| Picture | Cold (boot, preamble, body before it, picture) | The picture alone |
+| --- | --- | --- |
+| 10 statements, paths | 174 ms | 11 ms |
+| 10 statements, 8 nodes, `to` paths | 216 ms | 39 ms |
+| scopes, a loop, `calc` | 231 ms | 23 ms |
+| decoration, plot, matrix | 261 ms | 34 ms |
+
+  "Alone" is from the slice in which the picture begins to its page, in a
+  whole run; not yet measured from a checkpoint. The whole paper: 264 to
+  276 ms without the macros, 261 to 284 ms with. A key inside a picture in
+  the paper's own session (`core/bench/mid-document/keys.ts --find`): first
+  changed page in 60 to 77 ms where the page holds three pictures and text,
+  18.5 ms where the picture is nearly alone on its page.
+
+Not measured: LuaLaTeX, XeLaTeX, a session with checkpoints, raster and
+window.

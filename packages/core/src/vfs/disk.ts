@@ -102,6 +102,116 @@ function parentOf(rel: string): string {
   return i < 0 ? '' : rel.slice(0, i);
 }
 
+/**
+ * A session's view of a shared cache tree (/v, docs/04 §10): `base` read and never written, the
+ * session's own writes kept in memory over it. The cache tree is written only by preparation jobs
+ * (fixed code on fixed inputs: host/prepare.ts and its in-thread fallbacks); a document's runs see
+ * it through one of these, so what they write lasts as long as the session, is seen by no other
+ * session and never reaches the disk. A file removed or renamed away is hidden from this view
+ * only. Only files are renamed: a rename of a directory is refused (nothing that writes the cache
+ * tree renames one).
+ */
+export class OverlayDisk implements WritableDisk {
+  readonly base: DiskSource;
+  readonly #files = new Map<string, { bytes: Uint8Array; mtime: number }>();
+  /** Directories made here, with their time. */
+  readonly #dirs = new Map<string, number>();
+  /** Entries of `base` removed or renamed away in this view. */
+  readonly #gone = new Set<string>();
+
+  constructor(base: DiskSource) {
+    this.base = base;
+  }
+
+  /** What this view holds of its own, files and directories (tests). */
+  get written(): string[] {
+    return [...this.#files.keys(), ...this.#dirs.keys()].sort();
+  }
+
+  /** `rel` or a directory above it was removed in this view. */
+  #hidden(rel: string): boolean {
+    if (this.#gone.size === 0) return false;
+    for (let p = rel; ; p = parentOf(p)) {
+      if (this.#gone.has(p)) return true;
+      if (p === '') return false;
+    }
+  }
+
+  #baseStat(rel: string): DiskStat | null {
+    return this.#hidden(rel) ? null : this.base.stat(rel);
+  }
+
+  #parentIsDir(rel: string): boolean {
+    const p = parentOf(rel);
+    return p === '' || this.stat(p)?.kind === 'dir';
+  }
+
+  stat(rel: string): DiskStat | null {
+    const f = this.#files.get(rel);
+    if (f) return { kind: 'file', size: f.bytes.length, mtime: f.mtime };
+    const d = this.#dirs.get(rel);
+    if (d !== undefined) return { kind: 'dir', size: 0, mtime: d };
+    return this.#baseStat(rel);
+  }
+
+  read(rel: string): Uint8Array | null {
+    const f = this.#files.get(rel);
+    if (f) return f.bytes;
+    return this.#dirs.has(rel) || this.#hidden(rel) ? null : this.base.read(rel);
+  }
+
+  failure(rel: string): string | null {
+    return this.#files.has(rel) || this.#hidden(rel) ? null : (this.base.failure?.(rel) ?? null);
+  }
+
+  list(rel: string): string[] | null {
+    const below = this.#hidden(rel) ? null : this.base.list(rel);
+    if (below === null && !this.#dirs.has(rel)) return null;
+    const prefix = rel === '' ? '' : rel + '/';
+    const names = new Set((below ?? []).filter((n) => !this.#gone.has(prefix + n)));
+    for (const p of [...this.#files.keys(), ...this.#dirs.keys()]) {
+      if (p.startsWith(prefix) && p !== rel && !p.slice(prefix.length).includes('/')) names.add(p.slice(prefix.length));
+    }
+    return [...names].sort();
+  }
+
+  write(rel: string, bytes: Uint8Array): boolean {
+    if (!this.#parentIsDir(rel) || this.stat(rel)?.kind === 'dir') return false;
+    this.#files.set(rel, { bytes: bytes.slice(), mtime: Math.floor(Date.now() / 1000) });
+    this.#gone.delete(rel);
+    return true;
+  }
+
+  mkdir(rel: string): boolean {
+    if (this.stat(rel) !== null || !this.#parentIsDir(rel)) return false;
+    this.#dirs.set(rel, Math.floor(Date.now() / 1000));
+    this.#gone.delete(rel);
+    return true;
+  }
+
+  /** A file, or an empty directory. */
+  unlink(rel: string): boolean {
+    const st = this.stat(rel);
+    if (!st || (st.kind === 'dir' && (this.list(rel)?.length ?? 0) > 0)) return false;
+    this.#files.delete(rel);
+    this.#dirs.delete(rel);
+    if (this.#baseStat(rel)) this.#gone.add(rel);
+    return true;
+  }
+
+  rename(from: string, to: string): boolean {
+    const st = this.stat(from);
+    if (st?.kind !== 'file' || !this.#parentIsDir(to) || this.stat(to)?.kind === 'dir') return false;
+    const bytes = this.read(from);
+    if (!bytes) return false;
+    this.#files.set(to, { bytes, mtime: st.mtime });
+    this.#gone.delete(to);
+    this.#files.delete(from);
+    if (this.#baseStat(from)) this.#gone.add(from);
+    return true;
+  }
+}
+
 /** In memory. Directories are implied by the files in them and can also be made empty. */
 export class MemoryDisk implements WritableDisk {
   readonly files = new Map<string, Uint8Array>();

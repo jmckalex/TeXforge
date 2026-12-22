@@ -274,6 +274,11 @@ As built (integration; `packages/core/src/host/format.ts`):
   (`-fmt=/t/<n>/pdflatex.fmt -progname=pdflatex`).
 - The built-in tree lacks `pdfetex.ini` and `pdftexmagfix.tex`; the plain
   recipe supplies the five lines of `pdfetex.ini` when the tree has none.
+- Plain LuaTeX's `luatex.fmt` is TeX Live's `luatex.ini` built by tfluatex
+  (`-ini -jobname=luatex -progname=luatex --utc luatex.ini`, as
+  fmtutil.cnf's `luatex` line), keyed by tfluatex's build: 0.4 s, 1.26 MB on
+  TeX Live 2025, whose own `luatex.fmt` it matches within 127 bytes (the
+  version and the date); its log reads the same files.
 - The built-in tree's prebuilt formats (mp-tikz-wasm's `latex.fmt`) are not
   used by the session: `pdflatex.fmt` built from the same tree gives
   byte-identical PDF, `.aux` and `.toc` on `corpus/article` (the log differs
@@ -474,6 +479,20 @@ in them are followed. pdfTeX's trees, and so its formats, are unchanged.
   must be seen by the next session. The seeding run's own VFS still holds
   what it read until it ends: the process's peak was 3.8 GB against 2.35 GB
   without the system's fonts.
+- **Plain LuaTeX** (`luatex`, tfluatex) has a cache tree of its own, keyed
+  by its build as LuaLaTeX's is by tfluahbtex's, so the two never share a
+  names database or a face's cache. Its format has no luaotfload, so the
+  tree is made at open (the configuration files only) and not seeded: a
+  document that never loads luaotfload starts at once. When a run looks for
+  luaotfload's names database (`CacheWatch` reports the miss; with
+  update-live off the run cannot make one), the session seeds the tree as
+  LuaLaTeX's, with a plain document under the plain format
+  (`luatex-var.ts` `PLAIN_SEED_DOC`: luaotfload loaded, its index asked for,
+  Latin Modern Roman's cache), in the worker, and starts again
+  (`session.ts` `#ready`, `#cacheMiss`): 11 to 12 s once on this Mac, with
+  the system's fonts. From then on the tree is ready at open, and a font
+  installed brings its database up to date as for LuaLaTeX. Faces are made
+  in the worker under the plain format too (`buildLuaFaces` `format`).
 - A face's cache for a large font (a CJK collection, the emoji font) takes
   up to 2.6 s, one step. While other sessions are open the face is made in
   a worker instead (§3a, `conductor/face-work.ts`), so that they are not held.
@@ -563,8 +582,10 @@ then passed as it is, never through a shell. TeX Live relies on the listed
 programs honouring `openout_any = p`; TeXforge also checks that rule on every
 argument (no absolute path, no `..`, no dot file, no `~`) and refuses the
 options that leave a program's own restricted mode (`repstopdf --gscmd`,
-`--nosafer`, `--gsopt`, `--device`; `r-mpost -ini`, `-tex=`,
-`-shell-escape`; `kpsewhich -mktex`).
+`--nosafer`, `--device`; `r-mpost -ini`, `-tex=`,
+`-shell-escape`; `kpsewhich -mktex`). `repstopdf --gsopt` passes the policy
+and is checked by the built-in repstopdf against epstopdf's own list of safe
+Ghostscript options, as `epstopdf --restricted` checks it.
 
 How a permitted command runs:
 
@@ -580,6 +601,40 @@ How a permitted command runs:
   later addition.
 - **Built in:** `latexminted`, answered in-process by `@texforge/codehl`
   (`17-code-listings.md` §2); its files go to the overlay like a tool's.
+  `extractbb` (`texdist/src/shell/extractbb.ts`, a port of TeX Live 2025's
+  `extractbb.lua` v1.1.0): the `.xbb`/`.bb` of a PDF (the page box LuaTeX's
+  img library picks, through scaled points, as extractbb.lua prints it),
+  PNG or JPEG figure, with its options; EPS is refused as extractbb.lua
+  refuses it ("Invalid page number: 1"); `CreationDate` from the session
+  clock. `repstopdf` and `epstopdf` (`texdist/src/shell/epstopdf.ts`, a port
+  of epstopdf.pl 2.36 in restricted mode: Getopt::Long's reading of the
+  options, the refusals, the corrected PostScript, byte for byte what
+  `repstopdf --nogs` writes, DOS EPS previews and PJL left out), when the
+  session has Ghostscript: the conversion is a job (`kind: 'eps'`) of the
+  graphics worker (`21-graphics-files.md`), with `-dSAFER`, `permit:
+  'mounted'` (the project and the TeX trees, read-only) and the PostScript
+  time limit (15 s), which the engine's thread waits for synchronously
+  (`GraphicsRunner.runSync`: the worker posts to a second port and bumps a
+  shared counter; the session thread answers its file questions while it
+  waits). Results are kept by the PostScript's hash and options, checked
+  again by the hashes of what Ghostscript read (`graphics/eps-convert.ts`).
+  Under `full` with the grant these still answer; only an `epstopdf` command
+  that needs the unrestricted program (`--gscmd`, `--nosafer`, `--device`,
+  an unsafe `--gsopt`) runs TeX Live's natively. Export PDF uses the same
+  built-ins and never a native program.
+
+  epstopdf-base decides whether to convert by `\pdf@filemoddate`, and every
+  project and generated file has the same date (05 §1), so a converted PDF
+  in the generation would be "already uptodate" for ever. The conductor
+  therefore drops it from the generation (a held path, like a figure's
+  `droppedBy`) when the EPS file changes (`EpsConversions.staleBy`: the
+  outputs this session made from the file, and `<name>-eps-converted-to.pdf`),
+  and an export drops it for an EPS buffer the session has not applied yet;
+  the next run asks for it again. XeLaTeX's EPS figures are converted by
+  xdvipdfmx's `D` command (`rungs`), through `fork`/`execvp`, which the
+  wasm engine cannot do: "Image inclusion failed". The engine refuses
+  `popen`, so `\input|"extractbb -O …"` (the dvipdfmx and dvisvgm graphics
+  drivers, animate) gets nothing either.
 - **Natively, with the project's native-programs grant** (the one the
   installed biber needs): everything else on the list, from the TeX Live's bin directory
   only, and anything under `full`, through `/bin/sh` when the command uses
@@ -685,8 +740,8 @@ the installed biber reports a warning without `needs` (no grant would help,
 so none is offered; the application opens a project set to it with the
 built-in biber, with a warning), `full` is typeset as `restricted` with a
 reason, and the shell-escape runner says so without asking for a grant.
-BibTeX, biber, CSL, makeindex, kpsewhich, latexminted and TikZ's figures are
-TeXforge's own and work everywhere. Not yet run on a real Windows or Linux system
+BibTeX, biber, CSL, makeindex, kpsewhich, latexminted, repstopdf, extractbb
+and TikZ's figures are TeXforge's own and work everywhere. Not yet run on a real Windows or Linux system
 (`handover/win-linux.md`).
 
 ## 6a. DVI documents: dvips and Ghostscript
@@ -890,3 +945,48 @@ session's pages are in `%LOCALAPPDATA%\TeXforge` and `$XDG_DATA_HOME/texforge`
 (main's `data-dir.ts`). On macOS both are `~/Library/Application Support/TeXforge`.
 
 Everything under `texmf-var` and `cache` can be deleted at any time.
+
+## 9. Package documentation
+
+What `texdoc` does, reimplemented in simple form (`texdist/src/docs.ts`,
+`PackageDocs`; the app's side is docs/11 §5g). Not a port: texdoc's Lua, its
+configuration language and its scoring are left out; what is kept is the order
+a user expects, the package's own manual first.
+
+**Where.** The doc trees of the distribution already found (`docSource`): for
+TeX Live, every tree's `doc/` folder except the per-user and per-system
+variable trees and fonts, the main tree's `tlpkg/texlive.tlpdb`, and each
+tree's `texdoc/texdoc.cnf` for aliases; for MiKTeX, each root's `doc/` and its
+package manifests (`tpm/…`, `doc[]=`/`run[]=` lines, `texmf/` stripped);
+TeXforge's built-in tree has none. The files of a tree come from its `ls-R`
+(entries under `doc/`), else a bounded walk (300 000 entries, depth 10). The
+index is built at the first lookup (about 0.1 s on TeX Live 2025, 4 680 names
+offered for completion) and kept by main for ten minutes.
+
+**What is a package's.** The tlpdb's `docfiles` of the package of that name,
+of the package whose `runfiles` hold `<name>.sty` or `<name>.cls` (so
+`amssymb` finds amsfonts' manuals), with the `details=`/`language=` TeX Live
+gives some; the files of `doc/<area>/<name>/`; and any file anywhere called
+`<name>.pdf` or `<name>-doc.pdf` and so on. An alias (`alias amsmath =
+amsldoc`, `alias(9) …`) names a file by base name or stem.
+
+**Order.** A score per file, highest first, at most twelve: an alias its
+score (10.5 by default); the stem equal to the name 10 (a text file 2); the
+name and one of texdoc's suffixes (`-doc`, `-manual`, `-guide`, `_en`, …) 9
+for `…doc`, else 8.5; a file the tlpdb describes as documentation, a manual
+or a guide 7; another PDF of the package 4; its README 3. A file in the
+package's own folder or list gains a quarter, one in another language loses a
+half; examples, samples and demos lose 1.5, tests and picture folders 3,
+`latex-dev` 2; sources and licences are left out. Two paths to one file
+count once (real path).
+
+**Missing.** Said with a reason the window turns into words
+(`MissingReason`): `builtin` (TeXforge's own tree), `no-doc-install` (TeX Live
+installed with `--no-doc-install`: the tlpdb's `opt_install_docfiles:0`),
+`files-missing` (listed, not there), `none-in-package` (TeX Live lists none),
+`not-known`. A name is `PACKAGE_NAME` (letters, digits, `._+-`, at most 100):
+anything else is not known, so a path is never a name.
+
+**Confinement.** A file found is under `texmf-dist/doc/` of the TeX Live root
+(from the tlpdb's place) or `doc/` of a tree; `..` is refused. `docFolders()`
+gives the doc folders that exist, for main's check by real path before a read.

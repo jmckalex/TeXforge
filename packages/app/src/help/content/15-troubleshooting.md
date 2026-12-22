@@ -8,7 +8,7 @@
 
 **Problems says a file “could not be read”.** The file is there, but its contents could not be had: its permissions do not let you read it, macOS keeps TeXforge out of the folder it is in, or a cloud service (iCloud Drive, Dropbox, OneDrive and the like) keeps it online and has not put it on this Mac. The problem says which, at the line that reads the file, and what to do. Meanwhile the document is typeset as if the file were empty, and a picture stops the run. Once the file can be read, the document is typeset again by itself. A file kept online is asked for in the background, without holding up typing, and the document is typeset again when it has come. A file of your TeX installation is read again after [[Typeset → Typeset from Scratch]].
 
-**The run stops with “LuaTeX is required to compile this document”.** The document, or a package it loads, uses iftex’s `\RequireLuaTeX` (or `\RequireXeTeX`, `\RequireTUTeX`), which stops any other engine on purpose; no file is missing. When TeXforge chose the engine itself, it typesets the document again with the one asked for, and a notice says so ([Choosing the engine from the menu](#engine-menu)); otherwise choose it in [[Typeset → Engine]]. `\RequireLuaHBTeX` asks for LuaLaTeX with HarfBuzz, which TeXforge does not have yet.
+**The run stops with “LuaTeX is required to compile this document”.** The document, or a package it loads, uses iftex’s `\RequireLuaTeX` (or `\RequireXeTeX`, `\RequireTUTeX`), which stops any other engine on purpose; no file is missing. When TeXforge chose the engine itself, it typesets the document again with the one asked for, and a notice says so ([Choosing the engine from the menu](#engine-menu)); otherwise choose it in [[Typeset → Engine]]. `\RequireLuaHBTeX` asks for LuaLaTeX with HarfBuzz, which is TeXforge’s LuaLaTeX.
 
 **The preview looks out of date, or something seems stuck.** [[Typeset → Typeset from Scratch]] throws away everything typeset so far and starts again, keeping your text.
 
@@ -45,7 +45,6 @@
 ## What is not supported yet {#not-yet}
 
 - Links from one page to another in the preview of a DVI document ([DVI documents and PSTricks](#dvi)).
-- LuaLaTeX documents that need HarfBuzz ([LuaLaTeX](#lualatex)).
 - pythontex, and other programs that are run between typesetting runs, apart from BibTeX, biber, CSL and makeindex.
 - Indexes made with xindy.
 - Installing a missing package of TeX Live from inside TeXforge (MiKTeX’s are installed with one click).
@@ -59,7 +58,7 @@ The Windows and Linux builds are made and checked on a Mac. The Windows build ha
 **Windows:**
 
 - The installer is not signed, so Windows warns that it is from an unknown publisher (*Windows protected your PC*). *More info*, then *Run anyway*, installs it for you alone, without asking for an administrator. The zip holds the same program, to run from any folder.
-- Programs installed on your computer are not run, whatever you allow: the biber installed with TeX Live (a project set to use it gets TeXforge’s own), and the commands of `shell-escape = "full"` (the project is typeset with `"restricted"`). BibTeX, biber, CSL, makeindex, kpsewhich, latexminted and TikZ’s figures work, since TeXforge runs them itself. The one program run there is MiKTeX’s own package installer, when you click **Install *package* with MiKTeX** ([What you need](#what-you-need)).
+- Programs installed on your computer are not run, whatever you allow: the biber installed with TeX Live (a project set to use it gets TeXforge’s own), and the commands of `shell-escape = "full"` (the project is typeset with `"restricted"`). BibTeX, biber, CSL, makeindex, kpsewhich, latexminted, EPS figures (`repstopdf`), `extractbb` and TikZ’s figures work, since TeXforge runs them itself. The one program run there is MiKTeX’s own package installer, when you click **Install *package* with MiKTeX** ([What you need](#what-you-need)).
 - A document reads files in its project folder and in TeX Live or MiKTeX, but not other files by a full path such as `C:\Users\…\refs.bib`: copy them into the project.
 - PostScript figures, and other documents that go through dvips, may fail.
 - TeXforge does not make itself the program for `.tex` files. Use *Open with* on a `.tex` file, or open its folder from TeXforge.

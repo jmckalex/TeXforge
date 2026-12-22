@@ -16,11 +16,12 @@ import type { KeystrokeTiming } from '../timings.ts';
 import { Session } from '../../session/session.ts';
 import type { EngineFactory, EngineHost } from '../../host/engine-host.ts';
 import type { TexTree } from '../../host/tree.ts';
+import { formatBuild } from '../../host/tree.ts';
 import { resolveDistribution } from '../../host/distribution.ts';
 import { engineFor, enginePreviews } from '../../host/engines.ts';
 import { engineBuildId } from '../../host/format.ts';
 import { xxh64Hex } from '../../vfs/hash.ts';
-import { ensureLuaVar, luaVarDisk } from '../../host/luatex-var.ts';
+import { CacheWatch, ensureLuaVar, luaVarDisk } from '../../host/luatex-var.ts';
 import { ensureXeVar } from '../../host/xetex-seed.ts';
 import { xeVarDisk } from '../../host/xetex-var.ts';
 import { defaultResources } from '../../host/resources.ts';
@@ -29,7 +30,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryDisk, NodeDisk } from '../../vfs/disk.ts';
-import type { DiskSource } from '../../vfs/disk.ts';
+import type { DiskSource, WritableDisk } from '../../vfs/disk.ts';
 import { OutsideAccess } from '../../vfs/outside.ts';
 import { PagedCheckpointStore } from '../../checkpoint/store.ts';
 import {
@@ -167,7 +168,7 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
   let luaVar: string | undefined;
   if (choice.profile.kind === 'luatex') {
     const resources = defaultResources();
-    luaVar = o.luaVar ?? (await ensureLuaVar({ resources, tree, buildId: engineBuildId(resources.engineDir, 'luatex') }));
+    luaVar = o.luaVar ?? (await ensureLuaVar({ resources, tree, buildId: engineBuildId(resources.engineDir, formatBuild(choice.profile.format)) }));
   }
   // XeTeX: the same, for fontconfig's cache (xetex-var.ts).
   let xeVar: string | undefined;
@@ -293,7 +294,7 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
     engine: o.engine,
     pollLimit: o.pollLimit,
     loopLimit: o.loopLimit,
-    ...(luaVar ? { cache: luaVarDisk(luaVar) } : xeVar ? { cache: xeVarDisk(xeVar) } : {}),
+    ...(luaVar ? { cache: sessionView(() => session.cache, luaVarDisk(luaVar)) } : xeVar ? { cache: xeVarDisk(xeVar) } : {}),
     ...(ow ? { outside: { make: outsideMake, key: outsideKey } } : {}),
   };
   if (shellEscape !== 'off') {
@@ -749,3 +750,26 @@ export async function replay(script: EditScript, base = '.', o: ReplayOptions = 
 }
 
 export { isChange };
+
+/**
+ * LuaTeX's cache tree as the session sees it, for the reference runs: the session's own view (its
+ * runs write only that, in memory: luatex-var.ts `luaVarDisk`), so that a reference run finds the
+ * faces the session has built, as a clean run does once they are made in the tree; without the
+ * session's miss reporting. `own` until the session has one.
+ */
+function sessionView(cache: () => WritableDisk | null, own: WritableDisk): WritableDisk {
+  const v = (): WritableDisk => {
+    const c = cache();
+    return c instanceof CacheWatch ? c.base : own;
+  };
+  return {
+    stat: (rel) => v().stat(rel),
+    read: (rel) => v().read(rel),
+    list: (rel) => v().list(rel),
+    failure: (rel) => v().failure?.(rel) ?? null,
+    write: (rel, bytes) => v().write(rel, bytes),
+    mkdir: (rel) => v().mkdir(rel),
+    unlink: (rel) => v().unlink(rel),
+    rename: (from, to) => v().rename(from, to),
+  };
+}

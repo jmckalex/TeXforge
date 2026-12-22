@@ -13,7 +13,7 @@
  * core (t2−t1), session (t3−t2), IPC back (t4−t3), viewer (t5−t4). All times are
  * performance.timeOrigin + performance.now() of their process (one clock on one machine).
  *
- *   node packages/app/test/measure/keystroke.ts [article|book|fontspec|article-lua|article-xe|one] [keys=120] [gap-ms=300]
+ *   node packages/app/test/measure/keystroke.ts [article|book|fontspec|article-lua|article-xe|one|plain-lua|plain-pdf] [keys=120] [gap-ms=300]
  *
  * fontspec is LuaLaTeX (corpus/fontspec, typing on its first page); article-lua is the article
  * under LuaLaTeX (its first line made `% !TeX program = lualatex`), typing where article types;
@@ -21,7 +21,8 @@
  * that its text is in Latin Modern OpenType).
  * MEASURE_AT=<fraction> types at that fraction of the file instead (0.1: the first page). one is a
  * made-up one-page article (pdfLaTeX): every key there runs again through the start of the body,
- * where pdfTeX reads its font map.
+ * where pdfTeX reads its font map. plain-lua and plain-pdf are the same made-up plain TeX document of
+ * a few pages (Computer Modern, no luaotfload) under plain LuaTeX and plain pdfTeX.
  *
  * The app must be built (npm run build -w @texforge/app). The format cache is taken from
  * TEXFORGE_E2E_FORMATS if set (else the first run builds it, which is not measured).
@@ -34,7 +35,7 @@ import path from 'node:path';
 
 import { App, REPO, sleep, waitUntil, type Recorded } from '../smoke/harness.ts';
 
-const which = (process.argv[2] ?? 'article') as 'article' | 'book' | 'fontspec' | 'article-lua' | 'article-xe' | 'one';
+const which = (process.argv[2] ?? 'article') as 'article' | 'book' | 'fontspec' | 'article-lua' | 'article-xe' | 'one' | 'plain-lua' | 'plain-pdf';
 
 /** `one`: a short article, all on its first page. */
 const ONE_PAGE = String.raw`\documentclass{article}
@@ -53,6 +54,17 @@ Third and last, a paragraph ends the page, and the document, with a few more wor
 kind as the ones above, to give the page a little more weight before the end is reached.
 \end{document}
 `;
+/** `plain-lua`, `plain-pdf`: a plain TeX document of a few pages, under plain LuaTeX or plain pdfTeX. */
+const PLAIN_WORDS = [
+  'Typing in a plain document means that every key is followed by a run from the checkpoint before it',
+  'Words fill the lines of a paragraph so that the line breaks and the glue between them are real ones',
+  'Another sentence follows with nothing special in it at all and then the paragraph goes on for a while',
+  'Paragraphs of ordinary prose make the pages and a few of them together fill each page of the document',
+];
+const plainDoc = (engine: 'luatex' | 'pdftex'): string =>
+  `% !TeX program = ${engine}\n\\centerline{\\bf A plain document}\\medskip\n` +
+  Array.from({ length: 36 }, (_, i) => `${PLAIN_WORDS.map((_, k) => PLAIN_WORDS[(i + k) % PLAIN_WORDS.length]).join('.\n')}.\n`).join('\n') +
+  '\\bye\n';
 const KEYS = Number(process.argv[3] ?? 120);
 const GAP = Number(process.argv[4] ?? 300);
 
@@ -87,9 +99,9 @@ async function main(): Promise<void> {
   const userData = path.join(tmp, 'user-data');
   const project = path.join(tmp, which);
   const source = which === 'book' ? 'corpus/.cache/book-300' : which === 'fontspec' ? 'corpus/fontspec' : 'corpus/article';
-  if (which === 'one') {
+  if (which === 'one' || which === 'plain-lua' || which === 'plain-pdf') {
     await mkdir(project, { recursive: true });
-    await writeFile(path.join(project, 'main.tex'), ONE_PAGE);
+    await writeFile(path.join(project, 'main.tex'), which === 'one' ? ONE_PAGE : plainDoc(which === 'plain-lua' ? 'luatex' : 'pdftex'));
   } else await cp(path.join(REPO, source), project, { recursive: true });
   if (which === 'article-lua') {
     const main = path.join(project, 'main.tex');
@@ -136,6 +148,7 @@ async function main(): Promise<void> {
       waitUntil(what, async () => (await p.getByTestId('status-phase').getAttribute('data-phase')) === 'settled', timeout);
     await waitUntil('editor', async () => (await p.locator('[data-testid="editor-tab"][aria-selected="true"]').count()) > 0, 120_000);
     await settled('first typeset');
+    const coreAfterOpen = await coreMemory(app);
     await keepMetrics();
 
     const viewerState = (): Promise<string> =>
@@ -268,6 +281,8 @@ async function main(): Promise<void> {
       deletes: { n: deletes.length, p50: r1(pct(deletes, 50)), p95: r1(pct(deletes, 95)), worst: r1(Math.max(...deletes)) },
       viewer: vsum,
       glyphs: glyphResults,
+      // The core's working set in MB (Electron's app metrics): after the first typeset, at the end, and its peak.
+      coreMB: { afterOpen: coreAfterOpen.now, end: (await coreMemory(app)).now, peak: (await coreMemory(app)).peak },
       load: os.loadavg().map(r1),
       cpus: os.cpus().length,
     };
@@ -280,6 +295,11 @@ async function main(): Promise<void> {
     if (process.env.MEASURE_KEEP) await cp(traceFile, process.env.MEASURE_KEEP).catch(() => undefined);
     await rm(tmp, { recursive: true, force: true });
   }
+}
+
+async function coreMemory(app: App): Promise<{ now: number; peak: number }> {
+  const m = (await app.metrics()).find((x) => x.name === 'TeXforge Core');
+  return { now: m ? Math.round(m.workingSetKB / 1024) : NaN, peak: m ? Math.round(m.peakKB / 1024) : NaN };
 }
 
 interface Latency {

@@ -1,0 +1,238 @@
+/**
+ * One document typeset for the MCP server (docs/23-mcp.md §3): a core session on the project
+ * folder, without a window, and what a client keeps of its messages: the pages and their shared
+ * objects, the sync records, the diagnostics, the status, the structure. The session reads the
+ * project from disk; the server tells it which files to look at again before each answer
+ * (`Session.diskChanged`), so that an answer is about the files as they are now.
+ */
+
+import { createSession, sync as syncSearch, type Session, type SessionResources } from '@texforge/core';
+import { assemblePage, MissingObjectError, ResourceStore, type PdfObjectsOutput } from '@texforge/preview';
+import type { BuildSettings, Diagnostic, DocumentEngine, FileId, Page, PdfObject, SessionMessage, Status, Structure } from '@texforge/protocol';
+
+export interface DocOptions {
+  root: string;
+  main: FileId;
+  engine: DocumentEngine;
+  build: BuildSettings;
+  resources: SessionResources;
+  /** The session's cache folder: TeXforge's own (never the project). */
+  cacheDir: string;
+  log?: (line: string) => void;
+}
+
+export type Outcome = 'settled' | 'failed' | 'timeout' | 'cancelled';
+
+interface SyncPage {
+  epoch: number;
+  records: Float32Array;
+  files: FileId[];
+}
+
+const abortable = (signal: AbortSignal): Promise<'cancelled'> => new Promise((r) => (signal.aborted ? r('cancelled') : signal.addEventListener('abort', () => r('cancelled'), { once: true })));
+
+/** How long a run's end is watched for another run beginning at once (ms). */
+export const REST_GRACE_MS = 250;
+
+export class DocSession {
+  readonly options: DocOptions;
+  readonly session: Session;
+  readonly pages = new Map<number, Page>();
+  readonly syncs = new Map<number, SyncPage>();
+  readonly #objects = new ResourceStore();
+  epoch = 0;
+  total: number | undefined;
+  status: Status | null = null;
+  diagnostics: Diagnostic[] = [];
+  structure: Structure | null = null;
+  /** A run has ended (settled or failed) at least once. */
+  ended = false;
+  readonly opened = performance.now();
+  #statusWaiters: Array<(s: Status) => void> = [];
+  #resourceWaiters: Array<(objects: PdfObject[]) => void> = [];
+  #disposed = false;
+
+  constructor(o: DocOptions) {
+    this.options = o;
+    this.session = createSession(
+      { emit: (m) => this.#receive(m), cacheDir: o.cacheDir },
+      // TikZ's figures are made before the run goes on, as `tf` does: a settled page has its pictures.
+      { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 } },
+    );
+    this.session.receive({ type: 'open', root: o.root, main: o.main, engine: o.engine, settings: o.build });
+  }
+
+  get key(): string {
+    return docKey(this.options.main, this.options.engine, this.options.build);
+  }
+
+  #receive(m: SessionMessage): void {
+    if (this.#disposed) return;
+    switch (m.type) {
+      case 'page':
+        this.pages.set(m.index, m);
+        break;
+      case 'resources': {
+        const pdf = m.objects.filter((o) => o.num >= 0);
+        if (pdf.length > 0) this.#objects.add(m.epoch, pdf);
+        for (const w of this.#resourceWaiters.splice(0)) w(m.objects);
+        break;
+      }
+      case 'invalidated':
+        this.epoch = Math.max(this.epoch, m.epoch);
+        if (m.total !== undefined) this.#truncate(m.total);
+        break;
+      case 'sync':
+        this.syncs.set(m.index, { epoch: m.epoch, records: m.records, files: m.files });
+        break;
+      case 'diagnostics':
+        // `from`: every diagnostic at or after this position in run order is replaced (0: all)
+        this.diagnostics = m.from === 0 ? [...m.items] : [...this.diagnostics.filter((d) => d.order !== undefined && d.order < m.from), ...m.items];
+        break;
+      case 'status':
+        this.status = m;
+        this.epoch = Math.max(this.epoch, m.epoch);
+        if (m.total !== undefined && (m.phase === 'settled' || m.phase === 'failed')) this.#truncate(m.total);
+        if (m.phase === 'settled' || m.phase === 'failed') this.ended = true;
+        for (const w of this.#statusWaiters.splice(0)) w(m);
+        break;
+      case 'structure':
+        this.structure = m;
+        break;
+      default:
+        break;
+    }
+  }
+
+  #truncate(total: number): void {
+    this.total = total;
+    for (const i of [...this.pages.keys()]) if (i >= total) this.pages.delete(i);
+    for (const i of [...this.syncs.keys()]) if (i >= total) this.syncs.delete(i);
+  }
+
+  /** Project files that may have changed on disk: those the document read are looked at again. How many differed. */
+  filesChanged(files: readonly FileId[]): number {
+    if (this.#disposed || files.length === 0) return 0;
+    try {
+      return this.session.diskChanged(files);
+    } catch (e) {
+      this.options.log?.(`diskChanged: ${(e as Error).message}`);
+      return 0;
+    }
+  }
+
+  /** The phase now: still working, or at rest after a run. */
+  get busy(): boolean {
+    const p = this.status?.phase;
+    return !this.ended || p === undefined || p === 'booting' || p === 'typesetting' || p === 'settling' || p === 'installing';
+  }
+
+  /**
+   * Waits until a run has ended: the next `settled` or `failed` when `changed` (a change was just
+   * made) or the session is busy, else at once.
+   */
+  async rest(changed: boolean, timeoutMs: number, signal: AbortSignal): Promise<Outcome> {
+    if (!changed && !this.busy) return this.status?.phase === 'failed' ? 'failed' : 'settled';
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let grace: ReturnType<typeof setTimeout> | null = null;
+    let waiter: ((s: Status) => void) | null = null;
+    const ended = new Promise<Outcome>((resolve) => {
+      // A run that ends may be one begun before the change reached the session (a change sent
+      // while the session was still preparing): if another run starts at once, wait for it too.
+      waiter = (s: Status) => {
+        if (grace) clearTimeout(grace);
+        grace = null;
+        this.#statusWaiters.push(waiter!);
+        if (s.phase === 'settled' || s.phase === 'failed') grace = setTimeout(() => resolve(s.phase as Outcome), REST_GRACE_MS);
+      };
+      this.#statusWaiters.push(waiter);
+    });
+    const timeout = new Promise<Outcome>((r) => (timer = setTimeout(() => r('timeout'), timeoutMs)));
+    try {
+      return await Promise.race([ended, timeout, abortable(signal)]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (grace) clearTimeout(grace);
+      this.#statusWaiters = this.#statusWaiters.filter((w) => w !== waiter);
+    }
+  }
+
+  /** The page count now: the session's total, else the pages held. */
+  get pageCount(): number {
+    return this.total ?? this.status?.total ?? this.pages.size;
+  }
+
+  /** Page `index` (0-based) as a PDF of its own, or as the PDF the session sent whole. */
+  async pagePdf(index: number): Promise<{ pdf: Uint8Array; pageInFile: number; page: Page }> {
+    const page = this.pages.get(index);
+    if (!page) throw new Error(`page ${index + 1} is not typeset (the document has ${this.pageCount} pages)`);
+    const o = page.output;
+    if (o.kind === 'pdf-file') return { pdf: o.bytes, pageInFile: o.pageInFile, page };
+    if (o.kind !== 'pdf-objects') throw new Error(`page ${index + 1} is not a PDF page`);
+    const out = o as PdfObjectsOutput;
+    const missing = out.needs.filter((n) => !this.#objects.resolve(n, page.epoch));
+    if (missing.length > 0) await this.#fetch(missing, page.epoch);
+    try {
+      return { pdf: assemblePage(out, (n) => this.#objects.resolve(n, page.epoch)).bytes, pageInFile: 0, page };
+    } catch (e) {
+      if (e instanceof MissingObjectError) throw new Error(`page ${index + 1} cannot be drawn yet (an object it needs has not come); typeset again`);
+      throw e;
+    }
+  }
+
+  /** Asks the session for objects (shared PDF objects, or logs below zero) and waits for them, up to 5 s. */
+  async #fetch(nums: number[], epoch: number | null): Promise<PdfObject[]> {
+    const want = new Set(nums);
+    const got: PdfObject[] = [];
+    const done = new Promise<void>((resolve) => {
+      const w = (objects: PdfObject[]): void => {
+        for (const o of objects) if (want.delete(o.num)) got.push(o);
+        // a number the session does not know is left out of its reply: one reply answers all it can
+        if (want.size === 0 || epoch === null || nums.every((n) => !want.has(n) || this.#objects.resolve(n, epoch))) resolve();
+        else this.#resourceWaiters.push(w);
+      };
+      this.#resourceWaiters.push(w);
+    });
+    this.session.receive({ type: 'resource', objects: nums });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    await Promise.race([done, new Promise<void>((r) => (timer = setTimeout(r, 5000)))]);
+    if (timer) clearTimeout(timer);
+    return got;
+  }
+
+  /** A log by its number (core session/logs.ts): -1 the index, -2 the terminal, -3 the engine log. */
+  async log(num: number): Promise<string | null> {
+    const got = await this.#fetch([num], null);
+    const o = got.find((x) => x.num === num);
+    return o ? new TextDecoder().decode(o.bytes) : null;
+  }
+
+  /** Where a source line was typeset: SyncTeX forward search over the pages held. */
+  forward(file: FileId, line: number): Array<{ page: number; rect: [number, number, number, number] }> {
+    const pages = [...this.syncs].filter(([i]) => i < this.pageCount).sort((a, b) => a[0] - b[0]).map(([index, s]) => ({ index, records: s.records, files: s.files }));
+    return syncSearch.forwardSearch(pages, file, line).map((h) => ({ page: h.page, rect: h.rect }));
+  }
+
+  /** The source line typeset at a point of a page: SyncTeX inverse search. */
+  inverse(page: number, x: number, y: number): { file: string; line: number } | null {
+    const s = this.syncs.get(page);
+    if (!s) return null;
+    return syncSearch.inverseSearch({ index: page, records: s.records, files: s.files }, x, y);
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    for (const w of this.#resourceWaiters.splice(0)) w([]);
+    try {
+      this.session.dispose();
+    } catch {
+      // gone already
+    }
+  }
+}
+
+/** What makes a document's session the same one: its file, engine and build settings. */
+export function docKey(main: FileId, engine: DocumentEngine, build: BuildSettings): string {
+  return JSON.stringify([main, engine, build]);
+}

@@ -9,10 +9,12 @@ compiled to WebAssembly and run incrementally: after each keystroke the
 engine is rewound to a checkpoint just before the changed line and run
 forward again, so what is shown is exactly what a clean build would show.
 
-**Status:** 0.7.4. Built and tested on macOS (Apple silicon), with pdfLaTeX,
-LuaLaTeX, XeLaTeX, and LaTeX through dvips. Signed and notarised disk images
-are attached to the GitHub release,
-<https://github.com/jmckalex/TeXforge/releases/tag/v0.7.4>. The project's
+**Status:** 0.8.0. Built and tested on macOS (Apple silicon), with pdfLaTeX,
+LuaLaTeX, XeLaTeX, LaTeX through dvips, plain TeX and plain LuaTeX, and
+ConTeXt, all typeset live as you type; MetaPost, Metafont and PostScript
+files are edited with a live preview. Signed and notarised disk images are
+attached to the GitHub release,
+<https://github.com/jmckalex/TeXforge/releases/tag/v0.8.0>. The project's
 page, with a film of it at work and the documentation, is
 <https://jmckalex.org/software/TeXforge/>.
 

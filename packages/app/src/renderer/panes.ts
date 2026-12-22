@@ -14,7 +14,7 @@
 
 import type { Definition, Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
-import type { FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
+import type { EditorMenuTarget, FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 import type { BibOutlineRow } from './bib-outline-order.ts';
@@ -65,8 +65,21 @@ export interface EditorHost {
   addPackage?(pkg: string): Promise<PackageAdded>;
   /** The problems an open `.bib` file's checks found (editor bib/watch.ts), all of them each time: the Problems list shows them. */
   bibProblems?(file: FileId, items: Diagnostic[]): void;
+  /** ChkTeX's warnings on a TeX file (editor lint/watch.ts), all of them each time: Problems lists them in a group of their own. */
+  lintProblems?(file: FileId, items: Diagnostic[]): void;
   /** Open a project file at a 1-based line (a "cited here" mark's place in a `.bib` file). */
   openAt?(file: FileId, line: number): void;
+  /**
+   * A right click in the editor on a package or class name, a label or a citation key (editor
+   * context-menu.ts): main's menu (main/editor-menu.ts), then what was chosen. `place` puts the
+   * cursor on the clicked key first; false if the text changed meanwhile.
+   */
+  contextMenu?(target: EditorMenuTarget & { from: number; to: number }, place: () => boolean): void;
+  /**
+   * Open a file of the TeX installation in a read-only tab, at a 1-based line: a file name as
+   * kpsewhich takes it (`amsmath.sty`) or its path in its tree (shell.ts `openInstallationFile`).
+   */
+  openInstallationFile?(what: string, line?: number): void;
 }
 
 /** What `EditorHost.addPackage` did: added the line (and where), found it loaded, or why not. */
@@ -192,8 +205,24 @@ export interface EditorPane {
   setTabReindents(on: boolean): void;
   /** The checks of `.bib` files (`bib.checks`) and their hints (`bib.hints`). */
   setBibChecks?(on: boolean, hints: boolean): void;
+  /** The lint (`lint.chktex`), and what else decides its warnings (`lint.warnings`: a change checks again). */
+  setLint?(on: boolean, key?: string): void;
+  /** The language of the TeX files: ConTeXt's for a document typeset with ConTeXt, else LaTeX's. */
+  setTexLanguage?(language: 'latex' | 'context'): void;
   /** The fixes of a `.bib` file's problem listed in Problems, against the text now (editor bib/watch.ts); empty when it is gone. */
   bibFixes?(d: Diagnostic): QuickFix[];
+  /** The fix of a ChkTeX warning listed in Problems, against the text now (editor lint/watch.ts); empty when it has none. */
+  lintFixes?(d: Diagnostic): QuickFix[];
+  /**
+   * Open a file of the TeX installation, as main read it, in a read-only tab and show it, at a
+   * 1-based line (docs/11 §5h). It is none of the buffers: not `active`, not in `tabs()` or
+   * `buffers()`, never sent, saved, linted or typeset. `key` is its real path.
+   */
+  openReadOnly?(file: { key: string; name: string; shown: string; text: string }, line?: number): boolean;
+  /** The read-only tab on screen (then `active` is null), or null. */
+  readOnlyShown?(): { key: string; name: string; shown: string } | null;
+  /** The read-only tabs' keys, in tab order (`close` closes one). */
+  readOnlyTabs?(): string[];
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;

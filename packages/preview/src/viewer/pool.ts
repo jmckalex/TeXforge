@@ -6,6 +6,11 @@
  *
  * The pool only carries messages; the controller decides what to send. A worker that dies is
  * replaced and the controller is told, to send it its resources and pages again.
+ *
+ * Messages wait in the pool until their worker says it is ready: a module worker that is still
+ * loading MuPDF (top-level await) has no message handler yet, and a message posted then is lost.
+ * The project window's preview never posted that early (its workers start long before the first
+ * page); the documentation window gives a new viewer a whole manual at once.
  */
 import type { FromWorker, ToWorker } from '../worker/messages.ts';
 
@@ -40,6 +45,8 @@ export class WorkerPool implements RasterPool {
   readonly #url: string | URL;
   readonly #events: PoolEvents;
   readonly #workers: Worker[] = [];
+  /** Per worker: ready (its `ready` came), else the messages waiting for it. */
+  readonly #waiting: Array<Array<[ToWorker, Transferable[]]> | null> = [];
   #disposed = false;
 
   constructor(url: string | URL, size: number, events: PoolEvents) {
@@ -55,7 +62,9 @@ export class WorkerPool implements RasterPool {
 
   post(worker: number, m: ToWorker, transfer?: Transferable[]): void {
     if (this.#disposed) return;
-    this.#workers[worker]!.postMessage(m, transfer ?? []);
+    const waiting = this.#waiting[worker];
+    if (waiting) waiting.push([m, transfer ?? []]);
+    else this.#workers[worker]!.postMessage(m, transfer ?? []);
   }
 
   broadcast(m: ToWorker): void {
@@ -69,7 +78,15 @@ export class WorkerPool implements RasterPool {
 
   #spawn(i: number): Worker {
     const w = new Worker(this.#url, { type: 'module', name: `texforge-raster-${i}` });
-    w.onmessage = (ev: MessageEvent<FromWorker>) => this.#events.message(ev.data, i);
+    this.#waiting[i] = [];
+    w.onmessage = (ev: MessageEvent<FromWorker>) => {
+      if (ev.data?.type === 'ready' && this.#workers[i] === w) {
+        const waiting = this.#waiting[i] ?? [];
+        this.#waiting[i] = null;
+        for (const [m, t] of waiting) w.postMessage(m, t);
+      }
+      this.#events.message(ev.data, i);
+    };
     const die = (reason: string): void => {
       if (this.#disposed || this.#workers[i] !== w) return;
       w.terminate();

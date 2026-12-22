@@ -140,7 +140,17 @@ export interface EngineEvents {
 
 // ---------------------------------------------------------------- the engine as the core drives it
 
-export type EngineKind = 'pdftex' | 'luatex' | 'xetex';
+/**
+ * The engine kinds. `luametatex` is ConTeXt LMTX's (docs/20-context.md): it runs whole, never under
+ * the conductor, and the TeX trees are opened for it as for LuaTeX (core host/context-var.ts).
+ */
+export type EngineKind = 'pdftex' | 'luatex' | 'xetex' | 'luametatex';
+/**
+ * An engine build: `tf<build>.{mjs,wasm}`. Each kind has its own; LuaTeX has two, `luatex` and
+ * `luahbtex` (LuaHBTeX: LuaTeX with HarfBuzz, TeX Live's engine for `lualatex`), which are the same
+ * kind to everything but the module loaded.
+ */
+export type EngineBuild = EngineKind | 'luahbtex';
 export type RunStatus = 'yield' | 'end';
 export type YieldReason = 'count' | 'page' | 'line' | 'end';
 

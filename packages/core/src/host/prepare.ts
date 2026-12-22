@@ -32,18 +32,20 @@ import { Worker } from 'node:worker_threads';
 import type { FormatCache, FormatResult } from './format.ts';
 import { engineBuildId, formatKey, formatRecipe } from './format.ts';
 import { hereFile } from './locate.ts';
-import type { CacheMiss, FaceRequest } from './luatex-var.ts';
+import { takeLock } from './prepare-lock.ts';
+import type { CacheMiss, FaceRequest, LuaFormat } from './luatex-var.ts';
 import type { SessionResources } from './resources.ts';
 import type { FormatKind, TexTree } from './tree.ts';
-import { formatEngine } from './tree.ts';
+import { formatBuild } from './tree.ts';
 
 export type { FaceRequest } from './luatex-var.ts';
 
 export type PrepareRequest =
   | { job: 'format'; resources: SessionResources; prefer: 'auto' | 'builtin'; kind: FormatKind; key: string | null; cacheDir: string }
-  | { job: 'luaseed'; resources: SessionResources; prefer: 'auto' | 'builtin'; dir: string | null; refresh: boolean | null; now: number; cacheDir: string }
-  | { job: 'luaface'; resources: SessionResources; prefer: 'auto' | 'builtin'; dir: string; faces: FaceRequest[]; now: number; cacheDir: string }
-  | { job: 'xeseed'; resources: SessionResources; prefer: 'auto' | 'builtin' };
+  | { job: 'luaseed'; resources: SessionResources; prefer: 'auto' | 'builtin'; dir: string | null; refresh: boolean | null; now: number; cacheDir: string; format: LuaFormat }
+  | { job: 'luaface'; resources: SessionResources; prefer: 'auto' | 'builtin'; dir: string; faces: FaceRequest[]; now: number; cacheDir: string; format: LuaFormat }
+  | { job: 'xeseed'; resources: SessionResources; prefer: 'auto' | 'builtin' }
+  | { job: 'context'; resources: SessionResources; prefer: 'auto' | 'builtin'; dir: string };
 
 /** What a worker posts while it works. */
 export type PrepareProgress = { type: 'alias'; id: string } | { type: 'miss'; miss: CacheMiss };
@@ -105,6 +107,20 @@ interface Job {
   run?: () => Promise<PrepareOutcome>;
   /** Ids it is known by besides `id` (a background format's key, once the worker has found it). */
   aliases: Set<string>;
+  /** Releases the lock between processes (prepare-lock.ts) once taken; set while it is held. */
+  unlock?: () => void;
+  /** Waiting for another process's lock (or stopped meanwhile: preempt). */
+  waiting?: boolean;
+}
+
+/**
+ * What a job makes, for the lock between processes (prepare-lock.ts): a format of a kind, or
+ * LuaLaTeX's, XeTeX's or ConTeXt's caches; coarse (a format's kind, not its key, which a
+ * background job finds only in its worker), so that the window's ahead-of-time job and a server's
+ * session's job for the same format wait for each other.
+ */
+export function lockName(req: PrepareRequest): string {
+  return req.job === 'format' ? `format-${req.kind}` : req.job === 'luaface' ? 'luaseed' : req.job;
 }
 
 /** Workers at once: one on a computer with less than 12 GB (memory as one build needs), else two. */
@@ -126,6 +142,8 @@ function newJob(id: string, req: PrepareRequest, background: boolean): Job {
 
 function finish(j: Job, o: PrepareOutcome): void {
   if (j.background) queuedAt = performance.now();
+  j.unlock?.();
+  delete j.unlock;
   running.delete(j);
   jobs.delete(j.id);
   for (const a of j.aliases) if (jobs.get(a) === j) jobs.delete(a);
@@ -136,6 +154,26 @@ function finish(j: Job, o: PrepareOutcome): void {
 
 function start(j: Job, file: string): void {
   running.add(j);
+  if (j.unlock) {
+    launch(j, file);
+    return;
+  }
+  // first the lock between processes: another TeXforge making the same thing is waited for
+  j.waiting = true;
+  void takeLock(j.req.resources.dataDir, lockName(j.req)).then((unlock) => {
+    const live = j.waiting && running.has(j);
+    j.waiting = false;
+    if (!live) {
+      // stopped meanwhile (preempted, or every job forgotten)
+      unlock();
+      return;
+    }
+    j.unlock = unlock;
+    launch(j, file);
+  });
+}
+
+function launch(j: Job, file: string): void {
   if (j.run) {
     // Made in this thread's way (XeTeX's font list has a worker and a registry of its own: xetex-seed.ts).
     const t0 = performance.now();
@@ -185,11 +223,14 @@ function start(j: Job, file: string): void {
 /** Stop a background job to make room (a computer with little memory): it goes back to the front of the queue. */
 function preempt(j: Job): void {
   const w = j.worker;
-  if (!w) return;
+  if (!w && !j.waiting) return;
   j.worker = null;
+  j.waiting = false;
+  j.unlock?.();
+  delete j.unlock;
   running.delete(j);
   queue.unshift(j);
-  void w.terminate();
+  if (w) void w.terminate();
 }
 
 /**
@@ -295,7 +336,7 @@ export function prepareAhead(o: { resources: SessionResources; prefer?: 'auto' |
     if (known) return known.promise;
     const req: PrepareRequest =
       item === 'luaseed'
-        ? { job: 'luaseed', resources: o.resources, prefer, dir: null, refresh: null, now: o.now ?? 1735732800, cacheDir }
+        ? { job: 'luaseed', resources: o.resources, prefer, dir: null, refresh: null, now: o.now ?? 1735732800, cacheDir, format: 'lualatex' }
         : item === 'xeseed'
           ? { job: 'xeseed', resources: o.resources, prefer }
           : { job: 'format', resources: o.resources, prefer, kind: item, key: null, cacheDir };
@@ -339,7 +380,7 @@ export class PrepareFailed extends Error {
  */
 export function prepareFormat(o: { tree: TexTree; kind: FormatKind; cache: FormatCache; resources: SessionResources }): Promise<FormatResult> | null {
   const recipe = formatRecipe(o.kind);
-  const key = formatKey(o.tree, recipe, engineBuildId(o.resources.engineDir, formatEngine(o.kind)));
+  const key = formatKey(o.tree, recipe, engineBuildId(o.resources.engineDir, formatBuild(o.kind)));
   const p = sessionJob(`format:${key}`, { job: 'format', resources: o.resources, prefer: o.tree.kind === 'builtin' ? 'builtin' : 'auto', kind: o.kind, key, cacheDir: o.cache.dir });
   if (!p) return null;
   return p.then((r) => {
@@ -352,13 +393,13 @@ export function prepareFormat(o: { tree: TexTree; kind: FormatKind; cache: Forma
 }
 
 /**
- * LuaLaTeX's cache tree `dir` for `tree` (lualatex's format mounted and in `cache`), seeded or
- * brought up to date in a worker (luatex-var.ts `LuaVarSeed`); `onMiss` hears each cache file the
- * seeding run builds. Null when there is no worker. Rejects with PrepareFailed.
+ * A LuaTeX cache tree `dir` for `tree` (the format of `format`, default lualatex, mounted and in
+ * `cache`), seeded or brought up to date in a worker (luatex-var.ts `LuaVarSeed`); `onMiss` hears
+ * each cache file the seeding run builds. Null when there is no worker. Rejects with PrepareFailed.
  */
-export function prepareLuaSeed(o: { tree: TexTree; dir: string; refresh: boolean; now: number; resources: SessionResources; cacheDir: string; onMiss?: (m: CacheMiss) => void }): Promise<PrepareOutcome> | null {
+export function prepareLuaSeed(o: { tree: TexTree; dir: string; refresh: boolean; now: number; resources: SessionResources; cacheDir: string; onMiss?: (m: CacheMiss) => void; format?: LuaFormat }): Promise<PrepareOutcome> | null {
   const listen = o.onMiss ? (p: PrepareProgress) => p.type === 'miss' && o.onMiss!(p.miss) : undefined;
-  const p = sessionJob(`luaseed:${o.dir}`, { job: 'luaseed', resources: o.resources, prefer: o.tree.kind === 'builtin' ? 'builtin' : 'auto', dir: o.dir, refresh: o.refresh, now: o.now, cacheDir: o.cacheDir }, listen);
+  const p = sessionJob(`luaseed:${o.dir}`, { job: 'luaseed', resources: o.resources, prefer: o.tree.kind === 'builtin' ? 'builtin' : 'auto', dir: o.dir, refresh: o.refresh, now: o.now, cacheDir: o.cacheDir, format: o.format ?? 'lualatex' }, listen);
   if (!p) return null;
   return p.then((r) => {
     if (r.ok) return r;
@@ -367,13 +408,13 @@ export function prepareLuaSeed(o: { tree: TexTree; dir: string; refresh: boolean
 }
 
 /**
- * The caches of faces a LuaLaTeX run is about to build (conductor/face-work.ts), made in a
- * worker in the cache tree `dir`. Null when there is no worker. Resolves with the faces whose
- * cache file is there now; rejects with PrepareFailed.
+ * The caches of faces a LuaLaTeX (or plain LuaTeX: `format`) run is about to build
+ * (conductor/face-work.ts), made in a worker in the cache tree `dir`. Null when there is no
+ * worker. Resolves with the faces whose cache file is there now; rejects with PrepareFailed.
  */
-export function prepareLuaFaces(o: { tree: TexTree; dir: string; faces: FaceRequest[]; now: number; resources: SessionResources; cacheDir: string }): Promise<string[]> | null {
+export function prepareLuaFaces(o: { tree: TexTree; dir: string; faces: FaceRequest[]; now: number; resources: SessionResources; cacheDir: string; format?: LuaFormat }): Promise<string[]> | null {
   const id = `luaface:${o.dir}:${o.faces.map((f) => f.face).join(',')}`;
-  const p = sessionJob(id, { job: 'luaface', resources: o.resources, prefer: o.tree.kind === 'builtin' ? 'builtin' : 'auto', dir: o.dir, faces: o.faces, now: o.now, cacheDir: o.cacheDir });
+  const p = sessionJob(id, { job: 'luaface', resources: o.resources, prefer: o.tree.kind === 'builtin' ? 'builtin' : 'auto', dir: o.dir, faces: o.faces, now: o.now, cacheDir: o.cacheDir, format: o.format ?? 'lualatex' });
   if (!p) return null;
   return p.then((r) => {
     if (r.ok) return r.made ?? [];
@@ -381,9 +422,26 @@ export function prepareLuaFaces(o: { tree: TexTree; dir: string; faces: FaceRequ
   });
 }
 
+/**
+ * ConTeXt LMTX's cache tree `dir` for `tree` (context-var.ts: the file database and the format),
+ * made in a worker. Null when there is no worker. Rejects with PrepareFailed.
+ */
+export function prepareContext(o: { tree: TexTree; dir: string; resources: SessionResources }): Promise<PrepareOutcome> | null {
+  const p = sessionJob(`context:${o.dir}`, { job: 'context', resources: o.resources, prefer: o.tree.kind === 'builtin' ? 'builtin' : 'auto', dir: o.dir });
+  if (!p) return null;
+  return p.then((r) => {
+    if (r.ok) return r;
+    throw new PrepareFailed(r);
+  });
+}
+
 /** Forget every job (tests). Running workers are stopped. */
 export function resetPreparation(): void {
-  for (const j of running) void j.worker?.terminate();
+  for (const j of running) {
+    void j.worker?.terminate();
+    j.waiting = false;
+    j.unlock?.();
+  }
   running.clear();
   queue.length = 0;
   jobs.clear();

@@ -1,0 +1,14 @@
+{
+ "stdout": [
+  "Warning\t8\t3\t25\t1\tWrong length of dash may have been used.",
+  "Warning\t11\t3\t27\t3\tYou should use \\ldots to achieve an ellipsis.",
+  "Warning\t12\t3\t28\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t46\t3\t35\t3\tUse \\( ... \\) instead of $ ... $.",
+  "Warning\t45\t3\t48\t5\tUse \\[ ... \\] instead of $$ ... $$.",
+  "Warning\t30\t4\t33\t2\tMultiple spaces detected in input.",
+  "Warning\t30\t4\t38\t2\tMultiple spaces detected in input.",
+  "Warning\t32\t5\t36\t1\tUse ` to begin quotation, not '."
+ ],
+ "stderr": [],
+ "exit": 2
+}

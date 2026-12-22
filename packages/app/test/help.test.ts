@@ -227,9 +227,11 @@ describe('the help and the code agree', () => {
         }
         expect(accepted(d.path, 'no-such-value'), `${d.path} refuses other values`).toBe(false);
       } else if ('text' in c) {
-        expect(accepted(d.path, 'Menlo'), `${d.path} = Menlo`).toBe(true);
-        expect(accepted(d.path, 'x'.repeat(c.maxLength)), `${d.path}: ${c.maxLength} characters`).toBe(true);
-        expect(accepted(d.path, 'x'.repeat(c.maxLength + 1)), `${d.path}: ${c.maxLength + 1} characters`).toBe(false);
+        const unit = c.sample ?? 'x';
+        const fill = (n: number): string => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+        expect(accepted(d.path, c.sample ?? 'Menlo'), `${d.path} = ${c.sample ?? 'Menlo'}`).toBe(true);
+        expect(accepted(d.path, fill(c.maxLength)), `${d.path}: ${c.maxLength} characters`).toBe(true);
+        expect(accepted(d.path, fill(c.maxLength + 1)), `${d.path}: ${c.maxLength + 1} characters`).toBe(false);
         for (const ch of c.refuses) expect(accepted(d.path, `a${ch}b`), `${d.path} refuses ${ch}`).toBe(false);
         expect(accepted(d.path, 42), `${d.path} refuses a number`).toBe(false);
       } else {

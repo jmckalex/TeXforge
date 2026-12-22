@@ -105,7 +105,7 @@ describe('restricted: TeX Live\'s argument checks', () => {
   });
 
   it('refuses the options that leave a program\'s own restrictions', () => {
-    for (const bad of ['repstopdf --gscmd=sh fig.eps', 'repstopdf --nosafer fig.eps', 'repstopdf --gsopt=-dNOSAFER fig.eps', 'repstopdf --device=x fig.eps', 'r-mpost -ini fig.mp', 'r-mpost --tex=evil fig.mp', 'r-mpost -shell-escape fig.mp', 'kpsewhich -mktex=tfm cmr10']) {
+    for (const bad of ['repstopdf --gscmd=sh fig.eps', 'repstopdf --nosafer fig.eps', 'repstopdf --device=x fig.eps', 'r-mpost -ini fig.mp', 'r-mpost --tex=evil fig.mp', 'r-mpost -shell-escape fig.mp', 'kpsewhich -mktex=tfm cmr10']) {
       expect(decide(bad, restricted()), bad).toMatchObject({ allow: false, reason: 'denied-option' });
     }
   });

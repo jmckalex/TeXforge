@@ -137,8 +137,9 @@ function valuesOf(arg: string): string[] {
  * `-opt`, `--opt`, `-opt=…`, `--opt=…`.
  */
 export const DENIED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
-  // epstopdf's restricted mode forbids these itself (epstopdf.pl, "Option forbidden in restricted mode").
-  repstopdf: ['gscmd', 'gsopt', 'gsopts', 'nosafer', 'device', 'debug'],
+  // epstopdf's restricted mode forbids these itself (epstopdf.pl, "Option forbidden in restricted
+  // mode"); a --gsopt is checked against its list of safe Ghostscript options (shell/epstopdf.ts).
+  repstopdf: ['gscmd', 'nosafer', 'device'],
   // r-mpost is mpost --restricted: no -ini, no other TeX, no shell escape.
   'r-mpost': ['ini', 'tex', 'shell-escape', 'enable-write18', 'shell-restricted', 'debug'],
   // mktex would start programs and write into a tree; kpsewhich is answered by the tree service.
@@ -194,11 +195,13 @@ export function decide(command: string, policy: ShellEscapePolicy): Verdict {
 
 /**
  * How a permitted command runs (docs/10 §6): in wasm, by the tree service, built in (latexminted,
- * answered by codehl; docs/17 §2), or natively.
+ * answered by codehl, docs/17 §2; extractbb; repstopdf and epstopdf with TeXforge's Ghostscript,
+ * when `eps`: shell/epstopdf.ts), or natively.
  */
-export function runnerFor(name: string, wasmHas: (n: 'bibtex' | 'makeindex') => boolean): Runner {
+export function runnerFor(name: string, wasmHas: (n: 'bibtex' | 'makeindex') => boolean, eps = false): Runner {
   if ((name === 'bibtex' || name === 'makeindex') && wasmHas(name)) return 'wasm';
   if (name === 'kpsewhich') return 'tree';
-  if (name === 'latexminted') return 'builtin';
+  if (name === 'latexminted' || name === 'extractbb') return 'builtin';
+  if ((name === 'repstopdf' || name === 'epstopdf') && eps) return 'builtin';
   return 'native';
 }

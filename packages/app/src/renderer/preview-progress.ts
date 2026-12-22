@@ -23,7 +23,7 @@
  * window is hidden. The pane's panel is preview/src/viewer/progress.ts.
  */
 
-import type { Diagnostic, EngineName, Status } from '@texforge/protocol';
+import type { Diagnostic, DocumentEngine as EngineName, Status } from '@texforge/protocol';
 import type { PagesShown, ProgressAction, ProgressView } from '@texforge/preview/pane';
 
 import type { CoreState } from '../shared/api.ts';

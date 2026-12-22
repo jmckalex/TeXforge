@@ -78,7 +78,7 @@ Not searched, and the panel says so: what TeX and its tools make, binary files, 
 
 ## Renaming a label or a citation key {#rename-key}
 
-Put the cursor on a label or a citation key, in its `\label`, a reference to it, a citation or its `.bib` entry, and choose [[Edit → Rename Label or Citation Key…]]. Type the new name: the dialog lists every place that will change, file by file with its line, before anything is changed.
+Put the cursor on a label or a citation key, in its `\label`, a reference to it, a citation or its `.bib` entry, and choose [[Edit → Rename Label or Citation Key…]]; or right-click the key and choose **Rename Label** or **Rename Citation Key** ([The right click](#editor-right-click)). Type the new name: the dialog lists every place that will change, file by file with its line, before anything is changed.
 
 ![Rename Label or Citation Key: the new name, and each place that will change in the document and its bibliography.](rename)
 
@@ -150,7 +150,7 @@ commands = ["fix"]
 | Key | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `[project] main` | a file name, relative to the folder | found by itself | The document the project opens with ([Getting started](#the-main-file)); another one shown in a tab is typeset in its place. If the file does not exist, a warning says so and the main file is found as if the key were absent. |
-| `[project] engine` | `"pdflatex"`, `"lualatex"`, `"xelatex"`, `"latex"`, `"pdftex"`, `"luatex"`, `"xetex"` | `% !TeX program` in the document, else `"pdftex"` for plain TeX, else `"xelatex"`, `"lualatex"` or `"latex"` for a preamble that needs it, else `"pdflatex"` | The engine and format for every document of the project without an entry under `[engines]` ([Engines](#which-engines)). |
+| `[project] engine` | `"pdflatex"`, `"lualatex"`, `"xelatex"`, `"latex"`, `"pdftex"`, `"luatex"`, `"xetex"`, `"context"` | `% !TeX program` in the document, else `"pdftex"` for plain TeX, else `"context"` for ConTeXt, else `"xelatex"`, `"lualatex"` or `"latex"` for a preamble that needs it, else `"pdflatex"` | The engine and format for every document of the project without an entry under `[engines]` ([Engines](#which-engines)). |
 | `[engines]` | a document’s path, in quotes, `=` one of the engines above | none | A document’s own engine, before `[project] engine` ([One engine per document](#engines-per-document)). |
 | `[wrap] mode` | `"fill"`, `"sentence"`, `"soft"` | `"fill"` | Hard wrap, filling lines to the column or one sentence per line, or soft wrap, which puts no line breaks in ([Wrapping: hard or soft](#wrap-modes)). `"off"`, the name soft wrap had before 0.7.2, is read as `"soft"`. |
 | `[wrap] column` | a whole number, 1 or more | `80` | The fill column, in characters (wide characters count as two), indentation included: where hard wrap breaks lines, and where soft wrap starts a new row on screen. |

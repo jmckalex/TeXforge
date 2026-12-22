@@ -22,3 +22,5 @@ export type { SavedTypesettingOptions } from './persist/saved-session.ts';
 export * as objects from './objects/index.ts';
 export * as dvips from './dvips/index.ts';
 export * as sync from './sync/index.ts';
+export * as graphics from './graphics/index.ts';
+export { createGraphicsSession, graphicsKind } from './graphics/index.ts';

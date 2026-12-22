@@ -35,9 +35,11 @@
  * face, and the scan is one C call, one uninterruptible slice. So the cache is filled before, by a
  * run of its own (`runXeSeed`: IniTeX on `\font\x="…"`, which makes XeTeX's font manager start
  * fontconfig), in a worker thread (xetex-seed.ts), so that no session of the core waits for it
- * but the one that needs it. A document run that still writes a cache file (a font folder that
- * changed while a session was open) is taken again from before the miss, as for luaotfload's
- * cache (`EngineHost.cacheInvalidation`).
+ * but the one that needs it. Only the filling writes the cache tree (`runXeSeed`, and
+ * `prepareXeVar`'s configuration); a document run sees it through `xeVarDisk`. A run that still
+ * writes a cache file (a font folder that changed while a session was open) writes it into the
+ * session's view, and is taken again from before the miss, as for luaotfload's cache
+ * (`EngineHost.cacheInvalidation`).
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -45,15 +47,18 @@ import path from 'node:path';
 import type { EngineFs } from '@texforge/protocol';
 import { Engine, TF_MODE_DEFAULT } from '@texforge/engine-wasm';
 import type { DiskSource, DiskStat, WritableDisk } from '../vfs/disk.ts';
-import { MemoryDisk, NodeDisk } from '../vfs/disk.ts';
+import { MemoryDisk, NodeDisk, OverlayDisk } from '../vfs/disk.ts';
 import { createHost } from '../vfs/host.ts';
 import { ICU_DATA_FILE } from './resources.ts';
 import type { SessionResources } from './resources.ts';
 import type { TexTree } from './tree.ts';
 import { texEnvironment } from './tree.ts';
 
-/** Bump when the layout or the configuration changes. */
-export const XETEX_VAR_VERSION = 1;
+/**
+ * Bump when the layout or the configuration changes. 2: a fresh directory, made only by the
+ * preparation (document runs write the cache tree only in their own session's view).
+ */
+export const XETEX_VAR_VERSION = 2;
 export const XETEX_VAR_MANIFEST = 'texforge-xetex-var.json';
 /** Under /v. */
 export const FONT_CACHE_DIR = 'fonts/cache';
@@ -285,9 +290,14 @@ export function fontconfigView(f: EngineFs): EngineFs {
   };
 }
 
-/** The cache tree for a directory, written through to disk; `onMiss` hears the first cache file looked for and not found. */
+/**
+ * The cache tree for a directory as a document's runs see it: read from disk, never written; what
+ * fontconfig writes in a run is kept in memory for the session (`OverlayDisk`), and the folder's
+ * cache is made in the tree by the next filling (`xeVarState` 'fonts-changed'). `onMiss` hears the
+ * first cache file looked for and not found.
+ */
 export function xeVarDisk(dir: string, onMiss: (() => void) | null = null): WritableDisk {
-  const base = new NodeDisk(dir, { writable: true });
+  const base = new OverlayDisk(new NodeDisk(dir));
   let heard = false;
   const miss = (rel: string) => {
     if (heard || !onMiss || !rel.startsWith(`${FONT_CACHE_DIR}/`) || !/\.cache-\d+$/.test(rel)) return;

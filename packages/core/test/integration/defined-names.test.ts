@@ -29,7 +29,7 @@ const engineDir = defaultResources().engineDir;
 const ENGINES: Array<{ name: EngineName; wasm: string }> = [
   { name: 'pdflatex', wasm: 'tfpdftex.wasm' },
   { name: 'xelatex', wasm: 'tfxetex.wasm' },
-  { name: 'lualatex', wasm: 'tfluatex.wasm' },
+  { name: 'lualatex', wasm: 'tfluahbtex.wasm' },
 ];
 
 const OWN = String.raw`\newcommand{\vect}[1]{\mathbf{#1}}

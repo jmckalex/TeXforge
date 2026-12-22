@@ -1,0 +1,96 @@
+% A made-up paper for the TikZ editor spikes. Its pictures go from what a subset parser reads
+% whole (1, 2) through what needs the typeset run to resolve (3) to what stays opaque (4).
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, calc, shapes.geometric, decorations.pathmorphing, matrix}
+\definecolor{ink}{RGB}{30,60,110}
+\colorlet{soft}{ink!18}
+\tikzset{
+  state/.style={draw=ink, fill=soft, rounded corners=2pt, minimum width=1.6cm, minimum height=7mm},
+  flow/.style={-{Stealth[length=5pt]}, thick, ink},
+}
+\newcommand{\tick}[2]{\draw (#1,-0.08) -- (#1,0.08) node[above, font=\scriptsize] {#2};}
+\begin{document}
+\section{Paths on a lattice}
+A walk on the lattice starts at the origin and takes unit steps. Figure~\ref{fig:basic}
+shows the pieces we use, and \eqref{eq:count} counts them.
+\begin{equation}\label{eq:count}
+  N(n) = \binom{2n}{n} - \binom{2n}{n+1}
+\end{equation}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[line cap=round]
+  % the frame and a diagonal
+  \draw[gray, very thin] (0,0) grid (4,3);
+  \draw[thick] (0,0) rectangle (4,3);
+  \draw[red, dashed] (0,0) -- (4,3);
+  \draw[blue, thick] (0.5,0.5) .. controls (1.5,2.5) and (2.5,0.2) .. (3.5,2.5);
+  \fill[ink] (2,1.5) circle (2pt); \draw[ink] (2,1.5) circle [radius=0.6];
+  \draw[->, thick] (4.5,0.5) -- ++(1,0) -- ++(0,1.5) -- +(-0.5,0.5);
+  \draw (30:1.2) -- (5.2,2.9) node[right] {$p_k$};
+  \node[draw, ellipse, inner sep=2pt] (lab) at (2,3.6) {a walk of length $2n$};
+  \draw[->] (lab.south) -- (2,3.05);
+\end{tikzpicture}
+\caption{The pieces.}\label{fig:basic}
+\end{figure}
+
+\section{A small machine}
+The machine of Figure~\ref{fig:machine} has three states.
+
+\begin{figure}[ht]
+\centering\small
+\begin{tikzpicture}[node distance=14mm and 22mm, >=Stealth]
+  \node[state] (idle) {idle};
+  \node[state, right=of idle] (busy) {busy $\lambda_1$};
+  \node[state, below=of busy] (done) {done};
+  \node[circle, draw, inner sep=1.5pt, left=8mm of idle] (start) {};
+  \draw[flow] (start) -- (idle);
+  \draw[flow] (idle) to[bend left=20] node[above] {$a$} (busy);
+  \draw[flow] (busy) to[bend left=20] node[below] {$b$} (idle);
+  \draw[flow] (busy) -- node[right] {$c$} (done);
+  \draw[flow] (done) -| (idle);
+  \path (idle) edge[flow, loop above] node {$\varepsilon$} (idle);
+\end{tikzpicture}
+\caption{The machine.}\label{fig:machine}
+\end{figure}
+
+\section{Shifted copies}
+\tikzset{dot/.style={circle, fill=#1, inner sep=1.4pt}, dot/.default=black}
+\newcommand{\gap}{1.25}
+Scopes, a loop and a macro, with a style and a length defined here in the body.
+
+\begin{center}\footnotesize
+\begin{tikzpicture}[x=8mm, y=8mm]
+  \draw[->] (-0.3,0) -- (6.5,0) node[right] {$t$};
+  \tick{1}{$t_1$} \tick{3}{$t_2$}
+  \foreach \i in {0,...,4}
+    \node[dot=ink] (d\i) at (\i*\gap, {0.3 + 0.2*\i*\i}) {};
+  \begin{scope}[shift={(1,2)}, rotate=20]
+    \draw[fill=soft] (0,0) rectangle (2,1);
+    \node at (1,0.5) {turned};
+    \begin{scope}[xshift=3cm, scale=0.5]
+      \draw (0,0) -- (2,0) -- (1,1.5) -- cycle;
+    \end{scope}
+  \end{scope}
+  \draw[dashed] (d0) -- ($(d0)!0.5!(d4)$) coordinate (mid) -- (d4);
+  \node[above left] at (mid) {halfway};
+\end{tikzpicture}
+\end{center}
+
+\section{Things an editor should leave alone}
+\begin{center}
+\begin{tikzpicture}
+  \draw[decorate, decoration={zigzag, amplitude=2pt, segment length=6pt}] (0,0) -- (3,0);
+  \draw[domain=0:3, smooth, samples=30, ink] plot (\x, {0.6*sin(120*\x)+1});
+  \matrix (m) [matrix of math nodes, row sep=2mm, column sep=4mm] at (5,0.8) {
+    a_{11} & a_{12} \\
+    a_{21} & a_{22} \\
+  };
+  \draw[->] (m-1-1) -- (m-2-2);
+\end{tikzpicture}
+\end{center}
+Text after the pictures, with a reference back to Figure~\ref{fig:machine}.
+\end{document}

@@ -17,7 +17,7 @@ Everything the engine can observe, in the order a path is resolved:
 | **Buffers** | Project files open in the editor, at their current text | every keystroke |
 | **Disk** | The rest of the project folder | a watcher reports it (the client's, as `disk`: docs/03 §2) |
 | **TeX trees** | `/t/<n>`, read-only | a package is installed |
-| **Cache tree** | `/v`: luaotfload's cache, the font-name database | the engine writes; not part of any generation |
+| **Cache tree** | `/v`: luaotfload's cache, the font-name database, fontconfig's and ConTeXt's caches | written on disk only by preparation jobs; a session's runs write into its own view of it, in memory (`04-engine-abi.md` §10); not part of any generation |
 | **Clock** | `tf.now` | the day changes |
 
 A change to any layer but the overlay is a **change to the world**. All are
@@ -180,8 +180,10 @@ default matters only on Linux.
 
 Reads from the overlay are not journalled as dependencies: they are functions
 of the run's own earlier state. Nor are `/tmp` (whose world is empty) and the
-cache tree `/v` (a cache valid in any world, `04-engine-abi.md` §10; written
-through and never rolled back).
+cache tree `/v` (a cache valid in any world, `04-engine-abi.md` §10; the
+session's view of it, which keeps the runs' writes in memory for the session
+and is never rolled back; the tree on disk is written only by preparation
+jobs).
 
 The journal is truncated on rollback, to the checkpoint's journal index.
 

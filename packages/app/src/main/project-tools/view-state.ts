@@ -90,6 +90,10 @@ export function sanitizeSessionView(raw: unknown): SessionView | null {
     const folders = [...new Set(r['folders'].slice(0, SESSION_VIEW_LIMITS.folders).map(fileId).filter((f): f is string => f !== null))];
     if (folders.length > 0) view.folders = folders;
   }
+  if (Array.isArray(r['unsaved'])) {
+    const unsaved = [...new Set(r['unsaved'].slice(0, SESSION_VIEW_LIMITS.tabs).map(fileId).filter((f): f is string => f !== null && seen.has(f)))];
+    if (unsaved.length > 0) view.unsaved = unsaved;
+  }
   return view;
 }
 

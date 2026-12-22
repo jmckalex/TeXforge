@@ -22,7 +22,7 @@
  * change, as it does for an edit. So are the names of files changed on disk (`disk`).
  */
 
-import type { BuildSettings, ClientMessage, EngineName, FileChange, FileId, SessionMessage, View } from '@texforge/protocol';
+import type { BuildSettings, ClientMessage, DocumentEngine as EngineName, FileChange, FileId, SessionMessage, View } from '@texforge/protocol';
 
 import { DocumentState } from './document-state.ts';
 import type { LinkEvent, SessionLink } from './session-link.ts';

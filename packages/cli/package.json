@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@texforge/protocol": "*",
-    "@texforge/core": "*"
+    "@texforge/core": "*",
+    "@texforge/app": "*"
   },
   "bin": {
     "tf": "./src/main.ts"

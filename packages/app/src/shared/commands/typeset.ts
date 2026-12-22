@@ -1,6 +1,6 @@
 /**
  * Typeset → Engine (shared/engine-menu.ts): one radio item per choice for the document the window
- * typesets, *Automatic* first, then the LaTeX engines, then the plain TeX ones. Each writes the
+ * typesets, *Automatic* first, then the LaTeX engines, then the plain TeX ones, then ConTeXt. Each writes the
  * document's entry in `.texforge.toml`'s `[engines]` (or takes it out), in main (main/commands.ts).
  * No default keys: they can be given one in settings.json's `"keys"`.
  */
@@ -18,7 +18,7 @@ export const TYPESET_COMMANDS: Command[] = ENGINE_CHOICES.map(
     id: engineCommandId(e),
     title: e === 'automatic' ? 'Automatic' : ENGINE_LABELS[e],
     run: 'main',
-    menu: { menu: 'Typeset', submenu: 'Engine', group: e === 'automatic' ? 'automatic' : PLAIN.has(e) ? 'plain' : 'latex' },
+    menu: { menu: 'Typeset', submenu: 'Engine', group: e === 'automatic' ? 'automatic' : PLAIN.has(e) ? 'plain' : e === 'context' ? 'context' : 'latex' },
     engine: e,
     detail:
       e === 'automatic'

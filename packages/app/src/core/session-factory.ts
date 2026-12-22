@@ -25,9 +25,9 @@
 
 import path from 'node:path';
 
-import { createSession, defaultDataDirOf, developmentResources, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
+import { createGraphicsSession, createSession, defaultDataDirOf, graphicsKind, developmentResources, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
 import type { Session, SessionResources, WarmUp } from '@texforge/core';
-import type { SessionFactory } from '@texforge/protocol';
+import type { ClientMessage, SessionFactory, SessionHost, SessionMemory } from '@texforge/protocol';
 import { preparation } from './prepare-fonts.ts';
 
 /** The resources of this core process, from its environment. */
@@ -110,7 +110,37 @@ export function clearSavedTypesetting(): void {
   new TypesetCache({ dir: savedTypesettingDir() }).clear();
 }
 
-export const sessionFactory: SessionFactory = (context) => {
+/**
+ * A session that becomes a TeX session or a graphics session (core's graphics/, docs/21) when
+ * `open` names its main file: a MetaPost or PostScript file is drawn, not typeset. Messages before
+ * `open` (there are none in practice) wait for it.
+ */
+class ChosenSession implements SessionHost {
+  #inner: SessionHost | null = null;
+  readonly #waiting: ClientMessage[] = [];
+  readonly #make: (graphics: boolean) => SessionHost;
+  constructor(make: (graphics: boolean) => SessionHost) {
+    this.#make = make;
+  }
+  receive(m: ClientMessage): void {
+    if (!this.#inner && m.type === 'open') {
+      this.#inner = this.#make(graphicsKind(m.main) !== null);
+      this.#inner.receive(m);
+      for (const w of this.#waiting.splice(0)) this.#inner.receive(w);
+    } else if (this.#inner) this.#inner.receive(m);
+    else this.#waiting.push(m);
+  }
+  dispose(): void | Promise<void> {
+    return this.#inner?.dispose();
+  }
+  memory(): SessionMemory {
+    return this.#inner?.memory?.() ?? { engine: 0, checkpoints: 0 };
+  }
+}
+
+export const sessionFactory: SessionFactory = (context) => new ChosenSession((graphics) => (graphics ? createGraphicsSession(context, { resources: (resources ??= coreResources()) }) : texSession(context)));
+
+function texSession(context: Parameters<SessionFactory>[0]): Session {
   opened = true;
   warming?.cancel();
   warming = null;

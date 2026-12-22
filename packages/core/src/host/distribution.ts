@@ -98,7 +98,15 @@ export interface Distribution {
     host: texdist.ShellEscapeHost,
     level: 'off' | 'restricted' | 'full',
     progname: string,
-    listen?: { diagnostic(message: string): void; needsGrant(command: string): void; figures?: texdist.FigureHook },
+    listen?: {
+      diagnostic(message: string): void;
+      needsGrant(command: string): void;
+      figures?: texdist.FigureHook;
+      /** TeXforge's Ghostscript for repstopdf built in (graphics/eps-convert.ts). */
+      eps?: texdist.EpsConverter | null;
+      /** No program installed on the computer, grant or not (the export's runner). */
+      builtinOnly?: boolean;
+    },
   ): texdist.ShellEscapeRunner;
 }
 
@@ -394,11 +402,12 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
         cnf: ts.engineCnf(progname),
         binDir: ts.texlive?.binDir ?? null,
         wasm,
-        grant,
+        grant: listen?.builtinOnly ? null : grant,
         progname,
         ...indexStyle,
         ...(listen ? { onDiagnostic: (m: string) => listen.diagnostic(m), onNeedsGrant: (c: string) => listen.needsGrant(c) } : {}),
         ...(listen?.figures ? { figures: listen.figures } : {}),
+        ...(listen?.eps ? { eps: listen.eps } : {}),
       }),
     onMissing: async (name, format, consent = false) => {
       index ??= texdist.loadPackageIndex({ indexDir: path.join(resources.dataDir, 'index'), download: consent, tlpdb: ts.texlive?.tlpdb ?? null });

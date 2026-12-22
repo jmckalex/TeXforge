@@ -680,6 +680,15 @@ As built (M6):
   Problems at once. `bib.hints` drops the hints only (capitals in titles,
   one-hyphen page ranges), which Problems never lists anyway (docs/09 §7,
   "Bibliography files").
+- **Lint with ChkTeX (2026-12-22):** `lint.chktex` (a boolean, default
+  `true`) and `lint.warnings` (text, at most 300 characters, default empty:
+  ChkTeX's warning numbers, `-24` to leave one out and `+46` to turn on one
+  it leaves off, 1 to 49; anything else is refused, `parseWarningList`). The
+  Settings window's *Lint (ChkTeX)* section, no menu items. The shell hands
+  them to the pane (`setLint`); off, every mark and the ChkTeX group in
+  Problems go at once. Main reads them itself for each check and turns the
+  list into ChkTeX's `-wN`/`-nN` (docs/09 §7, "Lint"). On by default because
+  the hints are faint, listed apart from TeX's problems and never slow typing.
 - **Tables from a spreadsheet (2026-12-19):** `editor.pasteTables` (a
   boolean, default `true`; *Paste spreadsheet cells as tables* in the
   Settings window's Editor section, no menu item). A paste of a
@@ -1016,6 +1025,8 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | \\include… | Insert → Files |  |
 | TeXforge Help | Help |  |
 | Report a Problem… | Help |  |
+| Package Documentation… | Help |  |
+| Documentation for Package at Cursor | Help |  |
 | Command Palette… | Help | ⇧⌘P |
 | Keyboard Shortcuts | Help |  |
 | Hide Toolbar | View | ⌥⌘T |
@@ -1023,6 +1034,7 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Next Problem | Typeset | ⌘' |
 | Previous Problem | Typeset | ⇧⌘' |
 | Apply Fix | Typeset | ⌘. |
+| Open TeX Installation File… | File |  |
 | Close Tab | File | ⌘W |
 | Next Tab | View | ⇧⌘] |
 | Previous Tab | View | ⇧⌘[ |
@@ -1083,6 +1095,7 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | pdfTeX (plain TeX) | Typeset → Engine |  |
 | LuaTeX (plain TeX) | Typeset → Engine |  |
 | XeTeX (plain TeX) | Typeset → Engine |  |
+| ConTeXt (LMTX) | Typeset → Engine |  |
 | Extract Cited References… | Project |  |
 | Inline Bibliography from .bbl | Project |  |
 | Remove Inlined Bibliography | Project |  |
@@ -1361,11 +1374,42 @@ the places given (`only`), so a place that moved is left alone and counted,
 and outside `.bib` files through main (§3). Closed and outside files get an
 Undo in the dialog. A `.bib` outside the project is unticked by default; one
 inside is ticked. Not handled: CSL JSON or YAML data files, and apacite's
-`<…>` arguments. There is no editor context menu (only the spelling menu),
-so the command is in the Edit menu, the palette and on F2. Unit:
+`<…>` arguments. The command is in the Edit menu, the palette, on F2 and in
+the editor's context menu: a right click on a key (`keySiteAt`, the same
+reading) offers **Rename Label ‘key’…** or **Rename Citation Key ‘key’…**;
+choosing it puts the cursor on the clicked key and runs `edit.rename-key`
+(see "The editor's context menu" below). Unit:
 `editor/test/key-sites.test.ts`, `app/test/rename-main.test.ts`; e2e
 `rename` (a label from the menu, a key with F2, an outside `.bib` ticked,
 Undo; the pages are the same after each step).
+
+**The editor's context menu** (2026-12-22). One path for the editor's right
+click: `editor/src/context-menu.ts` `contextTargetAt` says what is under the
+pointer (a package or a class name by `packageAt`, which says which from the
+command, else a label or citation key by key-sites' `keySiteAt`, the file's
+name deciding TeX or `.bib`), and
+`editorContextMenu` hands it to `EditorHost.contextMenu` with a `place()`
+that puts the cursor on the clicked key (refused if the text changed). The
+shell sends `editor:menu` with the kind and the key only; main
+(`main/editor-menu.ts`) checks them (a package name by texdist's
+`PACKAGE_NAME`; a key of at most 200 characters, one line, no control
+characters), shows one native menu (**Show Documentation for ‘name’** and
+**Open ‘name.sty’ (Read-Only)**, `.cls` for a class; or **Rename Label
+‘key’…** / **Rename Citation Key ‘key’…**; then Cut, Copy, Paste as roles)
+and answers `docs`, `source`, `rename` or null. The window does the choice:
+`docs:open` for the documentation, `shell.openInstallationFile` (§5h,
+`tex-files:open` with the file's name, confined to the installation's trees)
+for Open, `place()` then the registry command `edit.rename-key` for Rename.
+No path is sent and main reads nothing for the menu itself. Nothing recognised: the event is left alone (no menu, as
+before). The spelling menu on a misspelt word stays its own
+(`assist/spelling.ts`, its handler earlier in the extensions; keys and
+package lists are never checked, so the two never meet). Headless, a seam
+(`texforgeEditorMenuSeam`) picks an item by its label. Unit:
+`editor/test/context-menu.test.ts`, `app/test/editor-menu.test.ts`; e2e
+`context-menu` (\ref and a citation open Rename on their key, a `.bib`
+entry's key too, a package name its documentation and its `.sty` from a
+made-up TEXMFHOME in a read-only tab, a misspelt word the spelling menu,
+plain text none).
 
 ### 5e. Opening a project again
 
@@ -1538,6 +1582,118 @@ kept, as latexmk does) is in neither, so it keeps the earlier fingerprint.
 `outputState(path)` is current when the tool's fingerprint on the generation
 now equals the one it last ran on and the one that wrote the file. The
 session adds that it has settled in this epoch with nothing waiting.
+
+### 5g. Package documentation
+
+What `texdoc` does, in TeXforge's windows (2026-12-22). The lookup is
+texdist's (docs/10 §9); this is the app's side: `shared/docs-api.ts`,
+`main/package-docs.ts` (`PackageDocsManager`), `preload/docs-preload.ts`,
+`src/docs/` (the window's page), `editor/src/package-docs.ts` (the name at the
+cursor).
+
+**Asking.** Help → Package Documentation… (`help.package-docs`, run in
+main, no project needed) brings the last documentation window forward with
+its field focused, or opens one. Help → Documentation for Package at
+Cursor (`help.package-docs-at-cursor`, run in the window) takes the name the
+cursor is on in `\usepackage`, `\RequirePackage`, `\documentclass`,
+`\LoadClass`, their `WithOptions` forms and `\PassOptionsToPackage`/`Class`
+(`packageAt`: the name under the cursor in a list, else the only one) and
+asks main (`docs:open`); with none, it opens the field. A right click on such
+a name goes through the editor's context menu (§5d: `editor:menu`, main's
+native menu **Show Documentation for ‘name’**, Cut, Copy, Paste; then
+`docs:open`).
+No hover: the editor has none on package names. No key by default.
+
+**The window.** One per package shown, reused when asked again; sandboxed,
+context-isolated, `docs.html` from `texforge://app` under the app's CSP, its
+own preload (`window.docs`: state, lookup, names, load, ctan, link), no
+session. A PDF is shown by the preview's viewer (`@texforge/preview/pane`,
+MuPDF in its raster workers, no scripts): main reads the file and its page
+boxes (core's `pdfPages`, without digests) and the page gives the viewer one
+`pdf-file` page per page, all sharing one bytes object, which the workers
+receive once (`file`/`forget-file`, docs/08). Find, zoom and the page box
+are the viewer's; the View menu's zoom and find reach the window when it is in
+front (`menu.ts` asks `docsCommand` first). The Follow button is hidden: there
+is no source. Several files: a menu, the best first; a README or `.txt` is
+shown as text (2 MB at most; a PDF 256 MB).
+
+**Security.** The project window's API gains `docs.open(name)` and
+`docs.menu(name)` and nothing else; the documentation channels answer only
+frames at `texforge://app/docs.html` in one of the manager's windows. A
+window names a package and an index into main's own answer, never a path;
+main re-looks the name up, then reads only a regular file whose real path is
+inside a doc folder (`insideFolders`), read-only. A link in a manual goes
+through `link` (`externalUrl`, then asked, as in the preview). Nothing is
+fetched: when the documentation is not installed the window says so
+(`missingWords`: TeX Live's `tlmgr option docfiles 1`, then `tlmgr install
+--reinstall <package>`; MiKTeX Console; a TeX distribution for the built-in
+tree) and offers **Open the Package's Page on CTAN**, which opens
+`https://ctan.org/pkg/<name>` in the browser on the click, as the help's web
+links do. `TEXFORGE_DOC_TREE` names a TeX Live root for tests; the packaged
+app removes it (`packaged-resources.ts`).
+
+### 5h. Files of the TeX installation, read-only
+
+The owner's decision (2026-12-22): the editor may open the TeX
+installation's files in a read-only tab. `shared/tex-files-api.ts`,
+`main/tex-files.ts` (`TexFilesManager`), the pane's read-only tabs
+(`editor/src/pane.ts` `openReadOnly`, `setup.ts` `readOnlyExtensions`,
+`tabs.ts`), `renderer/tex-file-picker.ts`, `shell.ts` `openInstallationFile`.
+
+**Where they open from.** A Metafont character made in a tree file (TeX
+Live's `romanu.mf` for `cmr10`): the page click and its Outline entry open
+that file at the `beginchar` (`inverse`'s and the outline's `elsewhere`,
+docs/21 §5). A Problems row whose place is in a tree file
+(`Diagnostic.treeFile`: the core's `diagnosticOf` for an engine path
+`/t/<n>/…`, the graphics session's `/job/t/…`) shows the file's name and line
+and opens it there. File → Open TeX Installation File… (`file.open-tex-file`,
+a registry command run in the window; no key): a field over the window, as the
+command palette's, completing package and class names (`.sty`, `.cls`) from
+the installation's file list, other files once the prefix has a dot; Return
+opens the row chosen or the name as typed (`amsmath` tries `.sty`, `.cls`,
+`.tex`). Other code calls `shell.openInstallationFile(what, line?)` (`what`: a
+name, or a path in a tree when it has a `/`); the editor's own commands reach
+it through `EditorHost.openInstallationFile` (forwarded by `wrapEditorHost`).
+
+**The tab.** A lock before the name, the name in italics, the tooltip and the
+header say *Read-only · TeX Live: fonts/source/public/cm/romanu.mf* (the tree's
+label: TeX Live, texmf-local, TEXMFHOME, MiKTeX, TeX tree). Coloured and
+folded as its language (`.sty`/`.cls`/`.tex` as LaTeX, `.mf` Metafont, `.mp`
+MetaPost, `.bib` BibTeX), with line numbers, Find, Go to Line, selection and
+copying; its state is `EditorState.readOnly` and a change filter refuses every
+change, whoever makes it. It is none of the pane's buffers: `active` is null
+while it is shown, and `tabs()`, `buffers()`, `places()`, the session's
+`files`/`view` messages, saving, autosave, the watcher's reload offers,
+completion's index, spelling, ChkTeX, Find in Project, the file list, Rename,
+change marks and the choice of the document never see it. Insert, cite and
+rewrap do nothing there. File → Save is disabled while one is in front (the
+window tells main, `tex-files:shown`). It closes as any tab (close button,
+middle click, Delete, ⌘W; read-only tabs count as tabs for ⌘W's last-tab
+rule). It is not restored when the project is opened again: it is a
+reference, not part of the project, and reopening reads nothing of the TeX
+trees.
+
+**Security.** The window's API gains `texFiles.open(request)`,
+`texFiles.complete(prefix)` and `texFiles.shown(flag)`, answered only for
+project windows (`fromSender`). A request is a file name
+(`TEX_FILE_NAME`, no folders) or a path inside a tree (`isTreePath`: relative,
+no empty, `.`/`..` or dot-first part, no backslash, colon or control
+character); never a path on the computer. Main resolves a name in the trees'
+file list (`InstallationIndex`: each tree's `ls-R`, walked when it has none;
+not `doc/` nor the fonts' binary folders), as kpsewhich would (the first tree
+in TEXMF order, TeX's folders for that kind of file first), and a tree path by
+trying each tree in order. It then reads only a regular file whose real path
+(links followed) is inside one of the trees' real paths, opened with
+`O_NOFOLLOW | O_NONBLOCK` and checked on the handle (a FIFO cannot hold the
+read), at most 8 MB, text only (no NUL in the first 8 KiB unless UTF-16). The
+trees: those texdist finds without running anything (`findTexLive`) — TeX
+Live's TEXMFDIST/TEXMFMAIN, TEXMFLOCAL, other TEXMF trees, and TEXMFHOME when
+it exists and TEXMF names it; MiKTeX's installation and TEXMF roots, not its
+config and data roots; or the settings' tree. Not TEXMFSYSVAR,
+TEXMFSYSCONFIG, the user's TEXMFVAR/TEXMFCONFIG, TeXforge's per-user tree,
+nor anything else in the home folder. Nothing is written. Tests use a made-up
+tree as TEXMFHOME (kpathsea's own variable; nothing for the packaged app to
+remove).
 
 ## 6. Licences
 

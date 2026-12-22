@@ -42,8 +42,17 @@ export interface RenderRequest {
 
 export type ToWorker =
   | { type: 'resources'; epoch: number; objects: PdfObject[] }
-  /** A page for this worker; replaces any earlier version. `render` asks for a drawing at once (the keystroke path). */
-  | { type: 'page'; index: number; version: number; page: Page; render?: RenderRequest; sentAt: number }
+  /**
+   * A page for this worker; replaces any earlier version. `render` asks for a drawing at once (the
+   * keystroke path). `file`: a `pdf-file` page whose PDF came before as a `file` message, sent with
+   * its bytes left out; every page of that PDF shares one document here (a manual of a thousand
+   * pages is one copy, not a thousand).
+   */
+  | { type: 'page'; index: number; version: number; page: Page; render?: RenderRequest; sentAt: number; file?: number }
+  /** A PDF that `pdf-file` pages will name by `id` (`page.file`). */
+  | { type: 'file'; id: number; bytes: Uint8Array }
+  /** No page held here names this PDF any more: its document may go. */
+  | { type: 'forget-file'; id: number }
   | { type: 'render'; requests: RenderRequest[] }
   | { type: 'cancel'; jobs: number[] }
   | { type: 'text'; job: number; index: number; version: number }

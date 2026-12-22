@@ -1,0 +1,8 @@
+{
+ "stdout": [
+  "Warning\t9\t20\t1\t4\t`enumerate' expected, found `itemize'.",
+  "Warning\t16\t21\t1\t0\tMathmode still on at end of LaTeX file."
+ ],
+ "stderr": [],
+ "exit": 2
+}

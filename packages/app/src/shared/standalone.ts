@@ -18,10 +18,10 @@
  * yet) is a part until it has both.
  */
 
-import type { EngineName } from '@texforge/protocol';
+import type { DocumentEngine as EngineName } from '@texforge/protocol';
 import type { AskedEngines, EngineSource, ProjectInfo } from './api.ts';
 
-export const ENGINE_LIST: readonly EngineName[] = ['pdflatex', 'lualatex', 'xelatex', 'latex', 'pdftex', 'luatex', 'xetex'];
+export const ENGINE_LIST: readonly EngineName[] = ['pdflatex', 'lualatex', 'xelatex', 'latex', 'pdftex', 'luatex', 'xetex', 'context'];
 /** An engine a document or project may ask for: every one TeXforge has. */
 export type AskedEngine = EngineName;
 export const ASKED_ENGINES: readonly AskedEngine[] = ENGINE_LIST;
@@ -34,11 +34,12 @@ export const ENGINE_LABELS: Readonly<Record<EngineName, string>> = {
   pdftex: 'pdfTeX (plain TeX)',
   luatex: 'LuaTeX (plain TeX)',
   xetex: 'XeTeX (plain TeX)',
+  context: 'ConTeXt (LMTX)',
 };
 
 export interface TexFacts {
-  /** A LaTeX document, a plain TeX one, or a part of something else. */
-  kind: 'latex' | 'plain' | 'part';
+  /** A LaTeX document, a plain TeX one, a ConTeXt one, or a part of something else. */
+  kind: 'latex' | 'plain' | 'context' | 'part';
   /** The file a `% !TeX root = …` line names, as written; null if there is none. */
   root: string | null;
   /** The engine a `% !TeX program = …` line names, lower case, as written; null if there is none. */
@@ -67,6 +68,12 @@ export interface TexFacts {
    * caller adds it. Absent or null: not looked for, or nothing found.
    */
   deep?: { found: string; xetexOnly: boolean } | null;
+  /**
+   * A plain TeX document that uses LuaTeX (`PLAIN_LUA`: `\directlua` and its kin outside a test of
+   * the engine, or `\input` of luaotfload, luamplib or ltluatex): what it uses, which gives
+   * it plain LuaTeX instead of pdfTeX. Absent otherwise.
+   */
+  lua?: string;
 }
 
 /** Magic comments are read from the head of a file, as TeXShop and TeXstudio read them. */
@@ -111,8 +118,13 @@ const BYE = /\\bye(?![a-zA-Z@])/;
 const BODY = /\\(?:part|chapter|section|subsection|subsubsection|paragraph|item|maketitle)(?![a-zA-Z@])|\\begin\s*\{(?!filecontents)/;
 /** What can bring a preamble in from another file. */
 const INPUT = /\\(?:input|include|import|subimport|subfile)(?![a-zA-Z@])/;
-/** ConTeXt: a document of its own, but not one TeXforge can typeset. */
-const CONTEXT = /\\starttext(?![a-zA-Z@])/;
+/**
+ * ConTeXt: a document of its own (`\starttext`, or a component or product of a project, each
+ * typeset on its own as `context` does); with no `\documentclass`, typeset with ConTeXt.
+ */
+const CONTEXT = /\\start(?:text|component|product)(?![a-zA-Z@])/;
+/** What in a plain TeX document asks for LuaTeX: a Lua primitive (not under `\ifx`, `\ifdefined`) or a LuaTeX-only macro file. */
+const PLAIN_LUA = /(?<!\\if(?:x|defined)\s*(?:\\[A-Za-z@]+\s*)?)(\\(?:directlua|latelua|luafunction|luaescapestring))(?![a-zA-Z@])|\\input\s*\{?\s*(luaotfload|luamplib|ltluatex)(?:\.sty|\.tex)?(?![a-zA-Z@])/;
 
 /**
  * Packages that run only under a Unicode engine, so that a LaTeX document loading one with no
@@ -245,6 +257,7 @@ export function texFacts(text: string): TexFacts {
   let beginAt = -1;
   let endAt = -1;
   let bye = false;
+  let lua: string | undefined;
   let bodyBeforeClass = false;
   let inputBeforeBegin = false;
   let context = false;
@@ -276,6 +289,8 @@ export function texFacts(text: string): TexFacts {
       if (end >= 0) endAt = lineAt + from + end;
     }
     if (BYE.test(l)) bye = true;
+    const lu = lua === undefined ? PLAIN_LUA.exec(l) : null;
+    if (lu) lua = lu[1] ?? lu[2];
     if (CONTEXT.test(l)) context = true;
     const v = VERBATIM.exec(l);
     if (v && !l.slice(v.index).includes(`\\end{${v[1]}}`)) verbatim = v[1]!;
@@ -285,7 +300,8 @@ export function texFacts(text: string): TexFacts {
   if (classAt >= 0 && beginAt > classAt && !bodyBeforeClass) kind = 'latex';
   else if (classAt < 0 && beginAt >= 0 && endAt > beginAt && inputBeforeBegin) kind = 'latex';
   else if (classAt < 0 && beginAt < 0 && !context && (bye || /^\\end$/.test(lastCommandLine))) kind = 'plain';
-  return { kind, root, program, ...(kind === 'latex' ? preambleNeeds(preamble.join('\n')) : { unicode: null, dvi: null, loads: [] }) };
+  else if (classAt < 0 && context) kind = 'context';
+  return { kind, root, program, ...(kind === 'latex' ? preambleNeeds(preamble.join('\n')) : { unicode: null, dvi: null, loads: [] }), ...(kind === 'plain' && lua ? { lua } : {}) };
 }
 
 export interface EngineChoice {
@@ -301,7 +317,8 @@ export interface EngineChoice {
  * The engine for a document, from the strongest reason to the weakest: its own entry in
  * `.texforge.toml`'s `[engines]` table (`fileEngine`), the project's `[project] engine`, the
  * document's own `% !TeX program` line (TeXShop's `xelatexmk` and its kin are the engine they
- * name), then what the document needs: pdfTeX for plain TeX, a Unicode engine for a preamble that
+ * name), then what the document needs: pdfTeX for plain TeX (LuaTeX for plain TeX that uses it,
+ * `TexFacts.lua`), a Unicode engine for a preamble that
  * needs one (`TexFacts.unicode`: XeLaTeX for one written for XeTeX alone, LuaLaTeX for the rest,
  * such as fontspec, polyglossia and unicode-math, which run under either; also when a package or
  * the class the preamble loads needs one, `TexFacts.deep`), `latex` (DVI and dvips) for a preamble
@@ -316,7 +333,8 @@ export function engineFor(facts: TexFacts, projectEngine: AskedEngine | undefine
     if ((ASKED_ENGINES as readonly string[]).includes(program)) return { engine: program as AskedEngine, source: 'magic', unsupported: null };
     unsupported = facts.program;
   }
-  if (facts.kind === 'plain') return { engine: 'pdftex', source: 'plain', unsupported };
+  if (facts.kind === 'plain') return facts.lua ? { engine: 'luatex', source: 'plain', unsupported, found: facts.lua } : { engine: 'pdftex', source: 'plain', unsupported };
+  if (facts.kind === 'context') return { engine: 'context', source: 'context', unsupported };
   const unicode = unicodeNeed(facts);
   if (unicode) return { engine: unicode.xetexOnly ? 'xelatex' : 'lualatex', source: 'package', unsupported, found: unicode.found };
   if (facts.dvi) return { engine: 'latex', source: 'pstricks', unsupported, found: facts.dvi.found };

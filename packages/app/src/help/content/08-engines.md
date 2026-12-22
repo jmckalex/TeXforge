@@ -19,25 +19,26 @@ You do not start a build: the document is typeset when the project opens and aga
 | --- | --- |
 | pdfLaTeX | The default. pdfTeX with the LaTeX format. |
 | pdfTeX (plain) | The same engine with the plain TeX format. It can be chosen, but has been tested much less than pdfLaTeX. |
-| LuaLaTeX | Typeset live; slower than pdfLaTeX on a page that changes fonts ([below](#lualatex)). |
-| LuaTeX (plain) | Not yet: refused, with a notice. |
+| LuaLaTeX | Typeset live, with HarfBuzz, as TeX Live’s `lualatex`; slower than pdfLaTeX on a page that changes fonts ([below](#lualatex)). |
+| LuaTeX (plain) | Typeset live, as TeX Live’s `luatex`: plain TeX with Lua, and OpenType fonts once the document loads luaotfload ([below](#plain-tex)). |
 | XeLaTeX | Typeset live ([below](#xelatex)). |
 | XeTeX (plain) | The same engine with the plain TeX format. |
 | LaTeX (dvips) | pdfTeX writing DVI, as TeX Live’s `latex`, its pages made into PDF by dvips and Ghostscript: for PSTricks and other documents written for DVI ([below](#dvi)). |
+| ConTeXt (LMTX) | Typeset live, as TeX Live’s `context`, pass after pass until its `.tuc` settles ([ConTeXt](#context)). |
 
 Each document of a project is typeset with its own engine, the first of these that says one ([Getting started](#choosing-the-engine)):
 
 1. the document’s own entry in the `[engines]` table of `.texforge.toml`, such as `"slides.tex" = "lualatex"` ([The project file](#the-project-file));
 2. `engine` under `[project]` in `.texforge.toml`, for every document of the project;
 3. a `% !TeX program = …` line in the document;
-4. what the document needs: pdfTeX for plain TeX, XeLaTeX or LuaLaTeX for LaTeX whose preamble, or a class or package it loads, needs one of them, LaTeX (dvips) for LaTeX whose preamble loads PSTricks;
+4. what the document needs: pdfTeX for plain TeX, or plain LuaTeX for plain TeX that uses Lua ([Plain TeX](#plain-tex)), ConTeXt for a file with `\starttext`, `\startcomponent` or `\startproduct` and no `\documentclass`, XeLaTeX or LuaLaTeX for LaTeX whose preamble, or a class or package it loads, needs one of them, LaTeX (dvips) for LaTeX whose preamble loads PSTricks;
 5. pdfLaTeX.
 
-An engine in `.texforge.toml` is one of `"pdflatex"`, `"lualatex"`, `"xelatex"`, `"latex"`, `"pdftex"`, `"luatex"` or `"xetex"`. Both can be set in [[Project → Project Settings…]]. The status bar’s tooltip says which of these chose the engine.
+An engine in `.texforge.toml` is one of `"pdflatex"`, `"lualatex"`, `"xelatex"`, `"latex"`, `"pdftex"`, `"luatex"`, `"xetex"` or `"context"`. Both can be set in [[Project → Project Settings…]]. The status bar’s tooltip says which of these chose the engine.
 
 ### Choosing the engine from the menu {#engine-menu}
 
-[[Typeset → Engine]] sets the engine of the document the window typesets, the one the status bar names. Its first item, *Automatic*, means the document has no engine of its own, and says what it is typeset with instead and why, such as *Automatic: pdfLaTeX*, *Automatic: XeLaTeX, from % !TeX program*, *Automatic: LuaLaTeX, for luacas* or *Automatic: LuaLaTeX, the project’s engine*. Below it are the engines: pdfLaTeX, LuaLaTeX, XeLaTeX and LaTeX (dvips), then the plain TeX ones. The item checked is the one that applies to the document shown, and it follows when you show another document or go to another window.
+[[Typeset → Engine]] sets the engine of the document the window typesets, the one the status bar names. Its first item, *Automatic*, means the document has no engine of its own, and says what it is typeset with instead and why, such as *Automatic: pdfLaTeX*, *Automatic: XeLaTeX, from % !TeX program*, *Automatic: LuaLaTeX, for luacas* or *Automatic: LuaLaTeX, the project’s engine*. Below it are the engines: pdfLaTeX, LuaLaTeX, XeLaTeX and LaTeX (dvips), then the plain TeX ones, then ConTeXt (LMTX). The item checked is the one that applies to the document shown, and it follows when you show another document or go to another window.
 
 Choosing an engine, such as [[Typeset → Engine → XeLaTeX]], writes the document’s entry under `[engines]` in `.texforge.toml` (rule 1 above), as Project Settings does: the one line, everything else in the file as it was, and the file made if the project has none. The document is typeset again with that engine at once. Choosing *Automatic* takes the entry out again, so a choice is undone by choosing what was checked before. Project Settings, if it is open, shows the change. The items have no keys, but you can give one a key ([Keyboard shortcuts](#shortcuts)), and [the command palette](#the-command-palette) lists them.
 
@@ -84,12 +85,12 @@ A project is typeset with LuaLaTeX when its `.texforge.toml` says `engine = "lua
 - **The first open can be slow, once.** LuaLaTeX needs its format, a database of the names of the fonts in your TeX trees and on your Mac, and a cache for each font face. TeXforge makes the format, the database and Latin Modern’s caches by itself, in the background, soon after it first starts ([Before the first page](#before-the-first-page)), so they are usually ready before you need them. A LuaLaTeX document opened before then waits for them, 10 to 30 seconds (the preview and the status bar say *Preparing LuaLaTeX’s fonts* and count the seconds); other windows go on typesetting meanwhile. They are kept, so later opens are quick. TeXforge keeps its own caches: your own luaotfload cache is neither used nor changed.
 - **Typing can be slower** than under pdfLaTeX. Usually a key reaches the page about as quickly, in a few hundredths of a second; on a page that changes fonts after the place you type, with fontspec’s `\addfontfeatures` or a face used there for the first time, it takes about a tenth of a second, and up to two tenths for the first keys typed after moving there.
 - **A font face used for the first time** costs up to about a second while its cache is built (a few seconds for a large Chinese, Japanese or Korean font, or an emoji font). When other TeXforge windows are open, the cache is built aside so that they go on typesetting, and the window that needs it waits about half a second longer; alone, the window builds it itself.
-- **No HarfBuzz.** The engine is LuaTeX, not LuaHBTeX, so fontspec’s `Renderer=HarfBuzz` is ignored. Latin, Greek and Cyrillic look the same; scripts that need HarfBuzz’s shaping, such as Arabic and the Indic scripts, may come out differently from TeX Live’s `lualatex`.
+- **HarfBuzz.** The engine is LuaHBTeX, as TeX Live’s `lualatex` is: fontspec’s `Renderer=HarfBuzz` shapes the text with HarfBuzz, as on the command line. Use it for scripts that need it, such as Arabic and the Indic scripts (`\setmainfont{Amiri}[Renderer=HarfBuzz, Script=Arabic]`). Without it, fonts are shaped by luaotfload’s own shaper, as in TeX Live.
 - **Your Mac’s fonts are found by name**, as with TeX Live’s `lualatex`: by family name (`\setmainfont{Helvetica Neue}`), full name or PostScript name, collections (`.ttc`) included. They are the fonts in `~/Library/Fonts`, `/Library/Fonts` and `/System/Library/Fonts`, and those macOS has downloaded; a font Font Book lists as available for download must be downloaded first.
 - **A font installed or removed** is noticed the next time a LuaLaTeX project is opened, or at [[Typeset → Typeset from Scratch]]: the status bar says *Your fonts have changed*, and the database is brought up to date in a few seconds; other windows go on typesetting meanwhile. A project already open keeps the fonts it had until then.
 - **An endless Lua loop** is stopped after about five seconds, during which TeXforge does not respond. An endless MetaPost loop, through luamplib, is not stopped at all.
 - A `luaotfload.conf` in the project takes precedence over TeXforge’s, as on the command line.
-- **TeX Live 2024 or later.** The engine is TeX Live 2025’s LuaTeX, and the luaotfload of TeX Live 2023 and earlier finds no fonts under it: the problems list says *LuaLaTeX’s font name database could not be made*. On Linux this is the case with the distribution’s TeX Live on Ubuntu 24.04 and earlier ([Windows and Linux](#windows-linux)).
+- **TeX Live 2024 or later.** The engine is TeX Live 2025’s LuaHBTeX, and the luaotfload of TeX Live 2023 and earlier finds no fonts under it: the problems list says *LuaLaTeX’s font name database could not be made*. On Linux this is the case with the distribution’s TeX Live on Ubuntu 24.04 and earlier ([Windows and Linux](#windows-linux)).
 
 ## XeLaTeX {#xelatex}
 
@@ -101,9 +102,18 @@ A project is typeset with XeLaTeX when its `.texforge.toml` says `engine = "xela
 - **More memory than pdfLaTeX.** XeTeX's tables cover all of Unicode, so a XeLaTeX document's engine takes about 350 MB, against pdfLaTeX's 130 MB, and its kept checkpoints about 170 MB more (pdfLaTeX's: 35 MB) ([More than one document](#several-documents)).
 - **A font installed or removed** is noticed the next time an XeLaTeX project is opened, or at [[Typeset → Typeset from Scratch]]: the status bar says *Your fonts have changed*, and the fonts in your Mac’s font folders are read again, in a few seconds. A project already open keeps the fonts it had until then.
 - **What works:** fontspec, polyglossia, unicode-math, xeCJK, bidi, ucharclasses and the other XeTeX packages, the `\XeTeX…` commands, TECkit mappings (`Mapping=tex-text` among them), and HarfBuzz’s shaping for Arabic, the Indic scripts and the rest.
+- **EPS figures do not work yet.** xdvipdfmx converts an EPS figure by starting Ghostscript itself, which TeXforge’s engine cannot do: the page with the figure stops, and Problems says *xdvipdfmx: Image inclusion failed for "plot.eps"*. Typeset the document with pdfLaTeX or LuaLaTeX, which convert it with TeXforge’s Ghostscript ([Shell escape](#shell-escape)), or use a PDF of the figure: open the EPS file in TeXforge and export it ([EPS files](#postscript-eps)).
 - **TeX Live 2022 or later.** With shell escape on, LaTeX’s XeTeX driver in TeX Live 2021 and earlier asks for a program’s version by reading its output (`\input|"extractbb --version"`), which TeXforge’s engines never run, and the document stops at once with a message saying so. Set `shell-escape = "off"` for such a project, or use a later TeX Live. On Linux this is the case with the distribution’s TeX Live on Ubuntu 22.04.
 
 [[File → Export PDF…]] runs XeLaTeX and then xdvipdfmx, as `xelatex` does.
+
+## Plain TeX {#plain-tex}
+
+A document with no `\documentclass` that ends with `\bye` is plain TeX. It is typeset with pdfTeX and TeX Live’s plain format, as `pdftex` on the command line, unless it uses Lua: `\directlua`, `\latelua`, `\luafunction` or `\luaescapestring` (but not a test such as `\ifx\directlua\undefined`), or `\input` of luaotfload, luamplib or ltluatex. Then it is typeset with plain LuaTeX, as `luatex` on the command line, and *Automatic* says *Automatic: LuaTeX, for plain TeX with \directlua*. `engine = "luatex"` (or `"pdftex"`, `"xetex"`), a `% !TeX program = luatex` line or [[Typeset → Engine]] choose one yourself.
+
+- **Plain LuaTeX** is TeX Live’s LuaTeX without HarfBuzz, as TeX Live’s `luatex` is, with the plain format TeXforge builds from your TeX Live’s `luatex.ini` the first time (in under a second). Typing, the preview, following the cursor and Problems work as with pdfTeX.
+- **OpenType fonts** need luaotfload, which the plain format does not load: the document loads it with `\input luaotfload.sty`, then `\font\x={name:TeX Gyre Pagella} at 11pt` or `{file:EBGaramond-Regular.otf:+onum}`. The first time a document asks luaotfload for a font, TeXforge makes luaotfload’s database of font names, once, 10 to 30 seconds (the status bar says *Preparing LuaTeX’s fonts*), and typesets the document again. Plain LuaTeX keeps its database and font caches apart from LuaLaTeX’s, since the two engines are different builds. A document that never loads luaotfload waits for none of this.
+- **Plain XeTeX** is XeTeX with its plain format ([XeLaTeX](#xelatex)).
 
 ## DVI documents and PSTricks {#dvi}
 
@@ -124,9 +134,13 @@ A document asks for a program through `\write18`, or in LuaLaTeX through `os.exe
 
 - `latexminted`, for minted ([Code listings](#code-listings));
 - `bibtex` and `makeindex`, for packages such as imakeidx that run them during the typesetting (with the project’s index style, when it has one: [The index’s style](#index-style));
-- `kpsewhich`, which finds files in the TeX trees.
+- `kpsewhich`, which finds files in the TeX trees;
+- `repstopdf`, with which pdfLaTeX and LuaLaTeX turn an EPS figure (`\includegraphics{plot.eps}`) into a PDF. TeXforge’s own Ghostscript makes it, as TeX Live’s `repstopdf` would: cropped to the figure’s `%%BoundingBox`, with the same options, and refusing the same ones. The PDF, `plot-eps-converted-to.pdf`, goes into the build, not the project folder; it is made again when the EPS file changes, and only then. An error in the figure is listed in Problems with its line in the EPS file, and a figure that runs on is stopped after 15 seconds;
+- `extractbb`, which writes the bounding box of a PDF, PNG or JPEG figure to an `.xbb` file, when a document asks for it with `\write18`.
 
-The rest of the list (`repstopdf`, `extractbb` and others) are programs of your TeX Live installation. They run only in a project you have allowed to run programs ([Programs](#programs)), and only when TeX Live is installed.
+A project you have allowed to run programs uses these too, so the figures are the same with or without TeX Live. The one exception is an `epstopdf` command, under `"full"`, with an option only TeX Live’s unrestricted `epstopdf` takes (`--gscmd`, `--nosafer`, `--device`, or a Ghostscript option not on epstopdf’s list): it runs TeX Live’s `epstopdf`. The rest of the list (`r-mpost`, `gregorio` and others) are programs of your TeX Live installation. They run only in a project you have allowed to run programs ([Programs](#programs)), and only when TeX Live is installed.
+
+TeXforge’s engines never read a program’s output as a file (`\input|"extractbb -O plot.pdf"`): packages that do, such as the dvipdfmx and dvisvgm graphics drivers or animate under XeLaTeX, get no answer from it, built-in program or not.
 
 `"full"` lets the document run any command, through the shell, as `-shell-escape` does on the command line, for packages such as pgfplots with gnuplot. It needs the same permission: until you give it, the project is typeset with `"restricted"`, and the notice that offers the permission shows when the project opens. Under `"full"`, LuaLaTeX also gives the document Lua’s debug library, as on the command line, so a document can switch off the stop for an endless Lua loop. `"off"` refuses every request.
 

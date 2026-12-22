@@ -1,0 +1,6 @@
+# a project's own .chktexrc (made up)
+TabSize = 4
+Linker { \myref }
+UserWarn { TODO: }
+UserWarnRegex { (?!#Use-\hfill-sparingly)\\hfill }
+CmdLine { -n24 }

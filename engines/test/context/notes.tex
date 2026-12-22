@@ -1,0 +1,45 @@
+% !TeX program = context
+% A made-up test document: itemize, mathematics, footnotes, a table of contents, two passes.
+\setuppapersize[A5]
+\setupbodyfont[termes,10pt]
+\setuphead[chapter][style=\bfb]
+\setupitemize[each][packed]
+
+\starttext
+
+\completecontent
+
+\startchapter[title={Notes on gardening},reference=ch:notes]
+
+Three beds are planned for the spring.\footnote{The fourth waits for the shed to be moved.}
+Their areas add up as in formula~\in[eq:area].
+
+\startitemize[n]
+\item Beans, along the fence.
+\item Lettuce, in the shade of the apple tree.
+\item Herbs, beside the kitchen door.
+\stopitemize
+
+\placeformula[eq:area]
+\startformula
+  A = \sum_{i=1}^{3} w_i \, l_i = 2.5 + 4 + 1.5 = 8\,\mathrm{m}^2
+\stopformula
+
+\stopchapter
+
+\startchapter[title={Watering},reference=ch:water]
+
+Water in the morning; see chapter~\in[ch:notes] on page~\at[ch:notes]. Inline mathematics:
+$\sqrt{x^2 + y^2} \le r$ and $e^{i\pi} + 1 = 0$.
+
+\startsubject[title={A short table}]
+\starttabulate[|l|c|r|]
+\NC Day \NC Litres \NC Beds \NC \NR
+\NC Monday \NC 12 \NC 3 \NC \NR
+\NC Thursday \NC 9 \NC 2 \NC \NR
+\stoptabulate
+\stopsubject
+
+\stopchapter
+
+\stoptext

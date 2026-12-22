@@ -64,6 +64,10 @@ export class Sidebar {
   #sessionProblems: Diagnostic[] = [];
   /** A `.bib` file's own checks, by file. */
   #fileProblems = new Map<string, Diagnostic[]>();
+  /** ChkTeX's warnings by file (editor lint/watch.ts): a group of their own after TeX's problems. */
+  #lintProblems = new Map<string, Diagnostic[]>();
+  /** The ChkTeX group folded (a click on its heading). */
+  #lintFolded = false;
   #outlineRows: HTMLElement[] = [];
   #currentOutline = -1;
   /** The document's headings, and in their place while a `.bib` file is on screen, its entries. */
@@ -191,7 +195,7 @@ export class Sidebar {
       const row = h(
         'li',
         { class: 'sb-item', 'data-level': o.level - minLevel, 'data-testid': 'outline-entry', 'data-index': i },
-        h('button', { class: 'sb-link', title: o.file && o.line ? `${o.file}:${o.line}` : '', onclick: () => this.#actions.outline(i) }, o.title || '(untitled)', h('span', { class: 'muted' }, ` p. ${labels(o.page)}`)),
+        h('button', { class: 'sb-link', title: o.elsewhere?.tree && o.elsewhere.line ? `${o.elsewhere.path.slice(o.elsewhere.path.lastIndexOf('/') + 1)}:${o.elsewhere.line}` : o.file && o.line ? `${o.file}:${o.line}` : '', onclick: () => this.#actions.outline(i) }, o.title || '(untitled)', h('span', { class: 'muted' }, ` p. ${labels(o.page)}`)),
       );
       this.#outlineRows.push(row);
       list.append(row);
@@ -240,6 +244,14 @@ export class Sidebar {
     this.#renderProblems();
   }
 
+  /** ChkTeX's warnings on a TeX file (editor lint/watch.ts), all of them; empty: none. */
+  setLintProblems(file: string, items: Diagnostic[]): void {
+    if (items.length === 0 && !this.#lintProblems.has(file)) return;
+    if (items.length === 0) this.#lintProblems.delete(file);
+    else this.#lintProblems.set(file, items);
+    this.#renderProblems();
+  }
+
   /** Diagnostics from the session. */
   setSessionProblems(items: Diagnostic[], replaceAll: boolean): void {
     this.#sessionProblems = replaceAll ? items : [...this.#sessionProblems, ...items];
@@ -249,6 +261,7 @@ export class Sidebar {
   get problemCount(): number {
     let n = this.#appProblems.length + this.#sessionProblems.length;
     for (const l of this.#fileProblems.values()) n += l.length;
+    for (const l of this.#lintProblems.values()) n += l.length;
     return n;
   }
 
@@ -537,41 +550,72 @@ export class Sidebar {
   #drawProblems(panel: HTMLElement): void {
     clear(panel);
     const all = [...this.#appProblems, ...this.#sessionProblems, ...[...this.#fileProblems.values()].flat()];
+    const lint = [...this.#lintProblems.values()].flat();
+    // the tab counts TeX's problems (and the app's, and a .bib file's); ChkTeX's hints are counted in their group
     const tab = this.#tabs.get('problems')!;
     tab.textContent = all.length ? `Problems (${all.length})` : 'Problems';
-    if (all.length === 0) {
+    if (all.length === 0 && lint.length === 0) {
       panel.append(h('p', { class: 'muted' }, 'No problems.'));
       return;
     }
-    const list = h('ul', { class: 'sb-list' });
-    for (const d of all) {
-      const line = d.line === undefined ? undefined : (this.#actions.lineOf?.(d) ?? d.line);
-      const where = d.file ? `${d.file}${line ? `:${line}` : ''}` : '';
-      // The whole message, wrapped, never cut off; selectable (a path in it can be copied); the
-      // full text with its help as the tooltip. A click goes there, unless it made a selection.
-      const full = [d.message, d.path && !d.message.includes(d.path) ? d.path : '', where, d.help ?? ''].filter(Boolean).join('\n');
-      list.append(
-        h(
-          'li',
-          {
-            class: `sb-item problem ${d.severity}`,
-            'data-testid': 'problem',
-            'data-file': d.file ?? '',
-            'data-line': line ?? '',
-            title: full,
-            onclick: () => {
-              if (window.getSelection()?.toString()) return;
-              this.#actions.problem(d);
-            },
-          },
-          h('span', { class: 'sev', 'aria-hidden': 'true' }, d.severity === 'error' ? '✕' : d.severity === 'warning' ? '!' : 'i'),
-          h('span', { class: 'problem-message', 'data-testid': 'problem-message' }, d.message),
-          d.path && !d.message.includes(d.path) ? h('span', { class: 'problem-path', 'data-testid': 'problem-path' }, d.path) : null,
-          where ? h('button', { class: 'problem-where muted', 'data-testid': 'problem-where', title: `Go to ${where}` }, where) : null,
-          this.#actions.problemExtra?.(d) ?? null,
-        ),
-      );
+    if (all.length > 0) {
+      const list = h('ul', { class: 'sb-list' });
+      for (const d of all) list.append(this.#problemRow(d));
+      panel.append(list);
     }
-    panel.append(list);
+    if (lint.length > 0) {
+      const folded = this.#lintFolded;
+      const heading = h(
+        'button',
+        {
+          class: 'sb-problem-group',
+          type: 'button',
+          'data-testid': 'lint-group',
+          'aria-expanded': folded ? 'false' : 'true',
+          title: folded ? 'Show ChkTeX’s hints' : 'Hide ChkTeX’s hints',
+          onclick: () => {
+            this.#lintFolded = !this.#lintFolded;
+            this.#renderProblems();
+          },
+        },
+        `${folded ? '▸' : '▾'} ChkTeX (${lint.length})`,
+      );
+      panel.append(heading);
+      if (!folded) {
+        const list = h('ul', { class: 'sb-list sb-lint', 'data-testid': 'lint-problems' });
+        for (const d of lint) list.append(this.#problemRow(d));
+        panel.append(list);
+      }
+    }
+  }
+
+  #problemRow(d: Diagnostic): HTMLElement {
+    const line = d.line === undefined ? undefined : (this.#actions.lineOf?.(d) ?? d.line);
+    // in a file of the TeX installation (a package's .sty): its name, opened read-only on a click
+    const tree = !d.file && d.treeFile ? d.treeFile : null;
+    const where = d.file ? `${d.file}${line ? `:${line}` : ''}` : tree ? `${tree.slice(tree.lastIndexOf('/') + 1)}${line ? `:${line}` : ''}` : '';
+    // The whole message, wrapped, never cut off; selectable (a path in it can be copied); the
+    // full text with its help as the tooltip. A click goes there, unless it made a selection.
+    const full = [d.message, d.path && !d.message.includes(d.path) ? d.path : '', where, d.help ?? ''].filter(Boolean).join('\n');
+    return h(
+      'li',
+      {
+        class: `sb-item problem ${d.severity}${d.kind === 'lint' ? ' lint' : ''}`,
+        'data-testid': 'problem',
+        'data-file': d.file ?? '',
+        'data-line': line ?? '',
+        ...(tree ? { 'data-tree-file': tree } : {}),
+        title: full,
+        onclick: () => {
+          if (window.getSelection()?.toString()) return;
+          this.#actions.problem(d);
+        },
+      },
+      h('span', { class: 'sev', 'aria-hidden': 'true' }, d.severity === 'error' ? '✕' : d.severity === 'warning' ? '!' : 'i'),
+      h('span', { class: 'problem-message', 'data-testid': 'problem-message' }, d.message),
+      d.path && !d.message.includes(d.path) ? h('span', { class: 'problem-path', 'data-testid': 'problem-path' }, d.path) : null,
+      where ? h('button', { class: 'problem-where muted', 'data-testid': 'problem-where', title: tree ? `Open ${tree} of the TeX installation, read-only` : `Go to ${where}` }, where) : null,
+      this.#actions.problemExtra?.(d) ?? null,
+    );
   }
 }

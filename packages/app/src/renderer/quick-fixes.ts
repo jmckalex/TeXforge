@@ -111,6 +111,8 @@ export class QuickFixes {
   fixesFor(d: Diagnostic): QuickFix[] {
     // a .bib file's own checks: their fixes come with them (editor bib/check.ts)
     if (d.kind === 'bib') return this.#host.editor.bibFixes?.(d) ?? [];
+    // ChkTeX's warnings: their fix comes with them (editor lint/chktex.ts)
+    if (d.kind === 'lint') return this.#host.editor.lintFixes?.(d) ?? [];
     if (d.severity !== 'error' || !d.file || d.line === undefined) return [];
     const pass = this.#passNow();
     let fixes = pass.fixes.get(d);

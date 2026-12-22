@@ -12,7 +12,7 @@
  * Pure: no Electron, no DOM, so that main, the report's page and the tests share it.
  */
 
-import type { BuildSettings, Diagnostic, EngineName, Status } from '@texforge/protocol';
+import type { BuildSettings, Diagnostic, DocumentEngine as EngineName, Status } from '@texforge/protocol';
 
 import type { EngineSource } from './api.ts';
 
@@ -86,12 +86,13 @@ export interface ReportFacts {
   home: string;
 }
 
-const ENGINE_NAMES: Record<EngineName, string> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', xelatex: 'XeLaTeX', latex: 'LaTeX (dvips)', pdftex: 'pdfTeX', luatex: 'LuaTeX', xetex: 'XeTeX' };
+const ENGINE_NAMES: Record<EngineName, string> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', xelatex: 'XeLaTeX', latex: 'LaTeX (dvips)', pdftex: 'pdfTeX', luatex: 'LuaTeX', xetex: 'XeTeX', context: 'ConTeXt' };
 const ENGINE_FROM: Record<EngineSource, string> = {
   'toml-file': '.texforge.toml, for this file',
   toml: '.texforge.toml',
   magic: 'a % !TeX program line',
-  plain: 'plain TeX (the file ends with \\bye)',
+  plain: 'plain TeX (the file ends with \\bye; LuaTeX when it uses \\directlua or loads luaotfload, luamplib or ltluatex)',
+  context: 'ConTeXt (the file has \\starttext, \\startcomponent or \\startproduct, and no \\documentclass)',
   package: 'a package or class in the preamble that needs a Unicode engine, itself or through what it loads (XeLaTeX for one written for XeTeX alone, else LuaLaTeX)',
   pstricks: 'a PSTricks package in the preamble, which needs DVI and dvips',
   run: 'the last run, which stopped under pdfTeX saying that LuaTeX or XeTeX is needed',

@@ -1,5 +1,5 @@
 /**
- * Engine: one instance of tfpdftex.wasm, tfluatex.wasm or tfxetex.wasm, driven through the TeXforge engine
+ * Engine: one instance of tfpdftex.wasm, tfluatex.wasm, tfxetex.wasm or tfluametatex.wasm, driven through the TeXforge engine
  * interface (docs/04-engine-abi.md), implementing EngineInstance (packages/protocol/src/engine.ts).
  *
  *   const e = await Engine.create({ fs, events });
@@ -23,6 +23,7 @@ import type {
   EngineFs,
   EngineHostState,
   EngineInstance,
+  EngineBuild,
   EngineKind,
   EngineStream,
   PageInfo,
@@ -61,8 +62,13 @@ const EBADF = 8;
 
 export interface EngineOptions {
   fs: EngineFs;
-  /** Which engine: tfpdftex (default), tfluatex or tfxetex. */
+  /** Which engine: tfpdftex (default), tfluatex, tfxetex or tfluametatex (ConTeXt LMTX, run whole: `runWhole`). */
   kind?: EngineKind;
+  /**
+   * Which build of it: `tf<build>.{mjs,wasm}`. Default: the kind's own. `luahbtex` (LuaHBTeX) is a
+   * build of kind `luatex`; given alone it sets the kind.
+   */
+  build?: EngineBuild;
   events?: Partial<EngineEvents>;
   /** tf_ctl.mode, set before boot. Default: sliced, line input, clock, diagnostics. */
   mode?: number;
@@ -106,7 +112,7 @@ export interface EngineOptions {
   /** Terminal output, line by line. Default: kept in `terminal` (the last 200 lines). */
   print?: (line: string) => void;
   printErr?: (line: string) => void;
-  /** Directory holding tfpdftex.{mjs,wasm}, tfluatex.{mjs,wasm} and tfxetex.{mjs,wasm}. Default $TEXFORGE_ENGINE_DIR, else engines/dist. */
+  /** Directory holding tfpdftex.{mjs,wasm}, tfluatex.{mjs,wasm}, tfluahbtex.{mjs,wasm} and tfxetex.{mjs,wasm}. Default $TEXFORGE_ENGINE_DIR, else engines/dist. */
   engineDir?: string;
 }
 
@@ -209,7 +215,12 @@ export function defaultEngineDir(): string {
   return process.env.TEXFORGE_ENGINE_DIR ?? new URL('../../../engines/dist/', import.meta.url).pathname;
 }
 
-async function load(dir: string, kind: EngineKind): Promise<Compiled> {
+/** The kind an engine build is of. */
+export function buildKind(build: EngineBuild): EngineKind {
+  return build === 'luahbtex' ? 'luatex' : build;
+}
+
+async function load(dir: string, kind: EngineBuild): Promise<Compiled> {
   const key = `${dir}\0${kind}`;
   let p = compiled.get(key);
   if (!p) {
@@ -262,6 +273,8 @@ export function readPageInfo(dv: DataView, heap: Uint8Array, ptr: number): PageI
 
 export class Engine implements EngineInstance {
   readonly kind: EngineKind;
+  /** The build loaded (`tf<build>.wasm`): the kind's own, or `luahbtex`. */
+  readonly build: EngineBuild;
   readonly buildId: string;
   readonly memory: WebAssembly.Memory;
   readonly ctl: EngineControl;
@@ -293,15 +306,18 @@ export class Engine implements EngineInstance {
   private running = false;
 
   static async create(opts: EngineOptions): Promise<Engine> {
-    const kind = opts.kind ?? 'pdftex';
-    const c = await load(opts.engineDir ?? defaultEngineDir(), kind);
+    const build = opts.build ?? opts.kind ?? 'pdftex';
+    const kind = opts.kind ?? buildKind(build);
+    if (buildKind(build) !== kind) throw new Error(`Engine.create: tf${build} is not a build of ${kind}`);
+    const c = await load(opts.engineDir ?? defaultEngineDir(), build);
     if (opts.events?.dviPage && !c.dviPages) {
       throw new Error(`dviPage: tf${kind} build ${c.buildId.slice(0, 12)} has no DVI page hand-over (patch 0020)`);
     }
     let memory: WebAssembly.Memory | undefined;
     const hostRef: { engine?: Engine } = {};
     const env: Record<string, string | undefined> = { ...opts.env };
-    if (kind === 'luatex') {
+    const lua = kind === 'luatex' || kind === 'luametatex';
+    if (lua) {
       for (const k of EMSCRIPTEN_DEFAULT_ENV) if (!(k in env)) env[k] = undefined;   // undefined: removed
       env.PATH ??= '/bin';   // lualibs: find(os.getenv("PATH"), ";") at load time
     }
@@ -316,8 +332,13 @@ export class Engine implements EngineInstance {
       print: opts.print ?? ((s: string) => keep(s, terminal)),
       printErr: opts.printErr ?? ((s: string) => keep(s, terminal)),
       preRun: [(m: EmModule) => Object.assign(m.ENV, env)],
+      // ConTeXt asks the terminal after some errors: it is told the input has ended, never left
+      // reading the host process's own stdin.
+      ...(kind === 'luametatex' ? { stdin: () => null } : {}),
       instantiateWasm(imports: WebAssembly.Imports, receive: (i: WebAssembly.Instance) => void) {
-        if (kind === 'luatex') {
+        // LuaMetaTeX (ConTeXt LMTX) has no clock patch: with TfMode.CLOCK its Lua reads tf.now
+        // through the same imports, and its socket calls are refused the same way.
+        if (lua) {
           const fixed = opts.hostClock === undefined ? undefined : BigInt(opts.hostClock);
           imports = wrapLuatexImports(imports, {
             ctl: () => {
@@ -385,7 +406,7 @@ export class Engine implements EngineInstance {
       },
     });
     if (!memory) throw new Error(`tf${kind}: no memory export`);
-    const e = new Engine(M, memory, c.buildId, kind, opts, terminal, c.dviPages);
+    const e = new Engine(M, memory, c.buildId, kind, build, opts, terminal, c.dviPages);
     hostRef.engine = e;
     return e;
   }
@@ -395,6 +416,7 @@ export class Engine implements EngineInstance {
     memory: WebAssembly.Memory,
     buildId: string,
     kind: EngineKind,
+    build: EngineBuild,
     opts: EngineOptions,
     terminal: string[],
     dviPages: boolean,
@@ -404,6 +426,7 @@ export class Engine implements EngineInstance {
     this.memory = memory;
     this.buildId = buildId;
     this.kind = kind;
+    this.build = build;
     this.fs = opts.fs;
     this.events = { ...DEFAULT_EVENTS, ...opts.events };
     this.pollInterval = opts.pollInterval ?? 4096;

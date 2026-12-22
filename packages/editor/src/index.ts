@@ -5,7 +5,10 @@
 export { createEditorPane, TexEditorPane } from './pane.ts';
 export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, ProjectLike, ReferencePreviewAnswer, ReferencePreviewRequest, UserWrap, WrapChoice, WrapOverride } from './pane.ts';
 export { labelBlock, labelOffset, referenceAt, referencePreviews, REFERENCE_HOVER_MS, type LabelBlock, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
-export { editorExtensions, keymapExtension, type EditorOptions, type KeymapName } from './setup.ts';
+export { editorExtensions, keymapExtension, languageOfFile, type EditorLanguage, type EditorOptions, type KeymapName } from './setup.ts';
+export { metapost, metapostLanguage, metapostParser, mpFoldRange } from './metapost/index.ts';
+export { metafont, metafontLanguage, metafontParser, mfFoldRange } from './metafont/index.ts';
+export { postscript, postscriptLanguage, psFoldRange } from './postscript/index.ts';
 export { offsetOf, placeOf, topLine, type TabPlace, type TextPlace } from './places.ts';
 export { followAppearance, pageIsDark } from './appearance.ts';
 export {
@@ -17,6 +20,8 @@ export { codeHighlighting, codeRegions, type CodeRegion } from './code.ts';
 export { texCompletion, type CompletionData, type Label, type Citation } from './completion.ts';
 export { pairs, environmentRename } from './pairs.ts';
 export { DiagnosticStore, lintSpec, rangeOf, type DiagnosticAction } from './diagnostics.ts';
+export { fixAt, lintMessage, offsetOfColumn, parseWarningList, rangeOfWarning, type LintFix, type LintReply, type LintRequest, type LintWarning } from './lint/chktex.ts';
+export { LINTED_FILE, LintWatch } from './lint/watch.ts';
 export { FileBuffer } from './buffer.ts';
 export { LineBytes, VersionLog, byteEdits, applyByteEdits, type ByteEdit } from './adapter.ts';
 export { encodeText, encodable, describeFormat, type TextFormat, type Encoding, type Eol } from './bytes.ts';
@@ -41,3 +46,5 @@ export {
 } from './snippets/macro.ts';
 export { contextFactsAt, environmentsAt, argumentAt } from './snippets/tex-context.ts';
 export { snippetDiagnostics, snippetFileEditing } from './snippets/file-editor.ts';
+export { packageAt, packageAtPos, type PackageAt } from './package-docs.ts';
+export { contextTargetAt, editorContextMenu, type ContextTarget } from './context-menu.ts';

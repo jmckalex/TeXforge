@@ -54,11 +54,35 @@ Click the picture to go there in the preview; [[View → Go Back]] returns. Movi
 
 The picture is taken from the preview’s pages, so it shows the document as it was last typeset, in the preview’s colours. A label that has not been typeset yet says so, and so does a label that is nowhere in the project. Without the hyperref package a citation shows the authors, year and title of its `.bib` entry instead of the typeset entry, and an equation in an `align` shows the whole `align` (with hyperref, only its own line). To turn the previews off, use the **Reference previews** setting ([Settings](#settings-window)).
 
+## A package’s documentation {#package-documentation}
+
+Put the cursor on a package’s name in `\usepackage`, `\RequirePackage` or `\documentclass` (in a list such as `\usepackage{amsmath,amssymb}`, the one the cursor is on) and choose [[Help → Documentation for Package at Cursor]], or right-click the name and choose **Show Documentation for** it. Its manual opens in a window of its own, beside the document’s preview and never in it, with the preview’s find and zoom; the View menu’s zoom and find act on it while it is in front. [[Help → Package Documentation…]] opens the same window with a field: type a package’s name (the names of the installed packages are offered as you type) and press Return.
+
+![The manual of a made-up package, in the documentation window.](package-docs)
+
+When a package has several documents, the menu above the manual lists them, the package’s own manual first; a README is shown as text. TeXforge reads them from your TeX distribution’s documentation folders and nothing else, and fetches nothing from the internet. When a package’s documentation is not installed it says so and how to get it: TeX Live installed without documentation needs `tlmgr option docfiles 1`, then `tlmgr install --reinstall` and the package’s name; with MiKTeX, the MiKTeX Console installs a package’s documentation; TeXforge’s own built-in TeX tree has none. The button **Open the Package’s Page on CTAN** opens the package’s page in your browser.
+
+## Files of the TeX installation {#installation-files}
+
+To read a package’s or a class’s own code, right-click its name in `\usepackage` or `\documentclass` and choose **Open** ([The right click](#editor-right-click)), or choose [[File → Open TeX Installation File…]] and type its name: the installed packages and classes are offered as you type (`amsmath`, `article`); any other file is opened by its full name (`size10.clo`, `romanu.mf`). It opens in a tab of the editor marked with a lock, and the editor’s header says *Read-only* and where the file is (*TeX Live: tex/latex/amsmath/amsmath.sty*). It is coloured as its language, and Find, Go to Line, folding and copying work; typing changes nothing, and [[File → Save]] is disabled while it is in front. The file is not part of the project: it is not saved, searched with the project’s files, checked, typeset or listed in the file list, and it is not reopened with the project. Close its tab as any other.
+
+The same tab opens when a click leads into the installation: a problem in Problems whose place is in a package’s file, or a Metafont character made in one of the installation’s files ([Metafont files](#metafont)). TeXforge reads only the files of your TeX distribution’s trees for this (and your own TEXMFHOME tree, if TeX uses it), and never changes them.
+
 ## Spelling {#spelling}
 
 Misspelt words are underlined as you type, by the Mac’s own spelling checker, which runs on your Mac and sends nothing anywhere. Only running text is checked: not command names, mathematics, labels, citation keys, file names, verbatim text or web addresses. Comments are checked, but not the commands in them. A word written with TeX’s accents, such as `G{\"o}del`, counts as one word. The word you are typing is not marked until you leave it.
 
 Right-click a marked word for suggestions, **Learn Spelling** and **Ignore Spelling**. [[Edit → Spelling → Check Spelling While Typing]] turns checking off and on. Spelling follows the system’s language.
+
+## The right click {#editor-right-click}
+
+Right-click in the text for a menu of what fits the place, with **Cut**, **Copy** and **Paste**:
+
+- on a package’s or a class’s name in `\usepackage`, `\documentclass` and the like: **Show Documentation for** it ([A package’s documentation](#package-documentation)), or **Open** its `.sty` or `.cls` file from your TeX installation in a read-only tab ([Files of the TeX installation](#installation-files));
+- on a label or a citation key, wherever it is written (its `\label`, a `\ref`, `\eqref`, `\cref` or another reference, a `\cite` or another citation, its `.bib` entry’s key): **Rename Label** or **Rename Citation Key**, which puts the cursor there and opens the same dialog as [[Edit → Rename Label or Citation Key…]] ([Renaming a label or a citation key](#rename-key));
+- on a misspelt word: the spelling’s suggestions ([Spelling](#spelling)).
+
+Elsewhere the right click shows no menu.
 
 ## Pictures {#pictures}
 

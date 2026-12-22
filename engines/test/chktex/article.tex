@@ -1,0 +1,50 @@
+\documentclass{article}
+\usepackage{amsmath}
+\title{A Made-up Note on Lattice Paths}
+\author{A. N. Author}
+\begin{document}
+\maketitle
+
+\section{Introduction}
+\label{sec:intro}
+Lattice paths have been studied for a long time \cite{knuth}. In this note we
+count them again, see Section \ref{sec:count} and the results of
+\cite{stanley,feller}. The counts on pages 12-15 of the survey are wrong... we
+fix them here, e.g. for the case $n = 3$, i.e. small $n$.
+
+The \LaTeX source is short. We use the notation of Table \ref{tab:one} , and
+``quotes'' are fine but "these" are not, nor are `these'' or ``these'.
+An em dash -- here should be three dashes, and pp.~3---4 should be two.
+Mr. Smith and Dr. Jones agree.  Two spaces after the period are fine
+in the source.
+
+\section{Counting}\label{sec:count}
+Let $f(n)$ be the number of paths. Then
+\begin{equation}
+  f(n) = \binom{2n}{n} \label{eq:f}
+\end{equation}
+and $f(1) , f(2), \ldots$ are $2, 6, 20 ...$ as in (\ref{eq:f}).
+We write $x\times y$ and $x*y$ in math, and 3 x 4 in text.
+Here is a footnote\footnote{ With a leading space.} and an itemize:
+\begin{itemize}
+\item First item . With a space.
+\item Second item(with no space before the parenthesis).
+\item Third item ( with spaces inside ).
+\end{itemize}
+
+\begin{verbatim}
+In verbatim "quotes" and ... and 1-2 are not checked.
+\end{verbatim}
+
+\begin{table}
+  \caption{One table}\label{tab:one}
+  \begin{tabular}{ll}
+    a & b \\
+    c & d
+  \end{tabular}
+\end{table}
+
+$$ x = y $$
+Text with an unmatched brace }
+and an italic \emph{word}\/ correction.
+\end{document}

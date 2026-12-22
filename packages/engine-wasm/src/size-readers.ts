@@ -104,6 +104,8 @@ export const KNOWN_KERNELS: Record<EngineKind, SizeKernel[]> = {
       named: { '__file_full_name_auxii:nn': 'e4b033d88bc4af56' },
     },
   ],
+  // ConTeXt LMTX's engine has no patch 0015 and is never journaled (docs/20-context.md)
+  luametatex: [],
 };
 
 /** The description the engine sends (tf_abi.h, tf_size_asker); null if it is not one. */

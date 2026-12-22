@@ -1,0 +1,30 @@
+{
+ "stdout": [
+  "Warning\t2\t3\t45\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t2\t3\t55\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t2\t3\t65\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t2\t3\t78\t1\tNon-breaking space (`~') should have been used.",
+  "Warning\t8\t3\t95\t1\tWrong length of dash may have been used.",
+  "Warning\t8\t3\t100\t1\tWrong length of dash may have been used.",
+  "Warning\t8\t3\t108\t1\tWrong length of dash may have been used.",
+  "Warning\t11\t3\t117\t3\tYou should use \\ldots to achieve an ellipsis.",
+  "Warning\t12\t3\t118\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t26\t3\t116\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t11\t3\t125\t3\tYou should use \\ldots to achieve an ellipsis.",
+  "Warning\t12\t3\t126\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t26\t3\t124\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t12\t3\t137\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t12\t3\t148\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t12\t3\t158\t1\tInterword spacing (`\\ ') should perhaps be used.",
+  "Warning\t18\t3\t174\t1\tUse either `` or '' as an alternative to `\"'.",
+  "Warning\t18\t3\t181\t1\tUse either `` or '' as an alternative to `\"'.",
+  "Warning\t18\t3\t192\t1\tUse either `` or '' as an alternative to `\"'.",
+  "Warning\t18\t3\t198\t1\tUse either `` or '' as an alternative to `\"'.",
+  "Warning\t26\t3\t216\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t26\t3\t225\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t26\t3\t234\t1\tYou ought to remove spaces in front of punctuation.",
+  "Warning\t26\t3\t247\t1\tYou ought to remove spaces in front of punctuation."
+ ],
+ "stderr": [],
+ "exit": 2
+}

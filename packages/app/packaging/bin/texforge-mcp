@@ -1,0 +1,23 @@
+#!/bin/sh
+# TeXforge's MCP server for an AI assistant (docs/23-mcp.md): the app's own binary started
+# without a window, on one project folder. Shipped as Contents/Resources/bin/texforge-mcp.
+#
+#   texforge-mcp --project <folder>
+#
+# Standard input and output carry the Model Context Protocol; it quits when its input closes.
+# TEXFORGE_MCP=1 is all it sets: RunAsNode stays off, nothing else is loosened.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+here=$(cd "$(dirname "$self")" && pwd -P) || exit 1
+case $(uname -s) in
+  Darwin) exe="$here/../../MacOS/TeXforge" ;;
+  *) exe="$here/../../texforge" ;;
+esac
+unset ELECTRON_RUN_AS_NODE
+TEXFORGE_MCP=1 exec "$exe" "$@"

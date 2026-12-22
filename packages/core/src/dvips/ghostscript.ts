@@ -84,10 +84,19 @@ export interface PdfProjectFiles {
 
 /** What a job's PostScript may read. */
 export interface PdfReads {
-  /** The project: its folder's host path (the job's current directory) and its files. Null: none. */
-  project: { at: string; files: PdfProjectFiles } | null;
+  /**
+   * The project: its folder's host path (the job's current directory, or `dir` in it) and its
+   * files. Null: none.
+   */
+  project: { at: string; files: PdfProjectFiles; dir?: string } | null;
   /** Host folders it may read besides: TeX Live's (`TexTree.texLiveDirs`). */
   dirs: readonly string[];
+  /**
+   * What Ghostscript itself permits reading (`gsapi_add_control_path`): `'all'` (the default, the
+   * dvips route's), any file of the module's file system; `'mounted'`, only the job's directory,
+   * the project and `dirs`, so that -dSAFER still refuses everything else (`%pipe%` among them).
+   */
+  permit?: 'all' | 'mounted';
 }
 
 export interface PdfStep {
@@ -169,6 +178,19 @@ export function hasGhostscript(dir: string | null | undefined): dir is string {
   return !!dir && fs.existsSync(path.join(dir, 'gs.mjs')) && fs.existsSync(path.join(dir, 'gs.wasm'));
 }
 
+/**
+ * Patterns that admit a relative file name (Ghostscript checks one against the patterns as given,
+ * `inc.ps`, not as a path from the root): one per first character, every character but `/`, `%`
+ * and `|`, so that no pattern admits an absolute path, an IO device (`%pipe%`, `%os%`) or a pipe.
+ * Each is the C string of one byte and `*` (bytes from 0x80 for names in UTF-8).
+ */
+const RELATIVE_NAMES: string[] = (() => {
+  const out: string[] = [];
+  for (let c = 0x21; c < 0x7f; c++) if (c !== 0x2f && c !== 0x25 && c !== 0x7c) out.push(String.fromCharCode(c) + '*');
+  for (let c = 0x80; c < 0x100; c++) out.push(String.fromCharCode(c) + '*');
+  return out;
+})();
+
 export class WasmGhostscript implements PdfStep {
   readonly label: string;
   readonly #M: GsModule;
@@ -179,8 +201,8 @@ export class WasmGhostscript implements PdfStep {
   readonly #mounted: string[] = [];
   /** Whether the module's NODEFS has been made read-only. */
   #readOnly = false;
-  /** Every file may be read in the current job (gsapi_add_control_path). */
-  #permitReads = false;
+  /** What the current job may read (gsapi_add_control_path patterns); null: as -dSAFER has it. */
+  #permitReads: string[] | null = null;
   /** The project's files the current job read (`/p/…`). */
   #projectReads: string[] = [];
   /** The module trapped: it is not used again. */
@@ -262,13 +284,23 @@ export class WasmGhostscript implements PdfStep {
         if (reads.project && path.isAbsolute(reads.project.at)) {
           this.#mountProject(reads.project.at, reads.project.files);
           cwd = project = reads.project.at;
+          if (reads.project.dir) cwd = path.posix.join(project, reads.project.dir);
         }
       } catch (e) {
         this.#out.push(new TextEncoder().encode(`Ghostscript cannot read the folders: ${(e as Error).message}\n`));
       }
     }
-    FS.chdir(cwd);
-    this.#permitReads = !!reads;
+    try {
+      FS.chdir(cwd);
+    } catch {
+      // a folder the project no longer has: its top
+      FS.chdir(project ?? JOB);
+    }
+    this.#permitReads = !reads
+      ? null
+      : reads.permit === 'mounted'
+        ? [...RELATIVE_NAMES, `${JOB}/*`, ...(project ? [`${project}/*`] : []), ...reads.dirs.map((d) => `${d.replace(/\/+$/, '')}/*`)]
+        : ['*'];
     let code: number;
     try {
       code = exec();
@@ -277,7 +309,7 @@ export class WasmGhostscript implements PdfStep {
       code = -100;
       this.#out.push(new TextEncoder().encode(`Ghostscript stopped: ${(e as Error).message}\n`));
     } finally {
-      this.#permitReads = false;
+      this.#permitReads = null;
     }
     const log = new TextDecoder().decode(concat(this.#out));
     this.#out = [];
@@ -424,16 +456,21 @@ export class WasmGhostscript implements PdfStep {
     }
   }
 
-  /** gsapi_init_with_args with `args` (after argv[0], 'gs'); `permitReads`: every file may be read. */
-  #init(instance: number, args: string[], permitReads: boolean): number {
+  /** gsapi_init_with_args with `args` (after argv[0], 'gs'); `permitReads`: what may be read besides (`true`: every file). */
+  #init(instance: number, args: string[], permitReads: boolean | readonly string[] | null): number {
     const M = this.#M;
     const view = () => new DataView(M.HEAPU8.buffer);
-    if (permitReads) {
-      // Any file the module's file system holds: the job's, Ghostscript's own, the folders mounted.
-      const star = M._malloc(2);
-      M.HEAPU8.set([42, 0], star);
-      const code = M._gsapi_add_control_path(instance, PERMIT_READ, star);
-      M._free(star);
+    // `true`: any file the module's file system holds (the job's, Ghostscript's own, the folders
+    // mounted); a list: only those patterns
+    const patterns = permitReads === true ? ['*'] : permitReads || [];
+    for (const pattern of patterns) {
+      // a byte for each character below 0x100 (RELATIVE_NAMES), else UTF-8 (a folder's name)
+      const bytes = [...pattern].every((ch) => ch.charCodeAt(0) < 0x100) ? Uint8Array.from(pattern, (ch) => ch.charCodeAt(0)) : new TextEncoder().encode(pattern);
+      const at = M._malloc(bytes.length + 1);
+      M.HEAPU8.set(bytes, at);
+      M.HEAPU8[at + bytes.length] = 0;
+      const code = M._gsapi_add_control_path(instance, PERMIT_READ, at);
+      M._free(at);
       if (code < 0) return code;
     }
     const enc = new TextEncoder();

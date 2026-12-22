@@ -107,19 +107,41 @@ engines, and the corpus and oracles here are the test of that.
 The two back ends can be run side by side on the same edit script and
 compared page for page. That is a strong test of both.
 
-## 5. LuaHBTeX
+## 5. LuaHBTeX (done, 2026-12-22)
 
 TeX Live's `lualatex` is `luahbtex`: LuaTeX with HarfBuzz, used by
 `fontspec` when a font asks for `Renderer=HarfBuzz`, and needed for Arabic,
 Devanagari and other scripts that luaotfload's Lua shaper handles less well.
-mp-tikz-wasm builds plain `luatex`.
 
-Work: build HarfBuzz (and its dependency Graphite2, optionally) to wasm, add
-`luaharfbuzz` to the engine, and rebuild the format. HarfBuzz compiles
-cleanly with Emscripten. The engine interface is unchanged. The state HarfBuzz
-adds is in linear memory like everything else.
+Done as planned, in two steps. mp-tikz-wasm ported LuaHBTeX (its branch
+`luahbtex-2`: HarfBuzz 10.2.0, Graphite2 1.3.14 and luaharfbuzz from the
+pinned TeX Live source, gated against a native build of the same source).
+TeXforge's LuaTeX patch series then applied to it unchanged (the patched
+files are the same; they are compiled with LuaHBTeX's recorded flags and
+linked with its objects by em++): `engines/scripts/build-luatex.sh luahbtex`
+writes `tfluahbtex.{mjs,wasm,json}`. The engine interface is unchanged; the
+state HarfBuzz adds is in linear memory like everything else.
 
-If the owner's documents need it, this moves to stage 1 as part of M9.
+LuaLaTeX runs on it, as TeX Live's does (`host/tree.ts` `formatBuild`); its
+format, luaotfload's cache tree and kept sessions are keyed by its build, so
+the first LuaLaTeX open after the change prepares them again, once.
+`TEXFORGE_LUALATEX_BUILD=luatex` runs LuaLaTeX on tfluatex instead (for
+measurements). tfluatex stays: plain LuaTeX (`luatex`) runs on it, as TeX
+Live's `luatex` runs on the `luatex` binary (`04-engine-abi.md` §10).
+
+What it costs, measured in the app on an M4 Max (load 5 to 15, a release
+being built beside it), tfluatex against tfluahbtex: a key on page 1 of
+`corpus/article` reaches the screen in 17.5 to 17.9 ms against 17.8 to 18.3
+(the session's part 8.8 against 9.3; at load 5 to 8 the difference is 0.3 to
+0.5 ms); on page 1 of `corpus/fontspec` 114 to 116 ms against 113 to 116. The
+core's working set after the first page is about 40 MB more with Latin
+Modern (905 against 945 MB), its peak the same within the runs' spread. A
+cold first open (format, names database, Latin Modern's caches, first page)
+settles in 18.0 to 19.2 s against 18.0. The module is 5,287,543 bytes against
+4,429,661 (+0.86 MB); `lualatex.fmt` is 6.53 MB with either.
+ Gate: `engine-wasm/test/luahbtex-native.test.ts` (native
+LuaHBTeX, byte-identical PDFs) and the LuaTeX engine suite with
+`TEXFORGE_LUATEX_BUILD=luahbtex`.
 
 ## 6. XeTeX
 

@@ -12,7 +12,7 @@
  * window both use it.
  */
 
-import type { EngineName } from '@texforge/protocol';
+import type { DocumentEngine as EngineName } from '@texforge/protocol';
 import type { AskedEngines, EngineSource, ProjectInfo } from './api.ts';
 import { ENGINE_LIST, engineFor, engineInfo, type TexFacts } from './standalone.ts';
 
@@ -32,7 +32,7 @@ export interface DocEngine extends EngineFields {
 }
 
 /** Engines as the status bar names them. */
-export const ENGINE_NAMES: Readonly<Record<EngineName, string>> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', pdftex: 'pdfTeX', luatex: 'LuaTeX', xelatex: 'XeLaTeX', xetex: 'XeTeX', latex: 'LaTeX (dvips)' };
+export const ENGINE_NAMES: Readonly<Record<EngineName, string>> = { pdflatex: 'pdfLaTeX', lualatex: 'LuaLaTeX', pdftex: 'pdfTeX', luatex: 'LuaTeX', xelatex: 'XeLaTeX', xetex: 'XeTeX', latex: 'LaTeX (dvips)', context: 'ConTeXt' };
 
 /**
  * What *Automatic* gives the document whose engine is `shown`: that engine, when it does not come
@@ -59,7 +59,8 @@ export function automaticLabel(d: DocEngine | undefined): string {
   const why: Record<EngineSource, string | null> = {
     toml: 'the project’s engine',
     magic: 'from % !TeX program',
-    plain: 'for plain TeX',
+    plain: a.engineFound ? `for plain TeX with ${a.engineFound}` : 'for plain TeX',
+    context: 'for a ConTeXt document',
     package: `for ${a.engineFound ?? 'a package in the preamble'}`,
     pstricks: `for ${a.engineFound ?? 'PSTricks'}`,
     run: `for ${a.engineFound ?? 'what the last run needed'}, from the last run`,
@@ -71,7 +72,7 @@ export function automaticLabel(d: DocEngine | undefined): string {
   return reason ? `Automatic: ${name}, ${reason}` : `Automatic: ${name}`;
 }
 
-const SOURCES: ReadonlySet<string> = new Set<EngineSource>(['toml-file', 'toml', 'magic', 'plain', 'package', 'pstricks', 'run', 'default']);
+const SOURCES: ReadonlySet<string> = new Set<EngineSource>(['toml-file', 'toml', 'magic', 'plain', 'context', 'package', 'pstricks', 'run', 'default']);
 const FOUND = /^[\\A-Za-z0-9@._-]{1,80}$/;
 
 function fieldsOf(raw: unknown, automatic: boolean): EngineFields | null {

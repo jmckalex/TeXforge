@@ -250,8 +250,8 @@ export class RerunLoop {
         if (fingerprints.delete(tool.name)) reports.push({ tool: tool.name, diagnostics: [] });
         continue;
       }
-      if (fp === fingerprints.get(tool.name)) continue;
-      this.onTool?.(tool.name);
+      if (fp === fingerprints.get(tool.name) && !tool.everyPass) continue;
+      if (!tool.everyPass) this.onTool?.(tool.name);
       const n = noting(ctx);
       const result = await tool.run(n.ctx);
       fingerprints.set(tool.name, fp);

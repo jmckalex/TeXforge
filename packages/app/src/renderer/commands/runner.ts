@@ -25,6 +25,8 @@ export interface RegistryEditor {
   setCommandKeys(bindings: readonly KeyBinding[], released?: readonly string[]): void;
   textOf(file: string): string | null;
   insertInto(file: string, from: number, insert: string): boolean;
+  /** The package or class named at the cursor (editor/src/package-docs.ts), or null. */
+  packageAtCursor(): string | null;
   /** Keys from the bibliography panel, at the cursor (editor/src/cite.ts). */
   cite(keys: readonly string[], command: string): boolean;
   /** Ask main for the document's bibliographies again (the bibliography panel's file list). */

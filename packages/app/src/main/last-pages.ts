@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { EngineName, SessionMessage } from '@texforge/protocol';
+import type { DocumentEngine as EngineName, SessionMessage } from '@texforge/protocol';
 import { projectKey } from '@texforge/texdist';
 
 import type { LastPages, LastPagesDocument } from '../shared/project-tools-api.ts';
@@ -30,7 +30,7 @@ export const LAST_PAGES_DIR = 'last-pages';
 export const LAST_PAGES_LIMITS = { fileBytes: 64 * 1024 * 1024, totalBytes: 256 * 1024 * 1024, messages: 200_000 } as const;
 
 const MAGIC = Buffer.from('TeXforge last pages 1\n', 'utf8');
-const ENGINES: ReadonlySet<string> = new Set<EngineName>(['pdflatex', 'lualatex', 'xelatex', 'latex', 'pdftex', 'luatex', 'xetex']);
+const ENGINES: ReadonlySet<string> = new Set<EngineName>(['pdflatex', 'lualatex', 'xelatex', 'latex', 'pdftex', 'luatex', 'xetex', 'context']);
 
 // ---------------------------------------------------------------- checking
 

@@ -23,8 +23,8 @@ import { DiagnosticStore, lintSpec, type DiagnosticAction } from './diagnostics.
 import { FieldHolds } from './field-hold.ts';
 import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
-  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, themeCompartment, wrapCompartment, wrapExtension,
-  type KeymapName,
+  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, languageCompartment, languageOfFile, readOnlyExtensions, texLanguage, themeCompartment, wrapCompartment, wrapExtension,
+  type EditorLanguage, type KeymapName,
 } from './setup.ts';
 import {
   hardWrapBroke, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, setWrapMark, unwrapAt, unwrapDocument, unwrapReport, wrapMarkField,
@@ -33,6 +33,8 @@ import {
 import { headerChoices, headerTitle, questionText, softSwitchText, unwrapOutcome, WRAP_HELP_ANCHOR, type WrapSource } from './wrap-choice.ts';
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
+import { editorContextMenu, type ContextTarget } from './context-menu.ts';
+import { packageAtPos } from './package-docs.ts';
 import { citeSpec } from './cite.ts';
 import { EditorAssist, type AssistApi, type PackageAdded } from './assist/index.ts';
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
@@ -45,6 +47,8 @@ import { bibScanOf, bibSummariesOf, isBibState } from './bib/editor.ts';
 import { BIB_FILE } from './key-sites.ts';
 import { citationsOf, citedMarks } from './bib/marks.ts';
 import { BibWatch } from './bib/watch.ts';
+import { LINTED_FILE, LintWatch } from './lint/watch.ts';
+import type { LintWarning } from './lint/chktex.ts';
 import type { BibProblem } from './bib/check.ts';
 import type { QuickFix } from './fixes/plan.ts';
 
@@ -135,8 +139,38 @@ export interface EditorHost {
    * all of them each time; empty when the file closes. Absent: they are only marked in the text.
    */
   bibProblems?(file: FileId, items: Diagnostic[]): void;
+  /**
+   * ChkTeX's warnings for a TeX file (lint/watch.ts), for Problems' group of its own: all of them
+   * each time; empty when the file closes or the lint is off. Absent: they are only marked.
+   */
+  lintProblems?(file: FileId, items: Diagnostic[]): void;
   /** Open a project file at a line (1-based): a "cited here" mark's place. Absent: the marks list places without going there. */
   openAt?(file: FileId, line: number): void;
+  /**
+   * A right click on a package or class name (`\usepackage{siunitx}`), a label or a citation key
+   * (context-menu.ts): the shell asks main for the native menu (the documentation, the package's
+   * file read-only, Rename) and does what is chosen; `place` first puts the cursor on the clicked
+   * key (false: the text changed). Absent: the click is the browser's.
+   */
+  contextMenu?(target: ContextTarget, place: () => boolean): void;
+  /**
+   * Open a file of the TeX installation in a read-only tab, at `line` (1-based): `what` is a file
+   * name as kpsewhich takes it (`amsmath.sty`, `article`) or its path in its tree
+   * (`tex/latex/amsmath/amsmath.sty`). For the editor's own commands (a right click on a package
+   * name); the shell asks main for the file and calls `openReadOnly`. Absent: nothing to offer.
+   */
+  openInstallationFile?(what: string, line?: number): void;
+}
+
+/** A file for a read-only tab (`openReadOnly`): a file of the TeX installation, as main read it. */
+export interface ReadOnlyFile {
+  /** The tab's key: the file's real path (never a project file's name, which is relative). */
+  key: string;
+  /** Its name (`romanu.mf`): the tab's label and its language. */
+  name: string;
+  /** Where it is, for people (`TeX Live: fonts/source/public/cm/romanu.mf`). */
+  shown: string;
+  text: string;
 }
 
 /** What the editor asks the shell for a hover preview of a reference (`EditorHost.referencePreview`). */
@@ -241,6 +275,8 @@ export type WrapChoice = 'hard' | 'soft' | 'set';
 /** What the pane exposes on its content element as `texforgeEditor`, for the smoke test. */
 export interface EditorProbe {
   file(): FileId | null;
+  /** The read-only tab on screen (a file of the TeX installation): its key and where it is; null if none. */
+  readOnly(): { key: string; shown: string } | null;
   text(): string;
   select(anchor: number, head?: number): void;
   /** Offset of line `line` (1-based), column `column` (1-based). */
@@ -266,6 +302,8 @@ export interface EditorProbe {
   selection(): { anchor: number; head: number };
   /** Each open file's place (cursor, selection, the line at the top of its view), in tab order. */
   places(): Array<{ file: FileId } & TabPlace>;
+  /** The lint of the file shown: whether its last check is of the text now, and the checks' times (ms: main's, and the round trip). */
+  lint(): { current: boolean; timings: Array<{ ms: number; total: number }> };
 }
 
 // ---------------------------------------------------------------- the pane
@@ -285,6 +323,14 @@ interface Entry {
   pendingTop?: { line: number; offset: number };
   /** Diagnostics held while an insertion's fields are filled in (field-hold.ts). */
   holds: FieldHolds;
+}
+
+/** A read-only tab: a file of the TeX installation, never part of the project, never sent anywhere. */
+interface ReadOnlyEntry {
+  state: EditorState;
+  name: string;
+  shown: string;
+  scroll?: StateEffect<unknown>;
 }
 
 export function createEditorPane(host: EditorHost, api?: PaneApi): TexEditorPane {
@@ -323,6 +369,8 @@ export class TexEditorPane {
   #fontFamily = '';
   /** Hover previews of references (`editor.referencePreviews`; ref-preview.ts). */
   #referencePreviews = true;
+  /** The language of the project's TeX files: LaTeX's, or ConTeXt's when the document is typeset with ConTeXt. */
+  #texLanguage: 'latex' | 'context' = 'latex';
   #tabReindents = true;
   #viewTimer: ReturnType<typeof setTimeout> | null = null;
   #inverse: { file: FileId; line: number; version: number } | null = null;
@@ -342,6 +390,20 @@ export class TexEditorPane {
   #main: FileId | null = null;
   /** The checks and "cited here" marks of `.bib` files (bib/watch.ts). */
   readonly #bib: BibWatch;
+  /** ChkTeX's warnings on the TeX file shown (lint/watch.ts). */
+  readonly #lintWatch: LintWatch;
+  /**
+   * Read-only tabs (files of the TeX installation, `openReadOnly`), by key. They are none of the
+   * project's buffers: `active`, `tabs()`, `buffers()` and everything that edits, saves, sends,
+   * lints or searches never see them.
+   */
+  readonly #readOnly = new Map<string, ReadOnlyEntry>();
+  /** The read-only tab on screen (then `#active` is null), or null. */
+  #roShown: string | null = null;
+  /** Every tab's key in the order of the strip (project files and read-only tabs, as opened). */
+  #order: string[] = [];
+  #roEl: HTMLElement | null = null;
+  #wrapBox: HTMLElement | null = null;
 
   constructor(host: EditorHost, api?: PaneApi) {
     this.#host = host;
@@ -383,6 +445,25 @@ export class TexEditorPane {
       },
       this.#assist.index,
     );
+    const lint = (api as AssistApi | undefined)?.assist?.lint;
+    this.#lintWatch = new LintWatch({
+      shown: () => {
+        this.#stash();
+        const file = this.#active;
+        const e = file === null ? undefined : this.#entries.get(file);
+        return file !== null && e ? { file, state: e.state } : null;
+      },
+      state: (file) => {
+        this.#stash();
+        return this.#entries.get(file)?.state ?? null;
+      },
+      check: lint ? (request) => lint(request) : null,
+      redraw: (file) => {
+        const e = this.#entries.get(file);
+        if (e) this.#lint(file, e);
+      },
+      problems: (file, items) => this.#host.lintProblems?.(file, items),
+    });
   }
 
   get active(): FileId | null {
@@ -400,13 +481,19 @@ export class TexEditorPane {
     };
     const tabs = new TabStrip(doc, {
       show: (file) => this.show(file),
-      close: (file) => (this.#host.closeTab ? this.#host.closeTab(file) : this.close(file)),
+      // a read-only tab has nothing to save: it closes at once
+      close: (file) => (this.#host.closeTab && !this.#readOnly.has(file) ? this.#host.closeTab(file) : this.close(file)),
       focusEditor: () => this.focus(),
     });
+    // the buffer's version (edits sent to the session), not shown: the smoke test reads it
     const version = span('ed-version', 'editor-version');
+    version.hidden = true;
     const problem = span('ed-problem', 'editor-problem');
     const wrap = span('ed-version ed-wrap', 'editor-wrap');
     const format = span('ed-format', 'editor-format');
+    // a read-only tab on screen: says so, and where the file is
+    const ro = span('ed-readonly', 'editor-readonly');
+    ro.hidden = true;
     // wrapping: the mode in force and where it comes from; its options are written by #renderWrap
     const select = doc.createElement('select');
     select.className = 'ed-wrap-mode';
@@ -421,7 +508,9 @@ export class TexEditorPane {
     selectBox.append(select);
     const header = doc.createElement('div');
     header.className = 'pane-header ed-header';
-    header.append(tabs.element, problem, version, wrap, selectBox, format);
+    header.append(tabs.element, ro, problem, version, wrap, selectBox, format);
+    this.#roEl = ro;
+    this.#wrapBox = selectBox;
     const root = doc.createElement('div');
     root.className = 'ed-root';
     root.append(header);
@@ -472,6 +561,7 @@ export class TexEditorPane {
         holds: new FieldHolds(),
       };
       this.#entries.set(read.path, entry);
+      this.#order = [...this.#order.filter((k) => k !== read.path), read.path];
       if (BIB_FILE.test(read.path)) {
         entry.state = entry.state.update({ effects: this.#bib.citationsEffect() }).state;
         this.#bib.changed();
@@ -488,6 +578,7 @@ export class TexEditorPane {
   }
 
   show(file: FileId): boolean {
+    if (this.#readOnly.has(file)) return this.#showReadOnly(file);
     const entry = this.#entries.get(file);
     if (!entry || !this.#view) return false;
     if (file === this.#active) {
@@ -496,16 +587,11 @@ export class TexEditorPane {
       return true;
     }
     this.#stash();
-    if (this.#active !== null) {
-      const prev = this.#entries.get(this.#active);
-      if (prev) {
-        prev.scroll = this.#view.scrollSnapshot();
-        prev.top = this.#topNow();
-      }
-    }
+    this.#leaveShown();
     this.#active = file;
     this.#view.setState(entry.state);
     if (BIB_FILE.test(file)) this.#bib.shown();
+    else if (LINTED_FILE.test(file)) this.#lintWatch.shown();
     // each file keeps its own scroll position; a file shown for the first time starts at its
     // cursor, or where a kept place had its view (setPlace)
     const pending = entry.pendingTop;
@@ -523,8 +609,9 @@ export class TexEditorPane {
 
   /** Show the tab `step` places along from the active one, wrapping round. False with fewer than two. */
   cycle(step: number): boolean {
-    if (this.#entries.size < 2) return false;
-    const to = stepFrom(this.tabs(), this.#active, step);
+    const order = this.#stripOrder();
+    if (order.length < 2) return false;
+    const to = stepFrom(order, this.#roShown ?? this.#active, step);
     return to !== null && this.show(to);
   }
 
@@ -535,13 +622,16 @@ export class TexEditorPane {
    * left, the pane's empty state.
    */
   close(file: FileId): boolean {
+    if (this.#readOnly.has(file)) return this.#closeReadOnly(file);
     const e = this.#entries.get(file);
     if (!e) return false;
     this.#stash();
-    const next = file === this.#active ? neighbourOf(this.tabs(), file) : this.#active;
+    const next = file === this.#active ? neighbourOf(this.#stripOrder(), file) : this.#active;
     this.#baseVersions.set(file, Math.max(e.buffer.version, this.#baseVersions.get(file) ?? 0));
     this.#entries.delete(file);
+    this.#order = this.#order.filter((k) => k !== file);
     this.#bib.forget(file);
+    this.#lintWatch.forget(file);
     if (this.#inverse?.file === file) this.#inverse = null;
     if (file === this.#active) {
       this.#active = null;
@@ -585,9 +675,11 @@ export class TexEditorPane {
     const order = [...this.#entries];
     this.#entries.clear();
     for (const [file, entry] of order) this.#entries.set(file === from ? to : file, entry);
+    this.#order = this.#order.map((k) => (k === from ? to : k));
     if (this.#active === from) this.#active = to;
     if (this.#inverse?.file === from) this.#inverse = null;
     this.#bib.forget(from);
+    this.#lintWatch.forget(from);
     if (BIB_FILE.test(to)) this.#bib.changed();
     this.#files = null;
     this.#host.send({ type: 'files', changes });
@@ -879,6 +971,8 @@ export class TexEditorPane {
   command(name: EditorCommand): boolean {
     const view = this.#view;
     if (!view || view.state === this.#empty) return false;
+    // a read-only tab: Find only (nothing there is rewrapped)
+    if (this.#roShown !== null && name !== 'find') return false;
     view.focus();
     if (name === 'find') return openSearchPanel(view);
     if (name === 'rewrap-paragraph') return rewrapParagraph(view);
@@ -890,9 +984,16 @@ export class TexEditorPane {
   /** Insert a construct at every cursor of the file on screen (insert.ts). False without one. */
   insert(spec: InsertSpec): boolean {
     const view = this.#view;
-    if (!view || view.state === this.#empty) return false;
+    if (!view || view.state === this.#empty || this.#roShown !== null) return false;
     view.focus();
     return insertConstruct(view, spec);
+  }
+
+  /** The package or class name at the cursor of the file on screen (`\usepackage{siunitx}`; package-docs.ts), or null. */
+  packageAtCursor(): string | null {
+    const view = this.#view;
+    if (!view || view.state === this.#empty) return null;
+    return packageAtPos(view.state, view.state.selection.main.head)?.name ?? null;
   }
 
   /**
@@ -901,7 +1002,7 @@ export class TexEditorPane {
    */
   cite(keys: readonly string[], command: string): boolean {
     const view = this.#view;
-    if (!view || view.state === this.#empty) return false;
+    if (!view || view.state === this.#empty || this.#roShown !== null) return false;
     const spec = citeSpec(view.state, keys, command);
     if (!spec) return false;
     view.focus();
@@ -1063,6 +1164,7 @@ export class TexEditorPane {
     for (const u of this.#unsubscribe) u();
     this.#assist.dispose();
     this.#bib.dispose();
+    this.#lintWatch.dispose();
     this.#view?.destroy();
     this.#root?.remove();
     this.#view = null;
@@ -1105,17 +1207,17 @@ export class TexEditorPane {
 
   setFontFamily(family: string): void {
     this.#fontFamily = family;
-    this.#reconfigure(themeCompartment.reconfigure(fontTheme(this.#fontSize, family)));
+    this.#reconfigure(themeCompartment.reconfigure(fontTheme(this.#fontSize, family)), true);
   }
 
   setKeymap(name: KeymapName): void {
     this.#keymap = name;
-    this.#reconfigure(keymapCompartment.reconfigure(keymapExtension(name)));
+    this.#reconfigure(keymapCompartment.reconfigure(keymapExtension(name)), true);
   }
 
   setFontSize(px: number): void {
     this.#fontSize = px;
-    this.#reconfigure(themeCompartment.reconfigure(fontTheme(px, this.#fontFamily)));
+    this.#reconfigure(themeCompartment.reconfigure(fontTheme(px, this.#fontFamily)), true);
   }
 
   /** Hover previews of references (`editor.referencePreviews`), in every open file and every file opened later. */
@@ -1130,6 +1232,31 @@ export class TexEditorPane {
     if (on === this.#tabReindents) return;
     this.#tabReindents = on;
     this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released, on)));
+  }
+
+  /**
+   * The document is typeset with ConTeXt (`context`) or a TeX engine (`latex`): its TeX files are
+   * coloured, folded and completed as that language, in every open file and every file opened later.
+   * A ConTeXt file (`.mkxl`, `.mkiv`, `.mkvi`) is ConTeXt's whatever the document.
+   */
+  setTexLanguage(language: 'latex' | 'context'): void {
+    if (language === this.#texLanguage) return;
+    this.#texLanguage = language;
+    this.#stash();
+    for (const [file, e] of this.#entries) {
+      const lang = this.#languageOf(file);
+      if (lang !== 'latex' && lang !== 'context') continue;
+      const effect = languageCompartment.reconfigure(texLanguage(lang));
+      if (file === this.#active && this.#view) this.#view.dispatch({ effects: effect });
+      else e.state = e.state.update({ effects: effect }).state;
+    }
+    this.#render();
+  }
+
+  /** A file's language by its name; a TeX file's follows the document (setTexLanguage). */
+  #languageOf(file: FileId): EditorLanguage {
+    const language = languageOfFile(file);
+    return language === 'latex' ? this.#texLanguage : language;
   }
 
   /** The checks of `.bib` files (`bib.checks`) and their hints (`bib.hints`). */
@@ -1154,6 +1281,29 @@ export class TexEditorPane {
       return;
     }
     this.#apply(file, e, { changes: fix.changes, ...(fix.cursor !== undefined ? { selection: EditorSelection.cursor(fix.cursor) } : {}), userEvent: 'input.fix', annotations: isolateHistory.of('full'), scrollIntoView: true });
+    if (file === this.#active) this.#view?.focus();
+  }
+
+  /** The lint (`lint.chktex`) and what else decides its warnings (`key`: `lint.warnings`; a change checks again). */
+  setLint(on: boolean, key = ''): void {
+    this.#lintWatch.configure(on, key);
+  }
+
+  /** The fix of a ChkTeX warning listed in Problems (lint/watch.ts), against the text now; empty when it has none or is gone. */
+  lintFixes(d: Diagnostic): QuickFix[] {
+    const f = this.#lintWatch.fixFor(d);
+    return f ? [{ id: f.fix.id, title: f.fix.title, kind: 'edit', file: f.file, changes: f.fix.changes }] : [];
+  }
+
+  /** Apply the fix of a ChkTeX warning from its mark (at [from, to) now): worked out again from the text, one undo step. */
+  #applyLintFix(file: FileId, warning: LintWarning, from: number, to: number): void {
+    const e = this.#entries.get(file);
+    const fix = e ? this.#lintWatch.fixNow(file, warning, from, to) : null;
+    if (!e || !fix) {
+      this.#host.notice?.({ id: 'lint-fix', tone: 'warning', text: 'That fix no longer applies: the text has changed.', timeoutMs: 4000 });
+      return;
+    }
+    this.#apply(file, e, { changes: fix.changes, userEvent: 'input.fix', annotations: isolateHistory.of('full'), scrollIntoView: true });
     if (file === this.#active) this.#view?.focus();
   }
 
@@ -1300,7 +1450,7 @@ export class TexEditorPane {
       editorExtensions({
         wrap: this.#wrapSettings(), keymap: this.#keymap, fontSize: this.#fontSize, fontFamily: this.#fontFamily, completion: this.#completion, released: this.#released,
         tabReindents: this.#tabReindents,
-        language: BIB_FILE.test(file) ? 'bibtex' : 'latex',
+        language: this.#languageOf(file),
         referencePreviews: this.#referencePreviews,
         assist: { data: this.#assist.data(), typewriter: this.#assist.typewriterOn() },
       }),
@@ -1312,23 +1462,142 @@ export class TexEditorPane {
       toolsCompartment.of(this.#tools),
       snippetsCompartment.of(snippetConfig.of(this.#snippets)),
       BIB_FILE.test(file) ? citedMarks((f, line) => this.#host.openAt?.(f, line)) : [],
+      this.#host.contextMenu ? editorContextMenu(() => this.#active, (target, place) => this.#host.contextMenu?.(target, place)) : [],
     ];
   }
 
-  #reconfigure(effect: ReturnType<typeof wrapCompartment.reconfigure>): void {
+  /** A compartment changed in every file's state (`readOnly`: in the read-only tabs' too: the font, the keymap). */
+  #reconfigure(effect: ReturnType<typeof wrapCompartment.reconfigure>, readOnly = false): void {
     this.#stash();
     for (const [file, e] of this.#entries) {
       if (file === this.#active && this.#view) this.#view.dispatch({ effects: effect });
       else e.state = e.state.update({ effects: effect }).state;
     }
+    if (readOnly) {
+      for (const [key, ro] of this.#readOnly) {
+        if (key === this.#roShown && this.#view) this.#view.dispatch({ effects: effect });
+        else ro.state = ro.state.update({ effects: effect }).state;
+      }
+    }
     this.#render();
   }
 
-  /** Keep the active file's state from the view. */
+  /** Keep the state on screen (the active file's, or the read-only tab's) from the view. */
   #stash(): void {
-    if (this.#active === null || !this.#view) return;
+    if (!this.#view || this.#view.state === this.#empty) return;
+    if (this.#roShown !== null) {
+      const ro = this.#readOnly.get(this.#roShown);
+      if (ro) ro.state = this.#view.state;
+      return;
+    }
+    if (this.#active === null) return;
     const e = this.#entries.get(this.#active);
-    if (e && this.#view.state !== this.#empty) e.state = this.#view.state;
+    if (e) e.state = this.#view.state;
+  }
+
+  /** The tab on screen is about to be replaced: keep where its view was. */
+  #leaveShown(): void {
+    const view = this.#view;
+    if (!view) return;
+    if (this.#roShown !== null) {
+      const ro = this.#readOnly.get(this.#roShown);
+      if (ro) ro.scroll = view.scrollSnapshot();
+      this.#roShown = null;
+      return;
+    }
+    if (this.#active !== null) {
+      const prev = this.#entries.get(this.#active);
+      if (prev) {
+        prev.scroll = view.scrollSnapshot();
+        prev.top = this.#topNow();
+      }
+    }
+  }
+
+  /** Every tab in the strip's order: the project's files and the read-only tabs, as they were opened. */
+  #stripOrder(): string[] {
+    const out = this.#order.filter((k) => this.#entries.has(k) || this.#readOnly.has(k));
+    for (const k of this.#entries.keys()) if (!out.includes(k)) out.push(k);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- read-only tabs (docs/11 §5h)
+
+  /**
+   * Open a file of the TeX installation in a read-only tab and show it, at `line` (1-based) if
+   * given; a tab already open for its key is shown (its text as first read). The text can be
+   * selected, copied, searched and folded, never changed: nothing of it is sent to the session,
+   * saved, linted, wrapped or searched with the project, and it never becomes the document.
+   */
+  openReadOnly(file: ReadOnlyFile, line?: number): boolean {
+    if (!this.#view) return false;
+    if (!this.#readOnly.has(file.key)) {
+      const state = EditorState.create({
+        doc: Text.of(file.text.split('\n')),
+        extensions: [
+          readOnlyExtensions({ language: languageOfFile(file.name), keymap: this.#keymap, fontSize: this.#fontSize, fontFamily: this.#fontFamily, released: this.#released }),
+          commandKeysCompartment.of(this.#commandKeys),
+        ],
+      });
+      this.#readOnly.set(file.key, { state, name: file.name, shown: file.shown });
+      this.#order = [...this.#order.filter((k) => k !== file.key), file.key];
+    }
+    if (!this.#showReadOnly(file.key)) return false;
+    if (line !== undefined && line >= 1) {
+      const doc = this.#view.state.doc;
+      const pos = doc.line(Math.min(Math.floor(line), doc.lines)).from;
+      this.#view.dispatch({ selection: EditorSelection.cursor(pos), effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+    }
+    this.#view.focus();
+    return true;
+  }
+
+  /** The read-only tab on screen: its key, name and where it is; null when a project file (or nothing) is shown. */
+  readOnlyShown(): { key: string; name: string; shown: string } | null {
+    const key = this.#roShown;
+    const ro = key === null ? undefined : this.#readOnly.get(key);
+    return key !== null && ro ? { key, name: ro.name, shown: ro.shown } : null;
+  }
+
+  /** The read-only tabs' keys, in the strip's order. */
+  readOnlyTabs(): string[] {
+    return this.#stripOrder().filter((k) => this.#readOnly.has(k));
+  }
+
+  #showReadOnly(key: string): boolean {
+    const ro = this.#readOnly.get(key);
+    const view = this.#view;
+    if (!ro || !view) return false;
+    if (this.#roShown === key) {
+      this.#render();
+      this.#host.changed();
+      return true;
+    }
+    this.#stash();
+    this.#leaveShown();
+    this.#active = null;
+    this.#roShown = key;
+    view.setState(ro.state);
+    view.dispatch({ effects: ro.scroll ?? EditorView.scrollIntoView(ro.state.selection.main.head, { y: 'nearest', x: 'nearest' }) });
+    this.#render();
+    this.#host.changed();
+    return true;
+  }
+
+  #closeReadOnly(key: string): boolean {
+    this.#stash();
+    const shown = this.#roShown === key;
+    const next = shown ? neighbourOf(this.#stripOrder(), key) : null;
+    this.#readOnly.delete(key);
+    this.#order = this.#order.filter((k) => k !== key);
+    if (shown) {
+      this.#roShown = null;
+      if (next !== null && this.show(next)) return true;
+      this.#view?.setState(this.#empty);
+    }
+    this.#render();
+    this.#host.changed();
+    return true;
   }
 
   #dispatch(trs: readonly Transaction[], view: EditorView): void {
@@ -1353,6 +1622,7 @@ export class TexEditorPane {
       if (tr.selection) moved = true;
       if (tr.docChanged) {
         changed = true;
+        this.#lintWatch.changed(e.buffer.file, tr.startState.doc, tr.changes, tr.newDoc);
         const fc = e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
         if (fc !== null) this.#sendFiles(fc);
       }
@@ -1382,6 +1652,7 @@ export class TexEditorPane {
         const tr = this.#view.state.update(spec);
         this.#view.update([tr]);
         e.state = this.#view.state;
+        if (tr.docChanged) this.#lintWatch.changed(file, tr.startState.doc, tr.changes, tr.newDoc);
         const fc = e.buffer.whole(e.state.doc);
         if (fc !== null) this.#sendFiles(fc);
         if (e.holds.update(tr.changes, tr.state, e.buffer.version)) this.#host.heldChanged?.();
@@ -1390,6 +1661,7 @@ export class TexEditorPane {
     }
     const tr = e.state.update(spec);
     e.state = tr.state;
+    if (tr.docChanged) this.#lintWatch.changed(file, tr.startState.doc, tr.changes, tr.newDoc);
     const fc = whole ? e.buffer.whole(tr.newDoc) : e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
     if (fc !== null) this.#sendFiles(fc);
     if (e.holds.update(tr.changes, tr.state, e.buffer.version)) this.#host.heldChanged?.();
@@ -1423,9 +1695,12 @@ export class TexEditorPane {
   #lint(file: FileId, e: Entry): void {
     this.#stash();
     // a .bib file's own checks (bib/watch.ts), each with its fixes, drawn with the session's
+    // and a TeX file's lint (lint/watch.ts): ChkTeX's warnings as hints, each with its fix
     const extra = BIB_FILE.test(file)
       ? this.#bib.lint(file, e.state).map((m) => ({ ...m.lint, ...(m.problem.fixes.length > 0 ? { actions: m.problem.fixes.map((f) => ({ name: f.title, apply: () => this.#applyBibFix(file, m.problem, f.id) })) } : {}) }))
-      : [];
+      : LINTED_FILE.test(file)
+        ? this.#lintWatch.lint(file, e.state, (f, w, from, to) => this.#applyLintFix(f, w, from, to))
+        : [];
     const spec = lintSpec(e.buffer, e.state, this.#diagnostics.forFile(file), this.#host.fixes ? (d) => this.#host.fixes!(d) : undefined, extra);
     if (file === this.#active && this.#view) this.#view.dispatch(spec);
     else e.state = e.state.update(spec).state;
@@ -1578,6 +1853,13 @@ export class TexEditorPane {
     const e = this.#active === null ? undefined : this.#entries.get(this.#active);
     this.#renderTabs();
     if (!els) return;
+    const ro = this.#roShown === null ? undefined : this.#readOnly.get(this.#roShown);
+    if (this.#roEl) {
+      this.#roEl.hidden = !ro;
+      this.#roEl.textContent = ro ? `Read-only · ${ro.shown}` : '';
+      this.#roEl.title = ro ? `${ro.shown}\nA file of the TeX installation, shown read-only: it is not part of the project and cannot be changed here.` : '';
+    }
+    if (this.#wrapBox) this.#wrapBox.hidden = !!ro;
     if (!e) {
       for (const el of Object.values(els)) {
         el.textContent = '';
@@ -1596,17 +1878,22 @@ export class TexEditorPane {
     if (!this.#tabs) return;
     const live = this.#active !== null && this.#view && this.#view.state !== this.#empty ? this.#view.state : null;
     this.#tabs.render(
-      [...this.#entries].map(([file, e]) => ({ file, dirty: !(file === this.#active && live ? live.doc : e.state.doc).eq(e.saved) })),
-      this.#active,
+      this.#stripOrder().map((file) => {
+        const ro = this.#readOnly.get(file);
+        if (ro) return { file, dirty: false, readOnly: { label: ro.name, title: `${ro.shown} (read-only)` } };
+        const e = this.#entries.get(file)!;
+        return { file, dirty: !(file === this.#active && live ? live.doc : e.state.doc).eq(e.saved) };
+      }),
+      this.#roShown ?? this.#active,
     );
-    const id = this.#tabs.idOf(this.#active);
+    const id = this.#tabs.idOf(this.#roShown ?? this.#active);
     if (id) this.#panel?.setAttribute('aria-labelledby', id);
     else this.#panel?.removeAttribute('aria-labelledby');
   }
 
   #renderWrap(): void {
     const els = this.#els;
-    if (!els || !this.#view || this.#view.state === this.#empty) return;
+    if (!els || !this.#view || this.#view.state === this.#empty || this.#roShown !== null) return;
     const s = wrapStatus(this.#view.state);
     // the menu beside it says the mode; this says only that hard wrap is paused in this file
     // (a `.bib` file is never wrapped: its state says soft, the mode chosen may be hard)
@@ -1621,6 +1908,10 @@ export class TexEditorPane {
   #probe(): EditorProbe {
     return {
       file: () => this.#active,
+      readOnly: () => {
+        const r = this.readOnlyShown();
+        return r ? { key: r.key, shown: r.shown } : null;
+      },
       text: () => this.#view?.state.doc.toString() ?? '',
       select: (anchor, head) => {
         this.#view?.dispatch({ selection: EditorSelection.single(anchor, head ?? anchor), scrollIntoView: true });
@@ -1631,7 +1922,7 @@ export class TexEditorPane {
         return Math.min(l.to, l.from + column - 1);
       },
       cursor: () => this.#view?.state.selection.main.head ?? 0,
-      wrap: () => (this.#view && this.#view.state !== this.#empty ? wrapStatus(this.#view.state) : { mode: 'soft', column: 0, active: false }),
+      wrap: () => (this.#view && this.#view.state !== this.#empty && this.#roShown === null ? wrapStatus(this.#view.state) : { mode: 'soft', column: 0, active: false }),
       setWrap: (mode) => this.setWrapMode(mode),
       line: () => (this.#view ? this.#view.state.doc.lineAt(this.#view.state.selection.main.head).number : 0),
       config: () => ({ fontSize: this.#fontSize, fontFamily: this.#fontFamily, keymap: this.#keymap, tabReindents: this.#tabReindents, referencePreviews: this.#referencePreviews }),
@@ -1668,6 +1959,7 @@ export class TexEditorPane {
         return { anchor: r?.anchor ?? 0, head: r?.head ?? 0 };
       },
       places: () => this.places(),
+      lint: () => ({ current: this.#active !== null && this.#lintWatch.current(this.#active), timings: this.#lintWatch.timings.map((t) => ({ ms: t.ms, total: t.total })) }),
     };
   }
 }

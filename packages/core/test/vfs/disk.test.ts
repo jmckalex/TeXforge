@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { MemoryDisk, NOT_LOCAL, NodeDisk, readFailureCode, unreadableReason } from '../../src/vfs/disk.ts';
+import { MemoryDisk, NOT_LOCAL, NodeDisk, OverlayDisk, readFailureCode, unreadableReason } from '../../src/vfs/disk.ts';
 import { MemoDisk } from '../../src/host/tree.ts';
 import type { WritableDisk } from '../../src/vfs/disk.ts';
 import { Vfs } from '../../src/vfs/vfs.ts';
@@ -80,6 +80,41 @@ describe('disk sources', () => {
     expect(d.write('x', enc('x'))).toBe(false);
     expect(fs.existsSync(path.join(root, 'x'))).toBe(false);
     expect(() => d.read('../etc/passwd')).toThrow(/escapes/);
+  });
+
+  it('OverlayDisk: the same, with the writes in memory', () => exercise((files) => new OverlayDisk(new MemoryDisk(files))));
+
+  it('OverlayDisk over a real directory never writes to it: what is written, made, removed or renamed is so in this view only', () => {
+    const root = tempDir();
+    fs.mkdirSync(path.join(root, 'fonts/cache'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'fonts/cache/a.cache'), 'prepared');
+    fs.writeFileSync(path.join(root, 'conf'), 'prepared');
+    const snapshot = () => (fs.readdirSync(root, { recursive: true }) as string[]).sort().map((p) => [p, fs.statSync(path.join(root, p)).isFile() ? fs.readFileSync(path.join(root, p), 'utf8') : '/']);
+    const before = snapshot();
+    const d = new OverlayDisk(new NodeDisk(root));
+    expect(d.write('tf-marker.txt', enc('marker'))).toBe(true);
+    expect(d.write('conf', enc('changed'))).toBe(true);
+    expect(d.mkdir('fonts/cache/a.cache.LCK')).toBe(true);
+    expect(d.list('fonts/cache')).toEqual(['a.cache', 'a.cache.LCK']);
+    expect(d.unlink('fonts/cache')).toBe(false);
+    expect(d.unlink('fonts/cache/a.cache.LCK')).toBe(true);
+    expect(d.rename('fonts/cache/a.cache', 'fonts/cache/b.cache')).toBe(true);
+    expect(d.rename('fonts', 'other')).toBe(false);
+    expect(bin(d.read('tf-marker.txt')!)).toBe('marker');
+    expect(bin(d.read('conf')!)).toBe('changed');
+    expect(d.stat('fonts/cache/a.cache')).toBeNull();
+    expect(bin(d.read('fonts/cache/b.cache')!)).toBe('prepared');
+    expect(d.list('')).toEqual(['conf', 'fonts', 'tf-marker.txt']);
+    expect(d.unlink('conf')).toBe(true);
+    expect(d.read('conf')).toBeNull();
+    expect(d.list('')).toEqual(['fonts', 'tf-marker.txt']);
+    expect(d.written).toEqual(['fonts/cache/b.cache', 'tf-marker.txt']);
+    expect(snapshot()).toEqual(before);
+    // another view of the same directory sees it as it is on disk
+    const e = new OverlayDisk(new NodeDisk(root));
+    expect(e.stat('tf-marker.txt')).toBeNull();
+    expect(bin(e.read('conf')!)).toBe('prepared');
+    expect(e.list('fonts/cache')).toEqual(['a.cache']);
   });
 
   it('a VFS over a real project folder never writes to it', () => {
