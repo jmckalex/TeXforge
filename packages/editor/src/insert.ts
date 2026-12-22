@@ -14,10 +14,11 @@
  * leave it exactly as inserted.
  *
  * The fields stay live after the insertion: Tab and Shift-Tab move between them (on every
- * cursor at once), Escape or moving out of the current field ends them.
+ * cursor at once), Return does what Tab does and Shift-Return makes a new line inside the field,
+ * Escape or moving out of the current field ends them.
  */
 
-import { startCompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { acceptCompletion, completionStatus, startCompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type TransactionSpec } from '@codemirror/state';
@@ -25,7 +26,7 @@ import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '
 import { dollarFields, type DollarField } from './latex.ts';
 import type { Transform } from './snippets/body.ts';
 import { applyTransform } from './snippets/format.ts';
-import { wrapSettings } from './wrap.ts';
+import { newlineSpec, wrapSettings } from './wrap.ts';
 
 /** Mirrors `InsertSpec` of the app's command registry (packages/app/src/shared/commands/types.ts). */
 export interface InsertSpec {
@@ -470,6 +471,30 @@ function moveField(view: EditorView, dir: 1 | -1): boolean {
 
 export const nextInsertField = (view: EditorView): boolean => moveField(view, 1);
 export const previousInsertField = (view: EditorView): boolean => moveField(view, -1);
+
+/**
+ * Return in a field does what Tab does: what was typed stays, and the cursor goes to the next
+ * field, or past the last one to where the insertion ends, and the fields end. An open completion
+ * list takes Return first (its own key comes earlier; checked here too, whatever the order).
+ * Outside fields, false: Return is the editor's own.
+ */
+export const enterInsertField = (view: EditorView): boolean => {
+  if (!hasInsertFields(view.state)) return false;
+  if (completionStatus(view.state) === 'active' && acceptCompletion(view)) return true;
+  return moveField(view, 1);
+};
+
+/**
+ * Shift-Return in a field: a new line inside it, as Return makes one elsewhere (wrap.ts
+ * `newlineSpec`: the wrapper's indentation, a kept break in a paragraph), except that only the
+ * selection is replaced, so the field grows and stays current.
+ */
+export const newlineInInsertField = (view: EditorView): boolean => {
+  if (!hasInsertFields(view.state)) return false;
+  view.dispatch(newlineSpec(view.state, true));
+  return true;
+};
+
 export function hasInsertFields(state: EditorState): boolean {
   return state.field(insertFields, false) != null;
 }
@@ -554,7 +579,12 @@ const emptyDollarFields = dollarFields.compute([insertFields], (state): readonly
   return out;
 });
 
-/** The fields' state, decorations and keys (Tab, Shift-Tab, Escape while fields are live). */
+/**
+ * The fields' state, decorations and keys (Tab, Shift-Tab, Return, Shift-Return, Escape while
+ * fields are live). The keymap is the highest precedence, ahead of the editor's Return
+ * (`insertNewlineTeX`, `.bib`'s `bibNewline`); Vim and Emacs see keys before any keymap: Emacs
+ * passes Return on, Vim in insert mode too, Vim's normal mode keeps its own Return.
+ */
 export function insertSupport(): Extension {
   return [
     insertFields,
@@ -566,6 +596,7 @@ export function insertSupport(): Extension {
       keymap.of([
         { key: 'Tab', run: nextInsertField },
         { key: 'Shift-Tab', run: previousInsertField },
+        { key: 'Enter', run: enterInsertField, shift: newlineInInsertField },
         {
           key: 'Escape',
           run: (view) => {

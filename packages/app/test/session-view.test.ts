@@ -92,6 +92,15 @@ describe('the store: beside the preview’s view in project-view.json', () => {
     expect(Object.values(raw.projects)[0]!.session).toEqual(view);
   });
 
+  it('gives back a scale and a place across exactly as kept (a locked preview comes back to the pixel)', () => {
+    const store = new ViewStateStore(dir);
+    store.set('/p', { project: { zoom: { mode: 'scale', scale: 1.6317 }, horizontalLock: true } });
+    store.setSession('/p', { tabs: [], active: null, preview: { page: 4, x: 80.27, y: 184.53 } });
+    const again = new ViewStateStore(dir).get('/p');
+    expect(again.project.zoom).toEqual({ mode: 'scale', scale: 1.6317 });
+    expect(again.place).toEqual({ page: 4, x: 80.27, y: 184.53 });
+  });
+
   it('checks what the file holds when it reads it', async () => {
     await writeFile(path.join(dir, VIEW_STATE_FILE), JSON.stringify({ version: 1, projects: { '/p': { session: { tabs: [tab('ok.tex'), tab('../no.tex')], active: '../no.tex' } } } }));
     expect(new ViewStateStore(dir).getSession('/p')).toEqual({ tabs: [tab('ok.tex')], active: null });

@@ -976,6 +976,15 @@ test('item 7 · an engine the preview cannot run, and no TeX installation: said 
   await waitUntil('explained', async () => /needs a TeX installation.*found none/.test(await w.locator('[data-testid="notice"][data-id="session-failed"]').innerText()), 3000);
   assert.match(await w.locator('[data-testid="notice"][data-id="session-failed"]').innerText(), /tug\.org\/texlive/);
   assert.equal(await text(w, 'status-phase'), 'No TeX installation found');
+  // A file in a MiKTeX package not installed: a notice offers to install it, and does nothing
+  // until clicked (not clicked here: the click runs MiKTeX's own program; test/miktex-install.test.ts)
+  await inject(w, { type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind: 'internal', message: "File `nothing.sty' not found", needs: 'miktex-package', package: '--admin' }] });
+  await sleep(300);
+  assert.equal(await w.locator('[data-testid="notice"][data-id="miktex"]').count(), 0, 'no button for a name that is not a package name');
+  await inject(w, { type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind: 'internal', message: "File `siunitx.sty' not found", needs: 'miktex-package', package: 'siunitx' }] });
+  await waitUntil('MiKTeX offer', async () => (await w.locator('[data-testid="notice"][data-id="miktex"]').count()) === 1, 3000);
+  assert.match(await w.locator('[data-testid="notice"][data-id="miktex"]').innerText(), /needs the MiKTeX package siunitx, which is not installed/);
+  assert.equal(await w.getByTestId('miktex-install').innerText(), 'Install siunitx with MiKTeX');
   await closeWindow('lua');
 });
 

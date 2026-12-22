@@ -424,9 +424,9 @@ describe.runIf(ready)('a project under /home or /tmp (Emscripten keeps its own f
   const shared = '@book{b, author = {Bob Writer}, title = {Beside the Project}, publisher = {P}, year = {2002}}\n';
 
   /** The project folder's view as the core gives it, its folder at `root`; `/home/tester/shared/refs.bib` beside it. */
-  function worldAt(root: string, aux: string): ToolWorld & { jobname: string } {
+  function worldAt(root: string, aux: string, more: Array<[string, string]> = []): ToolWorld & { jobname: string } {
     const v = new vfs.Vfs({ project: new vfs.NodeDisk(dir), trees: trees.sources, treeFingerprints: trees.fingerprints, jobname: 'doc' });
-    const view = v.view(generation.Generation.empty().withChanges([['/p/doc.aux', enc.encode(aux)]]));
+    const view = v.view(generation.Generation.empty().withChanges([['/p/doc.aux', enc.encode(aux)], ...more.map(([p, t]): [string, Uint8Array] => [p, enc.encode(t)])]));
     const toP = (p: string) => (p === root ? '/p' : p.startsWith(`${root}/`) ? `/p${p.slice(root.length)}` : p);
     const host: Record<string, string[] | string> = { '/home': ['tester'], '/home/tester': ['paper', 'shared'], '/home/tester/shared': ['refs.bib'], '/home/tester/shared/refs.bib': shared };
     const own = (p: string) => p.startsWith('/p') || p.startsWith('/t/') || p === '/t' || p === '/tmp' || p.startsWith('/tmp/');
@@ -447,6 +447,16 @@ describe.runIf(ready)('a project under /home or /tmp (Emscripten keeps its own f
     expect(bbl).toContain('In the Project');
     expect(bbl).toContain('Beside the Project');
     expect(r.diagnostics).toEqual([]);
+  });
+
+  it('Windows (C:\\Users\\tester\\paper): BibTeX and makeindex run in /p, as the engine does there', async () => {
+    const root = 'C:\\Users\\tester\\paper';
+    const b = await tools.find((t) => t.name === 'bibtex')!.run(worldAt(root, aux('refs')));
+    expect(dec.decode(new Map(generation.outputsOf(b)).get('/p/doc.bbl')!)).toContain('In the Project');
+    const idx = '\\indexentry{typesetting}{1}\n\\indexentry{fields!imaginary}{2}\n';
+    const m = await tools.find((t) => t.name === 'makeindex')!.run(worldAt(root, aux('refs'), [['/p/doc.idx', idx]]));
+    expect(dec.decode(new Map(generation.outputsOf(m)).get('/p/doc.ind')!)).toContain('typesetting');
+    for (const r of [b, m]) expect((r.diagnostics ?? []).filter((d) => typeof d !== 'string' && d.severity === 'error')).toEqual([]);
   });
 
   it('/tmp/paper: BibTeX runs in /p (as the engine does there)', async () => {

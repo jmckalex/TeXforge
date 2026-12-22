@@ -28,6 +28,7 @@ import {
   PROJECT_SETTINGS_INVOKE,
   PROJECT_SETTINGS_PAGE,
   PROJECT_SETTINGS_SEND,
+  isSectionId,
   SETTING_VALUE_MAX,
   type ProjectSettingsState,
   type SetResult,
@@ -65,6 +66,8 @@ export class ProjectSettingsManager {
   readonly #added = new Map<number, Set<string>>();
   /** Project window id → the setting to focus when its form is next sent (`open`'s `focus`). */
   readonly #focus = new Map<number, string>();
+  /** The section a Project Settings page last showed: shown when one next opens, while the app runs. */
+  #section: string | null = null;
   /** One change at a time: each reads the file the last one wrote. */
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -89,6 +92,9 @@ export class ProjectSettingsManager {
     on(PROJECT_SETTINGS_SEND.openFile, (parent) => void this.#openFile(parent));
     on(PROJECT_SETTINGS_SEND.openHelp, (_parent, anchor) => {
       if (typeof anchor === 'string') this.#o.help.open(anchor);
+    });
+    on(PROJECT_SETTINGS_SEND.section, (_parent, id) => {
+      if (isSectionId(id)) this.#section = id;
     });
     on(PROJECT_SETTINGS_SEND.close, (parent) => this.of(parent)?.close());
     // the project changed (its file edited by hand, a permission given or taken back): the form follows
@@ -130,7 +136,8 @@ export class ProjectSettingsManager {
       return existing;
     }
     const b = record.win.getBounds();
-    const width = 600;
+    // the side bar of sections and the widest section beside it (src/settings/settings.css)
+    const width = 780;
     const height = 640;
     const win = new BrowserWindow({
       ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
@@ -139,8 +146,8 @@ export class ProjectSettingsManager {
       y: b.y + 60,
       width,
       height,
-      minWidth: 460,
-      minHeight: 360,
+      minWidth: 620,
+      minHeight: 400,
       show: false,
       title: `${record.project.name} — Project Settings`,
       minimizable: false,
@@ -234,7 +241,7 @@ export class ProjectSettingsManager {
     const { model, fileProblem } = projectForm({ text, documents, info: p, user: this.#o.settings.get(), added });
     const focus = this.#focus.get(parent.id);
     this.#focus.delete(parent.id);
-    return { model, name: p.name, fileExists: text !== null, ...(fileProblem ? { fileProblem } : {}), mac: process.platform === 'darwin', ...(focus ? { focus } : {}) };
+    return { model, name: p.name, fileExists: text !== null, ...(fileProblem ? { fileProblem } : {}), mac: process.platform === 'darwin', ...(focus ? { focus } : {}), ...(this.#section ? { section: this.#section } : {}) };
   }
 
   async #push(parent: WindowRecord): Promise<void> {

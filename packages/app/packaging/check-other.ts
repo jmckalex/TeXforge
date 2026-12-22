@@ -27,7 +27,7 @@ import { walk } from './check.ts';
 import { FUSES, electronVersion } from './config.ts';
 import { readFusesIn } from './fuses.ts';
 import { PRODUCT_NAME, packageVersion, repoRoot } from './identity.ts';
-import { DEB_DEPENDS, DEB_PACKAGE, DESKTOP_NAME, LINUX_EXECUTABLE, LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, artifactNames, checkTarget, executableOf, otherOutDir, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
+import { DEB_DEPENDS, DEB_PACKAGE, DESKTOP_NAME, LINUX_EXECUTABLE, LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, artifactNames, checkTarget, executableOf, nsisPayload, otherOutDir, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
 import { BIBLIFY_FILE, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
 
@@ -226,7 +226,7 @@ function checkWindowsExecutable(exe: string, asar: string, version: string): voi
 
 
 /** An artifact unpacked into a temporary folder; null when it could not be. */
-async function unpackArtifact(kind: string, file: string, tmp: string, p: OtherPlatform): Promise<{ root: string; meta: string } | null> {
+async function unpackArtifact(kind: string, file: string, tmp: string, p: OtherPlatform, a: OtherArch): Promise<{ root: string; meta: string } | null> {
   const out = path.join(tmp, kind);
   run('mkdir', ['-p', out]);
   if (kind === 'zip') {
@@ -249,7 +249,7 @@ async function unpackArtifact(kind: string, file: string, tmp: string, p: OtherP
   const z = await sevenZip();
   if (kind === 'nsis') {
     if (!run(z, ['x', '-y', `-o${out}`, file]).ok) return null;
-    const inner = path.join(out, '$PLUGINSDIR', p === 'win' ? 'app-64.7z' : '');
+    const inner = path.join(out, '$PLUGINSDIR', nsisPayload(a));
     const app = path.join(tmp, 'nsis-app');
     if (!existsSync(inner) || !run(z, ['x', '-y', `-o${app}`, inner]).ok) return null;
     return { root: app, meta: out };
@@ -274,7 +274,7 @@ async function checkArtifacts(p: OtherPlatform, a: OtherArch, version: string, o
       const file = path.join(outDir, name);
       console.log(`\n${file}\n`);
       if (!check(existsSync(file), `${name} exists`)) continue;
-      const got = await unpackArtifact(kind, file, tmp, p);
+      const got = await unpackArtifact(kind, file, tmp, p, a);
       if (got === null) {
         check(false, `${name} unpacks`);
         continue;
@@ -282,6 +282,9 @@ async function checkArtifacts(p: OtherPlatform, a: OtherArch, version: string, o
       if (kind === 'nsis') {
         check(binaryArch(file) !== null && peCertificateSize(file) === 0, 'the installer is a Windows program, not signed');
         check(existsSync(path.join(got.meta, '$R0', `Uninstall ${PRODUCT_NAME}.exe`)), 'the installer carries an uninstaller');
+        // nsis7z, the installer's 7-Zip, cannot read the ARM64 filter: files packed with it are left out
+        const methods = [...new Set(run(await sevenZip(), ['l', '-slt', path.join(got.meta, '$PLUGINSDIR', nsisPayload(a))]).out.match(/^Method = .+$/gm) ?? [])];
+        check(methods.length > 0 && !methods.some((m) => /\bARM64\b/.test(m)), "the installer's payload uses no filter its 7-Zip plugin cannot read (ARM64)", methods.join(', '));
       }
       if (kind === 'AppImage') {
         // The AppImage's own root holds the program folder's files beside AppRun, the desktop entry and the icon.

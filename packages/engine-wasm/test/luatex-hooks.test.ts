@@ -246,14 +246,15 @@ describe.skipIf(!haveLuaEngine || !haveLuaReference)('LuaTeX hooks and the ways 
     gcNow();
   });
 
-  test('0016: lfs.attributes asks for a full stat, lfs.attributes(f, "mode") and searches only probe', async () => {
+  test('0016: lfs.attributes asks for a full stat (0061: "size" for the size alone), lfs.attributes(f, "mode") and searches only probe', async () => {
     const lua = `out("size", lfs.attributes("data.txt").size) out("mode", lfs.attributes("data.txt", "mode")) out("s2", lfs.attributes("data.txt", "size")) out("found", kpse.find_file("data.txt"))`;
     const files = luaJob(lua, { 'data.txt': '12345' });
     const dfs = newLuaFs(files);
     const r = await runLuaSliced(files, 2048, { fs: dfs, args: INI });
     expect(Object.fromEntries(tfLines(r.outputs.get('tf.txt')))).toEqual({ size: '5', mode: 'file', s2: '5', found: './data.txt' });
     const data = dfs.stats.filter((s) => s.path === '/p/data.txt').map((s) => s.reason);
-    expect(data.filter((x) => x === 'full')).toHaveLength(2);
+    expect(data.filter((x) => x === 'full')).toHaveLength(1);   // the table: size and times
+    expect(data.filter((x) => x === 'size')).toHaveLength(1);   // "size" alone (0061)
     expect(data.filter((x) => x === 'probe').length).toBeGreaterThanOrEqual(2);   // "mode", and kpathsea's search
 
     // LuaLaTeX: which files get a full stat (expl3's file lookups ask lfs for the size, as pdfLaTeX's \filesize).

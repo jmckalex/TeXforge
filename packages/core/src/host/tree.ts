@@ -55,7 +55,7 @@ export interface TexFormat {
 export interface TexTree {
   /** For reports: 'texlive /usr/local/texlive/2025', 'builtin …', 'mptikz …'. */
   label: string;
-  kind: 'texlive' | 'builtin' | 'settings' | 'mptikz' | 'test';
+  kind: 'texlive' | 'miktex' | 'builtin' | 'settings' | 'mptikz' | 'test';
   /** Mounted at /t/0, /t/1, … */
   disks: DiskSource[];
   fingerprints: string[];
@@ -107,6 +107,12 @@ export interface TexTree {
    * Absent: not known (no such diagnostic is made).
    */
   metafontSource?: (name: string) => string | null;
+  /**
+   * MiKTeX's trees: the package of its repository that has a file of this name (texdist
+   * `MiKTeXPackages`, from MiKTeX's package database), or null; for the advice on a missing file
+   * (conductor.ts `missingAdvice`). Absent for other trees.
+   */
+  miktexPackage?: (name: string) => string | null;
   /**
    * TeX Live's folders on this computer (texdist `TreeSet.texLiveDirs`): its trees, variable trees
    * and font caches, host paths, none inside another. Ghostscript on the dvips route may read them

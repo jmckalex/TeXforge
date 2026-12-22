@@ -21,7 +21,8 @@ import path from 'node:path';
 import { unzstd, zstd } from '../checkpoint/cold.ts';
 
 /** The manifest's own format; a reader refuses another. */
-export const CACHE_FORMAT = 1;
+/** 2: the manifest has `now` and `dateRead`; a save of format 1 is not read (the key differs too). */
+export const CACHE_FORMAT = 2;
 
 export const DEFAULT_CAP_BYTES = 2 * 1024 ** 3;
 export const DEFAULT_PROJECT_CAP_BYTES = 512 * 1024 ** 2;
@@ -40,6 +41,12 @@ export interface ManifestNode {
   readonly memory: number;
 }
 
+/** A journal entry's place and engine clock. */
+export interface DateRead {
+  readonly entry: number;
+  readonly clock: number;
+}
+
 export interface Manifest {
   readonly format: number;
   /** SHA-256 of everything the saved state depends on beyond the files the run read (key.ts). */
@@ -53,6 +60,10 @@ export interface Manifest {
   readonly nodes: readonly ManifestNode[];
   /** Pages the saved run made. */
   readonly pages: number;
+  /** The day it typeset for (`tf.now`). Not in the key: reopened on another day, it resumes before `dateRead`. */
+  readonly now: number;
+  /** The run's first dependence on the day (saved-session.ts `firstDateRead`), or null. */
+  readonly dateRead: DateRead | null;
   /** Bytes of the files the manifest names. */
   readonly total: number;
 }
@@ -347,6 +358,8 @@ export function parseManifest(text: string): Manifest {
   const s = m.state;
   if (!s || s.file !== `state-${s.sha256}.bin` || !HEX64.test(s.sha256) || !isInt(s.size) || !isInt(s.raw)) throw new Error('bad state entry');
   if (!Array.isArray(m.nodes)) throw new Error('bad nodes');
+  if (typeof m.now !== 'number' || !Number.isFinite(m.now)) throw new Error('bad day');
+  if (m.dateRead !== null && (!m.dateRead || !isInt(m.dateRead.entry) || !isInt(m.dateRead.clock))) throw new Error('bad date read');
   m.nodes.forEach((n, i) => {
     if (!n || n.file !== `${n.sha256}.ck` || !HEX64.test(n.sha256) || !isInt(n.size) || !isInt(n.memory) || n.memory === 0) throw new Error('bad node');
     if (n.parent !== null && (!isInt(n.parent) || n.parent >= i)) throw new Error('bad node parent');

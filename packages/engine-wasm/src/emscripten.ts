@@ -73,7 +73,9 @@ export interface EmModule {
   _tf_run(): number;
   _tf_finish(): number;
   _tf_ensure_memory(bytes: number): number;
-  _tf_set_now(seconds: number): void;
+  _tf_set_now(seconds: number): number | undefined;
+  /** LuaTeX, patch 0060: 1 if the Lua caller of the C function reading the wall clock is a known one. */
+  _tf_clock_known?(): number;
   /** tfluatex only (engines/src/tf_lua_gc.c). */
   _tf_lua_gc?(op: number): number;
   /** Patch 0018 (absent from older builds): tokenise text at `text` and put it at the front of the input. */

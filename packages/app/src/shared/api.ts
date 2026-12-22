@@ -11,6 +11,9 @@ import type { TextFormat } from './text-format.ts';
 import type { CommandsApi } from './commands-api.ts';
 import type { ProjectToolsApi } from './project-tools-api.ts';
 import type { AssistApi, SpellingApi } from './assist-api.ts';
+import type { BibToolsApi } from './bib-tools-api.ts';
+import type { RenameApi } from './rename-api.ts';
+import type { BibFetchApi } from './bib-fetch-api.ts';
 
 // ---------------------------------------------------------------- projects and files
 
@@ -87,6 +90,8 @@ export interface ProjectInfo {
   /** Effective build settings: the project's request, capped by the user's trust (docs/10 §6). */
   build: BuildSettings;
   wrap: WrapSummary;
+  /** Tags and note commands the project's `[notes]` table adds to each person's own (the Notes panel). Absent: none. */
+  notes?: { tags: string[]; commands: string[] };
   /** Problems with `.texforge.toml` or with finding the main file. */
   warnings: string[];
   /**
@@ -222,6 +227,13 @@ export interface RendererSettings {
      */
     pasteTables?: boolean;
     /**
+     * Text pasted with its formatting (Word, Google Docs, Pages, TextEdit, a web page) becomes
+     * LaTeX: emphasis, footnotes, lists, links, headings, quotes and dashes (docs/09 §7,
+     * "Formatted text as LaTeX"). Off: a paste is text; Edit → Paste as LaTeX still converts.
+     * Absent: on.
+     */
+    pasteRichText?: boolean;
+    /**
      * Tab re-indents the cursor's line, or each line of the selection, to the indentation hard
      * wrap gives it, as AUCTeX's Tab does (docs/09 §6). Off: Tab indents by one unit.
      */
@@ -255,6 +267,48 @@ export interface RendererSettings {
   keys?: Record<string, string | null>;
   /** Snippets and scripts (docs/18 §3.1). Each absent: on, but `enabled`: off. */
   snippets?: SnippetSettings;
+  /** What the Notes panel lists (docs/11 §5d "Notes"). Absent: the defaults (shared/notes.ts). */
+  notes?: NoteSettings;
+  /** Bibliography (`.bib`) files (docs/09 §7 "Bibliography files"). Each absent: the default. */
+  bib?: BibSettings;
+}
+
+/**
+ * Settings for `.bib` files: the checks, Tidy's field order, pasted entries laid out, and the
+ * patterns new citation keys are made from (`@texforge/editor/bibfile` `makeKey`, `KeyPatterns`):
+ * `%a%y%t` (`nash1950equilibrium`) unless the user sets another.
+ */
+export interface BibSettings {
+  /** Mistakes marked as the file is typed (editor bib/check.ts), and listed in Problems. */
+  checks?: boolean;
+  /** The checks' hints: capitalised words in titles a style may lower-case, page ranges with one hyphen. */
+  hints?: boolean;
+  /**
+   * The order Tidy Entry, Tidy File, templates and pasted entries give fields: names separated by
+   * commas or blanks (`"author, title, journal, year"`), the rest after them in the file's usual
+   * order. Empty: the file's usual order.
+   */
+  fieldOrder?: string;
+  /** Text pasted that reads as complete entries is written in the file's layout. Absent: on. */
+  layOutPastes?: boolean;
+  /** For one author, and for more when the next two are empty: `"%A:%y"`. Empty: `%a%y%t`. */
+  keyPattern?: string;
+  /** For two authors: `"%A/%B:%y"`. Empty: as `keyPattern`. */
+  keyPatternTwoAuthors?: string;
+  /** For three or more: `"%A/etal:%y"`. Empty: as `keyPattern`. */
+  keyPatternManyAuthors?: string;
+}
+
+/**
+ * The Notes panel's tags and commands, each a list of names separated by commas or blanks
+ * (shared/notes.ts `noteNames`); empty: none; absent: the defaults. A project's `[notes]` table
+ * adds to them.
+ */
+export interface NoteSettings {
+  /** Comment tags: `"TODO, FIXME, FIX, XXX"`. */
+  tags?: string;
+  /** Note commands, the backslash optional: `"todo, missingfigure"`. */
+  commands?: string;
 }
 
 export interface SnippetSettings {
@@ -268,7 +322,7 @@ export interface SnippetSettings {
   project?: boolean;
 }
 
-export type SidebarTab = 'files' | 'outline' | 'problems' | 'search';
+export type SidebarTab = 'files' | 'outline' | 'problems' | 'search' | 'notes';
 
 /**
  * Rights a project can be given, each only by the user in a native dialog shown by main.
@@ -290,6 +344,16 @@ export interface OutsideGrant {
 
 /** Allow the file the document asked for, or the folder it is in. */
 export type OutsideScope = 'file' | 'folder';
+
+/** What MiKTeX's package manager did with a package the user asked TeXforge to install (main/miktex-install.ts). */
+export interface MiKTeXInstallOutcome {
+  ok: boolean;
+  package: string;
+  /** One sentence for the notice. */
+  message: string;
+  /** What to do next, or MiKTeX's own words. */
+  detail?: string;
+}
 
 /** What main can offer for a refused outside path. */
 export interface OutsideOptions {
@@ -466,6 +530,12 @@ export interface TexforgeApi {
     allowOutside(path: string, scope: OutsideScope): Promise<boolean>;
     /** What this project may read outside its folder. */
     outsideList(): Promise<OutsideGrant[]>;
+    /**
+     * Install a MiKTeX package with MiKTeX's own package manager, for the user's account only (the
+     * button on a run that stopped on a file in it, `needs: 'miktex-package'`). Resolves when MiKTeX
+     * is done, with what to tell the user; the window then opens its session again.
+     */
+    installMiktexPackage(pkg: string): Promise<MiKTeXInstallOutcome>;
     /** Forget one of those (no question: it only takes a right away). The window gets a `project` event. */
     removeOutside(path: string): Promise<boolean>;
     /**
@@ -545,8 +615,14 @@ export interface TexforgeApi {
   projectTools: ProjectToolsApi;
   /** Editing assistance: bibliographies, images, the spell checker's menu (shared/assist-api.ts). */
   assist: AssistApi;
+  /** Edit → Rename Label or Citation Key…: bibliographies outside the project (shared/rename-api.ts). */
+  rename: RenameApi;
+  /** Add Entry from DOI or arXiv…: the lookup, made by main (shared/bib-fetch-api.ts). */
+  bibFetch: BibFetchApi;
   /** The platform's spell checker, asked in the window (shared/assist-api.ts). */
   spelling: SpellingApi;
+  /** Extract Cited References…: the new .bib read, saved and written in main (shared/bib-tools-api.ts). */
+  bibTools: BibToolsApi;
   /** Snippet files and the Scripts menu (shared/scripts-api.ts). */
   scripts: ScriptsApi;
   updates: {
@@ -582,6 +658,7 @@ export const INVOKE = {
   projectOutsideOptions: 'project:outside-options',
   projectAllowOutside: 'project:allow-outside',
   projectOutsideList: 'project:outside-list',
+  projectInstallMiktex: 'project:install-miktex',
   projectRemoveOutside: 'project:remove-outside',
   projectSetWrapMode: 'project:set-wrap-mode',
   projectShowDocument: 'project:show-document',

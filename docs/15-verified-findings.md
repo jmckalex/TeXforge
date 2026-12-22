@@ -561,3 +561,35 @@ own; ms from the main process's creation), one at a time.
   TeXforge's window at about 245 ms. Compiling `main.cjs` takes 11 ms (1.5 ms
   from a code cache), `core.cjs` 12 ms; the renderer already has a code
   cache (`codeCache: true` on its scheme).
+
+### 7.8 Reopening on another day (2026-12-20)
+
+Saved typesetting read back on the day after it was saved
+(`NEXT_DAY=1 node packages/core/bench/saved-typesetting.ts`, which reopens
+with a date one day later; docs/06 §7, docs/05 §5). Apple M4 Max, TeX Live
+2025, load average 7 to 9 from other work. Before patches 0060 and 0061 every
+LaTeX document went back to `boot` on a new day (expl3's `\everyjob` reads the
+date in every job), which costs what a cold run costs less the engine's
+start; the cold column is that run.
+
+| document | engine | settled, cold (before: from `boot`) | settled, read back the next day | where it went on from |
+| --- | --- | --- | --- | --- |
+| article (6 pp., `\today` in `\maketitle`) | pdfLaTeX | 343 ms | 137 ms | the preamble's last checkpoint |
+| fontspec (2 pp., EB Garamond) | LuaLaTeX | 2038 ms | 98 ms | nothing typeset again |
+| article-xelatex (6 pp., `\today`) | XeLaTeX | 799 ms | 359 ms | the preamble's last checkpoint |
+| book-300 (300 pp., hyperref) | pdfLaTeX | 8230 ms | 183 ms | nothing typeset again |
+
+- book-300 reads no date; before patch 0061 its only clock-dependent entry
+  was the size of `book.out` that rerunfilecheck (hyperref) asks for at
+  `\begin{document}`, a full stat of a project file whose time is the
+  session's date. With 0060 alone it went on from the preamble's last
+  checkpoint and settled in 1836 ms.
+- LuaLaTeX's boot read the wall clock 66 times (luaotfload's timings, about
+  56; lualibs' seed, time zone, `os.runtime` and timers; expl3.lua's `%z` and
+  the epoch of `\sys_timer:`), all before the first line. All are now known
+  callers served engine time; the fontspec document reads nothing else.
+- Byte for byte: pages, SyncTeX, diagnostics, destinations, `.aux` and the
+  log equal a fresh run on the new day (`saved-date.test.ts`, three engines),
+  also when the log's date changes length (the 9th to the 10th, the 31st to
+  the 1st).
+

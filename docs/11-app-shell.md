@@ -143,7 +143,10 @@ to do more than typeset.
   document reads any file the user can read, by absolute path or through a
   symbolic link, and the application sends `BuildSettings.outside: 'any'`.
   With `outsideFiles: "ask"` the rule above holds, with the user's grants as
-  the exceptions. Writing outside the project is never allowed.
+  the exceptions. Writing outside the project is never allowed, with one
+  exception that the user must confirm each time: Rename Label or Citation
+  Key… may change a citation key in a `.bib` file outside the project (see
+  below).
 - **PDF content.** The renderer draws PDF objects the engine produced.
   JavaScript in PDFs is not run; MuPDF's build has none. Links open
   externally only after confirmation. (As built, app beta: main asks, in its
@@ -200,6 +203,21 @@ to do more than typeset.
   file and offers the release page; Cancel and quitting delete the partial
   file; a second Check for Updates… shows the progress. Off the Mac,
   spelling's dictionaries are the other connection (main/assist/spelling.ts).
+  *As built (2026-12-22), Add Entry from DOI or arXiv…* (docs/09 §7): only
+  when the user presses Fetch, one GET of `https://doi.org/<DOI>` with
+  `Accept: application/x-bibtex` or of
+  `https://export.arxiv.org/api/query?id_list=<ID>`, the address made from
+  the ID alone (`lookupRequest`), main reading the ID again from what the
+  window sent (`main/bib-fetch.ts`). User-Agent `TeXforge/<version>` (no
+  contact address, though Crossref asks for one), Accept-Language `en`, no
+  cookies, cache or referrer, from an in-memory session of its own
+  (`texforge-lookup`) whose `webRequest` lock allows GETs of `doi.org`,
+  `dx.doi.org`, `api.crossref.org`, `data.crossref.org`, `api.datacite.org`,
+  `data.datacite.org` and `export.arxiv.org` over HTTPS and nothing else.
+  Redirects are followed by hand (at most four, each checked; one elsewhere,
+  as for a DOI whose registry gives no BibTeX, ends it with a message), the
+  answer is cut at 1 MiB, 20 s is a timeout, at most three at once. Headless
+  the seam `texforgeLookupSeam` answers, or it is offline.
 
 As built (M6):
 
@@ -245,6 +263,29 @@ As built (M6):
   dangling link (a write would follow it), and link loops are refused. On
   Windows, reserved device names and `:` are refused. The renderer's own
   files (`texforge://app`) are always confined to its bundle.
+- **A linked bibliography outside the project** (2026-12-22, the owner's
+  grant; user setting `bib.treatLinkedAsProject`, default `false`;
+  `main/linked-bib.ts`). Opening and saving a linked file is the link rule's
+  above, with or without it. The setting changes only the .bib tools, which
+  otherwise treat such a file as outside: with it on, a `.bib` file in the
+  project tree whose own name is a symbolic link (a chain allowed), in a
+  folder whose real path is inside the project, whose real path is outside
+  the project and is a regular file named `.bib`, counts as the project's.
+  Then Find in Project's search lists it as a project file (so Rename ticks
+  it and Add Entry from DOI or arXiv… puts entries in its buffer), main's
+  replace in a closed file (`project-tools/replace.ts`, Rename's and Find in
+  Project's) and its Undo write its real target atomically, and Rename's
+  `bibliographies` call it `inside` under the link's path, by any name that
+  reaches its target. Main decides each time from real paths resolved then
+  (`linkedOutsideBib`): a link since pointed elsewhere, at another kind of
+  file, or into the project is judged as it is now. Not covered: a link to a
+  folder, a `.bib` reached through a linked folder, other kinds of file,
+  paths the document names outside the project unless a link in the project
+  leads to the same file, and everything in `"ask"` mode. Only the user's
+  settings file and the Settings window set it: a project's `.texforge.toml`
+  has no such key, a document window's settings patch leaves it out
+  (`mergeRenderer`), and `rendererView` does not send it. Rename's own write
+  outside the project (below) is unchanged.
 - **Git is read, never run** (as built, project tools, 2026-12-13;
   `handover/project-tools.md`). The change marks compare the editor's text
   with HEAD's copy of the file. The app gains no way to run a program that
@@ -295,10 +336,32 @@ As built (M6):
   not open in the editor is done by main (`main/project-tools/replace.ts`):
   the path is checked as every `FileId` is, the file is opened without
   following a symbolic link at its end, and a file whose real path is outside
-  the project (a link out of it) is refused in either `outsideFiles` mode;
+  the project (a link out of it) is refused in either `outsideFiles` mode
+  (but for a linked bibliography with `bib.treatLinkedAsProject`, above);
   the write is atomic, re-checks the file's stamp, and keeps the file's
   encoding and line endings (a file with mixed line endings is refused).
   Searching reads only files the side bar lists, in a worker thread of main.
+- **Rename Label or Citation Key… may change a `.bib` file outside the
+  project**, the one write outside the project (2026-12-21; `main/rename.ts`,
+  `main/rename-bib.ts`, `shared/rename-api.ts`). Inside the project it writes
+  through Find in Project's replace, under the rules above. For a citation key,
+  the window names the bibliographies as the document does, and main resolves
+  them as for editing assistance (below). It reads a file outside the project
+  only under the outside-read rule, without following a link at its end, and
+  sends the text and its stamp for the preview. It refuses a file whose bytes
+  do not survive decoding and encoding, or one with mixed line endings. The
+  window can ask main to write such a file. Main then resolves the name again
+  and refuses unless the result is the same path, outside the project, with a
+  `.bib` path and real path. The stamp must be unchanged, the new key must
+  pass the key check, and every place sent must be a citation-key place of
+  that file (an entry's key, or `crossref`, `xref`, `xdata`, `related`,
+  `entryset`, `ids`, a citation command in a field) holding the old key, with
+  no overlaps. Main asks in its own dialog, naming the file (purpose
+  `rename-outside`). Only then does it write atomically, in the file's own
+  encoding and line endings. It keeps the bytes it replaced, in memory, for
+  that window's Undo, which writes them back only if the file is still as the
+  rename left it. The window cannot name a path, choose the bytes, or skip the
+  question. In the dialog such a file is listed apart and unticked.
 - **Editing assistance** (`main/assist/`, `shared/assist-api.ts`;
   handover/editor-assist.md). *Bibliographies:* the renderer names the
   `.bib` files as the document does (`\bibliography{refs}`, a full path,
@@ -461,6 +524,27 @@ As built (M6):
   project is read again (`refreshProject`, adopting a main file chosen there),
   so the window's session follows. Main refuses any key outside
   `PROJECT_KEYS`.
+- **One section at a time (2026-12-22).** Both windows show their sections
+  one at a time: a side bar on the left lists the sections' titles, and the
+  section chosen is the only one shown beside it, from its top
+  (`src/settings/form.ts`, the form's `sidebar` option, so the two windows
+  share it; the choice itself, pure, in `src/settings/sections.ts`). The side
+  bar is a vertical `tablist` of `tab`s, each section a `tabpanel` labelled by
+  its tab; one Tab stop, Up and Down move one section (stopping at the ends),
+  Home and End to the ends, the section following the keys. The keyboard
+  starts on the chosen tab. The page tells main the section it shows
+  (`section` on each preload, an id checked by `isSectionId`); main keeps it
+  in memory, one for Settings and one for every Project Settings window, and
+  the next window opens there (the first section at the first opening after
+  the app starts); nothing is written to any file. Opened at a setting
+  (`ProjectSettingsState.focus`: Project → Wrap → Fill Column…), the window
+  shows that setting's section first (`form.reveal`). A section holding a
+  value main refused, or a value the file has wrong (`FormField.problem`),
+  has its title marked (red, amber) with words for a screen reader, so that
+  nothing wrong hides in a section not shown. Neither window has a search
+  field. Sizes: Settings 800×680 (at least 640×420), Project Settings
+  780×640 (at least 620×400), the side bar 184 px; rows are fluid, and e2e
+  `settings` checks that no section is wider than its window.
 - **Shell escape in Project Settings (2026-12-17).** `build.shell-escape`
   (off, restricted, full) is a key of the form like the others: the window
   writes what the project asks for, as a hand edit would. The permission to
@@ -589,6 +673,13 @@ As built (M6):
   buffer; and it answers the editor's `EditorHost.referencePreview` by asking
   the preview (`PreviewPane.peek`) and, failing that, the session for a
   forward search of its own (docs/09 §7, "Reference previews").
+- **Checks of `.bib` files (2026-12-22):** `bib.checks` and `bib.hints`
+  (booleans, default `true`; the Settings window's *Bibliography Files*
+  section, no menu items). The shell hands them to the pane
+  (`setBibChecks`); off, a `.bib` file's own problems leave its marks and
+  Problems at once. `bib.hints` drops the hints only (capitals in titles,
+  one-hyphen page ranges), which Problems never lists anyway (docs/09 §7,
+  "Bibliography files").
 - **Tables from a spreadsheet (2026-12-19):** `editor.pasteTables` (a
   boolean, default `true`; *Paste spreadsheet cells as tables* in the
   Settings window's Editor section, no menu item). A paste of a
@@ -598,6 +689,25 @@ As built (M6):
   `editor.spellcheck`. *Edit → Paste as Table* (`edit.paste-table`) and
   *Edit → Paste and Match Style* (`edit.paste-plain`, ⌥⇧⌘V) work either way;
   they read the clipboard through main (`assist:clipboard`).
+- **Formatted text as LaTeX (2026-12-21):** `editor.pasteRichText` (a
+  boolean, default `true`; *Paste formatted text as LaTeX* in the Settings
+  window's Editor section, after the tables' switch, no menu item). Text
+  pasted from Word, Google Docs, Pages, TextEdit, LibreOffice or a web page
+  into a LaTeX source becomes LaTeX (docs/09 §7, "Formatted text as LaTeX");
+  off, a paste is text. Read by the editor's assistance as `pasteTables` is.
+  *Edit → Paste as LaTeX* (`edit.paste-latex`, no key: an ordinary paste
+  converts by itself) stands with the other paste commands after Edit →
+  Paste and converts either way, through main's clipboard read; *Paste and
+  Match Style* gives the text of HTML that comes without plain text (macOS's
+  RTF).
+- **Bibliography files (2026-12-22):** `bib.fieldOrder` (a string of field
+  names separated by commas or blanks, default empty: each type's usual order
+  in the file) and `bib.layOutPastes` (a boolean, default `true`), in the
+  Settings window's section Bibliography Files. Read by the editor's
+  assistance (`EditorAssist`, from the renderer view's `bib`), for Tidy
+  Entry, Tidy File, templates and pasted entries (docs/09 §7, "Writing
+  entries"). `bib.treatLinkedAsProject` (a boolean, default `false`) is read
+  by main only (§3, "A linked bibliography outside the project").
 - **Files changed on disk (app beta).** The project folder is watched. A file
   changed by another program is reloaded if its buffer has no unsaved
   changes, and offered (*Keep Mine* / *Load from Disk*) if it has; the session
@@ -919,12 +1029,35 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Export PDF… | File | ⌥⌘E |
 | Paste and Match Style | Edit | ⌥⇧⌘V |
 | Paste as Table | Edit |  |
+| Paste as LaTeX | Edit |  |
 | Table from Clipboard | Insert → Figures and Tables |  |
 | Tidy Table | Edit | ⌥⌘A |
 | Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
 | Typewriter Mode | View |  |
 | Check Spelling While Typing | Edit → Spelling |  |
+| Fold All Entries | View |  |
+| Unfold All Entries | View |  |
+| @article | Edit → BibTeX → New Entry |  |
+| @book | Edit → BibTeX → New Entry |  |
+| @incollection | Edit → BibTeX → New Entry |  |
+| @inproceedings | Edit → BibTeX → New Entry |  |
+| @inbook | Edit → BibTeX → New Entry |  |
+| @phdthesis | Edit → BibTeX → New Entry |  |
+| @mastersthesis | Edit → BibTeX → New Entry |  |
+| @techreport | Edit → BibTeX → New Entry |  |
+| @misc | Edit → BibTeX → New Entry |  |
+| @unpublished | Edit → BibTeX → New Entry |  |
+| @proceedings | Edit → BibTeX → New Entry |  |
+| @online | Edit → BibTeX → New Entry |  |
+| Other Type… | Edit → BibTeX → New Entry |  |
+| Make Key | Edit → BibTeX |  |
+| Tidy Entry | Edit → BibTeX |  |
+| Tidy File | Edit → BibTeX |  |
+| Sort Entries by Key | Edit → BibTeX |  |
+| Sort Entries by Author and Year | Edit → BibTeX |  |
+| Sort Entries by Year and Author | Edit → BibTeX |  |
+| Add Entry from DOI or arXiv… | Insert → References |  |
 | Find in Project | Edit | ⇧⌘F |
 | Fit Width | View | ⌘9 |
 | Fit Page | View | ⌘8 |
@@ -934,8 +1067,10 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Two-Page Spread, First Page Alone | View |  |
 | Page Thumbnails | View | ⌥⌘P |
 | Session Inspector | View |  |
+| Notes | View | ⇧⌘D |
 | Show Changes from Git | View |  |
 | Word Count | Project |  |
+| Rename Label or Citation Key… | Edit | F2 |
 | Go to Line… | Edit | ⌘L |
 | Re-indent Lines | Edit |  |
 | Unwrap Paragraphs | Edit |  |
@@ -948,6 +1083,9 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | pdfTeX (plain TeX) | Typeset → Engine |  |
 | LuaTeX (plain TeX) | Typeset → Engine |  |
 | XeTeX (plain TeX) | Typeset → Engine |  |
+| Extract Cited References… | Project |  |
+| Inline Bibliography from .bbl | Project |  |
+| Remove Inlined Bibliography | Project |  |
 | Project Settings… | Project |  |
 | Snippets Here… | Scripts | ⌥⌘J |
 | Why Didn’t It Expand? | Scripts |  |
@@ -1159,6 +1297,76 @@ reads them for the count (`projectTools.readInput`: read only, at most
 `.bbl`…); one it refuses is not counted, and the table says which and why
 ("Some inputs were not counted: …"). Never a question.
 
+**Notes** (View → Notes, ⇧⌘D; the side bar's fifth tab): the notes left in
+the document's files, the main file and everything it brings in (`\input`,
+`\include`, `\subfile`, the import package's commands; also inside a float,
+unlike the word count), open files as they are in the editor. A note is a
+comment whose first word is a tag (`TODO`, `FIXME`, `FIX`, `XXX` by
+default) followed by a colon in any case, `TODO(kim):` included, or written
+in capitals and followed by a blank or the line's end (the "word and a colon"
+of the wrap's tag lines, docs/09 §3.2, with the tags named); or a note
+command (`\todo`, `\missingfigure` by default) with its options (`*`,
+`[…]`, `<…>`, one line break allowed before the argument), in the text or
+in a comment (`% \rec{…}`), but not in a comment that starts with a tag
+(it is that tag's note). The text shown is the first line of the first
+braced argument, or the rest of the tag's comment, blanks collapsed, at
+most 300 characters. Not notes: `\%`, `\verb`, the inside of `verbatim`,
+`Verbatim` and its kin, `lstlisting`, `minted`, `comment`, `filecontents`,
+`luacode`, `tcblisting`; a command being defined (`\newcommand{\todo}…`,
+`\def\todo`, `\let\todo`, or within a definition's body: `#1` on the
+line). The list is grouped by file in the order the document reads them,
+each row its line, its tag or command and its text; a click or Return opens
+the file at the note with the tag selected, arrows move between rows;
+buttons above it show one tag or command alone, with their counts; the
+summary says how many notes in how many files, and the tab's tooltip how
+many. The scan (`shared/notes.ts`, a pure function) runs in the tools Web
+Worker 400 ms after typing pauses (250 ms after files change on disk, at
+once on a change of main file, settings or project file); the texts are the
+editor's buffers and the word count's disk reads (`word-count-view.ts`
+`textOf`), the same outside rule; names not yet read come back as `wanted`
+and are read for the next round (at most 8 rounds, 2,000 files, 2,000 rows
+shown). The tags and commands are each person's (`notes.tags`,
+`notes.commands`, strings of names separated by commas or blanks, at most
+500 characters, empty for none) plus the project's `[notes] tags` and
+`[notes] commands` lists in `.texforge.toml` (docs/01), which add to them.
+
+**Rename Label or Citation Key…** (Edit menu, after Find in Project; F2,
+free on every platform; 2026-12-21; `renderer/project-tools/rename.ts`, the
+registry entry in `shared/commands/rename.ts`). It renames the label or
+citation key at the cursor everywhere, in a modal dialog with a preview.
+Places come from `editor/src/key-sites.ts`, the scanner that the reference
+previews use too (docs/09 §7). For a label, the places are its definitions
+(`\label`, `\zlabel`, `label=` in the options of `lstlisting`, `tcolorbox`,
+`tcblisting`, `\lstinputlisting`, `\tcbox`) and every reference command of
+LaTeX, hyperref, varioref, cleveref, zref and prettyref. For a citation key,
+they are every citation command (those with `cite` in the name, `\nocite`,
+multicite groups, volcite's keys, `\bibentry`), `\bibitem`, and, in a
+`.bib` file, an entry's key and `crossref`, `xref`, `xdata`, `related`,
+`entryset`, `ids`. Keys in lists, after optional arguments, in starred
+forms, and across a line or a comment are found. Keys in comments
+(`%`, the `comment` environment) are renamed and counted apart, while keys in
+`\verb` and verbatim environments are not.
+
+The candidate files come from one Find in Project search for the key between
+delimiters (a regular expression), with open buffers as they stand. Only TeX
+sources and `.bib` files are kept, and the scanner confirms each place, so a
+key in running text is never changed. The `.bib` files outside the project
+come from main (§3). The new name is checked as it is typed: characters a
+key cannot have (`keyProblem`), and a collision. A definition of the new name
+in the project or in an outside bibliography refuses it, saying where. A
+name only referred to, or defined in a comment, is a warning. Open files
+change through `replaceIn` (one undo step, `replace.project`, so hard wrap
+refills nothing). Closed files change through `projectTools.replace` with
+the places given (`only`), so a place that moved is left alone and counted,
+and outside `.bib` files through main (§3). Closed and outside files get an
+Undo in the dialog. A `.bib` outside the project is unticked by default; one
+inside is ticked. Not handled: CSL JSON or YAML data files, and apacite's
+`<…>` arguments. There is no editor context menu (only the spelling menu),
+so the command is in the Edit menu, the palette and on F2. Unit:
+`editor/test/key-sites.test.ts`, `app/test/rename-main.test.ts`; e2e
+`rename` (a label from the menu, a key with F2, an outside `.bib` ticked,
+Undo; the pages are the same after each step).
+
 ### 5e. Opening a project again
 
 As built (2026-12-19). A project opens as it was left, from Open Folder,
@@ -1173,8 +1381,8 @@ project).
 as line and column and the line at the top of its view (`{line, offset}` in
 pixels: `packages/editor/src/places.ts`, the pane's `places` and `setPlace`);
 the tab in front; the preview's place as the page at its top and the view's
-top left on it in points (`ViewerController.place`, `restorePlace`); the
-file list's open folders. Kept 600 ms after a change (a tab, the cursor, a
+top left on it in points, to 0.01 pt (`ViewerController.place`,
+`restorePlace`); the file list's open folders. Kept 600 ms after a change (a tab, the cursor, a
 scroll in either pane, a folder), when the window loses focus and when it
 closes, never twice the same; each request names its project root and main
 drops one for a project the window no longer has. Main checks what it is
@@ -1192,7 +1400,16 @@ remembered one (`settings.projectMain`, §4), unless `.texforge.toml` names a
 main file; the front tab then chooses as ever (`#considerDocument`). The
 preview's place is put back by the project tools after the zoom, and kept
 wanted, while the pages below it are too few to bring it to the top, until
-they come or the user moves the view.
+they come or the user moves the view. It is put back across as well as down,
+with the horizontal lock on too (since 2026-12-22; before, a locked preview
+came back at the left edge): the point of the page at the view's left edge
+is the same, so the same pane at the same zoom shows the same picture to the
+pixel, and a pane of another width keeps the page's left edge where it was.
+The place is first put back on the last session's pages; the new run's
+pages replace them without moving it (`e2e:preview-restore`). The zoom is
+kept to 1/10000 of a scale, 400 ms after it changes and at once as the
+window closes (before, a zoom changed in the last 400 ms, or longer in a
+hidden window whose timers are slowed, was lost).
 
 **The last session's pages** (`renderer/last-pages.ts`, `main/last-pages.ts`).
 A project is typeset from the beginning when it opens; until its pages come
@@ -1234,6 +1451,93 @@ closed, each saving as it closes; 5 s at most, then the core is stopped on
 `quit`.
 
 Not kept: undo history; unsaved text (the window asks before it closes).
+
+### 5f. The bibliography for a submission
+
+As built (code in `packages/app/src/renderer/bib-tools.ts`,
+`main/bib-tools.ts`, the pure parts in `shared/bib-cited.ts`,
+`shared/bib-extract.ts` and `shared/bib-inline.ts`; registry entries in
+`shared/commands/bibliography.ts`). Three commands in the Project menu, a
+section of their own before Project Settings…, with no keys (Keyboard
+Shortcuts… gives them one). They work from the latest finished run: the
+window asks the session for its bibliography files, object `-6` of a
+`resource` request (`03-session-protocol.md` §3, "The bibliography's files":
+the `.aux` files, `.bcf` and `.bbl` of the generation, which live only in the
+session's memory, the program they call for, and whether the `.bbl` is up to
+date). While the session is typesetting the command waits for a settled
+status (a notice says so; three minutes at most).
+
+**Extract Cited References…** The cited keys and the data files named, from
+the program's record (`\citation`/`\bibdata` in the job's `.aux` and the
+`.aux` files it `\@input`s; `<bcf:citekey>`/`<bcf:datasource>` in the `.bcf`,
+every refsection; `id={…}` of `\csl@aux@cite` and `\csl@aux@data`; `*` for
+`\nocite{*}`), go to main (`bib-tools:extract`), which resolves each data
+file as the bibliography panel does (`assist/bib-service.ts`: beside the main
+file, then the project root, full and `~` paths, under the outside rule),
+reads it as bytes (one character per byte, so no encoding is assumed and none
+is changed), and makes the new file: every cited entry copied verbatim (from
+its `@` to its closing delimiter), with the entries it names through
+`crossref`, `xref`, `xdata`, `related` and `entryset`, transitively; the
+`@string` definitions those entries and every `@preamble` use, through other
+strings too; every `@preamble`; in the files' order (the `\bibdata` order,
+then source order), which keeps a cross-referenced entry after the entries
+that name it and a string before its use. Keys are matched without regard to
+case and the first entry of a key wins, as in BibTeX; biblatex's `ids` aliases
+are honoured. The scanner follows bibtex.web's grammar (braces, quotes,
+numbers, `#`, parentheses as delimiters, `@comment` skipped); an entry it
+cannot read is skipped and reported with its line. Main then asks where to
+save (`prompt.ts` purpose `extract-bib`; default the main file's folder,
+`<bib>-cited.bib` for one data file, else `<job>-cited.bib`), refuses a path
+that is one of the files read, and writes. The notice reports the entries,
+strings and preamble written, cited keys with no entry, linked entries
+missing, files not read, data sources that are not `.bib` files (biblatexml,
+remote, globbed), and skipped entries. The document is not changed. For
+BibTeX and a file inside the project, the notice offers *Use in
+\bibliography*: the one active `\bibliography{…}` line's argument becomes the
+new file's name relative to the main file's folder, one undo step.
+
+**Inline Bibliography from .bbl**, **Remove Inlined Bibliography.** Only for
+BibTeX, and only with an up-to-date `.bbl` (`current`, below). The document's
+files are the main file and the text files of the latest `structure.inputs`,
+as the editor has them (a file not open is read, and opened without being
+shown when it is edited). The place is the one line with `\bibliography` in
+force (more than one, or more after it on its line, is refused); without
+one, a single line that is a comment naming `\bibliography`. The line gets a
+`%` before `\bibliography` and ` % TeXforge: inlined below` at its end (a
+commented line is left as it is), and the `.bbl`, decoded in the file's
+encoding, goes on the next lines between `% >>> TeXforge: inlined
+bibliography, from <job>.bbl` (and a line saying how to take it out) and
+`% <<< TeXforge: end of inlined bibliography`. Removing takes out every such
+block and gives the line back to the byte. Edits are made through the editor
+(user event `input.bibliography`, not typing, so the hard wrap refills
+nothing), one undo step per file. `\bibliographystyle` is left in force on
+purpose: it only writes `\bibstyle` into the `.aux`, which runs nothing
+without `\bibdata`, but LaTeX reads the `.aux` at `\begin{document}` and natbib
+defines `\bibstyle` to set the citation punctuation (`\bibstyle@plainnat`:
+`\bibpunct{[}{]}{,}{a}{,}{,}`), as do apacite, jurabib, gbt7714 and classes
+such as acmart; commented out, the citations would change on the next run.
+The inlined document typesets to the same pages (the e2e suite
+`test/smoke/bib-tools.e2e.ts` compares exported PDFs pixel by pixel, with
+every `.bib` file taken away).
+
+Refused, with the reason: a run not finished or failed; biblatex (its `.bbl`
+is `\entry … \endentry` data read by biblatex, tied to its version: a
+submission ships the `.bbl` file); citation-style-language (it reads the
+`.bbl` at `\begin{document}` into a property list for the citations as well
+as the bibliography, `\__csl_load_bbl:`, and under LuaLaTeX uses no `.bbl`;
+pasting it at `\printbibliography` cannot work); no `\bibdata`; no `.bbl`;
+a `.bbl` that is not current.
+
+**Up to date.** The rerun loop (`generation/rerun.ts`) records which tool
+wrote each generated file and the fingerprint of the inputs it ran on
+(`#made`, kept in its save with the fingerprints). A tool reports the files
+it wrote unchanged (`ToolResult.unchanged`: biblify leaves an output that is
+the same as before out of `outputs`), which stay its own; a `.bbl` BibTeX
+could not remake (a `.bib` or `.bst` it could not find: the older `.bbl` is
+kept, as latexmk does) is in neither, so it keeps the earlier fingerprint.
+`outputState(path)` is current when the tool's fingerprint on the generation
+now equals the one it last ran on and the one that wrote the file. The
+session adds that it has settled in this epoch with nothing waiting.
 
 ## 6. Licences
 

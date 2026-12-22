@@ -422,16 +422,91 @@ siblings), or assigns one.
   clock has moved. An *assignment* to one of the four counts as a read, so the
   host never overwrites a value the document set.
 - **LaTeX reads the clock at once.** expl3's `\everyjob` reads `\time`,
-  `\day`, `\month` and `\year` within the first dozen quiescent points of
-  every job. Only the `boot` checkpoint precedes that, so for LaTeX a change
-  of day invalidates everything after `boot`, and the first open of a project
-  each day re-runs its preamble. Plain TeX documents keep the benefit.
-  Narrowing this would mean treating expl3's reader as a known one, as level 1
-  does for sizes, and refreshing the constants it sets; it is not planned.
+  `\day`, `\month` and `\year` (and the creation date) within the first
+  dozen quiescent points of every job, into six constants. Reported as reads,
+  they left only `boot` before the first clock entry, so a change of day
+  invalidated everything after it. Patch 0060 treats expl3's reader as a known
+  one, as level 1 does for sizes, and refreshes the constants it sets (below).
+
+*Known readers (patch 0060, `engines/src/tf_date_cells.h`), preview mode
+only.* expl3's six constants (`\c_sys_minute_int`, `\c_sys_hour_int`,
+`\c_sys_day_int`, `\c_sys_month_int`, `\c_sys_year_int`,
+`\c_sys_timestamp_str`) become *date cells*:
+
+- A read of the date made while `main_control` fetches its next command, in
+  the boot phase (`\everyjob`: before `get_next` first takes a token from a
+  file), is held back. It is absorbed only if the command so fetched defines
+  one of the six by name, with exactly the value the date gives (the
+  timestamp: a macro whose text is the creation date, every character of
+  category 12), and every held read is of the kind that cell is made from.
+  Anything else (a read inside a command, a second command, a token from a
+  file, a definition of something else, another value) reports the held reads
+  at that moment, before any checkpoint after them. Between the read and the
+  definition only expansion happened: nothing was assigned, printed or typeset.
+- After that, `get_next` meeting a cell (to expand, execute, `\show`, `\let`,
+  `\ifx`, `\the`, or copy it into a definition), and in LuaTeX
+  `string_lookup` finding one (the token library, `tex.*` by name,
+  `\csname`), reports a read.
+- `tf_set_now` writes the new date into each cell, after checking that it
+  still has the meaning it was given, and returns nonzero if one does not or
+  if reads are held; the host then tries an earlier checkpoint
+  (`InjectFailed`). It also flushes the log file: the job's date is in the
+  log's first line (`This is pdfTeX, ... 1 JAN 2025 12:00`), which the host
+  rewrites in place (`EngineHost.redateLog`); for a date of another length
+  (the 9th to the 10th) the rest of the file and the engine's position in it
+  move with it (`Vfs.spliceOverlay`, `EngineInstance.moveStreams`).
+
+Not held: the document's own reads (`\today`, `\the\year`,
+`\pdfcreationdate`), every read without preview mode, and an assignment to
+one of the four parameters. hyperref reads no date unless told to (the PDF's
+creation date is written by the engine at the end, not read by TeX); what it
+did read is the time of its `.out` file (below).
+
+*LuaTeX's Lua clocks.* LuaLaTeX's `\everyjob` also loads luaotfload, which
+with lualibs and expl3.lua reads the wall clock about seventy times: module
+and font-database timings (differences logged, at level 1 "initialization
+completed in 0.000 seconds"), lualibs' `math.initialseed` and `os.timezone`,
+`os.runtime`'s start, `statistics.starttiming`, expl3.lua's `os.date"%z"` and
+the epoch of `\sys_timer:`. None can show the date (the time zone is UTC, so
+`%z` and `os.timezone` are the same whatever the time), but each was a read
+before the first line. `tf_clock_known()` (patch 0060, exported) hashes the
+stripped bytecode of the Lua function that called the C function reading the
+clock (past lualibs' `os.date` wrapper, which only supplies a default
+format), as 0015 hashes size askers, and looks it up in a table of fourteen
+functions of the TeX Live 2025 tree (luaotfload, lualibs, expl3.lua). In
+preview mode `luatex-imports.ts` serves those reads engine time (`tf.clock`
+microseconds, as `CLOCK_MONOTONIC`) and reports none; every other wall-clock
+read is served `tf.now` and reported, as before. Nothing derived from engine
+time can carry the date, a start and the stop compared with it alike, so a
+checkpoint taken after them stays valid on another day. Two consequences:
+lualibs' `math.initialseed` (and so Lua's `math.random` before a document
+seeds it) no longer depends on the date in preview mode, as pdfTeX's initial
+`\pdfrandomseed` and LuaTeX's `\randomseed` already did not; and the reads at
+boot, before the first run (Lua's string-hash seed), are served engine time,
+so a table's order does not depend on the date either. That order shows in
+the log's memory statistics (`60 fonts using 18161623 bytes`), so a restore
+on another day would not otherwise match a fresh run. Ordinary runs keep the
+date for it, as the stock program (luatex-parity.test.ts compares the
+luaotfload caches written cold, whose tables are serialised in hash order):
+that one statistic is then the only difference between a preview log and an
+ordinary one, and luatex-fidelity.test.ts leaves it out with the others. A
+tree with other versions of these files gives other hashes: their reads are then served the
+date and reported, and LuaLaTeX goes back to `boot` on a new day, as before.
+`TF_CLOCK_CALLERS` in the engine's environment prints each caller's hash.
+
+*XeTeX's back end.* xdvipdfmx seeds the subset tags of its font names
+(`ABCDEF+LMRoman10-Regular`) with the time. In preview mode it is seeded with
+0 (xdvipdfmx patch 0016), so the preview's pages do not depend on the date;
+the export, a separate conversion, still uses the time as the stock program
+does.
 
 The VFS side: `setClock` invalidates exactly the first `clock` entry, and
 every `full` stat of a project file, whose modification time is the clock
-(§1).
+(§1). Not a `size` stat (patch 0061: `getfilesize`, that is `\pdffilesize`
+and XeTeX's `\filesize`, and `lfs.attributes(file, "size")` say that they
+look at the size alone): rerunfilecheck, which hyperref loads, asks for the
+size of the `.out` file at `\begin{document}`, and as a full stat that was a
+read of the date in every hyperref document with an `.out` file on disk.
 
 ## 6. Generations and the rerun loop
 
@@ -755,6 +830,16 @@ journal: an edit to one invalidates nothing, and the conductor calls
 runs the tool and starts a pass if its output differs. A shell-escape tool,
 whose outputs the engine reads in the same run, is journalled instead as a
 `tool` entry, invalidated when the hash of one of its inputs changes.
+
+The loop also records which tool wrote each file of the generation and the
+fingerprint it ran on (kept with the fingerprints in its save). A tool leaves
+an output that is the same as the file already there out of its `outputs`, so
+that it invalidates nothing, and names it in `unchanged`: it is still that
+run's. A `.bbl` BibTeX could not remake (above) is in neither, and so keeps
+the fingerprint of the run that did make it. `RerunLoop.outputState(path)`
+says whether a file is the tool's latest run's on the inputs it has now: what
+the session's bibliography files (`03-session-protocol.md` §3) call
+`current`, which the application's Inline Bibliography needs.
 
 ## 8. Interface
 

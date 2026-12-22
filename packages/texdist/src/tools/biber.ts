@@ -176,7 +176,8 @@ async function runBuiltin(ctx: ToolContext, biblify: Biblify, options: BiberTool
   diagnostics.push(...departureDiagnostics(r.departures));
   if (r.status !== 0 && !diagnostics.some((d) => typeof d === 'string' && d.startsWith('error'))) diagnostics.push(`error: biber failed (exit ${r.status})`);
   for (const x of r.refused) diagnostics.push(`warning: biber output not taken: ${x}`);
-  return { outputs: r.outputs, diagnostics };
+  // what it wrote as it was is still this run's (ToolResult.unchanged)
+  return { outputs: r.outputs, unchanged: [...r.files.keys()].filter((p) => !r.outputs.has(p)), diagnostics };
 }
 
 export function biberTool(options: BiberToolOptions): Tool {

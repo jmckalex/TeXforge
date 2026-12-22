@@ -41,8 +41,8 @@ interface Seams {
   /** The parse times of bibliographies, headless (the end-to-end test reports them). */
   texforgeBibTimings?: BibService['timings'];
   /**
-   * What Paste as Table and Paste and Match Style read, headless, in place of the clipboard: the
-   * end-to-end tests set it, so they never read or change the computer's clipboard.
+   * What Paste as Table, Paste as LaTeX and Paste and Match Style read, headless, in place of the
+   * clipboard: the end-to-end tests set it, so they never read or change the computer's clipboard.
    */
   texforgeClipboardTest?: Partial<ClipboardContent>;
 }

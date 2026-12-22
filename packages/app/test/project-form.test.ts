@@ -30,7 +30,7 @@ const ok = (r: ReturnType<typeof projectSet>): string | null => {
 describe('Project Settings…', () => {
   it('has a key for every key the help documents in .texforge.toml, each taken by the readers', async () => {
     const src = await readFile(path.join(CONTENT, '11-projects.md'), 'utf8');
-    const documented = [...src.matchAll(/^\| `\[(project|wrap|build)\] ([a-z-]+)` \|/gm)].map((m) => `${m[1]}.${m[2]}`).sort();
+    const documented = [...src.matchAll(/^\| `\[(project|wrap|build|notes)\] ([a-z-]+)` \|/gm)].map((m) => `${m[1]}.${m[2]}`).sort();
     expect(PROJECT_KEYS.map((k) => `${k.table}.${k.key}`).sort()).toEqual(documented);
     for (const k of PROJECT_KEYS) {
       const sample = k.kind === 'choice' ? k.values![0]! : k.kind === 'integer' ? (k.min ?? 0) + 1 : k.kind === 'list' ? ['x'] : k.kind === 'boolean' ? true : 'thesis.tex';
@@ -56,7 +56,7 @@ describe('Project Settings…', () => {
   it('shows what the file says, what applies when it says nothing, and a value it ignores', () => {
     const m = projectForm({ text: '[wrap]\ncolumn = 0\nindent = 4\nprotect = ["forest", "tikzcd"]\n', documents: DOCS, info, user }).model;
     const f = fields(m);
-    expect(m.sections.map((s) => s.title)).toEqual(['Document', 'Wrapping', 'Typesetting', 'Programs and Files']);
+    expect(m.sections.map((s) => s.title)).toEqual(['Document', 'Wrapping', 'Typesetting', 'Notes', 'Programs and Files']);
     expect(f.get('wrap.indent')!.value).toBe(4);
     expect(f.get('wrap.protect')!.value).toBe('forest, tikzcd');
     expect(f.get('wrap.column')).toMatchObject({ value: '', problem: '.texforge.toml has column = 0, which is ignored. Enter a whole number, 1 or more.' });

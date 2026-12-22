@@ -161,7 +161,7 @@ export class ExportJob {
     const h = this.host;
     if (!h) return [];
     const v = (f: string) => h.vfs.versionOf(f);
-    return [...h.diagnostics.map((d) => this.#failedFont(diagnosticOf(d, v), d.font, h)), ...[...this.#reports.values()].flat()];
+    return [...h.diagnostics.map((d) => this.#failedFont(diagnosticOf(d, v, h.options.tree.miktexPackage), d.font, h)), ...[...this.#reports.values()].flat()];
   }
 
   /** A diagnostic about a font Metafont failed to make, in Metafont's words (as the preview's, font-work.ts). */

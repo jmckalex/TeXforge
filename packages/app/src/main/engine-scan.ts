@@ -404,6 +404,8 @@ export function defaultTrees(dataDir: string | undefined): SearchTree[] {
     const d = findTexLive(host);
     if (d.kind === 'texlive') for (const t of d.texlive.trees) out.push({ path: t.path, hasLsR: t.hasLsR });
     else if (d.kind === 'settings-tree') out.push({ path: d.path, hasLsR: true });
+    // MiKTeX's roots have no ls-R (texdist makes its own for the engines): walked.
+    else if (d.kind === 'miktex') for (const r of d.miktex.roots) out.push({ path: r.path, hasLsR: false });
   } catch {
     // no TeX installation: only the project's own files are read
   }

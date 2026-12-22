@@ -129,6 +129,9 @@ function normalLog(log: string): string {
     .replace(/id=\d+/g, 'id=N')
     .replace(/Output written on doc\.pdf \(\d+ pages?, \d+ bytes\)\./, '')
     .replace(/PDF statistics: *\d+ PDF objects out of \d+ \(max\. \d+\)/, '')
+    // Follows Lua's string-hash seed, which in preview mode is engine time, not the date (patch 0060,
+    // docs/05 §5): luatex-parity.test.ts finds the same line moving with the memory layout.
+    .replace(/ \d+ fonts using \d+ bytes/, '')
     .replace(/ *\d+ compressed objects within \d+ object streams?/, '')
     .replace(/ *\d+ named destinations out of \d+ \(max\. \d+\)/, '')
     .replace(/ *\d+ words of extra memory for PDF output out of \d+ \(max\. \d+\)/, '');

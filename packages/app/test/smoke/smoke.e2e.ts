@@ -262,7 +262,9 @@ test('the window is hidden, sandboxed, isolated, and its CSP holds', async () =>
       process: 'undefined',
       // commands: the command registry's calls (docs/11 §5a); projectTools: Find in Project, change marks, the preview's view (docs/11 §5d)
       // assist, spelling: bibliographies, images and the spell checker's menu (handover/editor-assist.md)
-      api: ['assist', 'commands', 'core', 'fs', 'on', 'project', 'projectTools', 'scripts', 'settings', 'shell', 'spelling', 'updates', 'window'],
+      // rename: bibliographies outside the project for Rename Label or Citation Key… (docs/11 §5)
+      // bibTools: Extract Cited References…'s new .bib, written by main (docs/11 §5f)
+      api: ['assist', 'bibFetch', 'bibTools', 'commands', 'core', 'fs', 'on', 'project', 'projectTools', 'rename', 'scripts', 'settings', 'shell', 'spelling', 'updates', 'window'],
       inline: 'blocked',
       violations: true,
       header: undefined,

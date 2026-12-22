@@ -17,6 +17,8 @@ import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforg
 import type { FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
+import type { BibOutlineRow } from './bib-outline-order.ts';
+import type { QuickFix } from '@texforge/editor/fixes';
 
 // ---------------------------------------------------------------- editor
 
@@ -61,6 +63,10 @@ export interface EditorHost {
    * table pasted into another file needs booktabs (editor assist/paste-table.ts). What was done.
    */
   addPackage?(pkg: string): Promise<PackageAdded>;
+  /** The problems an open `.bib` file's checks found (editor bib/watch.ts), all of them each time: the Problems list shows them. */
+  bibProblems?(file: FileId, items: Diagnostic[]): void;
+  /** Open a project file at a 1-based line (a "cited here" mark's place in a `.bib` file). */
+  openAt?(file: FileId, line: number): void;
 }
 
 /** What `EditorHost.addPackage` did: added the line (and where), found it loaded, or why not. */
@@ -169,6 +175,11 @@ export interface EditorPane {
   /** Put back a file's cursor, selection and top line from an earlier session, brought inside its text; nothing follows the move. */
   setPlace?(file: FileId, place: Omit<TabView, 'file'>): boolean;
   command(name: EditorCommand): boolean;
+  /**
+   * The entries of the `.bib` file on screen, for the Outline (bib-outline.ts), in file order;
+   * null when the file on screen is not a `.bib`.
+   */
+  bibOutline?(): { file: FileId; rows: BibOutlineRow[] } | null;
   // settings that apply at once (docs/11 §4)
   setFontSize(px: number): void;
   setFontFamily(family: string): void;
@@ -179,6 +190,10 @@ export interface EditorPane {
   setReferencePreviews(on: boolean): void;
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit. */
   setTabReindents(on: boolean): void;
+  /** The checks of `.bib` files (`bib.checks`) and their hints (`bib.hints`). */
+  setBibChecks?(on: boolean, hints: boolean): void;
+  /** The fixes of a `.bib` file's problem listed in Problems, against the text now (editor bib/watch.ts); empty when it is gone. */
+  bibFixes?(d: Diagnostic): QuickFix[];
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;
@@ -191,8 +206,8 @@ export interface PreviewHost {
    * `pages` and `follow` (the shell adds the editor's cursor).
    */
   send(message: View | Request): void;
-  /** Put the editor at a source position. */
-  reveal(file: FileId, line: number, column?: number): void;
+  /** Put the editor at a source position (done when the file is open and the cursor there). */
+  reveal(file: FileId, line: number, column?: number): void | Promise<void>;
   /** Open a link in the system browser; main asks the user first (http, https, mailto only). */
   openExternal?(url: string): void;
   /** Carry a source line between file versions (scroll anchoring on stale pages). */

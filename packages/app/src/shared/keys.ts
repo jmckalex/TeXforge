@@ -257,7 +257,7 @@ export const CODEMIRROR_KEYS: readonly Reserved[] = ([
   ['Alt-`', 'start completion'], ['Alt-i', 'start completion'], ['Ctrl-Shift-[', 'fold', 'other'], ['Cmd-Alt-[', 'fold', 'mac'], ['Ctrl-Shift-]', 'unfold', 'other'],
   ['Cmd-Alt-]', 'unfold', 'mac'], ['Ctrl-Alt-[', 'fold all'], ['Ctrl-Alt-]', 'unfold all'], ['Mod-Shift-m', 'go to matching environment'],
   ['Mod-Alt-q', 'rewrap selection'], ['Alt-q', 'rewrap paragraph'], ['Shift-Alt-q', 'rewrap file'], ['Tab', 're-indent / next field'], ['Shift-Tab', 'indent less / previous field'],
-  ['Enter', 'new line'], ['Shift-Enter', 'new line'], ['Backspace', 'delete backward'], ['Delete', 'delete forward'],
+  ['Enter', 'new line / next field'], ['Shift-Enter', 'new line'], ['Backspace', 'delete backward'], ['Delete', 'delete forward'],
 ] as Array<[string, string, Platform?]>).flatMap(([key, what, platform]) => {
   const r = { key, what: `CodeMirror: ${what}`, holder: 'codemirror' as const, ...(platform ? { platform } : {}) };
   // moving the cursor with Shift extends the selection: those chords are taken too

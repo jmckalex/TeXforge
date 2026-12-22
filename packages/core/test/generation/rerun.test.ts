@@ -166,6 +166,86 @@ describe('tools between passes (docs/05 §7)', () => {
   });
 });
 
+describe('which tool wrote a generated file, and whether it is up to date (outputState)', () => {
+  const main = doc('\\begin', 'As shown in', '\\cite{knuth}', 'a', 'b', '\\label{x}', '\\bibliography{refs}');
+
+  /** fakeBibtex, but its .bbl is not taken while `drop` holds (BibTeX without its .bib keeps the old one). */
+  function droppingBibtex(drop: { on: boolean }): Tool {
+    const t = fakeBibtex([]);
+    return {
+      ...t,
+      async run(ctx) {
+        const r = await t.run(ctx);
+        if (!drop.on) return r;
+        const { '/p/doc.bbl': _bbl, ...rest } = r.outputs as Record<string, Uint8Array | null>;
+        return { outputs: rest };
+      },
+    };
+  }
+
+  it('a .bbl BibTeX wrote from the citations as they are is current; a new citation makes it stale until BibTeX runs', async () => {
+    const s = new Session({ files: { 'main.tex': main, 'refs.bib': 'knuth\nlamport\n' }, tools: [fakeBibtex([])] });
+    await s.settle();
+    expect(s.host.rerun.outputState('/p/doc.bbl')).toEqual({ tool: 'bibtex', current: true });
+    // the engine's own outputs and project files are no tool's
+    expect(s.host.rerun.outputState('/p/doc.aux')).toBeNull();
+    expect(s.host.rerun.outputState('/p/refs.bib')).toBeNull();
+    // A new citation: the run writes it, and until the loop has run BibTeX on it the .bbl is stale.
+    s.apply([{ file: 'main.tex', version: 1, edits: [{ from: 7, to: 7, insert: enc('\\cite{lamport}\n') }] }]);
+    s.runToEnd();
+    s.vfs.promote(s.vfs.generation.withChanges(s.vfs.overlayOutputs()));
+    expect(s.host.rerun.outputState('/p/doc.bbl')).toEqual({ tool: 'bibtex', current: false });
+    await s.settle();
+    expect(s.host.rerun.outputState('/p/doc.bbl')).toEqual({ tool: 'bibtex', current: true });
+    expect(s.genFile('/p/doc.bbl')).toContain('lamport');
+  });
+
+  it('a .bbl kept because BibTeX\'s last run did not give one (its .bib missing) is not current', async () => {
+    const drop = { on: false };
+    const s = new Session({ files: { 'main.tex': main, 'refs.bib': 'knuth\n' }, tools: [droppingBibtex(drop)] });
+    await s.settle();
+    expect(s.host.rerun.outputState('/p/doc.bbl')?.current).toBe(true);
+    drop.on = true;
+    s.apply([{ file: 'refs.bib', version: 1, text: enc('knuth\nlamport\n') }]);
+    await s.settle();
+    // BibTeX ran on the new .bib, but its .bbl was not taken: the old one is in force, and stale.
+    expect(s.genFile('/p/doc.bbl')).toBe('\\bibitem{knuth}{1}\n');
+    expect(s.host.rerun.outputState('/p/doc.bbl')).toEqual({ tool: 'bibtex', current: false });
+  });
+
+  it('a run that writes the .bbl as it was (left out of its outputs, named unchanged) keeps it current', async () => {
+    const t = fakeBibtex([]);
+    let runs = 0;
+    const quiet: Tool = {
+      ...t,
+      async run(ctx) {
+        const r = await t.run(ctx);
+        // the second run's .bbl is the first's: a real tool leaves it out (texdist's biblify.ts)
+        if (++runs === 1) return r;
+        const { '/p/doc.bbl': _bbl, ...rest } = r.outputs as Record<string, Uint8Array | null>;
+        return { outputs: rest, unchanged: ['/p/doc.bbl'] };
+      },
+    };
+    const s = new Session({ files: { 'main.tex': main, 'refs.bib': 'knuth\n' }, tools: [quiet] });
+    await s.settle();
+    // the .bib changes but not what it gives: BibTeX runs again and writes the same .bbl
+    s.apply([{ file: 'refs.bib', version: 1, text: enc('knuth\nother\n') }]);
+    await s.settle();
+    expect(runs).toBe(2);
+    expect(s.host.rerun.outputState('/p/doc.bbl')).toEqual({ tool: 'bibtex', current: true });
+  });
+
+  it('kept across save and restore (an abandoned pass), and empty in a save made before it was kept', async () => {
+    const s = new Session({ files: { 'main.tex': main, 'refs.bib': 'knuth\n' }, tools: [fakeBibtex([])] });
+    await s.settle();
+    const saved = s.host.rerun.save();
+    s.host.rerun.restore({ ...saved, made: undefined });
+    expect(s.host.rerun.outputState('/p/doc.bbl')).toBeNull();
+    s.host.rerun.restore(saved);
+    expect(s.host.rerun.outputState('/p/doc.bbl')?.current).toBe(true);
+  });
+});
+
 describe('what a tool is given (integration)', () => {
   it('the finished run\'s transcript, which is not in the generation (imakeidx names its indexes there)', async () => {
     const { RerunLoop } = await import('../../src/generation/rerun.ts');

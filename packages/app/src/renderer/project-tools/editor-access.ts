@@ -4,7 +4,7 @@
  * change marks, the tools' compartment, and the versions of files edited while closed.
  */
 
-import type { Extension, TransactionSpec } from '@codemirror/state';
+import type { EditorState, Extension, TransactionSpec } from '@codemirror/state';
 import type { FileRead, TexEditorPane } from '@texforge/editor';
 
 export interface ToolsEditor {
@@ -13,6 +13,10 @@ export interface ToolsEditor {
   textOf(file: string): string | null;
   /** Edits of one buffer as one undo step (`userEvent`: replace.project, so the hard wrap leaves them alone). */
   replaceIn(file: string, changes: ReadonlyArray<{ from: number; to: number; insert: string }>, userEvent: string): boolean;
+  /** Text into an open buffer, on screen or not: one undo step of it. False if it is not open. */
+  insertInto(file: string, from: number, insert: string): boolean;
+  /** Cite keys at the cursor of the file on screen (into the citation it is in, or as `\command{…}`). */
+  cite(keys: readonly string[], command: string): boolean;
   /** Effects or a selection for a buffer (no changes). */
   dispatchTo(file: string, spec: TransactionSpec): boolean;
   setTools(ext: Extension): void;
@@ -20,6 +24,10 @@ export interface ToolsEditor {
   baseVersion(file: string): number;
   reload(file: FileRead): void;
   focus(): void;
+  /** The file on screen's state (Rename Label or Citation Key… starts from the key there; Make Key from the entry). */
+  readonly view: { readonly state: EditorState } | null;
+  /** The bibliographies the project's documents name, as written (completion's index). */
+  bibliographyNames(): Promise<string[]>;
 }
 
 // TexEditorPane must keep providing it

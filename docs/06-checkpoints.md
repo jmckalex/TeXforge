@@ -465,12 +465,27 @@ session is settled at once, with no pass run.
 differs within a day. The engines read the clock through `tf_ctl.now`,
 journalled (patch 0005), and `setNow` rewrites `\time`, `\day`, `\month`,
 `\year` and the PDF dates in a restored checkpoint taken before the first
-read. LaTeX's `\everyjob` (expl3) reads the clock right after boot, so on
-another day only `boot` precedes the first clock entry: the run goes again
-from `boot` with `setNow`, keeping the generation, so no extra passes run.
-Per-field tracking (which of the date's fields a run read, and expl3's
-`\c_sys_*` constants) would keep later checkpoints valid across days; not
-built.
+read. expl3's `\everyjob` reads the date into its six `\c_sys_*` constants
+right after boot; patch 0060 treats it as a known reader (docs/05 §5): those
+reads are not journalled, the constants are watched, and `setNow` writes the
+new date into them too (refusing, so that an earlier checkpoint is tried, if
+one no longer has the meaning it was given). In LuaLaTeX the wall-clock reads
+of luaotfload, lualibs and expl3.lua that cannot show the date are served
+engine time and not journalled either. So the first clock entry is the
+document's own first read of the date (`\today` in `\maketitle`, `os.date`
+in a `\directlua`; not hyperref, whose look at its `.out` file's size is not
+one since patch 0061), and on another day the run goes
+on from the latest saved checkpoint before it, with `setNow`, keeping the
+generation; with no read at all nothing is typeset again. The log's first
+line carries the job's date: the host rewrites it in place (`redateLog`),
+after a restore and when nothing is typeset again, also when the date's
+length changes (the 9th to the 10th: the rest of the file and the engine's
+position in it move).
+The key never held the date; the manifest (cache format 2) records the date
+the session was saved on and the first clock entry (`dateRead`: its journal
+index and engine clock), and the read back is refused unless both are what
+the image's journal says. Entries of format 1 are not read (the document is
+typeset from the beginning once).
 
 **Reading back.** The checkpoints go into the store cold, parents first
 (`adoptCold`, under a hidden empty keyframe), and the engine is a new instance
@@ -501,6 +516,12 @@ checkpoints read back have been made raw):
 | fontspec (2 pp.) | LuaLaTeX | 1570 → 99 ms | 1921 → 99 ms | 224 / 537 / 249 ms | 55.0 MiB | 624 (14) ms |
 | article-xelatex (6 pp.) | XeLaTeX | 545 → 56 ms | 918 → 57 ms | 84 / 236 / 95 ms | 23.2 MiB | 283 (11) ms |
 | book-300 (300 pp.) | pdfLaTeX | 305 → 144 ms | 7783 → 167 ms | 76 / 132 / 90 ms | 27.1 MiB | 490 (63) ms |
+
+Read back on the next day (`NEXT_DAY=1`; docs/15 §7.8), settled cold → read
+back: article (`\today` in its title) 343 → 137 ms, from the preamble's last
+checkpoint; article-xelatex 799 → 359 ms, the same; fontspec 2038 → 98 ms
+and book-300 8230 → 183 ms, nothing typeset again. Before patch 0060 each
+went back to `boot`.
 
 The file (`serialize`): the magic `TFCKPT01`; a SHA-256 of everything after
 it; version, flags, byte length, page count and nonzero-page count; then zstd

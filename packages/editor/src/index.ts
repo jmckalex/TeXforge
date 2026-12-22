@@ -25,6 +25,7 @@ export {
   INSERT_EVENT, type InsertSpec,
 } from './insert.ts';
 export { EDITOR_COMMANDS, type EditorCommandFn } from './commands.ts';
+export { makeKeyPlan, type MakeKeyPlan } from './bib/write.ts';
 export { normalKey, withoutKeys } from './released-keys.ts';
 export { assistExtensions, EditorAssist, recenter, tidyTableCommand, tidyTableSpec, type AssistApi, type AssistProbe, type PackageAdded } from './assist/index.ts';
 export * as projectTools from './project-tools/index.ts';

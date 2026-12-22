@@ -243,8 +243,9 @@ function pasteHandler(host: () => ImageHost | null) {
       const h = host();
       const data = event.clipboardData;
       if (!h || !data) return false;
-      // text is pasted as text, whatever else the clipboard holds
+      // text is pasted as text, whatever else the clipboard holds (formatted text too: RTF comes as HTML alone)
       if ((data.getData('text/plain') ?? '') !== '') return false;
+      if (/>[^<]*[^\s<\u00a0][^<]*</.test((data.getData('text/html') ?? '').replace(/<(script|style|title|head)\b[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi, ''))) return false;
       const file = [...data.files].find((f) => /^image\//.test(f.type)) ?? [...data.items].find((i) => i.kind === 'file' && /^image\//.test(i.type))?.getAsFile() ?? null;
       if (!file) return false;
       event.preventDefault();

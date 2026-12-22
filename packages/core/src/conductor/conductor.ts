@@ -315,7 +315,80 @@ export function missingFileOf(message: string): string | null {
   return m ? m[1]! : null;
 }
 
-export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined): Diagnostic {
+/**
+ * The line that loads a missing package or class (`missing`: `X.sty` or `X.cls`), at or before
+ * `line` in `text`: TeX reports the line it had reached, which after `\usepackage{X}` can be the
+ * next one (it looked ahead for an optional argument). The nearest such line, or null for another
+ * kind of file or none found. Comments are ignored.
+ */
+export function loadingLine(text: string, missing: string, line: number): number | null {
+  const m = /^(.+)\.(sty|cls)$/.exec(missing);
+  if (!m) return null;
+  const [, base, ext] = m;
+  const cmd = ext === 'sty' ? '(?:usepackage|RequirePackage|RequirePackageWithOptions)' : '(?:documentclass|LoadClass|LoadClassWithOptions)';
+  const re = new RegExp(`\\\\${cmd}\\s*(?:\\[[^\\]]*\\]\\s*)?\\{([^}]*)\\}`, 'g');
+  const lines = text.split(/\r?\n/);
+  for (let i = Math.min(line, lines.length); i >= 1; i--) {
+    const code = lines[i - 1]!.replace(/(^|[^\\])%.*$/, '$1');
+    for (const x of code.matchAll(re)) if (x[1]!.split(',').some((n) => n.trim() === base)) return i;
+  }
+  return null;
+}
+
+/** How to install a MiKTeX package: TeXforge never runs MiKTeX's package manager itself. */
+function miktexInstall(pkg: string): string {
+  return `Install it with the button (MiKTeX installs it for your account only), in MiKTeX Console (Packages), or with \`miktex packages install ${pkg}\`; the document is then typeset again.`;
+}
+
+/**
+ * With MiKTeX's trees (`miktexPackage`, TexTree): what to say of a file MiKTeX would have installed
+ * on its own the first time a document asked for it, or null. `message` is TeX's error: a file not
+ * found (`missing`), babel's unknown language (its `<lang>.ldf`), a Lua module not found (its
+ * `<module>.lua`; LuaLaTeX's kernel needs lua-uni-algos, which MiKTeX's basic installation lacks),
+ * or fontspec's font named by its file.
+ */
+export function missingPackage(message: string, missing: string | null, miktexPackage: ((name: string) => string | null) | undefined): { pkg: string | null; advice: string } | null {
+  if (!miktexPackage) return null;
+  if (missing) {
+    const pkg = miktexPackage(missing);
+    return pkg
+      ? { pkg, advice: `The document asks for ${missing}, which is in the MiKTeX package ${pkg}, not installed. ${miktexInstall(pkg)}` }
+      : { pkg: null, advice: `The document asks for ${missing}, which is neither in the project folder nor in MiKTeX's trees, and no MiKTeX package has a file of that name. Check the name.` };
+  }
+  const babel = /Package babel Error: Unknown option '([^']+)'/.exec(message);
+  const lua = /module '([^']+)' not found/.exec(message);
+  // fontspec's font given by file name (a name with spaces is a font name, not a file).
+  const font = /The font "([^" ]+)" cannot/.exec(message) ?? /=\[([^\]/]+\.(?:otf|ttf|ttc))\][^\n]* not loadable/.exec(message);
+  const candidates = babel ? [`${babel[1]}.ldf`] : lua ? [`${lua[1]}.lua`] : font ? (/\.(otf|ttf|ttc|pfb)$/i.test(font[1]!) ? [font[1]!] : [`${font[1]}.otf`, `${font[1]}.ttf`]) : [];
+  for (const file of candidates) {
+    const pkg = miktexPackage(file);
+    if (!pkg) continue;
+    const what = babel ? `babel's language ${babel[1]}` : lua ? `The Lua module ${lua[1]}` : `The font ${font![1]}`;
+    return { pkg, advice: `${what}${file === font?.[1] ? '' : ` (${file})`} is in the MiKTeX package ${pkg}, not installed. ${miktexInstall(pkg)}` };
+  }
+  return null;
+}
+
+/**
+ * A stop's help in two: TeX's own help, without its echo of the prompt nonstop mode cannot answer
+ * ("*** (cannot \read from terminal in nonstop modes)"), and the end of the terminal that
+ * engine-host appends ("Last lines of the terminal: …", or "The terminal shows nothing.").
+ */
+export function splitTerminal(help: string | undefined): { help: string | undefined; terminal: string | undefined } {
+  if (!help) return { help, terminal: undefined };
+  const at = help.search(/(^|\n\n)(Last lines of the terminal:\n|The terminal shows nothing\.$)/);
+  const own = at < 0 ? help : help.slice(0, at);
+  const terminal = at < 0 ? undefined : help.slice(at).replace(/^\n\n/, '');
+  const cleaned = own.replace(/^\*\*\* \(cannot \\read from terminal in nonstop modes\)\s*$/m, '').trim();
+  return { help: cleaned || undefined, terminal };
+}
+
+/** `missingPackage`'s words only. */
+export function missingAdvice(message: string, missing: string | null, miktexPackage: ((name: string) => string | null) | undefined): string | null {
+  return missingPackage(message, missing, miktexPackage)?.advice ?? null;
+}
+
+export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined, miktexPackage?: (name: string) => string | null): Diagnostic {
   if (d.kind === 'outside') return { severity: 'warning', kind: 'file', message: d.message, needs: 'outside-file', path: d.path ?? '', page: d.page, order: d.order };
   if (d.kind === 'shell') return { severity: 'warning', kind: 'tool', message: d.message, ...(d.needs ? { needs: d.needs } : {}), page: d.page, order: d.order };
   const severity = d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog' || d.kind === 'crash' || d.kind === 'unreadable' ? 'error' : 'warning';
@@ -324,11 +397,24 @@ export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | u
   // it crashed or TeXforge stopped it. 'file': a file not found, or there and unreadable.
   const kind = missing || d.kind === 'unreadable' ? 'file' : d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' ? 'tex' : d.kind === 'watchdog' || d.kind === 'crash' ? 'internal' : 'box';
   const out: Diagnostic = { severity, kind, message: missing ? `File \`${missing}' not found` : d.message };
+  // The end of the terminal (engine-host #finishStop) goes apart from the help, and TeX's echo of
+  // the prompt it cannot answer in nonstop mode goes.
+  const { help: texHelp, terminal } = splitTerminal(d.help);
+  if (terminal) out.terminal = terminal;
+  d = texHelp === d.help ? d : { ...d, help: texHelp ?? '' };
+  const found = severity === 'error' ? missingPackage(d.message, missing, miktexPackage) : null;
+  const advice = found?.advice ?? null;
+  // a package MiKTeX has and has not installed: the client offers to install it (docs/10 §1b)
+  if (found?.pkg) {
+    out.needs = 'miktex-package';
+    out.package = found.pkg;
+  }
   if (missing) {
-    out.help = `The document asks for ${missing}, which is neither in the project folder nor in the TeX trees. ` +
-      `Check the name; if it is a package, install it (with a TeX Live installation: tlmgr install <package>).` +
+    out.help = (advice ?? `The document asks for ${missing}, which is neither in the project folder nor in the TeX trees. ` +
+      `Check the name; if it is a package, install it (with a TeX Live installation: tlmgr install <package>).`) +
       (d.help ? `\n${d.help}` : '');
-  } else if (d.help) out.help = d.help;
+  } else if (advice) out.help = d.help ? `${advice}\n\n${d.help}` : advice;
+  else if (d.help) out.help = d.help;
   if (d.path?.startsWith('/p/')) {
     out.file = d.path.slice(3);
     const v = versionOf(out.file);
@@ -461,7 +547,10 @@ export class Conductor {
   #typedAt: { file: FileId; offset: number } | null = null;
   #seq = 0;
   #emittedDiags = 0;
-  #emittedKey = '[]';
+  // Nothing sent yet: a new session's first list goes out even when empty, so that a client still
+  // showing an earlier session's errors (the session opened again after a MiKTeX package was
+  // installed, another engine, a restart) is told they are gone.
+  #emittedKey: string | null = null;
   /** Where `\begin{document}` is: a project file (engine path) and its line, or null. */
   /**
    * Where `\begin{document}` is (its line, and the byte offset the line begins at): sought by the
@@ -1136,12 +1225,17 @@ export class Conductor {
   #restoreLatest(fits: (c: HostCheckpoint) => boolean): { cp: HostCheckpoint; ms: number } | null {
     const host = this.host;
     const store = host.store;
+    // A failed restore has rolled the timeline back to its checkpoint, and the checkpoints after it
+    // went with the run they described: only earlier ones are tried after it.
+    let below = Infinity;
     const attempt = (cp: HostCheckpoint): { cp: HostCheckpoint; ms: number } | null => {
+      if (cp.clock >= below) return null;
       try {
         return { cp, ms: host.restore(cp) };
       } catch (e) {
         if (!(e instanceof InjectFailed)) throw e;
         this.counts.injectFailed++;
+        below = cp.clock;
         return null;
       }
     };
@@ -1537,6 +1631,11 @@ export class Conductor {
       return;
     }
     this.#figures?.quiet();
+    // The run went through to the end: names the document no longer defines leave the table.
+    // (Not on the `latex` route, which sends no destinations; not while a reposition has parked
+    // the engine before the end, where the store holds only the names placed up to there.)
+    const host = this.host;
+    if (host.preview && !this.#dvi && host.status === 'finished') this.#emitDestinations(true);
     this.phase = 'settled';
     this.#staleSince = null;
     this.#running = false;
@@ -1790,7 +1889,7 @@ export class Conductor {
     }
     host.vfs.promote(next);
     this.#earlyRef = ref;
-    rerun.ranEarly('bibtex', r.fp);
+    rerun.ranEarly('bibtex', r.fp, r.outputs, r.unchanged);
     this.#takeReports([r.report]);
     this.counts.earlyTools++;
     this.#citeExtra = this.#predictedBibcites(gen, next);
@@ -2663,11 +2762,24 @@ export class Conductor {
     this.#emit({ type: 'status', phase, epoch: this.epoch, current: this.deliveredUpTo, ...(detail ? { detail } : {}) });
   }
 
+  /** A missing package or class marked on the line that loads it (loadingLine), when that is earlier. */
+  #atLoadingLine(x: Diagnostic): Diagnostic {
+    const missing = x.kind === 'file' && x.file && x.line ? /^File `([^']+)' not found$/.exec(x.message)?.[1] : undefined;
+    if (!missing) return x;
+    const c = this.host.vfs.project.file(x.file!);
+    if (!c) return x;
+    const at = loadingLine(new TextDecoder().decode(c.bytes), missing, x.line!);
+    if (at === null || at === x.line) return x;
+    const { lineTo: _, ...rest } = x;
+    return { ...rest, line: at };
+  }
+
   #diagItems(): Diagnostic[] {
     const v = (f: string) => this.host.vfs.versionOf(f);
     const items: Diagnostic[] = [];
+    const miktexPackage = this.host.options.tree.miktexPackage;
     for (const d of this.host.diagnostics) {
-      const x = diagnosticOf(d, v);
+      const x = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage));
       // A font being made from Metafont is not mentioned; one Metafont failed to make, in its words.
       let shown = d.font && this.#fonts ? this.#fonts.shown(x, d.font) : x;
       // TikZ's error for a figure being made is not shown; one whose job failed says why. Without
@@ -2714,12 +2826,25 @@ export class Conductor {
    * app `document-state.ts`). Sending only the names placed so far lost those past the place the
    * run had reached when one before it moved, as names that come back unchanged are not sent
    * again: every citation's target after an edit above the bibliography.
+   *
+   * `complete`: the run has been through to the end of the document (#settled, the engine
+   * finished), so the store's destinations are all the document defines: those on pages before
+   * the checkpoint it ran from are the store's own, kept by its rollback, and the rest were placed
+   * by the run. A name not among them is no longer defined (a deleted `\hypertarget`, natbib's
+   * `cite.<key>` after a switch to another bibliography package) and leaves the table; until then
+   * it kept its last place, and a hover over a citation showed what was there now.
    */
-  #emitDestinations(): void {
+  #emitDestinations(complete = false): void {
     const store = this.host.objects;
     const current = store.destinations();
-    if (current.size === 0) return;
     let changed = false;
+    if (complete) {
+      for (const name of this.#sentDests.keys()) {
+        if (current.has(name)) continue;
+        this.#sentDests.delete(name);
+        changed = true;
+      }
+    } else if (current.size === 0) return;
     for (const [name, d] of current) {
       const pos = destinationPosition(d, store.storedPage(d.page)?.info.box ?? null);
       if (!pos) continue;

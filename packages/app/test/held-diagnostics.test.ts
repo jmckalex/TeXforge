@@ -243,3 +243,18 @@ describe('HeldDiagnostics', () => {
     expect(h.session).toEqual([]);
   });
 });
+
+describe('a new session for the same document (a MiKTeX package installed, another engine)', () => {
+  it('its first list, empty, and its run’s end clear what the earlier session reported', () => {
+    const h = new HeldDiagnostics({ lineNow: (p) => p.line });
+    h.receive(list(3, [err(8, "File `geometry.sty' not found", { kind: 'file', fatal: true })]));
+    h.status(status(3, 'failed'));
+    expect(h.shown).toHaveLength(1);
+    // the new session's epochs come after the old one's (session-link.ts); its run is clean
+    h.progress(invalidated(4, 0));
+    h.receive(list(4, []));
+    h.progress(page(4, 0));
+    h.status(status(4, 'settled'));
+    expect(h.shown).toEqual([]);
+  });
+});

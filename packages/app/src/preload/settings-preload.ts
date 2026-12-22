@@ -19,6 +19,7 @@ const api: SettingsWindowApi = {
   openFile: () => ipcRenderer.send(SETTINGS_SEND.openFile),
   openHelp: (anchor) => ipcRenderer.send(SETTINGS_SEND.openHelp, word(anchor, 80)),
   action: (id) => ipcRenderer.invoke(SETTINGS_INVOKE.action, word(id, 40)),
+  section: (id) => ipcRenderer.send(SETTINGS_SEND.section, word(id, 40)),
   close: () => ipcRenderer.send(SETTINGS_SEND.close),
   onModel: (listener) => {
     ipcRenderer.on(SETTINGS_EVENT.model, (_e, m: FormModel) => listener(m));

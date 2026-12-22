@@ -36,3 +36,22 @@ objects.
 The spikes yield by throwing Emscripten's `'unwind'` from a host call. The
 production interface returns from `main_control` instead
 (`docs/04-engine-abi.md` §2).
+
+## context
+
+**Question:** can TeXforge typeset ConTeXt: MkIV on its own LuaTeX, LMTX on
+LuaMetaTeX compiled to WebAssembly?
+
+**Answer:** both run and give the same pages as the native programs. MkIV
+needs two fixed ConTeXt Lua files (TeX Live 2025's MkIV is broken natively
+too); LuaMetaTeX compiles with Emscripten unchanged. Results, timings and a
+plan: `handover/context-trial.md` (not published; the commands are there).
+
+| File | Is |
+| --- | --- |
+| `context/hello.tex` | The made-up test document |
+| `context/native.sh` | Native ConTeXt from TeX Live, every cache in a scratch folder, timed |
+| `context/fix-mkiv.sh` | Fixed copies of MkIV's `trac-vis.lua` and `node-syn.lua` |
+| `context/wasm-mkiv.ts` | MkIV on tfluatex through engine-wasm's `Engine` and `DirFs`: file database, format, passes, sliced and preview modes, an error |
+| `context/build-lmtx-wasm.sh` | LuaMetaTeX from TeX Live's source zip, built with Emscripten |
+| `context/wasm-lmtx.sh` | LMTX on that build: file database, format, passes |

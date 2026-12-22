@@ -539,8 +539,9 @@ export class FakeEngine implements EngineInstance {
     if (bytes > have) this.memory.grow(Math.ceil((bytes - have) / 65536));
   }
 
-  setNow(seconds: bigint): void {
+  setNow(seconds: bigint): boolean {
     this.ctl.now = seconds;
+    return true;
   }
 
   dispose(): void {}

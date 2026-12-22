@@ -25,7 +25,7 @@ import path from 'node:path';
 import { electronVersion } from './config.ts';
 import { appDir, buildResourcesDir, packageVersion, stagedResourcesDir } from './identity.ts';
 import { noticesFile, updateNotices } from './notices.ts';
-import { LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, OTHER_TARGETS, artifactNames, checkTarget, electronDistMarker, electronPlatform, linuxIconsDir, otherBuilderConfig, otherElectronDist, otherOutDir, textFor, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
+import { LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, OTHER_TARGETS, artifactNames, checkTarget, electronDistMarker, electronPlatform, linuxIconsDir, nsisSevenZipFilter, otherBuilderConfig, otherElectronDist, otherOutDir, textFor, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
 import { takeAppleCredentials } from './package.ts';
 import { TEX_DIR } from './resources.ts';
 import { stage } from './stage.ts';
@@ -83,6 +83,9 @@ export async function packageOther(o: OtherOptions): Promise<{ unpacked: string;
   process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   // macOS's tar and ditto would add AppleDouble files (`._name`) for extended attributes to an archive
   process.env.COPYFILE_DISABLE = '1';
+  const filter = nsisSevenZipFilter(o.platform, o.arch);
+  if (filter) process.env.ELECTRON_BUILDER_7Z_FILTER = filter;
+  else delete process.env.ELECTRON_BUILDER_7Z_FILTER;
   const version = packageVersion();
 
   if (await updateNotices()) console.log(`  • ${path.relative(process.cwd(), noticesFile)} regenerated: it differed from what the app bundles (commit it)`);

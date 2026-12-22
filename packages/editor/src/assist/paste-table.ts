@@ -27,6 +27,7 @@ import { contextFactsAt } from '../snippets/tex-context.ts';
 import { fieldsOrigin, packagesLoaded, setFields, usepackageChange } from '../insert.ts';
 import { wrapSettings } from '../wrap.ts';
 import { settledPosition, type ImageNotice } from './images.ts';
+import { readRich } from './rich-read.ts';
 import { clipboardTable, type ClipboardData, type TableGrid } from './table-read.ts';
 import { tableLatex } from './table-write.ts';
 import { tableAt } from './tidy-table.ts';
@@ -211,7 +212,7 @@ export interface TablePasteOptions {
 }
 
 /** One unit of the file's indentation (the wrap settings': a tab, or spaces). */
-function indentUnit(state: EditorState): string {
+export function indentUnit(state: EditorState): string {
   const s = state.facet(wrapSettings);
   return s.indentStyle === 'tab' ? '\t' : ' '.repeat(Math.max(1, s.indent || 2));
 }
@@ -401,8 +402,8 @@ export function pasteTable(view: EditorView, data: ClipboardData, h: TableHost |
   return true;
 }
 
-/** The packages the table needs and this file does not load: added to the main file, and what to say of it. */
-async function addMissing(missing: string[], h: TableHost, noMain: boolean): Promise<string[]> {
+/** The packages the table needs and this file does not load: added to the main file, and what to say of it (paste-rich.ts too). */
+export async function addMissing(missing: string[], h: TableHost, noMain: boolean): Promise<string[]> {
   if (noMain || !h.addPackage) return [`The document needs ${missing.map((x) => `\\usepackage{${x}}`).join(' and ')} in its preamble.`];
   const out: string[] = [];
   for (const pkg of missing) {
@@ -481,12 +482,16 @@ export function pasteTableCommand(view: EditorView): boolean {
   return true;
 }
 
-/** Paste and Match Style (`edit.paste-plain`): the clipboard's text, never a table. */
+/**
+ * Paste and Match Style (`edit.paste-plain`): the clipboard's text, never a table or LaTeX made of
+ * formatting. Formatted text with no plain text beside it (RTF, which macOS hands over as HTML
+ * only) gives the text its HTML shows.
+ */
 export function pastePlainCommand(view: EditorView): boolean {
   const h = view.state.facet(tableHost)?.() ?? null;
   if (!h?.clipboard) return false;
   void h.clipboard().then((data) => {
-    plainPaste(view, data.text ?? '');
+    plainPaste(view, data.text || (data.html ? readRich(data.html).plain : ''));
     view.focus();
   });
   return true;

@@ -1,7 +1,8 @@
 /**
  * Editing assistance (docs/09 §7 "Assistance"; handover/editor-assist.md): Tidy Table, the
- * recentre, typewriter mode, spell checking, and tables from a spreadsheet (Paste as Table, Paste
- * and Match Style, Insert → Figures and Tables → Table from Clipboard). The editor's functions are in
+ * recentre, typewriter mode, spell checking, tables from a spreadsheet (Paste as Table, Paste and
+ * Match Style, Insert → Figures and Tables → Table from Clipboard) and formatted text as LaTeX
+ * (Paste as LaTeX). The editor's functions are in
  * packages/editor/src/assist/ (`ASSIST_EDITOR_COMMANDS`), main's in main/assist/
  * (`ASSIST_MAIN_COMMANDS`).
  *
@@ -10,8 +11,9 @@
  * the Keyboard Shortcuts page and can be rebound; off the Mac there is no default key.
  *
  * Paste and Match Style has ⌥⇧⌘V, the Mac's own key for it, and Ctrl+Shift+V elsewhere, the
- * browsers' key for pasting text alone. The two paste commands stand after Edit → Paste; main reads
- * the clipboard for them (an ordinary paste's event carries it to the editor itself).
+ * browsers' key for pasting text alone. The paste commands stand after Edit → Paste; main reads
+ * the clipboard for them (an ordinary paste's event carries it to the editor itself). Paste as
+ * LaTeX has no key: an ordinary paste converts formatted text by itself.
  */
 
 import type { Command } from './types.ts';
@@ -23,7 +25,7 @@ export const ASSIST_COMMANDS: Command[] = [
     run: 'editor',
     key: { mac: 'Alt-Shift-Cmd-v', other: 'Ctrl-Shift-v' },
     menu: { menu: 'Edit', after: 'paste' },
-    detail: 'Paste the clipboard’s text as it is: cells from a spreadsheet stay text, never a table',
+    detail: 'Paste the clipboard’s text as it is: cells from a spreadsheet stay text, never a table, and formatted text loses its formatting',
   },
   {
     id: 'edit.paste-table',
@@ -31,6 +33,13 @@ export const ASSIST_COMMANDS: Command[] = [
     run: 'editor',
     menu: { menu: 'Edit', after: 'paste' },
     detail: 'Paste cells from a spreadsheet, or tab- or comma-separated text, as a booktabs table (inside a tabular, as its rows)',
+  },
+  {
+    id: 'edit.paste-latex',
+    title: 'Paste as LaTeX',
+    run: 'editor',
+    menu: { menu: 'Edit', after: 'paste' },
+    detail: 'Paste text from Word, Google Docs, Pages or a web page as LaTeX: emphasis, footnotes, lists, links, quotes and dashes, special characters escaped',
   },
   {
     // Paste as Table again, where tables are inserted; the palette lists it once, as Paste as Table

@@ -68,6 +68,9 @@ describe('luaVarState', () => {
 
   it("the refresh run is the seeding document with luaotfload's own update, guarded", () => {
     expect(REFRESH_DOC.replace(/\\directlua\{[^]*?\}\n(?=\\begin\{document\})/, '')).toBe(SEED_DOC);
+    // a TeX without unicode-math (a basic MiKTeX) still seeds: it is loaded only if installed
+    expect(SEED_DOC).toContain('\\IfFileExists{unicode-math.sty}{\\usepackage{unicode-math}}{}');
+    expect(SEED_DOC).not.toMatch(/^\\usepackage\{unicode-math\}$/m);
     expect(REFRESH_DOC).toMatch(/pcall\(n\.update, .*, false, false\)/);
   });
 });

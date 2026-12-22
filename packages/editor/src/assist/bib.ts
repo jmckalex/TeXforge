@@ -38,6 +38,8 @@ export interface PackedBib {
   dStarts: Int32Array;
   sStarts: Int32Array;
   count: number;
+  /** The `@string` names the file defines, lower case (the `.bib` checks: an abbreviation defined in another bibliography). */
+  macros?: string[];
 }
 
 export interface BibRow {

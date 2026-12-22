@@ -7,8 +7,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./bib": "./src/assist/bib.ts",
+    "./bibfile": "./src/bib/index.ts",
     "./snippets": "./src/snippets/index.ts",
-    "./fixes": "./src/fixes/index.ts"
+    "./fixes": "./src/fixes/index.ts",
+    "./key-sites": "./src/key-sites.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

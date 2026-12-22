@@ -23,6 +23,13 @@
  * hash seed) and in finish are not. LuaTeX's own uses of the date (\time and its siblings, the PDF
  * dates, tex.year) do not come here: patch 0005 takes them from tf.now and reports their reads.
  *
+ * In preview mode some wall-clock reads are served engine time instead (tf.clock microseconds, as
+ * CLOCK_MONOTONIC) and are not reported (patch 0060, docs/05 §5): those at boot (Lua's string-hash
+ * seed, so that a table's order does not depend on the date), and those whose Lua caller is one
+ * patch 0060's tf_clock_known names (luaotfload's and lualibs' timings, lualibs' random seed and
+ * time zone, expl3.lua's time zone and \sys_timer). Nothing derived from engine time can carry the
+ * date, so a checkpoint taken after them stays valid on another day.
+ *
  * The network: LuaTeX links luasocket. It is closed unless the engine is started with --socket or
  * with unrestricted shell escape, but either can happen, so every socket call, getaddrinfo and
  * getnameinfo is refused here (EACCES, EAI_FAIL) in every mode: the host offers no network.
@@ -39,6 +46,11 @@ export interface LuatexClock {
   memory(): ArrayBuffer;
   /** The wall clock was read (time(), gettimeofday(), CLOCK_REALTIME) with TfMode.CLOCK on. */
   wallClockRead?(): void;
+  /**
+   * Whether a wall-clock read with TfMode.CLOCK on is served the date (tf.now, and wallClockRead
+   * is called) or engine time (tf.clock microseconds, not reported). Default: the date.
+   */
+  wallClock?(): 'date' | 'engine';
 }
 
 const SOCKET_SYSCALLS = [
@@ -87,6 +99,7 @@ export function wrapLuatexImports(imports: WebAssembly.Imports, src: LuatexClock
   env.emscripten_date_now = () => {
     const c = clocked();
     if (!c) return dateNow();
+    if (src.wallClock?.() === 'engine') return Number(c.clock) / 1000;
     src.wallClockRead?.();
     return Number(c.now) * 1000;
   };
@@ -95,8 +108,9 @@ export function wrapLuatexImports(imports: WebAssembly.Imports, src: LuatexClock
   wasi.clock_time_get = (id: number, prec: bigint, ptr: number) => {
     const c = clocked();
     if (!c || id < 0 || id > 3) return clockTimeGet(id, prec, ptr);
-    if (id === 0) src.wallClockRead?.();
-    const ns = id === 0 ? c.now * 1000000000n : c.clock * 1000n;
+    const date = id === 0 && src.wallClock?.() !== 'engine';
+    if (date) src.wallClockRead?.();
+    const ns = date ? c.now * 1000000000n : c.clock * 1000n;
     dv().setBigInt64(ptr, ns, true);
     return 0;
   };

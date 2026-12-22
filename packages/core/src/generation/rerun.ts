@@ -103,6 +103,26 @@ export interface RerunSave {
   readonly passes: number;
   readonly lastEdit: number;
   readonly fingerprints: ReadonlyMap<string, string>;
+  /** Absent in sessions saved before it was kept (persist/): nothing is known to be a tool's then. */
+  readonly made?: ReadonlyMap<string, Made>;
+}
+
+/** Which tool wrote a file of the generation, and the fingerprint of the inputs it ran on. */
+export interface Made {
+  readonly tool: string;
+  readonly fp: string;
+}
+
+/**
+ * Whether a file of the generation is a tool's output from the inputs the generation gives that
+ * tool now (`RerunLoop.outputState`): a `.bbl` from an earlier run, kept when BibTeX's last run
+ * could not find its `.bib` and its `.bbl` was not taken, is not.
+ */
+export interface OutputState {
+  /** The tool that wrote it. */
+  tool: string;
+  /** Written by that tool's latest run, and the tool's inputs are as they were for that run. */
+  current: boolean;
 }
 
 export class RerunLoop {
@@ -119,6 +139,8 @@ export class RerunLoop {
   #passes = 0;
   #lastEdit = -1;
   #fingerprints = new Map<string, string>();
+  /** The generation's files a tool wrote, by engine path: which tool, from which inputs. */
+  #made = new Map<string, Made>();
 
   constructor(host: RerunHost, options: RerunOptions = {}) {
     this.host = host;
@@ -133,13 +155,32 @@ export class RerunLoop {
 
   /** The loop's own state, for `restore` when the pass it started is abandoned (docs/05 §6). */
   save(): RerunSave {
-    return { passes: this.#passes, lastEdit: this.#lastEdit, fingerprints: new Map(this.#fingerprints) };
+    return { passes: this.#passes, lastEdit: this.#lastEdit, fingerprints: new Map(this.#fingerprints), made: new Map(this.#made) };
   }
 
   restore(s: RerunSave): void {
     this.#passes = s.passes;
     this.#lastEdit = s.lastEdit;
     this.#fingerprints = new Map(s.fingerprints);
+    this.#made = new Map(s.made ?? []);
+  }
+
+  /**
+   * Whether `path` (an engine path, `/p/doc.bbl`) in the generation in force was written by a
+   * tool's latest run on the inputs that tool has now: its fingerprint on the generation now is the
+   * one it last ran on, and that run wrote the file. Null when no tool wrote it (a file of the
+   * project, the engine's own output, or nothing). Reads what the fingerprint reads (the `.aux`
+   * lines, the `.bib` files), as the rerun loop does at the end of a run.
+   */
+  outputState(path: string): OutputState | null {
+    const made = this.#made.get(path);
+    if (!made) return null;
+    const tool = this.tools.find((t) => t.name === made.tool);
+    if (!tool || !this.host.generation.has(path)) return { tool: made.tool, current: false };
+    const host = this.host;
+    const log = host.overlayFile?.(`/p/${host.jobname}.log`) ?? null;
+    const fp = tool.fingerprint({ ...host.view(host.generation), jobname: host.jobname, log });
+    return { tool: made.tool, current: fp !== null && fp === made.fp && fp === this.#fingerprints.get(made.tool) };
   }
 
   /** The number `finishRun` would give the run it decides (1 for the first run after an edit). */
@@ -163,7 +204,7 @@ export class RerunLoop {
    * outputs into the generation and then calls `ranEarly`, so that the run's end does not run it
    * again on the same inputs.
    */
-  async runEarly(name: string, outputs: Array<[string, Uint8Array | null]>): Promise<{ fp: string; outputs: Array<[string, Uint8Array | null]>; report: ToolReport } | null> {
+  async runEarly(name: string, outputs: Array<[string, Uint8Array | null]>): Promise<{ fp: string; outputs: Array<[string, Uint8Array | null]>; unchanged: string[]; report: ToolReport } | null> {
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return null;
     const host = this.host;
@@ -175,12 +216,13 @@ export class RerunLoop {
     const n = noting(ctx);
     const result = await tool.run(n.ctx);
     const out = outputsOf(result).map(([p, b]) => [normalize(p), b] as [string, Uint8Array | null]);
-    return { fp, outputs: out, report: { tool: name, diagnostics: [...n.said(), ...(result.diagnostics ?? []).map(toolDiagnostic)] } };
+    return { fp, outputs: out, unchanged: [...(result.unchanged ?? [])].map((p) => normalize(p)), report: { tool: name, diagnostics: [...n.said(), ...(result.diagnostics ?? []).map(toolDiagnostic)] } };
   }
 
-  /** After `runEarly`'s outputs were taken: its inputs are the tool's last. */
-  ranEarly(name: string, fp: string): void {
+  /** After `runEarly`'s outputs were taken: its inputs are the tool's last; `outputs` and `unchanged` its files. */
+  ranEarly(name: string, fp: string, outputs: Iterable<readonly [string, Uint8Array | null]> = [], unchanged: Iterable<string> = []): void {
     this.#fingerprints.set(name, fp);
+    noteMade(this.#made, name, fp, outputs, unchanged);
   }
 
   async finishRun(outputs?: Array<[string, Uint8Array | null]>): Promise<RerunDecision> {
@@ -191,11 +233,15 @@ export class RerunLoop {
     }
     this.#passes++;
 
-    let next = host.generation.withChanges(outputs ?? host.candidateOutputs?.() ?? host.overlayOutputs());
+    const runOutputs = outputs ?? host.candidateOutputs?.() ?? host.overlayOutputs();
+    let next = host.generation.withChanges(runOutputs);
     const ran: string[] = [];
     const diagnostics: string[] = [];
     const reports: ToolReport[] = [];
     const fingerprints = new Map(this.#fingerprints);
+    // A file the run itself wrote is no longer a tool's (a document that writes its own .bbl).
+    const made = new Map(this.#made);
+    for (const [p] of runOutputs) made.delete(normalize(p));
     const log = host.overlayFile?.(`/p/${host.jobname}.log`) ?? null;
     for (const tool of this.tools) {
       const ctx: ToolContext = { ...host.view(next), jobname: host.jobname, log };
@@ -209,7 +255,9 @@ export class RerunLoop {
       const n = noting(ctx);
       const result = await tool.run(n.ctx);
       fingerprints.set(tool.name, fp);
-      next = next.withChanges(outputsOf(result).map(([p, b]) => [normalize(p), b] as const));
+      const written = outputsOf(result).map(([p, b]) => [normalize(p), b] as const);
+      next = next.withChanges(written);
+      noteMade(made, tool.name, fp, written, result.unchanged);
       ran.push(tool.name);
       const said = [...n.said(), ...(result.diagnostics ?? []).map(toolDiagnostic)];
       reports.push({ tool: tool.name, diagnostics: said });
@@ -226,6 +274,7 @@ export class RerunLoop {
     if (!q) {
       host.promote(next, j);
       this.#fingerprints = fingerprints;
+      this.#made = made;
       const pass = this.#passes;
       this.#passes = 0;
       return { kind: 'settled', pass, tools: ran, diagnostics, reports, ...(j?.exclude?.size ? { injected: [...j.exclude] } : {}) };
@@ -236,6 +285,7 @@ export class RerunLoop {
     }
     const inv = host.promote(next, j);
     this.#fingerprints = fingerprints;
+    this.#made = made;
     return {
       kind: 'rerun',
       journalIndex: inv?.journalIndex ?? q.journalIndex,
@@ -249,6 +299,16 @@ export class RerunLoop {
       ...(j?.exclude?.size ? { injected: [...j.exclude] } : {}),
     };
   }
+}
+
+/** A tool's run on inputs `fp` wrote `outputs` (null: removed the file), and `unchanged` as they were. */
+function noteMade(made: Map<string, Made>, tool: string, fp: string, outputs: Iterable<readonly [string, Uint8Array | null]>, unchanged: Iterable<string> = []): void {
+  for (const [p, b] of outputs) {
+    const path = normalize(p);
+    if (b === null) made.delete(path);
+    else made.set(path, { tool, fp });
+  }
+  for (const p of unchanged) made.set(normalize(p), { tool, fp });
 }
 
 export { Generation };

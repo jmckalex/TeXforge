@@ -332,6 +332,7 @@ export class Engine implements EngineInstance {
               const e = hostRef.engine;
               if (e?.running) e.events.clockRead();
             },
+            wallClock: () => hostRef.engine?.wallClock() ?? 'date',
           });
         }
         // munmap of a file mapping. Emscripten's asks the mapping's file descriptor, to write back
@@ -408,7 +409,7 @@ export class Engine implements EngineInstance {
     this.pollInterval = opts.pollInterval ?? 4096;
     this.program = opts.program ?? `/bin/${kind}`;
     this.terminal = terminal;
-    this.hints = { texInput: false, fullStat: false, digitsPath: null };
+    this.hints = { texInput: false, fullStat: false, sizeStat: false, digitsPath: null };
     this.sizeReaders = opts.sizeReaders !== false;
     this.onSizeRequest = opts.onSizeRequest ?? null;
 
@@ -527,8 +528,10 @@ export class Engine implements EngineInstance {
     return this.events.system(utf8.decode(new Uint8Array(this.memory.buffer, cmd, len)));
   }
 
+  /** 0: existence only; 1: size and time (patch 0016); 2: the size only (patch 0061). */
   private hostStatHint(f: number): void {
     this.hints.fullStat = f !== 0;
+    this.hints.sizeStat = f === 2;
     if (f === 0) this.hints.digitsPath = null;
   }
 
@@ -584,6 +587,7 @@ export class Engine implements EngineInstance {
     } finally {
       this.hints.texInput = false;
       this.hints.fullStat = false;
+      this.hints.sizeStat = false;
       this.hints.digitsPath = null;
     }
   }
@@ -633,6 +637,19 @@ export class Engine implements EngineInstance {
       }
       throw e;
     }
+  }
+
+  /**
+   * LuaTeX, a wall-clock read with TfMode.CLOCK (luatex-imports.ts): in preview mode, engine time
+   * at boot (Lua's string-hash seed) and for a Lua caller patch 0060 knows cannot let the time reach
+   * the output; otherwise the date. Not without preview mode: an ordinary run seeds Lua's string
+   * hash as the stock program does (luatex-parity.test.ts compares the luaotfload caches it writes
+   * cold, whose tables are serialised in hash order).
+   */
+  wallClock(): 'date' | 'engine' {
+    if (!(this.ctl.mode & TfMode.PREVIEW)) return 'date';
+    if (this.state === 'new') return 'engine';
+    return this.running && this.M._tf_clock_known?.() ? 'engine' : 'date';
   }
 
   run(countdown: number): RunStatus {
@@ -746,15 +763,24 @@ export class Engine implements EngineInstance {
     this.state = 'ready';
   }
 
+  /** EngineInstance.moveStreams: the streams on `handle` at or past `from` move by `delta`. */
+  moveStreams(handle: number, from: number, delta: number): void {
+    this.M.FS.streams.forEach((s, fd) => {
+      if (s && fd >= 3 && s.tfHandle === handle && s.position >= from) s.position += delta;
+    });
+  }
+
   /**
    * Tell the engine a new time and rewrite what it derived from the old one (\time, \day,
    * \month, \year, the PDF dates): for a checkpoint taken before the document read the clock,
    * restored on another day (docs/04 §6). Call after setHostState, before the next run.
    */
-  setNow(seconds: bigint | number): void {
+  setNow(seconds: bigint | number): boolean {
     if (this.state === 'disposed') throw new Error('engine is disposed');
     this.M.stackRestore(this.spBase);
-    this.M._tf_set_now(Number(seconds));
+    // A build without patch 0060 returns nothing: it rewrites \time..\year and cannot fail.
+    const r = this.M._tf_set_now(Number(seconds)) as number | undefined;
+    return !r;
   }
 
   /**

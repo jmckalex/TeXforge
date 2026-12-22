@@ -20,7 +20,7 @@ import { access } from 'node:fs/promises';
 import { BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
-import { SETTING_VALUE_MAX, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE, SETTINGS_SEND, type FormModel, type SetResult, type SettingsWindowState } from '../shared/settings-window-api.ts';
+import { isSectionId, SETTING_VALUE_MAX, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE, SETTINGS_SEND, type FormModel, type SetResult, type SettingsWindowState } from '../shared/settings-window-api.ts';
 import type { HelpWindow } from './help.ts';
 import { applySetting, checkSetting, settingsForm } from './settings-form.ts';
 import type { UserSettingsStore } from './settings.ts';
@@ -55,6 +55,8 @@ export async function openSettingsFile(settings: UserSettingsStore): Promise<voi
 export class SettingsWindow {
   readonly #o: SettingsWindowOptions;
   #win: BrowserWindow | null = null;
+  /** The section the page last showed: shown again when the window next opens, while the app runs. */
+  #section: string | null = null;
 
   constructor(options: SettingsWindowOptions) {
     this.#o = options;
@@ -69,7 +71,7 @@ export class SettingsWindow {
         if (this.#fromPage(event)) fn(...args);
       });
     };
-    handle(SETTINGS_INVOKE.state, async (): Promise<SettingsWindowState> => ({ model: await this.#model(), mac: process.platform === 'darwin' }));
+    handle(SETTINGS_INVOKE.state, async (): Promise<SettingsWindowState> => ({ model: await this.#model(), mac: process.platform === 'darwin', ...(this.#section ? { section: this.#section } : {}) }));
     handle(SETTINGS_INVOKE.set, (id, value) => this.#set(id, value));
     handle(SETTINGS_INVOKE.action, async (id) => {
       if (id === 'clear-saved-typesetting' && this.#o.savedTypesetting) {
@@ -80,6 +82,9 @@ export class SettingsWindow {
     on(SETTINGS_SEND.openFile, () => void openSettingsFile(this.#o.settings));
     on(SETTINGS_SEND.openHelp, (anchor) => {
       if (typeof anchor === 'string') this.#o.help.open(anchor);
+    });
+    on(SETTINGS_SEND.section, (id) => {
+      if (isSectionId(id)) this.#section = id;
     });
     on(SETTINGS_SEND.close, () => this.#win?.close());
     // whatever changed the settings (this window, a menu, the file by hand), the form follows
@@ -116,10 +121,11 @@ export class SettingsWindow {
     }
     const win = new BrowserWindow({
       ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
-      width: 620,
+      // the side bar of sections and the widest section beside it (src/settings/settings.css)
+      width: 800,
       height: 680,
-      minWidth: 480,
-      minHeight: 360,
+      minWidth: 640,
+      minHeight: 420,
       show: false,
       title: 'Settings',
       fullscreenable: false,

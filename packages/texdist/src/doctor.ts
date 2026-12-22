@@ -31,6 +31,8 @@ export interface DoctorReport {
   configDir: string;
   discovery: { kind: Discovery['kind']; searched: string[] };
   texlive: { root: string; binDir: string | null; year: number | null; version: string | null; foundBy: string; cnfFiles: string[] } | null;
+  /** MiKTeX, when its roots are the trees (miktex.ts). */
+  miktex?: { version: string | null; installRoot: string; shared: boolean; foundBy: string; roots: Array<{ kind: string; path: string; fndb: string | null }>; startupFiles: string[] } | null;
   trees: Array<{ engine: string; role: string; path: string | null; fingerprint: string; lsR: boolean; dbOnly: boolean }>;
   treeSetFingerprint: string;
   userTree: { path: string; packages: string[]; generation: number } | null;
@@ -104,6 +106,7 @@ export async function doctor(options: { host?: HostEnv; trees?: TreeSet; version
   if (trees.kind === 'texlive' && !tools.find((t) => t.name === 'biber')?.path) notes.push('biber not found in the TeX Live: biblatex documents with backend=biber cannot be built');
   if (!wasm.some((w) => w.available)) notes.push('bibtex/makeindex wasm builds not found (mp-tikz-wasm dist/)');
   if (trees.kind === 'builtin') notes.push('using the built-in tree; missing packages can be installed on demand into the per-user tree');
+  if (trees.kind === 'miktex') notes.push("MiKTeX: TeXforge reads its roots and never runs its programs; a package MiKTeX lacks is named for the user to install with MiKTeX Console");
 
   return {
     platform: `${host.platform}`,
@@ -112,6 +115,7 @@ export async function doctor(options: { host?: HostEnv; trees?: TreeSet; version
     configDir: dirs.config,
     discovery: { kind: trees.discovery.kind, searched: trees.discovery.searched },
     texlive: tl ? { root: tl.root, binDir: tl.binDir, year: tl.year, version: tl.version, foundBy: tl.foundBy, cnfFiles: tl.cnfFiles } : null,
+    miktex: trees.miktex ? { version: trees.miktex.version, installRoot: trees.miktex.installRoot, shared: trees.miktex.shared, foundBy: trees.miktex.foundBy, roots: trees.miktex.roots.map((r) => ({ ...r })), startupFiles: trees.miktex.startupFiles } : null,
     trees: trees.trees.map((t) => ({ engine: t.enginePath, role: t.role, path: t.hostPath, fingerprint: t.fingerprint, lsR: t.hasLsR, dbOnly: t.dbOnly })),
     treeSetFingerprint: trees.fingerprint,
     userTree: user?.hostPath ? { path: user.hostPath, packages: Object.keys(state?.packages ?? {}).sort(), generation: state?.generation ?? 0 } : { path: dataLayout(host).userTree, packages: [], generation: 0 },
@@ -134,6 +138,9 @@ export function formatDoctor(r: DoctorReport): string {
     out.push(`TeX Live ${r.texlive.year ?? '?'} at ${r.texlive.root} (found by ${r.texlive.foundBy})`);
     if (r.texlive.version) out.push(`  ${r.texlive.version}`);
     out.push(`  programs: ${r.texlive.binDir ?? 'not found'}`, `  texmf.cnf: ${r.texlive.cnfFiles.join(', ')}`);
+  } else if (r.miktex) {
+    out.push(`MiKTeX ${r.miktex.version ?? '?'} at ${r.miktex.installRoot} (${r.miktex.shared ? 'shared' : 'per-user'}, found by ${r.miktex.foundBy})`);
+    for (const x of r.miktex.roots) out.push(`  ${x.kind.padEnd(17)} ${x.path}${x.fndb ? '' : '  (no FNDB: walked at each open)'}`);
   } else out.push(`TeX Live: not found (${r.discovery.kind})`);
   out.push('', 'Trees (engine path, role, fingerprint):');
   for (const t of r.trees) out.push(`  ${t.engine.padEnd(6)} ${t.role.padEnd(9)} ${t.fingerprint.slice(0, 40).padEnd(40)} ${t.path ?? '(generated texmf.cnf)'}${t.lsR ? '' : t.path ? '  no ls-R' : ''}`);

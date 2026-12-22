@@ -935,7 +935,7 @@ export class EngineHost {
     }
     const r = reasonFromTerminal(this.terminal.last(40, this.engine));
     const what = r ? r.message : `${name} stopped (exit status ${status ?? '?'}) without saying why`;
-    this.#pushStop('exit', r ? what : `${what}; its last output is in the help`, r ? `${name} stopped: ${what}` : what);
+    this.#pushStop('exit', r ? what : `${what}; its last output is in Problems`, r ? `${name} stopped: ${what}` : what);
   }
 
   #pushStop(kind: DiagRecord['kind'], message: string, reason: string): void {
@@ -1429,6 +1429,43 @@ export class EngineHost {
     this.#pdfView = this.vfs.overlayFile(this.pdfPath) ?? EMPTY;
   }
 
+  /**
+   * TeX writes the job's date at the end of the log's first line when it opens the log
+   * (`  20 DEC 2026 12:00`, tex.web §536). A checkpoint restored on another day: that date, from
+   * day `from` to day `to`. True if the log is not open yet (it will get the new date) or the date
+   * was rewritten (setNow has flushed the engine's buffer); false if the line is not all written
+   * out or does not end with the old date: an earlier checkpoint then. A date of another length
+   * (the 9th to the 10th) moves the rest of the file, and the engine's position in it, with it.
+   */
+  #logDate(from: number, to: number, live: boolean): boolean {
+    const path = `/p/${this.jobname}.log`;
+    const log = this.vfs.overlayFile(path);
+    if (!log || log.length === 0) return true;
+    const a = texLogDate(from), b = texLogDate(to);
+    if (a === b) return true;
+    const end = log.indexOf(10);
+    if (end < 0) return false;
+    const line = Buffer.from(log.buffer, log.byteOffset, end).toString('latin1').replace(/\r$/, '');
+    if (!line.endsWith(`  ${a}`)) return false;
+    const at = line.length - a.length;
+    if (b.length !== a.length) {
+      const handles = live ? this.vfs.handles().filter((h) => h.path === path).map((h) => h.handle) : [];
+      if (handles.length > 0 && !this.engine?.moveStreams) return false;
+      if (!this.vfs.spliceOverlay(path, at, a.length, Buffer.from(b, 'latin1'))) return false;
+      for (const h of handles) this.engine!.moveStreams!(h, at + a.length, b.length - a.length);
+      return true;
+    }
+    return this.vfs.spliceOverlay(path, at, a.length, Buffer.from(b, 'latin1'));
+  }
+
+  /**
+   * A saved session read back on another day whose run never depended on the day: its log, as it
+   * stands, from day `from` to the host's. False if its first line cannot be rewritten (`#logDate`).
+   */
+  redateLog(from: number): boolean {
+    return this.#logDate(from, this.options.now, false);
+  }
+
   /** Make the engine and the timeline what they were at `cp` (full copy, version 1). */
   restore(cp: HostCheckpoint): number {
     const e = this.engine;
@@ -1441,7 +1478,11 @@ export class EngineHost {
       this.#forgetCacheMisses(cp.journalIndex);
       this.#faceStop = null;
       e.setHostState(cp.engine);
-      if (cp.now !== undefined && cp.now !== this.options.now) e.setNow(BigInt(this.options.now));
+      // Another day (a saved session read back): the new date into the engine, into expl3's date
+      // constants (patch 0060) and into the log's first line, or an earlier checkpoint.
+      if (cp.now !== undefined && cp.now !== this.options.now && !(e.setNow(BigInt(this.options.now)) && this.#logDate(cp.now, this.options.now, true))) {
+        throw new InjectFailed(`checkpoint at clock ${cp.clock}: cannot take the new date`);
+      }
       e.ctl.event = 0;
       this.#dviHanded.clear();
       this.aux.restored(cp.aux, cp.clock, Number(e.ctl.clock));
@@ -1711,4 +1752,13 @@ export function dviCount0(bytes: Uint8Array): number | null {
   if (bytes[0] === 247) at = 15 + (bytes[14] ?? 0);
   if (bytes[at] !== 139 || bytes.length < at + 5) return null;
   return new DataView(bytes.buffer, bytes.byteOffset + at + 1, 4).getInt32(0);
+}
+
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/** The job's date as TeX writes it in the log (tex.web §536), for `tf.now`, read as UTC (patch 0005). */
+export function texLogDate(seconds: number): string {
+  const d = new Date(seconds * 1000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
 }

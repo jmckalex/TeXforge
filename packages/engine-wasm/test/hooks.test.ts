@@ -146,14 +146,15 @@ describe.skipIf(!haveEngine || !haveReference)('engine hooks', () => {
     expect(reads).toBe(2);
   });
 
-  test('0016: \\pdffilesize and \\pdffilemoddate ask for a full stat; searches only probe', async () => {
+  test('0016, 0061: \\pdffilesize asks for a stat of the size, \\pdffilemoddate for a full stat; searches only probe', async () => {
     const files = { 'doc.tex': '\\catcode`\\{=1 \\catcode`\\}=2 \\message{\\pdffilesize{data.txt} \\pdffilemoddate{data.txt}}\\end\n', 'data.txt': '12345' };
     const ini = ['-ini', '-interaction=nonstopmode', 'doc.tex'];
     const dfs = newFs(files);
     const r = await runOursSliced(files, 2048, { fs: dfs, args: ini });
     // Size 5; DirFs's fixed mtime (2025-01-01 00:00), in UTC under TF_MODE_CLOCK.
     expect(new TextDecoder().decode(r.outputs.get('doc.log'))).toContain('5 D:20250101000000Z');
-    expect(dfs.stats.filter((s) => s.reason === 'full').map((s) => s.path)).toEqual(['/p/data.txt', '/p/data.txt']);
+    // 0061: the size alone for the one, size and time for the other.
+    expect(dfs.stats.filter((s) => s.reason !== 'probe').map((s) => `${s.reason} ${s.path}`)).toEqual(['size /p/data.txt', 'full /p/data.txt']);
     expect(dfs.stats.filter((s) => s.reason === 'probe').length).toBeGreaterThan(0);
 
     // LaTeX: every file it looks up gets a stat through \filesize, which patch 0015 narrows to

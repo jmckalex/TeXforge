@@ -66,8 +66,9 @@ export interface DiagnosticAction {
   run(): void;
 }
 
-export function lintSpec(buffer: FileBuffer, state: EditorState, items: readonly Diagnostic[], fixes?: (d: Diagnostic) => readonly DiagnosticAction[]): TransactionSpec {
-  const out: LintDiagnostic[] = [];
+/** The session's diagnostics as marks, with `extra` marks of the editor's own (a `.bib` file's checks: bib/watch.ts). */
+export function lintSpec(buffer: FileBuffer, state: EditorState, items: readonly Diagnostic[], fixes?: (d: Diagnostic) => readonly DiagnosticAction[], extra: readonly LintDiagnostic[] = []): TransactionSpec {
+  const out: LintDiagnostic[] = [...extra];
   for (const d of items) {
     const r = rangeOf(buffer, state, d);
     if (r === null) continue;

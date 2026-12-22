@@ -216,9 +216,13 @@ export interface ContextLevel {
 
 export interface Diagnostic {
   severity: 'error' | 'warning' | 'info';
-  kind: 'tex' | 'latex' | 'package' | 'box' | 'font' | 'file' | 'tool' | 'internal';
+  /** `bib`: a `.bib` file's own checks, found by the editor as it is typed (not by a run). */
+  kind: 'tex' | 'latex' | 'package' | 'box' | 'font' | 'file' | 'tool' | 'internal' | 'bib';
   message: string;
+  /** What it means and what to do: short, shown with the message (an editor's hover, Problems). */
   help?: string;
+  /** The end of the terminal when the engine stopped ("Last lines of the terminal: …"): for Problems' details, not the hover. */
+  terminal?: string;
   file?: FileId;
   line?: number;
   lineTo?: number;
@@ -230,10 +234,15 @@ export interface Diagnostic {
   order?: number;
   /** The run stopped here. */
   fatal?: true;
-  /** This would work if the user allowed it for the project; the client offers to (BuildSettings). */
-  needs?: 'native-programs' | 'outside-file';
+  /**
+   * This would work if the user allowed it for the project (BuildSettings), or, `miktex-package`,
+   * once a MiKTeX package that is not installed is: the client offers to.
+   */
+  needs?: 'native-programs' | 'outside-file' | 'miktex-package';
   /** With `needs: 'outside-file'`: the absolute path that was asked for and not allowed. */
   path?: string;
+  /** With `needs: 'miktex-package'`: the MiKTeX package that has the missing file (the client offers to install it). */
+  package?: string;
   /**
    * A TeX error's context as the terminal showed it, innermost level first, down to the line of
    * the file (`l.N`) when TeX showed it: where the error is on its line, and what was just read
@@ -332,6 +341,39 @@ export interface Definition {
   spec?: string;
   /** The macro that does the work (a robust command's, an optional argument's, a document command's code), and its meaning. */
   inner?: { name: string; meaning: string };
+}
+
+/**
+ * The bibliography's generated files (docs/03 "The bibliography's files"): object `-6` of a
+ * `resource` request (no PDF object has a number below zero), as UTF-8 JSON, read like the logs. What a client needs to work on the
+ * bibliography the document was last typeset with (the cited keys, the `.bbl`), and whether that
+ * `.bbl` is up to date.
+ */
+export interface BibliographyFiles {
+  epoch: Epoch;
+  /** The session has settled in this epoch with no change waiting: the files are a finished run's. */
+  settled: boolean;
+  /** The job name (`main` for main.tex). */
+  job: string;
+  /**
+   * The program the run's files call for: `biber` (biblatex wrote a `.bcf`), `citeproc` (the
+   * citation-style-language package's `\csl@aux@style`), `bibtex` (`\bibdata` in the `.aux`), or
+   * null for none.
+   */
+  program: 'bibtex' | 'biber' | 'citeproc' | null;
+  /**
+   * `<job>.bbl` was written by that program's latest run, on the inputs the files give it now
+   * (the citations, the data files, the style): a document typeset with it is up to date. False
+   * when there is no `.bbl`, when the program could not run or its `.bbl` was not taken (a `.bib`
+   * it could not find), or before the session has settled.
+   */
+  current: boolean;
+  /**
+   * The files, by project-relative name: `<job>.aux` and the `.aux` files it `\@input`s (an
+   * `\include`d file's), `<job>.bcf`, `<job>.bbl`, those that exist. `bytes` holds the file's
+   * bytes one character each (code points 0 to 255), so that no encoding is assumed.
+   */
+  files: Array<{ name: FileId; bytes: string }>;
 }
 
 /**

@@ -11,7 +11,7 @@ On the command line, a document with citations and an index is built by a loop, 
 
 The status bar says what is running: *Running BibTeX…*, *Running Biber…*, *Making the CSL bibliography…* or *Making the index…*, and *Updating cross-references (pass 2)…* while TeX runs again. If the files still differ after five passes without an edit, the loop stops, as latexmk does, and reports which files did not settle.
 
-Editing a `.bib` file in TeXforge counts as a change like any other.
+Editing a `.bib` file in TeXforge counts as a change like any other. A `.bib` file has an editor of its own kind, with its entries in the Outline and its mistakes marked as you type ([Editing a .bib file](#bib-files)).
 
 ## BibTeX {#bibtex}
 
@@ -53,6 +53,40 @@ The installed biber is a large program that runs on your computer with your perm
 ## CSL styles {#csl}
 
 The citation-style-language package formats citations and bibliographies with CSL styles, the styles of Zotero and Mendeley: `\cslsetup{style = apa}` and `\addbibresource{refs.bib}`. TeXforge makes its bibliography as `citeproc-lua` would, with the same `.bbl`, from a style and locale in the project or in TeX Live (the package comes with fifteen styles, and any `.csl` file in the project can be named). Data can be `.bib`, CSL-JSON or YAML files.
+
+## A bibliography to send with a paper {#submission}
+
+Journals and arXiv often want the bibliography in a form that does not depend on your own `.bib` files. The Project menu makes it in either of two ways, from the document’s latest typesetting: a `.bib` file of only the entries cited, or the bibliography put into the document itself.
+
+### Extract Cited References… {#extract-cited}
+
+[[Project → Extract Cited References…]] writes a new `.bib` file holding only the entries the document cites. It asks where to save it: in the main file’s folder, named after the `.bib` file (`refs-cited.bib`), or after the document when it has several.
+
+- **The cited keys** come from what the latest typesetting recorded: the `\citation` lines of the `.aux` files for BibTeX (an `\include`d file’s too), the `.bcf` file for biblatex, the `.aux` file for the citation-style-language package. `\nocite{*}` takes every entry.
+- **Each entry is copied as it is written**, its layout, field order and comments unchanged, from the `.bib` files the document names, read where BibTeX reads them ([A bibliography shared by every paper](#shared-bibliography)).
+- **What an entry needs comes with it:** the entry named by its `crossref` (and biblatex’s `xref`, `xdata`, `related` and the members of a set), the `@string` definitions the copied entries use, and every `@preamble`. The entries keep the order they have in the files, so a cross-referenced entry still comes after the entries that name it, as BibTeX wants.
+- **The notice says what was left out:** a cited key that no `.bib` file has, an entry named by `crossref` that is missing, a `.bib` file that could not be read, or a data file that is not a `.bib` file (CSL-JSON, biblatexml), which is not copied.
+
+The document is not changed. For BibTeX, the notice offers **Use in \bibliography**, which makes the document’s `\bibliography{…}` name the new file alone, as one edit that Undo takes back. The new file is never written over one of the files it was taken from.
+
+![The notice after Extract Cited References…: the file written, how many entries, and its two buttons.](bib-extract)
+
+### Inline Bibliography from .bbl {#inline-bbl}
+
+[[Project → Inline Bibliography from .bbl]] puts the bibliography BibTeX made into the document itself, for a journal or arXiv that wants a single `.tex` file and runs no BibTeX. It comments out the `\bibliography{…}` line, wherever it is (in a file read by `\input`, say), and puts the `.bbl` on the lines after it, between two marked comments. The document then typesets to the same pages with no `.bib` file and no `.bbl` file. If the `\bibliography` line is commented out already, the `.bbl` goes after it, and the line is left as it is.
+
+`\bibliographystyle{…}` stays as it is. Without `\bibliography` it runs no program, but natbib, and some other packages and classes, take the citations’ brackets and punctuation from it: with it commented out, `[Lewis, 1969]` could become `(Lewis, 1969)`.
+
+[[Project → Remove Inlined Bibliography]] takes the `.bbl` out again and gives the `\bibliography` line back exactly as it was, so the document goes on using BibTeX. Both are edits in the editor, one step each for Undo; save to keep them.
+
+![The `.bbl` inlined after `\bibliography{refs}`, which is commented out; `\bibliographystyle` stays.](bib-inline)
+
+The `.bbl` must be up to date, made by BibTeX from the document’s citations and `.bib` files as they are now: TeXforge keeps it in memory, never in the project folder. If the document is still typesetting, the command waits for it to finish. It is refused, with the reason, when:
+
+- **BibTeX could not make the `.bbl`:** a `.bib` or `.bst` file it could not find leaves the older `.bbl` in force, and the Problems list names the file;
+- **the document uses biblatex:** its `.bbl` is data for biblatex to read, not text to typeset, and it works only with the same version of biblatex. Journals and arXiv that take biblatex want the `.bbl` file itself, beside the `.tex` file;
+- **the document uses the citation-style-language package:** it reads its `.bbl` at `\begin{document}`, for the citations as well as the bibliography (under LuaLaTeX it uses none), so the `.bbl` cannot take the place of `\printbibliography`;
+- **the document has `\bibliography` in more than one place,** or has something else after it on the same line.
 
 ## Indexes and glossaries {#indexes}
 

@@ -6,6 +6,7 @@
  */
 
 import type { ChangeHunk } from '../../shared/line-diff.ts';
+import type { CollectedNotes, NoteOptions } from '../../shared/notes.ts';
 import type { CountResult, Counts } from '../../shared/word-count.ts';
 import type { FromToolsWorker, ToToolsWorker } from './tools-worker.ts';
 
@@ -43,6 +44,12 @@ export class ToolsClient {
   async count(main: string, text: string, files: Record<string, string | null>): Promise<{ result: CountResult; wanted: string[]; ms: number }> {
     const r = await this.#ask({ type: 'count', main, text, files });
     if (r.type !== 'count') throw new Error(r.type === 'error' ? r.message : 'unexpected answer');
+    return r;
+  }
+
+  async notes(main: string, files: Record<string, string | null>, options: NoteOptions): Promise<{ result: CollectedNotes; ms: number }> {
+    const r = await this.#ask({ type: 'notes', main, files, options });
+    if (r.type !== 'notes') throw new Error(r.type === 'error' ? r.message : 'unexpected answer');
     return r;
   }
 
@@ -99,7 +106,7 @@ export class ToolsClient {
 
   #gaveUp(url: string | URL, why: string): void {
     this.#failure = `the tools worker (${String(url)}) could not be started: ${why}`;
-    console.error(`texforge: ${this.#failure}; no word count or change marks in this window`);
+    console.error(`texforge: ${this.#failure}; no word count, change marks or notes in this window`);
   }
 
   #ask(m: WithoutId<ToToolsWorker>): Promise<FromToolsWorker> {

@@ -194,6 +194,13 @@ export interface NodeDiskOptions {
    * Without it such a file is read as any other.
    */
   onFetched?: (rel: string) => void;
+  /**
+   * The platform whose file system this is (default: this computer's). On Windows a file's blocks
+   * say nothing of where it is: NTFS keeps a small file inside its own record, and Node reports
+   * no blocks for it, so every small file looked like a cloud provider's placeholder and was read
+   * as empty first (found in the Windows VM, 2026-12-20). There, files are read as any other.
+   */
+  platform?: NodeJS.Platform;
 }
 
 /** A background fetch of a file not on this computer (`NodeDiskOptions.onFetched`), by the file's stamp then. */
@@ -229,7 +236,8 @@ export class NodeDisk implements WritableDisk {
   constructor(root: string, options: NodeDiskOptions = {}) {
     this.root = nodePath.resolve(root);
     this.writable = options.writable ?? false;
-    this.#onFetched = options.onFetched ?? null;
+    // Windows: blocks tell nothing (NodeDiskOptions.platform), so no file is taken for a placeholder
+    this.#onFetched = (options.platform ?? process.platform) === 'win32' ? null : (options.onFetched ?? null);
   }
 
   #abs(rel: string): string {

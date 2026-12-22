@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { createHash } from 'node:crypto';
+import { miktexPackages } from '../miktex.ts';
 import type { TreeSet } from '../trees.ts';
 import { xzDecompress } from './archive.ts';
 import { PackageIndex } from './index.ts';
@@ -52,6 +53,14 @@ export function installerFor(options: OnDemandOptions): PackageInstaller | null 
 /** `tf_missing(name, format)`. */
 export async function onMissing(name: string, format: number | undefined, options: OnDemandOptions, installer = installerFor(options)): Promise<MissingOutcome> {
   const { trees, index } = options;
+  if (trees.kind === 'miktex' && trees.miktex) {
+    // MiKTeX's own packages: advice only (TeXforge does not run MiKTeX's package manager).
+    const packages = miktexPackages(trees.host, trees.miktex);
+    const pkg = packages?.providers(name)[0];
+    return pkg
+      ? { action: 'report', package: pkg, message: `${name} not found. It is in the MiKTeX package ${pkg}: install it in MiKTeX Console, or with \`miktex packages install ${pkg}\`` }
+      : { action: 'report', message: `${name} not found; no MiKTeX package provides it` };
+  }
   const provider = index?.resolve(name, format) ?? null;
   if (trees.kind === 'texlive' || trees.kind === 'settings') {
     if (!provider) return { action: 'report', message: `${name} not found; no TeX Live package provides it` };

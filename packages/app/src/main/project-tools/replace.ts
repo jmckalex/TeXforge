@@ -3,7 +3,10 @@
  * file, replaces the matches the user saw (each must still be there), and writes it atomically,
  * in its own encoding and line endings. Only a file whose real path is inside the project is
  * written: a symbolic link that leads out is refused whatever the link policy (docs/11 §3: the
- * app never writes outside the project). The bytes before are kept, for one Undo per file.
+ * app never writes outside the project), except, when the caller passes `linked` (the user's
+ * `bib.treatLinkedAsProject`), a `.bib` link in the project to a `.bib` file outside it, judged by
+ * linked-bib.ts from real paths at the moment of each write. The bytes before are kept, for one
+ * Undo per file.
  */
 
 import { constants as fsc } from 'node:fs';
@@ -36,12 +39,27 @@ async function readExact(abs: string): Promise<{ bytes: Uint8Array; stamp: { mti
   }
 }
 
+/** A project path's real path for writing: inside the project, or a linked `.bib` file that `linked` allows. */
+export type LinkedBib = (rel: string) => Promise<string | null>;
+
+async function writable(root: string, rel: string, linked: LinkedBib | undefined): Promise<string> {
+  try {
+    return await resolveInside(root, rel, { links: 'confine' });
+  } catch (err) {
+    if (linked && err instanceof PathRefused && err.reason === 'symlink') {
+      const real = await linked(rel);
+      if (real !== null) return real;
+    }
+    throw err;
+  }
+}
+
 /** Replace in a closed file. `done` receives what to keep for Undo. */
-export async function replaceInFile(root: string, req: ReplaceRequest, done: (d: ReplaceDone) => void): Promise<ReplaceReply> {
+export async function replaceInFile(root: string, req: ReplaceRequest, done: (d: ReplaceDone) => void, linked?: LinkedBib): Promise<ReplaceReply> {
   const rel = normalizeFileId(req.path);
   let abs: string;
   try {
-    abs = await resolveInside(root, rel, { links: 'confine' });
+    abs = await writable(root, rel, linked);
   } catch (err) {
     if (err instanceof PathRefused) {
       return { path: rel, ok: false, reason: err.reason === 'symlink' ? 'outside' : 'refused', message: err.reason === 'symlink' ? `${rel} leads outside the project: it is not changed` : err.message };
@@ -87,10 +105,10 @@ export async function replaceInFile(root: string, req: ReplaceRequest, done: (d:
 }
 
 /** Put a closed file back as it was before the last replace, if nothing changed it since. */
-export async function undoReplace(root: string, d: ReplaceDone): Promise<UndoReplaceReply> {
+export async function undoReplace(root: string, d: ReplaceDone, linked?: LinkedBib): Promise<UndoReplaceReply> {
   let abs: string;
   try {
-    abs = await resolveInside(root, d.path, { links: 'confine' });
+    abs = await writable(root, d.path, linked);
   } catch (err) {
     return { path: d.path, ok: false, message: (err as Error).message };
   }

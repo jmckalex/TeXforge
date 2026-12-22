@@ -223,6 +223,7 @@ function texInstallation(): TexFacts {
     const d = findTexLive(nodeHost({ allowRun: false }));
     if (d.kind === 'texlive') return { kind: 'texlive', year: d.texlive.year, root: d.texlive.root, foundBy: d.texlive.foundBy };
     if (d.kind === 'settings-tree') return { kind: 'tree', path: d.path };
+    if (d.kind === 'miktex') return { kind: 'miktex', version: d.miktex.version, root: d.miktex.installRoot, shared: d.miktex.shared, foundBy: d.miktex.foundBy };
     return { kind: 'none', searched: d.searched };
   } catch {
     return { kind: 'none', searched: [] };

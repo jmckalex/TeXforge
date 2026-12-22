@@ -43,7 +43,7 @@ A project opens as you left it, whether from [[File → Open Folder…]], from [
 - the tabs that were open, in their order, with the same one in front;
 - in each file, the cursor or the selection, and the part of the file that was in view;
 - the document that was on screen, if the project has several, unless `.texforge.toml` names another as its main file ([The main file](#the-main-file));
-- the preview at the same page and place, with its zoom, layout, strip and lock;
+- the preview at the same page and place, with its zoom, layout, strip and lock; when it is locked across, at the same horizontal position too;
 - the folders that were open in the file explorer.
 
 A tab whose file has been deleted, renamed or moved since, or is no longer in the project, is left out without a word. If another program changed a file while the project was closed, its cursor goes back to the same line and column, or as near as the file now allows. If no tab can be opened again, the main file opens, as for a new project.
@@ -52,7 +52,7 @@ A tab whose file has been deleted, renamed or moved since, or is no longer in th
 
 A document is not typeset from the beginning each time it is opened. When TeXforge has been idle for a few seconds, and when a document closes (its tab, its window, or TeXforge itself), it saves the document’s typesetting: the engine’s state at points through the document, and the pages. When the document opens again, it is read back, and its pages are live at once: the status bar says the document is up to date, a click on a page goes to its source, and typing needs no run from the beginning first: it is as quick as before the document closed, once the saved state is unpacked, a fraction of a second after the pages come.
 
-What changed while the document was closed is typeset again, from the last saved point before it, and only that: a chapter, a style file of the project or a `.bib` file another program changed, a file added where the document looked for one, or a new day for a document that prints `\today`. The pages ahead of it are live at once, and the rest follow as they are typeset. The pages are always those a run from the beginning would make; when TeXforge cannot be sure of that, it typesets from the beginning.
+What changed while the document was closed is typeset again, from the last saved point before it, and only that: a chapter, a style file of the project or a `.bib` file another program changed, a file added where the document looked for one, or a new day for a document that uses the date: from where it first does (`\today` in the title, the date read in Lua), so the preamble is not typeset again, and a document that never uses the date is not typeset again at all. The pages ahead of it are live at once, and the rest follow as they are typeset. The pages are always those a run from the beginning would make; when TeXforge cannot be sure of that, it typesets from the beginning.
 
 What is saved is used only for the same document, with the same engine, build settings ([Project Settings](#project-settings)), TeX installation (an update of TeX Live included) and version of TeXforge; any other change, or a saved file that does not check, means a run from the beginning, as before. A project that runs any program (full shell escape) is not saved, since a program’s output may depend on more than the files it reads. It is kept in TeXforge’s data folder, never in the project: 2 GB for all documents together at first, a quarter of that for one, those opened longest ago going first. The Settings window turns it off, sets the room it may take, and clears it ([Every setting](#every-setting)). A crash may lose the latest changes to what was saved, never make it wrong.
 
@@ -64,7 +64,7 @@ They are not shown if the main file, the engine or a build setting has changed s
 
 ## The outline {#the-outline}
 
-The Outline tab ([[View → Outline]]) lists the document’s headings as its table of contents would, from the entries LaTeX writes for it, with chapters brought in by `\include` in their places. A click goes to the heading, opening its file in a tab if need be, and the current section follows the cursor. A document does not need `\tableofcontents` for this. Starred headings, such as `\section*`, make no contents entry and are not in the outline.
+The Outline tab ([[View → Outline]]) lists the document’s headings as its table of contents would, from the entries LaTeX writes for it, with chapters brought in by `\include` in their places. A click goes to the heading, opening its file in a tab if need be, and the current section follows the cursor. A document does not need `\tableofcontents` for this. Starred headings, such as `\section*`, make no contents entry and are not in the outline. While a `.bib` file is shown, the tab lists its entries instead ([The entries in the Outline](#bib-outline)).
 
 ## Find in Project {#find-in-project}
 
@@ -75,6 +75,22 @@ The Outline tab ([[View → Outline]]) lists the document’s headings as its ta
 With a replacement, each row shows what its match will become. **Replace** changes one match, **Replace in File** one file, and **Replace All…** every file, after a summary of what will change. In a regular expression’s replacement, `$1`, `$<name>` and `$&` stand for what was matched. A file open in the editor is changed through the editor, as one step of its Undo; a file that is not open is written by TeXforge, and the panel’s **Undo** takes back the last replacement. A match that has moved or changed since the search is left alone, and counted. Hard wrap does not refill the lines replacements change.
 
 Not searched, and the panel says so: what TeX and its tools make, binary files, files over 2 MiB, and files outside the project. At most 5,000 files and 10,000 matches are searched. Unsaved text in another window is not seen.
+
+## Renaming a label or a citation key {#rename-key}
+
+Put the cursor on a label or a citation key, in its `\label`, a reference to it, a citation or its `.bib` entry, and choose [[Edit → Rename Label or Citation Key…]]. Type the new name: the dialog lists every place that will change, file by file with its line, before anything is changed.
+
+![Rename Label or Citation Key: the new name, and each place that will change in the document and its bibliography.](rename)
+
+For a **label**, the places are its `\label` (or `\zlabel`, or `label=` in the options of a `lstlisting`, `tcolorbox` or `tcblisting`) and every reference to it: `\ref`, `\eqref`, `\pageref`, `\autoref`, `\nameref`, `\vref`, `\cref` and `\Cref` with their ranges, and the others of hyperref, varioref, cleveref and zref, whether the key stands alone, in a list or after an optional argument.
+
+For a **citation key**, the places are every citation command that names it, from `\cite` and natbib's `\citet` and `\citep` to biblatex's `\parencite`, `\textcite`, `\autocite`, `\cites` with several groups, and `\nocite`; its `\bibitem`; and in the `.bib` files the document names, the entry's key and the fields that point to it: `crossref`, `xref`, `xdata`, `related`, `entryset` and `ids`.
+
+A file open in the editor is changed there, as one step of its Undo, and is not saved for you. A file that is not open is written by TeXforge, and **Undo** in the dialog puts it back. Keys in comments are renamed too, and the dialog says how many there are; keys in `verbatim`, `\verb` and code listings are left alone.
+
+A `.bib` file outside the project (one the document names by a full path, say a bibliography shared by several papers) is listed apart, and is not ticked: other documents may cite the old key. Tick it to change it too, and TeXforge asks once more before it writes there. A `.bib` file in the project is ticked. Untick any file to leave it as it is.
+
+The new name is refused if the document already has a label or an entry of that name (the dialog says where), or if it has a character that would break the commands it goes into, such as a space, a brace, a backslash, `%` or a comma (the dialog names it). A name only referred to, or only defined in a comment, is allowed with a warning. Files that are not TeX sources or `.bib` files are not changed, nor are files outside the project other than bibliographies. Data files of other bibliography formats, such as CSL JSON, are not changed.
 
 ## Changes from git {#changes-from-git}
 
@@ -89,6 +105,22 @@ TeXforge reads the repository’s files itself and never runs git, so nothing a 
 The status bar shows the document’s words: the main file and everything it brings in, open files as they stand in the editor. While text is selected it shows *n of N words*. A click, or [[Project → Word Count]], opens a table by section, with the cursor’s section marked, and the words in captions and in notes in columns of their own.
 
 Words are counted as texcount counts them with its default rules: running text and headings make the total; captions and footnotes are counted apart; mathematics, commands and their non-text arguments (labels, references, file names), comments, verbatim and the preamble are not counted. TeXforge carries its own version of texcount’s rules and does not run texcount.
+
+## Notes {#notes}
+
+[[View → Notes]] opens the side bar’s Notes tab: the notes you have left yourself in the document’s files. A note is a comment that begins with `TODO:`, `FIXME:`, `FIX:` or `XXX:`, or a note command: `\todo{…}` and `\missingfigure{…}` of the todonotes package, and any of your own, written in the text or inside a comment (`% \todo{…}`). The list shows them file by file, each with its line, its tag or command, and the first line of its text; a click, or Return, opens the file at the note. The line above the list says how many there are (so does the tab’s tooltip), and the buttons above it show the notes of one tag or command alone.
+
+![The Notes tab: the notes of the main file and of a chapter it brings in, beside the editor.](notes)
+
+The files are the main file and everything it brings in with `\input`, `\include`, `\subfile` or the import package’s commands, as they stand in the editor, saved or not; the list follows as you type. A tag counts as the first word of a comment, followed by a colon in any case (`% TODO: …`, `% Todo: …`, `% TODO(kim): …`), or in capitals and followed by a space (`% XXX check the sign`). A command counts with or without options (`\todo[inline]{…}`); its text is the first line of its first argument, so `\rec{CUT: the second example}{…}` shows *CUT: the second example*. A command being defined (`\newcommand{\fix}…`) is not a note, and nothing inside `verbatim`, a listing or the `comment` environment is one.
+
+Your own note commands, and other tags, go in the Settings window’s Notes section ([[TeXforge → Settings…]]; `notes.commands` and `notes.tags` in the [settings file](#settings)). A project can add its own for everyone who works on it, in its project file ([The project file](#the-project-file)):
+
+```
+[notes]
+commands = ["fix", "rec"]
+tags     = ["CHECK"]
+```
 
 ## The project file {#the-project-file}
 
@@ -110,6 +142,9 @@ column = 80
 [build]
 bibliography = "biber"
 index-style  = "house.ist"
+
+[notes]
+commands = ["fix"]
 ```
 
 | Key | Values | Default | What it does |
@@ -129,6 +164,8 @@ index-style  = "house.ist"
 | `[build] biber` | `"builtin"`, `"native"` | `"builtin"` | Which biber: TeXforge’s own, for biblatex 3.21, or the one installed with TeX Live, for another version of biblatex, which runs only with your permission to run programs ([biber](#biber)). |
 | `[build] index-style` | a file name, such as `"house.ist"`, or a path inside the folder | none | The makeindex style for the main index, used in place of one the document gives, looked for in the project, then in the TeX trees ([The index’s style](#index-style)). |
 | `[build] shell-escape` | `"off"`, `"restricted"`, `"full"` | `"restricted"` | Which programs a document may run through `\write18`. `"restricted"`: TeX Live’s list of safe programs, those TeXforge has inside the app always, the others with permission to run programs; `"full"`: any command, with that permission ([Shell escape](#shell-escape)). |
+| `[notes] tags` | a list of words, such as `["CHECK"]` | `[]` | More comment tags for the Notes panel, added to each person’s own ([Notes](#notes)). |
+| `[notes] commands` | a list of command names, such as `["fix"]` | `[]` | The commands the project defines for notes, added to each person’s own ([Notes](#notes)). |
 
 A key or table not in this list is reported in a warning and ignored; so is a value of the wrong kind, and the default is used instead. A file that is not valid TOML is reported with the line of the error, and the defaults are used. A mistake in the file never stops a project from opening.
 
@@ -146,7 +183,7 @@ When you rename a document or a folder of them in the file list, its key in `[en
 
 ## Project Settings {#project-settings}
 
-[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, wrapping, the bibliography program, the index style and shell escape, each with what it does. Only a project window has it. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
+[[Project → Project Settings…]] opens a window of the project’s settings, kept in its `.texforge.toml`: the main document (one of the project’s documents of their own), the engine, each document’s own engine, wrapping, the bibliography program, the index style, shell escape and the Notes panel’s tags and commands, each with what it does. Only a project window has it. As in the Settings window, the sections (Document, Wrapping, Typesetting, Notes, Programs and Files) are listed on the left and the one chosen is shown beside them; [[Project → Wrap → Fill Column…]] opens it at Wrapping, at the fill column. A key the file does not set shows *Not set*, with what applies instead: what TeXforge finds, or your own setting.
 
 ![Project Settings](project-settings)
 
@@ -156,4 +193,4 @@ Below the project’s engine, each document of the project has an engine of its 
 
 Shell escape set to *Full* is what the project asks for, written in its file like any other setting; it gives nothing by itself, and nor does **Biber** set to *Installed on this computer*. Full shell escape, like the installed biber, runs programs on your computer, which only a project you have allowed may do ([Programs](#programs)). Until you allow it, the project is typeset with restricted shell escape, and the window says so, with **Allow Programs…** beside it.
 
-The end of the window shows what the project may run and read. Whether it may run programs is yours to decide, never the project file’s: **Allow Programs…** asks TeXforge’s own question, the same as [[Project → Allow Programs for This Project…]], and nothing is allowed unless you answer **Allow**; **Stop Allowing Programs** takes the permission back. Whether the project may read files outside its folder is your own setting `outsideFiles`, shown here and changed in [[TeXforge → Settings…]] ([Files outside the project and programs](#permissions)).
+The last section, Programs and Files, shows what the project may run and read. Whether it may run programs is yours to decide, never the project file’s: **Allow Programs…** asks TeXforge’s own question, the same as [[Project → Allow Programs for This Project…]], and nothing is allowed unless you answer **Allow**; **Stop Allowing Programs** takes the permission back. Whether the project may read files outside its folder is your own setting `outsideFiles`, shown here and changed in [[TeXforge → Settings…]] ([Files outside the project and programs](#permissions)).

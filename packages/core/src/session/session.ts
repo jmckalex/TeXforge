@@ -43,7 +43,7 @@ import { localNoonAsUtc } from '@texforge/engine-wasm';
 import { Actor } from '../actor/actor.ts';
 import type { Clock, CostModel } from '../conductor/clock.ts';
 import { RealClock } from '../conductor/clock.ts';
-import { Conductor, diagnosticOf, fileIdOf } from '../conductor/conductor.ts';
+import { Conductor, diagnosticOf, fileIdOf, missingPackage } from '../conductor/conductor.ts';
 import type { ConductorOptions, StepResult } from '../conductor/conductor.ts';
 import type { PagedCheckpointStore } from '../checkpoint/store.ts';
 import type { Generation } from '../generation/generation.ts';
@@ -95,12 +95,13 @@ import { engineHandsDvi } from '../host/engines.ts';
 import type { ExportSpec, XdvToPdf } from './export.ts';
 import { DISK, LineHistory } from './lines.ts';
 import { structureOf } from './structure.ts';
+import { BIBLIOGRAPHY_FILES, bibliographyFiles } from './bibliography.ts';
 import { Logs } from './logs.ts';
 import { errorText } from './error-text.ts';
 import { NAMES_SLICE_MS, SessionNames } from '../names/session-names.ts';
 import { TypesetCache, entryName } from '../persist/cache.ts';
 import { folderIdentity, formatIdentity, savedKey } from '../persist/key.ts';
-import { adoptCheckpoints, readSaved, SessionSaver } from '../persist/saved-session.ts';
+import { adoptCheckpoints, firstDateRead, readSaved, SessionSaver } from '../persist/saved-session.ts';
 import type { SavedIdentity, SavedRead, SavedTypesettingOptions } from '../persist/saved-session.ts';
 
 export interface SessionOptions {
@@ -208,6 +209,8 @@ export interface Adoption {
   readonly pages: number;
   /** What had changed, when it was 'partly' ('clock' for the day). */
   readonly cause?: string;
+  /** 'partly': the kind and engine clock of the checkpoint the run goes on from (none: from boot). */
+  readonly from?: { kind: string; clock: number };
   readonly error?: string;
 }
 
@@ -426,9 +429,10 @@ export class Session implements SessionHost {
 
   // ------------------------------------------------------------------ opening
 
-  #fail(message: string, detail = message, kind: 'internal' | 'tool' = 'internal', help?: string): void {
+  #fail(message: string, detail = message, kind: 'internal' | 'tool' = 'internal', help?: string, pkg?: string | null): void {
     this.#state = { kind: 'failed' };
-    this.#emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind, message, ...(help ? { help } : {}) }] });
+    // pkg: a MiKTeX package the failure needs, which the client offers to install
+    this.#emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind, message, ...(help ? { help } : {}), ...(pkg ? { needs: 'miktex-package' as const, package: pkg } : {}) }] });
     this.#emit({ type: 'status', phase: 'failed', epoch: 0, current: 0, detail });
   }
 
@@ -526,7 +530,13 @@ export class Session implements SessionHost {
       },
       async (e: unknown) => {
         if (this.#disposed || this.#state !== opening) return;
-        if (e instanceof PrepareFailed && !e.elsewhere) return this.#fail(e.message, `format ${name} failed`);
+        if (e instanceof PrepareFailed && !e.elsewhere) {
+          // The worker kept the whole log when the build failed (its message names it): a file
+          // MiKTeX lacks is often far above the tail the message shows (lua-uni-data, MiKTeX 25.12).
+          const log = e.message.includes('--- the whole log: ') ? dist.formats.failedLog(name) : null;
+          const found = missingPackage(log ?? e.message, null, base.miktexPackage);
+          return this.#fail(e.message, `format ${name} failed`, 'internal', found?.advice, found?.pkg);
+        }
         try {
           await this.#buildFormatHere(base, kind, dist, m);
         } catch (err) {
@@ -560,7 +570,9 @@ export class Session implements SessionHost {
     const r = s.build.step(this.options.formatSlice ?? 2048);
     if (r === 'running') return;
     if (r === 'failed') {
-      this.#fail(`the format ${s.build.recipe.name}.fmt could not be built: ${s.build.error}`, `format ${s.build.recipe.name} failed`);
+      const found = missingPackage(s.build.failureLog ?? s.build.error ?? '', null, s.base.miktexPackage);
+      const kept = s.build.failureLog ? (s.dist?.formats.putFailed(s.build.recipe.name, s.build.failureLog) ?? null) : null;
+      this.#fail(`the format ${s.build.recipe.name}.fmt could not be built: ${s.build.error}${kept ? `\n--- the whole log: ${kept}` : ''}`, `format ${s.build.recipe.name} failed`, 'internal', found?.advice, found?.pkg);
       return;
     }
     const result = s.build.result!;
@@ -961,6 +973,11 @@ export class Session implements SessionHost {
       host.totals.sliceMs += image.speed.sliceMs;
       host.totals.points += image.speed.points;
       if (host.aux.enabled !== image.auxEnabled) throw new Error('labels and citations are followed otherwise in this session');
+      // The manifest's first dependence on the day is the journal's, or something is not as saved.
+      const said = saved.entry.manifest.dateRead, read = firstDateRead(host);
+      if (saved.entry.manifest.now !== image.now || (said?.entry ?? null) !== (read?.entry ?? null) || (said?.clock ?? null) !== (read?.clock ?? null)) {
+        throw new Error('the saved first read of the date is not the journal’s');
+      }
       const cps = adoptCheckpoints(saver.cache, saved, host.store, this.clock.now());
       // What changed since the save: files on disk and outside, and the day.
       const changed = host.vfs.outsideDiffers(host.vfs.adoptedPaths());
@@ -968,12 +985,14 @@ export class Session implements SessionHost {
       if (image.now !== host.options.now) host.vfs.setClock(host.options.now);
       const inv = host.vfs.invalidation;
       let upTo = Infinity;
+      let resume: (typeof cps)[number] | null = null;
       if (inv) {
-        let best: (typeof cps)[number] | null = null;
-        for (const cp of cps) if (cp.journalIndex <= inv.journalIndex) best = cp;
-        upTo = best?.pages ?? 0;
+        for (const cp of cps) if (cp.journalIndex <= inv.journalIndex) resume = cp;
+        upTo = resume?.pages ?? 0;
       }
       const dirty = changed.length > 0 || inv !== null;
+      // Another day and nothing read it: the pages stand, and the log's first line takes the new date.
+      if (!dirty && image.now !== host.options.now && !host.redateLog(image.now)) throw new Error('the log’s date cannot be rewritten');
       c.adopt(image.conductor, cps, { settle: !dirty, upTo });
       this.#thawing = cps.map((cp) => cp.id).sort((a, b) => a - b);
       if (dirty) c.reapply();
@@ -984,6 +1003,7 @@ export class Session implements SessionHost {
         checkpoints: cps.length,
         pages: Number.isFinite(upTo) ? Math.min(upTo, image.pages) : image.pages,
         ...(inv ? { cause: inv.cause } : changed.length > 0 ? { cause: `changed: ${changed.slice(0, 3).join(', ')}` } : {}),
+        ...(resume ? { from: { kind: resume.kind, clock: resume.clock } } : {}),
       };
     } catch (e) {
       saver.cache.remove(saver.id.name);
@@ -1681,11 +1701,13 @@ export class Session implements SessionHost {
   #resources(nums: number[]): void {
     const host = this.host;
     const epoch = this.conductor?.epoch ?? 0;
-    // Numbers below zero are logs (docs/03 "Logs"); the others PDF objects.
-    const logs = nums.filter((n) => n < 0);
+    // Numbers below zero are logs (docs/03 "Logs") and the bibliography's files ("The
+    // bibliography's files"); the others PDF objects.
+    const logs = nums.filter((n) => n < 0 && n !== BIBLIOGRAPHY_FILES);
     const objects = [
       ...(host && this.conductor ? nums.filter((n) => n >= 0).map((n) => host.objects.object(n)).filter((o): o is NonNullable<typeof o> => !!o) : []),
       ...(logs.length > 0 ? this.#logs.objects(logs, host, epoch, (d) => diagnosticOf(d, () => undefined).message) : []),
+      ...(nums.includes(BIBLIOGRAPHY_FILES) ? [{ num: BIBLIOGRAPHY_FILES, bytes: new TextEncoder().encode(JSON.stringify(bibliographyFiles(host, this.conductor ?? null))) }] : []),
     ];
     if (objects.length > 0) this.#emit({ type: 'resources', epoch, objects }, objects.map((o) => o.bytes.buffer as ArrayBuffer));
   }

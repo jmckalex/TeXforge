@@ -14,8 +14,8 @@ describe.skipIf(!findTree())('when LuaTeX stops', () => {
     // LuaTeX's "error:  (file bad.jpg) (readjbig2): premature end file", cleaned.
     expect(d).toMatchObject({ severity: 'error', kind: 'tex', file: 'main.tex', line: 8, fatal: true, page: 1 });
     expect(d.message).toMatch(/^bad\.jpg: \S.* \(read\w+\)$/);
-    expect(d.help).toMatch(/^Last lines of the terminal:\n/);
-    expect(d.help).toContain('! error:  (file bad.jpg)');
+    expect(d.terminal).toMatch(/^Last lines of the terminal:\n/);
+    expect(d.terminal).toContain('! error:  (file bad.jpg)');
     expect(r.status()).toMatchObject({ phase: 'failed', detail: `LuaTeX stopped: ${d.message}` });
     const index = r.index();
     expect(index.logs.map((l) => l.name)).toEqual(['main.log', 'terminal', 'failed: main.log', 'failed: terminal']);
@@ -45,8 +45,8 @@ Second \\directlua{os.exit(1)}.
     const r = await open(project('lua-exit', { 'main.tex': main }), 'lualatex');
     const items = r.diagnostics();
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ kind: 'tex', message: 'LuaTeX stopped (exit status 1) without saying why; its last output is in the help', file: 'main.tex', line: 5, fatal: true });
-    expect(items[0]!.help).toMatch(/^Last lines of the terminal:\n/);
+    expect(items[0]).toMatchObject({ kind: 'tex', message: 'LuaTeX stopped (exit status 1) without saying why; its last output is in Problems', file: 'main.tex', line: 5, fatal: true });
+    expect(items[0]!.terminal).toMatch(/^Last lines of the terminal:\n/);
     expect(r.status().detail).toBe('LuaTeX stopped (exit status 1) without saying why');
     r.session.dispose();
   });

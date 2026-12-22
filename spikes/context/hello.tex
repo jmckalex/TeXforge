@@ -1,0 +1,47 @@
+% !TeX program = context
+% A made-up test document for the ConTeXt feasibility trial.
+\setuppapersize[A5]
+\setupbodyfont[pagella,11pt]
+\setuphead[section][style=\bfa,color=darkblue]
+\setupcolors[state=start]
+
+\starttext
+
+\startchapter[title={Hello, ConTeXt},reference=ch:hello]
+
+\startsection[title={Some text},reference=sec:text]
+This paragraph is set in TeX Gyre Pagella, an OpenType font: {\it italic},
+{\bf bold}, small caps {\sc Small Caps}, ligatures in office, fluffy, affine
+and figures 0123456789. The table is in section~\in[sec:table] on
+page~\at[sec:table], and the graphic in section~\in[sec:graphic].
+\stopsection
+
+\startsection[title={A table},reference=sec:table]
+\starttabulate[|l|r|p|]
+\HL
+\NC \bf Fruit \NC \bf Count \NC \bf Remark \NC \NR
+\HL
+\NC Apples  \NC 3 \NC Crisp and red. \NC \NR
+\NC Pears   \NC 5 \NC Soft, from the garden. \NC \NR
+\NC Quinces \NC 1 \NC Better cooked than raw. \NC \NR
+\HL
+\stoptabulate
+
+\bTABLE[frame=on]
+\bTR \bTD One \eTD \bTD Two \eTD \bTD Three \eTD \eTR
+\bTR \bTD[nc=2] Four and five \eTD \bTD Six \eTD \eTR
+\eTABLE
+\stopsection
+
+\startsection[title={A MetaFun graphic},reference=sec:graphic]
+\startMPcode
+  fill fullcircle scaled 3cm withcolor .6[red,white] ;
+  draw fullsquare scaled 3cm rotated 45
+       withpen pencircle scaled 1pt withcolor darkblue ;
+  label(textext("\bf MetaFun"), origin) ;
+\stopMPcode
+\stopsection
+
+\stopchapter
+
+\stoptext

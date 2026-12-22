@@ -304,6 +304,27 @@ describe('DocumentSessions', () => {
     expect(sessions.documents).toEqual(['b.tex']);
   });
 
+  it('the TeX installation changed (a MiKTeX package installed): the shown session opens again, with the edits; hidden ones go', () => {
+    const { sessions, links, calls, buffers } = setup();
+    sessions.show(doc('a.tex'));
+    links.get(0)!.port();
+    sessions.show(doc('b.tex'));
+    const b = links.get(1)!;
+    b.port();
+    buffers.set('b.tex', { version: 3, text: new Uint8Array([66]) });
+    calls.length = 0;
+    sessions.reopen();
+    expect(calls).toEqual(['disconnect 0', 'connect 1']);
+    expect(sessions.documents).toEqual(['b.tex']);
+    b.port();
+    expect(b.opens()).toEqual(['b.tex', 'b.tex']);
+    expect(b.sent.filter((m) => m.type === 'files').at(-1)).toMatchObject({ changes: [{ file: 'b.tex', version: 3 }] });
+    // nothing shown: nothing to do
+    const empty = setup();
+    empty.sessions.reopen();
+    expect(empty.calls).toEqual([]);
+  });
+
   it('a core restart reopens the shown session at once and a hidden one when it is shown', () => {
     const { sessions, links, calls } = setup();
     sessions.show(doc('a.tex'));

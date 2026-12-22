@@ -12,6 +12,8 @@
  * writable cache tree (/v). TEXMFHOME, the user's own files, is kept.
  */
 import { Cnf, DEFAULT_TEXMFCNF } from './cnf.ts';
+import { findMiKTeX } from './miktex.ts';
+import type { MiKTeXInstall, MiKTeXRegistry } from './miktex.ts';
 import type { HostEnv } from './platform.ts';
 
 /** `fonts`: one of the computer's font folders, named by OSFONTDIR only (system-fonts.ts). */
@@ -54,10 +56,15 @@ export interface FindOptions {
   settingsPath?: string | null;
   /** Skip `kpsewhich` on the PATH (as when the app is started from the desktop). */
   ignorePath?: boolean;
+  /** MiKTeX: whether to look for it when no TeX Live is found (default true), or before TeX Live ('first'). */
+  miktex?: boolean | 'first';
+  /** Windows: a reader of MiKTeX's registry key (miktex.ts); none by default. */
+  registry?: MiKTeXRegistry | null;
 }
 
 export type Discovery =
   | { kind: 'texlive'; texlive: TexLiveInstall; searched: string[] }
+  | { kind: 'miktex'; miktex: MiKTeXInstall; searched: string[] }
   | { kind: 'settings-tree'; path: string; searched: string[] }
   | { kind: 'none'; searched: string[] };
 
@@ -88,6 +95,17 @@ export function findProgramIn(host: HostEnv, dir: string, name: string): string 
     if (isFile(host, p)) return p;
   }
   return null;
+}
+
+/**
+ * Whether `dir` holds MiKTeX's programs (its `kpsewhich` is MiKTeX's emulation, and asking it would
+ * run a MiKTeX program): `initexmf` or a `miktex-*` program beside it, or the file is a link to one.
+ */
+export function isMiKTeXProgram(host: HostEnv, file: string): boolean {
+  const real = host.fs.realpath(file) ?? file;
+  if (/^miktex-/i.test(host.path.basename(real))) return true;
+  const dir = host.path.dirname(real);
+  return findProgramIn(host, dir, 'initexmf') !== null || findProgramIn(host, dir, 'miktex-kpsewhich') !== null;
 }
 
 /** `name` on the PATH, or null. */
@@ -285,19 +303,35 @@ function looksLikeRoot(host: HostEnv, dir: string): boolean {
 export function findTexLive(host: HostEnv, options: FindOptions = {}): Discovery {
   const searched: string[] = [];
   const settings = options.settingsPath === undefined ? host.env.TEXFORGE_TEXMF : options.settingsPath;
+  // TEXFORGE_MIKTEX=first prefers MiKTeX to a TeX Live on the same computer; =off never looks for it.
+  const miktex = options.miktex ?? (host.env.TEXFORGE_MIKTEX === 'first' ? 'first' : host.env.TEXFORGE_MIKTEX === 'off' ? false : true);
+  const lookForMiKTeX = (): Discovery | null => {
+    const m = findMiKTeX(host, { settingsPath: null, ...(options.ignorePath ? { ignorePath: true } : {}), ...(options.registry ? { registry: options.registry } : {}) });
+    searched.push(`MiKTeX: ${m ? m.installRoot : 'none'}`);
+    return m ? { kind: 'miktex', miktex: m, searched } : null;
+  };
   if (settings) {
     searched.push(`settings: ${settings}`);
     if (looksLikeRoot(host, settings)) {
       const bin = binDirOfRoot(host, settings) ?? host.path.join(settings, 'bin', 'none');
       const t = describeInstallation(host, bin, 'settings', settings);
       if (t) return { kind: 'texlive', texlive: t, searched };
-    } else if (isDir(host, settings)) {
-      return { kind: 'settings-tree', path: settings, searched };
+    } else {
+      // A MiKTeX installation root, or its texmfs folder, named in settings; else any TeX tree.
+      const m = findMiKTeX(host, { settingsPath: settings });
+      if (m) return { kind: 'miktex', miktex: m, searched };
+      if (isDir(host, settings)) return { kind: 'settings-tree', path: settings, searched };
     }
   }
+  if (miktex === 'first') {
+    const m = lookForMiKTeX();
+    if (m) return m;
+  }
   if (!options.ignorePath) {
-    const kpse = findOnPath(host, 'kpsewhich');
-    searched.push(`PATH: ${kpse ?? 'no kpsewhich'}`);
+    const found = findOnPath(host, 'kpsewhich');
+    // MiKTeX's kpsewhich is not TeX Live's, and asking it would run a MiKTeX program.
+    const kpse = found && isMiKTeXProgram(host, found) ? null : found;
+    searched.push(`PATH: ${kpse ?? (found ? `${found} (MiKTeX's)` : 'no kpsewhich')}`);
     if (kpse) {
       const real = host.fs.realpath(kpse) ?? kpse;
       const bin = host.path.dirname(real);
@@ -326,6 +360,10 @@ export function findTexLive(host: HostEnv, options: FindOptions = {}): Discovery
       const t = describeInstallation(host, bin, 'search', place.root);
       if (t) return { kind: 'texlive', texlive: t, searched };
     }
+  }
+  if (miktex === true) {
+    const m = lookForMiKTeX();
+    if (m) return m;
   }
   return { kind: 'none', searched };
 }

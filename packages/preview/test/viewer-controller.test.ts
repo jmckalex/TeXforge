@@ -533,6 +533,41 @@ describe('the viewer controller', () => {
     expect(surface.hlock).toBe(false);
   });
 
+  it('a place from an earlier session comes back across as well as down, locked or not, once its page is laid out', async () => {
+    // where the view was left: zoomed past the pane's width, scrolled across, locked, a few pages down
+    const first = setup();
+    await open(first.viewer, first.pool, 8);
+    first.viewer.setZoom(2.3456);
+    first.viewer.goTo(4, 0, 200, false);
+    first.surface.vp.left = 333;
+    first.viewer.setHorizontalLock(true);
+    const left = { top: first.surface.vp.top, left: first.surface.vp.left };
+    const kept = first.viewer.place!;
+    expect(kept.index).toBe(4);
+    for (const lock of [true, false]) {
+      // opened again in a pane of the same size: the zoom and the lock first, the place before any page
+      const { surface, pool, viewer } = setup();
+      viewer.setZoom(2.3456);
+      viewer.setHorizontalLock(lock);
+      viewer.restorePlace(kept);
+      expect(surface.vp).toMatchObject({ top: 0, left: 0 });
+      expect(viewer.place).toEqual(kept);
+      await open(viewer, pool, 8);
+      expect(surface.vp.top).toBeCloseTo(left.top, 6);
+      expect(surface.vp.left).toBeCloseTo(left.left, 6);
+      expect(viewer.horizontalLock).toBe(lock);
+    }
+    // a narrower pane, the page still wider: the same point of the page at its left edge
+    const narrow = setup();
+    narrow.surface.vp.width = 600;
+    narrow.viewer.setZoom(2.3456);
+    narrow.viewer.setHorizontalLock(true);
+    narrow.viewer.restorePlace(kept);
+    await open(narrow.viewer, narrow.pool, 8);
+    expect(narrow.surface.vp.left).toBeCloseTo(left.left, 6);
+    expect(narrow.viewer.place!.x).toBeCloseTo(kept.x, 6);
+  });
+
   it('a modifier-click asks for inverse search in page coordinates', async () => {
     const { pool, viewer, sent } = setup();
     await open(viewer, pool, 3);

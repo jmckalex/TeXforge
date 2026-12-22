@@ -1,7 +1,7 @@
 /**
  * Editing assistance (docs/09 §7, "Assistance"): completion of labels, citations, environments
- * and files; spell checking; images by drag and paste; tables pasted from a spreadsheet; Ctrl-L
- * and typewriter mode; Tidy Table.
+ * and files; spell checking; images by drag and paste; tables pasted from a spreadsheet; formatted
+ * text pasted as LaTeX; Ctrl-L and typewriter mode; Tidy Table.
  *
  * `assistExtensions` is what every editor state gets whatever its host (completion with the
  * project's data when there is some, typewriter mode's machinery). Ctrl-L, the recentre on a
@@ -17,11 +17,14 @@ import type { CompletionData } from '../completion.ts';
 import { tidyTableCommand } from './commands.ts';
 import { assistCompletion, type AssistData } from './completion.ts';
 import { imageHandlers, type ImageHost, type ImageNotice } from './images.ts';
-import { pastePlainCommand, pasteTableCommand, tablePasting, type PackageAdded, type TableHost } from './paste-table.ts';
+import { pasteLatexCommand, richPasting, type RichHost } from './paste-rich.ts';
+import { pastePlainCommand, pasteTableCommand, tablePasting, type PackageAdded } from './paste-table.ts';
 import { ProjectIndex, type IndexApi, type OpenBuffer } from './project-index.ts';
 import { forgetVerdicts, markedWords, spellcheckOn, spelling, type SpellChecker, type SpellChoice } from './spelling.ts';
 import { recenter, typewriter, typewriterCompartment, typewriterExtension } from './typewriter.ts';
 import type { Names } from '@texforge/protocol';
+import { BibProject, bibProjectHost } from '../bib/project.ts';
+import { parseFieldOrder } from '../bib/tidy.ts';
 
 export { recenter } from './typewriter.ts';
 export { tidyTableCommand, tidyTableSpec } from './commands.ts';
@@ -52,20 +55,22 @@ export const ASSIST_EDITOR_COMMANDS: Record<string, (view: EditorView) => boolea
   'edit.paste-table': pasteTableCommand,
   'insert.table-from-clipboard': pasteTableCommand,
   'edit.paste-plain': pastePlainCommand,
+  // formatted text as LaTeX (paste-rich.ts)
+  'edit.paste-latex': pasteLatexCommand,
 };
 
 // ---------------------------------------------------------------- the pane's part
 
 /** The parts of `window.texforge` assistance uses (shared/assist-api.ts in the app), structurally. */
 export interface AssistApi extends IndexApi {
-  settings?: { get(): Promise<{ editor: AssistSettings }> };
+  settings?: { get(): Promise<{ editor: AssistSettings; bib?: BibSettings }> };
   assist?: IndexApi['assist'] & {
     describeDrop(paths: string[]): Promise<Array<{ path: string; ref: string | null; reason?: string }>>;
     saveImage(bytes: Uint8Array, options: { type: string; folder: string | null }): Promise<{ file: string; ref: string } | { error: string }>;
     reveal(file: string): Promise<boolean>;
     pathForFile(file: File): string;
     platform?: string;
-    /** The clipboard's text and HTML (Paste as Table, Paste and Match Style). */
+    /** The clipboard's text and HTML (Paste as Table, Paste as LaTeX, Paste and Match Style). */
     clipboard?(): Promise<{ text: string; html: string }>;
   };
   spelling?: {
@@ -81,6 +86,17 @@ interface AssistSettings {
   typewriter?: boolean;
   /** A table pasted from a spreadsheet becomes LaTeX (paste-table.ts); absent: on. */
   pasteTables?: boolean;
+  /** Formatted text pasted (Word, Google Docs, Pages, a web page) becomes LaTeX (paste-rich.ts); absent: on. */
+  pasteRichText?: boolean;
+}
+
+/** The `bib.*` settings (bib/write.ts): Tidy's field order, pasted entries laid out, the key patterns. */
+interface BibSettings {
+  fieldOrder?: string;
+  layOutPastes?: boolean;
+  keyPattern?: string;
+  keyPatternTwoAuthors?: string;
+  keyPatternManyAuthors?: string;
 }
 
 export interface AssistHost {
@@ -107,6 +123,8 @@ export interface AssistProbe {
   typewriter(): boolean;
   /** Paste converts tables by itself (`editor.pasteTables`). */
   pasteTables(): boolean;
+  /** Paste converts formatted text by itself (`editor.pasteRichText`). */
+  pasteRichText(): boolean;
   /** Where the cursor's row is in the pane: 0 top, 0.5 middle, 1 bottom. */
   cursorPlace(): number;
   bibs(): Promise<{ count: number; problems: string[] }>;
@@ -122,21 +140,32 @@ export interface AssistProbe {
 
 export class EditorAssist {
   readonly index: ProjectIndex;
+  /** The project's `.bib` files, for writing in one (bib/project.ts). */
+  readonly bib: BibProject;
   readonly #api: AssistApi | undefined;
   readonly #host: AssistHost;
   #spell = false;
   #typewriter = false;
   #pasteTables = true;
+  #pasteRichText = true;
   #unsubscribe: Array<() => void> = [];
   #view: EditorView | null = null;
   readonly #checker: SpellChecker | null;
   readonly #images: ImageHost | null;
-  readonly #tables: TableHost;
+  /** Paste as Table's host and Paste as LaTeX's. */
+  readonly #tables: RichHost;
 
   constructor(api: AssistApi | undefined, host: AssistHost) {
     this.#api = api;
     this.#host = host;
     this.index = new ProjectIndex(api ?? {}, () => host.buffers());
+    this.bib = new BibProject({
+      api: api ?? {},
+      buffers: () => host.buffers(),
+      packages: async () => (await this.index.environments()).packages,
+      named: () => this.index.current(),
+      file: () => host.file?.() ?? null,
+    });
     const sp = api?.spelling;
     this.#checker = sp ? { misspelt: (w) => sp.misspelt([...w]), suggestions: (w) => sp.suggestions(w), menu: (r) => sp.menu(r) } : null;
     const a = api?.assist;
@@ -150,10 +179,26 @@ export class EditorAssist {
           revealLabel: a.platform === 'darwin' ? 'Reveal in Finder' : a.platform === 'win32' ? 'Show in Explorer' : 'Show in Folder',
         }
       : null;
+    const bufferOf = (file: string | null): string | null => {
+      if (file === null) return null;
+      for (const b of host.buffers()) if (b.file === file) return b.doc.toString();
+      return null;
+    };
     this.#tables = {
       auto: () => this.#pasteTables,
+      richAuto: () => this.#pasteRichText,
       file: () => host.file?.() ?? null,
       main: () => host.main?.() ?? null,
+      defined: (name) => (this.#names ? this.#names.names.some((n) => n.name === name && n.kind === 'command') : null),
+      mainText: () => {
+        const main = host.main?.() ?? null;
+        return main !== null && main !== (host.file?.() ?? null) ? bufferOf(main) : null;
+      },
+      labelTaken: (label) => {
+        const file = host.file?.() ?? null;
+        for (const b of host.buffers()) if (b.file !== file && b.doc.toString().includes(`\\label{${label}}`)) return true;
+        return false;
+      },
       ...(host.addPackage ? { addPackage: (pkg: string) => host.addPackage!(pkg) } : {}),
       ...(a?.clipboard ? { clipboard: () => a.clipboard!() } : {}),
       notify: (n) => this.#host.notify?.(n),
@@ -191,7 +236,10 @@ export class EditorAssist {
       spellCompartment.of(spellcheckOn.of(this.#spell)),
       imageHandlers(() => this.#images),
       tablePasting(() => (this.#api ? this.#tables : null)),
+      // after Paste as Table's handler, which takes a table alone
+      richPasting(() => (this.#api ? this.#tables : null)),
       assistNotifier.of((n) => this.#host.notify?.(n)),
+      bibProjectHost.of(this.bib),
     ];
   }
 
@@ -219,6 +267,7 @@ export class EditorAssist {
       spellcheck: () => this.#spell,
       typewriter: () => this.#typewriter,
       pasteTables: () => this.#pasteTables,
+      pasteRichText: () => this.#pasteRichText,
       cursorPlace: () => {
         const v = this.#view;
         if (!v) return -1;
@@ -255,11 +304,15 @@ export class EditorAssist {
   async #loadSettings(): Promise<void> {
     const api = this.#api;
     if (!api) return;
-    const apply = (s: { editor: AssistSettings } | null): void => {
+    const apply = (s: { editor: AssistSettings; bib?: BibSettings } | null): void => {
       if (!s) return;
+      this.bib.fieldOrder = parseFieldOrder(s.bib?.fieldOrder);
+      this.bib.layOutPastes = s.bib?.layOutPastes !== false;
+      this.bib.keyPatterns = s.bib ? { keyPattern: s.bib.keyPattern, keyPatternTwoAuthors: s.bib.keyPatternTwoAuthors, keyPatternManyAuthors: s.bib.keyPatternManyAuthors } : undefined;
       this.setSpellcheck(s.editor.spellcheck === true);
       this.setTypewriter(s.editor.typewriter === true);
       this.#pasteTables = s.editor.pasteTables !== false;
+      this.#pasteRichText = s.editor.pasteRichText !== false;
     };
     const off = api.on?.('settings', ((s: { editor: AssistSettings }) => apply(s)) as (payload: unknown) => void);
     if (off) this.#unsubscribe.push(off);

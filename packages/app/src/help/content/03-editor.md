@@ -35,7 +35,8 @@ A list of suggestions opens by itself where it helps, and nowhere else, so Retur
 - **After `\cite{`** and every natbib and biblatex citation command, and after a comma inside one: the entries of the bibliography the document names, with key, authors, year and title. Typing matches any of these, accents ignored, so an entry can be found by an author or a word of its title. The `.bib` file may be outside the project; it is read in the background, so even a very large bibliography never holds up a keystroke, and an entry added in another program is offered a moment later. For a fuller search of the bibliography, see [Searching the bibliography](#bibliography-search).
 - **After `\begin{`**: LaTeX’s environments, those of the packages the document loads that TeXforge knows, and those the document defines and uses; once the document has been typeset, every environment its preamble defines, its packages’ included. Choosing one writes its `\end` too. After `\end{`: the environments still open, innermost first.
 - **File names** of the project in `\input`, `\include`, `\includegraphics` and the bibliography commands.
-- **Command names** only when you ask, with ⌃Space: LaTeX’s commands and the ones the document defines; once the document has been typeset, every command its preamble defines too, its own and its packages’, even of packages TeXforge knows nothing of. The document’s own commands come first, then its packages’, then the ones it uses most. Beside each, its arguments as far as they are known (`[x]{}`: an optional argument whose default is `x`, then one to be given), read from its definition: `\newcommand`’s count and optional first argument, or the argument specification of `\NewDocumentCommand`. Choosing a command writes a field for each argument to be given; Tab goes to the next. LaTeX’s internal names, those with `@`, `_` or `:`, are offered only once you have typed one of these characters.
+- **In a `.bib` file:** entry types after `@`, field names, and in a value the names, journals and other values the project’s `.bib` files already have ([Writing entries](#writing-entries)).
+- **Command names** only when you ask, with ⌃Space: LaTeX’s commands and the ones the document defines; once the document has been typeset, every command its preamble defines too, its own and its packages’, even of packages TeXforge knows nothing of. The document’s own commands come first, then its packages’, then the ones it uses most. Beside each, its arguments as far as they are known (`[x]{}`: an optional argument whose default is `x`, then one to be given), read from its definition: `\newcommand`’s count and optional first argument, or the argument specification of `\NewDocumentCommand`. Choosing a command writes a field for each argument to be given; Tab or Return goes to the next. LaTeX’s internal names, those with `@`, `_` or `:`, are offered only once you have typed one of these characters.
 
 Before the document is first typeset, or when its preamble does not typeset, the commands and environments offered are LaTeX’s, those of the packages TeXforge knows and those the document defines. A change to the preamble brings a new list a moment after it has been typeset; nothing waits for it.
 
@@ -65,7 +66,7 @@ Right-click a marked word for suggestions, **Learn Spelling** and **Ignore Spell
 
 **Paste** a picture, a screenshot say, and TeXforge saves it as a PNG file in the first folder of the document’s `\graphicspath`, or else in a `figures` folder beside the main file, named for the date and time (it never overwrites a file), and inserts the same figure. A notice names the file and offers to show it in the Finder. Undo takes back the text and leaves the file.
 
-Cells copied in a spreadsheet are pasted as a table ([Tables from a spreadsheet](#tables-from-a-spreadsheet)).
+Cells copied in a spreadsheet are pasted as a table ([Tables from a spreadsheet](#tables-from-a-spreadsheet)), and text copied in Word, Google Docs, Pages or a web page as LaTeX ([Text from Word or a web page](#formatted-text)).
 
 ## Centring the line, and typewriter mode {#typewriter-mode}
 
@@ -123,7 +124,7 @@ Besides the menus’ keys ([Keyboard shortcuts](#shortcuts)), the editor has its
 | ⌥⌘[, ⌥⌘] | Fold, unfold. ⌃⌥[ and ⌃⌥] fold and unfold everything. |
 | ⌥⌘G | Go to a line, as [Go to Line…](#go-to-line) does. |
 | ⌃Space | Complete a command name. |
-| Tab, ⇧Tab | Re-indent the line, as AUCTeX does ([Tab re-indents](#tab-reindents)); ⇧Tab indents less. Between the fields of an insertion they move from field to field ([Inserting LaTeX](#inserting)). |
+| Tab, ⇧Tab | Re-indent the line, as AUCTeX does ([Tab re-indents](#tab-reindents)); ⇧Tab indents less. Between the fields of an insertion they move from field to field, and Return does what Tab does ([Inserting LaTeX](#inserting)). |
 | ⌘Z, ⇧⌘Z | Undo, redo. A keystroke and the rewrap it caused are one step. |
 
 The Mac’s Emacs-style keys (⌃A, ⌃E, ⌃K and the others) work in the editor as in other Mac programs.

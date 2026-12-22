@@ -16,7 +16,7 @@ The Insert menu holds the constructs you would otherwise type:
 - **Files:** `\input` and `\include`, from a file picker.
 - **Symbol:** the palette’s symbols again, in a submenu for each of its tabs, so the Help menu’s search finds a symbol by its name.
 
-An insertion wraps what is selected: select a word and choose Bold, and it becomes `\textbf{word}`. With nothing selected, the cursor lands in the first of the construct’s fields, the places still to be filled in. Fields are shown as olive pills: a pill holds a suggestion when the construct has one, such as the limits of an integral, and is empty otherwise. The current field is the darker pill, and typing replaces what it holds. Tab and ⇧Tab move between fields; Esc, or moving the cursor out of the current field, leaves them, and the pills go. While a field is still empty or holds its suggestion, the errors TeX finds in the unfinished construct are not marked (an empty Display Mathematics, `\[` and `\]` around an empty line, is a paragraph in a display to TeX); if you leave the fields with one unfilled, they show.
+An insertion wraps what is selected: select a word and choose Bold, and it becomes `\textbf{word}`. With nothing selected, the cursor lands in the first of the construct’s fields, the places still to be filled in. Fields are shown as olive pills: a pill holds a suggestion when the construct has one, such as the limits of an integral, and is empty otherwise. The current field is the darker pill, and typing replaces what it holds. Tab and ⇧Tab move between fields. Return does what Tab does: it keeps what you typed and goes to the next field, or, after the last, ends the insertion (when the completion list is open, Return first takes the item chosen); ⇧Return makes a new line inside the field. Esc, or moving the cursor out of the current field, leaves them, and the pills go. While a field is still empty or holds its suggestion, the errors TeX finds in the unfinished construct are not marked (an empty Display Mathematics, `\[` and `\]` around an empty line, is a paragraph in a display to TeX); if you leave the fields with one unfilled, they show.
 
 ![An integral just inserted in a display. Its limits, the integrand and the variable are fields; the first, `a`, is the current one.](fields)
 
@@ -72,6 +72,41 @@ The table is one step of Undo. The notice after it offers **Paste as Text**, whi
 Text that is only separated by tabs, as a spreadsheet copies it, is a table when it has at least two rows and two columns and every row has the same number of tabs. Comma-separated text, a CSV file opened in a text editor say, becomes a table only through [[Edit → Paste as Table]], which takes semicolon-separated text too, and anything else on the clipboard with the shape of a table.
 
 To paste text by default, turn off **Settings → Editor → Paste spreadsheet cells as tables** ([[TeXforge → Settings…]]; `"pasteTables": false` in the `"editor"` section of the [settings file](#settings)). [[Edit → Paste as Table]] still makes a table.
+
+## Text from Word or a web page {#formatted-text}
+
+Copy text in Word, Google Docs, Pages, TextEdit, LibreOffice or a web page and paste it into a LaTeX source: TeXforge writes it as LaTeX.
+
+```
+\section{Field notes}
+
+Plain, \textbf{bold}, \emph{italic}, x\textsuperscript{2} and
+CO\textsubscript{2}. ``Quoted'' --- said they\ldots{} 3--4
+times\footnote{Counted at \emph{dawn}.}. See the
+\href{https://example.com/survey}{survey page}.
+
+\begin{itemize}
+\item Meadow
+\item Wood
+\end{itemize}
+```
+
+- **Text:** italic becomes `\emph`, bold `\textbf`, small capitals `\textsc`, superscript and subscript `\textsuperscript` and `\textsubscript`, a monospaced font `\texttt`. Underlining becomes `\emph` as well, since LaTeX’s `\underline` does not break across lines.
+- **Notes:** footnotes and endnotes become `\footnote` at their reference: Word’s, Google Docs’, LibreOffice’s, and a web page’s numbered notes when their list was copied too.
+- **Characters:** curly quotes become ``` `` ``` and `''` (single ones `` ` `` and `'`), the en and em dashes `--` and `---`, the ellipsis `\ldots{}`, a no-break space `~`. LaTeX’s special characters (`& % $ # _ { } ~ ^ \`) are escaped. Accented letters and other alphabets are kept as they are.
+- **Paragraphs, lists, quotations:** paragraphs are separated by blank lines and laid out as [hard wrap](#hard-wrap-modes) lays out text, at the indentation of the line you paste on. Lists become `itemize`, `enumerate` or `description`, nested as they were; a quotation becomes `quote`, preformatted text `verbatim`.
+- **Headings** become `\section`, `\subsection` and so on, starting at the level of the section the cursor is in: pasted after a `\subsection`, the first heading is a `\subsection`; after a `\chapter`, a `\section`. A number typed into a heading is dropped, since LaTeX numbers its own. Inside an environment, or deeper than `\subparagraph`, a heading is a bold paragraph.
+- **Links** become `\href{…}{…}`, or `\url{…}` when the text is the address. They need the hyperref package: the notice says so when the document does not load it.
+- **Tables** become booktabs tables, as in [Tables from a spreadsheet](#tables-from-a-spreadsheet), with Word’s caption above or below one as its `\caption`.
+- **Left out:** pictures, equations, comments and tracked changes (insertions are kept and deletions dropped, as if accepted). Word’s equations have no LaTeX to give; a web page’s formulas that carry their TeX, as Wikipedia’s and KaTeX’s do, are kept. The notice says what was left out.
+
+Where you paste decides how much is written. In a command’s argument (`\emph{…}`, `\caption{…}`) or a table’s cell, the text is one line, without paragraphs. In mathematics, verbatim text, a comment or the preamble, the paste is ordinary text.
+
+![Text from a word processor pasted as LaTeX: a heading, emphasis, a footnote and a list, with the notice saying what was made.](paste-rich)
+
+The conversion is one step of Undo. The notice after it says what was made and offers **Paste as Text**, which puts the clipboard’s text in its place as an ordinary paste would have. When only characters change (curly quotes, a `%`), there is no notice. Text copied from a program’s code, every character in a monospaced font, and text that is LaTeX already are pasted as they are. [[Edit → Paste as LaTeX]] converts whatever the clipboard holds, plain text too; [[Edit → Paste and Match Style]] always pastes text.
+
+To paste text by default, turn off **Settings → Editor → Paste formatted text as LaTeX** ([[TeXforge → Settings…]]; `"pasteRichText": false` in the `"editor"` section of the [settings file](#settings)). [[Edit → Paste as LaTeX]] still converts.
 
 ## The toolbar {#the-toolbar}
 

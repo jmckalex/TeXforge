@@ -17,6 +17,7 @@ By default a project reads what TeX Live would let it read from the command line
 - The side bar lists a linked file, and the contents of a linked folder, with a small arrow. The editor opens them, and saving writes to the file the link points to, leaving the link as it is.
 - When a file outside the project that the document reads is changed by another program, the pages are brought up to date.
 - Find in Project neither searches nor changes files outside the project.
+- A `.bib` file in the project that is a link to a `.bib` file outside it is still a file outside the project for Find in Project, Rename and Add Entry. Your setting **Treat linked bibliographies as part of the project** (off at first) lets them search and change it as one of the project’s own files, writing to the file the link points to ([A linked bibliography](#bib-linked)). A project cannot turn it on, and it does nothing in the confined mode below.
 - Reading is all: what TeX writes is kept in memory.
 
 ## Confining projects to their folders {#confining-projects}
@@ -41,7 +42,7 @@ A program installed on your computer is different: it runs with your permissions
 ## The window and the network {#the-window-and-the-network}
 
 - The window is sandboxed, has no access to Node.js, and loads nothing but TeXforge’s own pages. The symbol palette and this help are windows of the same kind.
-- TeXforge collects nothing about you: no telemetry, no analytics. The one request it makes by itself asks GitHub whether a newer version is out ([Updates](#updates)), and you can turn it off. On a Mac it downloads a newer version only when you press **Download and Open**. On a Mac, spelling uses the Mac’s own checker. On Windows and Linux the checker is Chromium’s, and its dictionary comes from Google: it is downloaded when you turn spelling on (it is off at first), once for each language, and nothing is asked for while spelling is off.
+- TeXforge collects nothing about you: no telemetry, no analytics. The one request it makes by itself asks GitHub whether a newer version is out ([Updates](#updates)), and you can turn it off. [[Insert → References → Add Entry from DOI or arXiv…]] sends a DOI or an arXiv ID you give it, and nothing else, to `doi.org` or arXiv, only when you press Fetch ([Adding an entry from a DOI or arXiv ID](#bib-doi)). On a Mac it downloads a newer version only when you press **Download and Open**. On a Mac, spelling uses the Mac’s own checker. On Windows and Linux the checker is Chromium’s, and its dictionary comes from Google: it is downloaded when you turn spelling on (it is off at first), once for each language, and nothing is asked for while spelling is off.
 - [[Help → Report a Problem…]] sends nothing itself. It shows you a report (versions, the TeX installation, the engine, shell escape, the messages of the errors shown; not your document’s text or its log, and not the names of your project’s folder and files unless you tick the box) for you to copy, or to open as a new GitHub issue in your browser, which you submit yourself ([Reporting a problem](#reporting-a-problem)).
 - The preview draws the PDF objects the engine made; a PDF cannot run code in it.
 - A link to a web address in your document never opens by itself: a click asks first.

@@ -4,11 +4,13 @@ Your own preferences are kept in TeXforge’s settings file, `settings.json`, in
 
 ## The Settings window {#settings-window}
 
-[[TeXforge → Settings…]] (on Windows and Linux, Help → Settings…) opens the Settings window: the settings in the table below, by section (Editor, Wrapping, Window, Snippets and Scripts, Saved Typesetting, General), each with what it does. All but `tree.choice`, which changes nothing yet, and your keys for commands, which the Keyboard Shortcuts page changes ([Changing a key](#changing-a-key)).
+[[TeXforge → Settings…]] (on Windows and Linux, Help → Settings…) opens the Settings window: the settings in the table below, by section (Editor, Wrapping, Window, Snippets and Scripts, Notes, Bibliography Files, Saved Typesetting, General), each with what it does. All but `tree.choice`, which changes nothing yet, and your keys for commands, which the Keyboard Shortcuts page changes ([Changing a key](#changing-a-key)).
+
+The sections are listed down the left of the window, and the one chosen is shown beside them, from its top, alone. Click a section’s name, or press Tab to reach the list and the Up and Down arrows to move through it. The window opens at the section you were last looking at; the first time after TeXforge starts, at Editor.
 
 ![The Settings window](settings)
 
-A change applies at once, in every window, and is written to `settings.json`; there is nothing to confirm. A value that is not valid, such as a font size of 99, is not saved: the field is marked, with the reason beside it, until you mend it, and Escape gives back the value saved. When the settings change while the window is open (from a menu, or in the file by hand), the window shows the new values. **Open settings.json** opens the file itself.
+A change applies at once, in every window, and is written to `settings.json`; there is nothing to confirm. A value that is not valid, such as a font size of 99, is not saved: the field is marked, with the reason beside it, until you mend it, and Escape gives back the value saved. While you look at another section, a red dot beside the section’s name says it still holds a value not saved; an amber dot, that `settings.json` has a value there TeXforge cannot use. When the settings change while the window is open (from a menu, or in the file by hand), the window shows the new values. **Open settings.json** opens the file itself.
 
 ## The settings file {#the-settings-file}
 

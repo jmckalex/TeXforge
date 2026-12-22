@@ -50,6 +50,7 @@ describe('describeStatus', () => {
 
   it('names failures plainly', () => {
     expect(describeStatus(st('failed', { detail: 'no TeX distribution' }))).toMatchObject({ text: 'No TeX installation found', tone: 'error' });
+    expect(describeStatus(st('failed', { detail: 'no TeX Live' }))).toMatchObject({ text: 'No TeX installation found', tone: 'error' });
     expect(describeStatus(st('failed', { detail: 'lualatex is not available yet (M9)' })).text).toBe('LuaLaTeX preview is not available yet');
     expect(describeStatus(st('failed', { detail: 'fatal error' })).text).toBe('Stopped by an error');
     expect(describeStatus(st('failed', { detail: 'Emergency stop' })).text).toBe('Stopped: Emergency stop');

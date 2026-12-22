@@ -25,6 +25,7 @@ export const toggleHorizontalLock = withTools((t) => t.toggleHorizontalLock());
 export const toggleInspector = withTools((t) => t.toggleInspector());
 export const toggleGitMarks = withTools((t) => t.toggleGitMarks());
 export const wordCount = withTools((t) => t.showWordCount());
+export const showNotes = withTools((t) => t.openNotes());
 
 export const PROJECT_TOOLS_WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'find.in-project': findInProject,
@@ -38,4 +39,5 @@ export const PROJECT_TOOLS_WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'view.session-inspector': toggleInspector,
   'view.git-marks': toggleGitMarks,
   'tools.word-count': wordCount,
+  'view.notes': showNotes,
 };

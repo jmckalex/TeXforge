@@ -13,7 +13,7 @@ Keys marked *yes* can be changed on the [[Help → Keyboard Shortcuts]] page, an
 | ⌘-click | on a page | Go to the source line that made it ([Page to source](#page-to-source)). |
 | ⌘[, ⌘] | in the preview | Back and Forward through the links you followed. |
 | ⌃ and scroll, or a pinch | in the preview | Zoom around the pointer. |
-| Tab, ⇧Tab | in an insertion | Next and previous field; Esc leaves them. |
+| Tab, ⇧Tab | in an insertion | Next and previous field; Esc leaves them. Return does what Tab does; ⇧Return makes a new line in the field. |
 | ⌃Space | in the editor | Complete a command name. |
 | Home, End | in the editor | Scroll to the top or the bottom ([Keys of the editor](#editor-keys)). |
 | Return | in the file list | Rename the selected file or folder ([Renaming](#managing-files)). |

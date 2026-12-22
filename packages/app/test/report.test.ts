@@ -133,6 +133,11 @@ describe('the details', () => {
     expect(d).toContain('- Typesetter: up, started again 2 times');
   });
 
+  test('MiKTeX: its version, installation root, setup and how it was found', () => {
+    const d = reportDetails(facts({ tex: { kind: 'miktex', version: '26.5', root: `${HOME}/AppData/Local/Programs/MiKTeX`, shared: false, foundBy: 'path' } }), { names: false });
+    expect(d).toContain('- TeX: MiKTeX 26.5, ~/AppData/Local/Programs/MiKTeX, per-user, found by path');
+  });
+
   test('errors: each distinct message once, cut to a line, at most a fixed number', () => {
     const errors = Array.from({ length: REPORT_ERRORS_MAX + 5 }, (_, i) => `Error number ${i}\n  with a second line`);
     const d = reportDetails(facts({ session: { ...facts().session!, errors } }), { names: false });

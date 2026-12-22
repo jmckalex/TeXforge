@@ -16,9 +16,11 @@ describe.skipIf(!findTree())('when pdfTeX stops', () => {
     expect(items).toHaveLength(1);
     const d = items[0]!;
     expect(d).toMatchObject({ severity: 'error', kind: 'tex', message: './bad.jpg: reading JPEG image failed (no marker found)', file: 'main.tex', line: 8, fatal: true, page: 1 });
-    expect(d.help).toMatch(/^Last lines of the terminal:\n/);
-    expect(d.help).toContain('!pdfTeX error: /bin/pdftex (file ./bad.jpg): reading JPEG image failed (no marker found)');
-    expect(d.help!.split('\n').length).toBeLessThanOrEqual(16);
+    // the end of the terminal apart from the help (the hover shows the message and help only)
+    expect(d.help).toBeUndefined();
+    expect(d.terminal).toMatch(/^Last lines of the terminal:\n/);
+    expect(d.terminal).toContain('!pdfTeX error: /bin/pdftex (file ./bad.jpg): reading JPEG image failed (no marker found)');
+    expect(d.terminal!.split('\n').length).toBeLessThanOrEqual(16);
     expect(r.status()).toMatchObject({ phase: 'failed', detail: 'pdfTeX stopped: ./bad.jpg: reading JPEG image failed (no marker found)' });
 
     // The logs: the index, the engine log (with the note: its end was never written), the
@@ -75,8 +77,9 @@ Second \\x.
     const items = r.diagnostics();
     const stop = items.at(-1)!;
     expect(stop).toMatchObject({ kind: 'tex', message: 'TeX capacity exceeded, sorry [input stack size=10000]', file: 'main.tex', line: 8, fatal: true });
-    expect(stop.help).toMatch(/^If you really absolutely need more capacity,\nyou can ask a wizard to enlarge me\.\n\nLast lines of the terminal:\n/);
-    expect(stop.help).toContain('l.8 Second \\x');
+    expect(stop.help).toBe('If you really absolutely need more capacity,\nyou can ask a wizard to enlarge me.');
+    expect(stop.terminal).toMatch(/^Last lines of the terminal:\n/);
+    expect(stop.terminal).toContain('l.8 Second \\x');
     expect(items.filter((x) => x.fatal)).toHaveLength(1);
     expect(r.status()).toMatchObject({ phase: 'failed', detail: 'pdfTeX stopped: TeX capacity exceeded, sorry [input stack size=10000]' });
     // Places: each in the engine log (TeX closed it), at the line that starts with its text.
@@ -164,7 +167,7 @@ First.
     const stop = r.diagnostics().at(-1)!;
     expect(stop).toMatchObject({ kind: 'internal', fatal: true, file: 'main.tex', line: 5 });
     expect(stop.message).toMatch(/^the document seems to be in an endless loop/);
-    expect(stop.help).toMatch(/^Last lines of the terminal:\n/);
+    expect(stop.terminal).toMatch(/^Last lines of the terminal:\n/);
     expect(r.status().detail).toBe('stopped: the document seems to be in an endless loop');
     r.session.dispose();
   });

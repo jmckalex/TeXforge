@@ -35,7 +35,7 @@ describe.skipIf(!haveLuaEngine || !haveLuaReference)('0015: who asked for a size
     await ensureLuaVar();
   }, LUA_LOCK_WAIT_MS);
 
-  test('LuaLaTeX’s lookups of chap (chap, then chap.tex) are digits; lfs.attributes called directly is full', async () => {
+  test('LuaLaTeX’s lookups of chap (chap, then chap.tex) are digits; lfs.attributes called directly is a stat of the size (0061)', async () => {
     const dfs = newLuaFs({ 'doc.tex': DOC, 'chap.tex': 'Hello.\n' });
     const seen: { r: SizeRequest | null; v: SizeVerdict }[] = [];
     const e = await newLuaEngine(dfs, { onSizeRequest: (text, v) => seen.push({ r: parseSizeRequest(text), v }) });
@@ -52,14 +52,14 @@ describe.skipIf(!haveLuaEngine || !haveLuaReference)('0015: who asked for a size
     const asked = seen.filter((s) => s.r?.found.endsWith('chap.tex')).map((s) => `${s.r?.asked}:${s.v}`);
     expect(asked).toEqual(['chap:1', 'chap.tex:2', 'chap:1', 'chap.tex:2', ':0']);
     const chap = dfs.stats.filter((s) => s.path === '/p/chap.tex' && s.reason !== 'probe').map((s) => s.reason);
-    expect(chap).toEqual(['digits', 'digits', 'digits', 'digits', 'full']);
+    expect(chap).toEqual(['digits', 'digits', 'digits', 'digits', 'size']);
     const others = seen.filter((s) => s.r && /\.(cls|clo|sty|def)$/.test(s.r.asked));
     expect(others.length).toBeGreaterThan(2);
     expect(others.every((s) => s.v === 1)).toBe(true);
     gcNow();
   }, 600_000);
 
-  test('no narrowing while \\tracingmacros is positive; tex.show_context() after a lookup stats it again, in full', async () => {
+  test('no narrowing while \\tracingmacros is positive; tex.show_context() after a lookup stats it again, for its size', async () => {
     // As in size-asker.test.ts: chap's lookups are traced (the log shows #2<-7), so full;
     // other's are narrowed. third's lookup is narrowed, then tex.show_context() runs in the same
     // \edef, before any command: the engine stats third.tex again, in full, before it prints.
@@ -78,9 +78,9 @@ describe.skipIf(!haveLuaEngine || !haveLuaReference)('0015: who asked for a size
     expect(e.finish()).toBe(1);   // tracing to the log only: history is warning_issued
     expect(new TextDecoder().decode(dfs.contents('/p').get('doc.log'))).toMatch(/^#2<-7$/m);
     const reasons = (f: string) => dfs.stats.filter((s) => s.path === `/p/${f}` && s.reason !== 'probe').map((s) => s.reason);
-    expect(reasons('chap.tex')).toEqual(['full', 'full', 'full', 'full']);
+    expect(reasons('chap.tex')).toEqual(['size', 'size', 'size', 'size']);
     expect(reasons('other.tex')).toEqual(['digits', 'digits', 'digits', 'digits']);
-    expect(reasons('third.tex')).toEqual(['digits', 'digits', 'full', 'full']);
+    expect(reasons('third.tex')).toEqual(['digits', 'digits', 'size', 'size']);
     const asked = seen.map((s) => `${s.r?.asked}:${s.v}`).filter((s) => /^(chap|other|third)/.test(s));
     expect(asked).toEqual(['other:1', 'other.tex:2', 'other:1', 'other.tex:2', 'third:1', 'third.tex:2']);
     gcNow();

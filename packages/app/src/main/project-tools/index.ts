@@ -19,15 +19,16 @@ import { SEARCH_LIMITS, type ExpectedMatch, type ReplaceRequest, type SearchOpti
 import { PROJECT_TOOLS_INVOKE, type GitHeadReply, type LastPages, type ReplaceReply, type SessionView, type UndoReplaceReply } from '../../shared/project-tools-api.ts';
 import { listProjectFiles, normalizeFileId } from '../files.ts';
 import { LastPagesStore } from '../last-pages.ts';
+import { linkedOutsideBib } from '../linked-bib.ts';
 import { holdQuit } from '../quit-hold.ts';
 import { checkRelative, isWithin } from '../paths.ts';
 import { realPathOf } from '../outside.ts';
 import { setMenuView } from '../registry-menu.ts';
-import type { UserSettingsStore } from '../settings.ts';
+import { editsLinkedBibs, type UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
 import { GitHost } from './git-host.ts';
 import { readInput } from './read-input.ts';
-import { replaceInFile, undoReplace, type ReplaceDone } from './replace.ts';
+import { replaceInFile, undoReplace, type LinkedBib, type ReplaceDone } from './replace.ts';
 import { emptyResponse, SearchHost } from './search-host.ts';
 import { existingSessionView, sanitizeViewState, ViewStateStore } from './view-state.ts';
 
@@ -126,17 +127,24 @@ export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): voi
     ipcMain.handle(channel, async (event, ...args: unknown[]) => fn(sender(event), ...args));
   };
   const readsOutside = (): boolean => settings.get().outsideFiles !== 'ask';
+  // the user's bib.treatLinkedAsProject: a .bib link in the project to a .bib file outside it is the
+  // project's own for search and replace (linked-bib.ts decides, from real paths, each time)
+  const linkedBib = (root: string): LinkedBib | undefined => (editsLinkedBibs(settings.get()) ? (rel) => linkedOutsideBib(root, rel) : undefined);
 
   handle(PROJECT_TOOLS_INVOKE.search, async (record, raw): Promise<SearchResponse> => {
     const root = rootOf(record);
     const req = searchRequest(raw);
     if (req.options.query === '') return emptyResponse(true);
     const listing = await listProjectFiles(root, SEARCH_LIMITS.maxFiles);
-    const files = listing.map((f) => {
-      // a file through a link, or in a linked folder: is its real path outside the project?
-      const outside = (f.link === true || f.via !== undefined) && !isWithin(root, realPathOf(path.join(root, ...f.path.split('/'))));
-      return { path: f.path, size: f.size, outside };
-    });
+    const linked = linkedBib(root);
+    const files = await Promise.all(
+      listing.map(async (f) => {
+        // a file through a link, or in a linked folder: is its real path outside the project?
+        let outside = (f.link === true || f.via !== undefined) && !isWithin(root, realPathOf(path.join(root, ...f.path.split('/'))));
+        if (outside && linked && f.link === true && f.via === undefined && (await linked(f.path)) !== null) outside = false;
+        return { path: f.path, size: f.size, outside };
+      }),
+    );
     const response = await searches.search(record.id, { root, files, options: req.options, ...(req.replace !== undefined ? { replace: req.replace } : {}), buffers: req.buffers, readsOutside: readsOutside() });
     return { ...response, readsOutside: readsOutside() };
   });
@@ -146,11 +154,16 @@ export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): voi
   handle(PROJECT_TOOLS_INVOKE.replace, async (record, raw): Promise<ReplaceReply> => {
     const root = rootOf(record);
     const req = replaceRequest(raw);
-    const reply = await replaceInFile(root, req, (d) => {
-      const m = undo.get(record.id) ?? new Map<string, ReplaceDone>();
-      m.set(`${root}\0${d.path}`, d);
-      undo.set(record.id, m);
-    });
+    const reply = await replaceInFile(
+      root,
+      req,
+      (d) => {
+        const m = undo.get(record.id) ?? new Map<string, ReplaceDone>();
+        m.set(`${root}\0${d.path}`, d);
+        undo.set(record.id, m);
+      },
+      linkedBib(root),
+    );
     if (reply.ok) record.watcher?.ownWrite(reply.path, reply.stamp);
     return reply;
   });
@@ -160,7 +173,7 @@ export function registerProjectTools(ctx: ProjectToolsContext): { dispose(): voi
     const rel = relPath(raw);
     const d = undo.get(record.id)?.get(`${root}\0${rel}`);
     if (!d) return { path: rel, ok: false, message: `nothing to undo in ${rel}` };
-    const reply = await undoReplace(root, d);
+    const reply = await undoReplace(root, d, linkedBib(root));
     if (reply.ok) {
       undo.get(record.id)?.delete(`${root}\0${rel}`);
       record.watcher?.ownWrite(rel, reply.stamp);

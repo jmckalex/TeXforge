@@ -1,6 +1,7 @@
 /**
  * The project tools in the window (handover/project-tools.md): Find in Project, the preview's
- * fit, spread and thumbnails remembered per project, change marks from git, the word count.
+ * fit, spread and thumbnails remembered per project, change marks from git, the word count, the
+ * Notes panel.
  *
  * A guest of the shell, as extras.ts is: it is made by the pane factories (panes-config.ts),
  * which hand it the editor pane, the preview pane and their hosts, and everything else comes
@@ -22,6 +23,9 @@ import type { PreviewHost } from '../panes.ts';
 import { toolsEditor, type ToolsEditor } from './editor-access.ts';
 import { FindPanel } from './find-panel.ts';
 import { GitMarks } from './git-marks.ts';
+import { NotesPanel } from './notes-panel.ts';
+import { RenameKey } from './rename.ts';
+import { BibFetch } from './bib-fetch.ts';
 import { ToolsClient } from './tools-client.ts';
 import { WordCount } from './word-count-view.ts';
 
@@ -35,6 +39,11 @@ export class ProjectTools {
   readonly git: GitMarks;
   readonly words: WordCount;
   readonly find: FindPanel;
+  readonly notes: NotesPanel;
+  /** Edit → Rename Label or Citation Key… (rename.ts). */
+  readonly rename: RenameKey;
+  /** Insert → References → Add Entry from DOI or arXiv… (bib-fetch.ts). */
+  readonly bibFetch: BibFetch;
   #editor: ToolsEditor | null = null;
   #editorHost: EditorHost | null = null;
   #preview: Preview | null = null;
@@ -66,10 +75,35 @@ export class ProjectTools {
       sendFiles: (change) => this.#sendFiles(change),
       diskChanged: (paths) => this.words.diskChanged(paths),
     });
+    this.notes = new NotesPanel({
+      client: this.client,
+      editor: () => this.#editor,
+      project: () => this.#project,
+      settings: () => this.#settings?.notes,
+      textOf: (file) => this.words.textOf(file),
+      diskTexts: () => this.words.diskTexts(),
+      reveal: (file, at) => this.revealText(file, at),
+      counted: (n) => this.#notesCounted(n),
+    });
+    this.rename = new RenameKey({
+      api,
+      editor: () => this.#editor,
+      project: () => this.#project,
+      sendFiles: (change) => this.#sendFiles(change),
+      diskChanged: (paths) => this.words.diskChanged(paths),
+    });
+    this.bibFetch = new BibFetch({
+      api,
+      editor: () => this.#editor,
+      project: () => this.#project,
+      reveal: (file, line, column) => this.#reveal(file, line, column),
+      keyPatterns: () => this.#settings?.bib,
+    });
     api.on('project', (p) => this.#projectChanged(p));
     api.on('settings', (s) => this.#settingsChanged(s));
     api.on('files-changed', (c) => {
       this.words.diskChanged(c.listing && c.paths.length === 0 ? null : c.paths);
+      this.notes.schedule(250);
       this.git.refresh();
     });
     void api.project.current().then((p) => {
@@ -103,6 +137,8 @@ export class ProjectTools {
       ...(host.definition ? { definition: (name: string) => host.definition!(name) } : {}),
       ...(host.fixes ? { fixes: (d: Parameters<NonNullable<EditorHost['fixes']>>[0]) => host.fixes!(d) } : {}),
       ...(host.addPackage ? { addPackage: (pkg: string) => host.addPackage!(pkg) } : {}),
+      ...(host.bibProblems ? { bibProblems: (file: string, items: Parameters<NonNullable<EditorHost['bibProblems']>>[1]) => host.bibProblems!(file, items) } : {}),
+      ...(host.openAt ? { openAt: (file: string, line: number) => host.openAt!(file, line) } : {}),
     };
   }
 
@@ -117,6 +153,10 @@ export class ProjectTools {
     if (!p) return;
     this.#preview = pane as Preview;
     p.onViewChange((s) => this.#previewChanged(s));
+    // a zoom changed just before the window closes (or TeXforge quits) is kept all the same
+    window.addEventListener('beforeunload', () => {
+      if (this.#viewTimer) this.#saveView();
+    });
     if (this.#project) void this.#loadView();
   }
 
@@ -149,6 +189,17 @@ export class ProjectTools {
     }
     // the shell shows the panel when its settings arrive
     requestAnimationFrame(() => this.find.focus(initial));
+  }
+
+  /** View → Notes: show the side bar's Notes panel, the keyboard on its first note. */
+  async openNotes(): Promise<void> {
+    this.#mount();
+    if (this.#settings?.ui.sidebar !== true || this.#settings.ui.sidebarTab !== 'notes') {
+      const s = await this.api.settings.set({ ui: { sidebar: true, sidebarTab: 'notes' } });
+      this.#settingsChanged(s);
+    }
+    // the shell shows the panel when its settings arrive
+    requestAnimationFrame(() => this.notes.focus());
   }
 
   async toggleGitMarks(): Promise<void> {
@@ -196,7 +247,15 @@ export class ProjectTools {
 
   /** Open the file if needed and select the match (found again near where it was, if the text moved). */
   revealMatch(file: string, m: Match): void {
-    this.#reveal(file, m.line, m.column + 1);
+    this.revealText(file, m);
+  }
+
+  /**
+   * Open the file if needed and select `m.text` at `m.from` (line 1-based, column 0-based), or
+   * the nearest occurrence of it if the text moved since.
+   */
+  revealText(file: string, m: { line: number; column: number; from: number; text: string }): void {
+    const revealed = this.#reveal(file, m.line, m.column + 1);
     const select = (): boolean => {
       const editor = this.#editor;
       const text = editor?.textOf(file);
@@ -211,14 +270,17 @@ export class ProjectTools {
       editor.dispatchTo(file, { selection: { anchor: from, head: from + m.text.length }, scrollIntoView: true });
       return true;
     };
-    if (select()) return;
-    // a file not open yet: the shell reads it first
-    let tries = 0;
-    const again = (): void => {
-      if (select() || ++tries > 40) return;
+    // after the shell has put the cursor there (it opens the file first if need be), or it would take the selection away
+    void Promise.resolve(revealed).then(() => {
+      if (select()) return;
+      // a file the shell could not open at once
+      let tries = 0;
+      const again = (): void => {
+        if (select() || ++tries > 40) return;
+        setTimeout(again, 50);
+      };
       setTimeout(again, 50);
-    };
-    setTimeout(again, 50);
+    });
   }
 
   // ---------------------------------------------------------------- internals
@@ -229,9 +291,16 @@ export class ProjectTools {
     if (this.#mounted) return;
     const panel = document.querySelector<HTMLElement>('[data-testid=sidebar-search]');
     const bar = document.querySelector<HTMLElement>('[data-testid=statusbar]');
+    const notes = document.querySelector<HTMLElement>('[data-testid=sidebar-notes]');
     if (!panel || !bar) return;
     this.#mounted = true;
     panel.append(this.find.element);
+    if (notes) {
+      notes.append(this.notes.element);
+      Object.defineProperty(this.notes.element, 'texforgeTools', { value: this });
+    }
+    document.body.append(this.rename.element);
+    document.body.append(this.bibFetch.element);
     // the end-to-end tests reach the tools through the panel (as `texforgeViewer` on the preview)
     Object.defineProperty(this.find.element, 'texforgeTools', { value: this });
     const before = bar.querySelector('[data-testid=status-wrap]');
@@ -239,8 +308,8 @@ export class ProjectTools {
     else bar.append(this.words.element);
   }
 
-  #reveal(file: string, line: number, column: number): void {
-    if (this.#previewHost) this.#previewHost.reveal(file, line, column);
+  #reveal(file: string, line: number, column: number): void | Promise<void> {
+    return this.#previewHost?.reveal(file, line, column);
   }
 
   #sendFiles(change: FileChange): void {
@@ -256,6 +325,7 @@ export class ProjectTools {
         if (u.docChanged) {
           this.git.textChanged();
           this.words.schedule();
+          this.notes.schedule();
         }
         if (u.selectionSet || u.docChanged) {
           const sel = u.ranges.filter((r) => r.to > r.from);
@@ -283,20 +353,30 @@ export class ProjectTools {
   }
 
   #projectChanged(p: ProjectInfo): void {
+    const before = this.#project;
     const same = this.#project?.root === p.root;
     const mainChanged = this.#project?.main !== p.main;
     // what the project may read outside its folder (the setting, a grant given or taken away)
     const outsideChanged = JSON.stringify(this.#project?.build?.outside ?? null) !== JSON.stringify(p.build?.outside ?? null);
     this.#project = p;
     this.#mount();
+    const notesChanged = JSON.stringify(before?.notes ?? null) !== JSON.stringify(p.notes ?? null);
     if (!same) {
       this.git.reset();
       this.words.reset();
       this.find.reset();
+      this.notes.reset();
+      this.rename.close();
+      this.bibFetch.close();
       this.#view = {};
       void this.#loadView();
-    } else if (outsideChanged) this.words.diskChanged(null);
-    else if (mainChanged) this.words.schedule(50);
+    } else if (outsideChanged) {
+      this.words.diskChanged(null);
+      this.notes.schedule(250);
+    } else if (mainChanged) {
+      this.words.schedule(50);
+      this.notes.schedule(50);
+    } else if (notesChanged) this.notes.schedule(0);
   }
 
   #settingsChanged(s: RendererSettings): void {
@@ -308,6 +388,18 @@ export class ProjectTools {
       this.#applyTools();
       if (marks) this.git.refresh();
     }
+    if (before && JSON.stringify(before.notes ?? null) !== JSON.stringify(s.notes ?? null)) this.notes.schedule(0);
+  }
+
+  /**
+   * The side bar's Notes tab says how many there are in its tooltip (the panel says it too): five
+   * tabs with two numbers in their labels do not fit the side bar's usual width.
+   */
+  #notesCounted(n: number | null): void {
+    const tab = document.querySelector<HTMLElement>('[data-testid=sidebar-tab-notes]');
+    if (!tab) return;
+    tab.title = n === null ? 'Notes' : n === 0 ? 'Notes: none' : `Notes: ${n}`;
+    tab.dataset.count = String(n ?? 0);
   }
 
   // ---------------------------------------------------------------- the preview's view, per project
@@ -348,19 +440,25 @@ export class ProjectTools {
 
   #previewChanged(s: PreviewViewState): void {
     if (this.#applyingView || !this.#project) return;
-    const zoom: PreviewZoom = typeof s.zoom === 'number' ? { mode: 'scale', scale: Math.round(s.zoom * 1000) / 1000 } : { mode: s.zoom };
+    // a scale to 1/10000: the same page width to a fraction of a pixel when it comes back
+    const zoom: PreviewZoom = typeof s.zoom === 'number' ? { mode: 'scale', scale: Math.round(s.zoom * 10000) / 10000 } : { mode: s.zoom };
     // the View menu shows the lock, the spread and the strip (main hears of them with the view):
     // told at once, not after a pause; only a zoom waits
     const v = this.#view;
     const now = (v.horizontalLock ?? false) !== s.horizontalLock || (v.spread ?? 'single') !== s.spread || (v.thumbnails ?? false) !== s.thumbnails;
     this.#view = { ...this.#view, zoom, spread: s.spread, thumbnails: s.thumbnails, horizontalLock: s.horizontalLock, ...(s.spread === 'book' ? { firstAlone: true } : s.spread === 'pairs' ? { firstAlone: false } : {}) };
+    if (now) this.#saveView();
+    else {
+      if (this.#viewTimer) clearTimeout(this.#viewTimer);
+      this.#viewTimer = setTimeout(() => this.#saveView(), SAVE_VIEW_MS);
+    }
+  }
+
+  /** Keeps the view now (as the window closes: a zoom still waiting its moment). */
+  #saveView(): void {
     if (this.#viewTimer) clearTimeout(this.#viewTimer);
-    const save = (): void => {
-      this.#viewTimer = null;
-      void this.api.projectTools.setViewState({ project: this.#view }).catch(() => undefined);
-    };
-    if (now) save();
-    else this.#viewTimer = setTimeout(save, SAVE_VIEW_MS);
+    this.#viewTimer = null;
+    void this.api.projectTools.setViewState({ project: this.#view }).catch(() => undefined);
   }
 }
 

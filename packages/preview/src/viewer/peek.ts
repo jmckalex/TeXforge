@@ -8,7 +8,7 @@
 import type { FileId } from '@texforge/protocol';
 import type { MapLine } from './anchor.ts';
 import type { ViewerController } from './controller.ts';
-import { chooseCrop, fitZoom, inkBounds, rowTarget, ruleFor, type CropRule, type Rect } from './crop.ts';
+import { chooseCrop, fitZoom, inkBounds, isEntryName, namesEntry, rowTarget, ruleFor, type CropRule, type Rect } from './crop.ts';
 import { pageRectToDisplay, pageToDisplay } from './geometry.ts';
 import type { HeldPage } from './model.ts';
 import { SYNC_STRIDE, syncCount } from './sync.ts';
@@ -20,7 +20,11 @@ export const NIGHT_FILTER = 'invert(0.9) hue-rotate(180deg)';
 export interface PeekRequest {
   /** Destination names to try, in order: a label's hyperref anchor (`equation.2.3`), `cite.<key>`. */
   names?: readonly string[];
-  /** A citation's key: biblatex's destinations (`cite.<refsection>@<key>`) are found by it too. */
+  /**
+   * A citation's key: biblatex's destinations (`cite.<refsection>@<key>`) and the
+   * citation-style-language package's (`cite<refsection>.<key>`) are found by it too (crop.ts
+   * `namesEntry`).
+   */
   citeKey?: string;
   /**
    * The label's source: the lines of the environment around it (or of its heading) and its own
@@ -152,7 +156,7 @@ export class Peek {
     if (!dest && req.citeKey) {
       const key = req.citeKey;
       for (const [n, d] of c.destinations()) {
-        if (n === `cite.${key}` || (n.endsWith(`@${key}`) && /^cite\.\d+@/.test(n) && n.slice(n.indexOf('@') + 1) === key)) {
+        if (namesEntry(n, key)) {
           dest = d;
           break;
         }
@@ -177,9 +181,9 @@ export class Peek {
     const block = req.block && !(byDestination && rowTarget(req.kind)) ? this.#boxes(held, req.block) : [];
     const located: Located = { page, held, anchor, block, rule };
     if (rule === 'bib') {
-      // the entries after it on the page end it
+      // the entries after it on the page end it (natbib's, biblatex's and the citation-style-language package's names)
       const next: number[] = [];
-      for (const [n, d] of c.destinations()) if (n.startsWith('cite.') && d.page === page) next.push(pageToDisplay(held.geometry, d.x, d.y)[1]);
+      for (const [n, d] of c.destinations()) if (isEntryName(n) && d.page === page) next.push(pageToDisplay(held.geometry, d.x, d.y)[1]);
       located.next = next;
     }
     return located;

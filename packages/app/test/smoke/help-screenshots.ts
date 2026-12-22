@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(process.argv[2] ?? path.join(HERE, '../../src/help/images'));
 const ONLY = new Set(process.argv.slice(3));
 /** Pictures of windows that show no document: asked for alone, they are taken with nothing typeset. */
-const NO_DOCUMENT = new Set(['settings', 'project-settings']);
+const NO_DOCUMENT = new Set(['settings', 'bib-keys', 'project-settings', 'bib-doi']);
 /** Pictures taken in a window of their own (`firstOpen`), not in `run`'s. */
 const OWN_WINDOW = new Set(['preview-progress']);
 const TYPESETS = ONLY.size === 0 || [...ONLY].some((n) => !NO_DOCUMENT.has(n) && !OWN_WINDOW.has(n));
@@ -86,6 +86,23 @@ players expect of each other \citep{shannon1948, turing1936}.
 \bibliographystyle{plainnat}
 \bibliography{refs}
 \end{document}
+`;
+
+/**
+ * The paper with notes left in it, and a chapter it brings in (the Notes picture): tags in
+ * comments, todonotes' \todo, and the paper's own \rec, there in a comment.
+ */
+const NOTES_MAIN = MAIN.replace('\\usepackage{natbib}\n', '\\usepackage{natbib}\n\\usepackage{todonotes}\n')
+  .replace('\\section{Introduction}\n', '\\section{Introduction}\n% TODO: motivate the problem\n')
+  .replace('every pair of strategies.\n', 'every pair of strategies.\n\\todo{Define a profile first}\n')
+  .replace('\\section{Results}\n', '\\section{Results}\n% FIXME: check the second row\n')
+  .replace('\n\\bibliographystyle', '\n\\input{experiments}\n\n\\bibliographystyle');
+const NOTES_CHAPTER = String.raw`\section{Experiments}
+% XXX: which treatment came first?
+Groups of players met the game of Table~\ref{tab:payoffs} for twenty rounds.
+\todo[inline]{Add the second session}
+% \rec{CUT: the learning paragraph}{Too long here.}
+Most groups settled on the better equilibrium.
 `;
 
 /** A document with a minted listing (the code-listings picture). */
@@ -354,6 +371,158 @@ async function run(proj: string, userData: string): Promise<void> {
     await app().clickMenu('show-files');
   }
 
+  // the Notes tab: the paper's notes and its chapter's, as typed (not saved), \rec among the note
+  // commands; the editor at the first, clicked; then the paper as it was
+  if (wanted('notes')) {
+    const page = app().page;
+    const chapter = path.join(proj, 'experiments.tex');
+    const commands = (c: string): Promise<unknown> => page.evaluate((x) => (window as never as { texforge: { settings: { set(v: unknown): Promise<unknown> } } }).texforge.settings.set({ notes: { commands: x } }), c);
+    await writeFile(chapter, NOTES_CHAPTER);
+    await sleep(1500);
+    await commands('todo, missingfigure, rec');
+    await setText(NOTES_MAIN);
+    await app().clickMenu('cmd:view.notes');
+    await waitUntil('the notes listed', async () => (await page.getByTestId('notes-summary').getAttribute('data-notes')) === '6', 30_000);
+    await settled();
+    await page.getByTestId('note').first().click();
+    await waitUntil('the first note shown', async () => (await probe(page, (ed) => ed.line())) === 15, 10_000);
+    await sleep(1500);
+    await shoot('notes');
+    await setText(MAIN);
+    await commands('todo, missingfigure');
+    await rm(chapter);
+    await settled();
+    // the cursor at the top again, as the pictures after this one expect (the preview follows it)
+    await probe(page, (ed) => ed.select(0, 0));
+    await sleep(1000);
+    await app().clickMenu('show-files');
+  }
+
+  // Rename Label or Citation Key…: the cursor on \citet{lewis1969}, a new name typed, the preview
+  if (wanted('rename')) {
+    const at = MAIN.indexOf('\\citet{lewis1969}') + '\\citet{lew'.length;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().clickMenu('cmd:edit.rename-key');
+    const p = app().page;
+    await p.getByTestId('rename-dialog').waitFor({ state: 'visible' });
+    await waitUntil('the places found', async () => (await p.getByTestId('rename-summary').getAttribute('data-changes')) !== null, 30_000);
+    await p.getByTestId('rename-key-input').fill('lewis1969convention');
+    await waitUntil('Rename enabled', async () => !(await p.getByTestId('rename-go').isDisabled()), 15_000);
+    const b = (await p.locator('.tf-rename-box').boundingBox())!;
+    await shoot('rename', p, around(b, 28));
+    await p.getByTestId('rename-cancel').click();
+    await p.getByTestId('rename-dialog').waitFor({ state: 'hidden' });
+  }
+
+  // Add Entry from DOI or arXiv…: arXiv's answer for hep-th/9711200, given by the lookup seam
+  // (main/bib-fetch.ts: nothing is sent), shown before it is added
+  if (wanted('bib-doi')) {
+    const p = app().page;
+    const atom = await readFile(path.join(HERE, '../../../editor/test/bib/lookup/arxiv-maldacena1997.xml'), 'utf8');
+    await app().app.evaluate((_e, body) => {
+      (globalThis as unknown as Record<string, unknown>).texforgeLookupSeam = () => ({ status: 200, body });
+    }, atom);
+    const at = MAIN.indexOf('due to \\citet{nash1950}.') + 'due to \\citet{nash1950}.'.length;
+    await probe(p, (ed, x: number) => ed.select(x, x), at);
+    await app().clickMenu('cmd:bib.add-from-id');
+    await p.getByTestId('bib-fetch-dialog').waitFor({ state: 'visible' });
+    await p.getByTestId('bib-fetch-input').fill('https://arxiv.org/abs/hep-th/9711200');
+    await p.getByTestId('bib-fetch-go').click();
+    await p.getByTestId('bib-fetch-preview').waitFor({ state: 'visible', timeout: 15_000 });
+    const b = (await p.locator('.tf-bibfetch-box').boundingBox())!;
+    await shoot('bib-doi', p, around(b, 28));
+    await p.getByTestId('bib-fetch-cancel').click();
+    await p.getByTestId('bib-fetch-dialog').waitFor({ state: 'hidden' });
+  }
+
+  // a .bib file: its entries folded to one line each, and listed in the side bar's Outline; then
+  // the paper again, as the pictures after this one expect
+  if (wanted('bib-files')) {
+    const p = app().page;
+    const entry = (f: string) => p.locator(`[data-testid="file-entry"][data-path="${f}"]`);
+    if (!(await entry('refs.bib').isVisible())) await app().clickMenu('show-files');
+    await entry('refs.bib').click();
+    await waitUntil('refs.bib in the editor', async () => (await probe(p, (ed) => ed.file())) === 'refs.bib', 10_000);
+    await app().clickMenu('cmd:view.fold-entries');
+    await waitUntil('the entries folded', async () => (await p.locator('.cm-bib-fold').count()) === 8, 10_000);
+    await app().clickMenu('show-outline');
+    await waitUntil('the entries listed', async () => (await p.locator('[data-testid=bib-outline-entry]').count()) === 8, 10_000);
+    await p.getByTestId('bib-outline-sort').selectOption('year');
+    await p.locator('[data-testid=bib-outline-entry][data-key=nash1950]').click();
+    await app().clickMenu('cmd:view.fold-entries');
+    await waitUntil('folded again', async () => (await p.locator('.cm-bib-fold').count()) === 8, 10_000);
+    await shoot('bib-files');
+    await app().clickMenu('cmd:view.unfold-entries');
+    await p.getByTestId('bib-outline-sort').selectOption('file');
+    await app().clickMenu('show-files');
+    await entry('main.tex').click();
+    await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+  }
+
+  // a .bib file's checks: an entry with mistakes typed at its top (not saved), the tooltip of its
+  // missing field, the Problems list and the "cited here" marks; then undone, the paper again
+  if (wanted('bib-checks')) {
+    const p = app().page;
+    const entry = (f: string) => p.locator(`[data-testid="file-entry"][data-path="${f}"]`);
+    if (!(await entry('refs.bib').isVisible())) await app().clickMenu('show-files');
+    await entry('refs.bib').click();
+    await waitUntil('refs.bib in the editor', async () => (await probe(p, (ed) => ed.file())) === 'refs.bib', 10_000);
+    const before = await probe(p, (ed) => ed.text());
+    await probe(p, (ed) => ed.select(0));
+    await p.getByTestId('editor-text').focus();
+    await p.keyboard.insertText('@article{skyrms1996evolution,\n  author = {Brian Skyrms, Anna Smith, Bob Lee},\n  title = {Evolution of the social contract after Hume},\n  year = {1996},\n  pages = {1-20}\n}\n');
+    await app().clickMenu('show-problems');
+    await waitUntil('the problems listed', async () => (await p.locator('[data-testid=problem][data-file="refs.bib"]').count()) >= 3, 10_000);
+    await waitUntil('the cited marks', async () => (await p.locator('[data-testid=bib-cited]').count()) >= 2, 10_000);
+    await p.locator('.tf-bib-missing-field').first().hover();
+    await waitUntil('the tooltip', async () => (await p.locator('.cm-tooltip-lint').count()) > 0, 10_000);
+    await shoot('bib-checks');
+    await p.mouse.move(5, 5);
+    await p.getByTestId('editor-text').focus();
+    for (let i = 0; i < 5 && (await probe(p, (ed) => ed.text())) !== before; i++) await p.keyboard.press('Meta+z');
+    await app().clickMenu('show-files');
+    await entry('main.tex').click();
+    await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+  }
+
+  // a .bib file: a new entry from its template, the names the project uses offered for the
+  // author; then everything undone and the paper again
+  if (wanted('bib-writing')) {
+    const p = app().page;
+    const entry = (f: string) => p.locator(`[data-testid="file-entry"][data-path="${f}"]`);
+    if (!(await entry('refs.bib').isVisible())) await app().clickMenu('show-files');
+    await entry('refs.bib').click();
+    await waitUntil('refs.bib in the editor', async () => (await probe(p, (ed) => ed.file())) === 'refs.bib', 10_000);
+    const saved = await probe(p, (ed) => ed.text());
+    await p.getByTestId('editor-text').focus();
+    // between two entries, so that the new one can be scrolled up with room for the list below it
+    await probe(p, (ed, x: number) => ed.select(x), saved.indexOf('@book{lamport1994'));
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('ArrowUp');
+    await p.keyboard.type('@article');
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Tab');
+    await p.keyboard.press('Tab');
+    await p.keyboard.type('N');
+    await waitUntil('the names offered', async () => (await p.locator('.cm-tooltip-autocomplete li').count()) > 0, 10_000);
+    const top = await p.getByTestId('editor-text').evaluate((el) => {
+      const sc = el.closest('.cm-scroller');
+      const line = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent === '@article{,');
+      if (sc && line) sc.scrollTop += line.getBoundingClientRect().top - sc.getBoundingClientRect().top - 200;
+      return line ? line.getBoundingClientRect().top : 0;
+    });
+    await sleep(800);
+    const pane = await box('editor-pane');
+    const y = Math.max(pane.y, Math.min(top - 110, pane.y + pane.height - 400));
+    await shoot('bib-writing', p, { x: pane.x, y, width: pane.width, height: Math.min(400, pane.y + pane.height - y) });
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Escape');
+    for (let i = 0; i < 20 && (await probe(p, (ed) => ed.text())) !== saved; i++) await p.keyboard.press('Meta+z');
+    await app().clickMenu('show-files');
+    await entry('main.tex').click();
+    await waitUntil('main.tex in the editor', async () => (await probe(p, (ed) => ed.file())) === 'main.tex', 10_000);
+  }
+
   // the Keyboard Shortcuts page
   if (wanted('shortcuts')) {
     await app().clickMenu('cmd:app.keyboard-shortcuts');
@@ -466,6 +635,40 @@ async function run(proj: string, userData: string): Promise<void> {
     await settled();
   }
 
+  // text from a word processor: emphasis, a footnote and a list as LaTeX, the notice saying what was made
+  if (wanted('paste-rich')) {
+    // on the empty line after the introduction's paragraph
+    const at = MAIN.indexOf('due to \\citet{nash1950}.\n') + 'due to \\citet{nash1950}.\n'.length;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().page.getByTestId('editor-text').focus();
+    // a copy from a word processor, made up: a paragraph with emphasis and a note, and a list
+    const html =
+      '<p>Later work tested these ideas in the laboratory. Players met in <i>repeated</i> rounds, and the <b>first</b> round decided much of what followed.' +
+      '<sup><a href="#n1" id="r1">1</a></sup> Three findings stand out:</p>' +
+      '<ul><li>agreement grows with each round;</li><li>\u201cfocal\u201d choices are found sooner;</li><li>payoffs rise with agreement.</li></ul>' +
+      '<hr><div id="n1"><p><a href="#r1">1</a> Each session had twelve players.</p></div>';
+    const text = 'Later work tested these ideas in the laboratory.';
+    await app().page.getByTestId('editor-text').evaluate((el, d) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', d.text);
+      dt.setData('text/html', d.html);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, { html, text });
+    await waitUntil('the pasted text', async () => (await probe(app().page, (ed) => ed.text())).includes('\\footnote{Each session'));
+    const notice = app().page.locator('[data-testid="notice"][data-id="assist-rich"]');
+    await notice.waitFor({ state: 'visible' });
+    await app().page.getByTestId('editor-text').evaluate((el) => el.closest('.cm-scroller')?.scrollTo({ left: 0 }));
+    await settled();
+    await sleep(1500);
+    await notice.waitFor({ state: 'visible', timeout: 1000 });
+    const pane = await box('editor-pane');
+    const strip = await box('notices');
+    await shoot('paste-rich', app().page, { x: strip.x, y: strip.y, width: strip.width, height: pane.y + pane.height - strip.y });
+    await app().page.keyboard.press('Escape');
+    await setText(MAIN);
+    await settled();
+  }
+
   // a minted listing: its code coloured in the editor as in the PDF beside it
   if (wanted('code')) {
     await setText(CODE);
@@ -503,6 +706,42 @@ async function run(proj: string, userData: string): Promise<void> {
     await shoot('problems');
     await app().clickMenu('cmd:typeset.show-log');
     await setText(MAIN);
+    await settled();
+  }
+
+  // Project → Extract Cited References…: the notice for the new file, with its two buttons
+  if (wanted('bib-extract')) {
+    const cited = path.join(proj, 'refs-cited.bib');
+    await app().path('extract-bib', cited);
+    await app().clickMenu('cmd:bib.extract-cited');
+    const notice = app().page.locator('[data-testid="notice"][data-id="bib-tools"]');
+    await waitUntil('the extraction notice', async () => /Wrote refs-cited\.bib/.test(await notice.innerText().catch(() => '')), 30_000);
+    const pane = await box('editor-pane');
+    const strip = await box('notices');
+    await shoot('bib-extract', app().page, { x: strip.x, y: strip.y, width: strip.width, height: Math.min(pane.y + pane.height, strip.y + strip.height + 330) - strip.y });
+    await app().page.locator('[data-testid="notice"][data-id="bib-tools"] [data-testid="notice-close"]').click();
+    await rm(cited);
+  }
+
+  // Project → Inline Bibliography from .bbl: the .bbl in place of \bibliography, between its markers
+  if (wanted('bib-inline')) {
+    await app().clickMenu('cmd:bib.inline');
+    const notice = app().page.locator('[data-testid="notice"][data-id="bib-tools"]');
+    await waitUntil('the inline notice', async () => /Put main\.bbl into main\.tex/.test(await notice.innerText().catch(() => '')), 30_000);
+    await settled();
+    // the commented-out line near the top of the editor, the block below it
+    await app().page.getByTestId('bib-inline-show').click();
+    await sleep(600);
+    await app().page.getByTestId('editor-text').evaluate((el) => {
+      const sc = el.closest('.cm-scroller');
+      const line = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent?.includes('TeXforge: inlined below'));
+      if (sc && line) sc.scrollTop += line.getBoundingClientRect().top - sc.getBoundingClientRect().top - 60;
+    });
+    await sleep(1500);
+    const pane = await box('editor-pane');
+    await shoot('bib-inline', app().page, { x: pane.x, y: pane.y, width: pane.width, height: Math.min(pane.height, 470) });
+    await app().clickMenu('cmd:bib.remove-inlined');
+    await waitUntil('removed', async () => (await probe(app().page, (ed) => ed.text())) === MAIN);
     await settled();
   }
 
@@ -603,6 +842,35 @@ async function run(proj: string, userData: string): Promise<void> {
     await page.emulateMedia({ colorScheme: theme });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await shoot('settings', page);
+    await page.evaluate(() => (window as unknown as { settingsWindow: { close(): void } }).settingsWindow.close());
+  }
+
+  // Settings → Bibliography Files at the key patterns, with patterns of one's own and the keys
+  // they make; the patterns are put back afterwards
+  if (wanted('bib-keys')) {
+    await app().clickMenu('open-settings');
+    const page = await childPage('settings.html');
+    await page.locator('#root[data-ready]').waitFor({ state: 'attached' });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.getByTestId('section-tab-bib').click();
+    const enter = async (id: string, value: string): Promise<void> => {
+      const field = page.getByTestId(`setting-${id}`);
+      await field.fill(value);
+      await field.press('Enter');
+      await field.blur();
+    };
+    const examples = (): Promise<string> => page.getByTestId('note-bib-key-examples').locator('.note-text').innerText();
+    await enter('bib.keyPattern', '%A:%y');
+    await enter('bib.keyPatternTwoAuthors', '%A/%B:%y');
+    await enter('bib.keyPatternManyAuthors', '%A/etal:%y');
+    await waitUntil('the examples follow', async () => (await examples()).includes('/etal:'), 5000);
+    await page.locator('[data-setting="bib.keyPattern"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await shoot('bib-keys', page);
+    await enter('bib.keyPattern', '%a%y%t');
+    await enter('bib.keyPatternTwoAuthors', '');
+    await enter('bib.keyPatternManyAuthors', '');
+    await waitUntil('the patterns put back', async () => !(await examples()).includes('/'), 5000);
     await page.evaluate(() => (window as unknown as { settingsWindow: { close(): void } }).settingsWindow.close());
   }
 

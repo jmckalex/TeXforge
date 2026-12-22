@@ -174,7 +174,7 @@ export function treeOf(ts: TreeSet, formatConfig?: Record<string, Uint8Array>, i
         }),
   );
   const kind = ts.kind === 'none' ? 'builtin' : ts.kind;
-  const where = ts.texlive?.root ?? ts.trees.find((t) => t.role === 'builtin' || t.role === 'settings')?.hostPath ?? '(none)';
+  const where = ts.texlive?.root ?? ts.miktex?.installRoot ?? ts.trees.find((t) => t.role === 'builtin' || t.role === 'settings')?.hostPath ?? '(none)';
   const tree: TexTree = {
     label: `${ts.kind} ${where}`,
     kind,
@@ -197,6 +197,11 @@ export function treeOf(ts: TreeSet, formatConfig?: Record<string, Uint8Array>, i
     if (s === undefined) sources.set(name, (s = metafontSourceOf(name, (f) => ts.hasBasename(f))));
     return s;
   };
+  const mk = ts.miktex;
+  if (mk) {
+    // MiKTeX's package database (every package of its repository and its files), read when a file is first missing.
+    tree.miktexPackage = (name) => texdist.miktexPackages(ts.host, mk)?.providers(name)[0] ?? null;
+  }
   const own = ts.fontCaches.own;
   if (own) tree.fontCache = own;
   if (own && ts.kind !== 'none') {
@@ -304,18 +309,21 @@ export function homeTreeState(d: Pick<Distribution, 'treeSet'>): string | null {
   return ts.host.fs.stat(p)?.kind === 'dir' ? texdist.treeContentFingerprint(ts.host, p) : `absent:${p}`;
 }
 
+/** What the user reads when no TeX is installed, for the computer's system (the owner's words, 2026-12-20). */
+export function noTexMessage(platform: NodeJS.Platform): string {
+  if (platform === 'darwin') return 'TeXforge needs TeX Live, and none was found on this computer. On a Mac, install MacTeX (https://tug.org/mactex/), which is TeX Live with a Mac installer; TeX Live itself is at https://tug.org/texlive/. Then open the project again.';
+  if (platform === 'win32') return 'TeXforge needs a TeX distribution, and none was found on this computer. Install MiKTeX (https://miktex.org/download) or TeX Live (https://tug.org/texlive/).';
+  return "TeXforge needs TeX Live, and none was found on this computer. Install it from your distribution's packages, or from https://tug.org/texlive/.";
+}
+
 /**
  * No TeX at all: no TeX Live was found and there is no built-in tree. The message is the one the
  * user reads (a diagnostic); `searched` says where TeX Live was looked for.
  */
 export class NoTexLive extends Error {
   readonly searched: string[];
-  constructor(searched: string[]) {
-    super(
-      process.platform === 'darwin'
-        ? 'TeXforge needs TeX Live, and none was found on this computer. On a Mac, install MacTeX (https://tug.org/mactex/), which is TeX Live with a Mac installer; TeX Live itself is at https://tug.org/texlive/. Then open the project again.'
-        : 'TeXforge needs TeX Live, and none was found on this computer. Install it from https://tug.org/texlive/ (on a Mac, MacTeX: https://tug.org/mactex/), then open the project again.',
-    );
+  constructor(searched: string[], platform: NodeJS.Platform = process.platform) {
+    super(noTexMessage(platform));
     this.name = 'NoTexLive';
     this.searched = searched;
   }
@@ -333,6 +341,8 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
     userTree: path.join(resources.dataDir, 'texmf-local'),
     fontCache: ownFontCacheMade(resources),
     baseCnfFile: path.join(resources.texdistData, 'texmf-tl2025.cnf'),
+    // MiKTeX's roots: the ls-R files TeXforge makes for them (texdist miktex.ts).
+    indexCache: engineIndexDir(resources),
     ...(Array.isArray(o.systemFonts) ? { systemFonts: o.systemFonts } : (o.systemFonts ?? (engine === 'luatex' || engine === 'xetex')) ? { systemFonts: texdist.systemFontDirs(host) } : {}),
   });
   // The project's shell-escape level is in /t/0's texmf.cnf (the engine's own check); formats and

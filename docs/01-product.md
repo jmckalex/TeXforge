@@ -116,6 +116,9 @@ indent = 2
 shell-escape = "restricted"  # off | restricted | full (asked once per project)
 bibliography = "auto"        # auto | bibtex | biber | none
 index-style  = "house.ist"   # makeindex style for the main index (optional)
+
+[notes]
+commands = ["fix"]           # note commands for the Notes panel, added to each person's
 ```
 
 ## 5. The editor

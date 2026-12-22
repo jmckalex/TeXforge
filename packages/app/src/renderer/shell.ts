@@ -177,6 +177,9 @@ export class Shell {
   /** The text the session has of each file whose tab was closed (it follows the disk for them: #closedChanged). */
   readonly #closedTexts = new Map<FileId, string>();
   #problemsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The `.bib` file whose entries the Outline shows (the file on screen), and the pause before it is read again. */
+  #bibFile: FileId | null = null;
+  #bibTimer: ReturnType<typeof setTimeout> | null = null;
   /** The project as main last sent it; `#project` is the same with the document the window typesets. */
   #fromMain: ProjectInfo | null = null;
   /**
@@ -203,6 +206,10 @@ export class Shell {
   /** The programs notice (#offerPrograms): what it says, and whether the user closed it. */
   #programsShown = '';
   #programsDismissed = false;
+  /** The MiKTeX package offered (#offerMiktex), the one being installed, and those whose offer was closed. */
+  #miktexShown = '';
+  #miktexBusy: string | null = null;
+  readonly #miktexDismissed = new Set<string>();
   /** Outside paths whose notice the user closed (shown again for a new path). */
   #outsideDismissed = new Set<string>();
   #outsideShown = '';
@@ -311,6 +318,7 @@ export class Shell {
     this.#sidebar = new Sidebar({
       openFile: (file) => void this.#openFile(file),
       outline: (i) => void this.#outlineChosen(i),
+      bibEntry: (row) => void this.#reveal(this.#bibFile ?? '', row.line, row.column),
       problem: (d) => void this.#problemChosen(d),
       lineOf: (d) => (d.file && d.line !== undefined ? this.#editor.lineNow(d.file, d.line, d.version) : d.line),
       tabChanged: (tab) => this.#saveSettings({ ui: { ...this.#settings.ui, sidebarTab: tab } }),
@@ -366,6 +374,7 @@ export class Shell {
       cursor: (file, line) => {
         this.#viewKeeper.changed();
         this.#cursor = { file, line };
+        if (file === this.#bibFile) this.#sidebar.setBibCurrentLine(line);
         // (where the cursor rests, typing included: the session follows an edit itself)
         this.#followAt = this.#cursorPlace() ?? `${file}:${line}`;
         this.#updateCurrentSection();
@@ -378,6 +387,9 @@ export class Shell {
       fixes: (d) => this.#extras?.fixActions(d) ?? [],
       // a table pasted into a file other than the main one: booktabs in the main file's preamble
       addPackage: async (pkg) => (this.#extras ? this.#extras.addPackage(pkg) : { error: 'the window is not ready' }),
+      // a .bib file's own checks, listed with the session's problems; a "cited here" mark's place
+      bibProblems: (file, items) => this.#sidebar.setFileProblems(file, items),
+      openAt: (file, line) => void this.#reveal(file, line),
     });
     this.#preview = this.#factories.preview({
       send: (m) => {
@@ -388,7 +400,7 @@ export class Shell {
           this.#viewKeeper.changed();
         } else this.#send(m);
       },
-      reveal: (file, line, column) => void this.#revealFromPreview(file, line, column),
+      reveal: (file, line, column) => this.#revealFromPreview(file, line, column),
       openExternal: (url) => void this.#openExternal(url),
       mapLine: (file, line, from, to) => this.#editor.mapLine(file, line, from, to),
       pagesShown: (state) => this.#progress.pages(state),
@@ -443,6 +455,7 @@ export class Shell {
     this.#editor.setUserWrap(s.editor.wrap, s.editor.wrapChoice);
     this.#editor.setReferencePreviews(s.editor.referencePreviews !== false);
     this.#editor.setTabReindents(s.editor.tabReindents !== false);
+    this.#editor.setBibChecks?.(s.bib?.checks !== false, s.bib?.hints !== false);
     if (before.editor.autosave !== s.editor.autosave || before.editor.autosaveDelayMs !== s.editor.autosaveDelayMs) {
       if (this.#autosaveTimer) clearTimeout(this.#autosaveTimer);
       this.#autosaveTimer = null;
@@ -953,6 +966,7 @@ export class Shell {
         if (this.#diagnostics.receive(m)) this.#showDiagnostics(m.epoch);
         this.#diagnosticsDue();
         this.#offerPrograms(m.items);
+        this.#offerMiktex(m.items);
         break;
       case 'structure':
         if (m.outline.length !== this.#outline.length || m.outline.some((o, i) => o.page !== this.#outline[i]!.page || o.title !== this.#outline[i]!.title)) {
@@ -1090,9 +1104,19 @@ export class Shell {
     const engine = this.#project?.engine;
     let text: string | null = null;
     let more = said;
-    if (/no TeX distribution/i.test(detail)) {
+    if (detail === 'no TeX Live') {
+      // none installed: the session's words are the ones for this system (core noTexMessage)
+      const d = this.#diagnostics.session.find((x) => x.severity === 'error' && !x.file);
+      text = d?.message ?? 'TeXforge needs a TeX installation to typeset, and found none on this computer.';
+      more = d?.help ?? '';
+    } else if (/no TeX distribution/i.test(detail)) {
       text = 'TeXforge needs a TeX installation to typeset, and found none on this computer.';
-      more = `Install TeX Live (on a Mac, MacTeX) from tug.org/texlive, then open the project again. (${said})`;
+      const install = mac
+        ? 'Install TeX Live (on a Mac, MacTeX) from tug.org/texlive'
+        : /Win/i.test(navigator.platform)
+          ? 'Install MiKTeX (miktex.org/download) or TeX Live (tug.org/texlive)'
+          : "Install TeX Live from your distribution's packages, or from tug.org/texlive";
+      more = `${install}, then open the project again. (${said})`;
     } else if (detail === 'no engine') {
       text = 'The typesetting engine is missing from this copy of TeXforge.';
     } else if (engine && / is not available\b/.test(detail)) {
@@ -1103,7 +1127,7 @@ export class Shell {
     } else if (/format .* failed/i.test(detail) || /internal error/i.test(detail)) {
       text = 'The typesetter could not start on this project.';
     }
-    if (text) this.#notices.show({ id: 'session-failed', tone: 'error', text, detail: more, sticky: true });
+    if (text) this.#notices.show({ id: 'session-failed', tone: 'error', text, ...(more ? { detail: more } : {}), sticky: true });
   }
 
   /**
@@ -1145,6 +1169,51 @@ export class Shell {
         this.#programsDismissed = true;
       },
     });
+  }
+
+  /**
+   * A run stopped on a file in a MiKTeX package that is not installed (`needs: 'miktex-package'`,
+   * docs/10 §1b): one notice offering to install it. Nothing happens until the button is clicked;
+   * then main runs MiKTeX's own package manager for the user's account (main/miktex-install.ts),
+   * the notice shows that it works and then the outcome, and on success the session is opened
+   * again, so that it finds the new files and typesets the document.
+   */
+  #offerMiktex(items: readonly Diagnostic[]): void {
+    const pkg = items.find((x) => x.needs === 'miktex-package' && x.package)?.package;
+    // a package name only (main checks it again): letters, digits, `.`, `_`, `-`
+    if (!pkg || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(pkg) || this.#miktexBusy !== null || this.#miktexDismissed.has(pkg)) return;
+    if (this.#miktexShown === pkg && this.#notices.has('miktex')) return;
+    this.#miktexShown = pkg;
+    this.#notices.show({
+      id: 'miktex',
+      tone: 'warning',
+      text: `This document needs the MiKTeX package ${pkg}, which is not installed.`,
+      detail: 'MiKTeX can install it for your account; no administrator rights are needed.',
+      actions: [{ label: `Install ${pkg} with MiKTeX`, testId: 'miktex-install', closes: false, run: () => this.#installMiktex(pkg) }],
+      onClose: () => {
+        this.#miktexDismissed.add(pkg);
+      },
+    });
+  }
+
+  #installMiktex(pkg: string): void {
+    if (this.#miktexBusy !== null) return;
+    this.#miktexBusy = pkg;
+    this.#notices.show({ id: 'miktex', tone: 'info', text: `Installing ${pkg} with MiKTeX…`, detail: 'MiKTeX fetches it from its package repository; this can take a minute.', sticky: true, progress: null });
+    void this.#api.project
+      .installMiktexPackage(pkg)
+      .catch((e: unknown) => ({ ok: false, package: pkg, message: `MiKTeX did not install ${pkg}.`, detail: e instanceof Error ? e.message : String(e) }))
+      .then((o) => {
+        this.#miktexBusy = null;
+        if (!o.ok) {
+          this.#notices.show({ id: 'miktex', tone: 'error', text: o.message, ...(o.detail ? { detail: o.detail } : {}) });
+          return;
+        }
+        this.#miktexShown = '';
+        this.#notices.show({ id: 'miktex', tone: 'info', text: o.message, detail: 'The document is typeset again.', timeoutMs: 8000 });
+        this.#notices.close('session-failed');
+        this.#sessions.reopen();
+      });
   }
 
   /** An update notice's button (renderer/update-notices.ts): main decides what it may do. */
@@ -1653,6 +1722,19 @@ export class Shell {
     // Problem lines follow the text as it is edited; redrawn when the typing pauses.
     if (this.#problemsTimer) clearTimeout(this.#problemsTimer);
     this.#problemsTimer = setTimeout(() => this.#sidebar.refreshProblems(), 300);
+    // the Outline of a `.bib` file on screen follows its text when the typing pauses (at once on a switch)
+    if (this.#bibTimer) clearTimeout(this.#bibTimer);
+    const switched = (active?.file ?? null) !== this.#bibFile && (this.#bibFile !== null || /\.bib$/i.test(active?.file ?? ''));
+    this.#bibTimer = setTimeout(() => this.#updateBibOutline(), switched ? 0 : 250);
+  }
+
+  #updateBibOutline(): void {
+    this.#bibTimer = null;
+    const outline = this.#editor.bibOutline?.() ?? null;
+    this.#bibFile = outline?.file ?? null;
+    this.#sidebar.setBibOutline(outline?.rows ?? null);
+    const cursor = this.#cursor;
+    if (outline && cursor && cursor.file === outline.file) this.#sidebar.setBibCurrentLine(cursor.line);
   }
 
   #scheduleAutosave(): void {

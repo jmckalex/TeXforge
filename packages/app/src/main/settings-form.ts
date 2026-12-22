@@ -12,6 +12,7 @@
 
 import { SETTINGS_DOC, type SettingDoc } from '../help/settings-doc.ts';
 import type { Choice, FormControl, FormField, FormModel, FormSection, HelpPiece, SetResult } from '../shared/settings-window-api.ts';
+import { keyPatternMessage, keyPatternNote } from './bib-key-settings.ts';
 import { defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
 
 /** Settings the window leaves out: changed elsewhere, or read by nothing yet. */
@@ -23,6 +24,8 @@ const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: 'editor.wrap.', id: 'wrap', title: 'Wrapping' },
   { prefix: 'ui.', id: 'window', title: 'Window' },
   { prefix: 'snippets.', id: 'snippets', title: 'Snippets and Scripts' },
+  { prefix: 'notes.', id: 'notes', title: 'Notes' },
+  { prefix: 'bib.', id: 'bib', title: 'Bibliography Files' },
   { prefix: 'savedTypesetting.', id: 'saved', title: 'Saved Typesetting' },
   { prefix: '', id: 'general', title: 'General' },
 ];
@@ -170,6 +173,9 @@ export function settingsForm(s: Readonly<UserSettings>, facts: FormFacts = {}): 
       },
     ];
   }
+  // Bibliography files: the keys the patterns make, as they stand
+  const bib = sections.find((x) => x.id === 'bib');
+  if (bib?.fields.some((f) => f.id.startsWith('bib.keyPattern'))) bib.notes = [...(bib.notes ?? []), keyPatternNote(s.bib)];
   return { sections: sections.filter((x) => x.fields.length > 0) };
 }
 
@@ -215,7 +221,7 @@ export function checkSetting(id: string, raw: unknown): { ok: true; value: unkno
   const value = field.control.kind === 'number' ? numberFrom(raw) : raw;
   if (field.control.kind === 'number' && Number.isNaN(value)) return { ok: false, message: settingMessage(field, raw) };
   const { settings, problems } = sanitizeUserSettings(objectWith(id, value));
-  if (problems.some((p) => p === id || p.startsWith(`${id}.`))) return { ok: false, message: settingMessage(field, value) };
+  if (problems.some((p) => p === id || p.startsWith(`${id}.`))) return { ok: false, message: keyPatternMessage(id, value) ?? settingMessage(field, value) };
   return { ok: true, value: valueAt(settings, id) };
 }
 

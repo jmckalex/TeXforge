@@ -1,6 +1,6 @@
 /**
  * The project tools' commands (handover/project-tools.md): Find in Project, the preview's fit,
- * horizontal lock, spread and thumbnails, change marks from git, the word count. Their functions are in
+ * horizontal lock, spread and thumbnails, change marks from git, the word count, the Notes panel. Their functions are in
  * renderer/project-tools/commands.ts.
  *
  * Fit Width, Fit Page and Actual Size are View menu items menu.ts already has (⌘9, ⌘8, ⌘0):
@@ -87,6 +87,14 @@ export const PROJECT_TOOLS_COMMANDS: Command[] = [
     run: 'window',
     menu: { menu: 'View', group: 'preview-layout', after: 'zoom-fit-page' },
     detail: 'Show or hide a panel for bug reports: the pages the preview holds, their versions, and the typesetter’s messages',
+  },
+  {
+    id: 'view.notes',
+    title: 'Notes',
+    run: 'window',
+    key: 'Mod-Shift-d',
+    menu: { menu: 'View', after: 'show-problems' },
+    detail: 'The side bar’s list of TODO comments and \\todo notes in the document’s files; click one to go there',
   },
   {
     id: 'view.git-marks',

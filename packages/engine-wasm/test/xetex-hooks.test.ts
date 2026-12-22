@@ -131,12 +131,13 @@ describe.skipIf(!haveXeEngine || !haveXeReference)('tfxetex hooks', () => {
     expect(dec.decode(dfs.written('/p/doc.log'))).toContain('[2026-12-13/750]');
   });
 
-  test('0016: \\filesize and \\filemoddate ask for a full stat; searches only probe; LaTeX narrows', async () => {
+  test('0016, 0061: \\filesize asks for a stat of the size, \\filemoddate for a full stat; searches only probe; LaTeX narrows', async () => {
     const files = { 'doc.tex': '\\catcode`\\{=1 \\catcode`\\}=2 \\message{\\filesize{data.txt} \\filemoddate{data.txt}}\\end\n', 'data.txt': '12345' };
     const dfs = newXeFs(files);
     const r = await runOursXeSliced(files, 2048, { fs: dfs, args: INI });
     expect(dec.decode(r.outputs.get('doc.log'))).toContain('5 D:20250101000000Z');
-    expect(dfs.stats.filter((s) => s.reason === 'full').map((s) => s.path)).toEqual(['/p/data.txt', '/p/data.txt']);
+    // 0061: the size alone for the one, size and time for the other.
+    expect(dfs.stats.filter((s) => s.reason !== 'probe').map((s) => `${s.reason} ${s.path}`)).toEqual(['size /p/data.txt', 'full /p/data.txt']);
     expect(dfs.stats.filter((s) => s.reason === 'probe').length).toBeGreaterThan(0);
 
     // LaTeX looks every file up through \filesize; 0015 asks only for the number of digits.

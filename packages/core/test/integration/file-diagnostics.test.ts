@@ -44,7 +44,8 @@ describe("iftex's engine requirement", () => {
     expect(items.filter((d) => d.kind === 'file')).toEqual([]);
     const stop = items.find((d) => d.fatal)!;
     expect(stop).toMatchObject({ severity: 'error', kind: 'tex', message: "LuaTeX is required to compile this document (iftex's \\RequireLuaTeX)", file: 'main.tex', line: 4 });
-    expect(stop.help).toMatch(/^The document, or a package it loads, asks for LuaTeX with iftex's \\RequireLuaTeX, and stops under any other engine; this run used pdfTeX\. No file is missing\. Typeset it with LuaLaTeX\.\n\nLast lines of the terminal:\n/);
+    expect(stop.help).toMatch(/^The document, or a package it loads, asks for LuaTeX with iftex's \\RequireLuaTeX, and stops under any other engine; this run used pdfTeX\. No file is missing\. Typeset it with LuaLaTeX\.$/);
+    expect(stop.terminal).toMatch(/^Last lines of the terminal:\n/);
     expect(r.status()).toMatchObject({ phase: 'failed', detail: "pdfTeX stopped: LuaTeX is required to compile this document (iftex's \\RequireLuaTeX)" });
     // "Show in Log" still finds TeX's own line; the log keeps iftex's box for the window's fallback.
     const place = r.index().places.find((p) => p.message === stop.message)!;

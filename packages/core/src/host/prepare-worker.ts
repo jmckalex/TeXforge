@@ -24,7 +24,10 @@ async function format(tree: TexTree, kind: FormatResult['kind'], cache: FormatCa
   let s: ReturnType<FormatBuild['step']>;
   do s = b.step(1 << 16);
   while (s === 'running');
-  if (!b.result) throw Object.assign(new Error(`the format ${name}.fmt could not be built: ${b.error ?? 'no reason given'}`), { built: true });
+  if (!b.result) {
+    const kept = b.failureLog ? cache.putFailed(name, b.failureLog) : null;
+    throw Object.assign(new Error(`the format ${name}.fmt could not be built: ${b.error ?? 'no reason given'}${kept ? `\n--- the whole log: ${kept}` : ''}`), { built: true });
+  }
   cache.put(b.result, tree);
   return { result: b.result, built: true };
 }

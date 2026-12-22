@@ -40,13 +40,15 @@ export interface FileStat {
 /**
  * Why the engine is asking. 'probe': only existence and kind can be observed by the caller
  * (kpathsea's readability checks, opening a file). 'full': size and time are observable
- * (\pdffilesize, \pdffilemoddate, lfs.attributes). 'digits': a size asked by a known reader that
+ * (\pdffilemoddate, lfs.attributes). 'size': the size only (\pdffilesize, XeTeX's \filesize,
+ * lfs.attributes(file, "size"); patch 0061), so the answer's time, which for a project file is the
+ * session's date, is not observed (docs/05 §5). 'digits': a size asked by a known reader that
  * uses it only to see that the file exists and to compare it with itself (LaTeX's file lookup,
  * docs/05 §5, level 1): what the run depends on is existence, kind and the number of decimal
  * digits of the size, which is how many tokens the engine makes of it. The journal records less
  * for a probe or for digits than for a full stat (docs/05 §4–5).
  */
-export type StatReason = 'probe' | 'digits' | 'full';
+export type StatReason = 'probe' | 'digits' | 'size' | 'full';
 
 export interface OpenFlags {
   read: boolean;
@@ -220,9 +222,17 @@ export interface EngineInstance {
   /**
    * Set `ctl.now` (seconds since 1970) and rewrite what the engine derived from the old time:
    * \time, \day, \month, \year and the PDF dates. For a checkpoint taken before the document
-   * read the clock, restored on another day (docs/04 §6). Call after setHostState.
+   * read the clock, restored on another day (docs/04 §6). Call after setHostState. Patch 0060
+   * also writes the new date into expl3's date constants (docs/05 §5); false if the checkpoint
+   * cannot take it (a constant no longer as defined, a read held at the checkpoint): restore an
+   * earlier one.
    */
-  setNow(seconds: bigint): void;
+  setNow(seconds: bigint): boolean;
+  /**
+   * After setHostState: move the position of each open stream on VFS handle `handle` that is at or
+   * past `from` by `delta` bytes (the host inserted or removed bytes there: the log's date).
+   */
+  moveStreams?(handle: number, from: number, delta: number): void;
   dispose(): void;
   /**
    * Labels and citations (patches 0018 and 0019, docs/04 §2.5 and §2.6), absent from builds

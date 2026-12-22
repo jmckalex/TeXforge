@@ -32,7 +32,7 @@ import type { UserSettings } from './settings.ts';
 import { helpPieces } from './settings-form.ts';
 import { setTomlValue, TomlEditRefused, tomlValue, type TomlValue } from './toml-edit.ts';
 
-const TITLES: Record<ProjectKey['table'], string> = { project: 'Document', wrap: 'Wrapping', build: 'Typesetting' };
+const TITLES: Record<ProjectKey['table'], string> = { project: 'Document', wrap: 'Wrapping', build: 'Typesetting', notes: 'Notes' };
 const MAX_LIST = 200;
 const MAX_WORD = 200;
 
@@ -99,6 +99,7 @@ function unsetText(k: ProjectKey, input: ProjectFormInput): string {
   if (id === 'wrap.brace-indent') return `your setting (${labelOf(k, String(input.user.editor.wrap.braceIndent))})`;
   if (id === 'wrap.item-indent') return `your setting (${labelOf(k, input.user.editor.wrap.itemIndent)})`;
   if (id === 'build.index-style') return 'the document’s style, else none';
+  if (k.table === 'notes') return 'none; each person’s own apply';
   if (k.table === 'wrap') {
     const d = (DEFAULT_SETTINGS as unknown as Obj)[k.key];
     if (Array.isArray(d)) return d.length === 0 ? 'none' : d.join(', ');

@@ -14,7 +14,10 @@ export type MenuName = 'File' | 'Edit' | 'View' | 'Insert' | 'Typeset' | 'Projec
 
 export interface MenuPlace {
   menu: MenuName;
-  /** A submenu of that menu (`'Text'` in Insert → Text), made when its first item names it. */
+  /**
+   * A submenu of that menu (`'Text'` in Insert → Text), made when its first item names it; one
+   * inside it as a path (`'BibTeX → New Entry'`), a section of its own where its first item comes.
+   */
   submenu?: string;
   /** Items with different groups are separated by a line; groups keep the order of first use. */
   group?: string;

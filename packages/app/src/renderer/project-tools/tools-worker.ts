@@ -1,11 +1,13 @@
 /**
- * The project tools' Web Worker (handover/project-tools.md): the word count and the change
- * marks' line diff, off the interface thread so that neither costs a keystroke anything.
+ * The project tools' Web Worker (handover/project-tools.md): the word count, the change marks'
+ * line diff and the Notes panel's scan, off the interface thread so that none costs a keystroke
+ * anything.
  * Bundled on its own as `tools-worker.js` beside the page (bin/build.ts); it has no access to
  * anything but the messages it is sent.
  */
 
 import { changeHunks, type ChangeHunk } from '../../shared/line-diff.ts';
+import { collectNotes, type CollectedNotes, type NoteOptions } from '../../shared/notes.ts';
 import { countFragment, countWords, fromFolder, resolveInclude, type CountResult, type Counts } from '../../shared/word-count.ts';
 
 export type ToToolsWorker =
@@ -14,12 +16,15 @@ export type ToToolsWorker =
   /** Count a selection as running text. */
   | { type: 'fragment'; id: number; text: string }
   /** The change marks: `text` against the base kept under `key` (sent with `base` the first time). */
-  | { type: 'diff'; id: number; key: string; base?: string; text: string };
+  | { type: 'diff'; id: number; key: string; base?: string; text: string }
+  /** The notes of `main` and what it brings in; `files` has the texts known (null: known to be absent). */
+  | { type: 'notes'; id: number; main: string; files: Record<string, string | null>; options: NoteOptions };
 
 export type FromToolsWorker =
   | { type: 'count'; id: number; result: CountResult; wanted: string[]; ms: number }
   | { type: 'fragment'; id: number; counts: Counts }
   | { type: 'diff'; id: number; hunks: ChangeHunk[]; ms: number }
+  | { type: 'notes'; id: number; result: CollectedNotes; ms: number }
   /** The base for this key is not kept (any more): send it again. */
   | { type: 'need-base'; id: number; key: string }
   | { type: 'error'; id: number; message: string };
@@ -54,6 +59,11 @@ export function handle(m: ToToolsWorker): FromToolsWorker {
       }
       case 'fragment':
         return { type: 'fragment', id: m.id, counts: countFragment(m.text) };
+      case 'notes': {
+        const t0 = performance.now();
+        const result = collectNotes(m.main, m.files, m.options);
+        return { type: 'notes', id: m.id, result, ms: performance.now() - t0 };
+      }
       case 'diff': {
         let base = m.base;
         if (base !== undefined) bases.set(m.key, base);

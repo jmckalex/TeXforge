@@ -19,6 +19,7 @@ import type { ProjectInfo, RendererSettings, TexforgeApi } from '../shared/api.t
 import { COMMANDS, settingFlag, titleOf, type Command } from '../shared/commands/index.ts';
 import { symbolById } from '../shared/symbols.ts';
 import { explain } from '../shared/tex-errors.ts';
+import { BibTools } from './bib-tools.ts';
 import { CommandPalette, type PaletteEntry } from './command-palette.ts';
 import { WINDOW_COMMANDS, type CommandContext } from './commands/handlers.ts';
 import { CommandRunner, registryEditor, type RegistryEditor, type Source } from './commands/runner.ts';
@@ -72,6 +73,8 @@ export class ShellExtras {
   readonly #prompt: NamePrompt;
   /** Snippets and scripts (docs/18). */
   readonly scripts: ScriptsController;
+  /** The bibliography for a submission: Extract Cited References…, Inline Bibliography (docs/11 §5f). */
+  readonly bibTools: BibTools;
   #problems: readonly Diagnostic[] = [];
   #badge = 0;
   #badgeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -123,6 +126,7 @@ export class ShellExtras {
     );
     host.editorEl.prepend(this.toolbar.element);
     this.logs = new LogSource((m) => host.send(m));
+    this.bibTools = new BibTools({ api: host.api, editor: host.editor, notices: host.notices, send: (m) => host.send(m), project: () => host.project(), reveal: (file, line) => host.reveal(file, line) });
     this.logPanel = new LogPanel({
       source: this.logs,
       projectRoot: () => host.project()?.root,
@@ -186,6 +190,7 @@ export class ShellExtras {
     if (root !== this.#root) {
       this.#root = root;
       this.logs.reset();
+      this.bibTools.projectChanged();
       this.#mainText = null;
       this.#packages = [];
       this.scripts.projectChanged();
@@ -234,7 +239,12 @@ export class ShellExtras {
 
   /** Every session message, before the panes: the logs are taken out of `resources`. */
   receive(m: SessionMessage): SessionMessage | null {
-    if (m.type === 'resources') return this.logs.take(m);
+    this.bibTools.receive(m);
+    if (m.type === 'resources') {
+      // below zero: the bibliography's files (object -6), then the logs
+      const rest = this.bibTools.take(m);
+      return rest && this.logs.take(rest);
+    }
     if (m.type === 'names') this.fixes.namesReceived(m);
     if (m.type === 'status') {
       this.logs.status(m);
@@ -319,6 +329,14 @@ export class ShellExtras {
   }
 
   problemExtra(d: Diagnostic): HTMLElement | null {
+    // a .bib file's own check: its fixes, and nothing from a run's log
+    if (d.kind === 'bib') {
+      const buttons = this.#fixButtons(d);
+      if (buttons.length === 0) return null;
+      const box = h('div', { class: 'problem-more', 'data-testid': 'problem-more' }, h('div', { class: 'problem-buttons' }, ...buttons));
+      box.addEventListener('click', (e) => e.stopPropagation());
+      return box;
+    }
     const exp = explain(d.message);
     const key = `${d.severity}|${d.message}|${d.file ?? ''}|${d.line ?? ''}`;
     const open = this.#expanded.has(key);
@@ -351,6 +369,8 @@ export class ShellExtras {
         if (text) details.append(h('pre', { class: 'problem-context', 'data-testid': 'problem-context' }, contextAt(text, p.line).join('\n')));
       }
       if (d.help) details.append(h('pre', { class: 'problem-help', 'data-testid': 'problem-help' }, d.help));
+      // the end of the terminal when the engine stopped: here, not in the editor's hover
+      if (d.terminal) details.append(h('pre', { class: 'problem-help problem-terminal', 'data-testid': 'problem-terminal' }, d.terminal));
     };
     if (open) fill();
     toggle.addEventListener('click', (e) => {
@@ -365,7 +385,7 @@ export class ShellExtras {
       } else this.#expanded.delete(key);
     });
     box.addEventListener('click', (e) => e.stopPropagation());
-    box.append(h('div', { class: 'problem-buttons' }, ...this.#fixButtons(d), exp || d.help ? toggle : null, showLog), details);
+    box.append(h('div', { class: 'problem-buttons' }, ...this.#fixButtons(d), exp || d.help || d.terminal ? toggle : null, showLog), details);
     return box;
   }
 

@@ -23,8 +23,8 @@ import { APP_ID, AUTHOR, COPYRIGHT, DESCRIPTION, PRODUCT_NAME, distDir, repoRoot
 export type OtherPlatform = 'win' | 'linux';
 export type OtherArch = 'x64' | 'arm64';
 
-/** The architectures built for each platform. Windows on Arm is not built yet. */
-export const OTHER_ARCHS: Record<OtherPlatform, readonly OtherArch[]> = { win: ['x64'], linux: ['x64', 'arm64'] };
+/** The architectures built for each platform. */
+export const OTHER_ARCHS: Record<OtherPlatform, readonly OtherArch[]> = { win: ['x64', 'arm64'], linux: ['x64', 'arm64'] };
 
 /** electron-builder's targets for each platform. */
 export const OTHER_TARGETS: Record<OtherPlatform, readonly string[]> = { win: ['nsis', 'zip'], linux: ['AppImage', 'deb', 'tar.gz'] };
@@ -74,6 +74,18 @@ export function artifactNames(p: OtherPlatform, a: OtherArch, version: string): 
 export function otherElectronDist(p: OtherPlatform, a: OtherArch): string {
   return path.join(repoRoot, 'node_modules', '.cache', 'texforge-electron', `electron-v${electronVersion()}-${electronPlatform(p)}-${a}`);
 }
+
+/** The 7-Zip archive inside the NSIS installer that holds the program: `app-64.7z`, `app-arm64.7z`. */
+export const nsisPayload = (a: OtherArch): string => (a === 'x64' ? 'app-64.7z' : `app-${a}.7z`);
+
+/**
+ * The filter electron-builder's 7-Zip is told to use for the installer's payload
+ * (ELECTRON_BUILDER_7Z_FILTER), or null for its own choice. 7-Zip 23 and later pick the ARM64
+ * filter for Arm64 programs and libraries by themselves, and the installer's 7-Zip plugin
+ * (nsis7z) cannot read it: on Windows on Arm the installer silently left out TeXforge.exe and
+ * every DLL (found in the Parallels VM, 2026-12-20). BCJ, which nsis7z reads, replaces it.
+ */
+export const nsisSevenZipFilter = (p: OtherPlatform, a: OtherArch): string | null => (p === 'win' && a === 'arm64' ? 'BCJ' : null);
 
 /** What must be in an Electron distribution for the target before electron-builder takes it. */
 export const electronDistMarker = (p: OtherPlatform): string => (p === 'win' ? 'electron.exe' : 'electron');

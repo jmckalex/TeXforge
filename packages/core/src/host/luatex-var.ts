@@ -300,8 +300,10 @@ export function luaVarDisk(dir: string, onMiss: ((m: CacheMiss) => void) | null 
  * The seeding document: fontspec's and unicode-math's defaults (Latin Modern, Latin Modern Math)
  * in the shapes most documents use.
  */
+// unicode-math only where it is installed: a basic MiKTeX has fontspec and not unicode-math, and
+// stopped the run on it ("Emergency stop", Windows on Arm, 2026-12-20)
 export const SEED_DOC =
-  '\\documentclass{article}\n\\usepackage{fontspec}\n\\usepackage{unicode-math}\n\\begin{document}\n' +
+  '\\documentclass{article}\n\\usepackage{fontspec}\n\\IfFileExists{unicode-math.sty}{\\usepackage{unicode-math}}{}\n\\begin{document}\n' +
   'Hello \\textbf{bold} \\textit{italic} \\textbf{\\textit{bold italic}} \\textsc{caps} \\textsl{slanted}\n' +
   '\\textsf{sans \\textbf{bold} \\textit{italic}} \\texttt{mono} $x^2 + \\sum_{i=1}^n \\alpha_i$\n\\end{document}\n';
 
@@ -399,6 +401,19 @@ export class LuaVarSeed {
     return s;
   }
 
+  /** A failed run's log, kept beside the cache as `seed-failed.log` (its path), or null. */
+  #keepLog(log: Uint8Array | null | undefined): string | null {
+    if (!log) return null;
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      const p = path.join(this.dir, 'seed-failed.log');
+      fs.writeFileSync(p, log);
+      return p;
+    } catch {
+      return null;
+    }
+  }
+
   /** One slice. */
   step(countdown = 4096): 'running' | 'done' | 'failed' {
     const h = this.host;
@@ -410,7 +425,8 @@ export class LuaVarSeed {
     this.ms = performance.now() - this.#t0;
     if (h.status !== 'finished' || h.history >= 2) {
       const errs = h.diagnostics.filter((d: DiagRecord) => d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog').slice(0, 3).map((d) => d.message);
-      this.error = `the font cache could not be prepared (${h.death?.why ?? `history ${h.history}`})${errs.length ? `: ${errs.join('; ')}` : ''}`;
+      const kept = this.#keepLog(h.vfs.overlayFile(`/p/${h.jobname}.log`));
+      this.error = `the font cache could not be prepared (${h.death?.why ?? `history ${h.history}`})${errs.length ? `: ${errs.join('; ')}` : ''}${kept ? ` (the whole log: ${kept})` : ''}`;
       h.dispose();
       return 'failed';
     }

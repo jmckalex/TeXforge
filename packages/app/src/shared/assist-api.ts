@@ -17,7 +17,7 @@ export const ASSIST_INVOKE = {
   clipboard: 'assist:clipboard',
 } as const;
 
-/** The clipboard as Paste as Table and Paste and Match Style read it (main reads it: the window may not). */
+/** The clipboard as Paste as Table, Paste as LaTeX and Paste and Match Style read it (main reads it: the window may not). */
 export interface ClipboardContent {
   text: string;
   html: string;
@@ -79,7 +79,7 @@ export interface AssistApi {
   definers(queries: Array<{ name: string; kind: 'command' | 'environment' }>): Promise<Record<string, string[]>>;
   /** The absolute path of a dropped file (Electron's `webUtils.getPathForFile`). */
   pathForFile(file: File): string;
-  /** The clipboard's text and HTML, for Edit → Paste as Table and Edit → Paste and Match Style. */
+  /** The clipboard's text and HTML, for Edit → Paste as Table, Paste as LaTeX and Paste and Match Style. */
   clipboard(): Promise<ClipboardContent>;
   platform: string;
 }

@@ -19,8 +19,7 @@ In order, the first that exists:
    its trees are taken in `TEXMF` order, except the user's `TEXMFVAR` and
    `TEXMFCONFIG` (native caches and formats, unusable by the wasm engines;
    the fonts made from Metafont there are found as §1a says);
-   `TEXMFHOME` is kept. MiKTeX's layout is different enough (and installs on
-   demand itself) to be a later addition.
+   `TEXMFHOME` is kept.
 
    As built, per platform (texdist `discover.ts`, tested with made-up
    layouts only off macOS): macOS `/Library/TeX/texbin`, then
@@ -29,9 +28,12 @@ In order, the first that exists:
    and `kpsewhich.exe` on the `PATH` (`PATHEXT` honoured, paths compared
    without case); Linux `/usr/local/texlive/<year>`, `~/texlive/<year>`,
    `/opt/texlive/<year>`, and a distribution's packages when `/usr/bin` has
-   kpsewhich and `/usr/share/texlive` or `/usr/share/texmf` exists. MiKTeX
-   is not supported.
-3. **The built-in tree.** A base set shipped with the app (the contents of
+   kpsewhich and `/usr/share/texlive` or `/usr/share/texmf` exists.
+   MiKTeX's own `kpsewhich` on the `PATH` is not taken for TeX Live's (it
+   would run a MiKTeX program).
+3. **MiKTeX**, when no TeX Live is found (§1b). `TEXFORGE_MIKTEX=first`
+   prefers it to a TeX Live on the same computer; `=off` never looks.
+4. **The built-in tree.** A base set shipped with the app (the contents of
    mp-tikz-wasm's bundles: LaTeX, TikZ, pgfplots, the common fonts, the
    LuaLaTeX stack), extended on demand (§4) into a per-user directory.
 
@@ -135,6 +137,61 @@ Metafont and GFtoPK in WebAssembly (mp-tikz-wasm's `mf.wasm` and
   mp-tikz-wasm's branch `metafont`, pinned by sha256 in
   `engines/SOURCES.lock` (`tool` lines, which the engine builds skip and the
   packaging stage checks).
+
+## 1b. MiKTeX
+
+Found by reading files only (texdist `miktex.ts`): no MiKTeX program is run,
+nothing is written into its folders, and nothing in a project's grant changes.
+
+- **Its roots.** MiKTeX keeps its files in several TDS trees: per user a
+  configuration, a data and an installation root, and any roots the user
+  registered; in a shared setup the same three for everyone, searched after
+  the user's. Where they are comes from, in MiKTeX's own order (its
+  `Session/StartupConfig.cpp`): the `MIKTEX_USERCONFIG`-style environment
+  variables, its startup files (`miktexstartup.ini`, `[Paths]`), on Windows
+  the registry (`HKCU`/`HKLM` `Software\MiKTeX.org\MiKTeX\2.9\Core`, read
+  only through a reader the caller passes: none by default), and the
+  platform's defaults: Linux `~/.miktex/texmfs/{config,data,install}` and
+  `/var/lib/miktex-texmf`, `/var/cache/miktex-texmf`,
+  `/usr/local/share/miktex-texmf`; macOS
+  `~/Library/Application Support/MiKTeX/texmfs/…` and
+  `/Library/Application Support/MiKTeX/texmfs/…`; Windows `%APPDATA%\MiKTeX`,
+  `%LOCALAPPDATA%\MiKTeX`, `%LOCALAPPDATA%\Programs\MiKTeX` (or wherever
+  `initexmf.exe` is on the `PATH`), shared `%ProgramFiles%\MiKTeX` and
+  `%ProgramData%\MiKTeX`. A portable MiKTeX is named in settings by its
+  `texmfs` folder. Without a LaTeX kernel in any root it is not used.
+- **Search paths.** TeX Live 2025's `texmf.cnf`, bundled, as for the built-in
+  tree: MiKTeX's TDS places are TeX Live's. One addition goes before it:
+  `WEB2C` also searches `miktex/config`, where MiKTeX keeps `cp227.tcx`.
+- **File index.** MiKTeX has no ls-R; its own index (`.fndb-5`, one per root
+  in the data root's `miktex/data/le/<md5 of the root's path>.fndb-5`, with a
+  change log beside it) is in its own format. TeXforge walks each root once
+  (leaving out `doc/`, `source/` and MiKTeX's working files under `miktex/`,
+  its `config` kept) and keeps the ls-R under `<data>/texmf-var/ls-R/`, named
+  by the root's fingerprint: the FNDB's and its change log's size and time,
+  which MiKTeX rewrites when it installs, updates or makes something there.
+  A root with no FNDB found is walked at each open, its listing the
+  fingerprint.
+- **Formats** are built by TeXforge's engines from MiKTeX's sources
+  (`latex.ltx`, `language.dat`, `pdftexconfig.tex` from its roots), as for
+  TeX Live. Font maps are MiKTeX's own (`fonts/map/pdftex/pdftex.map` in the
+  data root, which MiKTeX's updmap writes).
+- **Missing packages.** TeXforge's engines do not trigger MiKTeX's
+  install-on-the-fly. A missing file, babel's unknown language
+  (`<lang>.ldf`), a Lua module not found and fontspec's font by file name
+  are looked up in MiKTeX's package database
+  (`miktex/config/package-manifests.ini` in the installation root: every
+  package of its repository and its files); the diagnostic names the package
+  and carries it (`needs: 'miktex-package'`, `package`), and the window offers
+  **Install <package> with MiKTeX** (the owner's decision, 2026-12-20).
+  Nothing is installed before that click. Main then runs MiKTeX's own
+  `miktex packages install <package>` (found beside the MiKTeX in use; no
+  shell; the name checked against a strict pattern) in MiKTeX's per-user
+  mode, so no administrator rights are needed: the package goes into the
+  user's MiKTeX root, which discovery includes and whose file index MiKTeX
+  updates (the root's fingerprint changes), and the window opens its session
+  again. A refusal (administrator rights, an unknown package, no repository)
+  is said in MiKTeX's words (`main/miktex-install.ts`).
 
 ## 2. Finding files
 

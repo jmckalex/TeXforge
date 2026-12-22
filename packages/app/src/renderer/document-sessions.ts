@@ -134,6 +134,20 @@ export class DocumentSessions {
     this.#activate(k);
   }
 
+  /**
+   * The TeX installation changed under the sessions (a MiKTeX package installed): the shown
+   * document's session opens again, reading the trees anew; hidden ones go (opened when shown).
+   */
+  reopen(): void {
+    for (const k of [...this.#kept]) if (k !== this.#shown) this.#drop(k);
+    const k = this.#shown;
+    if (!k) return;
+    k.unopened = true;
+    k.pending.clear();
+    k.disk.clear();
+    this.#host.connect(k.slot);
+  }
+
   /** The hidden sessions of documents that are gone (renamed, or moved to the Trash) go. */
   forget(gone: (main: FileId) => boolean): void {
     for (const k of [...this.#kept]) if (k !== this.#shown && gone(k.doc.main)) this.#drop(k);

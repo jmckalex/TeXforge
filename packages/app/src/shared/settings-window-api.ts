@@ -81,6 +81,8 @@ export interface SettingsWindowState {
   model: FormModel;
   /** ⌘ or Ctrl, for the page's keys. */
   mac: boolean;
+  /** The section shown when the window was last open, while the app runs (none: the first). */
+  section?: string;
 }
 
 export interface SettingsWindowApi {
@@ -92,13 +94,15 @@ export interface SettingsWindowApi {
   openHelp(anchor: string): void;
   /** Run one of `SETTINGS_ACTIONS`; done when it is (the form comes again). */
   action(id: string): Promise<void>;
+  /** The section shown now, for main to show again when the window next opens (not saved). */
+  section(id: string): void;
   close(): void;
   /** The settings changed (here, in a menu, or in the file by hand): the form again. */
   onModel(listener: (model: FormModel) => void): void;
 }
 
 export const SETTINGS_INVOKE = { state: 'settings-window:state', set: 'settings-window:set', action: 'settings-window:action' } as const;
-export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', close: 'settings-window:close' } as const;
+export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', section: 'settings-window:section', close: 'settings-window:close' } as const;
 export const SETTINGS_EVENT = { model: 'settings-window:model' } as const;
 export const SETTINGS_PAGE = 'settings.html';
 
@@ -113,8 +117,10 @@ export interface ProjectSettingsState {
   /** The file cannot be read as TOML: shown, and nothing can be changed until it is mended. */
   fileProblem?: string;
   mac: boolean;
-  /** A setting to give the keyboard focus to, once (Project → Wrap → Fill Column…: `wrap.column`). */
+  /** A setting to give the keyboard focus to, once (Project → Wrap → Fill Column…: `wrap.column`); its section is shown. */
   focus?: string;
+  /** The section shown when a Project Settings window was last open, while the app runs (none: the first). */
+  section?: string;
 }
 
 export interface ProjectSettingsApi {
@@ -125,14 +131,19 @@ export interface ProjectSettingsApi {
   openHelp(anchor: string): void;
   /** Run one of `PROJECT_ACTIONS` for the window's project; done when its question is answered. */
   action(id: string): Promise<void>;
+  /** The section shown now, for main to show again when a Project Settings window next opens (not saved). */
+  section(id: string): void;
   close(): void;
   onState(listener: (state: ProjectSettingsState) => void): void;
 }
 
 export const PROJECT_SETTINGS_INVOKE = { state: 'project-settings:state', set: 'project-settings:set', action: 'project-settings:action' } as const;
-export const PROJECT_SETTINGS_SEND = { openFile: 'project-settings:open-file', openHelp: 'project-settings:open-help', close: 'project-settings:close' } as const;
+export const PROJECT_SETTINGS_SEND = { openFile: 'project-settings:open-file', openHelp: 'project-settings:open-help', section: 'project-settings:section', close: 'project-settings:close' } as const;
 export const PROJECT_SETTINGS_EVENT = { state: 'project-settings:state-changed' } as const;
 export const PROJECT_SETTINGS_PAGE = 'project-settings.html';
 
 /** The longest value a page may hand main (a font list, a list of environments). */
 export const SETTING_VALUE_MAX = 2000;
+
+/** A section's id as a page hands it back (`section`): main keeps nothing else. */
+export const isSectionId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v);

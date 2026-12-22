@@ -10,10 +10,14 @@
 import { accelerator, canonical, chordId, display, keyFor, MENU_KEYS, needsModifier, parseKey, reservedBy, type Platform } from '../keys.ts';
 import { APP_COMMANDS } from './app.ts';
 import { ASSIST_COMMANDS } from './assist.ts';
+import { BIB_FILE_COMMANDS } from './bib-file.ts';
+import { BIBLIOGRAPHY_COMMANDS } from './bibliography.ts';
+import { BIB_LOOKUP_COMMANDS } from './bib-lookup.ts';
 import { EDIT_COMMANDS } from './edit.ts';
 import { INSERT_COMMANDS } from './insert.ts';
 import { PROJECT_COMMANDS } from './project.ts';
 import { PROJECT_TOOLS_COMMANDS } from './project-tools.ts';
+import { RENAME_COMMANDS } from './rename.ts';
 import { SCRIPTS_COMMANDS } from './scripts.ts';
 import { TYPESET_COMMANDS } from './typeset.ts';
 import type { Command } from './types.ts';
@@ -25,11 +29,19 @@ export const COMMANDS: readonly Command[] = [
   ...INSERT_COMMANDS,
   ...APP_COMMANDS,
   ...ASSIST_COMMANDS,
+  // folding in a .bib file: View, after the typewriter's section
+  ...BIB_FILE_COMMANDS,
+  // Insert → References, after Cite from Bibliography…
+  ...BIB_LOOKUP_COMMANDS,
   ...PROJECT_TOOLS_COMMANDS,
+  // after Find in Project in the Edit menu
+  ...RENAME_COMMANDS,
   // after Find in Project: Go to Line… stands beside it in the Edit menu
   ...EDIT_COMMANDS,
   // Typeset → Engine, a submenu before the log's items
   ...TYPESET_COMMANDS,
+  // the bibliography for a submission, before Project Settings…
+  ...BIBLIOGRAPHY_COMMANDS,
   // last in the Project menu
   ...PROJECT_COMMANDS,
   ...SCRIPTS_COMMANDS,

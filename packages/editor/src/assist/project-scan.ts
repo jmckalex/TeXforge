@@ -8,6 +8,8 @@
  * typeset; this scan knows a label the moment it is typed, in every file of the project.
  */
 
+import { citeUsesOf, type CiteUse } from '../bib/cited.ts';
+
 export interface LabelSite {
   key: string;
   file: string;
@@ -33,6 +35,8 @@ export interface FileScan {
   commands: string[];
   /** How often each command is written here (names without the backslash). */
   uses: Map<string, number>;
+  /** Every citation here, with its line (the `.bib` file's "cited here" marks); read when first asked. */
+  cites?: () => readonly CiteUse[];
 }
 
 /** The commands that define a command named by their first argument (`\newcommand{\x}` or `\newcommand\x`). */
@@ -284,6 +288,8 @@ export function scanFile(text: string, file: string): FileScan {
     }
   }
   out.used = [...used];
+  let cites: readonly CiteUse[] | null = null;
+  out.cites = () => (cites ??= citeUsesOf(text, file));
   return out;
 }
 

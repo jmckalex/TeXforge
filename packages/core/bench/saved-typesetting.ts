@@ -6,6 +6,10 @@
 //
 //   TEXFORGE_DATA_DIR=<scratch> MPTIKZ_DIR=… node packages/core/bench/saved-typesetting.ts <scratch dir> [documents…]
 //
+// With NEXT_DAY=1 the opens that read the saved session back are on the next day (docs/05 §5, the
+// clock): the cold column is then what reopening on a new day cost before patch 0060 (a run from
+// the beginning), and the read-back column says where the run went on from.
+//
 // Documents: corpus names (default article, fontspec, article-xelatex, book-300).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +23,7 @@ if (!out || !process.env.TEXFORGE_DATA_DIR) throw new Error('usage: TEXFORGE_DAT
 const docs = names.length > 0 ? names : ['article', 'fontspec', 'article-xelatex', 'book-300'];
 const enc = new TextEncoder();
 const DATE = { fixed: 1735732800 };
+const LATER = process.env.NEXT_DAY ? { fixed: DATE.fixed + 86400 } : DATE;
 
 interface Run {
   firstPage: number;
@@ -42,7 +47,7 @@ async function drive(session: Session, until: () => boolean, limitMs = 900_000):
 }
 
 /** One open; saved when settled if `save`; then one keystroke at `edit`. */
-async function once(dir: string, main: string, engine: EngineName, cache: string | null, edit: { file: string; at: number }, save = false, pause = 0): Promise<Run> {
+async function once(dir: string, main: string, engine: EngineName, cache: string | null, edit: { file: string; at: number }, save = false, pause = 0, date = DATE): Promise<Run> {
   const messages: SessionMessage[] = [];
   const times: number[] = [];
   const session = new Session(
@@ -57,12 +62,12 @@ async function once(dir: string, main: string, engine: EngineName, cache: string
   );
   try {
     const t0 = performance.now();
-    session.receive({ type: 'open', root: dir, main, engine, settings: { shellEscape: 'off', bibliography: 'auto', date: DATE } });
+    session.receive({ type: 'open', root: dir, main, engine, settings: { shellEscape: 'off', bibliography: 'auto', date } });
     const settledAt = () => messages.findIndex((m) => m.type === 'status' && m.phase === 'settled');
     await drive(session, () => settledAt() >= 0);
     const first = messages.findIndex((m) => m.type === 'page');
     const a = session.adoption;
-    const run: Run = { firstPage: times[first]! - t0, settled: times[settledAt()]! - t0, keystroke: NaN, pages: messages.filter((m) => m.type === 'page').length, adoption: a ? `${a.outcome}, ${a.ms.toFixed(0)} ms` : '-', report: null };
+    const run: Run = { firstPage: times[first]! - t0, settled: times[settledAt()]! - t0, keystroke: NaN, pages: messages.filter((m) => m.type === 'page').length, adoption: a ? `${a.outcome}${a.from ? ` from ${a.from.kind} at ${a.from.clock}` : a.outcome === 'partly' ? ' from boot' : ''}, ${a.ms.toFixed(0)} ms` : '-', report: null };
     if (save) {
       session.saveNow();
       run.report = session.saver?.last ?? null;
@@ -133,10 +138,10 @@ for (const name of docs) {
   fs.renameSync(`${cache}.saved`, cache);
   const disk = size(cache);
   fs.cpSync(cache, `${cache}.saved`, { recursive: true });
-  const restored = await once(dir, main, engine, cache, edit);
+  const restored = await once(dir, main, engine, cache, edit, false, 0, LATER);
   fs.rmSync(cache, { recursive: true, force: true });
   fs.renameSync(`${cache}.saved`, cache);
-  const later = await once(dir, main, engine, cache, edit, false, 3000);
+  const later = await once(dir, main, engine, cache, edit, false, 3000, LATER);
   console.log(`${name}: keystroke 3 s after a restored open ${later.keystroke.toFixed(0)} ms (${later.store}; all raw ${later.thawed?.toFixed(0)} ms after settled); at once ${restored.keystroke.toFixed(0)} ms (${restored.store})`);
   const r = cold.report;
   const row = `| ${name} | ${engine} | ${doc.manifest.pages} | ${cold.firstPage.toFixed(0)} | ${restored.firstPage.toFixed(0)} | ${cold.settled.toFixed(0)} | ${restored.settled.toFixed(0)} | ${cold.keystroke.toFixed(0)} | ${restored.keystroke.toFixed(0)} | ${mib(disk)} | ${r ? `${r.ms.toFixed(0)} ms (capture ${r.captureMs.toFixed(0)}), ${r.checkpoints} checkpoints, state ${mib(r.stateBytes)}` : 'not saved'} | ${restored.adoption} |`;

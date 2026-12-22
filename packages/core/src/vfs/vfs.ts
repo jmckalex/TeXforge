@@ -408,6 +408,23 @@ export class Vfs implements EngineFs, World {
     return this.overlay.lookup(normalize(path))?.stream.view() ?? null;
   }
 
+  /**
+   * Replace the `remove` bytes at `position` of what this run has written at `path` with `bytes`,
+   * in a new stream (the checkpoints' marks keep the old one). False if nothing is there or it is
+   * shorter. For the job's date in the log's first line, on a restore on another day
+   * (engine-host.ts), which moves the engine's position in the file by the difference.
+   */
+  spliceOverlay(path: string, position: number, remove: number, bytes: Uint8Array): boolean {
+    const node = this.overlay.lookup(normalize(path));
+    if (!node || position < 0 || remove < 0 || position + remove > node.stream.length) return false;
+    const old = node.stream.view();
+    const s = node.stream.copy(old.length - remove + bytes.length);
+    s.bytes.set(bytes, position);
+    s.bytes.set(old.subarray(position + remove), position + bytes.length);
+    node.stream = s;
+    return true;
+  }
+
   // ================================================================== resolution
 
   /** docs/05 §1, hidden files: resolved only through the overlay and the generation. */
@@ -706,7 +723,8 @@ export class Vfs implements EngineFs, World {
       const digits = reason === 'digits' ? digitsOf(st) : null;
       if (reason === 'probe') this.journal.probe(p, kindOf(res), tree);
       else if (digits !== null) this.journal.digits(p, digits, tree);
-      else this.journal.stat(p, st, (m.m === 'p' || m.m === 'o') && st !== null, tree);
+      // A project file's time is the session's date: observed only by a full stat (not 'size').
+      else this.journal.stat(p, st, (m.m === 'p' || m.m === 'o') && st !== null && reason === 'full', tree);
       this.#noteAbsent(p, m, res);
     }
     return st;

@@ -1,7 +1,8 @@
 /**
  * The UI pass (docs/11 §5a–b; handover/ui-insert.md) in the real application against the real
  * session, hidden, with prompt.ts's seams answering every dialog: the command registry's Insert
- * menu and keys (the selection wrapped, fields, one undo step, several cursors, the focus rule,
+ * menu and keys (the selection wrapped, fields and Return in them, also with the Vim and Emacs
+ * key bindings, one undo step, several cursors, the focus rule,
  * one run per keystroke), the toolbar (dropdowns, the table picker, keyboard, Hide Toolbar,
  * "more"), the symbol palette (a window that never takes the focus; the id-only channel; the
  * package offer; Insert → Symbol), figures and files from the picker, environments, the Log
@@ -274,6 +275,70 @@ test('keys insert with fields: the cursor in the first, Tab to the next and out'
   await a.page.keyboard.press('Control+Meta+u');
   const t = await waitText('itemize', (s) => s.includes('\\begin{itemize}'));
   assert.match(t, /(^|\n)([ \t]*)\\begin\{itemize\}\n\2\\item ?\n\2\\end\{itemize\}/);
+});
+
+test('Return in a field does what Tab does, after an open completion list; Shift-Return a new line in it; Vim’s insert mode and Emacs too', async () => {
+  const live = (): Promise<number> => a.page.locator('.cm-tf-fields-live').count();
+  const keymapIs = async (k: string): Promise<void> => {
+    await a.page.evaluate((x) => (window as never as { texforge: { settings: { set(v: unknown): Promise<unknown> } } }).texforge.settings.set({ editor: { keymap: x } }), k);
+    await waitUntil(`the ${k} key bindings`, async () => (await probe(a.page, (ed) => ed.config().keymap)) === k, 5000);
+  };
+  await setText(MAIN);
+  await select('foo.\n', true);
+  await a.page.keyboard.press('Control+Meta+/');
+  await waitText('\\frac{}{}', (t) => t.includes('\n\\frac{}{}\n'));
+  // ⌃Space opens the list of commands in the first field: Return takes the one chosen and stays
+  await a.page.keyboard.type('\\Rightarr'); // a command without arguments: one with them makes fields of its own
+  await a.page.keyboard.press('Control+Space');
+  const option = a.page.locator('.cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel');
+  await waitUntil('the completion list', async () => (await option.count()) === 1, 5000);
+  const chosen = (await option.textContent())!;
+  assert.equal(chosen, '\\Rightarrow');
+  await sleep(150); // CodeMirror's interaction delay
+  await a.page.keyboard.press('Enter');
+  await waitText('the completion taken', (t) => t.includes(`\n\\frac{${chosen}}{}\n`)).catch(async (e) => { throw new Error(`${(e as Error).message} (${chosen}): ${JSON.stringify(await text())}`); });
+  assert.equal(await live(), 1, 'still in the first field');
+  // the next Return goes to the second field, the last one past it: the pills go, the cursor after
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.type('b');
+  await a.page.keyboard.press('Enter');
+  await waitUntil('the fields ended', async () => (await live()) === 0, 5000);
+  await a.page.keyboard.type(' done');
+  await waitText('typed after the construct', (t) => t.includes(`\n\\frac{${chosen}}{b} done\n`));
+  // Shift-Return: a new line inside the field, which stays current
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.press('Control+Meta+/');
+  await a.page.keyboard.type('x');
+  await a.page.keyboard.press('Shift+Enter');
+  await a.page.keyboard.type('y');
+  await waitText('a line break in the field', (t) => /\n\\frac\{x\n[ \t]*y\}\{\}/.test(t));
+  assert.equal(await live(), 1);
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.type('z');
+  await a.page.keyboard.press('Enter');
+  await waitUntil('the fields ended', async () => (await live()) === 0, 5000);
+  // outside fields Return is the editor's own: a new line
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.type('next');
+  await waitText('a new line after the construct', (t) => /\\frac\{x\n[ \t]*y\}\{z\}\n[ \t]*next/.test(t));
+
+  // Emacs passes Return on; Vim's insert mode too (its normal mode keeps its own Return)
+  for (const k of ['emacs', 'vim']) {
+    await setText(MAIN); // with the default keys: Vim's normal mode would read the text as commands
+    await keymapIs(k);
+    await select('foo.\n', true);
+    await a.page.keyboard.press('Control+Meta+/');
+    await waitText(`\\frac{}{} (${k})`, (t) => t.includes('\n\\frac{}{}\n'));
+    if (k === 'vim') await a.page.keyboard.press('i');
+    await a.page.keyboard.type('p');
+    await a.page.keyboard.press('Enter');
+    await a.page.keyboard.type('q');
+    assert.equal(await live(), 1, `in the second field (${k})`);
+    await a.page.keyboard.press('Enter');
+    await waitUntil(`the fields ended (${k})`, async () => (await live()) === 0, 5000);
+    await waitText(`filled with Return (${k})`, (t) => t.includes('\n\\frac{p}{q}\n'));
+    await keymapIs('default');
+  }
 });
 
 test('a snippet being filled in is not flagged: dm’s empty field shows no errors until it ends empty; a lone backtick there', async () => {

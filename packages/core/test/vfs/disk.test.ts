@@ -143,6 +143,19 @@ describe('a file that is there and cannot be read (DiskSource.failure)', () => {
     expect(new NodeDisk(root).read('chapter.tex')?.length).toBe(4096);
   });
 
+  it('Windows: a file with bytes and no blocks (NTFS keeps a small one in its record) is read at once', () => {
+    const root = tempDir();
+    const f = path.join(root, 'main.tex');
+    fs.writeFileSync(f, '');
+    fs.truncateSync(f, 4096);
+    if (fs.statSync(f).blocks !== 0) return; // a file system without holes cannot stand in for one
+    const fetched: string[] = [];
+    const d = new NodeDisk(root, { onFetched: (rel) => fetched.push(rel), platform: 'win32' });
+    expect(d.read('main.tex')?.length).toBe(4096);
+    expect(d.failure('main.tex')).toBeNull();
+    expect(fetched).toEqual([]);
+  });
+
   it('MemoDisk keeps no failed read; MemoryDisk stands in for an unreadable file', () => {
     const m = new MemoryDisk({ 'a.sty': 'A', 'b.sty': 'B' });
     m.unreadable.set('a.sty', 'EPERM');

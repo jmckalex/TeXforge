@@ -4,7 +4,7 @@ TeXforge shows what TeX says: each problem on its line and in a list, with TeX�
 
 ## Problems {#the-problems-tab}
 
-TeX’s errors and warnings appear in two places at once: in the editor, marked in the gutter and underlined on their line, and in the side bar’s Problems tab ([[View → Problems]]), with their number on the tab. A click on a row goes to its line, in a tab of its own if the problem is in a file that is not open (a `.bbl`, say). The marks stay on the right line as you edit above them.
+TeX’s errors and warnings appear in two places at once: in the editor, marked in the gutter and underlined on their line, and in the side bar’s Problems tab ([[View → Problems]]), with their number on the tab. A click on a row goes to its line, in a tab of its own if the problem is in a file that is not open (a `.bbl`, say). The marks stay on the right line as you edit above them. Mistakes in a `.bib` file, found as you type it, are listed there too ([Mistakes caught as you type](#bib-checks)).
 
 ![A misspelt command: marked in the gutter, listed in the Problems tab with its fix, and the Log panel open below the editor.](problems)
 

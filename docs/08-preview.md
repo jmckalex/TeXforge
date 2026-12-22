@@ -480,7 +480,9 @@ the shell's `PreviewPane`.
   thumbnail, forward search) keep the horizontal position too. A zoom still
   keeps the point under the pointer (or the middle) still in both
   directions, and the view is locked where that leaves it
-  (`ViewerController.setHorizontalLock`). Kept per project with the zoom.
+  (`ViewerController.setHorizontalLock`). Kept per project with the zoom;
+  the horizontal position it holds comes back with the preview's place
+  (docs/11 §5e).
   The menu item is a checkbox showing the focused window's lock
   (`Command.checkedView`; main hears of it with the project's view), as
   are Two-Page Spread, its First Page Alone and Page Thumbnails.

@@ -129,8 +129,41 @@ describe('user settings', () => {
     expect(s.trust).toEqual({});
     expect(s.recentProjects).toEqual([]);
     // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits;
-    // `snippets`: what the window's snippets do (docs/18 §3.1)
-    expect(Object.keys(rendererView(s)).sort()).toEqual(['editor', 'keys', 'snippets', 'ui']);
+    // `snippets`: what the window's snippets do (docs/18 §3.1); `notes`: what the Notes panel lists;
+    // `bib`: the checks of .bib files, writing in them, the patterns of new citation keys (docs/09 §7)
+    expect(Object.keys(rendererView(s)).sort()).toEqual(['bib', 'editor', 'keys', 'notes', 'snippets', 'ui']);
+  });
+
+  it('take the Notes panel’s tags and commands as lists of names, and refuse anything else', () => {
+    const s = defaultUserSettings();
+    expect(s.notes).toEqual({ tags: 'TODO, FIXME, FIX, XXX', commands: 'todo, missingfigure' });
+    expect(applyRendererPatch(s, { notes: { commands: ' todo, missingfigure, \\rec ' } })).toEqual([]);
+    expect(s.notes).toEqual({ tags: 'TODO, FIXME, FIX, XXX', commands: 'todo, missingfigure, \\rec' });
+    expect(applyRendererPatch(s, { notes: { tags: '' } })).toEqual([]);
+    expect(s.notes!.tags).toBe('');
+    expect(applyRendererPatch(s, { notes: { tags: 'TODO {x}', commands: 42 } } as never)).toEqual(['notes.tags', 'notes.commands']);
+    expect(sanitizeUserSettings({ notes: 'TODO' }).problems).toEqual(['notes']);
+    expect(rendererView(s).notes).toEqual({ tags: '', commands: 'todo, missingfigure, \\rec' });
+  });
+
+  it('take the .bib checks and their hints as switches, on by default', () => {
+    const s = defaultUserSettings();
+    expect(s.bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false });
+    expect(applyRendererPatch(s, { bib: { hints: false } })).toEqual([]);
+    expect(rendererView(s).bib).toEqual({ checks: true, hints: false, fieldOrder: '', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '' });
+    expect(applyRendererPatch(s, { bib: { checks: 'no' } } as never)).toEqual(['bib.checks']);
+    expect(sanitizeUserSettings({ bib: true }).problems).toEqual(['bib']);
+  });
+
+  it('take patterns for citation keys that make keys, and refuse anything else', () => {
+    const s = defaultUserSettings();
+    expect(s.bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false });
+    expect(applyRendererPatch(s, { bib: { keyPattern: ' %A:%y ', keyPatternManyAuthors: '%A/etal:%y' } })).toEqual([]);
+    expect(s.bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%A:%y', keyPatternTwoAuthors: '', keyPatternManyAuthors: '%A/etal:%y', treatLinkedAsProject: false });
+    expect(applyRendererPatch(s, { bib: { keyPattern: '%A %y', keyPatternTwoAuthors: '%q', keyPatternManyAuthors: 7 } } as never)).toEqual(['bib.keyPattern', 'bib.keyPatternTwoAuthors', 'bib.keyPatternManyAuthors']);
+    expect(s.bib!.keyPattern).toBe('%A:%y');
+    expect(sanitizeUserSettings({ bib: '%A' }).problems).toEqual(['bib']);
+    expect(rendererView(s).bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%A:%y', keyPatternTwoAuthors: '', keyPatternManyAuthors: '%A/etal:%y' });
   });
 
   it('leave snippets off until they are turned on, and tell the window', async () => {
@@ -183,6 +216,33 @@ describe('user settings', () => {
     });
     expect(s.get().editor.wrapChoice, 'an answer is kept').toBe('set');
     expect(JSON.parse(await readFile(s.file, 'utf8')).editor.wrapChoice).toBe('set');
+  });
+
+  it('writing in .bib files: field order (names only) and pasted entries laid out; the window sees them', () => {
+    expect(defaultUserSettings().bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false });
+    expect(rendererView(defaultUserSettings()).bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '' });
+    const ok = sanitizeUserSettings({ bib: { fieldOrder: ' author, title; year ', layOutPastes: false } });
+    expect(ok.problems).toEqual([]);
+    expect(ok.settings.bib).toEqual({ checks: true, hints: true, fieldOrder: 'author, title; year', layOutPastes: false, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false });
+    const bad = sanitizeUserSettings({ bib: { fieldOrder: 'author = {x}', layOutPastes: 'no' } });
+    expect(bad.problems).toEqual(['bib.fieldOrder', 'bib.layOutPastes']);
+    expect(bad.settings.bib).toEqual({ checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false });
+    expect(sanitizeUserSettings({ bib: 'x' }).problems).toEqual(['bib']);
+    const patched = defaultUserSettings();
+    expect(applyRendererPatch(patched, { bib: { fieldOrder: 'year, author' } })).toEqual([]);
+    expect(rendererView(patched).bib).toEqual({ checks: true, hints: true, fieldOrder: 'year, author', layOutPastes: true, keyPattern: '%a%y%t', keyPatternTwoAuthors: '', keyPatternManyAuthors: '' });
+  });
+
+  it('formatted text pasted as LaTeX: on by default, a boolean, and the window sees it', () => {
+    expect(defaultUserSettings().editor.pasteRichText).toBe(true);
+    expect(rendererView(defaultUserSettings()).editor.pasteRichText).toBe(true);
+    const bad = sanitizeUserSettings({ editor: { pasteRichText: 'yes' } });
+    expect(bad.settings.editor.pasteRichText).toBe(true);
+    expect(bad.problems).toEqual(['editor.pasteRichText']);
+    expect(sanitizeUserSettings({ editor: { pasteRichText: false } }).settings.editor.pasteRichText).toBe(false);
+    const patched = defaultUserSettings();
+    expect(applyRendererPatch(patched, { editor: { pasteRichText: false } })).toEqual([]);
+    expect(rendererView(patched).editor.pasteRichText).toBe(false);
   });
 
   it('reference previews: on by default, a boolean, listed in the file, and the window sees it', async () => {
@@ -243,7 +303,21 @@ bibliography = "auto"        # auto | bibtex | biber | none
       engines: {},
       wrap: { mode: 'sentence', column: 80, table: { mode: 'sentence', column: 80, indent: 2 } },
       build: { shellEscape: 'restricted', bibliography: 'auto', biber: 'builtin' },
+      notes: { tags: [], commands: [] },
     });
+  });
+
+  it('reads [notes]: tags and commands added to each person’s own', () => {
+    const ok = parseProjectToml('[notes]\ntags = ["CHECK", "todo:"]\ncommands = ["\\\\rec", "fix", "fix"]\n');
+    expect(ok.warnings).toEqual([]);
+    expect(ok.settings.notes).toEqual({ tags: ['CHECK', 'todo'], commands: ['rec', 'fix'] });
+    const bad = parseProjectToml('[notes]\ntags = "CHECK"\ncommands = ["not a name"]\ncolour = "red"\n');
+    expect(bad.settings.notes).toEqual({ tags: [], commands: [] });
+    expect(bad.warnings).toEqual([
+      '.texforge.toml: notes.tags = "CHECK" is not valid (expected a list of words, such as ["CHECK"]); ignored',
+      '.texforge.toml: notes.commands = ["not a name"] is not valid (expected a list of command names, such as ["fix"]); ignored',
+      '.texforge.toml: unknown key notes.colour ignored',
+    ]);
   });
 
   it('warns about invalid values and unknown keys, and uses the defaults', () => {

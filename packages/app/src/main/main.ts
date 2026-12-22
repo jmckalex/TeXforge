@@ -20,8 +20,11 @@ import { foldersFromArgv, readLaunch } from './launch.ts';
 import { installMenu } from './menu.ts';
 import { registerCommandIpc } from './commands-ipc.ts';
 import { registerProjectTools } from './project-tools/index.ts';
+import { registerRename } from './rename.ts';
+import { registerBibFetch } from './bib-fetch.ts';
 import { registerSnippets } from './snippets.ts';
 import { applySpellcheck, registerAssist, spellDownloadAllowed } from './assist/index.ts';
+import { registerBibTools } from './bib-tools.ts';
 import { HelpWindow } from './help.ts';
 import { PaletteManager } from './palette.ts';
 import { BibPanelManager } from './bib-panel.ts';
@@ -31,7 +34,7 @@ import { ProjectSettingsManager } from './project-settings-window.ts';
 import { setMainCommandContext } from './registry-menu.ts';
 import { lockResources } from './packaged-resources.ts';
 import { refuseDebugging, refuseUnsandboxed, UNSANDBOXED_REFUSAL } from './release-guard.ts';
-import { UserSettingsStore } from './settings.ts';
+import { editsLinkedBibs, UserSettingsStore } from './settings.ts';
 import { registerUpdates } from './updates.ts';
 import { WindowManager } from './windows.ts';
 import { engineScanner } from './engine-scan.ts';
@@ -157,6 +160,8 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
     const assist = registerAssist({ windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir });
+    // Project → Extract Cited References…: the cited entries' .bib, read like the panel's (bib-tools.ts)
+    registerBibTools({ windows: wm, bibs: assist.bibs, headless: launch.headless });
     // the command registry's main side: the symbol palette, the bibliography panel, main's commands, their IPC (docs/11 §5a–b)
     const palette = new PaletteManager({ windows: wm, settings, preload: path.join(__dirname, 'palette-preload.cjs'), devTools: !app.isPackaged });
     const bibPanel = new BibPanelManager({ windows: wm, settings, preload: path.join(__dirname, 'bib-panel-preload.cjs'), devTools: !app.isPackaged, source: assist.panel });
@@ -180,6 +185,10 @@ if (!app.requestSingleInstanceLock()) {
     // Find in Project, change marks from git, the preview's view per project (handover/project-tools.md)
     // The last session's pages are a cache: with the core's data (data-dir.ts), out of Windows' roaming profile.
     registerProjectTools({ windows: wm, settings, dir: path.dirname(settings.file), dataDir, workerFile: path.join(__dirname, 'project-search-worker.cjs') });
+    // Edit → Rename Label or Citation Key…: bibliographies outside the project, read and (asked first) changed (rename.ts)
+    registerRename({ windows: wm, bibs: assist.bibs, headless: launch.headless, editsLinkedBibs: () => editsLinkedBibs(settings.get()) });
+    // Add Entry from DOI or arXiv…: the ID alone, to doi.org or arXiv, from a session of its own (bib-fetch.ts)
+    registerBibFetch({ windows: wm, version: app.getVersion(), headless: launch.headless });
     // snippet files, TeXforge's own, the user's and the project's, watched; the Scripts menu (docs/18)
     registerSnippets({ windows: wm, userDir: path.join(path.dirname(settings.file), 'snippets'), builtinFile: path.join(__dirname, 'snippets', 'latex.snippets'), headless: launch.headless });
     // About TeXforge (the app menu): version, licence, and where the notices are (docs/11 §6).

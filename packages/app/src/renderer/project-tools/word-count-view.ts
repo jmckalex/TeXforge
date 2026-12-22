@@ -211,6 +211,23 @@ export class WordCount {
     }
   }
 
+  /**
+   * A file's text as the tools see it (the Notes panel reads through here too): the editor's
+   * buffer if it is open, else the disk's, read once and kept until it changes there; null if
+   * it is not there or main would not read it.
+   */
+  async textOf(file: string): Promise<string | null> {
+    const open = this.#host.editor()?.textOf(file);
+    if (open != null) return open;
+    if (!this.#disk.has(file)) this.#disk.set(file, await this.#read(file));
+    return this.#disk.get(file) ?? null;
+  }
+
+  /** The texts read from disk so far (null: not there), files open in the editor among them or not. */
+  diskTexts(): ReadonlyMap<string, string | null> {
+    return this.#disk;
+  }
+
   /** A file's text from disk, or null: in the project through `fs.read`, else through main under the outside rule. */
   async #read(file: string): Promise<string | null> {
     this.#refused.delete(file);

@@ -72,7 +72,7 @@ The core runs with the first four bits set.
 | `main(argc, argv)` | With `TF_MODE_SLICED`: everything up to the first call of `main_control` (options, kpathsea, the format, the first line), then returns. Without: the stock program. |
 | `tf_run()` | Runs the main loop from where it stopped until a yield or the end. Returns `TF_YIELD` or `TF_END`. |
 | `tf_finish()` | What `main_body` does after `main_control` returns: `final_cleanup`, `close_files_and_terminate`, flush. Returns `history`. Only after `TF_END`. |
-| `tf_set_now(seconds)` | Sets `tf.now` and what the engine derived from the old time (§6). A double, to keep the export free of 64-bit integers. |
+| `tf_set_now(seconds)` | Sets `tf.now` and what the engine derived from the old time, expl3's date constants among it (§6, patch 0060). A double, to keep the export free of 64-bit integers. Returns nonzero if the checkpoint cannot take the new date. |
 | `tf_ensure_memory(bytes)` | Grows linear memory to at least `bytes` (restore needs the target at least as large as the checkpoint). Returns nonzero on success. |
 | `tf_inject(text, len)` | 0018: while paused at a quiescent point, tokenise `len` bytes of TeX source under a fixed regime and put them at the front of the input (§2.5). |
 | `tf_uses()` | 0019: address of the record of names made from characters with the host's prefixes (§2.6). |
@@ -409,7 +409,11 @@ the VFS, so that every existence test the engine makes is journaled and sees
 the current world. A `stat` is a `probe` (does it exist) unless the engine is
 about to look at size or time: patch 0016 calls the import `tf_stat_hint(1)`
 before the `stat` in `getfilesize` and `getfilemoddate` (`\pdffilesize`,
-`\pdffilemoddate`), and TFFS reports that one as `full`.
+`\pdffilemoddate`), and TFFS reports that one as `full`. Patch 0061 makes
+`getfilesize`'s, and in LuaTeX `lfs.attributes(file, "size")`'s,
+`tf_stat_hint(2)`, reported as `size`: the size alone, not the time, which
+for a project file is the session's date (docs/05 §5), so that hyperref's
+look at the size of its `.out` file is not a read of the date.
 
 Patch 0015 then says who asked for a size: `getfilesize`, and in LuaTeX
 `lfs.attributes(file, "size")`, call the import `tf_size_asker(desc, len)` just
@@ -496,8 +500,9 @@ its siblings read or assigned from Lua (the same two sites serve them),
 (`os.time`, `os.date`, `os.gettimeofday`, `socket.gettime`: reported by the
 import replacements above; `os.time{...}` and `os.clock` are not reads of
 the date). A checkpoint taken before the
-first read stays valid tomorrow. For LaTeX that is only the `boot`
-checkpoint, because expl3 reads the clock as the job starts
+first read stays valid tomorrow. For LaTeX, expl3's reads as the job starts
+are known ones in preview mode (patch 0060, below), and so are the Lua
+timings of luaotfload, lualibs and expl3.lua, which are served engine time
 (`05-vfs-and-journal.md` §5).
 
 But the four parameters are written into `eqtb` at start-up
@@ -505,22 +510,32 @@ But the four parameters are written into `eqtb` at start-up
 date. After restoring it on another day the host calls the export
 `tf_set_now(seconds)` (`EngineInstance.setNow`): it sets `tf.now`, runs
 `fix_date_and_time` again, and makes the PDF start time be computed again at
-its next use. Without it the restored run would print yesterday's date.
+its next use. Without it the restored run would print yesterday's date. Since
+patch 0060 it returns an int, and `setNow` a boolean: it also flushes the log
+file and writes the new date into expl3's date constants, and refuses
+(nonzero, `false`) when a constant no longer has the meaning it was given or
+reads are held at the checkpoint; the host then restores an earlier one.
 
 **LaTeX reads the clock in every job, at once.** expl3's `\everyjob` sets
 `\c_sys_year_int`, `\c_sys_month_int`, `\c_sys_day_int`, `\c_sys_hour_int`
-and `\c_sys_minute_int` from the four parameters, within the first dozen
-quiescent points (measured in M1: points 6 to 12 of `hello`). For a LaTeX
-document, then, the only checkpoint before the first read is `boot`, and
-every later one depends on the date: a change of day invalidates everything
-after `boot`. `setNow` at least saves the boot. Narrowing this further (most
-documents never use those constants) would need the journal to treat the
-expl3 reads specially; that is a question for `05-vfs-and-journal.md` §5,
-not something the engine can settle.
+and `\c_sys_minute_int` from the four parameters, and `\c_sys_timestamp_str`
+from the creation date, within the first dozen quiescent points (measured in
+M1: points 6 to 12 of `hello`). Reported, these left only `boot` before the
+first read. Patch 0060 (all three engines, preview mode;
+`engines/src/tf_date_cells.h`) holds such a read back while `main_control`
+fetches its next command in `\everyjob`, absorbs it when that command defines
+the constant with the date's value, watches the six constants afterwards
+(`get_next`; in LuaTeX also `string_lookup`), and rewrites them in
+`tf_set_now`. LuaTeX exports `tf_clock_known()` besides: 1 when the Lua
+function that called the C function now reading the wall clock is one of a
+table of fourteen whose time cannot reach the output (the imports then serve
+engine time and report nothing). The rule in full is in
+`05-vfs-and-journal.md` §5.
 
 Two places use the date without a `tf_clock_read()`, and the core must know
 them: the banner line of the log (written at boot, from the date of the boot;
-`setNow` does not rewrite it) and `/CreationDate` and `/ModDate` in the PDF's
+`setNow` does not rewrite it, but flushes it to the file, and the host rewrites
+it in place: `EngineHost.redateLog`) and `/CreationDate` and `/ModDate` in the PDF's
 info dictionary (written at the end of the job, after the last page, from
 `tf.now` as it is then). Both are output the core regenerates; neither
 changes a page.
@@ -1409,6 +1424,8 @@ hash of sources, patches and scripts.
 | 0022 | Preview: the default map file parsed at boot, its parse taken at first use when identical (§7.4) | `pdftexdir/mapfile.c`, `pdftexini.c` | `font/mapfile.c`, `tex/mainbody.c` | — |
 | 0023 | Preview: whole OpenType and TrueType font programs copied a run at a time (§7.4) | — | `pdf/pdfgen.c`, `font/writetype0.c`, `font/writetype2.c` | — |
 | 0024 | Preview: the end of a run frees nothing a finished instance, only ever restored, would give back: `tf_finish` closes the Lua state without freeing its blocks; pdfTeX's `fm_free` leaves the font map's trees (§7.4) | `pdftexdir/mapfile.c` | `lua/luastuff.c`, `tex/maincontrol.c` | — |
+| 0060 | Date cells: a read of the date while `main_control` fetches its next command in `\everyjob` is held, and absorbed when that command defines one of expl3's date constants with the date's value; `tf_set_now` rewrites them (§6; docs/05 §5). LuaTeX also `tf_clock_known`, the Lua callers whose wall-clock reads cannot reach the output (preview mode) | `pdftex0.c`, `pdftexini.c`, `lib/texmfmp.c`; `engines/src/tf_date_cells.h` | `tex/maincontrol.c`, `tex/scanning.c`, `tex/textoken.c`, `tex/primitive.c`, `tex/expand.c`, `pdf/pdfgen.c`, `lua/lpdflib.c` | `xetex0.c`, `xetexini.c`, `lib/texmfmp.c` |
+| 0061 | A stat of the size alone: `tf_stat_hint(2)` in `getfilesize` (and `tf_size_asker.h`'s own stats), reported as `size` (§4.2) | `lib/texmfmp.c` | `luafilesystem/src/lfs.c` | `lib/texmfmp.c` |
 
 0001 to 0006 are what the core needs to typeset incrementally (milestone M1,
 and M9 for LuaTeX; XeTeX has every patch that does not belong to a PDF writer
@@ -1439,3 +1456,4 @@ same.
 | 0013 | Preview: the three glyph lists parsed at boot too, taken by `agl_init_map` on the same conditions | `agl.c`, `dvipdfmx.c` |
 | 0014 | Preview: `tf_xdv_close` does not free the font map table (the library is `TF_DONE` after it) | `dvipdfmx.c` |
 | 0015 | `tt_get_index` and `tt_find_glyph` by tables instead of searches; `sfnt_calc_checksum` a word at a time | `tt_glyf.c`, `sfnt.c` |
+| 0016 | Preview: subset tags seeded with 0, not the time (`pdf_init_fonts`), so that a page does not change with the date (docs/05 §5); the export unchanged | `pdffont.c` |

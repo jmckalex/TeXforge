@@ -21,6 +21,8 @@ import { Cnf, shellEscapeCommands } from './cnf.ts';
 import { FIGURE_ENGINES } from './shell/figure.ts';
 import { ConfinedDisk } from './confined-disk.ts';
 import { findTexLive, hostPath } from './discover.ts';
+import { MIKTEX_CNF, MiKTeXRootDisk, miktexRootStamp, walkMiKTeXRoot } from './miktex.ts';
+import type { MiKTeXInstall, MiKTeXRootKind } from './miktex.ts';
 import { findFontCaches, fontCacheEnv, NO_FONT_CACHES, withOwnFontCache } from './font-caches.ts';
 import type { FontCaches } from './font-caches.ts';
 import type { Discovery, FoundTree, TexLiveInstall, TreeRole } from './discover.ts';
@@ -240,13 +242,20 @@ export interface OpenTreesOptions {
    * fonts made with its Metafont go: `<data>/texmf-var/fonts`. Default none.
    */
   fontCache?: string | null;
+  /**
+   * Where the ls-R files TeXforge makes for MiKTeX's roots are kept (miktex.ts `MiKTeXRootDisk`).
+   * Default `<data>/texmf-var/ls-R`; null: kept in memory only.
+   */
+  indexCache?: string | null;
 }
 
 /** The trees one session uses, with their fingerprints and generated texmf.cnf. */
 export class TreeSet {
-  readonly kind: 'texlive' | 'builtin' | 'settings' | 'none';
+  readonly kind: 'texlive' | 'miktex' | 'builtin' | 'settings' | 'none';
   readonly trees: readonly TreeEntry[];
   readonly texlive: TexLiveInstall | null;
+  /** The MiKTeX installation, when the trees are its roots (miktex.ts). */
+  readonly miktex: MiKTeXInstall | null;
   readonly discovery: Discovery;
   readonly bases: readonly CnfBase[];
   readonly settings: CnfSettings;
@@ -259,8 +268,9 @@ export class TreeSet {
    */
   readonly fontCaches: FontCaches;
 
-  constructor(init: { kind: TreeSet['kind']; trees: TreeEntry[]; texlive: TexLiveInstall | null; discovery: Discovery; bases: CnfBase[]; settings: CnfSettings; host: HostEnv; fontCaches?: FontCaches }) {
+  constructor(init: { kind: TreeSet['kind']; trees: TreeEntry[]; texlive: TexLiveInstall | null; miktex?: MiKTeXInstall | null; discovery: Discovery; bases: CnfBase[]; settings: CnfSettings; host: HostEnv; fontCaches?: FontCaches }) {
     this.kind = init.kind;
+    this.miktex = init.miktex ?? null;
     this.fontCaches = init.fontCaches ?? NO_FONT_CACHES;
     this.texlive = init.texlive;
     this.discovery = init.discovery;
@@ -309,6 +319,8 @@ export class TreeSet {
    * natively may read, and Ghostscript on the dvips route reads (core dvips/ghostscript.ts).
    */
   get texLiveDirs(): string[] {
+    // MiKTeX: its roots (a native program of MiKTeX's would read them all).
+    if (this.kind === 'miktex') return this.trees.filter((t) => t.role !== 'user' && t.role !== 'fonts' && t.hostPath).map((t) => t.hostPath!);
     if (this.kind !== 'texlive') return [];
     const c = this.fontCaches;
     const own = c.own ? [`${c.own}/pk`, `${c.own}/tfm`] : [];
@@ -359,7 +371,7 @@ export class TreeSet {
 
   /** The same trees with another shell-escape level (only /t/0 changes). */
   withSettings(settings: CnfSettings): TreeSet {
-    return new TreeSet({ kind: this.kind, trees: [...this.trees], texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: { ...this.settings, ...settings }, host: this.host, fontCaches: this.fontCaches });
+    return new TreeSet({ kind: this.kind, trees: [...this.trees], texlive: this.texlive, miktex: this.miktex, discovery: this.discovery, bases: [...this.bases], settings: { ...this.settings, ...settings }, host: this.host, fontCaches: this.fontCaches });
   }
 
   /**
@@ -373,7 +385,7 @@ export class TreeSet {
       const hasLsR = this.host.fs.stat(this.host.path.join(t.hostPath, 'ls-R'))?.kind === 'file';
       return { ...t, fingerprint: state ? userTreeFingerprint(state) : t.fingerprint, hasLsR, dbOnly: hasLsR };
     });
-    return new TreeSet({ kind: this.kind, trees, texlive: this.texlive, discovery: this.discovery, bases: [...this.bases], settings: this.settings, host: this.host, fontCaches: this.fontCaches });
+    return new TreeSet({ kind: this.kind, trees, texlive: this.texlive, miktex: this.miktex, discovery: this.discovery, bases: [...this.bases], settings: this.settings, host: this.host, fontCaches: this.fontCaches });
   }
 
   #lsr = new Map<number, LsRIndex | null>();
@@ -448,6 +460,17 @@ export function installationRoots(host: HostEnv, texlive: TexLiveInstall): strin
   return out;
 }
 
+/**
+ * The role a MiKTeX root plays in the generated texmf.cnf (TEXMFDIST is the first installation
+ * root, and so on). Only names: every root is in TEXMF, in MiKTeX's order.
+ */
+function miktexRole(kind: MiKTeXRootKind): TreeRole {
+  if (kind.endsWith('install')) return 'dist';
+  if (kind.endsWith('config')) return 'sysconfig';
+  if (kind.endsWith('data')) return 'sysvar';
+  return kind.startsWith('other') ? 'other' : 'local';
+}
+
 /** The bundled TeX Live 2025 texmf.cnf: the base for trees that bring none. */
 export function bundledBaseCnf(file: string = baseCnfFile()): CnfBase {
   return { label: 'TeX Live 2025 texmf.cnf (bundled)', text: fs.readFileSync(file, 'utf8') };
@@ -480,6 +503,7 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
 
   let kind: TreeSet['kind'] = 'none';
   let texlive: TexLiveInstall | null = null;
+  let miktex: MiKTeXInstall | null = null;
   let fontCaches: FontCaches = NO_FONT_CACHES;
   const bases: CnfBase[] = [];
   if (discovery.kind === 'texlive') {
@@ -495,6 +519,30 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
       if (text !== null) bases.push({ label: f, text });
     }
     fontCaches = findFontCaches(host, texlive, entries.map((t) => t.hostPath!));
+  } else if (discovery.kind === 'miktex') {
+    // MiKTeX's roots in its own order, each with an ls-R TeXforge makes (miktex.ts); TeX Live's
+    // texmf.cnf, bundled, gives the search paths, which find MiKTeX's TDS files where TeX Live's are.
+    kind = 'miktex';
+    miktex = discovery.miktex;
+    const cacheDir = options.indexCache === undefined ? host.path.join(dataLayout(host).texmfVar, 'ls-R') : options.indexCache;
+    for (const r of miktex.roots) {
+      const stamp = miktexRootStamp(host, r);
+      const index = entries.length + 1;
+      const confined = new ConfinedDisk(r.path);
+      let source: MiKTeXRootDisk;
+      let fingerprint: string;
+      if (stamp) {
+        fingerprint = hashParts('mk', stamp);
+        source = new MiKTeXRootDisk(host, r.path, confined, fingerprint, cacheDir);
+      } else {
+        // No FNDB found (a root MiKTeX never indexed, or a copy elsewhere): walked now, its listing the fingerprint.
+        const walked = walkMiKTeXRoot(host, r.path);
+        fingerprint = hashParts('mkwalk', r.path, walked.stamp);
+        source = new MiKTeXRootDisk(host, r.path, confined, fingerprint, cacheDir, walked.lsR);
+      }
+      entries.push({ index, enginePath: `/t/${index}`, role: miktexRole(r.kind), hostPath: r.path, source, fingerprint, dbOnly: true, hasLsR: true });
+    }
+    bases.push({ label: 'TeXforge: MiKTeX layout', text: MIKTEX_CNF }, bundledBaseCnf(options.baseCnfFile));
   } else if (discovery.kind === 'settings-tree') {
     kind = 'settings';
     const p = discovery.path;
@@ -521,5 +569,5 @@ export function openTrees(options: OpenTreesOptions = {}): TreeSet {
     }
   }
   if (options.fontCache) fontCaches = withOwnFontCache(fontCaches, options.fontCache);
-  return new TreeSet({ kind, trees: entries, texlive, discovery, bases, settings: options.cnf ?? {}, host, fontCaches });
+  return new TreeSet({ kind, trees: entries, texlive, miktex, discovery, bases, settings: options.cnf ?? {}, host, fontCaches });
 }

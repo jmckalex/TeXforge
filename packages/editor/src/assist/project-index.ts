@@ -64,6 +64,10 @@ export class ProjectIndex implements BibSource {
   #bibStale = true;
   #bibPending: Promise<void> | null = null;
   #bibProblems: BibResult[] = [];
+  /** The names the document gives each bibliography, by path. */
+  #bibNameOf = new Map<string, string>();
+  /** The document names its bibliographies (else every `.bib` of the project stands in). */
+  #bibNamed = false;
   #unsubscribe: Array<() => void> = [];
 
   constructor(api: IndexApi, buffers: () => Iterable<OpenBuffer>) {
@@ -224,6 +228,21 @@ export class ProjectIndex implements BibSource {
     return this.#bibOrder.map((p) => this.#bibs.get(p)?.packed).filter((p): p is PackedBib => p !== undefined);
   }
 
+  /** The bibliographies read, in order: each one's path, the name the document gives it, its packed entries. */
+  bibFiles(): Array<{ path: string; name: string; packed: PackedBib }> {
+    const out: Array<{ path: string; name: string; packed: PackedBib }> = [];
+    for (const p of this.#bibOrder) {
+      const b = this.#bibs.get(p);
+      if (b) out.push({ path: p, name: this.#bibNameOf.get(p) ?? p, packed: b.packed });
+    }
+    return out;
+  }
+
+  /** Whether the bibliographies are the ones the document names (not every `.bib` of the project, for want of names). */
+  get bibNamed(): boolean {
+    return this.#bibNamed;
+  }
+
   /** Why some bibliography gives no keys (missing, outside and not allowed), for a notice. */
   problems(): readonly BibResult[] {
     return this.#bibProblems;
@@ -238,11 +257,13 @@ export class ProjectIndex implements BibSource {
     this.#bibPending = (async () => {
       const scans = await this.scans();
       let names = [...new Set(scans.flatMap((s) => s.bibliographies))];
+      const named = names.length > 0;
       if (names.length === 0) {
         const list = (await this.#api.project?.files?.().catch(() => [])) ?? [];
         names = list.filter((f) => /\.bib$/i.test(f.path)).map((f) => f.path);
       }
       const key = names.join('\n');
+      this.#bibNamed = named;
       if (key === this.#bibNames && !this.#bibStale) return;
       const known: Record<string, string> = {};
       for (const [p, b] of this.#bibs) known[p] = b.stamp;
@@ -256,6 +277,7 @@ export class ProjectIndex implements BibSource {
           order.push(r.path);
         } else if (r.status === 'same' && r.path && this.#bibs.has(r.path)) order.push(r.path);
         else problems.push(r);
+        if (r.path) this.#bibNameOf.set(r.path, r.name);
       }
       for (const p of [...this.#bibs.keys()]) if (!order.includes(p)) this.#bibs.delete(p);
       this.#bibOrder = order;

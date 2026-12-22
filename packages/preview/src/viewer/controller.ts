@@ -538,7 +538,8 @@ export class ViewerController {
    * (the wheel's and the trackpad's sideways part, the arrow keys and the scroll bar do nothing
    * across), and the viewer's own moves (a link, a find hit, Back and Forward, a thumbnail) keep
    * the horizontal position. A zoom still keeps the point under the pointer (or the middle) still,
-   * in both directions; the view is locked again where that leaves it.
+   * in both directions; the view is locked again where that leaves it. A place from an earlier
+   * session (`restorePlace`) comes back across too: it is where the view was locked.
    */
   setHorizontalLock(locked: boolean): void {
     if (locked === this.#hlock) return;
@@ -732,7 +733,9 @@ export class ViewerController {
    * page is laid out, else as soon as it is. While the content below it is too short to bring the
    * place to the top (later pages still to come), it is tried again as pages arrive. Given up when
    * the user scrolls, or the viewer moves the view itself (a link, a forward-search hit, a page
-   * chosen).
+   * chosen). Across as well as down, locked or not: `x` is the page's point (in points) at the
+   * view's left edge, so the same pane at the same zoom shows the same picture to the pixel, and
+   * a pane of another width keeps the same left edge of the page in view.
    */
   restorePlace(p: Place): void {
     this.#wantedPlace = { index: p.index, x: p.x, y: p.y };
@@ -748,7 +751,8 @@ export class ViewerController {
     const vp = this.#surface.viewport();
     // all the way only once the pages below make room for it
     if (top <= Math.max(0, this.#layout.height - vp.height)) this.#wantedPlace = null;
-    this.#scrollTo(top, this.#hlock ? null : Math.max(0, box.x + p.x * z), false, true);
+    // across even while locked: the lock keeps the view where it was across, and this is where
+    this.#scrollTo(top, Math.max(0, box.x + p.x * z), false, true);
   }
 
   /** Scrolls so that a display point of a page is near the top of the viewport. */

@@ -319,4 +319,8 @@ export function proseWords(text: string, offset = 0, skip: readonly Region[] = [
 }
 
 /** Token types of latex.ts that are never prose. */
-export const NOT_PROSE_TOKENS = new Set(['math', 'mathDelim', 'mathCommand', 'mathOp', 'verbatim']);
+export const NOT_PROSE_TOKENS = new Set([
+  'math', 'mathDelim', 'mathCommand', 'mathOp', 'verbatim',
+  // a `.bib` file's nodes (bib/language.ts): only fields of running text (`ProseValue`) and comments are prose
+  'EntryType', 'Key', 'FieldName', 'StringName', 'Value', 'MacroRef', 'Number', 'TexCommand', 'Math', 'CommentBlock',
+]);

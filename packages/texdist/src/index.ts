@@ -10,11 +10,13 @@ export { braceExpand, Cnf, DEFAULT_TEXMFCNF, parseCnf, pathElement, shellEscapeC
 export type { PathElement } from './cnf.ts';
 
 // Discovery and trees
-export { binDirOfRoot, CNF_ENVIRONMENT, describeInstallation, findOnPath, findProgramIn, findTexLive, loadInstallationCnf, selfAuto, usualPlaces } from './discover.ts';
+export { binDirOfRoot, CNF_ENVIRONMENT, describeInstallation, findOnPath, findProgramIn, findTexLive, isMiKTeXProgram, loadInstallationCnf, selfAuto, usualPlaces } from './discover.ts';
 export type { Discovery, FindOptions, FoundTree, TexLiveInstall, TreeRole } from './discover.ts';
 export { bundledBaseCnf, CACHE_ROOT, CNF_DIR, ENGINE_PROGRAMS, generateTexmfCnf, openTrees, treeContentFingerprint, TreeSet } from './trees.ts';
 export type { CnfBase, CnfSettings, OpenTreesOptions, TreeEntry } from './trees.ts';
 export { ConfinedDisk } from './confined-disk.ts';
+export { findMiKTeX, fndbOf, isMiKTeXInstallRoot, MIKTEX_CNF, MiKTeXPackages, miktexPackages, MiKTeXRootDisk, miktexRootStamp, parseIni, walkMiKTeXRoot } from './miktex.ts';
+export type { FindMiKTeXOptions, MiKTeXInstall, MiKTeXRegistry, MiKTeXRoot, MiKTeXRootKind } from './miktex.ts';
 export { FONT_CACHE_ENV, FONT_REQUEST_DIR, findFontCaches, fontCacheEnv, NO_FONT_CACHES, showPathDirs, withOwnFontCache } from './font-caches.ts';
 export type { FontCaches } from './font-caches.ts';
 export { FONT_FILE, fontFiles, systemFontDirs } from './system-fonts.ts';

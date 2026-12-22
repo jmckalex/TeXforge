@@ -12,7 +12,10 @@ import { languageForFile } from '@texforge/codehl';
 
 import type { TexforgeApi, ProjectInfo } from '../../shared/api.ts';
 import type { PickPurpose } from '../../shared/commands-api.ts';
+import { BIB_TOOLS_WINDOW_COMMANDS } from '../bib-tools.ts';
 import { PROJECT_TOOLS_WINDOW_COMMANDS } from '../project-tools/commands.ts';
+import { RENAME_WINDOW_COMMANDS } from '../project-tools/rename-commands.ts';
+import { BIB_FETCH_WINDOW_COMMANDS } from '../project-tools/bib-fetch-commands.ts';
 import { SCRIPTS_WINDOW_COMMANDS } from '../scripts/commands.ts';
 import type { RegistryEditor, Source } from './runner.ts';
 
@@ -128,7 +131,12 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'file.export-pdf': (c) => c.ui.menuItem('export-pdf'),
   // Find in Project, the preview's layout, change marks, the word count (project-tools/commands.ts)
   ...PROJECT_TOOLS_WINDOW_COMMANDS,
+  ...RENAME_WINDOW_COMMANDS,
+  // Add Entry from DOI or arXiv… (bib-fetch.ts)
+  ...BIB_FETCH_WINDOW_COMMANDS,
   ...SCRIPTS_WINDOW_COMMANDS,
+  // Extract Cited References…, Inline Bibliography from .bbl, Remove Inlined Bibliography (bib-tools.ts)
+  ...BIB_TOOLS_WINDOW_COMMANDS,
 
   'insert.environment': async (c) => {
     const main = c.project()?.main;

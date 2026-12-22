@@ -172,6 +172,8 @@ export class FormatBuild {
   readonly host: Host;
   result: FormatResult | null = null;
   error: string | null = null;
+  /** After a failure, the whole log (`error` has its end): what a missing file is looked for in. */
+  failureLog: string | null = null;
   #engine: EngineInstance | null = null;
   #t0 = 0;
 
@@ -247,6 +249,7 @@ export class FormatBuild {
 
   #fail(message: string): void {
     const log = this.#log();
+    this.failureLog = log;
     const tail = log.split('\n').slice(-25).join('\n');
     const term = (this.#engine as { terminal?: string[] } | null)?.terminal?.slice(-10).join('\n') ?? '';
     this.error = `${message}${tail ? `\n--- ${this.recipe.name}.log (end)\n${tail}` : term ? `\n--- terminal\n${term}` : ''}`;
@@ -293,6 +296,30 @@ export class FormatCache {
       fs.renameSync(tmp, final);
     } catch {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Keep the whole log of a format build that failed, `<dir>/failed/<name>.log` (the diagnostic
+   * shows its last lines only); its path, or null if it could not be written.
+   */
+  putFailed(name: string, log: string): string | null {
+    const file = path.join(this.dir, 'failed', `${name}.log`);
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, log, 'latin1');
+      return file;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The log `putFailed` kept for `name`, or null. */
+  failedLog(name: string): string | null {
+    try {
+      return fs.readFileSync(path.join(this.dir, 'failed', `${name}.log`), 'latin1');
+    } catch {
+      return null;
     }
   }
 

@@ -160,18 +160,33 @@ export function registryMenu(ctx: RegistryMenuContext): RegistryMenu {
     };
   };
 
-  /** Items gathered by group, groups in the order of first use, a separator between groups. */
-  const listOf = (cs: readonly Command[]): MenuItemConstructorOptions[] => {
-    const groups = new Map<string | undefined, Command[]>();
+  /** The submenus an entry is in, below its menu: `'BibTeX → New Entry'` is two. */
+  const subPath = (c: Command): string[] => c.menu?.submenu?.split(' → ') ?? [];
+
+  /**
+   * Items gathered by group, groups in the order of first use, a separator between groups; at
+   * `depth` submenus down, a submenu below (`subPath`) is a section of its own where its first item comes.
+   */
+  const listOf = (cs: readonly Command[], depth = 0): MenuItemConstructorOptions[] => {
+    const groups = new Map<string | undefined, Array<Command | string>>();
+    const subs = new Map<string, Command[]>();
     for (const c of cs) {
-      const g = c.menu?.group;
+      const sub = subPath(c)[depth];
+      const g = sub === undefined ? c.menu?.group : `\u0000${sub}`;
       if (!groups.has(g)) groups.set(g, []);
-      groups.get(g)!.push(c);
+      if (sub === undefined) groups.get(g)!.push(c);
+      else {
+        if (!subs.has(sub)) {
+          subs.set(sub, []);
+          groups.get(g)!.push(sub);
+        }
+        subs.get(sub)!.push(c);
+      }
     }
     const out: MenuItemConstructorOptions[] = [];
     for (const members of groups.values()) {
       if (out.length > 0) out.push({ type: 'separator' });
-      out.push(...members.map(item));
+      out.push(...members.map((m) => (typeof m === 'string' ? { label: m, submenu: listOf(subs.get(m)!, depth + 1) } : item(m))));
     }
     return out;
   };
@@ -184,7 +199,7 @@ export function registryMenu(ctx: RegistryMenuContext): RegistryMenu {
     const subs = new Map<string, Command[]>();
     const plain: Command[] = [];
     for (const c of cs) {
-      const sub = c.menu?.submenu;
+      const sub = subPath(c)[0];
       if (!sub) {
         plain.push(c);
         continue;
@@ -195,7 +210,7 @@ export function registryMenu(ctx: RegistryMenuContext): RegistryMenu {
       }
       subs.get(sub)!.push(c);
     }
-    for (const entry of out) entry.submenu = listOf(subs.get(entry.label as string)!);
+    for (const entry of out) entry.submenu = listOf(subs.get(entry.label as string)!, 1);
     if (plain.length) out.push({ type: 'separator' }, ...listOf(plain));
     return out;
   };

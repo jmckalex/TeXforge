@@ -11,8 +11,10 @@ import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { FileId } from '@texforge/protocol';
-import { SIDEBAR_WIDTH, type DeepPartial, type RendererSettings, type SidebarTab } from '../shared/api.ts';
+import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
+import { SIDEBAR_WIDTH, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
+import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
 import { atomicWrite } from './files.ts';
 
 /**
@@ -23,6 +25,17 @@ import { atomicWrite } from './files.ts';
 export interface ProjectTrust {
   /** ISO date of the last grant. */
   grantedAt?: string;
+}
+
+/**
+ * `bib.treatLinkedAsProject` (off by default; linked-bib.ts, docs/11 §3): a `.bib` file in the project
+ * that is a symbolic link to a `.bib` file outside it counts as one of the project's own for the
+ * .bib tools, whose writes then reach its target. A user setting only, read by main: a project
+ * cannot set it, a document window's settings patch cannot (`mergeRenderer` leaves it out), and
+ * it is not sent to the windows (`rendererView`).
+ */
+export interface UserBibSettings extends BibSettings {
+  treatLinkedAsProject?: boolean;
 }
 
 export interface UserSettings extends RendererSettings {
@@ -40,6 +53,8 @@ export interface UserSettings extends RendererSettings {
    * nothing in a project can change it, and the renderer cannot either.
    */
   outsideFiles: 'allow' | 'ask';
+  /** The `.bib` settings, with one that only main reads (`UserBibSettings`). */
+  bib?: UserBibSettings;
   /**
    * TikZ's figures (`\tikzexternalize`, docs/19 §7): saved into the project folder beside the
    * document, as pdflatex would (true, the default), or kept in TeXforge's memory only. Either way
@@ -77,6 +92,8 @@ export const SETTINGS_FILE = 'settings.json';
 /** Saved typesetting's room, MB: 2 GB by default. */
 export const SAVED_TYPESETTING_MB = { min: 256, max: 102_400, default: 2048 } as const;
 const MAX_RECENT = 12;
+/** The Notes panel's lists of tags and of commands, characters at most. */
+export const NOTE_LIST_MAX = 500;
 
 export function defaultUserSettings(): UserSettings {
   return {
@@ -90,6 +107,8 @@ export function defaultUserSettings(): UserSettings {
       referencePreviews: true,
       // cells pasted from a spreadsheet become a booktabs table (Edit → Paste and Match Style pastes text)
       pasteTables: true,
+      // text pasted from Word, Google Docs, Pages or a web page becomes LaTeX (Edit → Paste and Match Style pastes text)
+      pasteRichText: true,
       // Tab re-indents the line to hard wrap's indentation, as AUCTeX's does
       tabReindents: true,
     },
@@ -100,6 +119,13 @@ export function defaultUserSettings(): UserSettings {
     // snippets.enabled: off until the user turns it on (Settings → Snippets and Scripts): text that
     // changes as it is typed surprises someone who does not know snippets
     snippets: { enabled: false, autoExpand: true, builtin: true, project: true },
+    // the Notes panel: comments that begin with one of the tags, and these commands (shared/notes.ts)
+    notes: { tags: DEFAULT_NOTE_TAGS.join(', '), commands: DEFAULT_NOTE_COMMANDS.join(', ') },
+    // .bib files: mistakes marked as they are typed, with hints (capitals in titles, one-hyphen page
+    // ranges); Tidy's field order (empty: the file's own); pasted entries laid out; the patterns
+    // of new citation keys (bibfile makeKey; Google Scholar's form unless set); a link in the
+    // project to a .bib file outside it left to the link rule (treatLinkedAsProject, main only)
+    bib: { checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: DEFAULT_KEY_PATTERN, keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -119,7 +145,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const oneOf = <T extends string>(v: unknown, values: readonly T[]): v is T => typeof v === 'string' && (values as readonly string[]).includes(v);
 const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 
-const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search'];
+const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search', 'notes'];
 
 /** Copy the valid fields of `src` onto `dst` (renderer-visible part). */
 function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]): void {
@@ -152,6 +178,7 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (e.wrapChoice !== undefined) oneOf(e.wrapChoice, ['hard', 'soft', 'set'] as const) ? (dst.editor.wrapChoice = e.wrapChoice) : problems.push('editor.wrapChoice');
     if (e.referencePreviews !== undefined) typeof e.referencePreviews === 'boolean' ? (dst.editor.referencePreviews = e.referencePreviews) : problems.push('editor.referencePreviews');
     if (e.pasteTables !== undefined) typeof e.pasteTables === 'boolean' ? (dst.editor.pasteTables = e.pasteTables) : problems.push('editor.pasteTables');
+    if (e.pasteRichText !== undefined) typeof e.pasteRichText === 'boolean' ? (dst.editor.pasteRichText = e.pasteRichText) : problems.push('editor.pasteRichText');
     if (e.tabReindents !== undefined) typeof e.tabReindents === 'boolean' ? (dst.editor.tabReindents = e.tabReindents) : problems.push('editor.tabReindents');
   }
   const u = src.ui;
@@ -175,6 +202,32 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
       else problems.push(`snippets.${k}`);
     }
   }
+  const no = src.notes;
+  if (no !== undefined && !isObj(no)) problems.push('notes');
+  if (isObj(no)) {
+    for (const k of ['tags', 'commands'] as const) {
+      if (no[k] === undefined) continue;
+      if (noteList(no[k])) dst.notes = { ...(dst.notes ?? { tags: DEFAULT_NOTE_TAGS.join(', '), commands: DEFAULT_NOTE_COMMANDS.join(', ') }), [k]: no[k].trim() };
+      else problems.push(`notes.${k}`);
+    }
+  }
+  const bi = src.bib;
+  if (bi !== undefined && !isObj(bi)) problems.push('bib');
+  if (isObj(bi)) {
+    for (const k of ['checks', 'hints'] as const) {
+      if (bi[k] === undefined) continue;
+      if (typeof bi[k] === 'boolean') dst.bib = { ...dst.bib, [k]: bi[k] };
+      else problems.push(`bib.${k}`);
+    }
+    if (bi.fieldOrder !== undefined) fieldOrderList(bi.fieldOrder) ? (dst.bib = { ...(dst.bib ?? { fieldOrder: '', layOutPastes: true }), fieldOrder: bi.fieldOrder.trim() }) : problems.push('bib.fieldOrder');
+    if (bi.layOutPastes !== undefined) typeof bi.layOutPastes === 'boolean' ? (dst.bib = { ...(dst.bib ?? { fieldOrder: '', layOutPastes: true }), layOutPastes: bi.layOutPastes }) : problems.push('bib.layOutPastes');
+    for (const k of ['keyPattern', 'keyPatternTwoAuthors', 'keyPatternManyAuthors'] as const) {
+      const v = bi[k];
+      if (v === undefined) continue;
+      if (typeof v === 'string' && keyPatternProblem(v.trim()) === null) dst.bib = { ...dst.bib, [k]: v.trim() };
+      else problems.push(`bib.${k}`);
+    }
+  }
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
   if (src.keys !== undefined) {
@@ -188,6 +241,18 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
       dst.keys = keys;
     }
   }
+}
+
+/** `bib.fieldOrder`: field names separated by commas or blanks, characters at most. */
+export const FIELD_ORDER_MAX = 400;
+
+function fieldOrderList(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= FIELD_ORDER_MAX && /^[\sA-Za-z0-9_:.+,;-]*$/.test(v);
+}
+
+/** The Notes panel's names: words separated by commas or blanks, a command's backslash allowed. */
+function noteList(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= NOTE_LIST_MAX && !/[{}%]/.test(v);
 }
 
 /** A CSS font-family list, without anything that could end the declaration it goes into. */
@@ -215,6 +280,11 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   if (raw.outsideFiles !== undefined) {
     if (raw.outsideFiles === 'allow' || raw.outsideFiles === 'ask') s.outsideFiles = raw.outsideFiles;
     else problems.push('outsideFiles');
+  }
+  // main only: never from a document window's patch (mergeRenderer does not read it)
+  const rb = raw.bib;
+  if (isObj(rb) && rb.treatLinkedAsProject !== undefined) {
+    typeof rb.treatLinkedAsProject === 'boolean' ? (s.bib = { ...s.bib, treatLinkedAsProject: rb.treatLinkedAsProject }) : problems.push('bib.treatLinkedAsProject');
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
@@ -272,11 +342,22 @@ export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererS
 }
 
 export function rendererView(s: UserSettings): RendererSettings {
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets } };
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}) };
+}
+
+/** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */
+function bibView(b: UserBibSettings): BibSettings {
+  const { treatLinkedAsProject: _main, ...rest } = b;
+  return rest;
+}
+
+/** `bib.treatLinkedAsProject`: the .bib tools may treat a project's link to a `.bib` file outside it as the project's own. */
+export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
+  return s.bib?.treatLinkedAsProject === true;
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does

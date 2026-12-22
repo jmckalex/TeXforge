@@ -1,4 +1,4 @@
-/** The side bar (docs/11 §5): the project's files, the outline, the problems list. */
+/** The side bar (docs/11 §5): the project's files, the outline, the problems list, and the project tools' Search and Notes panels. */
 
 import type { Diagnostic, FileId, Structure } from '@texforge/protocol';
 import type { FileEntry, FileOpResult, FileTarget, SidebarTab } from '../shared/api.ts';
@@ -7,6 +7,8 @@ import { clear, h } from './dom.ts';
 import type { IconTheme } from './file-icons.ts';
 import { fileIconName, fileIconUrl, folderIconName, isGeneratedFile } from './file-icons.ts';
 import { ancestorFolders, treeRows, type TreeRow } from './file-tree.ts';
+import { BibOutlineView } from './bib-outline.ts';
+import type { BibOutlineRow } from './bib-outline-order.ts';
 
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
@@ -20,6 +22,8 @@ export interface SidebarActions {
   trash?(target: FileTarget): void;
   /** An outline entry was chosen (its index in the last `setOutline`). */
   outline(index: number): void;
+  /** An entry of the `.bib` file's Outline was chosen. */
+  bibEntry?(row: BibOutlineRow): void;
   /** A problem was chosen. */
   problem(d: Diagnostic): void;
   /** The line a diagnostic is at now (its line mapped through the edits made since), for display. */
@@ -58,8 +62,14 @@ export class Sidebar {
   #drawing = false;
   #appProblems: Diagnostic[] = [];
   #sessionProblems: Diagnostic[] = [];
+  /** A `.bib` file's own checks, by file. */
+  #fileProblems = new Map<string, Diagnostic[]>();
   #outlineRows: HTMLElement[] = [];
   #currentOutline = -1;
+  /** The document's headings, and in their place while a `.bib` file is on screen, its entries. */
+  readonly #texOutline: HTMLElement;
+  readonly #bibOutline: BibOutlineView;
+  #bibShown = false;
   /** The file tree's open folders, by path. */
   readonly #expanded = new Set<string>();
   /** The page follows the system's appearance (styles.css); icons have light variants. */
@@ -76,6 +86,8 @@ export class Sidebar {
       ['problems', 'Problems'],
       // Find in Project fills this panel itself (renderer/project-tools/find-panel.ts)
       ['search', 'Search'],
+      // and the Notes panel this one (renderer/project-tools/notes-panel.ts)
+      ['notes', 'Notes'],
     ] as const) {
       const button = h('button', { class: 'sb-tab', role: 'tab', 'data-testid': `sidebar-tab-${tab}`, onclick: () => this.select(tab, true) }, label);
       this.#tabs.set(tab, button);
@@ -84,6 +96,10 @@ export class Sidebar {
       this.#panels.set(tab, panel);
       body.append(panel);
     }
+    this.#texOutline = h('div', { class: 'sb-outline-tex' });
+    this.#bibOutline = new BibOutlineView((row) => this.#actions.bibEntry?.(row));
+    this.#bibOutline.element.hidden = true;
+    this.#panels.get('outline')!.append(this.#texOutline, this.#bibOutline.element);
     this.element = h('aside', { class: 'sidebar', 'data-testid': 'sidebar' }, tabBar, body);
     this.select('files', false);
     this.#renderProblems();
@@ -138,8 +154,27 @@ export class Sidebar {
     // drawn again with each structure message: the list stays where the user scrolled it
     const panel = this.#panels.get('outline')!;
     const scroll = panel.scrollTop;
-    this.#drawOutline(panel, outline, labels);
+    this.#drawOutline(this.#texOutline, outline, labels);
     if (panel.scrollTop !== scroll) panel.scrollTop = scroll;
+  }
+
+  /**
+   * The entries of the `.bib` file on screen, shown in the Outline in place of the document's
+   * headings; null when the file on screen is not a `.bib` (the headings come back).
+   */
+  setBibOutline(rows: BibOutlineRow[] | null): void {
+    const show = rows !== null;
+    if (rows) this.#bibOutline.set(rows);
+    if (show === this.#bibShown) return;
+    this.#bibShown = show;
+    this.#bibOutline.element.hidden = !show;
+    this.#texOutline.hidden = show;
+    this.#panels.get('outline')!.classList.toggle('sb-outline-bib', show);
+  }
+
+  /** The cursor is on this line of the `.bib` file shown: its entry is marked in the Outline. */
+  setBibCurrentLine(line: number): void {
+    if (this.#bibShown) this.#bibOutline.setCurrentLine(line);
   }
 
   #drawOutline(panel: HTMLElement, outline: Structure['outline'], labels: (page: number) => string): void {
@@ -197,6 +232,14 @@ export class Sidebar {
     this.#renderProblems();
   }
 
+  /** The problems a `.bib` file's own checks found (editor bib/watch.ts), all of them; empty: none. */
+  setFileProblems(file: string, items: Diagnostic[]): void {
+    if (items.length === 0 && !this.#fileProblems.has(file)) return;
+    if (items.length === 0) this.#fileProblems.delete(file);
+    else this.#fileProblems.set(file, items);
+    this.#renderProblems();
+  }
+
   /** Diagnostics from the session. */
   setSessionProblems(items: Diagnostic[], replaceAll: boolean): void {
     this.#sessionProblems = replaceAll ? items : [...this.#sessionProblems, ...items];
@@ -204,7 +247,9 @@ export class Sidebar {
   }
 
   get problemCount(): number {
-    return this.#appProblems.length + this.#sessionProblems.length;
+    let n = this.#appProblems.length + this.#sessionProblems.length;
+    for (const l of this.#fileProblems.values()) n += l.length;
+    return n;
   }
 
   #renderFiles(): void {
@@ -491,7 +536,7 @@ export class Sidebar {
 
   #drawProblems(panel: HTMLElement): void {
     clear(panel);
-    const all = [...this.#appProblems, ...this.#sessionProblems];
+    const all = [...this.#appProblems, ...this.#sessionProblems, ...[...this.#fileProblems.values()].flat()];
     const tab = this.#tabs.get('problems')!;
     tab.textContent = all.length ? `Problems (${all.length})` : 'Problems';
     if (all.length === 0) {

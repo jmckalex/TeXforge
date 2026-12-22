@@ -8,15 +8,34 @@
  * field, marked, with main's reason beside it, and is not saved. A new form from main (the file
  * changed, a menu changed a setting) updates the controls in place, leaving alone a field being
  * typed in.
+ *
+ * With a side bar (`FormOptions.sidebar`) the form shows one section at a time: the side bar lists
+ * the sections' titles as a vertical tab list (Up and Down, Home and End move through it), and the
+ * section chosen is the only one shown, from its top. A section holding a refused value or a value
+ * the file has wrong has its title marked, so that nothing wrong hides in a section not shown.
  */
 
 import type { FormAction, FormField, FormModel, FormSection, HelpPiece, SetResult } from '../shared/settings-window-api.ts';
+import { chooseSection, sectionMarks, sectionOf, stepSection } from './sections.ts';
 
 export interface FormHost {
   set(id: string, value: unknown): Promise<SetResult>;
   openHelp(anchor: string): void;
   /** Run a button's command (FormAction); the form comes again from main when it is done. */
   action?(id: string): Promise<void>;
+}
+
+export interface FormOptions {
+  /** One section at a time, chosen in this element: filled with a tab for each section's title. */
+  sidebar?: HTMLElement;
+  /** The section shown changed (to `id`): main remembers it while the app runs. */
+  onSection?(id: string): void;
+}
+
+export interface RenderOptions {
+  disabled?: boolean;
+  /** With a side bar: the section to show if none is shown yet (the one shown when the window was last open). */
+  section?: string | undefined;
 }
 
 type Attrs = Record<string, string | number | boolean | undefined | ((ev: Event) => void)>;
@@ -66,25 +85,53 @@ const shapeOf = (m: FormModel): string =>
 export class SettingsForm {
   readonly #root: HTMLElement;
   readonly #host: FormHost;
+  readonly #options: FormOptions;
   readonly #rows = new Map<string, Row>();
+  /** With a side bar: each section's tab and the section itself, by the section's id. */
+  readonly #tabs = new Map<string, HTMLElement>();
+  readonly #panels = new Map<string, HTMLElement>();
+  #model: FormModel = { sections: [] };
+  #selected: string | null = null;
+  /** The section last handed to `onSection`. */
+  #reported: string | null = null;
   #shape = '';
   #disabled = false;
 
-  constructor(root: HTMLElement, host: FormHost) {
+  constructor(root: HTMLElement, host: FormHost, options: FormOptions = {}) {
     this.#root = root;
     this.#host = host;
+    this.#options = options;
+    const bar = options.sidebar;
+    if (bar) {
+      bar.setAttribute('role', 'tablist');
+      bar.setAttribute('aria-orientation', 'vertical');
+      bar.setAttribute('aria-label', 'Sections');
+      bar.addEventListener('keydown', (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || this.#selected === null) return;
+        const next = stepSection([...this.#tabs.keys()], this.#selected, e.key);
+        if (next === null) return;
+        e.preventDefault();
+        this.show(next);
+        this.#tabs.get(next)?.focus();
+      });
+      root.setAttribute('data-tabbed', '');
+    }
   }
 
   /** Draw the form, or bring the one drawn up to date. */
-  render(model: FormModel, options: { disabled?: boolean } = {}): void {
+  render(model: FormModel, options: RenderOptions = {}): void {
     const disabled = options.disabled === true;
     const shape = shapeOf(model);
+    this.#model = model;
     if (shape !== this.#shape || disabled !== this.#disabled) {
-      const focused = (document.activeElement as HTMLElement | null)?.dataset?.setting;
-      this.#build(model, disabled);
+      const active = document.activeElement as HTMLElement | null;
+      const focused = active?.dataset?.setting;
+      const onTab = active !== null && this.#options.sidebar?.contains(active) === true;
+      this.#build(model, disabled, options.section);
       this.#shape = shape;
       this.#disabled = disabled;
       if (focused) (this.#rows.get(focused)?.control as HTMLElement | undefined)?.focus();
+      else if (onTab && this.#selected !== null) this.#tabs.get(this.#selected)?.focus();
       return;
     }
     for (const s of model.sections) {
@@ -97,6 +144,7 @@ export class SettingsForm {
         if (el) el.textContent = n.text;
       }
     }
+    this.#mark();
   }
 
   /** The control of the setting `id`, if the form has it. */
@@ -104,22 +152,98 @@ export class SettingsForm {
     return (this.#rows.get(id)?.control as HTMLElement | undefined) ?? null;
   }
 
-  /** The first control, for the keyboard. */
-  first(): HTMLElement | null {
+  /** The control of the setting `id`, its section shown first (with a side bar). */
+  reveal(id: string): HTMLElement | null {
+    const section = sectionOf(this.#model, id);
+    if (section !== null && section !== this.#selected) this.show(section);
+    return this.control(id);
+  }
+
+  /** Where the keyboard starts: the side bar's chosen tab, or else the first control. */
+  entry(): HTMLElement | null {
+    if (this.#selected !== null && this.#tabs.has(this.#selected)) return this.#tabs.get(this.#selected)!;
     return this.#rows.values().next().value?.control ?? null;
   }
 
-  #build(model: FormModel, disabled: boolean): void {
+  /** The section shown (with a side bar), or null. */
+  section(): string | null {
+    return this.#selected;
+  }
+
+  /** With a side bar: show the section `id` and only it, from its top when it was not shown. */
+  show(id: string): void {
+    if (!this.#panels.has(id)) return;
+    const changed = id !== this.#selected;
+    this.#selected = id;
+    for (const [k, tab] of this.#tabs) {
+      const on = k === id;
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      this.#panels.get(k)!.hidden = !on;
+    }
+    if (changed) this.#root.scrollTop = 0;
+    if (id !== this.#reported) {
+      this.#reported = id;
+      this.#options.onSection?.(id);
+    }
+  }
+
+  #build(model: FormModel, disabled: boolean, remembered?: string): void {
     for (const r of this.#rows.values()) if (r.timer) clearTimeout(r.timer);
     this.#rows.clear();
+    this.#tabs.clear();
+    this.#panels.clear();
     this.#root.replaceChildren(...model.sections.map((s) => this.#section(s, disabled)));
+    const bar = this.#options.sidebar;
+    if (!bar) return;
+    bar.replaceChildren(...model.sections.map((s) => this.#tab(s)));
+    const choice = chooseSection(model, { current: this.#selected, remembered });
+    if (choice !== null) this.show(choice);
+    this.#mark();
+  }
+
+  /** A section's title in the side bar: a tab that shows the section. */
+  #tab(s: FormSection): HTMLElement {
+    const tab = h(
+      'button',
+      {
+        type: 'button',
+        role: 'tab',
+        id: domId('tab', s.id),
+        'aria-controls': domId('panel', s.id),
+        'aria-selected': 'false',
+        tabindex: -1,
+        'data-testid': `section-tab-${s.id}`,
+        onclick: () => this.show(s.id),
+      },
+      h('span', { class: 'tab-title' }, s.title),
+      h('span', { class: 'mark', 'aria-hidden': 'true' }),
+      h('span', { class: 'visually-hidden mark-text' }),
+    );
+    this.#tabs.set(s.id, tab);
+    return tab;
+  }
+
+  /** Mark the titles of the sections holding a refused value, or a value the file has wrong. */
+  #mark(): void {
+    if (this.#tabs.size === 0) return;
+    const refused = new Set([...this.#rows.values()].filter((r) => !r.error.hidden).map((r) => r.field.id));
+    const marks = sectionMarks(this.#model, refused);
+    for (const [id, tab] of this.#tabs) {
+      const mark = marks.get(id);
+      if (mark) tab.dataset.mark = mark;
+      else delete tab.dataset.mark;
+      const text = tab.querySelector('.mark-text');
+      if (text) text.textContent = mark === 'error' ? ', a value not saved' : mark === 'problem' ? ', a value to mend' : '';
+    }
   }
 
   #section(s: FormSection, disabled: boolean): HTMLElement {
     const title = domId('section', s.id);
-    return h(
+    const tabbed = this.#options.sidebar !== undefined;
+    const section = h(
       'section',
-      { 'aria-labelledby': title, 'data-section': s.id },
+      tabbed ? { role: 'tabpanel', id: domId('panel', s.id), 'aria-labelledby': domId('tab', s.id), 'data-section': s.id, hidden: true } : { 'aria-labelledby': title, 'data-section': s.id },
       h('h2', { id: title }, s.title),
       h(
         'div',
@@ -135,6 +259,8 @@ export class SettingsForm {
         ),
       ),
     );
+    if (tabbed) this.#panels.set(s.id, section);
+    return section;
   }
 
   #help(pieces: HelpPiece[], id: string): HTMLElement {
@@ -294,6 +420,7 @@ export class SettingsForm {
     if (message === null) row.control.removeAttribute('aria-invalid');
     else row.control.setAttribute('aria-invalid', 'true');
     row.control.closest('.row')?.toggleAttribute('data-invalid', message !== null);
+    this.#mark();
   }
 
   async #commit(row: Row): Promise<void> {

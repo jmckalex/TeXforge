@@ -42,6 +42,12 @@ export interface ToolResult {
    * that starts with its severity ('error: …', 'warning: …'; anything else is 'info').
    */
   diagnostics?: Array<string | ToolDiagnostic>;
+  /**
+   * Files the run wrote that are the same as the ones there (engine paths), left out of `outputs`
+   * so that nothing is invalidated: still this run's (`RerunLoop.outputState`). A file the run
+   * did not make (a `.bbl` BibTeX could not remake, the older one kept) is in neither.
+   */
+  unchanged?: Iterable<string>;
 }
 
 /** A tool's message, structured. */

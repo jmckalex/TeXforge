@@ -2,9 +2,9 @@
 
 ## Common questions {#common-questions}
 
-**The status bar says *No TeX installation found*.** TeXforge needs TeX Live: on a Mac, install [MacTeX](https://www.tug.org/mactex/), then open the project again.
+**The status bar says *No TeX installation found*.** TeXforge needs a TeX installation: on a Mac, install [MacTeX](https://www.tug.org/mactex/); on Windows, MiKTeX or TeX Live; on Linux, TeX Live ([What you need](#what-you-need)). Then open the project again.
 
-**A package is missing.** The missing file is named in Problems. Install the package with TeX Live’s own manager (`tlmgr`, or TeX Live Utility on a Mac), then choose [[Typeset → Typeset from Scratch]], which looks at your TeX Live again.
+**A package is missing.** The missing file is named in Problems. Install the package with TeX Live’s own manager (`tlmgr`, or TeX Live Utility on a Mac), then choose [[Typeset → Typeset from Scratch]], which looks at your TeX Live again. With MiKTeX, the notice offers to install it for you ([What you need](#what-you-need)).
 
 **Problems says a file “could not be read”.** The file is there, but its contents could not be had: its permissions do not let you read it, macOS keeps TeXforge out of the folder it is in, or a cloud service (iCloud Drive, Dropbox, OneDrive and the like) keeps it online and has not put it on this Mac. The problem says which, at the line that reads the file, and what to do. Meanwhile the document is typeset as if the file were empty, and a picture stops the run. Once the file can be read, the document is typeset again by itself. A file kept online is asked for in the background, without holding up typing, and the document is typeset again when it has come. A file of your TeX installation is read again after [[Typeset → Typeset from Scratch]].
 
@@ -48,19 +48,19 @@
 - LuaLaTeX documents that need HarfBuzz ([LuaLaTeX](#lualatex)).
 - pythontex, and other programs that are run between typesetting runs, apart from BibTeX, biber, CSL and makeindex.
 - Indexes made with xindy.
-- Installing a missing package from inside TeXforge.
+- Installing a missing package of TeX Live from inside TeXforge (MiKTeX’s are installed with one click).
 - A document that sets `\mag` gets wrong positions for links and for following the cursor.
 - The definition shown over a command does not say where it was made (its file and line). A command defined after `\begin{document}` is offered without its arguments.
 
 ## Windows and Linux {#windows-linux}
 
-The Windows and Linux builds are made and checked on a Mac. The Windows build has not yet been run on Windows. The Linux builds have been tried on Ubuntu 22.04 and 24.04 (x64 and arm64) under a virtual display, with the distribution’s TeX Live and with TeX Live 2025, but not yet on a desktop. What follows is what is known; please report anything else ([Reporting a problem](#reporting-a-problem)).
+The Windows and Linux builds are made and checked on a Mac. The Windows build has been tried on Windows 11 on Arm with MiKTeX 25.12, in a virtual machine. The Linux builds have been tried on Ubuntu 22.04 and 24.04 (x64 and arm64) under a virtual display, with the distribution’s TeX Live and with TeX Live 2025, and on Ubuntu 26.04 on Arm in a virtual machine, with its TeX Live 2025. In those trials the test documents’ pages were the same as the distribution’s own programs make. What follows is what is known; please report anything else ([Reporting a problem](#reporting-a-problem)).
 
 **Windows:**
 
 - The installer is not signed, so Windows warns that it is from an unknown publisher (*Windows protected your PC*). *More info*, then *Run anyway*, installs it for you alone, without asking for an administrator. The zip holds the same program, to run from any folder.
-- Programs installed on your computer are not run, whatever you allow: the biber installed with TeX Live (a project set to use it gets TeXforge’s own), and the commands of `shell-escape = "full"` (the project is typeset with `"restricted"`). BibTeX, biber, CSL, makeindex, kpsewhich, latexminted and TikZ’s figures work, since TeXforge runs them itself.
-- A document reads files in its project folder and in TeX Live, but not other files by a full path such as `C:\Users\…\refs.bib`: copy them into the project.
+- Programs installed on your computer are not run, whatever you allow: the biber installed with TeX Live (a project set to use it gets TeXforge’s own), and the commands of `shell-escape = "full"` (the project is typeset with `"restricted"`). BibTeX, biber, CSL, makeindex, kpsewhich, latexminted and TikZ’s figures work, since TeXforge runs them itself. The one program run there is MiKTeX’s own package installer, when you click **Install *package* with MiKTeX** ([What you need](#what-you-need)).
+- A document reads files in its project folder and in TeX Live or MiKTeX, but not other files by a full path such as `C:\Users\…\refs.bib`: copy them into the project.
 - PostScript figures, and other documents that go through dvips, may fail.
 - TeXforge does not make itself the program for `.tex` files. Use *Open with* on a `.tex` file, or open its folder from TeXforge.
 - Settings are in `%APPDATA%\TeXforge`; formats, caches and the last session’s pages in `%LOCALAPPDATA%\TeXforge`, which can be deleted.

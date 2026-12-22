@@ -161,3 +161,147 @@ describe('named links resolve in the preview', () => {
   it('LuaLaTeX, natbib and hyperref with pagebackref', { timeout: 300_000 }, () => check('lualatex', true));
   it.skipIf(!xetex)('XeLaTeX, natbib and hyperref with pagebackref', { timeout: 300_000 }, () => check('xelatex', true));
 });
+
+// Names the document no longer defines leave the table once a run has been through to the end: a
+// \hypertarget deleted near the end (the names on pages before the edit, not typeset again, stay),
+// and a bibliography switched from natbib's names (`cite.<key>`; a `thebibliography` written by
+// hand, so no BibTeX) to those of the citation-style-language package (`cite<refsection>.<key>`;
+// citeproc through biblify). The preview kept the old names where they last were, and the editor's
+// hover over a citation showed what was on that page now.
+
+const BIB_CSL = `@book{Alpha:2000, author={Ann Alpha}, title={A Made-up Book}, publisher={Nowhere Press}, year={2000}}
+@article{Beta.2010, author={Bob Beta}, title={On Made-up Things}, journal={Journal of Things}, volume={1}, pages={1--2}, year={2010}}
+`;
+
+function targetsDoc(): string {
+  const filler = (from: number, n: number) => Array.from({ length: n }, (_, k) => para(from + k)).join('\n\n');
+  return `\\documentclass[12pt,a4paper]{article}
+\\usepackage{hyperref}
+\\begin{document}
+\\section{First}\\label{sec:first}
+\\hypertarget{early}{An early target.}
+
+${filler(1, 12)}
+\\section{Later}\\label{sec:later}
+%% GONE
+\\hypertarget{gone}{A target that goes.}
+%% END GONE
+\\hypertarget{late}{A late target.}
+
+${filler(30, 4)}
+\\end{document}
+`;
+}
+
+function natbibDoc(): string {
+  const filler = (from: number, n: number) => Array.from({ length: n }, (_, k) => para(from + k)).join('\n\n');
+  return `\\documentclass[12pt,a4paper]{article}
+%% PACKAGE
+\\usepackage[round]{natbib}
+%% END PACKAGE
+\\usepackage[pagebackref]{hyperref}
+\\begin{document}
+\\section{Introduction}
+As argued by \\cite{Alpha:2000} and \\cite{Beta.2010}.
+
+${filler(1, 6)}
+\\clearpage
+%% BIBLIOGRAPHY
+\\begin{thebibliography}{2}
+\\bibitem[Alpha(2000)]{Alpha:2000} Ann Alpha. \\newblock \\emph{A Made-up Book}. \\newblock Nowhere Press, 2000.
+
+\\bibitem[Beta(2010)]{Beta.2010} Bob Beta. \\newblock On made-up things. \\newblock \\emph{Journal of Things}, 1:1--2, 2010.
+
+\\end{thebibliography}
+%% END BIBLIOGRAPHY
+\\end{document}
+`;
+}
+
+/** Replace the text between `%% <mark>` and `%% END <mark>` (both kept). */
+function replaceBetween(o: Opened, file: string, mark: string, insert: string): void {
+  const t = o.text(file);
+  const from = t.indexOf(`%% ${mark}\n`) + `%% ${mark}\n`.length;
+  const to = t.indexOf(`%% END ${mark}\n`);
+  o.edit(file, from, to, insert);
+}
+
+describe('names the document no longer defines leave the preview’s table', () => {
+  it('pdfLaTeX: a \\hypertarget deleted near the end goes; the names on the pages before stay', { timeout: 300_000 }, async () => {
+    const dir = path.join(scratch, 'removed-target');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.tex'), targetsDoc());
+    const o = await openSession(dir, { cacheDir: scratch });
+    try {
+      expect(o.client.phase).toBe('settled');
+      const before = clientState(o).table;
+      for (const n of ['early', 'gone', 'late', 'section.1', 'section.2']) expect(n in before, `opened: ${n}`).toBe(true);
+      expect(before['early']!.page, 'the early target on the first page').toBe(0);
+      expect(before['gone']!.page, 'the target that goes after the first pages').toBeGreaterThanOrEqual(2);
+
+      // The cursor goes there first, as a writer's does: checkpoints are taken near it.
+      o.view('main.tex', o.text('main.tex').indexOf('%% GONE'), false);
+      await o.quiet();
+      const from = o.messages.length;
+      replaceBetween(o, 'main.tex', 'GONE', '');
+      await o.quiet();
+      expect(o.client.phase).toBe('settled');
+      expect(o.client.violations).toEqual([]);
+      // The pages before the edit were not typeset again: their names come from the run before.
+      const sent = o.messages.slice(from).filter((m) => m.type === 'page').map((m) => (m as { index: number }).index);
+      expect(sent.length, 'pages sent after the edit').toBeGreaterThan(0);
+      expect(Math.min(...sent), 'the first page sent after the edit').toBeGreaterThan(before['early']!.page);
+      const after = clientState(o).table;
+      expect('gone' in after, 'the deleted target').toBe(false);
+      for (const n of ['early', 'late', 'section.1', 'section.2']) expect(n in after, `after the edit: ${n}`).toBe(true);
+      expect(after['early']).toEqual(before['early']);
+      expect(after['section.1']).toEqual(before['section.1']);
+
+      // A jump back to the start: a reposition parks the engine there, before the end, and the
+      // pages it ships again are not sent; nothing leaves the table while it is parked.
+      const c = o.session.conductor!;
+      const repositions = c.counts.repositions;
+      o.view('main.tex', o.text('main.tex').indexOf('\\hypertarget{early}'), false);
+      await o.quiet();
+      expect(c.counts.repositions, 'a reposition for the jump').toBeGreaterThan(repositions);
+      expect(c.host.status, 'the engine parked before the end').toBe('ready');
+      expect(clientState(o).table).toEqual(after);
+      expect(o.client.violations).toEqual([]);
+    } finally {
+      o.session.dispose();
+    }
+  });
+
+  it('pdfLaTeX: natbib’s cite.<key> names go when the bibliography is switched to the citation-style-language package (cite0.<key>)', { timeout: 300_000 }, async () => {
+    const dir = path.join(scratch, 'natbib-to-csl');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.tex'), natbibDoc());
+    fs.writeFileSync(path.join(dir, 'refs.bib'), BIB_CSL);
+    const o = await openSession(dir, { cacheDir: scratch });
+    try {
+      expect(o.client.phase).toBe('settled');
+      const before = clientState(o).table;
+      for (const k of ['Alpha:2000', 'Beta.2010']) expect(`cite.${k}` in before, `natbib: cite.${k}`).toBe(true);
+
+      // The bibliography first (later in the file), then the package: offsets before it stand.
+      replaceBetween(o, 'main.tex', 'BIBLIOGRAPHY', '\\printbibliography\n');
+      replaceBetween(o, 'main.tex', 'PACKAGE', '\\usepackage{citation-style-language}\n\\cslsetup{style = apa}\n\\addbibresource{refs.bib}\n');
+      o.view('main.tex', o.text('main.tex').indexOf('%% END PACKAGE'), false);
+      await o.quiet();
+      expect(o.client.phase).toBe('settled');
+      expect(o.client.violations).toEqual([]);
+      const after = clientState(o).table;
+      const { pages } = clientState(o);
+      for (const k of ['Alpha:2000', 'Beta.2010']) {
+        expect(`cite.${k}` in after, `natbib's cite.${k} after the switch`).toBe(false);
+        expect(after[`cite0.${k}`]?.page, `the citation-style-language package's cite0.${k}`).toBe(pages.length - 1);
+      }
+      // The citations' links name the new destinations.
+      const named = new Set<string>();
+      for (const p of pages) for (const l of pageLinks(p, pageGeometry(p), (n) => o.shared.get(n))) if (l.target.kind === 'named') named.add(l.target.name);
+      for (const k of ['Alpha:2000', 'Beta.2010']) expect(named.has(`cite0.${k}`), `a link to cite0.${k}`).toBe(true);
+    } finally {
+      o.session.dispose();
+    }
+  });
+});

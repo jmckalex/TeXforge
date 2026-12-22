@@ -109,6 +109,8 @@ export class QuickFixes {
 
   /** The fixes for a problem now, best first; empty while what they need is being asked for. */
   fixesFor(d: Diagnostic): QuickFix[] {
+    // a .bib file's own checks: their fixes come with them (editor bib/check.ts)
+    if (d.kind === 'bib') return this.#host.editor.bibFixes?.(d) ?? [];
     if (d.severity !== 'error' || !d.file || d.line === undefined) return [];
     const pass = this.#passNow();
     let fixes = pass.fixes.get(d);
@@ -156,7 +158,7 @@ export class QuickFixes {
           // the cursor after the first change, as if it had been typed there
           const first = [...fix.changes].sort((a, b) => a.from - b.from)[0]!;
           const shift = fix.changes.filter((c) => c.from < first.from).reduce((n, c) => n + c.insert.length - (c.to - c.from), 0);
-          const at = lineColumn(text, first.from + shift + first.insert.length);
+          const at = lineColumn(text, fix.select ? fix.select.head : first.from + shift + first.insert.length);
           await this.#host.reveal(fix.file, at.line, at.column);
         }
         return;

@@ -18,6 +18,7 @@ import { parse, TomlError } from 'smol-toml';
 import type { BuildSettings } from '@texforge/protocol';
 import { indexStyleProblem, nativeProgramsUnavailable } from '@texforge/texdist';
 import type { AskedEngines, WrapSummary } from '../shared/api.ts';
+import { noteNames } from '../shared/notes.ts';
 import { ASKED_ENGINES, ENGINE_LABELS, engineKey, pathKey, type AskedEngine } from '../shared/standalone.ts';
 import { renameTomlKey, setTomlValue, TomlEditRefused } from './toml-edit.ts';
 
@@ -47,7 +48,7 @@ const WRAP_ITEM_INDENT = ['hanging', 'nested'] as const;
  * key of the file (effectiveBuild below).
  */
 export interface ProjectKey {
-  table: 'project' | 'wrap' | 'build';
+  table: 'project' | 'wrap' | 'build' | 'notes';
   key: string;
   label: string;
   /** The help's inline Markdown. */
@@ -151,6 +152,8 @@ export const PROJECT_KEYS: readonly ProjectKey[] = [
     labels: { off: 'Off', restricted: 'Restricted', full: 'Full' },
     help: 'Which programs a document may run through `\\write18` ([Shell escape](#shell-escape)). Full also needs your permission for this project to run programs.',
   },
+  { table: 'notes', key: 'tags', label: 'Comment tags', kind: 'list', help: 'More comment tags for the Notes panel, added to each person’s own, separated by commas ([Notes](#notes)).' },
+  { table: 'notes', key: 'commands', label: 'Note commands', kind: 'list', help: 'The commands the project defines for notes, such as `fix`, added to each person’s own, separated by commas ([Notes](#notes)).' },
 ];
 
 export interface ProjectFileSettings {
@@ -161,6 +164,8 @@ export interface ProjectFileSettings {
   engines: Record<string, AskedEngine>;
   wrap: WrapSummary;
   build: { shellEscape: BuildSettings['shellEscape']; bibliography: BuildSettings['bibliography']; biber: NonNullable<BuildSettings['biber']>; indexStyle?: string };
+  /** `[notes]`: tags and note commands added to each person's own (the Notes panel). */
+  notes: { tags: string[]; commands: string[] };
 }
 
 export function defaultProjectSettings(): ProjectFileSettings {
@@ -168,6 +173,7 @@ export function defaultProjectSettings(): ProjectFileSettings {
     engines: {},
     wrap: { mode: 'fill', column: 80, table: {} },
     build: { shellEscape: 'restricted', bibliography: 'auto', biber: 'builtin' },
+    notes: { tags: [], commands: [] },
   };
 }
 
@@ -192,7 +198,7 @@ export function parseProjectToml(text: string): { settings: ProjectFileSettings;
   };
 
   for (const key of Object.keys(doc)) {
-    if (!['project', 'engines', 'wrap', 'build'].includes(key)) warnings.push(`${PROJECT_FILE}: unknown table [${key}] ignored`);
+    if (!['project', 'engines', 'wrap', 'build', 'notes'].includes(key)) warnings.push(`${PROJECT_FILE}: unknown table [${key}] ignored`);
   }
 
   const project = doc.project;
@@ -247,6 +253,21 @@ export function parseProjectToml(text: string): { settings: ProjectFileSettings;
       else if (/native|program|trust|grant|allow/i.test(k)) warnings.push(`${PROJECT_FILE}: build.${k} ignored; a project cannot allow itself to run programs (TeXforge asks you instead)`);
       else if (/outside|path|read/i.test(k)) warnings.push(`${PROJECT_FILE}: build.${k} ignored; a project cannot allow itself to read files outside its folder (your own setting outsideFiles decides)`);
       else warnings.push(`${PROJECT_FILE}: unknown key build.${k} ignored`);
+    }
+  }
+
+  const notes = doc.notes;
+  if (notes !== undefined && !isObj(notes)) bad('notes', notes, 'a table');
+  if (isObj(notes)) {
+    for (const [k, v] of Object.entries(notes)) {
+      if (k !== 'tags' && k !== 'commands') {
+        warnings.push(`${PROJECT_FILE}: unknown key notes.${k} ignored`);
+        continue;
+      }
+      // each entry one name: `"fix"` or `"\\fix"` for a command, a word for a tag
+      const list: unknown[] | null = Array.isArray(v) ? v : null;
+      if (list && list.every((x) => typeof x === 'string' && noteNames([x], k).length === 1)) s.notes[k] = noteNames(list as string[], k);
+      else bad(`notes.${k}`, v, k === 'tags' ? 'a list of words, such as ["CHECK"]' : 'a list of command names, such as ["fix"]');
     }
   }
   return { settings: s, warnings };

@@ -3,15 +3,19 @@
  * and Tab order, one undo step, several cursors, block constructs on lines of their own with the
  * project's indentation, selected lines taken whole and re-indented, lists from selected lines,
  * the hard-wrap filter leaving the insertion alone in fill and sentence modes, Close
- * Environment, and the preamble helpers.
+ * Environment, the preamble helpers, and Return and Shift-Return in a field.
  */
 
 import { history, undo } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
-import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension, type TransactionSpec } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
 import { describe, expect, it } from 'vitest';
 
-import { closeEnvironmentSpec, constructSpec, environmentsUsed, expandTemplate, fieldMove, hasInsertFields, insertFields, openEnvironmentsAt, packagesLoaded, usepackageChange, type InsertSpec } from '../src/insert.ts';
+import {
+  closeEnvironmentSpec, constructSpec, enterInsertField, environmentsUsed, expandTemplate, fieldMove, hasInsertFields, insertFields, newlineInInsertField, openEnvironmentsAt,
+  packagesLoaded, usepackageChange, type InsertSpec,
+} from '../src/insert.ts';
 import { hardWrap, wrapSettings } from '../src/wrap.ts';
 
 const base = (unit = '  '): Extension[] => [history(), indentUnit.of(unit), insertFields];
@@ -99,6 +103,92 @@ describe('wrapping and fields', () => {
     expect(selected(s)).toEqual(['a', 'b', 'a']);
     s = tab(s);
     expect(selected(s)).toEqual(['b', '', 'b']);
+  });
+});
+
+/** A key's command on a state, through the little of a view it uses (no completion is open). */
+const press = (command: (view: EditorView) => boolean, s: EditorState): { handled: boolean; state: EditorState } => {
+  let state = s;
+  const view = { get state() { return state; }, dispatch: (spec: TransactionSpec) => { state = state.update(spec).state; } } as unknown as EditorView;
+  const handled = command(view);
+  return { handled, state };
+};
+const enter = (s: EditorState): EditorState => press(enterInsertField, s).state;
+const type = (s: EditorState, text: string): EditorState => {
+  const r = s.selection.main;
+  return s.update({ changes: { from: r.from, to: r.to, insert: text }, selection: EditorSelection.cursor(r.from + text.length), userEvent: 'input.type' }).state;
+};
+
+describe('Return and Shift-Return in a field', () => {
+  it('Return keeps what was typed and goes to the next field; at the last field it ends them where Tab would', () => {
+    let s = run(make('', 0), { template: '\\frac{${1:a}}{${2:b}} ${0}' });
+    s = type(s, 'x');
+    s = enter(s);
+    expect(cursorMark(s)).toBe('\\frac{x}{[b]} ');
+    expect(hasInsertFields(s)).toBe(true);
+    s = enter(s);
+    expect(cursorMark(s)).toBe('\\frac{x}{b} |');
+    expect(hasInsertFields(s)).toBe(false);
+    // the same as Tab, step for step
+    let t = run(make('', 0), { template: '\\frac{${1:a}}{${2:b}} ${0}' });
+    t = tab(tab(type(t, 'x')));
+    expect(t.doc.toString()).toBe(s.doc.toString());
+    expect(t.selection.main.head).toBe(s.selection.main.head);
+  });
+
+  it('an environment: the last Return goes to its body (not a field), where Return is the editor’s own', () => {
+    let s = run(make('', 0), { template: '\\begin{tabular}{${1:ll}}\n\t${0}\n\\end{tabular}', block: true });
+    s = enter(type(s, 'lc'));
+    expect(cursorMark(s)).toBe('\\begin{tabular}{lc}\n  |\n\\end{tabular}');
+    expect(hasInsertFields(s)).toBe(false);
+    expect(press(enterInsertField, s).handled).toBe(false);
+  });
+
+  it('outside fields Return and Shift-Return are not taken', () => {
+    const s = make('text', 2);
+    expect(press(enterInsertField, s).handled).toBe(false);
+    expect(press(newlineInInsertField, s).handled).toBe(false);
+  });
+
+  it('several cursors move together', () => {
+    let s = make('x  z', EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(4)]));
+    s = run(s, { template: '\\frac{${1:a}}{${2:b}}' });
+    s = enter(s);
+    expect(selected(s)).toEqual(['b', 'b']);
+    s = enter(s);
+    expect(hasInsertFields(s)).toBe(false);
+  });
+
+  it('Shift-Return makes a new line inside the field, indented as its line; the field stays current', () => {
+    let s = run(make('  ', 2, [...base(), wrapSettings.of({ mode: 'soft' })]), { template: '\\caption{${1}} ${2}${0}' });
+    s = type(s, 'one');
+    const r = press(newlineInInsertField, s);
+    expect(r.handled).toBe(true);
+    s = type(r.state, 'two');
+    expect(cursorMark(s)).toBe('  \\caption{one\n  two|} ');
+    expect(hasInsertFields(s)).toBe(true);
+    s = enter(s);
+    expect(cursorMark(s)).toBe('  \\caption{one\n  two} |');
+    expect(hasInsertFields(s)).toBe(true);
+  });
+
+  it('Shift-Return in an empty field with spaces after it keeps the field (only the selection is replaced)', () => {
+    let s = run(make('', 0), { template: '${1} and ${2}' });
+    s = press(newlineInInsertField, s).state;
+    expect(cursorMark(s)).toBe('\n| and ');
+    expect(hasInsertFields(s)).toBe(true);
+    s = enter(s);
+    expect(cursorMark(s)).toBe('\n and |');
+  });
+
+  it('Shift-Return in a field with hard wrap on (fill): a kept break, as Return makes; the field current', () => {
+    const ext = [...base(), wrapSettings.of({ mode: 'fill', column: 40, keepMarkedBreaks: true }), hardWrap()];
+    let s = run(make('Some words.', 11, ext), { template: '\\footnote{${1}}${0}' });
+    s = type(s, 'first');
+    s = press(newlineInInsertField, s).state;
+    s = type(s, 'second');
+    expect(cursorMark(s)).toBe('Some words.\\footnote{first\t\n  second|}');
+    expect(hasInsertFields(s)).toBe(true);
   });
 });
 

@@ -54,7 +54,7 @@ These use SyncTeX, which the engine writes as TeXforge typesets. The source is m
 
 ## The horizontal lock {#horizontal-lock}
 
-On a small screen, a page zoomed wider than the pane scrolls sideways as easily as up and down, and a trackpad drifts. [[View → Lock Horizontal Scrolling]], or **Lock ↔** on the toolbar, fixes the horizontal position: the trackpad, the mouse wheel, the arrow keys and the scroll bar then move the pages only up and down. Links, find, thumbnails and Back and Forward keep the horizontal position too. A zoom still keeps the point under the pointer where it is, and the view is locked where that leaves it. The menu item is ticked while the lock is on.
+On a small screen, a page zoomed wider than the pane scrolls sideways as easily as up and down, and a trackpad drifts. [[View → Lock Horizontal Scrolling]], or **Lock ↔** on the toolbar, fixes the horizontal position: the trackpad, the mouse wheel, the arrow keys and the scroll bar then move the pages only up and down. Links, find, thumbnails and Back and Forward keep the horizontal position too. A zoom still keeps the point under the pointer where it is, and the view is locked where that leaves it. The menu item is ticked while the lock is on. The lock, and the horizontal position it holds, come back when the project is [opened again](#opening-again).
 
 ## Spreads and thumbnails {#spreads-and-thumbnails}
 

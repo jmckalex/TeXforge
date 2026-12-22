@@ -15,6 +15,7 @@ import { displayUrl, externalUrl } from './external.ts';
 import { fileMenu } from './file-menu.ts';
 import { listProject, listProjectFiles, normalizeFileId, readProjectBytes, readProjectFile, writeProjectFile } from './files.ts';
 import { engineScanner } from './engine-scan.ts';
+import { installMiKTeXPackage, MIKTEX_PACKAGE_NAME } from './miktex-install.ts';
 import { absolutePath, outsideOptions } from './outside.ts';
 import { PROJECT_FILE } from './project-settings.ts';
 import { runFileOf, runSwitchOf } from './run-engines.ts';
@@ -118,6 +119,13 @@ export function registerIpc(ctx: IpcContext): void {
     return windows.allowOutside(r, p, scope);
   });
   handle(INVOKE.projectOutsideList, (r) => windows.outside.list(projectRoot(r)));
+  // A MiKTeX package the user clicked to install (miktex-install.ts): MiKTeX's own program, per
+  // user, the name checked here as well; the window opens its session again when it resolves.
+  handle(INVOKE.projectInstallMiktex, (r, pkg) => {
+    projectRoot(r);
+    if (typeof pkg !== 'string' || !MIKTEX_PACKAGE_NAME.test(pkg)) throw new Error('refused: not a MiKTeX package name');
+    return installMiKTeXPackage(pkg);
+  });
   handle(INVOKE.projectRemoveOutside, (r, raw) => {
     projectRoot(r);
     const p = absolutePath(raw);

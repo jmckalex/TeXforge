@@ -35,4 +35,16 @@ extern void tf_cap_str(const char *s);
 extern void tf_cap_begin(int kind);
 extern void tf_diag_box(int packline, int lastline);
 
+/* 0060, in expand.c (engines/src/tf_date_cells.h): expl3's date constants. */
+extern int tf_dc_min, tf_dc_max, tf_dc_held, tf_dc_boot, tf_dc_fetch;
+extern void tf_dc_read(int kind);
+extern void tf_dc_touch(int p);
+extern void tf_dc_dispatch(void);
+extern void tf_dc_line(void);
+extern void tf_dc_defined(int p);
+extern int tf_dc_set_now(void);
+#define tf_dc_seen(p) do { if ((p) >= tf_dc_min && (p) <= tf_dc_max) tf_dc_touch(p); } while (0)
+/* 0060: the Lua function reading the wall clock now is one whose time cannot reach the output. */
+extern int tf_clock_known(void);
+
 #endif /* TF_LUATEX_H */

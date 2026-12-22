@@ -103,7 +103,8 @@ export function cslTool(options: CslToolOptions): Tool {
       diagnostics.push(...parseCiteprocLog(r.log), ...departureDiagnostics(r.departures));
       if (r.status !== 0 && !diagnostics.some((d) => typeof d === 'string' && d.startsWith('error'))) diagnostics.push(`error: the CSL bibliography failed (exit ${r.status})`);
       for (const x of r.refused) diagnostics.push(`warning: citeproc output not taken: ${x}`);
-      return { outputs: r.outputs, diagnostics };
+      // what it wrote as it was is still this run's (ToolResult.unchanged)
+      return { outputs: r.outputs, unchanged: [...r.files.keys()].filter((p) => !r.outputs.has(p)), diagnostics };
     },
   };
 }

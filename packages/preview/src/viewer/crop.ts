@@ -55,10 +55,31 @@ export function rowTarget(kind: string): boolean {
   return NUMBERED_ROWS.test(kind.replace(/\*+$/, ''));
 }
 
-/** The kind a destination's name stands for: `equation.2.3` → `equation`, `cite.0@knuth` → `cite`. */
+/** The kind a destination's name stands for: `equation.2.3` → `equation`, `cite.0@knuth` and `cite0.knuth` → `cite`. */
 export function kindOfName(name: string): string {
+  if (isEntryName(name)) return 'cite';
   const m = /^([A-Za-z@-]+?)[.*]/.exec(name);
   return m ? m[1]! : '';
+}
+
+/**
+ * Whether a destination is a bibliography entry's, as hyperref names them: `cite.<key>` (natbib,
+ * the standard `thebibliography`), biblatex's `cite.<refsection>@<key>`, and the
+ * citation-style-language package's `cite<refsection>.<key>` (`cite0.<key>` outside any
+ * `\refsection`; its .sty files: `cite \int_use:N \g__csl_ref_section_index_int . <key>`).
+ */
+export function isEntryName(name: string): boolean {
+  return /^cite\d*\./.test(name);
+}
+
+/** Whether destination `name` is the bibliography entry of `key`, in any of the forms isEntryName knows. */
+export function namesEntry(name: string, key: string): boolean {
+  if (name === `cite.${key}`) return true;
+  // biblatex: `cite.0@key`
+  if (/^cite\.\d+@/.test(name)) return name.slice(name.indexOf('@') + 1) === key;
+  // citation-style-language: `cite0.key`
+  if (/^cite\d+\./.test(name)) return name.slice(name.indexOf('.') + 1) === key;
+  return false;
 }
 
 export interface Row {

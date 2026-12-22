@@ -211,7 +211,7 @@ export function buildMenu(ctx: MenuContext): Menu {
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
-        // Paste and Match Style and Paste as Table stand after it (shared/commands/assist.ts)
+        // Paste and Match Style, Paste as Table and Paste as LaTeX stand after it (shared/commands/assist.ts)
         { id: 'paste', role: 'paste' },
         { role: 'selectAll' },
         { type: 'separator' },

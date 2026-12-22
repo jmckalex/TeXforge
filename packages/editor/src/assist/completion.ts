@@ -26,6 +26,7 @@ import { bestHits, fold, queryWords, rowOf, searchStep, type BibHit, type Packed
 import { LATEX_ENVIRONMENTS, PACKAGE_ENVIRONMENTS } from './project-scan.ts';
 import type { Names } from '@texforge/protocol';
 import { engineCommandSource, engineEnvironments, type ProjectCommands } from './engine-names.ts';
+import { bibCompletionSource } from '../bib/write.ts';
 
 export interface LabelOption {
   key: string;
@@ -320,6 +321,8 @@ export function assistCompletion(data: CompletionData, assist?: AssistData): Ext
         labelSource(data, assist),
         citationSource(data, assist),
         fileSource(data),
+        // in a .bib file: entry types, field names, values the project uses (bib/write.ts)
+        bibCompletionSource,
       ],
       activateOnTyping: true,
       icons: false,

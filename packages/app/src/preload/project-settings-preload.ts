@@ -19,6 +19,7 @@ const api: ProjectSettingsApi = {
   openFile: () => ipcRenderer.send(PROJECT_SETTINGS_SEND.openFile),
   openHelp: (anchor) => ipcRenderer.send(PROJECT_SETTINGS_SEND.openHelp, word(anchor, 80)),
   action: (id) => ipcRenderer.invoke(PROJECT_SETTINGS_INVOKE.action, word(id, 40)),
+  section: (id) => ipcRenderer.send(PROJECT_SETTINGS_SEND.section, word(id, 40)),
   close: () => ipcRenderer.send(PROJECT_SETTINGS_SEND.close),
   onState: (listener) => {
     ipcRenderer.on(PROJECT_SETTINGS_EVENT.state, (_e, s: ProjectSettingsState) => listener(s));

@@ -319,7 +319,7 @@ static int tf_sa_ask(const char *asked, int alen, const char *found, const char 
     if (TF_SA_TRACING_MACROS > 0 || flen >= (int) sizeof tf_sa_live_found[0]
         || (live && tf_sa_live_n == TF_SA_LIVE_MAX)) {
         tf_stat_hint(0);   /* no reason left over: the stat that follows is full */
-        tf_stat_hint(1);
+        tf_stat_hint(2);   /* 0061: of the size only */
         verdict = 0;
         goto record;
     }
@@ -378,7 +378,7 @@ void tf_size_context(void)
     int i;
     if (tf_sa_live_n > 0 && tf_sa_live_commands == tf_size_commands) {
         for (i = 0; i < tf_sa_live_n; i++) {
-            tf_stat_hint(1);
+            tf_stat_hint(2);   /* 0061: the size only */
             stat(tf_sa_live_found[i], &st);
             tf_stat_hint(0);
         }

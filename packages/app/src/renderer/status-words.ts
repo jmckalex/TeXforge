@@ -170,7 +170,7 @@ export function describeStatus(m: Status, engine?: EngineName): StatusWords {
       return { ...base, text: 'Up to date', pages, tone: 'idle', title: ms !== undefined ? `Last pass ${Math.round(ms)} ms` : '' };
     }
     case 'failed': {
-      if (/no TeX distribution/i.test(detail)) return { ...base, text: 'No TeX installation found', pages: '', tone: 'error' };
+      if (/no TeX distribution/i.test(detail) || detail === 'no TeX Live') return { ...base, text: 'No TeX installation found', pages: '', tone: 'error' };
       if (/^no engine$/i.test(detail)) return { ...base, text: 'The typesetting engine is missing', pages: '', tone: 'error' };
       const refused = /^(\w+) is not available\b/.exec(detail);
       if (refused) return { ...base, text: `${ENGINE_LABELS[refused[1]!.toLowerCase()] ?? refused[1]} preview is not available yet`, pages: '', tone: 'error' };

@@ -41,6 +41,12 @@ import { SnippetLibrary, type Snippet } from './snippets/library.ts';
 import { labelBlock, labelOffset, referencePreviewCompartment, referencePreviews, referencePreviewSource, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
 import { commandDefinitionSource, commandHovers } from './assist/engine-names.ts';
 import { detailsOf, rowOf, type PackedBib } from './assist/bib.ts';
+import { bibScanOf, bibSummariesOf, isBibState } from './bib/editor.ts';
+import { BIB_FILE } from './key-sites.ts';
+import { citationsOf, citedMarks } from './bib/marks.ts';
+import { BibWatch } from './bib/watch.ts';
+import type { BibProblem } from './bib/check.ts';
+import type { QuickFix } from './fixes/plan.ts';
 
 /** The app's command keys (registry commands scoped to the editor), above the default keymap. */
 const commandKeysCompartment = new Compartment();
@@ -124,6 +130,13 @@ export interface EditorHost {
    * Absent: the notice says the line is needed.
    */
   addPackage?(pkg: string): Promise<PackageAdded>;
+  /**
+   * The problems the checks of an open `.bib` file found (bib/watch.ts), for the Problems list:
+   * all of them each time; empty when the file closes. Absent: they are only marked in the text.
+   */
+  bibProblems?(file: FileId, items: Diagnostic[]): void;
+  /** Open a project file at a line (1-based): a "cited here" mark's place. Absent: the marks list places without going there. */
+  openAt?(file: FileId, line: number): void;
 }
 
 /** What the editor asks the shell for a hover preview of a reference (`EditorHost.referencePreview`). */
@@ -132,7 +145,7 @@ export interface ReferencePreviewRequest {
   key: string;
   /** Destination names to try, in order: the label's hyperref anchor (`equation.2.3`), `cite.<key>`. */
   names: string[];
-  /** A citation's key: biblatex's destinations (`cite.0@<key>`) are found by it too. */
+  /** A citation's key: biblatex's destinations (`cite.0@<key>`) and the citation-style-language package's (`cite0.<key>`) are found by it too. */
   citeKey?: string;
   /**
    * Where the label is in the sources: the lines (1-based) of the environment around it or its
@@ -154,6 +167,23 @@ export type ReferencePreviewAnswer =
 
 /** Commands the shell's menus send to the editor. */
 export type EditorCommand = 'find' | 'rewrap-paragraph' | 'rewrap-file';
+
+/** An entry of a `.bib` file as the side bar's Outline shows it (`bibOutline`). */
+export interface BibOutlineRow {
+  key: string;
+  type: string;
+  authors: string;
+  /** Every author's and editor's surname (the filter searches them). */
+  people: string;
+  year: string;
+  title: string;
+  /** The entry's first line, the key's column there (1-based), and its last line. */
+  line: number;
+  column: number;
+  endLine: number;
+  /** The document cites it (the "cited here" marks, bib/marks.ts). */
+  cited?: boolean;
+}
 
 /** The user's wrapping defaults (`editor.wrap`); each key the project's `[wrap]` table sets wins. */
 export interface UserWrap {
@@ -310,6 +340,8 @@ export class TexEditorPane {
   readonly #baseVersions = new Map<FileId, number>();
   /** The document the window typesets, as the project last said. */
   #main: FileId | null = null;
+  /** The checks and "cited here" marks of `.bib` files (bib/watch.ts). */
+  readonly #bib: BibWatch;
 
   constructor(host: EditorHost, api?: PaneApi) {
     this.#host = host;
@@ -329,6 +361,28 @@ export class TexEditorPane {
       ...(host.addPackage ? { addPackage: (pkg: string) => host.addPackage!(pkg) } : {}),
     });
     this.#empty = EditorState.create({ doc: '', extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false)] });
+    this.#bib = new BibWatch(
+      {
+        files: () => {
+          this.#stash();
+          return [...this.#entries].filter(([file]) => BIB_FILE.test(file)).map(([file, e]) => ({ file, state: e.state }));
+        },
+        redraw: (file) => {
+          const e = this.#entries.get(file);
+          if (e) this.#lint(file, e);
+        },
+        effect: (file, effect) => {
+          const e = this.#entries.get(file);
+          if (!e) return;
+          this.#stash();
+          if (file === this.#active && this.#view) this.#view.dispatch({ effects: effect });
+          else e.state = e.state.update({ effects: effect }).state;
+        },
+        problems: (file, items) => this.#host.bibProblems?.(file, items),
+        citationsChanged: () => this.#host.changed(),
+      },
+      this.#assist.index,
+    );
   }
 
   get active(): FileId | null {
@@ -407,7 +461,7 @@ export class TexEditorPane {
   open(read: FileRead, show = true): void {
     if (!this.#entries.has(read.path)) {
       const doc = Text.of(read.text.split('\n'));
-      const state = EditorState.create({ doc, extensions: this.#extensions() });
+      const state = EditorState.create({ doc, extensions: this.#extensions(read.path) });
       const buffer = new FileBuffer(read.path, state.doc, { ...read.format }, this.#baseVersions.get(read.path) ?? 0);
       const entry: Entry = {
         state,
@@ -418,6 +472,10 @@ export class TexEditorPane {
         holds: new FieldHolds(),
       };
       this.#entries.set(read.path, entry);
+      if (BIB_FILE.test(read.path)) {
+        entry.state = entry.state.update({ effects: this.#bib.citationsEffect() }).state;
+        this.#bib.changed();
+      }
       if (!read.roundTrips) {
         // The session read the disk bytes; this buffer will save different ones. Send it whole.
         const fc = buffer.whole(state.doc);
@@ -447,6 +505,7 @@ export class TexEditorPane {
     }
     this.#active = file;
     this.#view.setState(entry.state);
+    if (BIB_FILE.test(file)) this.#bib.shown();
     // each file keeps its own scroll position; a file shown for the first time starts at its
     // cursor, or where a kept place had its view (setPlace)
     const pending = entry.pendingTop;
@@ -482,6 +541,7 @@ export class TexEditorPane {
     const next = file === this.#active ? neighbourOf(this.tabs(), file) : this.#active;
     this.#baseVersions.set(file, Math.max(e.buffer.version, this.#baseVersions.get(file) ?? 0));
     this.#entries.delete(file);
+    this.#bib.forget(file);
     if (this.#inverse?.file === file) this.#inverse = null;
     if (file === this.#active) {
       this.#active = null;
@@ -527,6 +587,8 @@ export class TexEditorPane {
     for (const [file, entry] of order) this.#entries.set(file === from ? to : file, entry);
     if (this.#active === from) this.#active = to;
     if (this.#inverse?.file === from) this.#inverse = null;
+    this.#bib.forget(from);
+    if (BIB_FILE.test(to)) this.#bib.changed();
     this.#files = null;
     this.#host.send({ type: 'files', changes });
     this.#render();
@@ -790,6 +852,29 @@ export class TexEditorPane {
     return { file: e.buffer.file, offset: e.buffer.offset(e.buffer.toSent(head)), line: this.#view.state.doc.lineAt(head).number };
   }
 
+  /**
+   * The entries of the `.bib` file on screen, for the side bar's Outline: key, type, short
+   * authors, year, title, its lines and the key's column; null when the file on screen is not a
+   * `.bib`. Read from the scan kept for the text (bib/editor.ts), so asking again is cheap.
+   */
+  bibOutline(): { file: FileId; rows: BibOutlineRow[] } | null {
+    const view = this.#view;
+    const file = this.#active;
+    if (!view || !file || view.state === this.#empty || !isBibState(view.state)) return null;
+    const doc = view.state.doc;
+    const entries = bibScanOf(view.state).entries;
+    const cited = citationsOf(view.state);
+    const rows = bibSummariesOf(view.state).map((s, i): BibOutlineRow => {
+      const line = doc.lineAt(s.from);
+      const keyFrom = entries[i]!.keyFrom;
+      return {
+        key: s.key, type: s.type, authors: s.authors, people: s.people, year: s.year, title: s.title, line: line.number, column: keyFrom - line.from + 1, endLine: doc.lineAt(s.to).number,
+        ...(cited.byKey.has(s.key) ? { cited: true } : {}),
+      };
+    });
+    return { file, rows };
+  }
+
   /** A command from the menus. False if it did nothing (no file, wrap off). */
   command(name: EditorCommand): boolean {
     const view = this.#view;
@@ -830,6 +915,16 @@ export class TexEditorPane {
    */
   refreshBibliographies(): Promise<void> {
     return this.#assist.index.refresh(true) ?? Promise.resolve();
+  }
+
+  /**
+   * The bibliographies the project's documents name (`\bibliography{a,b}`, `\addbibresource`), as
+   * written, from completion's index of the project (open files as they stand). For Rename Label
+   * or Citation Key…, which changes the keys in them.
+   */
+  async bibliographyNames(): Promise<string[]> {
+    const scans = await this.#assist.index.scans().catch(() => []);
+    return [...new Set(scans.flatMap((s) => s.bibliographies))];
   }
 
   /** Run an `EDITOR_COMMANDS` function by its command id. False if it did nothing. */
@@ -967,6 +1062,7 @@ export class TexEditorPane {
     if (this.#viewTimer) clearTimeout(this.#viewTimer);
     for (const u of this.#unsubscribe) u();
     this.#assist.dispose();
+    this.#bib.dispose();
     this.#view?.destroy();
     this.#root?.remove();
     this.#view = null;
@@ -1034,6 +1130,31 @@ export class TexEditorPane {
     if (on === this.#tabReindents) return;
     this.#tabReindents = on;
     this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released, on)));
+  }
+
+  /** The checks of `.bib` files (`bib.checks`) and their hints (`bib.hints`). */
+  setBibChecks(on: boolean, hints: boolean): void {
+    this.#bib.configure(on, hints);
+  }
+
+  /** The fixes of a `.bib` file's problem listed in Problems (bib/watch.ts), against the text now; empty when it is gone. */
+  bibFixes(d: Diagnostic): QuickFix[] {
+    const f = this.#bib.fixesFor(d);
+    if (!f) return [];
+    return f.fixes.map((x) => ({ id: x.id, title: x.title, kind: 'edit', file: f.file, changes: x.changes, ...(x.cursor !== undefined ? { select: { anchor: x.cursor, head: x.cursor } } : {}) }));
+  }
+
+  /** Apply a fix of a `.bib` file's problem from its mark: computed again against the text now, one undo step. */
+  #applyBibFix(file: FileId, problem: BibProblem, id: string): void {
+    const e = this.#entries.get(file);
+    const now = e ? this.#bib.current(file, problem) : null;
+    const fix = now?.fixes.find((f) => f.id === id);
+    if (!e || !fix) {
+      this.#host.notice?.({ id: 'bib-fix', tone: 'warning', text: 'That fix no longer applies: the text has changed.', timeoutMs: 4000 });
+      return;
+    }
+    this.#apply(file, e, { changes: fix.changes, ...(fix.cursor !== undefined ? { selection: EditorSelection.cursor(fix.cursor) } : {}), userEvent: 'input.fix', annotations: isolateHistory.of('full'), scrollIntoView: true });
+    if (file === this.#active) this.#view?.focus();
   }
 
   // ---------------------------------------------------------------- internals
@@ -1174,11 +1295,12 @@ export class TexEditorPane {
     this.#host.notice({ id: 'wrap-unwrap', ...o, actions, ...(actions.length === 0 ? { timeoutMs: o.tone === 'info' ? 5000 : 12000 } : {}) });
   }
 
-  #extensions() {
+  #extensions(file: FileId) {
     return [
       editorExtensions({
         wrap: this.#wrapSettings(), keymap: this.#keymap, fontSize: this.#fontSize, fontFamily: this.#fontFamily, completion: this.#completion, released: this.#released,
         tabReindents: this.#tabReindents,
+        language: BIB_FILE.test(file) ? 'bibtex' : 'latex',
         referencePreviews: this.#referencePreviews,
         assist: { data: this.#assist.data(), typewriter: this.#assist.typewriterOn() },
       }),
@@ -1189,6 +1311,7 @@ export class TexEditorPane {
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
       snippetsCompartment.of(snippetConfig.of(this.#snippets)),
+      BIB_FILE.test(file) ? citedMarks((f, line) => this.#host.openAt?.(f, line)) : [],
     ];
   }
 
@@ -1238,6 +1361,7 @@ export class TexEditorPane {
     if (repair !== null && e.holds.update(null, view.state, e.buffer.version)) released = true;
     if (released) this.#host.heldChanged?.();
     if (changed) {
+      if (BIB_FILE.test(e.buffer.file)) this.#bib.changed();
       e.note = e.buffer.problem ?? (e.buffer.format.mixedEol ? e.note : null);
       this.#render();
       this.#host.changed();
@@ -1269,6 +1393,7 @@ export class TexEditorPane {
     const fc = whole ? e.buffer.whole(tr.newDoc) : e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
     if (fc !== null) this.#sendFiles(fc);
     if (e.holds.update(tr.changes, tr.state, e.buffer.version)) this.#host.heldChanged?.();
+    if (tr.docChanged && BIB_FILE.test(file)) this.#bib.changed();
   }
 
   #scheduleView(): void {
@@ -1297,7 +1422,11 @@ export class TexEditorPane {
 
   #lint(file: FileId, e: Entry): void {
     this.#stash();
-    const spec = lintSpec(e.buffer, e.state, this.#diagnostics.forFile(file), this.#host.fixes ? (d) => this.#host.fixes!(d) : undefined);
+    // a .bib file's own checks (bib/watch.ts), each with its fixes, drawn with the session's
+    const extra = BIB_FILE.test(file)
+      ? this.#bib.lint(file, e.state).map((m) => ({ ...m.lint, ...(m.problem.fixes.length > 0 ? { actions: m.problem.fixes.map((f) => ({ name: f.title, apply: () => this.#applyBibFix(file, m.problem, f.id) })) } : {}) }))
+      : [];
+    const spec = lintSpec(e.buffer, e.state, this.#diagnostics.forFile(file), this.#host.fixes ? (d) => this.#host.fixes!(d) : undefined, extra);
     if (file === this.#active && this.#view) this.#view.dispatch(spec);
     else e.state = e.state.update(spec).state;
   }
@@ -1480,7 +1609,8 @@ export class TexEditorPane {
     if (!els || !this.#view || this.#view.state === this.#empty) return;
     const s = wrapStatus(this.#view.state);
     // the menu beside it says the mode; this says only that hard wrap is paused in this file
-    const paused = s.mode !== 'soft' && !s.active;
+    // (a `.bib` file is never wrapped: its state says soft, the mode chosen may be hard)
+    const paused = (s.mode !== 'soft' || (s.reason !== undefined && this.#mode !== 'soft')) && !s.active;
     els.wrap.textContent = paused ? 'paused' : '';
     els.wrap.title = s.reason ? `Hard wrap is paused in this file: ${s.reason}. Long lines are shown on several rows.` : '';
     els.wrap.dataset['mode'] = s.mode;

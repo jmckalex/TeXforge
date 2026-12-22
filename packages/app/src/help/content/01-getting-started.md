@@ -1,13 +1,14 @@
 # Getting started
 
-TeXforge is an editor for TeX and LaTeX with a preview that follows the text as you type. The pages are made by real TeX engines (pdfTeX and LuaTeX from TeX Live), which TeXforge carries with it. After each keystroke the engine goes back to a point just before the change and runs on from there, so the preview shows what a full run on the command line would make, a moment after you type.
+TeXforge is an editor for TeX and LaTeX with a preview that follows the text as you type. The pages are made by real TeX engines (pdfTeX, LuaTeX and XeTeX from TeX Live), which TeXforge carries with it. After each keystroke the engine goes back to a point just before the change and runs on from there, so the preview shows what a full run on the command line would make, a moment after you type.
 
 This help describes the version you are running. Keys are given as they are on a Mac; the tables in [Keyboard shortcuts](#shortcuts) show the keys of the system you are using.
 
 ## What you need {#what-you-need}
 
-- **A TeX Live installation.** TeXforge reads LaTeX’s packages and fonts from it, and brings no TeX tree of its own. On a Mac, [MacTeX](https://www.tug.org/mactex/) installs TeX Live. On Windows and Linux, [TeX Live’s installer](https://www.tug.org/texlive/) puts it in `C:\texlive\2025` or `/usr/local/texlive/2025`, where TeXforge looks; on Linux the distribution’s TeX Live packages work too. MiKTeX is not supported. Without TeX Live, the status bar reads *No TeX installation found*, and a notice says what to install.
-- **On Windows or Linux:** those builds are new. The Windows one has not yet been run on Windows; the Linux ones have been tried on Ubuntu 22.04 and 24.04, but not yet on a desktop. See [Windows and Linux](#windows-linux) for what to expect.
+- **A TeX installation.** TeXforge reads LaTeX’s packages and fonts from it, and brings no TeX tree of its own. On a Mac, [MacTeX](https://www.tug.org/mactex/) installs TeX Live. On Windows, either [MiKTeX](https://miktex.org/download) or [TeX Live](https://www.tug.org/texlive/) (in `C:\texlive\2025`, where TeXforge looks); with both, TeX Live is used. On Linux, your distribution’s TeX Live packages, or TeX Live’s own installer (`/usr/local/texlive/2025`). Without one, typesetting stops and the Problems list says what to install.
+- **MiKTeX’s packages.** A basic MiKTeX installs most packages only when a document first asks for one, and TeXforge’s typesetting does not set that off. When a document needs a package MiKTeX has not installed, typesetting stops, the problem names the package, and a notice offers **Install *package* with MiKTeX**. Nothing is installed until you click it. MiKTeX then installs the package for your account only (no administrator rights needed), and the document is typeset again. If MiKTeX refuses, the notice says why in MiKTeX’s words; you can always install packages in MiKTeX Console instead.
+- **On Windows or Linux:** those builds are new. The Windows one has been tried on Windows 11 on Arm with MiKTeX, in a virtual machine; the Linux ones on Ubuntu 22.04 and 24.04 under a virtual display, and on Ubuntu 26.04 on Arm in a virtual machine. See [Windows and Linux](#windows-linux) for what to expect.
 - Nothing else. TeXforge finds TeX Live’s files the way TeX Live’s own programs do, and runs its own builds of the engines, BibTeX and makeindex.
 
 ## Opening a project {#opening-a-project}

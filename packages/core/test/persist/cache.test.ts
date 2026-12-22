@@ -22,7 +22,7 @@ function cold(seed: number, kib = 4): { bytes: number; pages: Uint32Array; blob:
 function save(cache: TypesetCache, name: string, o: { key?: string; kib?: number; state?: Uint8Array } = {}) {
   const a = cache.writeNode(name, cold(1, o.kib));
   const b = cache.writeNode(name, cold(2, o.kib));
-  return cache.commit(name, { key: o.key ?? KEY, root: '/x', main: 'main.tex', engine: 'pdflatex', pages: 3, nodes: [{ ...a, parent: null }, { ...b, parent: 0 }] }, o.state ?? new TextEncoder().encode('the state'));
+  return cache.commit(name, { key: o.key ?? KEY, root: '/x', main: 'main.tex', engine: 'pdflatex', pages: 3, now: 1735732800, dateRead: null, nodes: [{ ...a, parent: null }, { ...b, parent: 0 }] }, o.state ?? new TextEncoder().encode('the state'));
 }
 
 describe('the typeset cache', () => {
@@ -60,13 +60,16 @@ describe('the typeset cache', () => {
   });
 
   it('a manifest names only files this module makes', () => {
-    const good = { format: 1, key: KEY, root: '/', main: 'm', engine: 'e', saved: 0, pages: 0, total: 0, state: { file: `state-${KEY}.bin`, sha256: KEY, size: 1, raw: 1 }, nodes: [] };
+    const good = { format: 2, key: KEY, root: '/', main: 'm', engine: 'e', saved: 0, pages: 0, now: 1735732800, dateRead: { entry: 3, clock: 12 }, total: 0, state: { file: `state-${KEY}.bin`, sha256: KEY, size: 1, raw: 1 }, nodes: [] };
     expect(parseManifest(JSON.stringify(good)).key).toBe(KEY);
     for (const bad of [
       { ...good, state: { ...good.state, file: '../../etc/passwd' } },
       { ...good, nodes: [{ file: '../x.ck', sha256: KEY, size: 1, parent: null, memory: 4096 }] },
       { ...good, nodes: [{ file: `${KEY}.ck`, sha256: KEY, size: 1, parent: 0, memory: 4096 }] },
-      { ...good, format: 2 },
+      { ...good, format: 1 },   // a save from before the date cells: not read
+      { ...good, format: 3 },
+      { ...good, now: undefined },
+      { ...good, dateRead: { entry: -1, clock: 0 } },
       { ...good, key: 'short' },
     ]) expect(() => parseManifest(JSON.stringify(bad))).toThrow();
   });
@@ -100,7 +103,7 @@ describe('the typeset cache', () => {
     const name = entryName('/z', 'main.tex', 'pdflatex');
     save(cache, name);
     const a = cache.writeNode(name, cold(9));
-    cache.commit(name, { key: KEY, root: '/z', main: 'main.tex', engine: 'pdflatex', pages: 1, nodes: [{ ...a, parent: null }] }, new Uint8Array([1, 2, 3]));
+    cache.commit(name, { key: KEY, root: '/z', main: 'main.tex', engine: 'pdflatex', pages: 1, now: 1735732800, dateRead: { entry: 7, clock: 40 }, nodes: [{ ...a, parent: null }] }, new Uint8Array([1, 2, 3]));
     const files = fs.readdirSync(path.join(cache.dir, name)).sort();
     expect(files.filter((f) => f.endsWith('.ck'))).toEqual([a.file]);
     expect(files.filter((f) => f.startsWith('state-')).length).toBe(1);

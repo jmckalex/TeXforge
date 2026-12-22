@@ -19,6 +19,7 @@ import type { CompletionData } from './completion.ts';
 import { assistExtensions, type AssistOptions } from './assist/index.ts';
 import { diagnosticsExtension } from './diagnostics.ts';
 import { latex } from './latex.ts';
+import { bibtex } from './bib/editor.ts';
 import { codeHighlighting } from './code.ts';
 import { pairs } from './pairs.ts';
 import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
@@ -49,6 +50,8 @@ export interface EditorOptions {
   referencePreviews?: boolean;
   /** Tab re-indents the line, as AUCTeX's does (`tabKey`); off, Tab indents by a unit. Default on. */
   tabReindents?: boolean;
+  /** The buffer's language: LaTeX (default), or BibTeX for a `.bib` file (bib/editor.ts: no hard wrap there). */
+  language?: 'latex' | 'bibtex';
 }
 
 export const wrapCompartment = new Compartment();
@@ -155,9 +158,9 @@ export function editorExtensions(o: EditorOptions): Extension {
     highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
-    latex(),
-    // program code in minted and listings, coloured as minted colours it in the PDF
-    codeHighlighting(),
+    // a `.bib` file has its own language, folding and Outline (bib/editor.ts); everything else is LaTeX,
+    // with program code in minted and listings coloured as minted colours it in the PDF
+    o.language === 'bibtex' ? bibtex() : [latex(), codeHighlighting()],
     pairs(),
     // completion, the recentre key, typewriter mode (assist/; texCompletion's sources, opened only where they serve)
     assistExtensions(o.completion, o.assist),

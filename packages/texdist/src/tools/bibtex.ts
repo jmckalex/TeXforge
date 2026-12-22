@@ -131,25 +131,30 @@ export function bibtexMissingInputs(r: Pick<WasmRunResult, 'outputs' | 'log'>, j
 }
 
 /** BibTeX on one aux file (`name` without `.aux`). */
-async function runOne(ctx: ToolContext, name: string, options: BibtexToolOptions): Promise<{ outputs: Map<string, Uint8Array | null>; diagnostics: Array<string | generation.ToolDiagnostic> }> {
+async function runOne(ctx: ToolContext, name: string, options: BibtexToolOptions): Promise<{ outputs: Map<string, Uint8Array | null>; unchanged: string[]; diagnostics: Array<string | generation.ToolDiagnostic> }> {
   const bbl = `/p/${name}.bbl`;
   // The .bbl the next pass would read without this run: the project's own, or an earlier run's.
   const kept = ctx.read(bbl);
   let r: WasmRunResult;
   const notes: string[] = [];
+  // What the run wrote as it was (left out of the outputs): still this run's (ToolResult.unchanged)
+  let unchanged: string[];
   if (options.biblify) {
     try {
       const b = await options.biblify.run(ctx, { mode: 'bibtex', job: name, ...(options.args?.length ? { args: options.args } : {}) });
       r = { exitCode: b.status, log: b.log, outputs: b.outputs, reads: b.reads, denied: b.denied, ms: b.ms };
+      unchanged = [...b.files.keys()].filter((p) => !b.outputs.has(p));
       notes.push(...departureDiagnostics(b.departures), ...b.refused.map((x) => `warning: BibTeX output not taken: ${x}`));
     } catch (e) {
       if (!(e instanceof BiblifyFailure)) throw e;
-      return { outputs: new Map(), diagnostics: [`error: BibTeX stopped on ${name}.aux: ${e.message}`] };
+      return { outputs: new Map(), unchanged: [], diagnostics: [`error: BibTeX stopped on ${name}.aux: ${e.message}`] };
     }
   } else if (options.wasm) {
     r = await options.wasm.run('bibtex', { args: [...(options.args ?? []), name], world: ctx, cwd: '/p' });
+    // bibtex.wasm says only what changed: a run that finished (exit 0, or 2 after errors) wrote its .bbl and .blg
+    unchanged = r.exitCode === 0 || r.exitCode === 2 ? [bbl, `/p/${name}.blg`].filter((p) => !r.outputs.has(p) && ctx.read(p) !== null) : [];
   } else {
-    return { outputs: new Map(), diagnostics: ['error: BibTeX is not available (neither biblify.wasm nor bibtex.wasm was found)'] };
+    return { outputs: new Map(), unchanged: [], diagnostics: ['error: BibTeX is not available (neither biblify.wasm nor bibtex.wasm was found)'] };
   }
   const missing = bibtexMissingInputs(r, name);
   if (missing.length > 0) {
@@ -163,9 +168,9 @@ async function runOne(ctx: ToolContext, name: string, options: BibtexToolOptions
       kept !== null
         ? [...deniedDiagnostics(r), `warning: BibTeX could not find ${missing.join(', ')}, so the bibliography is ${name}.bbl as it is`]
         : bibtexDiagnostics(r, name);
-    return { outputs, diagnostics: [...diagnostics, ...notes] };
+    return { outputs, unchanged: unchanged.filter((p) => p !== bbl), diagnostics: [...diagnostics, ...notes] };
   }
-  return { outputs: new Map(r.outputs), diagnostics: [...bibtexDiagnostics(r, name), ...notes] };
+  return { outputs: new Map(r.outputs), unchanged, diagnostics: [...bibtexDiagnostics(r, name), ...notes] };
 }
 
 /** A further bibliography's message names its aux file: "warning: sec.aux: …". */
@@ -183,13 +188,15 @@ export function bibtexTool(options: BibtexToolOptions): Tool {
       const job = ctx.jobname;
       const jobs = bibtexJobs(ctx, job).map((j) => j.name);
       const outputs = new Map<string, Uint8Array | null>();
+      const unchanged: string[] = [];
       const diagnostics: Array<string | generation.ToolDiagnostic> = [];
       for (const name of jobs.length > 0 ? jobs : [job]) {
         const r = await runOne(ctx, name, options);
         for (const [p, b] of r.outputs) outputs.set(p, b);
+        unchanged.push(...r.unchanged);
         diagnostics.push(...(name === job ? r.diagnostics : r.diagnostics.map((d) => namedFor(name, d))));
       }
-      return { outputs, diagnostics };
+      return { outputs, unchanged, diagnostics };
     },
   };
 }

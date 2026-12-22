@@ -6,12 +6,13 @@ A project’s window has a side bar on the left, the editor with its toolbar, th
 
 ## The side bar {#the-side-bar}
 
-The side bar has four tabs:
+The side bar has five tabs:
 
 - **Files**: the project’s folders and files ([The file explorer](#the-file-explorer)). [[View → Files]] shows it.
-- **Outline**: the document’s headings; a click goes to the heading, and the current section follows the cursor ([The outline](#the-outline)). [[View → Outline]] shows it.
-- **Problems**: TeX’s errors and warnings, each linked to its line, with their number on the tab ([Problems](#problems)). [[View → Problems]] shows it.
+- **Outline**: the document’s headings; a click goes to the heading, and the current section follows the cursor ([The outline](#the-outline)). While a `.bib` file is shown, its entries ([The entries in the Outline](#bib-outline)). [[View → Outline]] shows it.
+- **Problems**: TeX’s errors and warnings, and the mistakes found in `.bib` files, each linked to its line, with their number on the tab ([Problems](#problems)). [[View → Problems]] shows it.
 - **Search**: Find in Project, which searches and replaces across the project’s files ([Find in Project](#find-in-project)). [[Edit → Find in Project]] shows it.
+- **Notes**: the `TODO:` comments and `\todo{…}` notes in the document’s files ([Notes](#notes)). [[View → Notes]] shows it.
 
 [[View → Toggle Side Bar]] hides and shows it. To make it wider or narrower, drag its right edge. While the edge has the keyboard focus, the arrow keys move it by 10 pixels; a double click gives back the usual width. The side bar never takes more than half the window, and TeXforge remembers its width.
 

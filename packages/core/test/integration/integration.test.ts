@@ -313,9 +313,29 @@ describe('missing files', () => {
     expect(d).toBeDefined();
     expect(d!.message).toBe("File `nosuchpackagexyz.sty' not found");
     expect(d!.file).toBe('main.tex');
-    // TeX's line: \usepackage looks ahead for its optional [date], into line 3, as natively.
-    expect(d!.line).toBe(3);
+    // TeX's line is 3 (\usepackage looks ahead for its optional [date]); the mark is on the line
+    // that loads it (conductor.ts loadingLine).
+    expect(d!.line).toBe(2);
     expect(d!.help).toMatch(/tlmgr install/);
+  });
+
+  it('\\include\'d chapters named like 01-Dis-1964 (and with _ or .) are read whole, with or without \\includeonly; a missing figure keeps its name (issue #1)', { timeout: 180_000 }, async () => {
+    const root = path.join(scratch, 'include-names');
+    fs.mkdirSync(root, { recursive: true });
+    const chapters = ['01-Dis-1964', '02_Barbara_1964', '03.LeMal.1965', '04-Soleil-1968'];
+    for (const c of chapters) fs.writeFileSync(path.join(root, `${c}.tex`), `\\chapter{Chanson}\nUne chanson.\n${c.startsWith('04') ? '\\includegraphics{04-Soleil}\n' : ''}`);
+    const body = `\\begin{document}\n${chapters.map((c) => `\\include{${c}}\n`).join('')}\\end{document}\n`;
+    const preamble = '\\documentclass{book}\n\\usepackage[french]{babel}\n\\usepackage{graphicx}\n';
+    fs.writeFileSync(path.join(root, 'main.tex'), preamble + body);
+    fs.writeFileSync(path.join(root, 'only.tex'), `${preamble}\\includeonly{01-Dis-1964,03.LeMal.1965,04-Soleil-1968}\n${body}`);
+    for (const [main, read] of [['main.tex', chapters], ['only.tex', [chapters[0], chapters[2], chapters[3]]]] as const) {
+      const r = await run(root, main);
+      const inputs = r.msgs.filter((m) => m.type === 'structure').at(-1);
+      expect(inputs?.type === 'structure' ? inputs.inputs : []).toEqual(expect.arrayContaining(read.map((c) => `${c}.tex`)));
+      // The only file diagnostic is LaTeX's own (graphics.sty), with the name as the chapter wrote it.
+      const files = r.client.diagnostics.filter((x) => x.kind === 'file');
+      expect(files.map((x) => [x.message, x.file])).toEqual([["File `04-Soleil' not found", '04-Soleil-1968.tex']]);
+    }
   });
 
   it('the engine\'s missing-file hook (patch 0012, not built yet) reaches the packages-on-demand service; an install restarts the session', { timeout: 120_000 }, async () => {

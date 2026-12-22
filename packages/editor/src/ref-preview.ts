@@ -16,6 +16,8 @@
 import { Compartment, Facet, type Extension, type Text } from '@codemirror/state';
 import { closeHoverTooltips, EditorView, hasHoverTooltips, hoverTooltip, ViewPlugin, type Tooltip } from '@codemirror/view';
 
+import { closeOf, isLetter, keysOf, parseReference } from './key-sites.ts';
+
 // ---------------------------------------------------------------- the reference under a position
 
 export interface ReferenceAt {
@@ -31,23 +33,8 @@ export interface ReferenceAt {
   spanTo: number;
 }
 
-/** Cross-reference commands (hyperref's, cleveref's, varioref's, fancyref's, zref's, and common short forms). */
-const REF_COMMANDS = new Set([
-  'ref', 'eqref', 'pageref', 'autoref', 'Autoref', 'nameref', 'Nameref', 'vref', 'Vref', 'vpageref', 'Vpageref',
-  'cref', 'Cref', 'cpageref', 'Cpageref', 'namecref', 'nameCref', 'lcnamecref', 'labelcref', 'labelcpageref',
-  'crefrange', 'Crefrange', 'cpagerefrange', 'Cpagerefrange', 'zcref', 'zref', 'subref', 'fref', 'Fref',
-  'figref', 'tabref', 'secref', 'eqnref', 'thmref', 'hyperref',
-]);
-/** Commands with `cite` in their name that take no keys. */
-const NOT_CITE = new Set(['citestyle', 'citealias', 'defcitealias', 'citetalias', 'citepalias', 'citeindextrue', 'citeindexfalse', 'citesetup']);
-const isCite = (name: string): boolean => /^[A-Za-z]*cite[A-Za-z]*$/i.test(name) && !NOT_CITE.has(name);
-/** Commands whose keys come in several groups: biblatex's multicite commands, cleveref's ranges. */
-const MULTI = /^(?:[A-Za-z]*cites|crefrange|Crefrange|cpagerefrange|Cpagerefrange)$/;
-
 /** How far back from the position a command may start (a long list of keys over several lines). */
 const LOOK_BACK = 600;
-
-const isLetter = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 
 /** Whether position `at` of `text` is inside a comment (a `%` before it on its line, not escaped). */
 function inComment(text: string, at: number): boolean {
@@ -58,98 +45,6 @@ function inComment(text: string, at: number): boolean {
     else if (c === '%') return true;
   }
   return false;
-}
-
-/** The index after a group opened at `i` (`{`, `[` or `(`), braces nested; -1 if unclosed within `limit`. */
-function closeOf(text: string, i: number, limit: number): number {
-  const open = text[i];
-  const close = open === '{' ? '}' : open === '[' ? ']' : ')';
-  let depth = 0;
-  for (let k = i + 1; k < limit; k++) {
-    const c = text[k];
-    if (c === '\\') {
-      k++;
-      continue;
-    }
-    if (c === '\n' && text[k + 1] === '\n') return -1;
-    if (c === '{') depth++;
-    else if (c === '}') {
-      if (depth === 0) return open === '{' ? k + 1 : -1;
-      depth--;
-    } else if (depth === 0 && c === close) return k + 1;
-  }
-  return -1;
-}
-
-interface Parsed {
-  kind: 'ref' | 'cite';
-  command: string;
-  start: number;
-  /** After the command's name and its star. */
-  head: number;
-  /** The groups that hold keys: [open, close) of each, braces included. */
-  keys: Array<[number, number]>;
-  end: number;
-}
-
-/** The reference command starting at `s` (a backslash), with its key groups; or null. */
-function parseCommand(text: string, s: number, limit: number): Parsed | null {
-  let i = s + 1;
-  while (i < limit && isLetter(text.charCodeAt(i))) i++;
-  const command = text.slice(s + 1, i);
-  const kind = REF_COMMANDS.has(command) ? 'ref' : isCite(command) ? 'cite' : null;
-  if (!kind) return null;
-  if (text[i] === '*') i++;
-  const head = i;
-  const keys: Array<[number, number]> = [];
-  const multi = MULTI.test(command);
-  for (;;) {
-    let k = i;
-    while (k < limit && (text[k] === ' ' || text[k] === '\t' || (text[k] === '\n' && text[k + 1] !== '\n'))) k++;
-    const c = text[k];
-    if (c === '[' || (c === '(' && kind === 'cite')) {
-      const e = closeOf(text, k, limit);
-      if (e < 0) break;
-      // \hyperref[label]{text}: the key is the optional argument
-      if (command === 'hyperref' && c === '[') {
-        keys.push([k, e]);
-        i = e;
-        break;
-      }
-      i = e;
-      continue;
-    }
-    if (c === '{') {
-      const e = closeOf(text, k, limit);
-      if (e < 0) break;
-      keys.push([k, e]);
-      i = e;
-      if (!multi || (keys.length === 2 && !/cites$/.test(command))) break;
-      continue;
-    }
-    break;
-  }
-  if (keys.length === 0) return null;
-  return { kind, command, start: s, head, keys, end: i };
-}
-
-/** The keys of a group (`{a, b}`), with their places in the text. */
-function keysOf(text: string, group: [number, number]): Array<{ key: string; from: number; to: number }> {
-  const out: Array<{ key: string; from: number; to: number }> = [];
-  let from = group[0] + 1;
-  const end = group[1] - 1;
-  for (let k = from; k <= end; k++) {
-    if (k < end && text[k] !== ',') continue;
-    let a = from;
-    let b = k;
-    while (a < b && /\s/.test(text[a]!)) a++;
-    while (b > a && /\s/.test(text[b - 1]!)) b--;
-    const key = text.slice(a, b);
-    // not a key: `*` (\nocite{*}), a macro's parameter (`#1`), anything with braces or commands
-    if (key && key !== '*' && !/[{}\\%#]/.test(key)) out.push({ key, from: a, to: b });
-    from = k + 1;
-  }
-  return out;
 }
 
 /**
@@ -169,7 +64,7 @@ export function referenceAt(doc: Text | string, at: number): ReferenceAt | null 
     // a paragraph's end between: no reference reaches here
     if (text.indexOf('\n\n', s) >= 0 && text.indexOf('\n\n', s) < pos) break;
     if (s > 0 && text[s - 1] === '\\' && !(s > 1 && text[s - 2] === '\\')) continue;
-    const p = parseCommand(text, s, text.length);
+    const p = parseReference(text, s, text.length);
     if (!p || pos >= p.end) continue;
     if (inComment(text, s)) return null;
     let found: { key: string; from: number; to: number } | null = null;

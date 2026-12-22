@@ -297,7 +297,11 @@ name the session has sent where it was last sent. The client replaces its
 table with it; merging it into what it has gives the same. A table of only
 the names placed so far lost every name past the place a run had reached
 when one before it moved, the bibliography's after an edit above it, since
-names that come back unchanged are not sent again.)
+names that come back unchanged are not sent again. When a run settles,
+having been through to the end of the document, the names it no longer
+defines leave the table (a deleted `\hypertarget`, natbib's `cite.<key>`
+after a switch to another bibliography package): before 2026-12-21 they kept
+their last place for the rest of the session.)
 
 **Defined names** (2026-12-19; core `src/names/`, docs/09 §7 "Names from the
 engine"). With the session option `definedNames` (the app's; not `tf`'s),
@@ -367,8 +371,11 @@ nothing else: what the session follows, and what it sends, stay the
 - `file`, `line`, `version`: the project file and line the engine was reading
   when it stopped (the innermost project file on TeX's input stack, so an
   error inside a package points at the document line that led there);
-- `help`: TeX's help text if it has one, then `Last lines of the terminal:`
-  and up to 15 lines;
+- `help`: TeX's help text if it has one (without its echo of the prompt
+  nonstop mode cannot answer, `*** (cannot \read from terminal in nonstop
+  modes)`), or TeXforge's advice; short, since an editor's hover shows it;
+- `terminal`: `Last lines of the terminal:` and up to 15 lines, for the
+  Problems list's details (not the hover);
 - `page`, `order` as for any diagnostic.
 
 The `status` that follows is `phase: 'failed'` with `detail` in words, at
@@ -425,6 +432,33 @@ find (TeX errors as `! …` lines, found by the first line of their message,
 box warnings, a stop) with a line in the engine log, or in the terminal
 transcript for a stop the log never reached; a diagnostic not found has no
 place.
+
+**The bibliography's files.** Number `-6` (not in the log index; `-6` to
+`-15` are otherwise unused) answers the bibliography of the latest run, for
+the application's bibliography commands (`11-app-shell.md` §5f), as UTF-8
+JSON (`BibliographyFiles` in `protocol/src/session.ts`):
+
+```ts
+{ type: 'resource', objects: [-6] }
+// → { type: 'resources', epoch, objects: [{ num: -6, bytes: <UTF-8 JSON> }] }
+interface BibliographyFiles {
+  epoch: number;
+  settled: boolean;   // settled in this epoch, no change waiting: a finished run's files
+  job: string;        // 'main'
+  program: 'bibtex' | 'biber' | 'citeproc' | null;  // a .bcf; \csl@aux@style; \bibdata
+  current: boolean;   // <job>.bbl is that program's latest run's, on its inputs as they are now
+  files: Array<{ name: string; bytes: string }>;    // one character per byte
+}
+```
+
+`files` holds, from the generation in force (generated files are never on
+disk), `<job>.aux` and the `.aux` files it `\@input`s, `<job>.bcf` and
+`<job>.bbl`, those that exist. `current` comes from the rerun loop
+(`RerunLoop.outputState`): the tool's fingerprint on the generation equals
+the one it last ran on and the one that wrote the `.bbl`. It is false for a
+`.bbl` kept because BibTeX could not find a `.bib` or `.bst` (its output not
+taken), one that no run of TeXforge's made (a project's own), and before the
+session has settled. The answer is made when asked; nothing is pushed.
 
 ## 4. Ordering
 

@@ -284,15 +284,20 @@ button {
 }
 
 .sb-tab {
-  flex: 1;
-  padding: 6px 4px;
+  /* as wide as its label, the rest shared: five tabs and the problems' number fit the usual
+     width (230 px); in a narrower side bar a label is cut short */
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 2px;
   border: 0;
   background: none;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--muted);
   border-bottom: 2px solid transparent;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sb-tab[aria-selected='true'] {

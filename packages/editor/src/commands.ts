@@ -11,6 +11,8 @@ import type { EditorView } from '@codemirror/view';
 import { goToLine } from './goto-line.ts';
 import { closeEnvironment } from './insert.ts';
 import { ASSIST_EDITOR_COMMANDS } from './assist/index.ts';
+import { foldAllEntries, unfoldAllEntries } from './bib/editor.ts';
+import { BIB_WRITE_EDITOR_COMMANDS } from './bib/write.ts';
 import { reindentLines, toggleKeptBreak, unwrapParagraphs } from './wrap.ts';
 
 export type EditorCommandFn = (view: EditorView) => boolean;
@@ -25,5 +27,10 @@ export const EDITOR_COMMANDS: Record<string, EditorCommandFn> = {
   // CodeMirror's dialog (120, 120:8, +10, -10, 50%) and its % toggle (latex.ts commentTokens)
   'edit.go-to-line': goToLine,
   'edit.toggle-comment': toggleComment,
+  // a .bib file's entries as one-line summaries, and back (bib/editor.ts); nothing elsewhere
+  'view.fold-entries': foldAllEntries,
+  'view.unfold-entries': unfoldAllEntries,
   ...ASSIST_EDITOR_COMMANDS,
+  // a .bib file: Tidy Entry, Tidy File, Sort Entries (bib/write.ts)
+  ...BIB_WRITE_EDITOR_COMMANDS,
 };

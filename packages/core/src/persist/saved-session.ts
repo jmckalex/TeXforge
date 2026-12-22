@@ -17,7 +17,7 @@ import type { Conductor } from '../conductor/conductor.ts';
 import type { EngineHost, HostCheckpoint } from '../host/engine-host.ts';
 import type { PagedCheckpointStore } from '../checkpoint/store.ts';
 import { TypesetCache } from './cache.ts';
-import type { CacheEntry, ManifestNode } from './cache.ts';
+import type { CacheEntry, DateRead, ManifestNode } from './cache.ts';
 import { captureSession, decodeSession } from './state.ts';
 import type { SavedNode, SessionImage } from './state.ts';
 
@@ -65,6 +65,9 @@ interface Job {
   readonly captureMs: number;
   /** Checkpoints beyond the per-project cap are left out: the first `kept`. */
   kept: number;
+  /** The day typeset for, and the run's first dependence on it (Manifest.dateRead). */
+  readonly now: number;
+  readonly dateRead: DateRead | null;
 }
 
 export class SessionSaver {
@@ -136,6 +139,8 @@ export class SessionSaver {
       t0,
       captureMs: performance.now() - t0,
       kept: cap.nodes.length,
+      now: this.#host.options.now,
+      dateRead: firstDateRead(this.#host),
     };
     this.savedAt = this.stamp();
     return true;
@@ -169,7 +174,7 @@ export class SessionSaver {
         j.next++;
         if (performance.now() >= until) return true;
       }
-      const m = this.cache.commit(this.id.name, { key: this.id.key, root: this.id.root, main: this.id.main, engine: this.id.engine, nodes: j.entries, pages: j.pages }, j.state);
+      const m = this.cache.commit(this.id.name, { key: this.id.key, root: this.id.root, main: this.id.main, engine: this.id.engine, nodes: j.entries, pages: j.pages, now: j.now, dateRead: j.dateRead }, j.state);
       this.last = { ms: performance.now() - j.t0, captureMs: j.captureMs, stateBytes: m.state.size, total: m.total, checkpoints: j.entries.length, written: j.written, pages: j.pages };
     } catch (e) {
       process.emitWarning(`texforge: the session could not be saved: ${(e as Error).message}`);
@@ -212,6 +217,18 @@ export class SessionSaver {
     this.#finish();
     this.#release();
   }
+}
+
+/**
+ * The first journal entry that depends on the day (a read of the date or time, the stat of a
+ * project file, whose time is the day's), and its engine clock; null if the run has none. Saved in
+ * the manifest; checked against the journal read back (session.ts `#adopt`).
+ */
+export function firstDateRead(host: EngineHost): DateRead | null {
+  const j = host.vfs.journal;
+  const i = j.firstClock();
+  const e = i === undefined ? undefined : j.entries[i];
+  return e ? { entry: e.index, clock: e.clock } : null;
 }
 
 /** A saved session found for the document, its state decoded for `host`. */

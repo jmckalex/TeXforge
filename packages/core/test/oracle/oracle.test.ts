@@ -126,7 +126,7 @@ Lorem ipsum dolor sit amet, consectetur adipiscing elit \\citep{lamport1994}.
           { type: 'settle' },
         ],
       }, '.', { ...OPTS, onMessage: (m) => {
-        if (m.type === 'diagnostics') for (const d of m.items) if (d.fatal) stops.add(`${d.file}:${d.line} ${d.message} ${d.help?.includes('!pdfTeX error:')}`);
+        if (m.type === 'diagnostics') for (const d of m.items) if (d.fatal) stops.add(`${d.file}:${d.line} ${d.message} ${d.terminal?.includes('!pdfTeX error:')}`);
       } });
       expect(r.failures).toEqual([]);
       expect(r.checks.step).toBeGreaterThan(2);

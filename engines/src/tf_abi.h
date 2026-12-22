@@ -74,8 +74,9 @@ extern int tf_run(void);
 /* 0001: after TF_END, what main_body does after main_control.  Returns history. */
 extern int tf_finish(void);
 /* 0005: set tf_ctl_block.now, and \time, \day, \month, \year and the PDF start
- * time from it (after restoring a checkpoint taken before the clock was read). */
-extern void tf_set_now(double seconds);
+ * time from it (after restoring a checkpoint taken before the clock was read);
+ * 0060: and the date cells.  Nonzero if the checkpoint cannot take the new date. */
+extern int tf_set_now(double seconds);
 
 /* ---- imports (JavaScript, defined in tf_glue.c) ---- */
 
@@ -88,7 +89,9 @@ extern int tf_read_line(int fd, unsigned char *buf, int cap);
 /* The next open() is (1) or is not (0) of a file read as TeX source. */
 extern void tf_open_hint(int texinput);
 
-/* The next stat() calls observe size and time (1), or only existence (0). */
+/* The next stat() calls observe size and time (1), the size only (2, patch
+ * 0061: a project file's time is the session's date, docs/05 §5), or only
+ * existence (0). */
 extern void tf_stat_hint(int full);
 
 /* 0015: who asked for the size that the next stat() serves (docs/04 §4.2,

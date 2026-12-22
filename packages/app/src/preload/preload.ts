@@ -17,8 +17,11 @@ import {
 } from '../shared/api.ts';
 import { COMMANDS_INVOKE, COMMANDS_SEND } from '../shared/commands-api.ts';
 import { PROJECT_TOOLS_INVOKE } from '../shared/project-tools-api.ts';
+import { RENAME_INVOKE } from '../shared/rename-api.ts';
+import { BIB_FETCH_INVOKE } from '../shared/bib-fetch-api.ts';
 import { SCRIPTS_INVOKE, SCRIPTS_SEND } from '../shared/scripts-api.ts';
 import { assistApi, spellingApi } from './assist-preload.ts';
+import { bibToolsApi } from './bib-tools-preload.ts';
 
 type Listener = (payload: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -61,6 +64,7 @@ const api: TexforgeApi = {
     outsideOptions: (p) => ipcRenderer.invoke(INVOKE.projectOutsideOptions, p),
     allowOutside: (p, scope) => ipcRenderer.invoke(INVOKE.projectAllowOutside, p, scope),
     outsideList: () => ipcRenderer.invoke(INVOKE.projectOutsideList),
+    installMiktexPackage: (pkg) => ipcRenderer.invoke(INVOKE.projectInstallMiktex, pkg),
     removeOutside: (p) => ipcRenderer.invoke(INVOKE.projectRemoveOutside, p),
     setWrapMode: (mode) => ipcRenderer.invoke(INVOKE.projectSetWrapMode, mode),
     showDocument: (file) => ipcRenderer.invoke(INVOKE.projectShowDocument, file),
@@ -118,7 +122,16 @@ const api: TexforgeApi = {
     saveLastPages: (root, pages) => ipcRenderer.invoke(PROJECT_TOOLS_INVOKE.saveLastPages, root, pages),
   },
   assist: assistApi,
+  rename: {
+    bibliographies: (names) => ipcRenderer.invoke(RENAME_INVOKE.bibliographies, names),
+    writeBibliography: (request) => ipcRenderer.invoke(RENAME_INVOKE.writeBibliography, request),
+    undoBibliography: (path) => ipcRenderer.invoke(RENAME_INVOKE.undoBibliography, path),
+  },
+  bibFetch: {
+    fetch: (input) => ipcRenderer.invoke(BIB_FETCH_INVOKE.fetch, input),
+  },
   spelling: spellingApi,
+  bibTools: bibToolsApi,
   scripts: {
     load: () => ipcRenderer.invoke(SCRIPTS_INVOKE.load),
     menu: (state) => ipcRenderer.send(SCRIPTS_SEND.menu, state),

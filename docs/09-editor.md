@@ -514,6 +514,14 @@ blanks breakable) the two re-fills are identical.
   differ: on a line inside verbatim AUCTeX does nothing, where TeXforge
   indents by a unit; on a comment line AUCTeX moves the cursor past `% `,
   TeXforge to the `%`.
+- Return in an insertion's field (`insert.ts` `enterInsertField`) does what
+  Tab does: the next field, or past the last one to the final position, the
+  fields ending (a `.bib` template's empty key is made then). An open
+  completion list takes Return first. Shift-Return (`newlineInInsertField`:
+  `newlineSpec` replacing only the selection) is a new line inside the field.
+  The fields' keymap is `Prec.highest`, ahead of `insertNewlineTeX` and
+  `bibNewline`; Emacs and Vim's insert mode pass Return on to it, Vim's normal
+  mode keeps its own. A final position is no field: Return there is ordinary.
 - Commands: re-wrap the paragraph (`Alt-Q`; with a selection, the lines it
   touches), the selection (`Mod-Alt-Q`), the file (`Shift-Alt-Q`). On a Mac,
   CodeMirror reads Option with a letter as the character it types (Option-Q
@@ -720,16 +728,32 @@ fading. Four pictures are kept for hovering again, dropped when their page is
 typeset again. In the preview's night theme the picture has the pages'
 filter.
 
-Citations: the `cite.<key>` destination (biblatex's `cite.<n>@<key>`) when
-there is one; otherwise the `.bib` entry's authors, year, title and where it
-appeared, as text; with neither, a `\bibitem` of a source the document reads
+Citations: the `cite.<key>` destination (biblatex's `cite.<n>@<key>`, the
+citation-style-language package's `cite<n>.<key>`, `n` the refsection) when
+there is one, the entry shown down to the next entry's destination;
+otherwise the `.bib` entry's authors, year, title and where it appeared, as
+text; with neither, a `\bibitem` of a source the document reads
 (a hand-written `thebibliography`), found by its lines' records. One line
 says why there is nothing: `Not typeset yet`, `No \label{…} in the project`,
 `No entry for … in the bibliography`. Measured on a made-up 30-page document
 with hyperref, a hundred hovers, 0.43 s each (350 ms of it the hover delay):
 the window's footprint (`phys_footprint`) 265 MB before and 235 MB after,
 the GPU process's 146 and 138 MB; four pictures kept. Unit: `ref-preview.test.ts`,
-`viewer-crop.test.ts`; e2e `hover`.
+`viewer-crop.test.ts`, `viewer-peek.test.ts`; e2e `hover`.
+
+**Key sites** (2026-12-21; `editor/src/key-sites.ts`, a pure module also
+exported as `@texforge/editor/key-sites` for main). The lists of reference
+and citation commands and their parser (`parseReference`, `keysOf`) live
+here. Reference previews and Rename Label or Citation Key… (docs/11 §5d) use
+them, so the two cannot disagree about what a reference is. `keySites(text,
+file)` returns every place a label or a citation key is defined or used, with
+its kind, role, command and whether it is in a comment. In a TeX file, the
+text is scanned twice: once with comments and verbatim blanked, offsets kept,
+and once with only the comments. A `filecontents` body that writes a `.bib`
+file is read as one. In a `.bib` file, the places are entry keys and the key
+fields. `keySiteAt` gives the site at the cursor, `keyProblem` the reason a
+new key cannot be used, and `keySearchPattern` the regular expression that
+finds the files where the key may be.
 
 **Language support.** A stream tokeniser (CodeMirror's `StreamLanguage`) for
 now; a Lezer grammar can replace it. It reads commands, environments,
@@ -758,6 +782,227 @@ was not), since something is being typed there. So the indented empty line
 `dm` leaves between `\[` and `\]` is mathematics while the cursor is on it,
 as it is once a character is typed there; any other line of spaces still ends
 the mathematics, and the colours keep TeX's rule for every line.
+
+**Bibliography files** (2026-12-22; `editor/src/bib/`). A `.bib` file has a
+language of its own; `.bst` keeps the LaTeX tokeniser (a style file is a
+program, not data, and its few readers can live with it). The file is the
+master copy: opening, folding and saving change no byte, and the mode
+reformats nothing by itself; comments, `@string`, `@preamble`, `@comment` and
+any layout survive. The parts:
+
+- `scan.ts`, pure: `scanBib(text)` gives every block (entry, `@string`,
+  `@preamble`, `@comment`, the text between) with the place of each part
+  (type, key, each field's name, `=`, value parts, comma, the closing
+  delimiter), the `%` lines inside an entry, and errors in plain words
+  (missing key, comma, `=` or value, an unbalanced brace, an unterminated
+  quote, an entry not closed, text after an entry on its line). Recovery is
+  at the next line that starts `@type{`; a braced value that runs past such a
+  line is taken as unbalanced there, so one missing `}` costs one entry.
+  `scanBlock(text, pos)` scans one block (the parser's unit); `stringMacros`,
+  `fieldText`, `valueText` read values with `@string`s and the month macros.
+  Measured: 5,000 entries (2.2 million characters) in about 11 to 16 ms.
+- `key.ts`: `makeKey(fields, taken, patterns)`, by default the Google
+  Scholar pattern: first author's surname (von part kept, `Jr`/`III`
+  dropped, accents folded to ASCII, corporate `{…}` names whole), year,
+  first title word that is not a stop word: `nash1950equilibrium`; a clash
+  with `taken` (case ignored) adds `b`, `c`, … `z`, `ba`. `patterns` are
+  the user's (Settings → Bibliography Files: `bib.keyPattern`, and
+  `bib.keyPatternTwoAuthors`, `bib.keyPatternManyAuthors`, empty meaning as
+  the first; three or more counts "and others" too). Variables: `%a`/`%A`
+  first surname lower case (letters only) / capitalised (each word's
+  first letter, joined, hyphen kept: `VanFraassen`, `Smith-Jones`);
+  `%b %B %c %C` second and third; `%n`/`%N` all surnames, `%N[/]` with a
+  separator; `%y`; `%t`/`%T` title word. Editors stand in for authors. An
+  empty variable drops the punctuation-only literal before it; the ends are
+  trimmed of punctuation; a pattern giving nothing falls back to `%a%y%t`,
+  then `key`. `keyPatternProblem` words a refusal (unknown `%x`, a space,
+  `, { } ( ) " # % ' = \ ~`, over 100 characters); main's settings check
+  and the window's message use it (`app/src/main/bib-key-settings.ts`,
+  which also makes the window's Examples line from three made-up
+  entries).
+- `layout.ts`: `detectLayout(text)` learns a file's habits from its entries
+  (indent, `=` alignment per file or per entry, spaces round `=`, case of
+  field names and types, braces or quotes, bare numbers, trailing comma,
+  where `}` goes, blank lines, one-line entries, field order, line ends);
+  `formatEntry(entry, layout)` writes an entry so. Tested on BibDesk, Zotero
+  with Better BibTeX, JabRef, Google Scholar and hand-written files: each
+  file's entries come out byte for byte as they are.
+- `summary.ts`: an entry's one-line summary (key, short authors, year,
+  title with TeX removed).
+- `language.ts`: the CodeMirror language. A Lezer `Parser` of its own built
+  on `scanBlock`, not a grammar: each block becomes a small tree, the top
+  level is chunked, and an edit reuses every block before and after it
+  (`TreeFragment`s), so a keystroke rescans the one block it is in (0.3 ms
+  median in a 5,000-entry file). Node names carry `styleTags`; `foldNodeProp`
+  folds each multi-line block.
+- `editor.ts`: `bibtex()` for `setup.ts` (chosen by `pane.ts` from the file
+  name): colours for light and dark plus stable `tf-bib-*` classes;
+  folding whose placeholder is the summary in columns (widths from the
+  file's longest key and authors, per document); a fold opens when the
+  cursor goes into it; Fold All Entries / Unfold All Entries (registry,
+  View menu, no keys); Return after `@type{key,` indents as the file's
+  fields; `{` `[` `$` `"` close themselves; hard wrap paused (the
+  `wrapPaused` facet in `wrap.ts` gives the header its reason). Spelling
+  reads only prose fields (`title`, `booktitle`, `note`, `abstract`, …) and
+  comments. `bibScanOf(state)` keeps one full scan per document text.
+- The side bar's Outline: `pane.ts` `bibOutline()` gives rows; the shell
+  asks for them 250 ms after typing stops and at once on a switch
+  (`#updateBibOutline`); `renderer/bib-outline.ts` draws them (filter,
+  sort, the current entry), drawing only the rows on screen.
+- `check.ts`, pure (2026-12-22): `BibChecker.check(text, scan, options)`
+  gives problems with a range, a severity (error, warning, hint), a message
+  in plain words and quick fixes (`changes`, a `cursor`). Errors: the
+  scanner's syntax errors (fixes for a missing comma and a bare word that is
+  not a number); a key twice in the file or in `otherKeys` (case ignored).
+  Warnings: required fields (BibTeX's btxdoc table, or biblatex's data model
+  when `biblatex`, guessed from the file's own types and fields when the
+  document does not say; groups such as author/editor, year/date,
+  journaltitle/journal; a `crossref` parent's fields count, a parent not in
+  the file excuses the entry, `xdata` too; an empty field is "empty");
+  the fix `addFieldFix` writes `name = {}` as the entry's own fields are
+  written (indent, `=` aligned or not, spaces, braces or quotes, case, CRLF,
+  one-line entries) where the file's learned order (else the usual one,
+  else alphabetical when file and entry are) puts it. A field twice (fix:
+  remove the second when it has its lines to itself); an `@string` defined
+  nowhere (this file, the months, plain.bst's journal macros, `otherMacros`;
+  fix: braces); names separated by commas without `and` (two or more
+  commas, `Nash, Jr., John` excepted; fix only when every part is a whole
+  name); probable duplicates (normalised DOI, or normalised title and
+  year). Hints (`hints: false` drops them): capitalised words of a `title`
+  outside braces after its first word and after `:`/`.`/`?`/`!`; a title in
+  title case (80 % of its significant words capitalised) gives only acronyms
+  and inner capitals (`DNA`, `McKay`); fixes: braces round one word, or round
+  all of the title's in one change; a page range with one hyphen (a hint,
+  not a warning: plain.bst's `n.dashify` and biblatex both print one as an
+  en dash). Per-entry verdicts are kept by the entry's text, positions
+  relative; cross-entry checks are map passes. Measured on a generated
+  5,000-entry file (2.1 million characters, 6,000 problems): first check
+  65 ms, a check after an edit 15 to 27 ms, plus the scan's 13 to 24 ms.
+- `cited.ts`, pure: `citeUsesOf(text, file)` (key-sites' citations outside
+  comments and verbatim, `\nocite{*}` as `*`, each with its line and a
+  snippet), `gatherCitations`. `assist/project-scan.ts` gives each
+  `FileScan` a lazy `cites()`, so completion's index (open buffers as they
+  stand, the rest from disk) is where they come from.
+- `marks.ts` (CodeMirror): the "cited here" gutter, markers only for the
+  entries in the viewport (from the syntax tree), the list of places as a
+  tooltip on hover or click (closing when the pointer leaves the mark and
+  the list: `composedPath`, the editor being in a shadow root), a click on a
+  place through the `citedJump` facet (`EditorHost.openAt`). `\nocite{*}`
+  gives uncited entries a hollow mark.
+- `watch.ts` (the pane's side): one `BibChecker` per open `.bib`, run 300 ms
+  after typing stops (`changed()` from `#dispatch` and `#apply`), drawn by
+  the pane's `#lint` with the session's marks (`lintSpec`'s `extra`,
+  `markClass` `tf-bib-<code>`), errors and warnings to
+  `EditorHost.bibProblems` (Problems, at most 200 per file; hints only
+  marked); what the project says (biblatex loaded, the other named
+  bibliographies' keys and `@string` names: `PackedBib.macros` from main's
+  bib worker; citations) asked of `ProjectIndex` when a `.bib` is shown and
+  at most every 3 s while checking. A fix from a mark is applied by the pane
+  (`#applyBibFix`, one undo step, `input.fix`); from a Problems row by the
+  window's quick fixes (`QuickFixes.fixesFor` → `EditorPane.bibFixes`,
+  `kind: 'bib'` diagnostics); both find the problem again in the text as it
+  is (`BibWatch.current`) before changing anything. Settings `bib.checks`,
+  `bib.hints`.
+
+The pure modules are exported together as `@texforge/editor/bibfile` (no
+DOM, CodeMirror or Node), for main and workers as well as the window.
+
+*Add Entry from DOI or arXiv…* (Insert → References, beside Cite from
+Bibliography…; no key). Pure part `lookup.ts`: `parseWorkId` reads a DOI or
+an arXiv ID from whatever is pasted (bare, `doi:`, doi.org and publisher
+addresses, a reference ending in its DOI; new and old arXiv IDs, `arXiv:`,
+`/abs/` and `/pdf/` addresses; arXiv's DataCite DOIs `10.48550/arXiv.*` as
+arXiv IDs); `lookupRequest` makes the one address (the ID its only
+variable part); `entryFromBibtex` (Crossref, DataCite) and `entryFromArxiv`
+(Atom, read with regular expressions, no XML library) give a
+`FetchedEntry`; `workIdsOf`/`findDuplicate` say which entry of a file
+stands for the same DOI or arXiv ID (`doi`, a doi.org or arxiv.org `url`,
+an arXiv `eprint`, Scholar's `journal = {arXiv preprint arXiv:…}`);
+`entryForFile` gives the key (`makeKey` with the user's patterns, clear of
+`taken` and the file's keys) and the entry in `detectLayout`'s layout (`formatEntry`, `sort`);
+`insertionFor` places it after the entry at the cursor or after the file's
+last text. Cleaning: HTML inline tags become `\textit`, `\textbf`,
+`\textsubscript`, `\textsuperscript`, `\textsc` (Crossref's line breaks
+round them removed), other tags (MathML) are dropped with their text;
+entities are decoded and `&`, `%`, `#` escaped; `month` becomes the macro
+(`jan`); `pages` gets `--`; a `url` that only repeats the DOI and `issn`,
+`keywords`, `abstract`, `copyright` are left out; Unicode is kept as given.
+arXiv gives `@misc` with the authors as arXiv writes them, the first
+version's year, `eprint` (no version), `archiveprefix`, `primaryclass`, and
+the published `doi` and journal reference (in `note`: it is free text such
+as `Adv.Theor.Math.Phys.2:231-252,1998`); Use Published Version fetches that
+DOI and keeps the arXiv fields.
+The request is main's (`app/src/main/bib-fetch.ts`, rules in
+`bib-fetch-rules.ts`; docs/11 §3, Network). The window's part is
+`app/src/renderer/project-tools/bib-fetch.ts`: the keys taken and duplicates
+come from Find in Project's search (open buffers as they stand) over the
+project's `.bib` files plus the bibliographies outside it that the documents
+name (read by main, as for Rename); in a `.bib` the entry goes into the
+buffer (`insertInto`, one undo step) and its key is selected; in a `.tex`
+into the document's bibliography opened in a tab (a choice of file when
+several are named), then `cite()` at the cursor with the command the
+document used last before it (`citeCommandBefore`). A bibliography outside
+the project, missing or not named gets the entry on the clipboard instead;
+nothing is ever written to disk by the command.
+
+*Writing entries* (2026-12-22; `editor/src/bib/write.ts`, the editor's side
+of the pure `types.ts`, `template.ts`, `values.ts`, `complete.ts`,
+`paste.ts`, `tidy.ts`, `sort.ts`). Entries TeXforge writes follow the file's
+own layout: `fileLayout(text)` is `detectLayout` plus the usual field order
+of each type's entries (`typeOrders`, mean place per field), so a file
+whose articles and books each keep their own order (JabRef's) keeps it;
+`layoutFor(f, type, order)` puts the `bib.fieldOrder` setting's names first.
+
+- Types and fields: BibTeX's standard types (Patashnik) and biblatex's
+  (manual §2.1–2.2), each with required groups (`author` or `editor`, `year`
+  or `date`, `journaltitle` or `journal`) and optional fields. biblatex's
+  when a document of the project loads biblatex (completion's index of
+  packages), BibTeX's otherwise. A template takes, of each group, the field
+  the file uses most.
+- Templates: `@` offers the types (completion); choosing one, or `@type` and
+  Tab, writes the template through the snippets' `expansionSpec` (key and
+  each value a field; field-hold.ts holds diagnostics as for snippets). A
+  transaction filter watches the template's fields: when they end (Tab or
+  Return past the last, Escape, the cursor leaving; not an undo) with the key empty, the
+  key is made (`makeKey`, taken = the project's `.bib` keys, the named
+  bibliographies' keys and this file's), in the same transaction.
+- New Entry (Edit → BibTeX → New Entry, `bib.new-entry.<type>`, one list
+  for both dialects, `NEW_ENTRY_TYPES`; Other Type… writes `@` and opens the
+  completion): the same template (`templateSpec` with the blank space around
+  it), placed by `newEntryPlace` after the block at the cursor, before `%`
+  text standing directly above an entry, else at the cursor; the blank space
+  there becomes the file's separation. Registry submenus nest by a path
+  (`submenu: 'BibTeX → New Entry'`, main/registry-menu.ts).
+- Completion (`bibCompletionSource`, one more source of `assistCompletion`):
+  the place comes from scanning the one block at the cursor (the syntax
+  tree's top-level node), never the file. Field names by the entry's type
+  (sections Required, Optional, In this file); in values, whole names as
+  written, values of `journal`-like fields, months, `@string` names, keys in
+  `crossref`. What the project's `.bib` files use comes from `project.ts`
+  (`BibProject`, owned by the pane's `EditorAssist`): each file scanned once
+  per text, an open one at most every 3 s while typed in.
+- Paste: text that scans as complete entries (nothing but `%` lines between,
+  no error; keys with a space or none put aside first) is written with
+  `writeEntry` (values' delimiters and bare numbers as the file's, text
+  inside kept) at a block boundary, separated as the file separates entries;
+  a taken or unusable key becomes `makeKey`'s and the notice says so; Paste as
+  Is undoes it and pastes the text (the rich paste's record pattern).
+  `bib.layOutPastes` turns it off.
+- Tidy Entry / Tidy File (`writeEntry`, `tidyFile`): values' raw text and
+  `%` lines kept (each with the field below it); an entry with an error is
+  skipped; only changed entries are replaced, one transaction.
+- Sort Entries (`sortEntries`): by key, author and year (von part first, as
+  BibTeX's styles), year and author; each entry moves with the blocks
+  between it and the previous entry; `@string`/`@preamble` among entries go
+  to the top; refused when an entry's end is unsure (unclosed, unbalanced);
+  the cursor follows its entry.
+- Make Key (window, `renderer/project-tools/make-key.ts`): `makeKeyPlan` in
+  the editor, then a project search for citations of the old key; cited,
+  the Rename dialog opens with the new key (`RenameKey.offer`); otherwise the
+  key is replaced, one undo step.
+
+Measured on generated files: collecting a 5,000-entry file's values about
+40 ms; Tidy File and Sort on 3,000 entries 50–100 ms.
 
 **Completion** (`src/assist/completion.ts`; handover/editor-assist.md). The list
 opens by itself only where it helps, and Return on any other line is a new line:
@@ -979,6 +1224,118 @@ through main (`assist:clipboard`; the window's permissions deny
 `navigator.clipboard`), headless from `texforgeClipboardTest` so tests never
 touch the computer's clipboard. `editor.pasteTables` (default on) turns the
 automatic conversion off; the commands work either way.
+
+**Formatted text as LaTeX** (`src/assist/rich-html.ts`, `rich-read.ts`,
+`rich-write.ts`, `paste-rich.ts`; 2026-12-21). A paste into a LaTeX source
+whose clipboard holds HTML becomes LaTeX: text copied in Word, Google Docs,
+Pages, TextEdit, LibreOffice or a web page. macOS hands RTF alone (TextEdit,
+Pages) to Chromium as Cocoa's HTML, with no plain text beside it; on Windows
+and Linux, RTF alone is not converted. *Parsing* (`rich-html.ts`): the
+clipboard is untrusted; a small tolerant parser makes an inert tree of plain
+objects, never a DOM, so nothing runs and nothing loads (scripts, `<style>`
+kept as text for its class rules, `<iframe>`, `<template>` and the like read
+as raw text and dropped); comments and Word's `<![if …]>` regions are nodes;
+end tags HTML implies (`<p>`, `<li>`, `<td>`, `<tr>`) are supplied; depth is
+capped (200) and every walk is iterative. *Reading* (`rich-read.ts`, the model
+`RichDoc`: paragraphs, headings, lists, quotations, preformatted text,
+tables; runs with a look, a link, line breaks, notes, mathematics): the
+fragment between `<!--StartFragment-->` and `<!--EndFragment-->` (the
+`<style>` before it kept; Windows' `Version:0.9` header off); a run's look
+from its element (`b`, `i`, `u`, `sup`, `code` …), its inline style and its
+class rules (`font-weight` 600 and up, `font-style:italic`, small caps,
+`vertical-align`, underlining, monospaced families), a later declaration
+winning, so Google Docs' `<b style="font-weight:normal">` wrapper is not bold;
+a block's class rules give only whether it is hidden (Word's Quote, Caption
+and Title styles are the paragraph's look, not emphasis). Word: `<![if
+!supportLists]>` regions passed over (their marker kept for list
+paragraphs), `<![if !vml]>` pictures counted, `<!--[if gte msEquation]>`
+counted as equations; list paragraphs (`mso-list:l0 level1 lfo1`) grouped and
+nested by level, numbered or not by the `@list l0:level1
+mso-level-number-format` rule, else by the marker; `MsoQuote` paragraphs a
+quotation; `mso-element:comment-list`, `MsoCommentReference` and comment
+anchors dropped and counted; tracked changes (`<ins>`/`<del>` with `cite` or
+inside `msoIns`/`msoDel`) taken as accepted, counted; `mso-spacerun` and
+`Apple-converted-space` no-break spaces are spaces; `mso-tab-count` and
+`Apple-tab-span` a blank. Lists nested directly inside a list (Google Docs,
+Cocoa) belong to the item before; a marker written into an item (`•<tab>`,
+`1.<tab>`, Cocoa's HTML of Word's RTF) is taken off. *Notes:* a link whose
+fragment names an element after it, looking like a reference (Word's
+`mso-footnote-id`/`mso-endnote-id`; a note class or fragment such as `ftn`,
+`ftnt`, `fn`, `sdfootnote`, `cite_note`, with a mark for text; a mark in a
+superscript), is a note when its target was copied: the note's text is the
+target's block, widened to containers holding nothing else or named as notes
+(not past a list item), without its mark and links back; a reference inside
+another note's text is not a note; a second reference to a note is its mark;
+the place of the notes' texts, and a heading straight before it ("Notes"),
+drop out of the flow. MathML with a TeX annotation (Wikipedia, KaTeX)
+becomes `$…$` (`\[…\]` for display), `{\displaystyle …}` taken off, unless
+the TeX holds a command that reads, writes, defines or changes catcodes (an
+`@`, `^^`, unbalanced braces, over 2000 characters): an equation left out.
+Hidden elements are skipped, their MathML kept. *Writing* (`rich-write.ts`):
+`\emph`, `\textbf`, `\textsc`, `\texttt`, `\textsuperscript`,
+`\textsubscript`; underlining is `\emph` (`\underline` does not break lines),
+not inside a link; strikethrough is text. Runs of one look merged; blanks,
+line breaks and notes take the look their neighbours share, so no command
+opens or closes on a blank and none is empty; looks are opened once over
+the atoms sharing them, the longest-lasting outermost. Characters: `\`
+`{ } & % $ # _ ~ ^ < > |` escaped as Paste as Table does; curly quotes
+`` `` '' ` ' ``, straight double quotes by the side they stand, `\,` between
+two quotation marks, `{}` between `?`/`!` and an opening quote (Spanish
+ligatures); `--`, `---`, `\ldots{}`, `~` (runs of no-break spaces one), `\,`
+for thin and narrow no-break spaces; zero-width and direction marks, soft
+hyphens and control characters dropped; ligature characters spelt out; other
+letters kept. Links (`http`, `https`, `ftp`, `mailto`; Google's
+`google.com/url?q=` undone) are `\href`, `\url` when the text is the address;
+URLs escaped for any argument (`\%`, `\#`, `\ { } ^ ~` and blanks
+percent-encoded). `\footnote{…}` at the reference, no blank before it. Line
+breaks `\\` (`{}` before a `[` or `*` after one); two, a paragraph. Lists
+`itemize`/`enumerate`/`description` laid out by `itemIndent` (hanging: `\item`
+at the list's level; nested: a step in), `{}` before a `[` after `\item`.
+`quote`; `<pre>` `verbatim` (`\texttt` lines when it holds `\end{verbatim}`).
+Headings: ranks of the distinct levels pasted from the place's level, a
+typed number (`2.3`, `IV.`) taken off; deeper than `\subparagraph`, or no
+level given, a bold paragraph with its number; a heading with a note gets a
+short title without it. Tables through Paste as Table's `htmlGrid` and
+`tableLatex` (two columns or more; one column, or a table of tables, is its
+cells as paragraphs): a float with `\caption` from Word's caption paragraph
+or a paragraph beginning "Table 2:" beside it, and a `\label{tab:N}` no open
+file uses; the tabular alone inside a float or box, list item, note or
+quotation. *Placing* (`richPlace`): in mathematics, verbatim, a comment, the
+preamble or a picture, nothing (the ordinary paste); a command's argument or
+a tabular's cell, one line (blocks joined by a space, headings as text, tables
+as their cells' text); a float or box, blocks with the tabular alone; another
+environment, blocks with headings bold; the top level (only `document`
+open), headings as sectioning commands from `headingLevelAt`: the last
+sectioning command before the cursor (comments skipped), its sibling, after
+`\part`/`\chapter` `\section`, with none `\section`. One paragraph goes in at
+the cursor; blocks are formatted as hard wrap formats a file (`formatText`,
+the file's settings, the column less the line's indentation; soft: as
+written) at the line's indentation, from the line's start (text after the
+cursor pushed to a line of its own; text before kept, a non-paragraph first
+block on a new line), with a blank line between them and a neighbouring
+line that is not `\begin` or `\end` when pasted on an empty line. *The
+transaction:* booktabs (and multirow) as Paste as Table adds them; one undo
+step (`isolateHistory`), user event `input.paste`, so fill mode joins it to
+the text around it. *The handler* (`richPasting`, after Paste as Table's,
+which takes a table alone): in a LaTeX source with `editor.pasteRichText`
+on (default), HTML on the clipboard; a table alone (`clipboardTable`) left to
+Paste as Table (and so to `editor.pasteTables`); program code (every
+character monospaced or preformatted) and text that is LaTeX already (a
+command with an argument, `\begin`, `\\` at a line's end, `$…$` with `\`,
+`^` or `_`) pasted as they are; LaTeX that is the plain text again, the
+ordinary paste. The notice ("Pasted as LaTeX") comes when more than
+characters changed: what was made, booktabs added, what was left out
+(pictures, equations, comments; tracked changes accepted), and, when links
+were made, that hyperref (or url for `\url` alone) is not loaded (the
+engine's defined names, else this or the open main file's `\usepackage`
+lines; nothing said when unknown; never added: hyperref wants to be last).
+Paste as Text as Paste as Table's (`richRecord`), the clipboard's text or,
+when it has none, the text the HTML shows. Edit → Paste as LaTeX
+(`edit.paste-latex`, no key) converts whatever the clipboard holds, plain
+text too (`plainLatex`: each line escaped, typography made TeX's), code and
+LaTeX-like text included; where LaTeX text cannot go it pastes the text and
+says why. Paste and Match Style gives the text of HTML that comes alone.
+The image paste handler leaves HTML with text to these.
 
 **Ctrl-L and typewriter mode** (`src/assist/typewriter.ts`). On a Mac, Ctrl-L
 puts the cursor's line in the middle of the pane (Emacs's C-l): the registry

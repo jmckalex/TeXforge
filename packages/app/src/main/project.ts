@@ -76,6 +76,7 @@ export async function loadProject(folder: string, options: OpenOptions): Promise
     ...(Object.keys(runEngines).length > 0 ? { runEngines } : {}),
     build,
     wrap: settings.wrap,
+    ...(settings.notes.tags.length + settings.notes.commands.length > 0 ? { notes: { tags: [...settings.notes.tags], commands: [...settings.notes.commands] } } : {}),
     warnings,
     ...(wantsPrograms ? { wantsPrograms } : {}),
   };

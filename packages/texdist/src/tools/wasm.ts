@@ -368,7 +368,10 @@ export class WorldMount {
     const self = this;
     const req = this.req;
     const world = req.world;
-    const root = world.root ?? null;
+    // A Windows host path (`C:\Users\…`) is no path of the module's POSIX file system: the
+    // program runs in /p, as the engine does there (core vfs/outside.ts `engineLayout`). Taken as a
+    // root, its chdir failed (ErrnoError, ENOENT: makeindex in the Windows VM, 2026-12-20).
+    const root = world.root?.startsWith('/') ? world.root : null;
     const deleted = this.#deleted;
 
     const dirOps = MEMFS.ops_table.dir.node;

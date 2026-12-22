@@ -30,6 +30,13 @@ export const wrapSettings = Facet.define<Partial<WrapSettings>, WrapSettings>({
   combine: (values) => resolveSettings(Object.assign({}, ...values)),
 });
 
+/**
+ * Why hard wrap leaves this buffer alone whatever the mode (a `.bib` file: bib/editor.ts), or
+ * null. Such a buffer also gives `wrapSettings` the soft mode, so nothing here changes it; this
+ * says why, for the header.
+ */
+export const wrapPaused = Facet.define<string, string | null>({ combine: (v) => v[0] ?? null });
+
 /** Show the ruler at the fill column (in every mode: hard wrap's column, or soft wrap's bound). */
 export const wrapRuler = Facet.define<boolean, boolean>({ combine: (v) => v.length === 0 || v[v.length - 1]! });
 
@@ -92,6 +99,8 @@ export interface WrapStatus {
 
 export function wrapStatus(state: EditorState): WrapStatus {
   const s = state.facet(wrapSettings);
+  const paused = state.facet(wrapPaused);
+  if (paused !== null) return { mode: s.mode, column: s.column, active: false, reason: paused };
   if (s.mode === 'soft') return { mode: s.mode, column: s.column, active: false };
   const idx = wrapIndexOf(state);
   const reason = idx.reason;
@@ -374,8 +383,12 @@ export const insertNewlineTeX: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
-/** The transaction of `insertNewlineTeX`. */
-export function newlineSpec(state: EditorState): TransactionSpec {
+/**
+ * The transaction of `insertNewlineTeX`. `inField`: Shift-Return in an insertion's field
+ * (insert.ts), where only the selection is replaced (the blanks after it stay, so an empty field
+ * is not swallowed) and no `\end` is added.
+ */
+export function newlineSpec(state: EditorState, inField = false): TransactionSpec {
   const s = state.facet(wrapSettings);
   const idx = s.mode === 'soft' ? null : wrapIndexOf(state);
   const text = idx?.text ?? '';
@@ -384,9 +397,9 @@ export function newlineSpec(state: EditorState): TransactionSpec {
     const from = range.from;
     let to = range.to;
     const line = state.doc.lineAt(to);
-    while (to < line.to && (line.text[to - line.from] === ' ' || line.text[to - line.from] === '\t')) to++;
-    const own = /^[ \t]*/.exec(state.doc.lineAt(from).text)![0];
-    const env = range.empty || from === range.to ? environmentToClose(state, from) : null;
+    while (!inField && to < line.to && (line.text[to - line.from] === ' ' || line.text[to - line.from] === '\t')) to++;
+    const own = /^[ \t]*/.exec(inField ? state.sliceDoc(state.doc.lineAt(from).from, from) : state.doc.lineAt(from).text)![0];
+    const env = !inField && (range.empty || from === range.to) ? environmentToClose(state, from) : null;
     if (env !== null) {
       const middle = '\n\n\\end{' + env + '}';
       let inner: string | null = null;

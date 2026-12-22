@@ -19,8 +19,9 @@
  *    dependence. TFFS nodes are kept out of the table (see `install`), so every lookup reaches
  *    `EngineFs.stat`.
  *  - A lookup is a 'probe' (existence and kind only). Only a getattr that the engine has marked
- *    with tf_stat_hint (patch 0016: \pdffilesize, \pdffilemoddate) is a 'full' stat, or a
- *    'digits' stat if patch 0015 showed that only the size's number of digits can matter.
+ *    with tf_stat_hint (patch 0016: \pdffilesize, \pdffilemoddate) is a 'full' stat, a 'size'
+ *    stat if it was marked as observing the size only (patch 0061), or a 'digits' stat if patch
+ *    0015 showed that only the size's number of digits can matter.
  *
  * Positions: the VFS keeps the read position of a texInput handle (its frontier) itself, since
  * only it knows the length of each line's terminator; every other stream's position lives in the
@@ -70,6 +71,8 @@ export interface TffsHints {
   texInput: boolean;
   /** The next getattr observes size and time (patch 0016). */
   fullStat: boolean;
+  /** With fullStat: only its size (tf_stat_hint(2), patch 0061). */
+  sizeStat: boolean;
   /**
    * With fullStat: the path whose size only matters for its number of digits (patch 0015), so
    * that its getattr has reason 'digits'. Bound to the path, so that it cannot reach another stat.
@@ -159,8 +162,10 @@ export function createTffs(FS: EmFS, fs: EngineFs, hints: TffsHints, way: readon
 
   const node_ops = {
     getattr(node: EmNode) {
-      const reason: StatReason = !hints.fullStat ? 'probe' : hints.digitsPath === node.tfPath ? 'digits' : 'full';
+      const reason: StatReason = !hints.fullStat ? 'probe'
+        : hints.digitsPath === node.tfPath ? 'digits' : hints.sizeStat ? 'size' : 'full';
       hints.fullStat = false;
+      hints.sizeStat = false;
       hints.digitsPath = null;
       if (above.has(node.tfPath!)) return attr(node, { kind: 'dir', size: 0, mtime: 0 });
       const st = fs.stat(node.tfPath!, reason);

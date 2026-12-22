@@ -349,7 +349,8 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
 
   place(): { page: number; x: number; y: number } | null {
     const p = this.#controller.place;
-    return p ? { page: p.index, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 } : null;
+    // to a hundredth of a point: under a device pixel at the largest zoom
+    return p ? { page: p.index, x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 } : null;
   }
 
   restorePlace(place: { page: number; x: number; y: number }): void {

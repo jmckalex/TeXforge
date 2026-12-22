@@ -51,6 +51,7 @@ PATCHED=(
   luatexdir/tex/inputstack.c
   luatexdir/tex/conditional.c
   luatexdir/tex/primitive.c
+  luatexdir/tex/textoken.c
   luatexdir/tex/errors.c
   luatexdir/tex/printing.c
   luatexdir/tex/packaging.c
@@ -143,7 +144,7 @@ emcc -O2 -sUSE_ZLIB=1 -sUSE_LIBPNG=1 -o "$DIST/tfluatex.mjs" $OBJS "$B"/obj/*.o 
   -sSTACK_SIZE=8388608 \
   -sFILESYSTEM=1 -sFORCE_FILESYSTEM=1 \
   -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 \
-  -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_tf_ctl,_tf_run,_tf_finish,_tf_ensure_memory,_tf_set_now,_tf_lua_gc,_tf_inject,_tf_uses \
+  -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_tf_ctl,_tf_run,_tf_finish,_tf_ensure_memory,_tf_set_now,_tf_clock_known,_tf_lua_gc,_tf_inject,_tf_uses \
   -sEXPORTED_RUNTIME_METHODS=FS,ENV,stackSave,stackRestore \
   -sINCOMING_MODULE_JS_API=arguments,thisProgram,preRun,postRun,print,printErr,locateFile,wasmBinary,noInitialRun,onRuntimeInitialized,instantiateWasm,onExit,quit,stdin \
   -sERROR_ON_UNDEFINED_SYMBOLS=1 \

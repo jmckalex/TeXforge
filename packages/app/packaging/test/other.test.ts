@@ -18,16 +18,17 @@ import { binaryArch, peCertificateSize } from '../check-other.ts';
 import { FUSES, electronFuses } from '../config.ts';
 import { APP_ID, PRODUCT_NAME, buildResourcesDir, repoRoot, stagedResourcesDir } from '../identity.ts';
 import { ICO_SIZES, decodePng, dibOf, icoOf } from '../make-icon.ts';
-import { APPIMAGE_TOOLSET, DESKTOP_NAME, LINUX_EXECUTABLE, OTHER_ARCHS, artifactNames, checkTarget, otherBuilderConfig, removeDefaultAppOther, textFor, unpackedDir } from '../other.ts';
+import { APPIMAGE_TOOLSET, DESKTOP_NAME, LINUX_EXECUTABLE, OTHER_ARCHS, artifactNames, checkTarget, nsisPayload, nsisSevenZipFilter, otherBuilderConfig, removeDefaultAppOther, textFor, unpackedDir } from '../other.ts';
 import { parseOtherArgs } from '../package-other.ts';
 
 type Config = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe('targets and names', () => {
-  test('Windows x64; Linux x64 and arm64; nothing else', () => {
-    assert.deepEqual(OTHER_ARCHS, { win: ['x64'], linux: ['x64', 'arm64'] });
+  test('Windows and Linux, each x64 and arm64; nothing else', () => {
+    assert.deepEqual(OTHER_ARCHS, { win: ['x64', 'arm64'], linux: ['x64', 'arm64'] });
     assert.deepEqual(checkTarget('linux', 'arm64'), { platform: 'linux', arch: 'arm64' });
-    assert.throws(() => checkTarget('win', 'arm64'), /built for x64, not arm64/);
+    assert.deepEqual(checkTarget('win', 'arm64'), { platform: 'win', arch: 'arm64' });
+    assert.throws(() => checkTarget('win', 'ia32'), /built for x64 and arm64, not ia32/);
     assert.throws(() => checkTarget('mac', 'x64'), /unknown platform/);
   });
 
@@ -46,6 +47,16 @@ describe('targets and names', () => {
     assert.equal(artifactNames('linux', 'x64', '1.0.0').AppImage, 'TeXforge-1.0.0-x86_64.AppImage');
     assert.match(unpackedDir('linux', 'arm64'), /linux-arm64[/\\]linux-arm64-unpacked$/);
     assert.match(unpackedDir('win', 'x64'), /win-x64[/\\]win-unpacked$/);
+    assert.deepEqual(artifactNames('win', 'arm64', '0.7.1'), { nsis: 'TeXforge-0.7.1-arm64-setup.exe', zip: 'TeXforge-0.7.1-win-arm64.zip' });
+    assert.match(unpackedDir('win', 'arm64'), /win-arm64[/\\]win-arm64-unpacked$/);
+  });
+
+  test("the Windows installer's payload: its name, and no ARM64 filter its 7-Zip plugin cannot read", () => {
+    assert.equal(nsisPayload('x64'), 'app-64.7z');
+    assert.equal(nsisPayload('arm64'), 'app-arm64.7z');
+    assert.equal(nsisSevenZipFilter('win', 'arm64'), 'BCJ');
+    assert.equal(nsisSevenZipFilter('win', 'x64'), null);
+    assert.equal(nsisSevenZipFilter('linux', 'arm64'), null);
   });
 });
 

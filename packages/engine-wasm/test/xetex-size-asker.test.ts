@@ -34,7 +34,7 @@ async function run(sizeReaders = true, doc = DOC, status = 0) {
 }
 
 describe.skipIf(!haveXeEngine || !haveXeReference)('0015: who asked for a size (XeTeX)', () => {
-  test('LaTeX’s lookups of chap (chap, then chap.tex) are digits; \\filesize itself is full', async () => {
+  test('LaTeX’s lookups of chap (chap, then chap.tex) are digits; \\filesize itself is a stat of the size (0061)', async () => {
     const { seen, log, chap } = await run();
     expect(log).toContain('[size 7]');
     const first = seen.find((s) => s.r?.asked === 'chap');
@@ -45,7 +45,7 @@ describe.skipIf(!haveXeEngine || !haveXeReference)('0015: who asked for a size (
     // then chap.tex; \input{chap.tex} finds it seen. The last request is \filesize's own.
     const asked = seen.map((s) => `${s.r?.asked}:${s.v}`).filter((s) => s.startsWith('chap'));
     expect(asked).toEqual(['chap:1', 'chap.tex:2', 'chap:1', 'chap.tex:2', 'chap.tex:0']);
-    expect(chap).toEqual(['digits', 'digits', 'digits', 'digits', 'full']);
+    expect(chap).toEqual(['digits', 'digits', 'digits', 'digits', 'size']);
     // Every class and package file LaTeX loaded was looked up the same way.
     const others = seen.filter((s) => s.r && /\.(cls|clo|sty|def)$/.test(s.r.asked));
     expect(others.length).toBeGreaterThan(2);
@@ -65,13 +65,13 @@ describe.skipIf(!haveXeEngine || !haveXeReference)('0015: who asked for a size (
 `;
     const { seen, log, chap, other } = await run(true, doc, 1);
     expect(log).toMatch(/^#2<-7$/m);
-    expect(chap).toEqual(['full', 'full', 'full', 'full']);
+    expect(chap).toEqual(['size', 'size', 'size', 'size']);
     expect(other).toEqual(['digits', 'digits', 'digits', 'digits']);
     const asked = seen.map((s) => `${s.r?.asked}:${s.v}`).filter((s) => /^(chap|other)/.test(s));
     expect(asked).toEqual(['other:1', 'other.tex:2', 'other:1', 'other.tex:2']);
   });
 
-  test('an error’s context before the next command stats a narrowed file again, in full', async () => {
+  test('an error’s context before the next command stats a narrowed file again, for its size', async () => {
     // The undefined \tfnosuch is an error in the \edef that made the lookup, before any command:
     // show_context could print the digits, so the engine stats chap.tex (found for chap and for
     // chap.tex) in full first.
@@ -88,12 +88,12 @@ describe.skipIf(!haveXeEngine || !haveXeReference)('0015: who asked for a size (
     const log = new TextDecoder().decode(dfs.contents('/p').get('doc.log'));
     expect(log).toContain('Undefined control sequence');
     const chap = dfs.stats.filter((s) => s.path === '/p/chap.tex' && s.reason !== 'probe').map((s) => s.reason);
-    expect(chap).toEqual(['digits', 'digits', 'full', 'full']);
+    expect(chap).toEqual(['digits', 'digits', 'size', 'size']);
   });
 
-  test('with sizeReaders off, every size is a full stat, as before the patch', async () => {
+  test('with sizeReaders off, every size is a stat of the size, as before the patch', async () => {
     const { chap, counts } = await run(false);
-    expect(chap).toEqual(['full', 'full', 'full', 'full', 'full']);
+    expect(chap).toEqual(['size', 'size', 'size', 'size', 'size']);
     expect(counts[1] + counts[2]).toBe(0);
   });
 });

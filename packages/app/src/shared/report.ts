@@ -62,6 +62,7 @@ export interface ProjectFacts {
 export type TexFacts =
   | { kind: 'texlive'; year: number | null; root: string; foundBy: 'settings' | 'kpsewhich' | 'search' }
   | { kind: 'tree'; path: string }
+  | { kind: 'miktex'; version: string | null; root: string; shared: boolean; foundBy: 'settings' | 'environment' | 'path' | 'search' }
   | { kind: 'none'; searched: string[] };
 
 export interface ReportFacts {
@@ -225,6 +226,8 @@ function texLine(t: TexFacts, home: (s: string) => string): string {
       return `TeX Live ${t.year ?? '(year unknown)'}, ${home(t.root)}, ${FOUND_BY[t.foundBy]}`;
     case 'tree':
       return `a TeX tree named by TEXFORGE_TEXMF, ${home(t.path)}`;
+    case 'miktex':
+      return `MiKTeX ${t.version ?? '(version unknown)'}, ${home(t.root)}, ${t.shared ? 'shared' : 'per-user'}, found by ${t.foundBy}`;
     case 'none':
       return `none found${t.searched.length ? ` (looked at: ${t.searched.map(home).join('; ')})` : ''}`;
   }
