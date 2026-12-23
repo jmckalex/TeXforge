@@ -34,7 +34,6 @@
 
 import { net, session, type Session } from 'electron';
 
-import { NO_DICTIONARY_BASE } from '../assist/spelling.ts';
 import {
   extensionIdValid,
   MARKETPLACE_DOWNLOAD_MAX_BYTES,
@@ -120,12 +119,15 @@ function refused(url: string): Error {
 
 // ---------------------------------------------------------------- the two ways a request is made
 
-/** The session with its lock, and no spelling checker: nothing is typed in it, and it asks for no dictionary. */
-function marketplaceSession(userAgent: string, platform: NodeJS.Platform): Session {
+/**
+ * The session with its lock, and its spelling checker off and with no language: nothing is typed in
+ * it. No dictionary address is set, since Electron keeps one for all sessions; the lock refuses a
+ * request for a dictionary anyway.
+ */
+function marketplaceSession(userAgent: string): Session {
   const ses = session.fromPartition(PARTITION, { cache: false });
-  // as main/assist/spelling.ts: macOS checks spelling itself, the others download dictionaries
-  if (platform !== 'darwin') ses.setSpellCheckerDictionaryDownloadURL(NO_DICTIONARY_BASE);
   ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerLanguages([]);
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => callback({ cancel: !marketplaceAllowed(details.url, details.method) }));
@@ -242,10 +244,10 @@ function found(extension: unknown): MarketplaceTheme | null {
   };
 }
 
-export function createMarketplace(o: { version: string; headless: boolean; platform?: NodeJS.Platform }): Marketplace {
+export function createMarketplace(o: { version: string; headless: boolean }): Marketplace {
   const userAgent = `TeXforge/${o.version}`;
   let ses: Session | null = null;
-  const send = o.headless ? seamRequest : (hop: Hop): Promise<Reply> => sessionRequest((ses ??= marketplaceSession(userAgent, o.platform ?? process.platform)), hop);
+  const send = o.headless ? seamRequest : (hop: Hop): Promise<Reply> => sessionRequest((ses ??= marketplaceSession(userAgent)), hop);
 
   /** One ExtensionQuery: the extensions it gives. */
   const query = async (criteria: Array<{ filterType: number; value: string }>, pageSize: number, sortBy: number, flags: number): Promise<unknown[]> => {

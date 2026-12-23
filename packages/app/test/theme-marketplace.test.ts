@@ -7,7 +7,6 @@ import type { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMarketplace } from '../src/main/themes/marketplace.ts';
-import { NO_DICTIONARY_BASE } from '../src/main/assist/spelling.ts';
 import {
   MARKETPLACE_QUERY_URL,
   extensionIdValid,
@@ -44,6 +43,7 @@ vi.mock('electron', async () => {
           setPermissionCheckHandler: () => undefined,
           setSpellCheckerEnabled: (on: boolean) => electron.spelling.push(['on', on]),
           setSpellCheckerDictionaryDownloadURL: (url: string) => electron.spelling.push(['dictionaries', url]),
+          setSpellCheckerLanguages: (languages: string[]) => electron.spelling.push(['languages', languages]),
           setUserAgent: (agent: string, languages: string) => electron.agents.push(`${agent} | ${languages}`),
           webRequest: {
             onBeforeRequest: (filter: { urls: string[] }, lock: unknown) => {
@@ -432,14 +432,18 @@ describe('Marketplace client over Electron’s net', () => {
     expect(requests().every((r) => r.aborted)).toBe(true);
   });
 
-  it('lets its session ask for no spelling dictionary', async () => {
+  it('keeps its session’s spell checker off, with no languages, and sets no dictionary address', async () => {
     answer((request) => respond(request, gallery([])));
-    await createMarketplace({ version: '1.2.3', headless: false, platform: 'linux' }).search('');
-    expect(electron.spelling).toEqual([['dictionaries', NO_DICTIONARY_BASE], ['on', false]]);
-    electron.spelling.length = 0;
-    // macOS checks spelling itself, without dictionaries of Chromium's
-    await createMarketplace({ version: '1.2.3', headless: false, platform: 'darwin' }).search('');
-    expect(electron.spelling).toEqual([['on', false]]);
+    // as on Linux, where Chromium downloads dictionaries (macOS checks spelling itself)
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    try {
+      await real().search('');
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+    // an address would not be the session's alone: Electron keeps one for all sessions, the editor's too
+    expect(electron.spelling).toEqual([['on', false], ['languages', []]]);
   });
 
   it('cuts off a package over 40 MB while it arrives', async () => {

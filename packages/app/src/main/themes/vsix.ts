@@ -31,8 +31,8 @@ import { MARKETPLACE_DOWNLOAD_MAX_BYTES } from './marketplace-rules.ts';
 export const MAX_THEME_FILE_BYTES = 2 * 1024 * 1024;
 /** The same packed: a few bytes of deflate can otherwise be spread over megabytes. */
 const MAX_PACKED_BYTES = MAX_THEME_FILE_BYTES + 64 * 1024;
-/** What a package's themes may come to together, an included file counted for each that includes it. */
-const MAX_THEMES_BYTES = 16 * 1024 * 1024;
+/** What a package's themes, or a theme file and what it includes, may come to together, an included file counted for each that includes it. */
+export const MAX_THEMES_BYTES = 16 * 1024 * 1024;
 const MAX_THEMES = 500;
 /** The files of one theme, each including the next (VS Code's own have at most four). */
 const MAX_CHAIN = 40;
@@ -146,20 +146,25 @@ export async function readThemeWithIncludes(file: string, read: (file: string) =
     seen.add(next);
     const content = await read(next); // each time: it counts against what a package may come to
     let theme = parsed.get(next);
-    if (!theme) parsed.set(next, (theme = trimTheme(parseThemeFile(content))));
+    if (!theme) {
+      parsed.set(next, (theme = trimTheme(parseThemeFile(content))));
+      await new Promise(setImmediate); // other work between two files: a chain has up to MAX_CHAIN
+    }
     return theme;
   };
   let current = file;
   let theme = await parse(current);
+  const chain = [theme]; // the theme, then what it includes, what that includes, and so on
   while (theme.include !== undefined) {
     if (theme.include.length > MAX_INCLUDE_LENGTH) throw new Error('The theme includes a file whose path is too long.');
     const next = within(posix.dirname(current), theme.include);
     if (next === null) throw new Error('The theme includes a file from outside its own folder or package, which TeXforge does not read.');
     current = next;
-    theme = mergeThemes(await parse(current), theme);
+    theme = await parse(current);
+    chain.push(theme);
   }
-  // the limits are for the whole theme
-  return seen.size > 1 ? trimTheme(theme) : theme;
+  // merged once the chain is read, the base first
+  return chain.length === 1 ? theme : mergeThemes(...chain.reverse());
 }
 
 // ---------------------------------------------------------------- the package

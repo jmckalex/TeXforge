@@ -21,7 +21,7 @@ import { atomicWrite } from '../files.ts';
 import { isWithin } from '../paths.ts';
 import { extensionIdValid, MARKETPLACE_DOWNLOAD_MAX_BYTES } from './marketplace-rules.ts';
 import type { Marketplace } from './marketplace.ts';
-import { MAX_THEME_FILE_BYTES, readThemeWithIncludes, readVsix, shown, type ThemePackage } from './vsix.ts';
+import { MAX_THEME_FILE_BYTES, MAX_THEMES_BYTES, readThemeWithIncludes, readVsix, shown, type ThemePackage } from './vsix.ts';
 
 export interface InstalledTheme {
   id: string;
@@ -47,12 +47,13 @@ interface ThemeFile {
 interface Stored {
   info: InstalledTheme;
   path?: string;
-  /** The theme converted, null if it could not be; undefined until it is asked for. */
-  colors?: ColorTheme | null;
+  /** The theme converted, once it has been asked for and could be. */
+  colors?: ColorTheme;
 }
 
 const ID = /^(?:[a-z0-9_-]+\.[a-z0-9_-]+|file)\/[a-z0-9._-]+$/;
-const MAX_STORED_BYTES = 32 * 1024 * 1024;
+/** A theme's file: what its theme files may come to, three times that for bytes that grow when they are decoded, and room for the rest. */
+const MAX_STORED_BYTES = 4 * MAX_THEMES_BYTES;
 
 const fileName = (id: string): string => `${id.replace('/', '~')}.json`;
 const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? (err as Error).message;
@@ -185,12 +186,12 @@ export class ThemeStore {
     return [...this.#themes.values()].map((t) => ({ ...t.info })).sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id.localeCompare(b.id, 'en'));
   }
 
-  /** The theme's colours, converted the first time it is asked for. */
+  /** The theme's colours, converted when first asked for; null if they cannot be, to be tried again. */
   get(id: string): ColorTheme | null {
     const theme = this.#themes.get(id);
     if (!theme) return null;
-    if (theme.colors === undefined) theme.colors = this.#convert(id);
-    return theme.colors && { ...theme.colors, vars: { ...theme.colors.vars } };
+    theme.colors ??= this.#convert(id) ?? undefined;
+    return theme.colors ? { ...theme.colors, vars: { ...theme.colors.vars } } : null;
   }
 
   /** The colours of an installed theme, from its file; null, with a warning, if it cannot be done. */
@@ -221,7 +222,14 @@ export class ThemeStore {
     }
     if (type !== '.json' && type !== '.jsonc') throw new Error('TeXforge reads colour themes from .vsix, .json and .jsonc files.');
     const from = path.resolve(file);
-    const theme = await readThemeWithIncludes(name, (included) => readBeside(path.dirname(from), included, name));
+    // as for a package: the theme and all it includes are held to a size together
+    let total = 0;
+    const theme = await readThemeWithIncludes(name, async (included) => {
+      const content = await readBeside(path.dirname(from), included, name);
+      total += Buffer.byteLength(content);
+      if (total > MAX_THEMES_BYTES) throw new Error('The theme and the files it includes come to more than TeXforge reads.');
+      return content;
+    });
     const label = shown(theme.name ?? '') || shown(name.slice(0, -type.length).replace(/-color-theme$/i, ''));
     return this.#save(() => {
       // the same file again replaces its own theme; a file of the same name elsewhere stays

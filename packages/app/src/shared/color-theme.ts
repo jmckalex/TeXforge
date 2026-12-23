@@ -152,20 +152,6 @@ export function parseThemeFile(text: string): VsCodeTheme {
   return theme;
 }
 
-export function mergeThemes(base: VsCodeTheme, over: VsCodeTheme): VsCodeTheme {
-  const rules = (theme: VsCodeTheme): TokenColorRule[] => (Array.isArray(theme.tokenColors) ? theme.tokenColors : []);
-  const merged: VsCodeTheme = {
-    ...base,
-    ...over,
-    colors: { ...(isRecord(base.colors) ? base.colors : {}), ...(isRecord(over.colors) ? over.colors : {}) } as Record<string, string>,
-    ...(base.tokenColors !== undefined || over.tokenColors !== undefined ? { tokenColors: [...rules(base), ...rules(over)] } : {}),
-  };
-  // `over`'s include is what `base` was read from: what is left to follow is the base's
-  if (base.include === undefined) delete merged.include;
-  else merged.include = base.include;
-  return merged;
-}
-
 // ---------------------------------------------------------------- colours
 
 /** A colour, and the value a property gets: the theme's own text where the theme states it. */
@@ -240,18 +226,21 @@ const isLight = (color: Color): boolean => contrast(color, BLACK) > contrast(col
 
 /**
  * `color` if it reads on every one of `on`, else the first step from it toward white or black that
- * does. Surfaces too far apart for any one colour to read on all of them (a light theme with a dark
- * side bar, or the reverse) get the shade of it, toward either, that reads best where it reads
- * worst: a warning stays amber there, it does not turn black.
+ * does: toward the side of the surface it is on already first, so that light text stays light.
+ * Surfaces too far apart for any one colour to read on all of them (a light theme with a dark side
+ * bar, or the reverse) get the shade of it, toward either, that reads best where it reads worst: a
+ * warning stays amber there, it does not turn black.
  */
 function legible(color: Color, on: readonly Color[], min = 4.5): Color {
   const reads = (c: Color): boolean => on.every((background) => contrast(over(c, background), background) >= min);
   if (reads(color)) return color;
   const from = over(color, on[0]!);
-  const pole = isLight(on[0]!) ? BLACK : WHITE;
-  for (let step = 1; step <= 20; step++) {
-    const stepped = mix(from, pole, step / 20);
-    if (reads(stepped)) return stepped;
+  const poles = luminance(from) > luminance(on[0]!) ? [WHITE, BLACK] : [BLACK, WHITE];
+  for (const pole of poles) {
+    for (let step = 1; step <= 20; step++) {
+      const stepped = mix(from, pole, step / 20);
+      if (reads(stepped)) return stepped;
+    }
   }
   const worst = (c: Color): number => Math.min(...on.map((background) => contrast(c, background)));
   // every shade but white and black themselves, which have no hue left
@@ -378,6 +367,36 @@ export function trimTheme(theme: VsCodeTheme): VsCodeTheme {
       : {}),
     ...(tokenColors !== undefined ? { tokenColors: trimRules(tokenColors) } : {}),
   };
+}
+
+/**
+ * The themes of a chain of includes as one, given the innermost base first and the including theme
+ * last, whose values go over what it includes and whose token rules come after. All at once: merged
+ * link by link, everything would be copied again at every link. The limits above hold for the whole,
+ * the including theme's colours first.
+ */
+export function mergeThemes(...themes: readonly VsCodeTheme[]): VsCodeTheme {
+  const colors = new Map<string, string>();
+  // from the including theme down: the first to state a colour has it
+  for (let i = themes.length - 1; i >= 0 && colors.size < MAX_THEME_COLORS; i--) {
+    const own = themes[i]!.colors;
+    if (!isRecord(own)) continue;
+    for (const key of Object.keys(own)) {
+      if (!colors.has(key)) colors.set(key, own[key] as string);
+      if (colors.size === MAX_THEME_COLORS) break;
+    }
+  }
+  const rules = themes.flatMap((theme) => (Array.isArray(theme.tokenColors) ? theme.tokenColors : []));
+  const merged: VsCodeTheme = {
+    ...(Object.assign({}, ...themes) as VsCodeTheme),
+    colors: Object.fromEntries(colors),
+    ...(themes.some((theme) => theme.tokenColors !== undefined) ? { tokenColors: trimRules(rules) } : {}),
+  };
+  // what is left to follow is what the innermost includes
+  const include = themes[0]?.include;
+  if (include === undefined) delete merged.include;
+  else merged.include = include;
+  return merged;
 }
 
 /** Light or dark, as the conversion will have it: for the list of themes, which converts none. */
@@ -552,15 +571,15 @@ export function convertVsCodeTheme(
   const edge = (...keys: string[]): Color | null => keys.map((key) => parseColor(colors[key])).find((c) => c !== null && c.a > 0) ?? null;
   /**
    * A text colour counts only together with the background it is stated for: on another surface it
-   * may not show. Of the pairs [background, text], the first whose background the theme states.
+   * may not show. (A hover's and the chosen row's texts are picked apart from their backgrounds, as
+   * VS Code picks them: `readable`.)
    */
-  const pair = (...pairs: ReadonlyArray<readonly [string, string]>): { background: Color | null; text: Color | null } => {
-    for (const [background, text] of pairs) {
-      const color = stated(background);
-      if (color) return { background: color, text: stated(text) };
-    }
-    return { background: null, text: null };
+  const pair = (background: string, text: string): { background: Color | null; text: Color | null } => {
+    const color = stated(background);
+    return { background: color, text: color ? stated(text) : null };
   };
+  /** The first of VS Code's `keys` for a text whose colour reads 3 : 1 on `on`. */
+  const readable = (on: Color, ...keys: string[]): Color | null => keys.map((key) => stated(key)).find((c) => c !== null && contrast(over(c, on), on) >= 3) ?? null;
 
   const rules = tokenRules(theme.tokenColors);
 
@@ -583,7 +602,7 @@ export function convertVsCodeTheme(
   };
   const bg = behindText(stated('titleBar.activeBackground'), pane) ?? behindText(stated('editorGroupHeader.tabsBackground'), pane) ?? pane;
   const side = over(stated('sideBar.background') ?? mix(pane, fg, 0.04), pane);
-  const sideText = pair(['sideBar.background', 'sideBar.foreground']).text;
+  const sideText = pair('sideBar.background', 'sideBar.foreground').text;
   const field = behindText(stated('input.background'), bg);
   const surfaces = [pane, side, bg];
   const described = stated('descriptionForeground');
@@ -615,8 +634,18 @@ export function convertVsCodeTheme(
   const onButton = (on: Color): Color => (buttonText ? legible(buttonText, [on], 3) : ink(on, pane));
   const accentButtonFg = onButton(accentButton);
 
-  const error = over(stated('editorError.foreground', 'errorForeground', 'list.errorForeground') ?? legible(byKind('#f85149', '#c62828'), surfaces), pane);
-  const warning = over(stated('editorWarning.foreground', 'list.warningForeground', 'notificationsWarningIcon.foreground') ?? legible(byKind('#cca700', '#bf8803'), surfaces), pane);
+  /**
+   * An error's or a warning's colour, which the windows write text in: of those stated, in this
+   * order, the first that reads 3 : 1 on every surface as it is drawn on the editor, else the first
+   * made to read. A wholly clear one draws nothing, so it is none.
+   */
+  const signal = (fallback: Color, ...keys: string[]): Color => {
+    const drawn = keys.map((key) => stated(key)).flatMap((c) => (c && c.a > 0 ? [over(c, pane)] : []));
+    if (drawn.length === 0) return legible(fallback, surfaces);
+    return drawn.find((c) => surfaces.every((on) => contrast(c, on) >= 3)) ?? legible(drawn[0]!, surfaces, 3);
+  };
+  const error = signal(byKind('#f85149', '#c62828'), 'editorError.foreground', 'errorForeground', 'list.errorForeground');
+  const warning = signal(byKind('#cca700', '#bf8803'), 'editorWarning.foreground', 'list.warningForeground', 'notificationsWarningIcon.foreground');
   const info = stated('editorInfo.foreground') ?? legible(accent, [pane]);
   const added = stated('editorGutter.addedBackground', 'gitDecoration.addedResourceForeground', 'gitDecoration.untrackedResourceForeground', 'terminal.ansiGreen') ?? byKind('#4cc263', '#2e9e44');
   const changed = stated('editorGutter.modifiedBackground', 'gitDecoration.modifiedResourceForeground', 'terminal.ansiBlue') ?? accent;
@@ -631,29 +660,24 @@ export function convertVsCodeTheme(
   // CodeMirror paints the line over the selection: an opaque highlight would hide it
   const activeLine = highlight ? (highlight.a < 1 ? highlight : seeThrough(highlight, pane)) : highlightBorder ? CLEAR : faded(fg, 0.06);
   const lineNumber = stated('editorLineNumber.foreground') ?? muted;
-  const hover = pair(['editorHoverWidget.background', 'editorHoverWidget.foreground'], ['editorWidget.background', 'editorWidget.foreground']);
-  const tooltip = over(hover.background ?? pane, pane);
-  const tooltipFg = hover.text ?? legible(fg, [tooltip]);
+  const tooltip = over(stated('editorHoverWidget.background', 'editorWidget.background') ?? pane, pane);
+  const tooltipFg = readable(tooltip, 'editorHoverWidget.foreground', 'editorWidget.foreground') ?? legible(fg, [tooltip]);
   const tooltipBorder = stated('editorHoverWidget.border', 'editorWidget.border', 'widget.border') ?? line;
-  const suggest = pair(['editorSuggestWidget.background', 'editorSuggestWidget.foreground']);
+  const suggest = pair('editorSuggestWidget.background', 'editorSuggestWidget.foreground');
   const completion = over(suggest.background ?? tooltip, pane);
-  const completionFg = suggest.text ?? legible(tooltipFg, [completion]);
+  // VS Code's default for its text is the editor's, whatever hovers are written in
+  const completionFg = suggest.text ?? legible(fg, [completion]);
   // the chosen row, as VS Code resolves it: the suggest widget's own colours, else its quick pick's,
   // else its lists'
-  const chosen = pair(
-    ['editorSuggestWidget.selectedBackground', 'editorSuggestWidget.selectedForeground'],
-    ['quickInputList.focusBackground', 'quickInputList.focusForeground'],
-    ['list.activeSelectionBackground', 'list.activeSelectionForeground'],
-  );
-  let listSelection = over(chosen.background ?? accent, completion);
-  let listSelectionFg = chosen.text ?? legible(completionFg, [listSelection]);
+  let listSelection = over(stated('editorSuggestWidget.selectedBackground', 'quickInputList.focusBackground', 'list.activeSelectionBackground') ?? accent, completion);
+  let listSelectionFg = readable(listSelection, 'editorSuggestWidget.selectedForeground', 'quickInputList.focusForeground', 'list.activeSelectionForeground') ?? legible(completionFg, [listSelection]);
   // a row hardly unlike the others would not be seen as chosen
   if (contrast(listSelection, completion) < 1.2) [listSelection, listSelectionFg] = [accentButton, accentButtonFg];
-  const widget = pair(['editorWidget.background', 'editorWidget.foreground']);
+  const widget = pair('editorWidget.background', 'editorWidget.foreground');
   const panel = over(widget.background ?? bg, pane);
-  const typed = pair(['input.background', 'input.foreground']);
+  const typed = pair('input.background', 'input.foreground');
   const input = over(typed.background ?? pane, panel);
-  const second = pair(['button.secondaryBackground', 'button.secondaryForeground']);
+  const second = pair('button.secondaryBackground', 'button.secondaryForeground');
   const secondary = over(second.background ?? pane, panel);
   const action = over(button ?? accent, tooltip);
   const tabStop = stated('editor.snippetTabstopHighlightBackground');

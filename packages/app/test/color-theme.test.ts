@@ -114,6 +114,22 @@ describe('VS Code colour themes', () => {
     expect(mergeThemes({ colors: {} }, { include: './base.json' }).include).toBeUndefined();
   });
 
+  it('merges a chain of any length at once, the innermost base first', () => {
+    const merged = mergeThemes(
+      { name: 'Base', colors: { a: '#000000', b: '#000000' }, tokenColors: [{ scope: 'comment', settings: { foreground: '#111111' } }] },
+      { colors: { b: '#222222' } },
+      { name: 'Over', include: './middle.json', colors: { c: '#333333' }, tokenColors: [{ scope: 'keyword', settings: { foreground: '#222222' } }] },
+    );
+    expect(merged).toEqual({
+      name: 'Over',
+      colors: { a: '#000000', b: '#222222', c: '#333333' },
+      tokenColors: [
+        { scope: 'comment', settings: { foreground: '#111111' } },
+        { scope: 'keyword', settings: { foreground: '#222222' } },
+      ],
+    });
+  });
+
   it('lets the including file override colours and appends token rules', () => {
     const base = {
       name: 'Base',
@@ -395,7 +411,64 @@ describe('what a theme states that would not show', () => {
     expect(convert({ colors: { 'editor.background': '#ffffff', errorForeground: '#b00000', 'list.errorForeground': '#aa0000' } }).vars['--error']).toBe('#b00000');
   });
 
-  it('counts a text colour only together with the background it is stated for', () => {
+  it('takes the first of them that reads on the editor, the side bar and the windows, a see-through one as it is drawn', () => {
+    // the editor's own are wholly clear, or all but clear: the Settings window wrote its warnings in them
+    const seen = light({ 'editorError.foreground': '#ff000000', errorForeground: '#b00000', 'editorWarning.foreground': '#89550310', 'list.warningForeground': '#895503' });
+    expect(seen).toMatchObject({ '--error': '#b00000', '--warning': '#895503' });
+    // see-through, but it reads once it is drawn
+    expect(light({ 'editorError.foreground': '#b00000e6' })['--error']).toBe(laid('#b00000e6', '#ffffff'));
+    // wholly clear is as good as not stated
+    expect(light({ 'editorWarning.foreground': '#00000000' })['--warning']).toBe(light({})['--warning']);
+
+    // One Monokai: its editorError.foreground is 2.72 : 1 on its editor
+    const monokai = convert({ colors: { 'editor.background': '#282c34', 'sideBar.background': '#21252b', 'titleBar.activeBackground': '#282c34', 'editorError.foreground': '#c24038', errorForeground: '#e06c75', 'editorWarning.foreground': '#e5c07b' } }).vars;
+    expect(monokai).toMatchObject({ '--error': '#e06c75', '--warning': '#e5c07b' });
+    // Night Owl Light: both of its warnings are 1.89 : 1, so the first is made to read
+    const owl = convert({ type: 'light', colors: { 'editor.background': '#FBFBFB', 'sideBar.background': '#F0F0F0', 'titleBar.activeBackground': '#F0F0F0', 'editorError.foreground': '#E64D49', errorForeground: '#403f53', 'editorWarning.foreground': '#daaa01', 'list.warningForeground': '#daaa01' } }).vars;
+    expect(owl['--error']).toBe('#E64D49');
+    for (const on of ['--bg', '--bg-pane', '--bg-side']) expect(contrast(owl['--warning']!, owl[on]!), on).toBeGreaterThanOrEqual(3);
+    expect(Math.abs(hue(owl['--warning']!) - hue('#daaa01'))).toBeLessThanOrEqual(3);
+  });
+
+  it('takes a hover’s and the chosen row’s text as VS Code does: the first in its order that reads on what is drawn', () => {
+    // Tokyo Night states no editorHoverWidget.foreground: its widgets' text reads on the hover
+    const tokyo = light({ 'editorHoverWidget.background': '#16161e', 'editorWidget.background': '#16161e', 'editorWidget.foreground': '#787c99' });
+    expect(tokyo['--ed-tooltip-fg']).toBe('#787c99');
+    // a hover's text without a hover's background, and one passed over that would not show
+    expect(light({ 'editorHoverWidget.foreground': '#112233' })['--ed-tooltip-fg']).toBe('#112233');
+    expect(light({ 'editorHoverWidget.foreground': '#fefefe', 'editorWidget.foreground': '#223344' })['--ed-tooltip-fg']).toBe('#223344');
+    // Night Owl: the row's background is the suggest widget's, its text the lists'
+    const owl = light({ 'editorSuggestWidget.background': '#2c3043', 'editorSuggestWidget.foreground': '#d6deeb', 'editorSuggestWidget.selectedBackground': '#5f7e97', 'list.activeSelectionForeground': '#ffffff' });
+    expect(owl).toMatchObject({ '--ed-list-selection': '#5f7e97', '--ed-list-selection-fg': '#ffffff' });
+    const row = { 'editorSuggestWidget.selectedBackground': '#04395e', 'quickInputList.focusForeground': '#ffffff', 'list.activeSelectionForeground': '#cccccc' };
+    expect(light(row)['--ed-list-selection-fg']).toBe('#ffffff');
+    expect(light({ ...row, 'editorSuggestWidget.selectedForeground': '#eeeeee' })['--ed-list-selection-fg']).toBe('#eeeeee');
+  });
+
+  it('keeps light text light, and dark text dark, when it has to make it read', () => {
+    const button = (background: string, foreground: string): Record<string, string> => light({ 'button.background': background, 'button.foreground': foreground });
+    // Night Owl Light's near-white on teal, 2.7 : 1: toward white, not to a dark grey
+    const teal = button('#2aa298', '#f0f0f0');
+    for (const property of ['--accent-button-fg', '--ed-action-fg']) {
+      expect(contrast(teal[property]!, '#2aa298'), property).toBeGreaterThanOrEqual(3);
+      expect(contrast(teal[property]!, '#000000'), property).toBeGreaterThan(contrast('#f0f0f0', '#000000'));
+    }
+    const grey = button('#5a5a5a', '#444444')['--accent-button-fg']!;
+    expect(contrast(grey, '#5a5a5a')).toBeGreaterThanOrEqual(3);
+    expect(contrast(grey, '#000000')).toBeLessThan(contrast('#444444', '#000000'));
+    // white itself is not enough on a near-white button: then the other way
+    const pale = button('#f0f0f0', '#fafafa')['--accent-button-fg']!;
+    expect(contrast(pale, '#f0f0f0')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('writes the completion list in the editor’s text unless the theme states one, whatever its hovers are written in', () => {
+    // VS Code's default for editorSuggestWidget.foreground is editor.foreground
+    const vars = light({ 'editorWidget.background': '#f0f0f0', 'editorWidget.foreground': '#777777' });
+    expect(vars['--ed-tooltip-fg']).toBe('#777777');
+    expect(vars['--ed-completion-fg']).toBe(vars['--fg']);
+  });
+
+  it('counts the text of the completion list, a panel, a field and a button only with their backgrounds', () => {
     // each of these, taken alone, would be white on white
     const lone = {
       'editorHoverWidget.foreground': '#ffffff',
@@ -408,12 +481,12 @@ describe('what a theme states that would not show', () => {
     };
     const vars = light({ ...lone, 'list.activeSelectionBackground': '#e8e8e8', 'list.activeSelectionForeground': '#123456' });
     for (const part of ['--ed-tooltip', '--ed-completion', '--ed-panel', '--ed-input', '--ed-button']) expect(contrast(vars[`${part}-fg`]!, vars[part]!), part).toBeGreaterThanOrEqual(4.5);
-    // the chosen row's two colours come from one pair
+    // the chosen row: the first of the three texts that reads on it
     expect(vars).toMatchObject({ '--ed-list-selection': '#e8e8e8', '--ed-list-selection-fg': '#123456' });
     // with their backgrounds they count
     const paired = light({ ...lone, 'editorHoverWidget.background': '#202020', 'editorSuggestWidget.background': '#303030', 'input.background': '#404040', 'button.secondaryBackground': '#505050' });
     expect(paired).toMatchObject({ '--ed-tooltip-fg': '#ffffff', '--ed-completion-fg': '#ffffff', '--ed-input-fg': '#ffffff', '--ed-button-fg': '#ffffff' });
-    expect(light({ ...lone, 'editorWidget.background': '#101010' })).toMatchObject({ '--ed-tooltip-fg': '#fefefe', '--ed-panel-fg': '#fefefe' });
+    expect(light({ ...lone, 'editorWidget.background': '#101010' })).toMatchObject({ '--ed-tooltip-fg': '#ffffff', '--ed-panel-fg': '#fefefe' });
   });
 
   it('adjusts only an accent that stands out somewhat, and else takes the usual blue', () => {

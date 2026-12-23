@@ -230,11 +230,12 @@ to do more than typeset.
   only (and their subdomains for the packages), POST only to the query's
   address (`main/themes/marketplace-rules.ts`). Redirects are followed by hand
   (at most four, each checked), a search's answer is cut at 4 MiB and a
-  package at 40 MiB, 20 s is a timeout. The session has no spelling checker,
-  so Chromium fetches no dictionary for it, and an answer that names another
-  extension than the one asked for installs nothing. Headless the seam
-  `texforgeMarketplaceSeam` answers, or it is offline. The window's page asks
-  main and never touches the network.
+  package at 40 MiB, 20 s is a timeout. The session's spell checker is off and
+  has no language, so Chromium fetches no dictionary for it; no dictionary
+  address is set for it, since Electron keeps one for all sessions, the
+  editor's included. An answer that names another extension than the one asked
+  for installs nothing. Headless the seam `texforgeMarketplaceSeam` answers, or
+  it is offline. The window's page asks main and never touches the network.
 
 As built (M6):
 
@@ -912,14 +913,18 @@ Night.
   a theme read from a file, at most 200 characters. A file's theme keeps the
   file's full path, and the same file read again replaces it. A stored theme
   holds only what the conversion reads, the included files merged in, and is
-  converted when it is asked for: at a start, only the theme in use.
+  converted when it is asked for: at a start, only the theme in use. One that
+  cannot be read when it is chosen (Settings' Use, View → Appearance) is not
+  chosen: the choice stays as it was, and TeXforge says so.
 - **Limits** (`main/themes/vsix.ts`, `shared/color-theme.ts`): a package
   40 MB; a theme file 2 MB, packed 64 KB more; 500 themes, and 16 MB of theme
-  files (an included file counted for each theme that includes it); 40 files in
-  a chain of includes; 5000 selectors in one scope text, and 20 000 selectors
-  and 10 000 colours in a theme; a name or a label 100 characters, a version
-  64. The themes of VS Code and of its popular extensions are far below the
-  limits on size and number (the largest: a file of 75 KB, 467 selectors).
+  files (an included file counted for each theme that includes it, and a theme
+  file installed alone counted with what it includes); 40 files in a chain of
+  includes, read in turn and merged once; 5000 selectors in one scope text, and
+  20 000 selectors and 10 000 colours in a theme, includes merged; a name or a
+  label 100 characters, a version 64. The themes of VS Code and of its popular
+  extensions are far below the limits on size and number (the largest: a file of
+  75 KB, 467 selectors).
 - **The setting** `ui.colorTheme` holds the ID of the theme in use, or `""`.
   It is main's alone: not sent to the windows and not changed by their
   patches. An ID that is not installed leaves TeXforge on `ui.theme` and stays

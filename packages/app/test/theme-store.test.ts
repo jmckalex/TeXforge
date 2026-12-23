@@ -36,7 +36,7 @@ vi.mock('../src/shared/color-theme.ts', async (importOriginal) => {
 });
 
 /** A .vsix holding these files under extension/, each packed by `pack`. */
-function zip(files: Record<string, string>, pack: (content: string) => Buffer = (content) => deflateRawSync(content)): Buffer {
+function zip(files: Record<string, string | Buffer>, pack: (content: string | Buffer) => Buffer = (content) => deflateRawSync(content)): Buffer {
   const locals: Buffer[] = [];
   const directory: Buffer[] = [];
   let offset = 0;
@@ -314,6 +314,17 @@ describe('removing and loading', () => {
     expect(warnings.join()).toContain('file~refused.json');
   });
 
+  it('reads a theme again when it could not be read before: only what was converted is kept', async () => {
+    await (await load()).installExtension(DRACULA);
+    const store = await load();
+    const file = path.join(dir, `${DRACULA}~dracula-theme-soft.json`);
+    const content = await readFile(file);
+    await rm(file);
+    expect(store.get(`${DRACULA}/dracula-theme-soft`)).toBeNull();
+    await writeFile(file, content);
+    expect(store.get(`${DRACULA}/dracula-theme-soft`)!.background).toBe('#343746');
+  });
+
   it('converts nothing at a start but the theme asked for', async () => {
     await (await load()).installExtension(DRACULA);
     conversion.calls = 0;
@@ -413,6 +424,40 @@ describe('a package cannot take much room or time', () => {
     expect(Object.keys((await stored('file~colourful.json')).theme['colors'] as object)).toHaveLength(10_000);
   });
 
+  it('counts that limit for the merged theme, keeping the including file’s colours', async () => {
+    const many = (prefix: string, length: number): Record<string, string> => Object.fromEntries(Array.from({ length }, (_, i) => [`${prefix}${i}`, '#000000']));
+    await put('in/base.json', JSON.stringify({ colors: { 'editor.background': '#222222', ...many('base', 10_000) } }));
+    await (await load()).installFile(await put('in/chain.json', JSON.stringify({ include: './base.json', colors: { 'editor.background': '#111111', ...many('own', 100) } })));
+    const colors = (await stored('file~chain.json')).theme['colors'] as Record<string, string>;
+    expect(Object.keys(colors)).toHaveLength(10_000);
+    expect(colors).toMatchObject({ 'editor.background': '#111111', own0: '#000000', own99: '#000000', base0: '#000000' });
+  });
+
+  it('holds a theme file and all it includes to 16 MB together', async () => {
+    const chain = async (folder: string, files: number): Promise<string> => {
+      for (let n = 1; n <= files; n++) await put(`${folder}/${n}.json`, padded(n < files ? { include: `./${n + 1}.json` } : colours, 1_900_000));
+      return path.join(tmp, folder, '1.json');
+    };
+    const store = await load();
+    await store.installFile(await chain('eight', 8)); // 15.2 MB
+    await expect(store.installFile(await chain('nine', 9))).rejects.toThrow(/come to more than TeXforge reads/);
+    expect(ids(store)).toEqual(['file/1']);
+  });
+
+  it('reads at the next start whatever it installs, also bytes that grow when they are decoded', async () => {
+    // a byte that is no UTF-8 takes three once decoded: 11 MB of them in a package, 34 MB saved
+    const bytes = Buffer.alloc(1_900_000, 0xff);
+    const link = (n: number): Buffer =>
+      Buffer.concat([Buffer.from(`{${n < 5 ? `"include":"./${n + 1}.json",` : ''}"colors":{"editor.background":"#000000","k${n}`), bytes, Buffer.from('":"#000000"}}')]);
+    const vsix = zip({
+      'package.json': JSON.stringify({ publisher: 'raw', name: 'bytes', contributes: { themes: [{ label: 'Raw', path: './0.json' }] } }),
+      ...Object.fromEntries(Array.from({ length: 6 }, (_, n) => [`${n}.json`, link(n)])),
+    });
+    await (await load()).installFile(await put('raw.vsix', vsix));
+    expect((await load()).get('raw.bytes/raw')).not.toBeNull();
+    expect(warnings).toEqual([]);
+  });
+
   it('refuses an entry that is packed far larger than it unpacks', async () => {
     // empty blocks of deflate before the content: a few MB to work through for a few bytes
     const blocks = Buffer.alloc(5 * Math.ceil((4 * 1024 * 1024 + 64 * 1024) / 5));
@@ -440,6 +485,18 @@ describe('a package cannot take much room or time', () => {
     const themes = (await readVsix(vsix)).themes;
     expect(themes).toHaveLength(500);
     expect(themes.at(-1)!.label).toBe('T499');
+  });
+
+  it('gives way to other work between two files of a chain', async () => {
+    let turned = false;
+    const before: boolean[] = [];
+    await readThemeWithIncludes('1.json', (file) => {
+      before.push(turned);
+      turned = false;
+      setImmediate(() => (turned = true));
+      return JSON.stringify(file === '3.json' ? colours : { include: `./${Number.parseInt(file, 10) + 1}.json` });
+    });
+    expect(before).toEqual([false, true, true]);
   });
 
   it('gives way to other work between two themes', async () => {

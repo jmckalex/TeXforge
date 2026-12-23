@@ -8,6 +8,8 @@ import path from 'node:path';
 import type { MenuItemConstructorOptions } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ColorTheme } from '../src/shared/color-theme.ts';
+
 const applicationMenus: Array<{ template: MenuItemConstructorOptions[] }> = [];
 
 vi.mock('electron', () => ({
@@ -38,8 +40,12 @@ const DRACULA = { id: 'dracula-theme.theme-dracula/dracula-theme', name: 'Dracul
 
 function themeStore(installed: Array<typeof DRACULA>) {
   const listeners = new Set<() => void>();
+  /** Themes whose file cannot be read. */
+  const unreadable = new Set<string>();
   return {
+    unreadable,
     list: () => installed,
+    get: (id: string) => (unreadable.has(id) || !installed.some((t) => t.id === id) ? null : ({} as ColorTheme)),
     onChange: (fn: () => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -115,6 +121,20 @@ describe('View → Appearance', () => {
     await settings.update((x) => (x.ui.colorTheme = DRACULA.id));
     choose(built(context({ themes })), 'Follow the System');
     expect(settings.get().ui).toMatchObject({ colorTheme: '', theme: 'system' });
+  });
+
+  it('keeps the choice when a theme cannot be read, says so, and draws the menu again', async () => {
+    const themes = themeStore([DRACULA, SOFT]);
+    themes.unreadable.add(SOFT.id);
+    const showError = vi.fn(async () => undefined);
+    const windows = { all: () => [], focused: () => null, onChanged: () => undefined, send: () => undefined, showError };
+    await settings.update((x) => (x.ui.colorTheme = DRACULA.id));
+    choose(built(context({ themes, windows: windows as unknown as Context['windows'] })), 'Dracula Theme Soft');
+    await vi.waitFor(() => expect(applicationMenus).toHaveLength(1));
+    // the click marked the item chosen: the menu drawn again marks the theme still in use
+    expect(checked(appearance(applicationMenus[0]!))).toEqual(['Dracula Theme']);
+    expect(showError).toHaveBeenCalledWith(null, 'TeXforge could not read this theme. Install it again.', 'Dracula Theme Soft');
+    expect(settings.get().ui.colorTheme).toBe(DRACULA.id);
   });
 
   it('opens the Settings window at its Themes part to install one', () => {

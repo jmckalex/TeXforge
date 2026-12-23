@@ -83,6 +83,7 @@ function themeParts() {
       tell();
     }),
     onChange: (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn)),
+    get: vi.fn((id: string): { id: string } | null => (installed.some((t) => t.id === id) ? { id } : null)),
   };
   const marketplace = { search: vi.fn(async (_query: string) => [FOUND]) };
   return { store, marketplace, calls, add };
@@ -228,6 +229,17 @@ describe('the Themes part’s calls', () => {
     expect(inUse()).toBe(SOFT.id);
     expect(await call(SETTINGS_INVOKE.useTheme, '')).toEqual({ ok: true });
     expect(settings.get().ui).toMatchObject({ colorTheme: '', theme: 'light' });
+  });
+
+  it('keep the choice when a theme cannot be read, and say so', async () => {
+    opened();
+    parts.add([DRACULA, SOFT]);
+    await settings.update((s) => (s.ui.colorTheme = DRACULA.id));
+    parts.store.get.mockReturnValueOnce(null);
+    expect(await call(SETTINGS_INVOKE.useTheme, SOFT.id)).toEqual({ ok: false, message: 'TeXforge could not read this theme. Install it again.' });
+    expect(inUse()).toBe(DRACULA.id);
+    // TeXforge’s own colours are nothing to read
+    expect(await call(SETTINGS_INVOKE.useTheme, '')).toEqual({ ok: true });
   });
 
   it('remove a theme; the one in use goes back to TeXforge’s own colours', async () => {
