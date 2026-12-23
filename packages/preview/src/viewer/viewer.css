@@ -141,10 +141,10 @@
   height: 18px;
   border-radius: 9px;
   background: var(--error, #c62828);
-  color: #fff;
+  color: var(--error-fg, #fff);
   font: bold 12px/18px var(--ui, system-ui, sans-serif);
   text-align: center;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  box-shadow: 0 1px 3px var(--shadow, rgb(0 0 0 / 0.3));
 }
 
 /* The text layer: transparent, selectable text over the bitmap. */
@@ -162,8 +162,10 @@
   transform-origin: 0 0;
 }
 
+/* Selection, links and marks lie on the typeset pages, which a colour theme leaves as they are
+   (Paper and Night): their colours are the pages' own (--page-…). */
 .tfv-text ::selection {
-  background: rgb(47 111 222 / 0.3);
+  background: var(--page-selection, rgb(47 111 222 / 0.3));
   color: transparent;
 }
 
@@ -178,8 +180,8 @@
 }
 
 .tfv-link:hover {
-  background: rgb(47 111 222 / 0.08);
-  outline: 1px solid rgb(47 111 222 / 0.25);
+  background: var(--page-link, rgb(47 111 222 / 0.08));
+  outline: 1px solid var(--page-link-outline, rgb(47 111 222 / 0.25));
 }
 
 .tfv-marks {
@@ -193,17 +195,17 @@
 }
 
 .tfv-mark-cursor {
-  background: rgb(255 196 0 / 0.28);
-  outline: 1px solid rgb(230 160 0 / 0.5);
+  background: var(--page-cursor, rgb(255 196 0 / 0.28));
+  outline: 1px solid var(--page-cursor-outline, rgb(230 160 0 / 0.5));
 }
 
 .tfv-mark-find {
-  background: rgb(255 214 0 / 0.35);
+  background: var(--page-find, rgb(255 214 0 / 0.35));
 }
 
 .tfv-mark-find-current {
-  background: rgb(255 140 0 / 0.45);
-  outline: 1px solid rgb(220 110 0 / 0.8);
+  background: var(--page-find-current, rgb(255 140 0 / 0.45));
+  outline: 1px solid var(--page-find-current-outline, rgb(220 110 0 / 0.8));
 }
 
 .tfv-mark.fading {
@@ -227,7 +229,7 @@
   border-radius: 6px;
   background: var(--bg-pane, #fff);
   color: var(--fg, #1c1c1e);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+  box-shadow: 0 4px 14px var(--shadow, rgb(0 0 0 / 0.15));
   font: 12px var(--ui, system-ui, sans-serif);
 }
 

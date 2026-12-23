@@ -13,6 +13,7 @@ import { tags as t } from '@lezer/highlight';
 import { texHighlightStyle, texHighlightStyleDark, texTags } from './latex.ts';
 // MetaPost inside \startMPcode and its siblings: the one place this mode depends on MetaPost.
 import { metapostToken } from './context-mp.ts';
+import { syn } from './theme-colors.ts';
 
 type Code = 'mp' | 'lua' | 'verbatim';
 
@@ -173,12 +174,12 @@ export const contextParser: StreamParser<ContextState> = {
 export const contextLanguage = StreamLanguage.define(contextParser);
 
 const codeStyle = HighlightStyle.define([
-  { tag: t.string, color: '#0a7d32' },
-  { tag: t.number, color: '#9a4d00' },
+  { tag: t.string, ...syn('string', '#0a7d32') },
+  { tag: t.number, ...syn('number', '#9a4d00') },
 ], { themeType: 'light' });
 const codeStyleDark = HighlightStyle.define([
-  { tag: t.string, color: '#7ee787' },
-  { tag: t.number, color: '#ffab70' },
+  { tag: t.string, ...syn('string', '#7ee787') },
+  { tag: t.number, ...syn('number', '#ffab70') },
 ], { themeType: 'dark' });
 
 const START = /\\start([A-Za-z]+)/g;

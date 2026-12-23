@@ -10,9 +10,15 @@
  * Typesetting's Clear asks the core to remove the saved sessions (core-host.ts), and the form comes
  * again with what is left.
  *
+ * Its Themes part is for VS Code colour themes (main/themes/): the installed ones, a search of the
+ * VS Code Marketplace (the page never touches the network: main asks), installing from there or
+ * from a file chosen in main's dialog, using and removing. A theme installed is used at once, the
+ * first of several. The part is told again whenever the store or the setting changes.
+ *
  * Security (docs/11 §3): sandboxed and context-isolated, its own minimal preload
  * (preload/settings-preload.ts), served from texforge://app under the same CSP. Its IPC is answered
- * only for its own page; it can set only the settings the form shows, each checked here.
+ * only for its own page; it can set only the settings the form shows, each checked here, and the
+ * themes' calls check every argument.
  */
 
 import { access } from 'node:fs/promises';
@@ -20,11 +26,37 @@ import { access } from 'node:fs/promises';
 import { BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
-import { isSectionId, SETTING_VALUE_MAX, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE, SETTINGS_SEND, type FormModel, type SetResult, type SettingsWindowState } from '../shared/settings-window-api.ts';
+import {
+  isSectionId,
+  SETTING_VALUE_MAX,
+  SETTINGS_EVENT,
+  SETTINGS_INVOKE,
+  SETTINGS_PAGE,
+  SETTINGS_SEND,
+  THEME_TEXT_MAX,
+  type FormModel,
+  type SetResult,
+  type SettingsWindowState,
+  type ThemeResult,
+  type ThemeRow,
+  type ThemeSearchResult,
+  type ThemesState,
+} from '../shared/settings-window-api.ts';
 import type { HelpWindow } from './help.ts';
+import { pickOpen } from './prompt.ts';
 import { applySetting, checkSetting, settingsForm } from './settings-form.ts';
 import type { UserSettingsStore } from './settings.ts';
+import { extensionIdValid } from './themes/marketplace-rules.ts';
+import type { Marketplace } from './themes/marketplace.ts';
+import type { InstalledTheme, ThemeStore } from './themes/store.ts';
 import { windowIcon } from './linux-icon.ts';
+
+/** VS Code colour themes, as the window uses them. */
+export interface SettingsWindowThemes {
+  /** The installed themes; null when they could not be loaded (the Themes part says so). */
+  store: Pick<ThemeStore, 'list' | 'installExtension' | 'installFile' | 'remove' | 'onChange'> | null;
+  marketplace: Pick<Marketplace, 'search'>;
+}
 
 export interface SettingsWindowOptions {
   settings: UserSettingsStore;
@@ -35,7 +67,15 @@ export interface SettingsWindowOptions {
   headless: boolean;
   devTools: boolean;
   help: HelpWindow;
+  /** Colour themes (main.ts). Absent: as if they could not be loaded. */
+  themes?: SettingsWindowThemes;
 }
+
+const NO_THEMES = 'TeXforge could not load its themes, so it cannot install or use one. Quit TeXforge and open it again.';
+const NOT_INSTALLED: ThemeResult = { ok: false, message: 'That theme is not installed.' };
+
+/** An error's sentence (the theme store's and the Marketplace's are written for the user), or `otherwise`. */
+const sentence = (err: unknown, otherwise: string): string => (err instanceof Error && err.message ? err.message : otherwise);
 
 /**
  * Open settings.json in the program the system uses for JSON files, writing it first if the
@@ -57,6 +97,8 @@ export class SettingsWindow {
   #win: BrowserWindow | null = null;
   /** The section the page last showed: shown again when the window next opens, while the app runs. */
   #section: string | null = null;
+  /** The section the window was opened at, for a page not loaded yet to show (`open`). */
+  #asked: string | null = null;
 
   constructor(options: SettingsWindowOptions) {
     this.#o = options;
@@ -71,7 +113,13 @@ export class SettingsWindow {
         if (this.#fromPage(event)) fn(...args);
       });
     };
-    handle(SETTINGS_INVOKE.state, async (): Promise<SettingsWindowState> => ({ model: await this.#model(), mac: process.platform === 'darwin', ...(this.#section ? { section: this.#section } : {}) }));
+    handle(SETTINGS_INVOKE.state, async (): Promise<SettingsWindowState> => {
+      const model = await this.#model();
+      const asked = this.#asked;
+      this.#asked = null;
+      const section = asked ?? this.#section;
+      return { model, mac: process.platform === 'darwin', ...(section ? { section } : {}), ...(asked ? { asked } : {}) };
+    });
     handle(SETTINGS_INVOKE.set, (id, value) => this.#set(id, value));
     handle(SETTINGS_INVOKE.action, async (id) => {
       if (id === 'clear-saved-typesetting' && this.#o.savedTypesetting) {
@@ -87,14 +135,30 @@ export class SettingsWindow {
       if (isSectionId(id)) this.#section = id;
     });
     on(SETTINGS_SEND.close, () => this.#win?.close());
+    // the Themes part
+    handle(SETTINGS_INVOKE.themes, () => this.#themes());
+    handle(SETTINGS_INVOKE.searchThemes, (query) => this.#searchThemes(query));
+    handle(SETTINGS_INVOKE.installTheme, (id) => this.#installTheme(id));
+    handle(SETTINGS_INVOKE.installThemeFile, () => this.#installThemeFile());
+    handle(SETTINGS_INVOKE.useTheme, (id) => this.#useTheme(id));
+    handle(SETTINGS_INVOKE.removeTheme, (id) => this.#removeTheme(id));
     // whatever changed the settings (this window, a menu, the file by hand), the form follows
-    options.settings.onChange(() => void this.#sendModel());
+    options.settings.onChange(() => {
+      void this.#sendModel();
+      this.#sendThemes();
+    });
+    // a theme installed or removed: the part's list, and what Appearance says of the one in use
+    options.themes?.store?.onChange(() => {
+      void this.#sendModel();
+      this.#sendThemes();
+    });
   }
 
   /** The form, with what saved typesetting takes now. */
   async #model(): Promise<FormModel> {
     const size = this.#o.savedTypesetting ? await this.#o.savedTypesetting.size().catch(() => null) : null;
-    return settingsForm(this.#o.settings.get(), { savedBytes: size });
+    const s = this.#o.settings.get();
+    return settingsForm(s, { savedBytes: size, themeInUse: this.#installed(s.ui.colorTheme)?.name ?? null });
   }
 
   async #sendModel(): Promise<void> {
@@ -109,16 +173,21 @@ export class SettingsWindow {
     return this.#win && !this.#win.isDestroyed() ? this.#win : null;
   }
 
-  /** Open it, or bring it to the front. */
-  open(): BrowserWindow {
+  /** Open it, or bring it to the front; at a section if given (View → Appearance → Install VS Code Theme…). */
+  open(section?: string): BrowserWindow {
     const existing = this.window();
     if (existing) {
       if (!this.#o.headless) {
         existing.show();
         existing.focus();
       }
+      if (section) {
+        this.#asked = section; // a page still loading is told with its state instead
+        existing.webContents.send(SETTINGS_EVENT.show, section);
+      }
       return existing;
     }
+    this.#asked = section ?? null;
     const win = new BrowserWindow({
       ...windowIcon(), // Linux: TeXforge's icon (linux-icon.ts)
       // the side bar of sections and the widest section beside it (src/settings/settings.css)
@@ -163,6 +232,101 @@ export class SettingsWindow {
     if (!checked.ok) return checked;
     await this.#o.settings.update((s) => applySetting(s, id, checked.value));
     return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- the Themes part
+
+  /** The installed theme `id`, if `id` is one. */
+  #installed(id: unknown): InstalledTheme | null {
+    if (typeof id !== 'string' || id === '' || id.length > THEME_TEXT_MAX) return null;
+    return this.#o.themes?.store?.list().find((t) => t.id === id) ?? null;
+  }
+
+  #themes(): ThemesState {
+    const store = this.#o.themes?.store;
+    if (!store) return { installed: [], inUse: '', unavailable: NO_THEMES };
+    const installed: ThemeRow[] = store.list().map(({ id, name, kind, source }) => ({ id, name, kind, source }));
+    const chosen = this.#o.settings.get().ui.colorTheme;
+    return { installed, inUse: installed.some((t) => t.id === chosen) ? chosen : '' };
+  }
+
+  #sendThemes(): void {
+    this.window()?.webContents.send(SETTINGS_EVENT.themes, this.#themes());
+  }
+
+  /** Use the theme `id`; '' for TeXforge's own colours. */
+  #choose(id: string): Promise<void> {
+    return this.#o.settings.update((s) => (s.ui.colorTheme = id));
+  }
+
+  async #searchThemes(query: unknown): Promise<ThemeSearchResult> {
+    if (typeof query !== 'string' || query.length > THEME_TEXT_MAX) return { ok: false, message: 'TeXforge cannot search for that.' };
+    const words = query.trim();
+    if (!words) return { ok: true, found: [] }; // nothing is sent for an empty search
+    const marketplace = this.#o.themes?.marketplace;
+    if (!marketplace) return { ok: false, message: NO_THEMES };
+    try {
+      const found = await marketplace.search(words);
+      return { ok: true, found: found.map(({ extensionId, name, publisher, installs }) => ({ extensionId, name, publisher, installs })) };
+    } catch (err) {
+      return { ok: false, message: sentence(err, 'Could not reach the Marketplace.') };
+    }
+  }
+
+  async #installTheme(extensionId: unknown): Promise<ThemeResult> {
+    if (typeof extensionId !== 'string' || !extensionIdValid(extensionId)) return { ok: false, message: 'That is not the ID of an extension.' };
+    return this.#install((store) => store.installExtension(extensionId));
+  }
+
+  /** Install from a file the user chooses here: the page names none. Cancelled: nothing is said. */
+  #installThemeFile(): Promise<ThemeResult> {
+    return this.#install(async (store) => {
+      const file = await pickOpen(this.#o.headless, 'open-file', this.window(), {
+        title: 'Install Colour Theme',
+        buttonLabel: 'Install',
+        properties: ['openFile'],
+        filters: [{ name: 'VS Code colour themes', extensions: ['vsix', 'json', 'jsonc'] }],
+      });
+      return file === null ? [] : store.installFile(file);
+    });
+  }
+
+  /** Install, and use the first theme installed. */
+  async #install(install: (store: NonNullable<SettingsWindowThemes['store']>) => Promise<InstalledTheme[]>): Promise<ThemeResult> {
+    const store = this.#o.themes?.store;
+    if (!store) return { ok: false, message: NO_THEMES };
+    try {
+      const installed = await install(store);
+      const first = installed[0];
+      if (!first) return { ok: true };
+      await this.#choose(first.id);
+      return { ok: true, message: installed.length === 1 ? `Installed “${first.name}”.` : `Installed ${installed.length} themes; “${first.name}” is in use.` };
+    } catch (err) {
+      return { ok: false, message: sentence(err, 'Could not install that theme.') };
+    }
+  }
+
+  async #useTheme(id: unknown): Promise<ThemeResult> {
+    if (!this.#o.themes?.store) return { ok: false, message: NO_THEMES };
+    const theme = this.#installed(id);
+    if (!theme && id !== '') return NOT_INSTALLED;
+    await this.#choose(theme?.id ?? '');
+    return { ok: true };
+  }
+
+  /** Remove an installed theme; the one in use goes back to TeXforge's own colours. */
+  async #removeTheme(id: unknown): Promise<ThemeResult> {
+    const store = this.#o.themes?.store;
+    if (!store) return { ok: false, message: NO_THEMES };
+    const theme = this.#installed(id);
+    if (!theme) return NOT_INSTALLED;
+    try {
+      await store.remove(theme.id);
+      if (this.#o.settings.get().ui.colorTheme === theme.id) await this.#choose('');
+      return { ok: true, message: `Removed “${theme.name}”.` };
+    } catch (err) {
+      return { ok: false, message: sentence(err, 'Could not remove that theme.') };
+    }
   }
 
   #fromPage(event: IpcMainInvokeEvent | IpcMainEvent): boolean {

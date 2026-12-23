@@ -110,11 +110,11 @@ button.secondary:hover:not(:disabled) {
   padding: 4px 14px;
   border: 0;
   border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
 }
 .action-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 85%, #000);
+  background: color-mix(in srgb, var(--accent-button, var(--accent)) 85%, var(--accent-button-shade, #000));
 }
 
 /* ---------------------------------------------------------------- toolbar */
@@ -183,7 +183,7 @@ button.secondary:hover:not(:disabled) {
   top: 1px;
   width: 3px;
   height: 7px;
-  border: solid #fff;
+  border: solid var(--accent-fg, #fff);
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }

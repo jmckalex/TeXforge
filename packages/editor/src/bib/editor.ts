@@ -18,32 +18,35 @@ import { bibLanguage, bibTags } from './language.ts';
 import { scanBib, stringMacros, type BibScan } from './scan.ts';
 import { summaries, summaryOfText, type EntrySummary } from './summary.ts';
 import { bibWriting } from './write.ts';
+import { syn } from '../theme-colors.ts';
 
 // ---------------------------------------------------------------- colours
 
 /** The LaTeX mode's colours (latex.ts), given to BibTeX's parts. */
 export const bibHighlightStyle = HighlightStyle.define([
-  { tag: t.keyword, color: '#7b30d0', fontWeight: '600' },
-  { tag: t.labelName, color: '#0b7a75', fontWeight: '600' },
-  { tag: t.propertyName, color: '#1f5fbf' },
-  { tag: [t.variableName, t.definition(t.variableName)], color: '#b35c00' },
-  { tag: t.number, color: '#9a4d00' },
-  { tag: bibTags.math, color: '#9a4d00' },
-  { tag: [t.lineComment, t.blockComment], color: '#6a737d', fontStyle: 'italic' },
-  { tag: [t.escape, t.operator], color: '#a8329f' },
-  { tag: [t.brace, t.paren, t.punctuation, t.separator, t.definitionOperator], color: '#57606a' },
+  { tag: t.keyword, ...syn('keyword', '#7b30d0', { weight: '600' }) },
+  { tag: t.labelName, ...syn('label', '#0b7a75', { weight: '600' }) },
+  { tag: t.propertyName, ...syn('property', '#1f5fbf') },
+  { tag: [t.variableName, t.definition(t.variableName)], ...syn('variable', '#b35c00') },
+  { tag: t.number, ...syn('number', '#9a4d00') },
+  { tag: bibTags.math, ...syn('math', '#9a4d00') },
+  { tag: [t.lineComment, t.blockComment], ...syn('comment', '#6a737d', { style: 'italic' }) },
+  { tag: t.escape, ...syn('escape', '#a8329f') },
+  { tag: t.operator, ...syn('operator', '#a8329f') },
+  { tag: [t.brace, t.paren, t.punctuation, t.separator, t.definitionOperator], ...syn('punctuation', '#57606a') },
 ], { themeType: 'light' });
 
 export const bibHighlightStyleDark = HighlightStyle.define([
-  { tag: t.keyword, color: '#c49bff', fontWeight: '600' },
-  { tag: t.labelName, color: '#56d4bc', fontWeight: '600' },
-  { tag: t.propertyName, color: '#79b8ff' },
-  { tag: [t.variableName, t.definition(t.variableName)], color: '#ffc58f' },
-  { tag: t.number, color: '#ffab70' },
-  { tag: bibTags.math, color: '#ffab70' },
-  { tag: [t.lineComment, t.blockComment], color: '#8b949e', fontStyle: 'italic' },
-  { tag: [t.escape, t.operator], color: '#f692ce' },
-  { tag: [t.brace, t.paren, t.punctuation, t.separator, t.definitionOperator], color: '#8b949e' },
+  { tag: t.keyword, ...syn('keyword', '#c49bff', { weight: '600' }) },
+  { tag: t.labelName, ...syn('label', '#56d4bc', { weight: '600' }) },
+  { tag: t.propertyName, ...syn('property', '#79b8ff') },
+  { tag: [t.variableName, t.definition(t.variableName)], ...syn('variable', '#ffc58f') },
+  { tag: t.number, ...syn('number', '#ffab70') },
+  { tag: bibTags.math, ...syn('math', '#ffab70') },
+  { tag: [t.lineComment, t.blockComment], ...syn('comment', '#8b949e', { style: 'italic' }) },
+  { tag: t.escape, ...syn('escape', '#f692ce') },
+  { tag: t.operator, ...syn('operator', '#f692ce') },
+  { tag: [t.brace, t.paren, t.punctuation, t.separator, t.definitionOperator], ...syn('punctuation', '#8b949e') },
 ], { themeType: 'dark' });
 
 /** Stable class names beside the colours' generated ones: what tests and the help's pictures look for. */
@@ -160,18 +163,18 @@ const foldTheme = EditorView.baseTheme({
     display: 'inline-flex', gap: '2ch', alignItems: 'baseline', maxWidth: '100%', boxSizing: 'border-box', cursor: 'pointer',
     margin: '0', padding: '0 0.5ch', border: 'none', borderRadius: '3px', fontFamily: 'inherit', fontSize: 'inherit', verticalAlign: 'baseline',
   },
-  '&light .cm-foldPlaceholder.cm-bib-fold': { backgroundColor: 'rgba(47, 111, 222, 0.07)', color: '#1c1c1e' },
-  '&dark .cm-foldPlaceholder.cm-bib-fold': { backgroundColor: 'rgba(121, 184, 255, 0.10)', color: '#e6e6e6' },
+  '&light .cm-foldPlaceholder.cm-bib-fold': { backgroundColor: 'var(--ed-fold-background, rgba(47, 111, 222, 0.07))', color: 'var(--fg, #1c1c1e)' },
+  '&dark .cm-foldPlaceholder.cm-bib-fold': { backgroundColor: 'var(--ed-fold-background, rgba(121, 184, 255, 0.10))', color: 'var(--fg, #e6e6e6)' },
   '.cm-bib-fold > span': { flex: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'pre' },
   // the title takes what is left of the line, cut short with an ellipsis: allowed to wrap but
   // shown as one line, so that it never makes the editor's content wider than the editor
   '.cm-bib-fold > .cm-bib-fold-title': {
     flex: '0 1 auto', minWidth: '0', whiteSpace: 'normal', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: '1',
   },
-  '&light .cm-bib-fold-key': { color: '#0b7a75', fontWeight: '600' },
-  '&dark .cm-bib-fold-key': { color: '#56d4bc', fontWeight: '600' },
-  '&light .cm-bib-fold-year, &light .cm-bib-fold-head': { color: '#6a737d' },
-  '&dark .cm-bib-fold-year, &dark .cm-bib-fold-head': { color: '#8b949e' },
+  '&light .cm-bib-fold-key': { color: 'var(--syn-label, #0b7a75)', fontWeight: '600' },
+  '&dark .cm-bib-fold-key': { color: 'var(--syn-label, #56d4bc)', fontWeight: '600' },
+  '&light .cm-bib-fold-year, &light .cm-bib-fold-head': { color: 'var(--syn-comment, #6a737d)' },
+  '&dark .cm-bib-fold-year, &dark .cm-bib-fold-head': { color: 'var(--syn-comment, #8b949e)' },
   '.cm-bib-fold-title': { fontStyle: 'italic' },
 });
 

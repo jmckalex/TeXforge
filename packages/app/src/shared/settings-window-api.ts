@@ -83,7 +83,46 @@ export interface SettingsWindowState {
   mac: boolean;
   /** The section shown when the window was last open, while the app runs (none: the first). */
   section?: string;
+  /** The section the window was opened at (View → Appearance → Install VS Code Theme…): the keyboard goes into it. */
+  asked?: string;
 }
+
+// ---------------------------------------------------------------- the Themes part (VS Code colour themes)
+
+/** The Settings window's part for colour themes, beside Window (where Appearance is). */
+export const THEMES_SECTION = 'themes';
+/** The longest search of the Marketplace, and the longest ID, a page may hand main. */
+export const THEME_TEXT_MAX = 200;
+
+/** An installed colour theme, as the part lists it. */
+export interface ThemeRow {
+  id: string;
+  name: string;
+  kind: 'light' | 'dark';
+  /** Where it came from. */
+  source: string;
+}
+
+export interface ThemesState {
+  /** Sorted by name. */
+  installed: ThemeRow[];
+  /** The ID of the theme in use; '' for TeXforge's own colours. */
+  inUse: string;
+  /** Why no theme can be installed or used, in words (the themes could not be loaded). */
+  unavailable?: string;
+}
+
+/** A colour theme extension a search of the VS Code Marketplace found. Its words are the Marketplace's: shown as text. */
+export interface ThemeFound {
+  extensionId: string;
+  name: string;
+  publisher: string;
+  installs: number;
+}
+
+export type ThemeSearchResult = { ok: true; found: ThemeFound[] } | { ok: false; message: string };
+/** What came of installing, using or removing a theme; `message` says it, when there is something to say. */
+export type ThemeResult = { ok: true; message?: string } | { ok: false; message: string };
 
 export interface SettingsWindowApi {
   state(): Promise<SettingsWindowState>;
@@ -99,11 +138,36 @@ export interface SettingsWindowApi {
   close(): void;
   /** The settings changed (here, in a menu, or in the file by hand): the form again. */
   onModel(listener: (model: FormModel) => void): void;
+  /** The window, open already, was asked to show a section (`asked`). */
+  onShow(listener: (section: string) => void): void;
+  /** The installed colour themes and the one in use. */
+  themes(): Promise<ThemesState>;
+  /** Search the VS Code Marketplace. Main asks it: the page never touches the network. */
+  searchThemes(query: string): Promise<ThemeSearchResult>;
+  /** Install an extension's colour themes from the Marketplace, and use the first. */
+  installTheme(extensionId: string): Promise<ThemeResult>;
+  /** Install from a .vsix, .json or .jsonc file the user chooses in main's dialog, and use the first. */
+  installThemeFile(): Promise<ThemeResult>;
+  /** Use an installed theme; '' for TeXforge's own colours. */
+  useTheme(id: string): Promise<ThemeResult>;
+  removeTheme(id: string): Promise<ThemeResult>;
+  /** The themes, or the one in use, changed. */
+  onThemes(listener: (state: ThemesState) => void): void;
 }
 
-export const SETTINGS_INVOKE = { state: 'settings-window:state', set: 'settings-window:set', action: 'settings-window:action' } as const;
+export const SETTINGS_INVOKE = {
+  state: 'settings-window:state',
+  set: 'settings-window:set',
+  action: 'settings-window:action',
+  themes: 'settings-window:themes',
+  searchThemes: 'settings-window:search-themes',
+  installTheme: 'settings-window:install-theme',
+  installThemeFile: 'settings-window:install-theme-file',
+  useTheme: 'settings-window:use-theme',
+  removeTheme: 'settings-window:remove-theme',
+} as const;
 export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', section: 'settings-window:section', close: 'settings-window:close' } as const;
-export const SETTINGS_EVENT = { model: 'settings-window:model' } as const;
+export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed' } as const;
 export const SETTINGS_PAGE = 'settings.html';
 
 // ---------------------------------------------------------------- Project Settings…

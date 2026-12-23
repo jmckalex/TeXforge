@@ -46,6 +46,9 @@ import { coreDataDir } from './data-dir.ts';
 import { windowIcon } from './linux-icon.ts';
 import { isMcpLaunch, startMcpMode } from './mcp-mode.ts';
 import { openRequestOf } from './open-request.ts';
+import { applyColorThemes } from './themes/apply.ts';
+import { createMarketplace } from './themes/marketplace.ts';
+import { ThemeStore } from './themes/store.ts';
 
 // A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
 if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
@@ -148,6 +151,15 @@ if (isMcpLaunch(process.env)) {
     const settings = await UserSettingsStore.load(userData);
     for (const p of settings.loadProblems) console.warn(`texforge settings: ${p}`);
 
+    // VS Code colour themes (main/themes/): those installed are in themes/ beside settings.json, and
+    // the one in use goes into every window: set up before the first window, whose light or dark it decides
+    const marketplace = createMarketplace({ version: app.getVersion(), headless: launch.headless });
+    const themes = await ThemeStore.load(path.join(path.dirname(settings.file), 'themes'), marketplace).catch((err: Error) => {
+      console.warn(`texforge themes: ${err.message}`);
+      return null;
+    });
+    applyColorThemes({ settings, themes });
+
     const coreHost = new CoreHost({
       modulePath: path.join(__dirname, 'core.cjs'),
       dataDir,
@@ -164,6 +176,7 @@ if (isMcpLaunch(process.env)) {
       settings,
       core: coreHost,
       devTools: !app.isPackaged,
+      themes,
     });
     windows = wm;
     wm.onQuitRequest(() => app.quit());
@@ -200,6 +213,7 @@ if (isMcpLaunch(process.env)) {
       devTools: !app.isPackaged,
       help,
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
+      themes: { store: themes, marketplace },
     });
     const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
     setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, docs, projectSettings });
@@ -227,7 +241,7 @@ if (isMcpLaunch(process.env)) {
     });
     // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
     const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });
-    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open(), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id) });
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: (section) => settingsWindow.open(section), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id), themes });
 
     coreHost.start();
     if (launch.folders.length > 0) {

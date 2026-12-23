@@ -169,20 +169,22 @@ const baseTheme = EditorView.theme({
   '&': { flex: '1 1 0', minHeight: '0', backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: "var(--mono, ui-monospace, Menlo, monospace)", lineHeight: '1.5' },
-  '.cm-gutters': { backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--muted, #6b6b70)', borderRight: '1px solid var(--line, #d4d4d1)' },
-  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 6%, transparent)' },
-  '.cm-activeLineGutter': { backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 10%, transparent)' },
-  '.cm-content': { caretColor: 'var(--fg, #1c1c1e)' },
+  '.cm-gutters': { backgroundColor: 'var(--ed-gutter, var(--bg-pane, #fff))', color: 'var(--ed-line-number, var(--muted, #6b6b70))', borderRight: '1px solid var(--line, #d4d4d1)' },
+  // an outline for a theme's line border: a box shadow would replace the rewrap mark's (wrap.ts)
+  '.cm-activeLine': { backgroundColor: 'var(--ed-active-line, color-mix(in srgb, var(--accent, #2f6fde) 6%, transparent))', outline: '1px solid var(--ed-active-line-border, transparent)', outlineOffset: '-1px' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--ed-active-line, color-mix(in srgb, var(--accent, #2f6fde) 10%, transparent))', color: 'var(--ed-line-number-active, var(--muted, #6b6b70))' },
+  '.cm-content': { caretColor: 'var(--ed-cursor, var(--fg, #1c1c1e))' },
   // CodeMirror's own tooltips (completion) and panels (the find bar) in the app's colours: its
   // defaults are light whatever the appearance, under the editor's text colour, which in dark is light
-  '.cm-tooltip': { backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '5px', boxShadow: '0 4px 14px rgba(0, 0, 0, 0.18)', overflow: 'hidden' },
-  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent, #2f6fde)', color: '#fff' },
-  '.cm-panels': { backgroundColor: 'var(--bg, #f5f5f4)', color: 'var(--fg, #1c1c1e)' },
+  '.cm-tooltip': { backgroundColor: 'var(--ed-tooltip, var(--bg-pane, #fff))', color: 'var(--ed-tooltip-fg, var(--fg, #1c1c1e))', border: '1px solid var(--ed-tooltip-border, var(--line, #d4d4d1))', borderRadius: '5px', boxShadow: '0 4px 14px var(--shadow, rgba(0, 0, 0, 0.18))', overflow: 'hidden' },
+  '.cm-tooltip.cm-tooltip-autocomplete': { backgroundColor: 'var(--ed-completion, var(--bg-pane, #fff))', color: 'var(--ed-completion-fg, var(--fg, #1c1c1e))', borderColor: 'var(--ed-completion-border, var(--line, #d4d4d1))' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--ed-list-selection, var(--accent, #2f6fde))', color: 'var(--ed-list-selection-fg, #fff)' },
+  '.cm-panels': { backgroundColor: 'var(--ed-panel, var(--bg, #f5f5f4))', color: 'var(--ed-panel-fg, var(--fg, #1c1c1e))' },
   '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--line, #d4d4d1)' },
   '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--line, #d4d4d1)' },
-  '.cm-textfield': { backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
-  '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
-  '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 18%, var(--bg-pane, #fff))' },
+  '.cm-textfield': { backgroundColor: 'var(--ed-input, var(--bg-pane, #fff))', color: 'var(--ed-input-fg, var(--fg, #1c1c1e))', border: '1px solid var(--ed-input-border, var(--line, #d4d4d1))', borderRadius: '4px' },
+  '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--ed-button, var(--bg-pane, #fff))', color: 'var(--ed-button-fg, var(--fg, #1c1c1e))', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
+  '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--ed-button-active, color-mix(in srgb, var(--accent, #2f6fde) 18%, var(--bg-pane, #fff)))' },
 });
 
 /** A TeX file's language extensions. */
@@ -193,6 +195,9 @@ export function texLanguage(language: 'latex' | 'context'): Extension {
 /** Every extension of a buffer's state. */
 export function editorExtensions(o: EditorOptions): Extension {
   return [
+    // first: dark when the window is (the TeX colours for dark, CodeMirror's dark cursor and
+    // selection), and a colour theme's colours over CodeMirror's own (appearance.ts)
+    followAppearance(),
     keymapCompartment.of(keymapExtension(o.keymap)),
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -229,8 +234,6 @@ export function editorExtensions(o: EditorOptions): Extension {
     baseKeymapCompartment.of(baseKeymap(o.released, o.tabReindents ?? true)),
     themeCompartment.of(fontTheme(o.fontSize, o.fontFamily)),
     baseTheme,
-    // dark when the window is: the TeX colours for dark, CodeMirror's dark cursor and selection (appearance.ts)
-    followAppearance(),
   ];
 }
 
@@ -242,6 +245,7 @@ export function editorExtensions(o: EditorOptions): Extension {
  */
 export function readOnlyExtensions(o: { language: EditorLanguage; keymap: KeymapName; fontSize: number; fontFamily?: string; released?: readonly string[] }): Extension {
   return [
+    followAppearance(),
     EditorState.readOnly.of(true),
     EditorState.changeFilter.of(() => false),
     keymapCompartment.of(keymapExtension(o.keymap)),
@@ -262,6 +266,5 @@ export function readOnlyExtensions(o: { language: EditorLanguage; keymap: Keymap
     baseKeymapCompartment.of(baseKeymap(o.released ?? [], false)),
     themeCompartment.of(fontTheme(o.fontSize, o.fontFamily ?? '')),
     baseTheme,
-    followAppearance(),
   ];
 }

@@ -202,8 +202,15 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     label: 'Appearance',
     choices: { system: 'Follow the system', light: 'Light', dark: 'Dark' },
     values: '`"system"`, `"light"`, `"dark"`',
-    what: 'The colours of the windows: the system’s choice, or always light or dark. [[View → Appearance]] sets it.',
+    what: 'The colours of the windows: the system’s choice, or always light or dark. [[View → Appearance]] sets it. A colour theme in use decides light or dark itself (`ui.colorTheme`).',
     check: { oneOf: ['system', 'light', 'dark'] },
+  },
+  {
+    path: 'ui.colorTheme',
+    label: 'Colour theme',
+    values: 'the ID of an installed theme, such as `"dracula-theme.theme-dracula/dracula-theme"`, or `""`; at most 200 characters of a–z, 0–9, `.`, `_`, `-` and `/`',
+    what: 'The VS Code colour theme in use ([Colour themes](#colour-themes)). While it is in use its own light or dark counts, not `ui.theme`. Empty, or the ID of a theme that is not installed: TeXforge’s own colours. [[View → Appearance]] and the Themes part of the Settings window set it.',
+    check: { text: true, maxLength: 200, refuses: 'A ;{}<>"\\', sample: 'dracula-theme.theme-dracula/dracula-theme' },
   },
   {
     path: 'ui.toolbar',

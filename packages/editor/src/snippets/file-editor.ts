@@ -12,6 +12,7 @@ import { tags as t } from '@lezer/highlight';
 import { parseSnippetFile } from './file.ts';
 import { SnippetLibrary } from './library.ts';
 import type { SourceKind } from './file.ts';
+import { syn } from '../theme-colors.ts';
 
 interface State {
   /** Inside a snippet's body, a command's or a global block's code, or neither. */
@@ -74,24 +75,24 @@ const snippetLanguage = StreamLanguage.define<State>({
 });
 
 const snippetHighlight = HighlightStyle.define([
-  { tag: t.keyword, color: 'var(--accent, #2f6fde)', fontWeight: '600' },
-  { tag: t.comment, color: 'var(--muted, #6b6b70)', fontStyle: 'italic' },
-  { tag: t.string, color: '#2e7d32' },
-  { tag: t.atom, color: '#8a6d00', fontWeight: '600' },
-  { tag: t.meta, color: '#7b3fb0' },
-  { tag: t.typeName, color: '#a0522d' },
-  { tag: t.variableName, color: 'var(--fg, #1c1c1e)', fontWeight: '600' },
+  { tag: t.keyword, ...syn('keyword', 'var(--accent, #2f6fde)', { weight: '600' }) },
+  { tag: t.comment, ...syn('comment', 'var(--muted, #6b6b70)', { style: 'italic' }) },
+  { tag: t.string, ...syn('string', '#2e7d32') },
+  { tag: t.atom, ...syn('constant', '#8a6d00', { weight: '600' }) },
+  { tag: t.meta, ...syn('embedded', '#7b3fb0') },
+  { tag: t.typeName, ...syn('command', '#a0522d') },
+  { tag: t.variableName, ...syn('variable', 'var(--fg, #1c1c1e)', { weight: '600' }) },
 ], { themeType: 'light' });
 
 /** The same in the dark appearance (the page's editor follows it, appearance.ts), in the TeX colours' dark tones. */
 const snippetHighlightDark = HighlightStyle.define([
-  { tag: t.keyword, color: 'var(--accent, #6ea0ff)', fontWeight: '600' },
-  { tag: t.comment, color: 'var(--muted, #9a9aa0)', fontStyle: 'italic' },
-  { tag: t.string, color: '#7ee787' },
-  { tag: t.atom, color: '#e3b341', fontWeight: '600' },
-  { tag: t.meta, color: '#d2a8ff' },
-  { tag: t.typeName, color: '#ffa657' },
-  { tag: t.variableName, color: 'var(--fg, #e6e6e6)', fontWeight: '600' },
+  { tag: t.keyword, ...syn('keyword', 'var(--accent, #6ea0ff)', { weight: '600' }) },
+  { tag: t.comment, ...syn('comment', 'var(--muted, #9a9aa0)', { style: 'italic' }) },
+  { tag: t.string, ...syn('string', '#7ee787') },
+  { tag: t.atom, ...syn('constant', '#e3b341', { weight: '600' }) },
+  { tag: t.meta, ...syn('embedded', '#d2a8ff') },
+  { tag: t.typeName, ...syn('command', '#ffa657') },
+  { tag: t.variableName, ...syn('variable', 'var(--fg, #e6e6e6)', { weight: '600' }) },
 ], { themeType: 'dark' });
 
 /** The problems of a snippet file as the editor marks them. */

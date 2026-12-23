@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { SETTINGS_DOC } from '../src/help/settings-doc.ts';
-import { checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
+import { applySetting, checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
 import { defaultUserSettings, settingsToWrite, UserSettingsStore } from '../src/main/settings.ts';
 import type { FormField } from '../src/shared/settings-window-api.ts';
 
@@ -118,6 +118,22 @@ describe('the Settings window’s form', () => {
     expect(checkSetting('bib.keyPatternTwoAuthors', '')).toEqual({ ok: true, value: '' });
     expect(checkSetting('bib.keyPattern', '%A %y')).toEqual({ ok: false, message: 'A key cannot hold a space.' });
     expect(checkSetting('bib.keyPatternManyAuthors', '%A/%e:%y')).toEqual({ ok: false, message: '%e is not a variable. The variables are %a, %A, %b, %B, %c, %C, %n, %N, %y, %t or %T.' });
+  });
+
+  it('leaves the colour theme to the Themes part; choosing light, dark or the system’s ends it, as the menu does', () => {
+    expect(settingFields().map((f) => f.id)).not.toContain('ui.colorTheme');
+    expect(checkSetting('ui.colorTheme', 'file/night')).toEqual({ ok: false, message: 'This setting is not changed here.' });
+    const s = defaultUserSettings();
+    s.ui.colorTheme = 'file/night';
+    applySetting(s, 'editor.fontSize', 15);
+    expect(s.ui.colorTheme).toBe('file/night');
+    applySetting(s, 'ui.theme', 'dark');
+    expect(s.ui).toMatchObject({ theme: 'dark', colorTheme: '' });
+    // the Appearance setting says when a theme decides light or dark
+    const appearance = (name?: string): FormField => fieldsOf(settingsForm(s, name ? { themeInUse: name } : {})).find((f) => f.id === 'ui.theme')!;
+    expect(appearance().notice).toBeUndefined();
+    expect(appearance('Dracula Theme').notice).toBe('The colour theme “Dracula Theme” is in use and decides light or dark. Choosing another value here stops using it.');
+    expect(appearance('Dracula Theme').value).toBe('dark');
   });
 
   it('refuses what the window does not show', () => {

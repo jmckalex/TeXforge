@@ -639,9 +639,26 @@ brings the TeX colours for dark (`texHighlightStyleDark`, `latex.ts`;
 app's dark selection and search matches (a `baseTheme` with `&dark` rules,
 since CodeMirror's are darker than the pane or cyan and magenta). The
 Snippets page's editor has it too, with dark colours for snippet files
-(`snippets/file-editor.ts`). Minted colours are separate (`light-dark()`,
-docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4, Appearance: a
-keyword's colour follows View → Appearance).
+(`snippets/file-editor.ts`). Minted colours are chosen by CSS `light-dark()`
+(`code.ts`, docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4,
+Appearance: a keyword's colour follows View → Appearance).
+
+**Colour themes** (2026-12-22). A VS Code colour theme is a set of values for
+custom properties on the window's root (`app/src/shared/color-theme.ts`; main
+puts them in every window as a style sheet, and sets `data-theme` to the
+theme's kind). So every colour of the editor reads a property, with the colour
+it has without a theme as the fall-back: `--syn-<role>`, with `-style` and
+`-weight`, for the syntax (`syn()`, `theme-colors.ts`; minted listings too,
+by their Pygments token class) and `--ed-<part>` for the rest. What
+CodeMirror and its packages colour themselves is repeated in `themeColors`
+(`theme-colors.ts`) with their defaults as fall-backs; those rules have the
+packages' own selectors, so `followAppearance()`, which includes them, comes
+first in a state's extensions. CodeMirror's lint squiggles and gutter marks
+are pictures with their colours inside: while a theme is in use
+(`@container style(--ed-themed: 1)`) they are drawn with a wavy underline and
+plain shapes instead. The typeset pages keep Paper and Night. A new colour in
+a window or in the editor takes a property and a value for it in the
+conversion: `app/test/color-theme.test.ts` fails without them.
 
 **Long lines on screen** (2026-12-19; `editor/src/soft-wrap.ts`; one wrap
 mode for 0.7.2). In every mode a line longer than the pane is shown on several

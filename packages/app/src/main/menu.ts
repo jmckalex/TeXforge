@@ -19,12 +19,14 @@
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 
 import type { AutosaveMode, MenuCommand, ThemeChoice, WrapMode } from '../shared/api.ts';
+import { THEMES_SECTION } from '../shared/settings-window-api.ts';
 import type { CoreHost } from './core-host.ts';
 import { onRegistryMenuChanged, registryMenu, type RegistryMenu } from './registry-menu.ts';
 import { onScriptMenuChanged, scriptMenuState } from './snippets.ts';
 import type { UserSettingsStore } from './settings.ts';
 import { openSettingsFile } from './settings-window.ts';
 import { readOnlyShown } from './tex-files.ts';
+import type { ThemeStore } from './themes/store.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface MenuContext {
@@ -36,8 +38,10 @@ export interface MenuContext {
   settings?: UserSettingsStore;
   /** Check for Updates… (updates.ts). Absent: the item is left out. */
   checkForUpdates?: (win: BrowserWindow | null) => void;
-  /** Settings…: the Settings window (settings-window.ts). Absent: Settings… opens settings.json itself. */
-  openSettings?: () => void;
+  /** Settings…: the Settings window (settings-window.ts), at a part of it if given. Absent: Settings… opens settings.json itself. */
+  openSettings?: (section?: string) => void;
+  /** The installed VS Code colour themes (main/themes/): View → Appearance lists them, and follows them. */
+  themes?: Pick<ThemeStore, 'list' | 'onChange'> | null;
   /** Project Settings… with the focus on one setting (Project → Wrap → Fill Column…). Absent: the item is left out. */
   openProjectSettings?: (record: WindowRecord, focus: string) => void;
   /**
@@ -62,6 +66,7 @@ export function installMenu(ctx: MenuContext): void {
   ctx.windows.onChanged(queue);
   onRegistryMenuChanged(queue);
   onScriptMenuChanged(queue);
+  ctx.themes?.onChange(queue);
   set();
 }
 
@@ -98,7 +103,16 @@ export function buildMenu(ctx: MenuContext): Menu {
     checked: current === value,
     click: (_item, win) => apply(value, win),
   });
-  const setTheme = (theme: ThemeChoice) => void settings?.update((x) => (x.ui.theme = theme));
+  const setTheme = (theme: ThemeChoice) =>
+    void settings?.update((x) => {
+      x.ui.theme = theme;
+      x.ui.colorTheme = ''; // light, dark or the system's: TeXforge's own colours
+    });
+  // View → Appearance is one choice: the colour theme in use, if installed, else ui.theme
+  const themes = ctx.themes?.list() ?? [];
+  const colorTheme = themes.find((t) => t.id === s?.ui.colorTheme)?.id;
+  const uiTheme = colorTheme === undefined ? s?.ui.theme : undefined;
+  const setColorTheme = (id: string) => void settings?.update((x) => (x.ui.colorTheme = id));
   const setAutosave = (mode: AutosaveMode) => void settings?.update((x) => (x.editor.autosave = mode));
   // the wrap mode in force in the focused window: its project's [wrap] mode ("off" read as soft), else the user's
   const table = focused?.project?.wrap.table ?? {};
@@ -240,9 +254,13 @@ export function buildMenu(ctx: MenuContext): Menu {
           id: 'appearance',
           label: 'Appearance',
           submenu: [
-            radio('theme-system', 'Follow the System', 'system', s?.ui.theme, setTheme),
-            radio('theme-light', 'Light', 'light', s?.ui.theme, setTheme),
-            radio('theme-dark', 'Dark', 'dark', s?.ui.theme, setTheme),
+            radio('theme-system', 'Follow the System', 'system', uiTheme, setTheme),
+            radio('theme-light', 'Light', 'light', uiTheme, setTheme),
+            radio('theme-dark', 'Dark', 'dark', uiTheme, setTheme),
+            // the installed colour themes, in the same radio group (no separator); & is a mnemonic off the Mac
+            ...themes.map((t) => radio(`color-theme:${t.id}`, mac ? t.name : t.name.replace(/&/g, '&&'), t.id, colorTheme, setColorTheme)),
+            { type: 'separator' as const },
+            { id: 'install-theme', label: 'Install VS Code Theme…', enabled: ctx.openSettings !== undefined, click: () => ctx.openSettings?.(THEMES_SECTION) },
           ],
         },
         {

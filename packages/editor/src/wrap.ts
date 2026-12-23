@@ -637,7 +637,7 @@ const rulerLayer = layer({
 });
 
 const rulerTheme = EditorView.baseTheme({
-  '.cm-tf-ruler': { borderLeft: '1px dashed rgba(127, 127, 127, 0.35)', pointerEvents: 'none' },
+  '.cm-tf-ruler': { borderLeft: '1px dashed var(--ed-ruler, rgba(127, 127, 127, 0.35))', pointerEvents: 'none' },
 });
 
 // ---------------------------------------------------------------- the extension

@@ -148,6 +148,7 @@ button {
   padding: 6px 10px;
   font-size: 12px;
   background: var(--bg-side);
+  color: var(--fg-side, var(--fg));
   border-left: 4px solid var(--accent);
 }
 
@@ -177,16 +178,17 @@ button {
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--bg-pane);
+  color: var(--fg);
   cursor: default;
 }
 
 /* the notice's default button: the accent's colours, at the notice buttons' size (not button.primary's) */
 .notice-action.primary {
   padding: 1px 10px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-button, var(--accent));
   border-radius: 4px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
   cursor: default;
 }
 
@@ -259,6 +261,7 @@ button {
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
+  color: var(--fg-side, var(--fg));
   border-right: 1px solid var(--line);
   min-width: 0;
 }
@@ -301,7 +304,7 @@ button {
 }
 
 .sb-tab[aria-selected='true'] {
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
   border-bottom-color: var(--accent);
 }
 
@@ -476,7 +479,7 @@ button {
   border-radius: 8px;
   font-size: 10px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg, #fff);
 }
 
 .problem .sev {
@@ -526,7 +529,7 @@ button {
 }
 
 .problem.lint .sev {
-  color: color-mix(in srgb, #5a5ad2 75%, var(--muted));
+  color: color-mix(in srgb, var(--lint, #5a5ad2) 75%, var(--muted));
 }
 
 .problem .problem-message,
@@ -876,8 +879,8 @@ button.primary {
   padding: 6px 16px;
   border: 0;
   border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
   cursor: pointer;
 }
 

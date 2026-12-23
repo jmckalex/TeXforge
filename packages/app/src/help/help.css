@@ -52,6 +52,7 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
+  color: var(--fg-side, var(--fg));
   border-right: 1px solid var(--line);
   font-size: 13px;
   min-height: 0;
@@ -93,7 +94,7 @@ body {
 .contents a,
 .results a {
   display: block;
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
   text-decoration: none;
   padding: 3px 14px;
   border-radius: 0;

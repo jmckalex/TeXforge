@@ -161,7 +161,7 @@ export function goToLineSupport(): readonly [ReturnType<typeof EditorView.baseTh
         color: 'var(--fg, #1c1c1e)',
         border: '1px solid var(--line, #d4d4d1)',
         borderRadius: '10px',
-        boxShadow: '0 16px 48px rgb(0 0 0 / 28%)',
+        boxShadow: '0 16px 48px var(--shadow, rgb(0 0 0 / 28%))',
         fontFamily: 'var(--ui, system-ui, sans-serif)',
         overflow: 'hidden',
       },

@@ -15,8 +15,8 @@ import type { Choice, FormControl, FormField, FormModel, FormSection, HelpPiece,
 import { keyPatternMessage, keyPatternNote } from './bib-key-settings.ts';
 import { defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
 
-/** Settings the window leaves out: changed elsewhere, or read by nothing yet. */
-export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice']);
+/** Settings the window leaves out: changed elsewhere (the colour theme in its Themes part), or read by nothing yet. */
+export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme']);
 
 /** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
 const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
@@ -142,6 +142,8 @@ const plain = (md: string): string => md.replace(/`([^`]*)`/g, '$1');
 export interface FormFacts {
   /** Bytes saved typesetting takes now (null: not known). */
   savedBytes?: number | null;
+  /** The name of the colour theme in use (main/themes/), if one is. */
+  themeInUse?: string | null;
 }
 
 /** `1.4 GB`, `230 MB`, for the window. */
@@ -158,7 +160,9 @@ export function settingsForm(s: Readonly<UserSettings>, facts: FormFacts = {}): 
     const { section, ...field } = f;
     const v = valueAt(s, f.id);
     const value = typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string' ? v : '';
-    sections.find((x) => x.id === section)!.fields.push({ ...field, value });
+    // a colour theme in use decides light or dark: Appearance says so (and choosing here ends it, applySetting)
+    const notice = f.id === 'ui.theme' && facts.themeInUse ? `The colour theme “${facts.themeInUse}” is in use and decides light or dark. Choosing another value here stops using it.` : null;
+    sections.find((x) => x.id === section)!.fields.push({ ...field, value, ...(notice ? { notice } : {}) });
   }
   // Saved typesetting: what it takes now, and the button that clears it.
   const saved = sections.find((x) => x.id === 'saved');
@@ -241,6 +245,8 @@ export function applySetting(s: UserSettings, id: string, value: unknown): void 
     o = o[k] as Obj;
   }
   o[parts.at(-1)!] = value;
+  // as View → Appearance does: choosing light, dark or the system's ends a colour theme
+  if (id === 'ui.theme') s.ui.colorTheme = '';
 }
 
 export type { SetResult };

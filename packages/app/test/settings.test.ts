@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { effectiveBuild, parseProjectToml } from '../src/main/project-settings.ts';
-import { applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, UserSettingsStore } from '../src/main/settings.ts';
+import { appearanceOf, applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, setColorThemeKinds, UserSettingsStore } from '../src/main/settings.ts';
 
 let dir: string;
 beforeEach(async () => {
@@ -287,6 +287,70 @@ describe('Tab re-indents', () => {
     const patched = defaultUserSettings();
     expect(applyRendererPatch(patched, { editor: { tabReindents: false } })).toEqual([]);
     expect(rendererView(patched).editor.tabReindents).toBe(false);
+  });
+});
+
+describe('the colour theme (ui.colorTheme)', () => {
+  // main/themes/apply.ts says which themes are installed, and their kinds
+  afterEach(() => setColorThemeKinds(() => null));
+
+  it('is empty by default, an ID of 200 characters at most, and listed in the file', async () => {
+    expect(defaultUserSettings().ui.colorTheme).toBe('');
+    for (const id of ['', 'dracula-theme.theme-dracula/dracula-theme-soft', 'file/my_theme.2', 'x'.repeat(200)]) {
+      const r = sanitizeUserSettings({ ui: { colorTheme: id } });
+      expect(r.problems, id).toEqual([]);
+      expect(r.settings.ui.colorTheme).toBe(id);
+    }
+    for (const bad of ['Dracula', 'a b', 'a;b', 'a"b', 'a\\b', 'x'.repeat(201), 7, null]) {
+      const r = sanitizeUserSettings({ ui: { colorTheme: bad } });
+      expect(r.problems, String(bad)).toEqual(['ui.colorTheme']);
+      expect(r.settings.ui.colorTheme).toBe('');
+    }
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).ui.colorTheme).toBe('');
+  });
+
+  it('keeps an ID that is not installed, and TeXforge on ui.theme', async () => {
+    await writeFile(path.join(dir, 'settings.json'), JSON.stringify({ version: 1, ui: { theme: 'light', colorTheme: 'file/gone' } }));
+    const s = await UserSettingsStore.load(dir);
+    setColorThemeKinds((id) => (id === 'file/here' ? 'dark' : null));
+    expect(appearanceOf(s.get())).toBe('light');
+    expect(rendererView(s.get()).ui.theme).toBe('light');
+    await s.update((x) => (x.editor.fontSize = 14));
+    expect(JSON.parse(await readFile(s.file, 'utf8')).ui.colorTheme).toBe('file/gone');
+  });
+
+  it('gives the windows the theme’s light or dark, and not its ID; without a theme, ui.theme', () => {
+    const s = defaultUserSettings();
+    setColorThemeKinds((id) => (id === 'file/night' ? 'dark' : id === 'file/day' ? 'light' : null));
+    for (const theme of ['system', 'light', 'dark'] as const) {
+      s.ui.theme = theme;
+      s.ui.colorTheme = '';
+      expect(appearanceOf(s)).toBe(theme);
+      expect(rendererView(s).ui.theme).toBe(theme);
+      s.ui.colorTheme = 'file/night';
+      expect(appearanceOf(s)).toBe('dark');
+      expect(rendererView(s).ui.theme).toBe('dark');
+      s.ui.colorTheme = 'file/day';
+      expect(rendererView(s).ui.theme).toBe('light');
+    }
+    expect('colorTheme' in rendererView(s).ui).toBe(false);
+    expect(s.ui.theme, 'the setting itself is not changed').toBe('dark');
+  });
+
+  it('lets a window change neither the colour theme nor, while one is in use, ui.theme', () => {
+    const s = defaultUserSettings();
+    setColorThemeKinds((id) => (id === 'file/night' ? 'dark' : null));
+    s.ui.colorTheme = 'file/night';
+    // a window saves the `ui` it was given, the theme's kind as ui.theme (renderer/shell.ts)
+    expect(applyRendererPatch(s, { ui: { ...rendererView(s).ui, split: 0.3 } })).toEqual([]);
+    expect(s.ui).toMatchObject({ theme: 'system', colorTheme: 'file/night', split: 0.3 });
+    applyRendererPatch(s, { ui: { colorTheme: 'file/other' } } as never);
+    expect(s.ui.colorTheme).toBe('file/night');
+    s.ui.colorTheme = '';
+    applyRendererPatch(s, { ui: { theme: 'dark' } });
+    expect(s.ui.theme).toBe('dark');
   });
 });
 

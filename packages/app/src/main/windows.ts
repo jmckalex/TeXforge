@@ -23,7 +23,8 @@ import { loadProject } from './project.ts';
 import { isTexSource } from '../shared/standalone.ts';
 import { PROJECT_FILE, setWrapModeInToml } from './project-settings.ts';
 import { TomlEditRefused } from './toml-edit.ts';
-import { rendererView, type UserSettings, type UserSettingsStore } from './settings.ts';
+import { appearanceOf, rendererView, type UserSettings, type UserSettingsStore } from './settings.ts';
+import type { ThemeStore } from './themes/store.ts';
 import { ProjectWatcher } from './watch.ts';
 import { ask, pickOpen, pickSave } from './prompt.ts';
 import { askToAllowPrograms, programGrants } from './programs.ts';
@@ -55,6 +56,8 @@ export interface WindowManagerOptions {
   grants?: GrantStore;
   /** Files outside each project it may read (outside.ts); by default beside the user settings file. */
   outside?: OutsideGrants;
+  /** The colour themes (main/themes/): one installed or removed may change the windows' light or dark. */
+  themes?: Pick<ThemeStore, 'onChange'> | null;
 }
 
 export class WindowManager {
@@ -109,6 +112,12 @@ export class WindowManager {
       this.broadcast('settings', rendererView(s));
       this.#emitChanged();
     });
+    // a colour theme installed or removed: the one in use may be gone now, or there at last
+    options.themes?.onChange(() => {
+      const s = options.settings.get();
+      this.#applyTheme(s);
+      this.broadcast('settings', rendererView(s));
+    });
     options.settings.watch();
   }
 
@@ -126,8 +135,9 @@ export class WindowManager {
   }
 
   #applyTheme(s: Readonly<UserSettings>): void {
-    // Chromium's prefers-color-scheme follows this, so the stylesheets need nothing else.
-    nativeTheme.themeSource = s.ui.theme;
+    // Chromium's prefers-color-scheme follows this, so the stylesheets need nothing else. While a
+    // colour theme is in use, its light or dark stands for ui.theme.
+    nativeTheme.themeSource = appearanceOf(s);
   }
 
   all(): WindowRecord[] {

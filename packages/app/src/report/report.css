@@ -133,7 +133,7 @@ button {
 }
 /* the light appearance's blue in both: white text on the dark appearance's lighter blue is faint */
 button.primary {
-  background: #2f6fde;
-  border-color: #2f6fde;
-  color: #ffffff;
+  background: var(--accent-button, #2f6fde);
+  border-color: var(--accent-button, #2f6fde);
+  color: var(--accent-button-fg, #ffffff);
 }

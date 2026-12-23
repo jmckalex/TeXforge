@@ -13,8 +13,9 @@ import path from 'node:path';
 import type { FileId } from '@texforge/protocol';
 import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
 import { parseWarningList } from '@texforge/editor/lint';
-import { SIDEBAR_WIDTH, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab } from '../shared/api.ts';
+import { SIDEBAR_WIDTH, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
+import type { ThemeKind } from '../shared/color-theme.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
 import { atomicWrite } from './files.ts';
 
@@ -41,6 +42,13 @@ export interface UserBibSettings extends BibSettings {
 
 export interface UserSettings extends RendererSettings {
   version: 1;
+  /**
+   * The windows' `ui`, with one setting that only main reads: `colorTheme`, the ID of the VS Code
+   * colour theme in use (main/themes/), '' for none. While that theme is installed, its light or
+   * dark stands for `theme` (`appearanceOf`). A window's settings patch cannot set it
+   * (`mergeRenderer` leaves it out), and it is not sent to the windows (`rendererView`).
+   */
+  ui: RendererSettings['ui'] & { colorTheme: string };
   tree: { choice: 'auto' | 'texlive' | 'builtin' };
   window: { width: number; height: number; x?: number; y?: number; maximized: boolean };
   /** Project roots, most recent first. */
@@ -90,6 +98,8 @@ export interface UserSettings extends RendererSettings {
 }
 
 export const SETTINGS_FILE = 'settings.json';
+/** A colour theme's ID, characters at most: lower case, made of a-z 0-9 . _ - and /. */
+export const COLOR_THEME_ID_MAX = 200;
 /** Saved typesetting's room, MB: 2 GB by default. */
 export const SAVED_TYPESETTING_MB = { min: 256, max: 102_400, default: 2048 } as const;
 const MAX_RECENT = 12;
@@ -115,7 +125,7 @@ export function defaultUserSettings(): UserSettings {
     },
     // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
     // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
-    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', toolbar: true, gitMarks: true },
+    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', colorTheme: '', toolbar: true, gitMarks: true },
     keys: {},
     // snippets.enabled: off until the user turns it on (Settings → Snippets and Scripts): text that
     // changes as it is typed surprises someone who does not know snippets
@@ -269,6 +279,11 @@ function fontFamily(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 200 && !/[;{}<>\\]/.test(v);
 }
 
+/** The characters of a colour theme's ID ('' is none). Whether it is installed is the theme store's to say. */
+function colorThemeId(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= COLOR_THEME_ID_MAX && /^[a-z0-9._/-]*$/.test(v);
+}
+
 /** Defaults overlaid with every valid field of `raw`; invalid fields are named in `problems`. */
 export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; problems: string[] } {
   const s = defaultUserSettings();
@@ -295,6 +310,8 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   if (isObj(rb) && rb.treatLinkedAsProject !== undefined) {
     typeof rb.treatLinkedAsProject === 'boolean' ? (s.bib = { ...s.bib, treatLinkedAsProject: rb.treatLinkedAsProject }) : problems.push('bib.treatLinkedAsProject');
   }
+  const ru = raw.ui;
+  if (isObj(ru) && ru.colorTheme !== undefined) colorThemeId(ru.colorTheme) ? (s.ui.colorTheme = ru.colorTheme) : problems.push('ui.colorTheme');
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
   const st = raw.savedTypesetting;
@@ -343,15 +360,42 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   return { settings: s, problems };
 }
 
+// ---------------------------------------------------------------- light or dark
+
+/** The kind of an installed colour theme, by ID (main/themes/apply.ts, once the themes are loaded). */
+let colorThemeKind: (id: string) => ThemeKind | null = () => null;
+
+export function setColorThemeKinds(kind: (id: string) => ThemeKind | null): void {
+  colorThemeKind = kind;
+}
+
+/** The kind of the colour theme in use; null when none is chosen, or the one chosen is not installed. */
+function kindInUse(s: Readonly<UserSettings>): ThemeKind | null {
+  return s.ui.colorTheme ? colorThemeKind(s.ui.colorTheme) : null;
+}
+
+/** Light, dark or the system's choice, for the windows: the colour theme's kind while one is in use, else `ui.theme`. */
+export function appearanceOf(s: Readonly<UserSettings>): ThemeChoice {
+  return kindInUse(s) ?? s.ui.theme;
+}
+
+// ---------------------------------------------------------------- the windows' part
+
 /** Apply a patch from the renderer: only the renderer-visible fields, only valid values. */
 export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererSettings>): string[] {
   const problems: string[] = [];
+  const theme = s.ui.theme;
   mergeRenderer(s, patch, problems);
+  // While a colour theme is in use, a window has its kind as `ui.theme` (rendererView) and saves it
+  // back with its other `ui` settings: it is not the user's choice, which stays.
+  if (kindInUse(s) !== null) s.ui.theme = theme;
   return problems;
 }
 
+/** What a window is given: `ui.theme` is what it puts in `data-theme`, so the theme's kind while one is in use. */
 export function rendererView(s: UserSettings): RendererSettings {
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}) };
+  const { colorTheme: _main, ...ui } = s.ui;
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...ui, theme: appearanceOf(s) }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}) };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */

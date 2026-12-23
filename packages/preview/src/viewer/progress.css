@@ -15,7 +15,7 @@
   /* a little above the middle, where the eye looks first */
   padding: 24px 24px 12%;
   background: var(--bg-side, #ececea);
-  color: var(--fg, #1c1c1e);
+  color: var(--fg-side, var(--fg, #1c1c1e));
   font: 13px/1.45 var(--ui, system-ui, sans-serif);
   user-select: none;
   cursor: default;

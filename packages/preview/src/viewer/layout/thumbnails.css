@@ -47,7 +47,7 @@
 
 .tfv-thumb.current {
   border-color: var(--accent, #2f6fde);
-  color: var(--fg, #1c1c1e);
+  color: var(--fg-side, var(--fg, #1c1c1e));
 }
 
 .tfv-thumb-frame {

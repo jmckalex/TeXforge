@@ -218,6 +218,21 @@ to do more than typeset.
   as for a DOI whose registry gives no BibTeX, ends it with a message), the
   answer is cut at 1 MiB, 20 s is a timeout, at most three at once. Headless
   the seam `texforgeLookupSeam` answers, or it is offline.
+  *As built (2026-12-22), VS Code colour themes* (§5): only when the user
+  searches the VS Code Marketplace in the Settings window's Themes part, or
+  presses Install there. A search is one POST of the words typed to
+  `https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery`;
+  an install is that POST with the extension's ID, then a GET of the package's
+  address from the answer, on `gallerycdn.vsassets.io` (both run by
+  Microsoft). User-Agent `TeXforge/<version>`, Accept-Language `en`, no
+  cookies, cache or referrer, from an in-memory session of its own
+  (`texforge-marketplace`) whose `webRequest` lock allows HTTPS to those hosts
+  only (and their subdomains for the packages), POST only to the query's
+  address (`main/themes/marketplace-rules.ts`). Redirects are followed by hand
+  (at most four, each checked), a search's answer is cut at 4 MiB and a
+  package at 40 MiB, 20 s is a timeout. Headless the seam
+  `texforgeMarketplaceSeam` answers, or it is offline. The window's page asks
+  main and never touches the network.
 
 As built (M6):
 
@@ -787,7 +802,9 @@ As built (M6):
 - Command palette. Menus native on each platform.
 - Themes: light and dark for the interface, the editor's colours with it
   (docs/09 §7); the preview has its own choice (paper white, or inverted for
-  night work, applied as a filter on the bitmaps).
+  night work, applied as a filter on the bitmaps). A VS Code colour theme can
+  give the interface and the editor its colours instead (*Colour themes*,
+  below).
 
 The interface is plain web components or a small framework at the builder's
 choice (Solid, Preact or Lit; not a heavy one). The editor and the preview
@@ -877,7 +894,48 @@ As built (app beta), what the shell joins up:
   from Scratch, Follow Cursor, zoom, Find in each pane, Show in Preview
   (forward search), Rewrap Paragraph, the project's wrap mode, light / dark /
   system appearance (`ui.theme`, applied through the root's `data-theme` and
-  `nativeTheme`), About.
+  `nativeTheme`) or a colour theme, About.
+
+**Colour themes (2026-12-22).** A VS Code colour theme gives TeXforge's
+windows and source editor their colours; the typeset pages keep Paper and
+Night.
+
+- A theme is a set of values for the stylesheets' custom properties, which
+  every colour in the windows and the editor reads
+  (`shared/color-theme.ts`: the conversion from VS Code's `colors` and
+  `tokenColors`, and `colorThemeCss`).
+- **The installed themes** are one JSON file each in `themes/` beside
+  `settings.json` (`main/themes/store.ts`). Their IDs are
+  `<publisher>.<extension>/<label as a slug>`, or `file/<name>` for a theme
+  read from a file.
+- **The setting** `ui.colorTheme` holds the ID of the theme in use, or `""`.
+  It is main's alone: not sent to the windows and not changed by their
+  patches. An ID that is not installed leaves TeXforge on `ui.theme` and stays
+  in the file. While a theme is in use, its kind (light or dark) stands for
+  `ui.theme` (`settings.ts` `appearanceOf`): in `nativeTheme.themeSource`, and
+  in the `ui.theme` the windows put in `data-theme`.
+- **Main applies it** (`main/themes/apply.ts`): the theme's stylesheet goes
+  into every page under `texforge://app` with `webContents.insertCSS` (author
+  origin) at each `dom-ready`, and is replaced when the theme changes (the
+  setting, settings.json edited by hand included, or the store). Pages and
+  preloads have no code for applying a theme. Every window takes the theme's
+  background.
+- **View → Appearance** has Follow the System, Light and Dark, each of which
+  clears `ui.colorTheme`, then a radio item for each installed theme and
+  *Install VS Code Theme…*, which opens the Settings window at its Themes
+  part. The menu follows the store.
+- **The Themes part** of the Settings window is a section of its own after
+  Window (`src/settings/themes-part.ts`; what it shows, without a page, in
+  `themes-model.ts`). Its calls go through the window's preload to
+  `main/settings-window.ts`, which answers only its page and checks every
+  argument: the installed themes, each with Use and Remove (removing the one
+  in use clears the setting); a search of the VS Code Marketplace (300 ms
+  after the typing stops, or Return; answers kept five minutes), with
+  Install; and Install from File… (main's dialog, `prompt.ts`; `.vsix`,
+  `.json`, `.jsonc`). A new theme is used at once, the first of an
+  extension's several. The Marketplace's words are drawn as text. A theme
+  store that cannot be loaded does not keep TeXforge from starting; the part
+  says so. MCP mode loads none of this.
 
 ### 5a. Commands, keys, the Insert menu and the toolbar
 
@@ -1707,6 +1765,7 @@ remove).
 | CodeMirror 6, Electron, the npm dependencies | MIT, BSD, Apache-2.0 |
 | Material Icon Theme's file icons (the side bar; `packages/app/vendor/material-icons/LICENSE`) | MIT |
 | The file-icon lookup and table, from the owner's Clew | GPL-3.0-or-later |
+| VS Code colour themes: the conversion, the Marketplace query and the Themes part's behaviour, adapted from Hermes Agent's desktop app (Nous Research; the notice is in each file's header) | MIT |
 | The TeX tree | per package: LPPL, GPL, OFL, public domain, others |
 
 The owner chose an open-source, GPL-compatible licence. With MuPDF linked

@@ -1,13 +1,15 @@
 /**
  * The Settings window's page (TeXforge → Settings…; main/settings-window.ts): the user's settings
  * as a form (form.ts), which main makes from the settings themselves, one section at a time, chosen
- * in the side bar. A change applies at once; Open settings.json opens the file itself.
+ * in the side bar, with the Themes part (themes-part.ts) among them. A change applies at once; Open
+ * settings.json opens the file itself.
  */
 
 import './settings.css';
 
-import type { SettingsWindowApi } from '../shared/settings-window-api.ts';
+import { THEMES_SECTION, type SettingsWindowApi } from '../shared/settings-window-api.ts';
 import { closeOnCommandW, h, SettingsForm } from './form.ts';
+import { themesPart } from './themes-part.ts';
 
 declare global {
   interface Window {
@@ -19,7 +21,18 @@ const api = window.settingsWindow;
 const root = document.getElementById('root')!;
 const main = h('main', { 'data-testid': 'settings-form' });
 const sidebar = h('nav', { class: 'sidebar', 'data-testid': 'settings-sections' });
-const form = new SettingsForm(main, { set: (id, v) => api.set(id, v), openHelp: (a) => api.openHelp(a), action: (id) => api.action(id) }, { sidebar, onSection: (id) => api.section(id) });
+const themes = themesPart(api);
+const form = new SettingsForm(
+  main,
+  { set: (id, v) => api.set(id, v), openHelp: (a) => api.openHelp(a), action: (id) => api.action(id) },
+  { sidebar, onSection: (id) => api.section(id), extra: [{ id: THEMES_SECTION, title: 'Themes', after: 'window', content: themes.element }] },
+);
+
+/** Show the section the window was asked for, the keyboard in it. */
+function asked(section: string): void {
+  form.show(section);
+  if (section === THEMES_SECTION) themes.focus();
+}
 
 root.classList.add('with-sidebar');
 root.append(
@@ -46,9 +59,11 @@ root.append(
 
 closeOnCommandW(() => api.close());
 api.onModel((m) => form.render(m));
+api.onShow(asked);
 void api.state().then((s) => {
   document.documentElement.dataset.platform = s.mac ? 'mac' : 'other';
   form.render(s.model, { section: s.section });
   root.dataset.ready = '';
-  form.entry()?.focus();
+  if (s.asked) asked(s.asked);
+  else form.entry()?.focus();
 });

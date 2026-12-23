@@ -224,7 +224,7 @@ const changeTheme = EditorView.baseTheme({
   '.cm-tf-change-deleted-below, .cm-tf-change-deleted-above': { left: '-1px', width: '5px', height: '0', borderLeft: '5px solid var(--tf-git-deleted, #d73a49)', borderTop: '3px solid transparent', borderBottom: '3px solid transparent', boxSizing: 'border-box' },
   '.cm-tf-change-deleted-below': { top: 'auto', bottom: '-3px' },
   '.cm-tf-change-deleted-above': { top: '-3px' },
-  '.cm-tf-hunk': { padding: '6px 8px', maxWidth: '640px', font: '12px/1.4 var(--ui, system-ui, sans-serif)', background: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px', boxShadow: '0 2px 8px rgba(0,0,0,.15)' },
+  '.cm-tf-hunk': { padding: '6px 8px', maxWidth: '640px', font: '12px/1.4 var(--ui, system-ui, sans-serif)', background: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px', boxShadow: '0 2px 8px var(--shadow, rgba(0,0,0,.15))' },
   '.cm-tf-hunk-head': { color: 'var(--muted, #6b6b70)', marginBottom: '4px' },
   '.cm-tf-hunk-old': { margin: '0 0 6px', padding: '4px 6px', maxHeight: '240px', overflow: 'auto', font: '12px/1.4 var(--mono, ui-monospace, monospace)', whiteSpace: 'pre', borderLeft: '3px solid var(--tf-git-deleted, #d73a49)', background: 'color-mix(in srgb, var(--tf-git-deleted, #d73a49) 8%, transparent)' },
   '.cm-tf-hunk-buttons': { display: 'flex', gap: '6px' },

@@ -16,7 +16,7 @@
  */
 
 import type { FormAction, FormField, FormModel, FormSection, HelpPiece, SetResult } from '../shared/settings-window-api.ts';
-import { chooseSection, sectionMarks, sectionOf, stepSection } from './sections.ts';
+import { chooseSection, sectionMarks, sectionOf, stepSection, withExtraSections } from './sections.ts';
 
 export interface FormHost {
   set(id: string, value: unknown): Promise<SetResult>;
@@ -25,11 +25,22 @@ export interface FormHost {
   action?(id: string): Promise<void>;
 }
 
+/** A section of the page's own beside the form's, with a side bar (the Themes part). */
+export interface ExtraSection {
+  id: string;
+  title: string;
+  /** The form's section it comes after. */
+  after: string;
+  /** Its content, made once: kept as it is while the form is drawn again. */
+  content: HTMLElement;
+}
+
 export interface FormOptions {
   /** One section at a time, chosen in this element: filled with a tab for each section's title. */
   sidebar?: HTMLElement;
   /** The section shown changed (to `id`): main remembers it while the app runs. */
   onSection?(id: string): void;
+  extra?: ExtraSection[];
 }
 
 export interface RenderOptions {
@@ -127,10 +138,12 @@ export class SettingsForm {
       const active = document.activeElement as HTMLElement | null;
       const focused = active?.dataset?.setting;
       const onTab = active !== null && this.#options.sidebar?.contains(active) === true;
+      const inExtra = active !== null && this.#options.extra?.some((x) => x.content.contains(active)) === true;
       this.#build(model, disabled, options.section);
       this.#shape = shape;
       this.#disabled = disabled;
       if (focused) (this.#rows.get(focused)?.control as HTMLElement | undefined)?.focus();
+      else if (inExtra) active.focus();
       else if (onTab && this.#selected !== null) this.#tabs.get(this.#selected)?.focus();
       return;
     }
@@ -193,17 +206,25 @@ export class SettingsForm {
     this.#rows.clear();
     this.#tabs.clear();
     this.#panels.clear();
-    this.#root.replaceChildren(...model.sections.map((s) => this.#section(s, disabled)));
     const bar = this.#options.sidebar;
+    const sections = withExtraSections(model.sections, bar ? (this.#options.extra ?? []) : []);
+    this.#root.replaceChildren(...sections.map((s) => ('content' in s ? this.#extra(s) : this.#section(s, disabled))));
     if (!bar) return;
-    bar.replaceChildren(...model.sections.map((s) => this.#tab(s)));
-    const choice = chooseSection(model, { current: this.#selected, remembered });
+    bar.replaceChildren(...sections.map((s) => this.#tab(s)));
+    const choice = chooseSection({ sections: sections.map((s) => ({ id: s.id, title: s.title, fields: [] })) }, { current: this.#selected, remembered });
     if (choice !== null) this.show(choice);
     this.#mark();
   }
 
+  /** A section of the page's own: its title and its content, as a panel like the others. */
+  #extra(x: ExtraSection): HTMLElement {
+    const section = h('section', { role: 'tabpanel', id: domId('panel', x.id), 'aria-labelledby': domId('tab', x.id), 'data-section': x.id, hidden: true }, h('h2', { id: domId('section', x.id) }, x.title), x.content);
+    this.#panels.set(x.id, section);
+    return section;
+  }
+
   /** A section's title in the side bar: a tab that shows the section. */
-  #tab(s: FormSection): HTMLElement {
+  #tab(s: Pick<FormSection, 'id' | 'title'>): HTMLElement {
     const tab = h(
       'button',
       {

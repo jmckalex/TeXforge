@@ -76,9 +76,9 @@
 }
 
 .tf-find-button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  border-color: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
 }
 
 .tf-find-button.small {
@@ -221,7 +221,7 @@ del.tf-find-hit {
 
 .tf-find-ins {
   text-decoration: none;
-  background: color-mix(in srgb, #2e9e44 26%, transparent);
+  background: color-mix(in srgb, var(--added, #2e9e44) 26%, transparent);
   border-radius: 2px;
 }
 
@@ -272,7 +272,7 @@ del.tf-find-hit {
 .tf-notes-filter[aria-pressed='true'] {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-fg, #fff);
 }
 
 .tf-notes-filter-count {
@@ -287,7 +287,7 @@ del.tf-find-hit {
   padding: 0 4px;
   border-radius: 3px;
   background: color-mix(in srgb, var(--warning) 22%, transparent);
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
 }
 
 .tf-notes-tag[data-kind='command'] {
@@ -321,7 +321,7 @@ del.tf-find-hit {
   justify-content: center;
   align-items: flex-start;
   padding-top: 9vh;
-  background: rgb(0 0 0 / 12%);
+  background: var(--backdrop, rgb(0 0 0 / 12%));
 }
 
 .tf-rename-overlay[hidden] {
@@ -339,7 +339,7 @@ del.tf-find-hit {
   background: var(--bg-pane);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 16px 48px rgb(0 0 0 / 28%);
+  box-shadow: 0 16px 48px var(--shadow, rgb(0 0 0 / 28%));
   color: var(--fg);
   font-size: 12px;
 }
@@ -561,7 +561,7 @@ del.tf-find-hit {
   color: var(--fg);
   border: 1px solid var(--line);
   border-radius: 6px;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  box-shadow: 0 6px 24px var(--shadow, rgb(0 0 0 / 0.18));
   font-size: 12px;
 }
 

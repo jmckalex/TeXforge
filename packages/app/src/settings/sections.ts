@@ -5,6 +5,19 @@
 
 import type { FormModel } from '../shared/settings-window-api.ts';
 
+/**
+ * The side bar's sections: the form's, with each section of the page's own (the Themes part) after
+ * the one it names, or at the end when the form has none of that id.
+ */
+export function withExtraSections<T extends { id: string }, X extends { id: string; after: string }>(sections: readonly T[], extra: readonly X[]): Array<T | X> {
+  const out: Array<T | X> = [...sections];
+  for (const x of extra) {
+    const at = out.findIndex((s) => s.id === x.after);
+    out.splice(at < 0 ? out.length : at + 1, 0, x);
+  }
+  return out;
+}
+
 /** The section that holds the setting (or line shown) `id`, if any. */
 export function sectionOf(model: FormModel, id: string): string | null {
   return model.sections.find((s) => s.fields.some((f) => f.id === id) || (s.notes ?? []).some((n) => n.id === id))?.id ?? null;

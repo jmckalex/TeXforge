@@ -196,20 +196,20 @@ function markers(view: EditorView): RangeSet<GutterMarker> {
 const theme = EditorView.baseTheme({
   // the checks' hints (bib/check.ts): a dotted line, quieter than a warning's wave
   '.cm-lintRange-hint.tf-bib-title-capital, .cm-lintRange-hint.tf-bib-page-hyphen': {
-    backgroundImage: 'none', textDecoration: 'underline dotted rgba(90, 90, 210, 0.75)', textUnderlineOffset: '3px',
+    backgroundImage: 'none', textDecoration: 'underline dotted var(--ed-lint-hint, rgba(90, 90, 210, 0.75))', textUnderlineOffset: '3px',
   },
   '.cm-tf-cited-gutter .cm-gutterElement': { padding: '0 2px', cursor: 'default' },
-  '.cm-tf-cited': { color: '#2f7d4f', fontSize: '0.7em', lineHeight: 'inherit', cursor: 'pointer' },
-  '&dark .cm-tf-cited': { color: '#6fcf97' },
-  '.cm-tf-cited-star': { color: '#8a9199' },
-  '&dark .cm-tf-cited-star': { color: '#8b949e' },
+  '.cm-tf-cited': { color: 'var(--cited, #2f7d4f)', fontSize: '0.7em', lineHeight: 'inherit', cursor: 'pointer' },
+  '&dark .cm-tf-cited': { color: 'var(--cited, #6fcf97)' },
+  '.cm-tf-cited-star': { color: 'var(--ed-cited-star, #8a9199)' },
+  '&dark .cm-tf-cited-star': { color: 'var(--ed-cited-star, #8b949e)' },
   '.cm-tooltip.cm-tf-cited-tip, .cm-tf-cited-tip': { padding: '4px 0', maxWidth: '36em', fontSize: '12px' },
   '.cm-tf-cited-head': { padding: '0 8px 4px', fontWeight: '600' },
   '.cm-tf-cited-note': { padding: '4px 8px 2px', opacity: '0.75' },
   '.cm-tf-cited-place': {
     display: 'flex', gap: '8px', width: '100%', textAlign: 'left', border: 'none', background: 'none', color: 'inherit', font: 'inherit', padding: '2px 8px', cursor: 'pointer',
   },
-  '.cm-tf-cited-place:hover, .cm-tf-cited-place:focus-visible': { background: 'rgba(127, 127, 127, 0.18)' },
+  '.cm-tf-cited-place:hover, .cm-tf-cited-place:focus-visible': { background: 'var(--ed-hover, rgba(127, 127, 127, 0.18))' },
   '.cm-tf-cited-where': { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', opacity: '0.8' },
   '.cm-tf-cited-snippet': { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: 'var(--tf-mono, monospace)' },
 });
