@@ -659,6 +659,26 @@ are pictures with their colours inside: while a theme is in use
 plain shapes instead. The typeset pages keep Paper and Night. A new colour in
 a window or in the editor takes a property and a value for it in the
 conversion: `app/test/color-theme.test.ts` fails without them.
+The conversion does not follow a theme that would hide text: a selection, and
+the selected word's other places, are made more see-through until the editor's
+text reads 4.5 : 1 on them, but never so far that they cannot be seen (1.2 : 1
+against the background), and a chosen completion that would hardly show takes
+the accent button's colours. A text colour counts only together with the
+background the theme states it for; `editor.foreground` and `errorForeground`
+count on their own, and a hover's and the chosen completion's texts are picked
+as VS Code picks them, apart from the backgrounds: the first in its order that
+reads 3 : 1 on what is drawn. The editor's, the side bar's and the button's
+text keep the theme's colour from 3 : 1 up and are made readable below it, and
+`descriptionForeground` is used for quiet text only if it reaches 3 : 1 on the
+editor, the side bar and the windows' background alike. An error's and a
+warning's colour, written as text in the windows, is the first of the theme's
+that reads 3 : 1 on all three, else the first made to; a wholly clear one is
+none. A colour made readable stays on its side of the surface where it can:
+light text stays light. A high contrast theme outlines the command palette's
+chosen row and draws borders in VS Code's contrast border. Section titles and
+verbatim text are coloured by the theme's general rules for headings and raw
+text, although VS Code leaves both plain in Dracula, so that titles and listings
+stand out in a long paper.
 
 **Long lines on screen** (2026-12-19; `editor/src/soft-wrap.ts`; one wrap
 mode for 0.7.2). In every mode a line longer than the pane is shown on several

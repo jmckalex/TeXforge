@@ -64,7 +64,7 @@ import { windowIcon } from './linux-icon.ts';
 /** VS Code colour themes, as the window uses them. */
 export interface SettingsWindowThemes {
   /** The installed themes; null when they could not be loaded (the Themes part says so). */
-  store: Pick<ThemeStore, 'list' | 'installExtension' | 'installFile' | 'remove' | 'onChange'> | null;
+  store: Pick<ThemeStore, 'list' | 'get' | 'installExtension' | 'installFile' | 'remove' | 'onChange'> | null;
   marketplace: Pick<Marketplace, 'search'>;
 }
 
@@ -97,6 +97,7 @@ export interface SettingsWindowOptions {
 
 const NO_THEMES = 'TeXforge could not load its themes, so it cannot install or use one. Quit TeXforge and open it again.';
 const NOT_INSTALLED: ThemeResult = { ok: false, message: 'That theme is not installed.' };
+const UNREADABLE: ThemeResult = { ok: false, message: 'TeXforge could not read this theme. Install it again.' };
 
 /** An error's sentence (the theme store's and the Marketplace's are written for the user), or `otherwise`. */
 const sentence = (err: unknown, otherwise: string): string => (err instanceof Error && err.message ? err.message : otherwise);
@@ -320,7 +321,9 @@ export class SettingsWindow {
         properties: ['openFile'],
         filters: [{ name: 'VS Code colour themes', extensions: ['vsix', 'json', 'jsonc'] }],
       });
-      return file === null ? [] : store.installFile(file);
+      if (file === null) return [];
+      this.window()?.webContents.send(SETTINGS_EVENT.themeFile); // only now is anything installed
+      return store.installFile(file);
     });
   }
 
@@ -340,9 +343,12 @@ export class SettingsWindow {
   }
 
   async #useTheme(id: unknown): Promise<ThemeResult> {
-    if (!this.#o.themes?.store) return { ok: false, message: NO_THEMES };
+    const store = this.#o.themes?.store;
+    if (!store) return { ok: false, message: NO_THEMES };
     const theme = this.#installed(id);
     if (!theme && id !== '') return NOT_INSTALLED;
+    // its file is read when it is first used: one that cannot be leaves the choice as it was
+    if (theme && !store.get(theme.id)) return UNREADABLE;
     await this.#choose(theme?.id ?? '');
     return { ok: true };
   }

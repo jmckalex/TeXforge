@@ -54,6 +54,9 @@ const api: SettingsWindowApi = {
   onThemes: (listener) => {
     ipcRenderer.on(SETTINGS_EVENT.themes, (_e, state: ThemesState) => listener(state));
   },
+  onThemeFileChosen: (listener) => {
+    ipcRenderer.on(SETTINGS_EVENT.themeFile, () => listener());
+  },
   ai: () => ipcRenderer.invoke(SETTINGS_INVOKE.ai),
   setAi: (field, v) => ipcRenderer.invoke(SETTINGS_INVOKE.setAi, word(field, 20), value(v)),
   setAiKey: (address, key) => ipcRenderer.invoke(SETTINGS_INVOKE.setAiKey, word(address, SETTING_VALUE_MAX), keyWord(key)),

@@ -185,6 +185,8 @@ export interface SettingsWindowApi {
   removeTheme(id: string): Promise<ThemeResult>;
   /** The themes, or the one in use, changed. */
   onThemes(listener: (state: ThemesState) => void): void;
+  /** A file was chosen in the dialog of `installThemeFile`, and is being installed. */
+  onThemeFileChosen(listener: () => void): void;
   /** The AI side bar's settings, with what main reads beside them. Nothing is sent and nothing started. */
   ai(): Promise<AiPartState>;
   /** Change one of the AI side bar's settings, checked in main as settings.json is. */
@@ -216,7 +218,7 @@ export const SETTINGS_INVOKE = {
   copyAiCommand: 'settings-window:copy-ai-command',
 } as const;
 export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', section: 'settings-window:section', close: 'settings-window:close' } as const;
-export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed', ai: 'settings-window:ai-changed' } as const;
+export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed', themeFile: 'settings-window:theme-file-chosen', ai: 'settings-window:ai-changed' } as const;
 export const SETTINGS_PAGE = 'settings.html';
 
 // ---------------------------------------------------------------- Project Settings…

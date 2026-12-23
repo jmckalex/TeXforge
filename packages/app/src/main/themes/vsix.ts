@@ -1,9 +1,10 @@
 /**
  * The colour themes inside a VS Code extension's package (.vsix, a ZIP file), read with node:zlib.
- * Only what is needed is unpacked, each file held to 4 MB before and after: extension/package.json,
+ * Only what is needed is unpacked, each file held to 2 MB before and after: extension/package.json,
  * extension/package.nls.json, the files `contributes.themes` names and the files those include.
  * Nothing in a package is run or written to disk, encrypted files and paths that lead out of the
- * package are refused, and a theme that cannot be read leaves the others. No Electron.
+ * package are refused, a theme that cannot be read leaves the others, and every text taken from
+ * a package is cut to a limit. No Electron.
  *
  * The reading of the ZIP directory and the size limits are adapted from Hermes Agent's desktop app,
  * under the MIT License: Copyright (c) 2025 Nous Research. Permission is hereby granted, free of
@@ -23,15 +24,19 @@
 import { posix } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
-import { mergeThemes, parseThemeFile, type VsCodeTheme } from '../../shared/color-theme.ts';
+import { mergeThemes, parseThemeFile, trimTheme, type VsCodeTheme } from '../../shared/color-theme.ts';
 import { MARKETPLACE_DOWNLOAD_MAX_BYTES } from './marketplace-rules.ts';
 
 /** One file of a theme, unpacked or on disk (theirs are some tens of kilobytes). */
-export const MAX_THEME_FILE_BYTES = 4 * 1024 * 1024;
-/** What a package's themes may come to together, an included file counted for each that includes it. */
-const MAX_THEMES_BYTES = 64 * 1024 * 1024;
+export const MAX_THEME_FILE_BYTES = 2 * 1024 * 1024;
+/** The same packed: a few bytes of deflate can otherwise be spread over megabytes. */
+const MAX_PACKED_BYTES = MAX_THEME_FILE_BYTES + 64 * 1024;
+/** What a package's themes, or a theme file and what it includes, may come to together, an included file counted for each that includes it. */
+export const MAX_THEMES_BYTES = 16 * 1024 * 1024;
 const MAX_THEMES = 500;
-const MAX_CHAIN = 8;
+/** The files of one theme, each including the next (VS Code's own have at most four). */
+const MAX_CHAIN = 40;
+const MAX_INCLUDE_LENGTH = 1000;
 
 export interface PackageTheme {
   label: string;
@@ -49,8 +54,8 @@ export interface ThemePackage {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
-/** A name from a package, fit to be shown. */
-const shown = (name: string): string => name.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 100);
+/** A name from a package or a theme file, fit to be shown and no longer than `max`. */
+export const shown = (name: string, max = 100): string => name.slice(0, 2 * max).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 
 // ---------------------------------------------------------------- the ZIP file
 
@@ -96,7 +101,7 @@ function unpack(zip: Buffer, entry: ZipEntry, name: string): Buffer {
   const tooLarge = (): Error => refuse('is larger than TeXforge reads');
   if (entry.encrypted) throw refuse('is encrypted, which TeXforge does not read');
   if (entry.method !== 0 && entry.method !== 8) throw refuse('is compressed in a way TeXforge does not read');
-  if (entry.size > MAX_THEME_FILE_BYTES) throw tooLarge();
+  if (entry.size > MAX_THEME_FILE_BYTES || entry.packed > MAX_PACKED_BYTES) throw tooLarge();
   const at = entry.offset;
   if (at + 30 > zip.length || zip.readUInt32LE(at) !== 0x04034b50) throw damaged();
   const start = at + 30 + zip.readUInt16LE(at + 26) + zip.readUInt16LE(at + 28);
@@ -128,27 +133,38 @@ function within(from: string, to: string): string | null {
 }
 
 /**
- * The theme in `file` with the files it includes merged into it, its own values over theirs. Paths
- * are relative to the root of the package (or the folder of the theme file chosen), which none may
- * leave; `read` gives a file's text.
+ * The theme in `file` with the files it includes merged into it, its own values over theirs, cut
+ * down to what the conversion reads (trimTheme). Paths are relative to the root of the package (or
+ * the folder of the theme file chosen), which none may leave; `read` gives a file's text. `parsed`
+ * keeps what each file holds, so that one named by many themes is parsed once.
  */
-export async function readThemeWithIncludes(file: string, read: (file: string) => string | Promise<string>): Promise<VsCodeTheme> {
+export async function readThemeWithIncludes(file: string, read: (file: string) => string | Promise<string>, parsed = new Map<string, VsCodeTheme>()): Promise<VsCodeTheme> {
   const seen = new Set<string>();
   const parse = async (next: string): Promise<VsCodeTheme> => {
     if (/\.tmTheme$/i.test(next)) throw new Error('The theme uses an old XML .tmTheme file, which TeXforge does not support.');
     if (seen.has(next) || seen.size === MAX_CHAIN) throw new Error('The theme includes itself, or more files than TeXforge follows.');
     seen.add(next);
-    return parseThemeFile(await read(next));
+    const content = await read(next); // each time: it counts against what a package may come to
+    let theme = parsed.get(next);
+    if (!theme) {
+      parsed.set(next, (theme = trimTheme(parseThemeFile(content))));
+      await new Promise(setImmediate); // other work between two files: a chain has up to MAX_CHAIN
+    }
+    return theme;
   };
   let current = file;
   let theme = await parse(current);
+  const chain = [theme]; // the theme, then what it includes, what that includes, and so on
   while (theme.include !== undefined) {
+    if (theme.include.length > MAX_INCLUDE_LENGTH) throw new Error('The theme includes a file whose path is too long.');
     const next = within(posix.dirname(current), theme.include);
     if (next === null) throw new Error('The theme includes a file from outside its own folder or package, which TeXforge does not read.');
     current = next;
-    theme = mergeThemes(await parse(current), theme);
+    theme = await parse(current);
+    chain.push(theme);
   }
-  return theme;
+  // merged once the chain is read, the base first
+  return chain.length === 1 ? theme : mergeThemes(...chain.reverse());
 }
 
 // ---------------------------------------------------------------- the package
@@ -210,7 +226,9 @@ export async function readVsix(vsix: Buffer): Promise<ThemePackage> {
 
   const themes: PackageTheme[] = [];
   let failure: unknown = null;
+  const parsed = new Map<string, VsCodeTheme>();
   for (const item of contributed.slice(0, MAX_THEMES)) {
+    await new Promise(setImmediate); // other work between two themes
     const contribution = isRecord(item) ? item : {};
     const label = localised(contribution['label'], nls) || shown(text(contribution['id']));
     try {
@@ -218,8 +236,8 @@ export async function readVsix(vsix: Buffer): Promise<ThemePackage> {
       if (given === '') throw new Error(`${title} lists a theme without a file.`);
       const file = within('', given);
       if (file === null) throw new Error(`${title} names a theme file outside its package, which TeXforge does not read.`);
-      const theme = await readThemeWithIncludes(file, read);
-      const uiTheme = text(contribution['uiTheme']);
+      const theme = await readThemeWithIncludes(file, read, parsed);
+      const uiTheme = shown(text(contribution['uiTheme']), 64);
       themes.push({ label: label || shown(text(theme.name)) || title, ...(uiTheme ? { uiTheme } : {}), theme });
     } catch (err) {
       failure ??= err;
@@ -227,5 +245,6 @@ export async function readVsix(vsix: Buffer): Promise<ThemePackage> {
     }
   }
   if (themes.length === 0) throw failure;
-  return { publisher: text(manifest['publisher']), name: text(manifest['name']), version: text(manifest['version']), themes };
+  // a publisher or name too long for an extension ID is still too long, and refused as such
+  return { publisher: text(manifest['publisher']).slice(0, 200), name: text(manifest['name']).slice(0, 200), version: shown(text(manifest['version']), 64), themes };
 }

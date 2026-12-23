@@ -148,17 +148,17 @@ describe('the themes of a .vsix', () => {
       {
         name: 'extension/themes/variants/over.json',
         // no colours of its own, comments and trailing commas, a byte order mark
-        data: `\uFEFF// a variant {\n/* of the middle one */\n{ "include": "../middle.json", "tokenColors": [{ "scope": "keyword", "settings": {} },], }`,
+        data: `\uFEFF// a variant {\n/* of the middle one */\n{ "include": "../middle.json", "tokenColors": [{ "scope": "keyword", "settings": { "foreground": "#333333" } },], }`,
       },
       { name: 'extension/themes/middle.json', data: json({ include: './base.json', colors: { b: '#222222' } }) },
-      { name: 'extension/themes/base.json', data: json({ name: 'Base', type: 'dark', colors: { a: '#111111', b: '#000000' }, tokenColors: [{ scope: 'comment', settings: {} }] }) },
+      { name: 'extension/themes/base.json', data: json({ name: 'Base', type: 'dark', colors: { a: '#111111', b: '#000000' }, tokenColors: [{ scope: 'comment', settings: { fontStyle: 'italic' } }] }) },
     ]);
     const [over] = (await readVsix(vsix)).themes;
     expect(over!.theme).toEqual({
       name: 'Base',
       type: 'dark',
       colors: { a: '#111111', b: '#222222' },
-      tokenColors: [{ scope: 'comment', settings: {} }, { scope: 'keyword', settings: {} }],
+      tokenColors: [{ scope: 'comment', settings: { fontStyle: 'italic' } }, { scope: 'keyword', settings: { foreground: '#333333' } }],
     });
   });
 
@@ -179,13 +179,13 @@ describe('the themes of a .vsix', () => {
     await expect(readVsix(zip([manifest([hostile[2]]), ...outside]))).rejects.toThrow(/outside its own folder or package/);
   });
 
-  it('refuses a file over 4 MB, whatever the directory says of it', async () => {
-    const big = Buffer.alloc(4 * 1024 * 1024 + 1, ' ');
+  it('refuses a file over 2 MB, whatever the directory says of it', async () => {
+    const big = Buffer.alloc(2 * 1024 * 1024 + 1, ' ');
     for (const entry of [
       { name: 'extension/themes/0.json', data: big }, // said
       { name: 'extension/themes/0.json', data: big, method: 0 }, // said, and stored as it is
       { name: 'extension/themes/0.json', data: big, claims: 100 }, // found out while unpacking
-      { name: 'extension/themes/0.json', data: colours('#000000'), claims: 5 * 1024 * 1024 }, // only said
+      { name: 'extension/themes/0.json', data: colours('#000000'), claims: 3 * 1024 * 1024 }, // only said
     ]) {
       const vsix = zip([manifest([{ label: 'Big', path: 'themes/0.json' }]), entry]);
       await expect(readVsix(vsix)).rejects.toThrow(/themes\/0\.json in the extension’s package is larger than TeXforge reads/);
@@ -197,13 +197,13 @@ describe('the themes of a .vsix', () => {
   });
 
   it('holds what all the themes of a package come to', async () => {
-    // 3.9 MB each time it is included: 17 themes come to 63 MB, the 18th goes over 64 MB
+    // 1.95 MB each time it is included: 8 themes come to 15.6 MB, the 9th goes over 16 MB
     // (in characters of three bytes, so that there is a third as much to parse)
-    const base = `{ "colors": { "a": "#000000" } } /*${'中'.repeat(1_300_000)}*/`;
+    const base = `{ "colors": { "a": "#000000" } } /*${'中'.repeat(650_000)}*/`;
     const themes = Array.from({ length: 20 }, (_, i) => ({ label: `T${i}`, path: 't.json' }));
     const vsix = zip([manifest(themes), { name: 'extension/t.json', data: json({ include: 'base.json' }) }, { name: 'extension/base.json', data: base }]);
-    expect(await labels(vsix)).toHaveLength(17);
-    expect(warnings).toHaveLength(3);
+    expect(await labels(vsix)).toHaveLength(8);
+    expect(warnings).toHaveLength(12);
     expect(warnings[0]).toMatch(/come to more than TeXforge reads/);
   });
 

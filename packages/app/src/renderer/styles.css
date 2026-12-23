@@ -20,6 +20,8 @@
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light dark;
+  /* ticked checkboxes (the editor's search panel's too): a colour theme's accent, else the system's */
+  accent-color: var(--check-accent, auto);
 }
 
 /* Dark: the system's choice unless View → Appearance says otherwise (ui.theme, set on the root

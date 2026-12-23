@@ -143,7 +143,7 @@ export class SettingsForm {
       this.#shape = shape;
       this.#disabled = disabled;
       if (focused) (this.#rows.get(focused)?.control as HTMLElement | undefined)?.focus();
-      else if (inExtra) active.focus();
+      else if (inExtra) active.focus({ preventScroll: true });
       else if (onTab && this.#selected !== null) this.#tabs.get(this.#selected)?.focus();
       return;
     }

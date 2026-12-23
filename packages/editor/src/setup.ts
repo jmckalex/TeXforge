@@ -183,6 +183,8 @@ const baseTheme = EditorView.theme({
   '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--line, #d4d4d1)' },
   '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--line, #d4d4d1)' },
   '.cm-textfield': { backgroundColor: 'var(--ed-input, var(--bg-pane, #fff))', color: 'var(--ed-input-fg, var(--fg, #1c1c1e))', border: '1px solid var(--ed-input-border, var(--line, #d4d4d1))', borderRadius: '4px' },
+  // the ring round the search panel's field: a colour theme's, else the system's as Chromium draws it
+  '.cm-textfield:focus-visible': { outlineColor: 'var(--ed-focus-ring, -webkit-focus-ring-color)' },
   '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--ed-button, var(--bg-pane, #fff))', color: 'var(--ed-button-fg, var(--fg, #1c1c1e))', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--ed-button-active, color-mix(in srgb, var(--accent, #2f6fde) 18%, var(--bg-pane, #fff)))' },
 });

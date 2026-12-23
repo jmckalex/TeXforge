@@ -83,6 +83,7 @@ function themeParts() {
       tell();
     }),
     onChange: (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn)),
+    get: vi.fn((id: string): { id: string } | null => (installed.some((t) => t.id === id) ? { id } : null)),
   };
   const marketplace = { search: vi.fn(async (_query: string) => [FOUND]) };
   return { store, marketplace, calls, add };
@@ -206,8 +207,14 @@ describe('the Themes part’s calls', () => {
     expect(asked[0]!.filters![0]!.extensions).toEqual(['vsix', 'json', 'jsonc']);
     expect(asked[0]!.properties).toEqual(['openFile']);
     expect(parts.store.installFile).not.toHaveBeenCalled();
+    expect(sent(SETTINGS_EVENT.themeFile)).toEqual([]);
     answer = '/tmp/themes/night-color-theme.json';
+    // the page is told that a file was chosen before the install begins
+    let toldFirst = 0;
+    const install = parts.store.installFile.getMockImplementation()!;
+    parts.store.installFile.mockImplementationOnce((file) => ((toldFirst = sent(SETTINGS_EVENT.themeFile).length), install(file)));
     expect(await call(SETTINGS_INVOKE.installThemeFile)).toEqual({ ok: true, message: 'Installed “Night”.' });
+    expect(toldFirst).toBe(1);
     expect(parts.store.installFile.mock.calls).toEqual([[answer]]);
     expect(inUse()).toBe('file/night');
   });
@@ -222,6 +229,17 @@ describe('the Themes part’s calls', () => {
     expect(inUse()).toBe(SOFT.id);
     expect(await call(SETTINGS_INVOKE.useTheme, '')).toEqual({ ok: true });
     expect(settings.get().ui).toMatchObject({ colorTheme: '', theme: 'light' });
+  });
+
+  it('keep the choice when a theme cannot be read, and say so', async () => {
+    opened();
+    parts.add([DRACULA, SOFT]);
+    await settings.update((s) => (s.ui.colorTheme = DRACULA.id));
+    parts.store.get.mockReturnValueOnce(null);
+    expect(await call(SETTINGS_INVOKE.useTheme, SOFT.id)).toEqual({ ok: false, message: 'TeXforge could not read this theme. Install it again.' });
+    expect(inUse()).toBe(DRACULA.id);
+    // TeXforge’s own colours are nothing to read
+    expect(await call(SETTINGS_INVOKE.useTheme, '')).toEqual({ ok: true });
   });
 
   it('remove a theme; the one in use goes back to TeXforge’s own colours', async () => {
@@ -299,9 +317,13 @@ describe('the preload', () => {
     const told: ThemesState[] = [];
     api.onShow((s) => shown.push(s));
     api.onThemes((s) => told.push(s));
+    let chosen = 0;
+    api.onThemeFileChosen(() => chosen++);
     electron.events.get(SETTINGS_EVENT.show)!({}, THEMES_SECTION);
     electron.events.get(SETTINGS_EVENT.themes)!({}, { installed: [], inUse: '' });
+    electron.events.get(SETTINGS_EVENT.themeFile)!({});
     expect(shown).toEqual([THEMES_SECTION]);
     expect(told).toEqual([{ installed: [], inUse: '' }]);
+    expect(chosen).toBe(1);
   });
 });

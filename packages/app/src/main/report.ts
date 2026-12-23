@@ -33,6 +33,10 @@ import type { CoreHost } from './core-host.ts';
 import { listProjectFiles } from './files.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 import { windowIcon } from './linux-icon.ts';
+import { ownBackground } from './themes/apply.ts';
+
+/** The window's own background without a colour theme, behind the page before it is drawn. */
+const BACKGROUND = { dark: '#26272b', light: '#ffffff' } as const;
 
 /** How long a project window has to say what its session is doing. */
 const ANSWER_MS = 1500;
@@ -110,7 +114,7 @@ export class ReportWindow {
       show: false,
       title: 'Report a Problem',
       fullscreenable: false,
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#26272b' : '#ffffff',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
       webPreferences: {
         preload: this.#o.preload,
         contextIsolation: true,
@@ -130,6 +134,7 @@ export class ReportWindow {
       },
     });
     this.#win = win;
+    ownBackground(win, BACKGROUND);
     if (!this.#o.headless) win.once('ready-to-show', () => win.show());
     win.on('closed', () => {
       if (this.#win === win) {

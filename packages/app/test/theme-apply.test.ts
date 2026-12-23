@@ -34,7 +34,7 @@ vi.mock('../src/shared/color-theme.ts', () => ({
   },
 }));
 
-const { applyColorThemes, themeInUse } = await import('../src/main/themes/apply.ts');
+const { applyColorThemes, ownBackground, themeInUse } = await import('../src/main/themes/apply.ts');
 const { appearanceOf, rendererView, setColorThemeKinds, UserSettingsStore } = await import('../src/main/settings.ts');
 type ColorTheme = import('../src/shared/color-theme.ts').ColorTheme;
 type Settings = Awaited<ReturnType<typeof UserSettingsStore.load>>;
@@ -86,8 +86,22 @@ class Contents extends EventEmitter {
 
 class Win {
   readonly colours: string[] = [];
+  /** The colour it has now. */
+  background = '';
   isDestroyed = (): boolean => false;
-  setBackgroundColor = (c: string): void => void this.colours.push(c);
+  setBackgroundColor = (c: string): void => {
+    this.colours.push(c);
+    this.background = c;
+  };
+}
+
+/** A window made, as Electron makes one: `browser-window-created` is emitted inside the constructor, which then sets the background the window was made with. */
+function made(own = '#f5f5f4'): Win {
+  const win = new Win();
+  electron.windows.push(win);
+  emit('browser-window-created', win);
+  win.background = own;
+  return win;
 }
 
 const emit = (event: string, ...args: unknown[]): void => electron.hooks.get(event)?.forEach((fn) => fn({}, ...args));
@@ -186,21 +200,35 @@ describe('the colour theme in the windows', () => {
   it('is the background of every window, new ones too; without it, the usual one', async () => {
     const themes = themeStore(DRACULA, PAPER);
     applyColorThemes({ settings, themes });
-    const open = new Win();
-    electron.windows.push(open);
-    emit('browser-window-created', open);
+    const open = made();
     expect(open.colours).toEqual([]);
     await use(DRACULA.id);
     expect(open.colours).toEqual([DRACULA.background]);
-    const later = new Win();
-    electron.windows.push(later);
-    emit('browser-window-created', later);
-    expect(later.colours).toEqual([DRACULA.background]);
+    const later = made('#1e1f22');
+    await settled();
+    expect(later.background).toBe(DRACULA.background);
     await use(PAPER.id);
-    expect([open.colours.at(-1), later.colours.at(-1)]).toEqual([PAPER.background, PAPER.background]);
+    expect([open.background, later.background]).toEqual([PAPER.background, PAPER.background]);
     electron.dark = true; // as nativeTheme says once ui.theme is back in force
     await use('');
-    expect([open.colours.at(-1), later.colours.at(-1)]).toEqual(['#1e1f22', '#1e1f22']);
+    expect([open.background, later.background]).toEqual(['#1e1f22', '#1e1f22']);
+  });
+
+  it('gives each window its own background back when the theme goes: Help and Report have theirs', async () => {
+    applyColorThemes({ settings, themes: themeStore(DRACULA) });
+    const help = made('#ffffff');
+    ownBackground(help as never, { dark: '#26272b', light: '#ffffff' });
+    await use(DRACULA.id);
+    const report = made('#26272b'); // made while the theme, a dark one, is in use
+    ownBackground(report as never, { dark: '#26272b', light: '#ffffff' });
+    await settled();
+    expect([help.background, report.background]).toEqual([DRACULA.background, DRACULA.background]);
+    await use('');
+    expect([help.background, report.background]).toEqual(['#ffffff', '#ffffff']);
+    await use(DRACULA.id);
+    electron.dark = true;
+    await use('');
+    expect([help.background, report.background]).toEqual(['#26272b', '#26272b']);
   });
 
   it('gives the windows its light or dark in place of ui.theme', async () => {
@@ -246,6 +274,18 @@ describe('the colour theme in the windows', () => {
     await settled();
     // one sheet in the new document: what waited for the old one inserts nothing
     expect(p.inserted.map((s) => s.css)).toEqual([css(DRACULA), css(PAPER)]);
+  });
+
+  it('forgets a page that is destroyed', async () => {
+    await settings.update((s) => (s.ui.colorTheme = DRACULA.id));
+    applyColorThemes({ settings, themes: themeStore(DRACULA, PAPER) });
+    const p = page();
+    await settled();
+    p.emit('destroyed');
+    // it still answers as a live one: a page that was remembered would be given the next theme
+    await use(PAPER.id);
+    expect(p.inserted).toHaveLength(1);
+    expect(p.removed).toEqual([]);
   });
 
   it('does nothing without a theme store', async () => {

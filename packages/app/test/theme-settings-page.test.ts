@@ -93,13 +93,19 @@ describe('the Marketplace search', () => {
     answer({ ok: true, found: [OFFICIAL, NORD] });
     await pause(0);
     expect(model.view().market).toEqual({
-      message: null,
+      message: '2 themes found.',
       error: false,
       found: [
         { extensionId: OFFICIAL.extensionId, name: OFFICIAL.name, detail: 'Dracula Theme · 9.1M installs', action: 'install' },
         { extensionId: NORD.extensionId, name: NORD.name, detail: 'arcticicestudio', action: 'install' },
       ],
     });
+  });
+
+  it('says how many were found', async () => {
+    api.searchThemes.mockResolvedValueOnce({ ok: true, found: [NORD] });
+    await search('nord');
+    expect(model.view().market!.message).toBe('1 theme found.');
   });
 
   it('is sent at once for Return, and not at all for an empty field', async () => {
@@ -178,6 +184,14 @@ describe('installing, using and removing', () => {
     await pause(0);
     expect(model.view().busy).toBeNull();
     expect(model.view().report).toEqual({ text: 'Installed 2 themes; “Dracula Theme” is in use.', error: false });
+    expect(model.view().market!.found.map((f) => f.action)).toEqual(['in-use', 'install']);
+  });
+
+  it('says In use for the extension whose theme is in use, and Installed once it is not', async () => {
+    await search('dracula');
+    model.setState(state(SOFT.id, DAY, DRACULA, SOFT));
+    expect(model.view().market!.found.map((f) => f.action)).toEqual(['in-use', 'install']);
+    model.setState(state(DAY.id, DAY, DRACULA, SOFT));
     expect(model.view().market!.found.map((f) => f.action)).toEqual(['installed', 'install']);
   });
 
@@ -203,9 +217,25 @@ describe('installing, using and removing', () => {
     expect(api.useTheme).toHaveBeenCalledTimes(1);
   });
 
+  it('says that it installs from a file only once one is chosen', async () => {
+    let answer!: (r: ThemeResult) => void;
+    api.installThemeFile.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    void model.installFile();
+    // main's dialog is open: nothing is being installed, and nothing else can start
+    expect(model.view()).toMatchObject({ busy: 'choosing', report: null });
+    void model.installFile();
+    expect(api.installThemeFile).toHaveBeenCalledTimes(1);
+    model.fileChosen();
+    expect(model.view()).toMatchObject({ busy: 'file', report: { text: 'Installing from file…', error: false } });
+    answer({ ok: true, message: 'Installed “Day”.' });
+    await pause(0);
+    model.fileChosen(); // late: nothing is being chosen
+    expect(model.view()).toMatchObject({ busy: null, report: { text: 'Installed “Day”.', error: false } });
+  });
+
   it('installs from a file, and says nothing when no file is chosen', async () => {
     const done = model.installFile();
-    expect(model.view().busy).toBe('file');
+    expect(model.view().busy).toBe('choosing');
     await done;
     expect(model.view()).toMatchObject({ busy: null, report: null });
     api.installThemeFile.mockResolvedValueOnce({ ok: true, message: 'Installed “Day”.' });

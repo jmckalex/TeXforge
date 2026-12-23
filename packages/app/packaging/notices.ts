@@ -190,6 +190,7 @@ export async function generateNotices(): Promise<string> {
   p('  3. MuPDF (the preview renderer) and the libraries inside it');
   p('  4. npm packages bundled into the application');
   p('  5. File icons (Material Icon Theme) and their lookup table');
+  p('  5a. Code adapted from Hermes Agent (the colour themes)');
   p('  6. Program code highlighting (Pygments, latexminted)');
   p('  7. The TeX programs (the typesetting engines and tools)');
   p('  8. Licence texts');
@@ -272,6 +273,16 @@ export async function generateNotices(): Promise<string> {
   p('Latin Modern Roman 10 Bold (GUST e-foundry, B. Jackowski and J. M. Nowacki),');
   p('used under the GUST Font License, which is the LaTeX Project Public License,');
   p('version 1.3c or later.');
+
+  // main/themes/{vsix,marketplace}.ts, shared/color-theme.ts and settings/themes-model.ts say so at
+  // their heads; bundling drops those comments
+  p(rule('5a. Code adapted from Hermes Agent (the colour themes)'));
+  p('The conversion of VS Code colour themes, the reading of .vsix packages, the');
+  p('Marketplace search and the Themes part of the Settings window, all inside the');
+  p('JavaScript bundles, are adapted from the desktop app of Hermes Agent');
+  p('(https://github.com/NousResearch/Hermes-Agent). MIT:');
+  p();
+  p(read(path.join(appDir, 'vendor', 'hermes-agent', 'LICENSE')).trim());
 
   const codehlVendor = path.join(repoRoot, 'packages', 'codehl', 'vendor');
   const codehlFile = (name: string): string => {

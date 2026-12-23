@@ -61,7 +61,7 @@ TeXforge can use a VS Code colour theme, such as Dracula, for its windows and th
 
 [[View → Appearance → Install VS Code Theme…]] opens the Settings window at its Themes part ([The Settings window](#settings-window)):
 
-- **From the VS Code Marketplace.** Type in **Search your themes or the VS Code Marketplace…**: it narrows the installed themes, and lists the extensions found in the Marketplace with their publisher and the number of installs. **Install** downloads one; one you have already says **Installed**. A search is sent when you pause typing, or press Return.
+- **From the VS Code Marketplace.** Type in **Search your themes or the VS Code Marketplace…**: it narrows the installed themes, and lists the extensions found in the Marketplace with their publisher and the number of installs. **Install** downloads one. The button of one you have already says **Installed** and uses it; when one of its themes is in use, it says **In use**. A search is sent when you pause typing, or press Return.
 - **From a file.** **Install from File…** takes a VS Code extension (`.vsix`) or a theme’s own `.json` or `.jsonc` file.
 - A new theme is used at once. An extension can hold several themes (Dracula’s holds Dracula Theme and Dracula Theme Soft): all are installed, and the first is used.
 - The installed themes are listed at the top, each with **Use** and **Remove**. **Use** beside **TeXforge’s own colours** goes back to the usual look, as removing the theme in use does.

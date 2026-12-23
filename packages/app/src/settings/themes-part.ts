@@ -27,6 +27,11 @@ function row(name: string, detail: string, data: Record<string, string>, ...cont
 
 const inUse = (on: boolean): HTMLElement | null => (on ? h('span', { class: 'in-use' }, 'In use') : null);
 
+/** Say `text` in `node`, written only when it changes: VoiceOver reads each writing of a status again. */
+const say = (node: HTMLElement, text: string): void => {
+  if (node.textContent !== text) node.textContent = text;
+};
+
 export function themesPart(api: SettingsWindowApi): ThemesPart {
   const model = new ThemesModel(api, () => draw());
 
@@ -105,10 +110,10 @@ export function themesPart(api: SettingsWindowApi): ThemesPart {
     );
 
   const foundRow = (f: FoundRow, busy: ThemesView['busy']): HTMLElement => {
-    const text = { install: 'Install', installing: 'Installing…', installed: 'Installed' }[f.action];
-    // an installed one is used; one install runs at a time
-    const off = f.action === 'installing' || (f.action === 'install' && busy !== null);
-    const label = f.action === 'installed' ? `Installed: use ${f.name}` : `${text} ${f.name}`;
+    const text = { install: 'Install', installing: 'Installing…', installed: 'Installed', 'in-use': 'In use' }[f.action];
+    // an installed one is used, and there is nothing to do for the one in use; one install runs at a time
+    const off = f.action === 'installing' || f.action === 'in-use' || (f.action === 'install' && busy !== null);
+    const label = f.action === 'installed' ? `Installed: use ${f.name}` : f.action === 'in-use' ? `In use: ${f.name}` : `${text} ${f.name}`;
     return row(f.name, f.detail, { 'data-extension': f.extensionId }, button(text, label, `install:${f.extensionId}`, off, () => void model.install(f.extensionId)));
   };
 
@@ -117,7 +122,7 @@ export function themesPart(api: SettingsWindowApi): ThemesPart {
     // the rows are made again: the keyboard goes to the button that stands for the one it was on
     const active = document.activeElement;
     const key = active instanceof HTMLElement && element.contains(active) ? active.dataset['key'] : undefined;
-    unavailable.textContent = v.unavailable ?? '';
+    say(unavailable, v.unavailable ?? '');
     unavailable.hidden = v.unavailable === null;
     usable.hidden = v.unavailable !== null;
     installed.replaceChildren(
@@ -135,16 +140,18 @@ export function themesPart(api: SettingsWindowApi): ThemesPart {
     fromFile.textContent = v.busy === 'file' ? 'Installing…' : 'Install from File…';
     fromFile.setAttribute('aria-disabled', String(v.busy !== null));
     market.hidden = v.market === null;
-    marketStatus.textContent = v.market?.message ?? '';
+    say(marketStatus, v.market?.message ?? '');
     marketStatus.classList.toggle('error', v.market?.error === true);
     found.replaceChildren(...(v.market?.found ?? []).map((f) => foundRow(f, v.busy)));
     found.hidden = !v.market?.found.length;
-    report.textContent = v.report?.text ?? '';
+    say(report, v.report?.text ?? '');
     report.classList.toggle('error', v.report?.error === true);
-    if (key !== undefined) (element.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? search).focus();
+    // without scrolling: what the user has scrolled to stays in view
+    if (key !== undefined) (element.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? search).focus({ preventScroll: true });
   }
 
   api.onThemes((state) => model.setState(state));
+  api.onThemeFileChosen(() => model.fileChosen());
   void api.themes().then((state) => model.setState(state));
   draw();
 

@@ -41,7 +41,7 @@ export interface MenuContext {
   /** Settings…: the Settings window (settings-window.ts), at a part of it if given. Absent: Settings… opens settings.json itself. */
   openSettings?: (section?: string) => void;
   /** The installed VS Code colour themes (main/themes/): View → Appearance lists them, and follows them. */
-  themes?: Pick<ThemeStore, 'list' | 'onChange'> | null;
+  themes?: Pick<ThemeStore, 'list' | 'get' | 'onChange'> | null;
   /** Project Settings… with the focus on one setting (Project → Wrap → Fill Column…). Absent: the item is left out. */
   openProjectSettings?: (record: WindowRecord, focus: string) => void;
   /**
@@ -112,7 +112,12 @@ export function buildMenu(ctx: MenuContext): Menu {
   const themes = ctx.themes?.list() ?? [];
   const colorTheme = themes.find((t) => t.id === s?.ui.colorTheme)?.id;
   const uiTheme = colorTheme === undefined ? s?.ui.theme : undefined;
-  const setColorTheme = (id: string) => void settings?.update((x) => (x.ui.colorTheme = id));
+  // its file is read when it is first used: one that cannot be is not chosen, and TeXforge says so
+  const setColorTheme = (id: string, win: Electron.BaseWindow | undefined) => {
+    if (ctx.themes?.get(id)) return void settings?.update((x) => (x.ui.colorTheme = id));
+    setTimeout(() => Menu.setApplicationMenu(buildMenu(ctx)), 0); // the click has marked the item
+    void ctx.windows.showError(recordOf(win), 'TeXforge could not read this theme. Install it again.', themes.find((t) => t.id === id)?.name ?? '');
+  };
   const setAutosave = (mode: AutosaveMode) => void settings?.update((x) => (x.editor.autosave = mode));
   // the wrap mode in force in the focused window: its project's [wrap] mode ("off" read as soft), else the user's
   const table = focused?.project?.wrap.table ?? {};
