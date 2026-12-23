@@ -1,0 +1,26 @@
+table 1, tabular, line 9: 3 rows × 4 columns, 10 cells: 10 editable
+  spans: multicolumn 2, multirow 1; rules: hline 3, cline
+  manner: a row per line, sep " & ", hline
+      11 editable \multicolumn{2}{|l|}{\multirow{2}{*}{Site and season}} & Low
+      13 editable \multicolumn{2}{|l|}{} & 12 & 31 \\
+      15 editable Marsh & spring & 4 & 9 \\
+table 2, tabular, line 20: 4 rows × 3 columns, 12 cells: 12 editable
+  spans: multirow 1; rules: midrule 2, bottomrule, cmidrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      22 editable Group & Before & After \\
+      24 editable \multirow{2}{*}{Treated} & 3.1 & 4.0 \\
+      26 editable & 2.9 & 3.8 \\
+      28 editable Control & 3.0 & 3.1 \\
+table 3, tabular, line 33: 2 rows × 3 columns, 6 cells: 6 editable
+  spans: multirow 1; rules: hline 2, cline
+  manner: a row per line, sep " & ", hline
+      35 editable & first & 1 \\
+      37 editable \multirow{-2}{*}{Batch A} & second & 2 \\
+table 4, tabular, line 42: 2 rows × 2 columns, 4 cells: 4 editable
+  spans: multicolumn 1; rules: hline 3
+  manner: a row per line, sep " & ", hline
+      44 editable Name & Note \\
+      46 editable \multicolumn{1}{|r|}{total} & all rows \\
+
+4 tables (0 as blocks); 11 rows, 32 cells: 32 editable, 0 shown (0 rows); multicolumn 3, multirow 3
+rules: hline 8, cline 2, midrule 2, bottomrule, cmidrule, toprule

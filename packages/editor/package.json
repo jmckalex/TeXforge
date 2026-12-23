@@ -27,6 +27,8 @@
     "@replit/codemirror-vim": "^6.4.0",
     "@texforge/codehl": "*",
     "@texforge/protocol": "*",
+    "@texforge/tables": "*",
+    "@texforge/tikz": "*",
     "@texforge/wrap": "*"
   }
 }

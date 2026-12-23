@@ -176,6 +176,11 @@ export interface MfOutcome {
   gf: Uint8Array | null;
   /** The transcript (the .log file, else the terminal), as Metafont writes it without the reports of `marks`. */
   log: string;
+  /**
+   * Metafont wrote its .log file: it got as far as the job. False: it stopped before, where it
+   * loads its base and string pool, and `log` is what it said on the terminal.
+   */
+  started: boolean;
   /** Each `beginchar` run, in order: its code, file and line, as Metafont reported it (mf-places.ts). */
   marks: MfMark[];
   /** Project files the job read (`/p/…`). */

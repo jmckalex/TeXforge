@@ -1,0 +1,76 @@
+% Nodes: named and unnamed, placed with at, text and mathematics, shapes, anchors, labels,
+% nodes on paths, coordinates. A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric}
+\begin{document}
+\section{Named nodes}
+\begin{tikzpicture}
+  \node (a) at (0,0) {start};
+  \node[draw] (b) at (3,0) {middle};
+  \node[draw, circle] (c) at (6,0) {end};
+  \draw[->] (a) -- (b);
+  \draw[->] (b) -- (c);
+\end{tikzpicture}
+
+\section{Mathematics}
+\begin{tikzpicture}
+  \node[draw, rounded corners] (f) at (0,0) {$f(x) = \sum_{k=0}^{n} a_k x^k$};
+  \node[draw] (g) at (0,-1.5) {$\displaystyle\int_0^1 g(t)\,dt$};
+  \draw[->] (f) -- (g);
+\end{tikzpicture}
+
+\section{Shapes}
+\begin{tikzpicture}
+  \node[draw, diamond] (d) at (0,0) {?};
+  \node[draw, ellipse, minimum width=2cm] (e) at (3,0) {ellipse};
+  \node[draw, regular polygon, regular polygon sides=6] (h) at (6,0) {6};
+  \node[draw, star, star points=5, fill=yellow] at (9,0) {};
+\end{tikzpicture}
+
+\section{Anchors}
+\begin{tikzpicture}
+  \node[draw, minimum width=3cm, minimum height=1cm] (box) at (0,0) {box};
+  \draw[->] (box.north east) -- ++(1,1);
+  \draw[->] (box.south west) -- ++(-1,-1);
+  \draw (box.west) -- (-3,0);
+  \node[anchor=west] at (box.east) {right of it};
+  \fill (box.center) circle (1pt);
+\end{tikzpicture}
+
+\section{Labels and pins}
+\begin{tikzpicture}
+  \node[draw, circle, label=above:$x_1$] (x1) at (0,0) {};
+  \node[draw, circle, label=below:$x_2$] (x2) at (2,0) {};
+  \node[draw, circle, pin=60:pinned] (x3) at (4,0) {};
+  \draw (x1) -- (x2) -- (x3);
+\end{tikzpicture}
+
+\section{Nodes on paths}
+\begin{tikzpicture}
+  \draw (0,0) -- (4,0) node[right] {end} node[midway, above] {middle};
+  \draw (0,-1) -- node[below] {under} (4,-1);
+  \draw (0,-2) to node[sloped, above] {sloped} (4,-3);
+  \draw (5,0) node[draw] {first} -- (7,0) node[draw] {second};
+\end{tikzpicture}
+
+\section{Coordinates}
+\begin{tikzpicture}
+  \coordinate (o) at (0,0);
+  \coordinate (p) at (2,1);
+  \coordinate[label=right:$q$] (q) at (3,-1);
+  \draw (o) -- (p) -- (q) -- cycle;
+  \fill (p) circle (1.5pt);
+  \path (o) -- (q) coordinate[pos=0.25] (r);
+  \draw[dotted] (p) -- (r);
+\end{tikzpicture}
+
+\section{Text in nodes}
+\begin{tikzpicture}
+  \node[draw, text width=3cm, align=center] at (0,0) {A node with text that runs over two lines};
+  \node[font=\small\itshape] at (4,0) {small italic};
+  \node[draw, fill=blue!10, inner sep=6pt, outer sep=2pt] (t) at (7,0) {padded};
+  \node[rotate=30, draw] at (10,0) {turned};
+\end{tikzpicture}
+\end{document}

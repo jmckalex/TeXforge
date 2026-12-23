@@ -1,0 +1,24 @@
+picture 1, line 9: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 2 plots (2 matched to the run); data points 6, 6 draggable
+      10 shown    \begin{axis}[ybar, bar width=8pt, width=7cm, height=5cm, ymi  [a pgfplots axis (axis): edited in plot mode]
+picture 2, line 18: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 3 plots (3 matched to the run); data points 9, 0 draggable
+      19 shown    \begin{axis}[ybar stacked, width=7cm, height=5cm, ymin=0] \a  [a pgfplots axis (axis): edited in plot mode]
+picture 3, line 27: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 2, 2 draggable
+      28 shown    \begin{axis}[xbar, width=7cm, height=4cm, xmin=0, ytick={1,2  [a pgfplots axis (axis): edited in plot mode]
+picture 4, line 34: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 3, 0 draggable
+      35 shown    \begin{axis}[ybar, symbolic x coords={apples, pears, plums},  [a pgfplots axis (axis): edited in plot mode]
+picture 5, line 41: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 9, 0 draggable
+      42 shown    \begin{axis}[ybar interval, width=7cm, height=5cm, ymin=0] \  [a pgfplots axis (axis): edited in plot mode]
+
+5 pictures (0 as blocks); 5 items: 0 editable, 5 shown, 0 drawing nothing; points 0, 0 draggable; nodes 0
+shown: a pgfplots axis (axis): edited in plot mode (5)
+pgfplots: 5 axes, 8 plots (8 matched to the run); data points 29, 8 draggable

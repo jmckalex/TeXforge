@@ -79,7 +79,7 @@ describe('arguments and credentials', () => {
 
   test('TEXFORGE_PACKAGE_VERSION overrides the release version and must be a semantic version', () => {
     assert.equal(packageVersion({}), RELEASE_VERSION);
-    assert.equal(RELEASE_VERSION, '0.8.0');
+    assert.equal(RELEASE_VERSION, '0.8.1');
     assert.equal(packageVersion({ TEXFORGE_PACKAGE_VERSION: '0.1.1-dev.3' }), '0.1.1-dev.3');
     assert.throws(() => packageVersion({ TEXFORGE_PACKAGE_VERSION: 'latest' }), /not a semantic version/);
   });

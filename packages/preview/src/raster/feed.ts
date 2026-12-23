@@ -395,6 +395,10 @@ export class LiveFeeder implements Feeder {
     const out = page.output;
     const tree = this.#tree!;
     if (tree.parent !== out.parent || tree.pageNum !== out.page || tree.inherited !== out.inherited) {
+      // a page tree under the catalog's number would put the catalog over it (or it over the
+      // catalog): no page at all ("invalid page number"). A picture session's page does it when
+      // the engine's next object, a font, takes the old tree's number and the tree the next.
+      if (out.parent === this.#catalog) this.#moveCatalog();
       this.#writeSource(out.parent, `<< /Type /Pages /Kids [ ${out.page} 0 R ] /Count 1${out.inherited ? ' ' + out.inherited : ''} >>`);
       if (tree.parent !== out.parent) this.#writeSource(this.#catalog, `<< /Type /Catalog /Pages ${out.parent} 0 R >>`);
       this.#tree = { parent: out.parent, pageNum: out.page, inherited: out.inherited };

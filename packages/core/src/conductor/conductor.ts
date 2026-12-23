@@ -36,6 +36,7 @@
  * engine returns to its main loop between lines).
  */
 import type { CheckpointId, Destinations, Diagnostic, FileChange, FileId, Page, Phase, SessionMessage, View } from '@texforge/protocol';
+import { placeFrameDiagnostic, type FrameSources } from './frame-lines.ts';
 import type { RerunDecision, ToolReport } from '../generation/rerun.ts';
 import type { Destination } from '../objects/store.ts';
 import { outsideMessage, within } from '../vfs/outside.ts';
@@ -157,6 +158,13 @@ export interface ConductorOptions {
   auxCite?: boolean;
   /** The engine's room for name uses between two takes (patch 0019's default when absent; tests make it small). */
   auxUseCapacity?: number;
+  /**
+   * An error in a beamer frame at its line in the frame (frame-lines.ts), not at the frame's
+   * `\end{frame}` or in its `.vrb` file where TeX reports it, with a note in its help. Default
+   * false: the diagnostics are TeX's, as a clean run's (the oracle compares them); the application
+   * turns it on.
+   */
+  frameLines?: boolean;
   /** Told of every page sent, with its SyncTeX records (preview mode), for forward and inverse search. */
   delivered?: (p: { index: number; epoch: number; versions: Record<FileId, number>; sync: SyncPage | null }) => void;
   /**
@@ -682,6 +690,7 @@ export class Conductor {
       speculate: o.speculate ?? true,
       auxInject: o.auxInject ?? true,
       auxCite: o.auxCite ?? true,
+      frameLines: o.frameLines ?? false,
     };
     this.host.auxWanted = this.#o.auxInject;
     this.host.auxCapacity = o.auxUseCapacity;
@@ -717,6 +726,11 @@ export class Conductor {
   /** The editor's changes received and not applied yet, in order (Session.#restart carries them over). */
   get unappliedChanges(): FileChange[] {
     return this.#pending.flatMap((b) => b.changes);
+  }
+
+  /** The line before which the preamble checkpoint is taken (docs/06 §5), once found; null for none. */
+  get preamblePoint(): { path: string; line: number } | null {
+    return this.#preamble ? { path: this.#preamble.path, line: this.#preamble.line } : null;
   }
 
   get targetPending(): boolean {
@@ -811,8 +825,22 @@ export class Conductor {
    * checkpoints only.
    */
   get persistable(): boolean {
+    return this.#atRest(false);
+  }
+
+  /**
+   * Whether a session derived from this one may read its state and copy one of its checkpoints now
+   * (core picture/fork.ts, docs/22 §8 "Stage 7, as built"): at rest as `persistable` says, except
+   * that the run may also be parked at a quiescent point after preparing the cursor's checkpoints
+   * (§3 of docs/07) instead of finished.
+   */
+  get forkable(): boolean {
+    return this.#atRest(true);
+  }
+
+  #atRest(parked: boolean): boolean {
     if (this.#disposed || this.phase !== 'settled' || !this.quiet || this.#kept || this.#waiting || this.#cacheRoll !== null || this.#citePage) return false;
-    if (this.host.status !== 'finished' || this.#fonts?.busy) return false;
+    if (!(this.host.status === 'finished' || (parked && this.host.status === 'ready')) || this.#fonts?.busy) return false;
     const fw = this.#figures;
     if (fw && (fw.busy || fw.hasJobs || fw.landedCount > 0 || fw.orphanCount > 0 || fw.failedCount > 0 || fw.madeResults().length > 0)) return false;
     if (this.#dvi && (this.#dvi.jobs.length > 0 || this.#dviFinal)) return false;
@@ -2792,6 +2820,24 @@ export class Conductor {
     this.#emit({ type: 'status', phase, epoch: this.epoch, current: this.deliveredUpTo, ...(detail ? { detail } : {}) });
   }
 
+  /** What frame-lines.ts reads of the run: the project's TeX files it opened, as it read them. */
+  #frameSources(): FrameSources {
+    const vfs = this.host.vfs;
+    const texts = new Map<string, string | null>();
+    return {
+      jobname: this.host.jobname,
+      text: (file) => {
+        if (!texts.has(file)) {
+          const c = vfs.project.file(file);
+          texts.set(file, c ? new TextDecoder().decode(c.bytes) : null);
+        }
+        return texts.get(file)!;
+      },
+      files: () => vfs.journal.openedPaths('/p/').map((p) => p.slice(3)).filter((f) => /\.(tex|ltx)$/i.test(f) && !vfs.isGenerated(`/p/${f}`) && vfs.project.kind(f) === 'file'),
+      versionOf: (file) => vfs.versionOf(file),
+    };
+  }
+
   /** A missing package or class marked on the line that loads it (loadingLine), when that is earlier. */
   #atLoadingLine(x: Diagnostic): Diagnostic {
     const missing = x.kind === 'file' && x.file && x.line ? /^File `([^']+)' not found$/.exec(x.message)?.[1] : undefined;
@@ -2808,8 +2854,11 @@ export class Conductor {
     const v = (f: string) => this.host.vfs.versionOf(f);
     const items: Diagnostic[] = [];
     const miktexPackage = this.host.options.tree.miktexPackage;
+    const frames = this.#o.frameLines ? this.#frameSources() : null;
     for (const d of this.host.diagnostics) {
-      const x = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage));
+      const x0 = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage));
+      // an error in a beamer frame at its line, not the frame's end or its .vrb file's (frame-lines.ts)
+      const x = frames ? placeFrameDiagnostic(x0, frames) : x0;
       // A font being made from Metafont is not mentioned; one Metafont failed to make, in its words.
       let shown = d.font && this.#fonts ? this.#fonts.shown(x, d.font) : x;
       // TikZ's error for a figure being made is not shown; one whose job failed says why. Without

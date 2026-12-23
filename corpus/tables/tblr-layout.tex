@@ -1,0 +1,57 @@
+% tabularray's tblr at work: rules by key (hlines, vlines, hline{1,Z}), spans by \SetCell and by
+% cell{}{} keys, X columns with coefficients, Q columns with widths, the booktabs library, a
+% width key, a row style, and a tblr with spacing keys.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{tabularray}
+\UseTblrLibrary{booktabs}
+\begin{document}
+\section{Rules by key}
+\begin{table}[htbp]
+  \centering
+  \caption{Rules drawn by keys.}\label{tab:keys}
+  \begin{tblr}{
+    colspec = {lcr},
+    hlines,
+    vlines,
+  }
+    Name & Kind & Count \\
+    Alder & tree & 12 \\
+    Bramble & shrub & 30 \\
+  \end{tblr}
+\end{table}
+
+\section{Spans}
+\begin{tblr}{colspec={llr}, hline{1,Z}={1pt}, hline{2}={}}
+\SetCell[c=2]{c} Both columns & & 3 \\
+\SetCell[r=2]{} Down & a & 1 \\
+ & b & 2 \\
+\end{tblr}
+
+\section{Spans by key}
+\begin{tblr}{colspec={lll}, cell{1}{1}={c=2}{c}, hline{1,Z}}
+Across & & x \\
+p & q & r \\
+\end{tblr}
+
+\section{X columns}
+\begin{tblr}{colspec={X[2,l]X[1]Q[r,wd=2cm]}, width=0.9\linewidth}
+A wide column that takes two shares of the line & One share & 12 \\
+\end{tblr}
+
+\section{booktabs}
+\begin{tblr}{ll}
+\toprule
+Head & Head \\
+\midrule
+\cmidrule[lr]{1-2}
+a & b \\
+\bottomrule
+\end{tblr}
+
+\section{Spacing keys}
+\begin{tblr}{colspec={lr}, stretch=1.2, colsep=4pt, row{1}={font=\bfseries}}
+Year & Total \\
+2024 & 17 \\
+\end{tblr}
+\end{document}

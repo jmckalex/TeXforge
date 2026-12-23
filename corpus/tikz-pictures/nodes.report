@@ -1,0 +1,55 @@
+picture 1, line 9: 5 items: 5 editable
+  points 7, 3 draggable; nodes 3
+      10 editable \node (a) at (0,0) {start};
+      11 editable \node[draw] (b) at (3,0) {middle};
+      12 editable \node[draw, circle] (c) at (6,0) {end};
+      13 editable \draw[->] (a) -- (b);
+      14 editable \draw[->] (b) -- (c);
+picture 2, line 18: 3 items: 3 editable
+  points 4, 2 draggable; nodes 2
+      19 editable \node[draw, rounded corners] (f) at (0,0) {$f(x) = \sum_{k=0
+      20 editable \node[draw] (g) at (0,-1.5) {$\displaystyle\int_0^1 g(t)\,dt
+      21 editable \draw[->] (f) -- (g);
+picture 3, line 25: 4 items: 4 editable
+  points 4, 4 draggable; nodes 4
+      26 editable \node[draw, diamond] (d) at (0,0) {?};
+      27 editable \node[draw, ellipse, minimum width=2cm] (e) at (3,0) {ellips
+      28 editable \node[draw, regular polygon, regular polygon sides=6] (h) at
+      29 editable \node[draw, star, star points=5, fill=yellow] at (9,0) {};
+picture 4, line 33: 6 items: 6 editable
+  points 9, 4 draggable; nodes 2
+      34 editable \node[draw, minimum width=3cm, minimum height=1cm] (box) at 
+      35 editable \draw[->] (box.north east) -- ++(1,1);
+      36 editable \draw[->] (box.south west) -- ++(-1,-1);
+      37 editable \draw (box.west) -- (-3,0);
+      38 editable \node[anchor=west] at (box.east) {right of it};
+      39 editable \fill (box.center) circle (1pt);
+picture 5, line 43: 4 items: 4 editable
+  points 6, 3 draggable; nodes 3
+      44 editable \node[draw, circle, label=above:$x_1$] (x1) at (0,0) {};
+      45 editable \node[draw, circle, label=below:$x_2$] (x2) at (2,0) {};
+      46 editable \node[draw, circle, pin=60:pinned] (x3) at (4,0) {};
+      47 editable \draw (x1) -- (x2) -- (x3);
+picture 6, line 51: 4 items: 4 editable
+  points 8, 8 draggable; nodes 6
+      52 editable \draw (0,0) -- (4,0) node[right] {end} node[midway, above] {
+      53 editable \draw (0,-1) -- node[below] {under} (4,-1);
+      54 editable \draw (0,-2) to node[sloped, above] {sloped} (4,-3);
+      55 editable \draw (5,0) node[draw] {first} -- (7,0) node[draw] {second};
+picture 7, line 59: 7 items: 7 editable
+  points 11, 3 draggable; nodes 4
+      60 editable \coordinate (o) at (0,0);
+      61 editable \coordinate (p) at (2,1);
+      62 editable \coordinate[label=right:$q$] (q) at (3,-1);
+      63 editable \draw (o) -- (p) -- (q) -- cycle;
+      64 editable \fill (p) circle (1.5pt);
+      65 editable \path (o) -- (q) coordinate[pos=0.25] (r);
+      66 editable \draw[dotted] (p) -- (r);
+picture 8, line 70: 4 items: 4 editable
+  points 4, 4 draggable; nodes 4
+      71 editable \node[draw, text width=3cm, align=center] at (0,0) {A node w
+      72 editable \node[font=\small\itshape] at (4,0) {small italic};
+      73 editable \node[draw, fill=blue!10, inner sep=6pt, outer sep=2pt] (t) 
+      74 editable \node[rotate=30, draw] at (10,0) {turned};
+
+8 pictures (0 as blocks); 37 items: 37 editable, 0 shown, 0 drawing nothing; points 53, 31 draggable; nodes 28

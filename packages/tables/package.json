@@ -1,0 +1,11 @@
+{
+  "name": "@texforge/tables",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LaTeX tables read for the table editor: the lossless parser and printer, tables in a buffer, the logical grid, the report, the edit functions, SyncTeX's alignment boxes (docs/25)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {}
+}

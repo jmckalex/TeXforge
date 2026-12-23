@@ -1,0 +1,35 @@
+picture 1, line 24: 5 items: 5 editable
+  points 7, 3 draggable; nodes 3
+      25 editable \node[block] (start) at (0,0) {Start};
+      26 editable \node[decision] (ask) at (0,-1.6) {Ask?};
+      27 editable \node[block, fill=green!10] (yes) at (2.6,-1.6) {Yes};
+      28 editable \draw[flow] (start) -- (ask);
+      29 editable \draw[flow] (ask) -- (yes);
+picture 2, line 33: 5 items: 5 editable
+  points 5, 5 draggable; nodes 5
+      34 editable \node[tag] at (0,0) {plain};
+      35 editable \node[tag=red] at (1.6,0) {red};
+      36 editable \node[pair={blue}{yellow!30}] at (3.2,0) {pair};
+      37 editable \node[ring={violet}{violet!10}{1pt}] at (4.8,0) {ring};
+      38 editable \node[draw, spaced=12mm by 6mm] at (6.4,0) {box};
+picture 3, line 42: 4 items: 4 editable
+  points 6, 4 draggable; nodes 2
+      48 editable \node[spot, circle] (a) at (0,0) {a};
+      49 editable \node[spot, circle] (b) at (2,0) {b};
+      50 editable \draw[flow] (a) -- (b);
+      51 editable \draw[faded] (0,-0.8) -- (2,-0.8);
+picture 4, line 55: 6 items: 4 editable, 2 drawing nothing
+  points 8, 8 draggable; nodes 0
+      56 editable \draw[thick] (0,0) rectangle (1,1);
+      58 editable \fill[inner] (0,0) rectangle (1,1);
+      59 inert    \tikzset{inner/.append style={rounded corners=2pt}}  [a definition (\tikzset)]
+      60 editable \draw[inner] (1.5,0) rectangle (2.5,1);
+      62 inert    \tikzset{late/.style={densely dotted}}  [a definition (\tikzset)]
+      63 editable \draw[late] (0,-0.5) -- (4.5,-0.5);
+picture 5, line 67: 3 items: 3 editable
+  points 6, 6 draggable; nodes 0
+      68 editable \draw[shout] (0,0) -- (2,0);
+      69 editable \draw[base] (0,-0.5) -- (2,-0.5);
+      70 editable \draw[red, very thick, dashed] (0,-1) -- (2,-1);
+
+5 pictures (0 as blocks); 23 items: 21 editable, 0 shown, 2 drawing nothing; points 32, 26 draggable; nodes 10

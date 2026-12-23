@@ -76,6 +76,17 @@ export interface UserSettings extends RendererSettings {
    * Updates… (the TeXforge menu on macOS) asks whatever this says.
    */
   checkForUpdates: boolean;
+  /**
+   * AI assistants (docs/23-mcp.md): `mcp` (on by default) lets them use TeXforge's MCP server at
+   * all; off, the server offers no tools and opens no project, a server already running refuses
+   * every call (mcp/enabled.ts), and the window does not listen, whatever `connect` says
+   * (`assistantConnects`). `connect` (off by default) lets the MCP server connect to the window of
+   * a project (§8, main/assistant/), through a socket only this account can reach, after the
+   * project's own question; `reviewEdits` shows each edit as a suggestion to accept or reject
+   * instead of making it at once. A user setting only: nothing in a project can change it, and
+   * the renderer cannot either (not in `rendererView`).
+   */
+  assistant: { mcp: boolean; connect: boolean; reviewEdits: boolean };
   /** By project root (symbolic links resolved). */
   trust: Record<string, ProjectTrust>;
   /**
@@ -136,6 +147,7 @@ export function defaultUserSettings(): UserSettings {
     tikzFigures: true,
     savedTypesetting: { enabled: true, sizeLimitMB: SAVED_TYPESETTING_MB.default },
     checkForUpdates: true,
+    assistant: { mcp: true, connect: false, reviewEdits: false },
     trust: {},
     projectMain: {},
   };
@@ -297,6 +309,15 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
+  // main only: never from a document window's patch (mergeRenderer does not read it)
+  const as = raw.assistant;
+  if (as !== undefined && !isObj(as)) problems.push('assistant');
+  if (isObj(as)) {
+    for (const k of ['mcp', 'connect', 'reviewEdits'] as const) {
+      if (as[k] === undefined) continue;
+      typeof as[k] === 'boolean' ? (s.assistant[k] = as[k]) : problems.push(`assistant.${k}`);
+    }
+  }
   const st = raw.savedTypesetting;
   if (st !== undefined && !isObj(st)) problems.push('savedTypesetting');
   if (isObj(st)) {
@@ -350,6 +371,11 @@ export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererS
   return problems;
 }
 
+/** Whether the window listens for an assistant: MCP support on, and the window's connection allowed. */
+export function assistantConnects(s: Readonly<UserSettings>): boolean {
+  return s.assistant.mcp && s.assistant.connect;
+}
+
 export function rendererView(s: UserSettings): RendererSettings {
   return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}) };
 }
@@ -366,7 +392,7 @@ export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint', 'assistant']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does

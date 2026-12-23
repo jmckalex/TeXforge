@@ -29,6 +29,9 @@ import { pairs } from './pairs.ts';
 import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
 import { screenWrap } from './soft-wrap.ts';
 import { goToLine, goToLineSupport } from './goto-line.ts';
+import { pictureLinkExtensions } from './picture-link.ts';
+import { tableLinkExtensions } from './table-link.ts';
+import { outsideEditExtensions } from './outside-edit.ts';
 import { insertSupport } from './insert.ts';
 import { snippetSupport } from './snippets/editor.ts';
 import { inputGuard } from './input-guard.ts';
@@ -181,6 +184,9 @@ const baseTheme = EditorView.theme({
   '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--line, #d4d4d1)' },
   '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--line, #d4d4d1)' },
   '.cm-textfield': { backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
+  // the find bar's two fields: CodeMirror draws them at 70% of the editor's text, about twenty
+  // characters wide; larger and wider, so that a search or its replacement can be read whole
+  '.cm-panel.cm-search .cm-textfield': { fontSize: '90%', width: '26em', maxWidth: 'calc(100% - 2em)', padding: '.3em .6em', boxSizing: 'border-box' },
   '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--bg-pane, #fff)', color: 'var(--fg, #1c1c1e)', border: '1px solid var(--line, #d4d4d1)', borderRadius: '4px' },
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'color-mix(in srgb, var(--accent, #2f6fde) 18%, var(--bg-pane, #fff))' },
 });
@@ -224,6 +230,12 @@ export function editorExtensions(o: EditorOptions): Extension {
     insertSupport(),
     // Go to Line's window over the editor: its look, and its end when the state is replaced
     goToLineSupport(),
+    // the picture windows' ranges, tinted, and their Apply (picture-link.ts; docs/22 §2.4)
+    pictureLinkExtensions(),
+    // the table windows' ranges likewise (table-link.ts; docs/25 §5.1)
+    tableLinkExtensions(),
+    // an AI assistant's edits: highlighted a moment, or shown as a suggestion (outside-edit.ts; docs/23 §8)
+    outsideEditExtensions(),
     // input the page carries out (typing, dictation, input methods) changes only where it was made
     inputGuard(),
     baseKeymapCompartment.of(baseKeymap(o.released, o.tabReindents ?? true)),

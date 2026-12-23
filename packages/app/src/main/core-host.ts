@@ -20,11 +20,15 @@ import { CORE_SERVICE_NAME, type CoreControl, type CoreReport, type SessionMemor
 import { MEMORY_POLL_MS, overBudget, type KeptSession } from './session-memory.ts';
 
 interface Client {
-  /** The window (`WindowRecord.id`) and its slot. */
+  /** The window (`WindowRecord.id`) and its slot; for a picture window, minus its number and 0. */
   window: number;
   slot: number;
   root: string;
   contents: WebContents;
+  /** `#ids`' key for it: `window:slot`, or `picture:n`. */
+  key: string;
+  /** A picture (or table) window's: the key of the session its session is derived from, and the one file it may open. */
+  parent?: { key: string; file: string; kind?: 'table' };
 }
 
 /** Delay before restart number n (within the crash window): immediately, then backing off. */
@@ -72,6 +76,8 @@ export class CoreHost {
   #clock = 0;
   /** Connections a window has been asked to let go, not asked again until shown or replaced. */
   readonly #released = new Set<number>();
+  /** By window: whether main allows its project to run programs (told to the core with each connection). */
+  readonly #programs = new Map<number, boolean>();
   #poll: ReturnType<typeof setInterval> | null = null;
   #memory: MemoryState | null = null;
   /** What the core was last told of saved typesetting (JSON). */
@@ -129,27 +135,105 @@ export class CoreHost {
     // before any session: the user's word on saved typesetting
     this.#savedSent = '';
     this.savedTypesettingChanged();
-    // A window registered before the (re)start gets its port now.
-    for (const [id, client] of this.#clients) this.#connect(id, client, generation > 1 ? 'restart' : 'connect');
+    // A window registered before the (re)start gets its port now; picture windows after the
+    // sessions their own are derived from.
+    const all = [...this.#clients].sort(([, a], [, b]) => Number(a.parent !== undefined) - Number(b.parent !== undefined));
+    for (const [id, client] of all) this.#connect(id, client, generation > 1 ? 'restart' : 'connect');
   }
 
   /**
    * A window with a project wants a port for one of its sessions (on load, after a reload, for a
-   * document it shows): a new session on that slot, replacing the slot's old one.
+   * document it shows): a new session on that slot, replacing the slot's old one. `programs`:
+   * whether main allows the project to run programs (its grant, not the window's word).
    */
-  connect(window: number, root: string, contents: WebContents, slot = 0): void {
+  connect(window: number, root: string, contents: WebContents, slot = 0, programs = false): void {
+    this.#programs.set(window, programs);
     const key = `${window}:${slot}`;
     let id = this.#ids.get(key);
     if (id === undefined) {
       id = this.#nextId++;
       this.#ids.set(key, id);
     }
-    const client = { window, slot, root, contents };
+    const client: Client = { window, slot, root, contents, key };
     this.#clients.set(id, client);
     this.#released.delete(id);
-    if (this.#child) this.#connect(id, client, 'connect');
+    if (this.#child) {
+      this.#connect(id, client, 'connect');
+      // picture sessions derived from the one this replaces start again from the new one
+      for (const [pid, c] of this.#clients) if (c.parent?.key === key) this.#connect(pid, c, 'restart');
+    }
     // Otherwise the core is restarting; `start` will connect it.
     this.#schedule();
+  }
+
+  /**
+   * A picture window (main/picture-window.ts, docs/22 §3.2) wants a port to a picture session
+   * derived from the session on `window`'s `slot`, which may open pictures of `file` only. Again
+   * after a reload of its page: a new session, replacing the old.
+   */
+  connectPicture(picture: number, window: number, slot: number, file: string, contents: WebContents): void {
+    const key = `picture:${picture}`;
+    const parentKey = `${window}:${slot}`;
+    const parent = this.#clients.get(this.#ids.get(parentKey) ?? -1);
+    if (!parent) {
+      this.#o.log?.(`core: picture ${picture}: window ${window} has no session on slot ${slot}`);
+      return;
+    }
+    let id = this.#ids.get(key);
+    if (id === undefined) {
+      id = this.#nextId++;
+      this.#ids.set(key, id);
+    }
+    const client: Client = { window: -picture, slot: 0, root: parent.root, contents, key, parent: { key: parentKey, file } };
+    this.#clients.set(id, client);
+    if (this.#child) this.#connect(id, client, 'connect');
+  }
+
+  /**
+   * A table window (main/table-window.ts, docs/25 §5.1) wants a port to a table session derived
+   * from the session on `window`'s `slot`, for tables of `file` only; again after a reload of its
+   * page. As `connectPicture`.
+   */
+  connectTable(table: number, window: number, slot: number, file: string, contents: WebContents): void {
+    const key = `table:${table}`;
+    const parentKey = `${window}:${slot}`;
+    const parent = this.#clients.get(this.#ids.get(parentKey) ?? -1);
+    if (!parent) {
+      this.#o.log?.(`core: table ${table}: window ${window} has no session on slot ${slot}`);
+      return;
+    }
+    let id = this.#ids.get(key);
+    if (id === undefined) {
+      id = this.#nextId++;
+      this.#ids.set(key, id);
+    }
+    // a window number of its own, below every picture window's
+    const client: Client = { window: -1_000_000 - table, slot: 0, root: parent.root, contents, key, parent: { key: parentKey, file, kind: 'table' } };
+    this.#clients.set(id, client);
+    if (this.#child) this.#connect(id, client, 'connect');
+  }
+
+  /** A table window closed: its table session goes. */
+  disconnectTable(table: number): void {
+    const id = this.#ids.get(`table:${table}`);
+    if (id !== undefined) this.#drop(id);
+  }
+
+  /**
+   * The window's project may now run programs, or no longer (main's grant, as `refreshProject`
+   * reads it): told to the core for each of its sessions before the window hears of it, so that
+   * the session the window reopens with the new settings is opened with them.
+   */
+  allow(window: number, programs: boolean): void {
+    if (this.#programs.get(window) === programs) return;
+    this.#programs.set(window, programs);
+    for (const [id, c] of this.#clients) if (c.window === window && !c.parent) this.#post({ type: 'grant', id, programs });
+  }
+
+  /** A picture window closed: its picture session goes, and its engine instance with it. */
+  disconnectPicture(picture: number): void {
+    const id = this.#ids.get(`picture:${picture}`);
+    if (id !== undefined) this.#drop(id);
   }
 
   /** The window shows the document on `slot`: its session is not to go, and it is the most recent. */
@@ -161,6 +245,16 @@ export class CoreHost {
     this.#schedule();
   }
 
+  /** How many picture sessions are connected (tests). */
+  get pictureSessions(): number {
+    return [...this.#clients.values()].filter((c) => c.parent !== undefined && c.parent.kind !== 'table').length;
+  }
+
+  /** How many table sessions are connected (tests). */
+  get tableSessions(): number {
+    return [...this.#clients.values()].filter((c) => c.parent?.kind === 'table').length;
+  }
+
   /** The last memory report (null before the first). */
   get memory(): MemoryState | null {
     return this.#memory;
@@ -168,8 +262,9 @@ export class CoreHost {
 
   /** The window is gone (or reloaded): every one of its sessions. */
   disconnect(window: number): void {
-    for (const [id, c] of [...this.#clients]) if (c.window === window) this.#drop(id);
+    for (const [id, c] of [...this.#clients]) if (c.window === window || c.parent?.key.startsWith(`${window}:`)) this.#drop(id);
     this.#shown.delete(window);
+    this.#programs.delete(window);
     this.#schedule();
   }
 
@@ -184,8 +279,8 @@ export class CoreHost {
     const c = this.#clients.get(id);
     if (!c) return;
     this.#clients.delete(id);
-    this.#ids.delete(`${c.window}:${c.slot}`);
-    this.#shownAt.delete(`${c.window}:${c.slot}`);
+    this.#ids.delete(c.key);
+    this.#shownAt.delete(c.key);
     this.#released.delete(id);
     this.#post({ type: 'disconnect', id });
   }
@@ -287,9 +382,11 @@ export class CoreHost {
   #connect(id: number, client: Client, reason: CorePortMessage['reason']): void {
     if (client.contents.isDestroyed()) {
       this.#clients.delete(id);
-      this.#ids.delete(`${client.window}:${client.slot}`);
+      this.#ids.delete(client.key);
       return;
     }
+    const parent = client.parent ? this.#ids.get(client.parent.key) : undefined;
+    if (client.parent && parent === undefined) return;
     const { port1, port2 } = new MessageChannelMain();
     const message: Omit<CorePortMessage, 'type'> = { generation: ++this.#portGeneration, core: this.#generation, reason, slot: client.slot };
     // The window first, then the core. A window whose page is gone but which is not yet destroyed
@@ -302,10 +399,11 @@ export class CoreHost {
       this.#o.log?.(`core: window ${client.window} slot ${client.slot} has no page for its port (${(e as Error).message})`);
       port1.close();
       this.#clients.delete(id);
-      this.#ids.delete(`${client.window}:${client.slot}`);
+      this.#ids.delete(client.key);
       return;
     }
-    this.#post({ type: 'connect', id, root: client.root }, [port1]);
+    if (client.parent) this.#post({ type: client.parent.kind === 'table' ? 'connect-table' : 'connect-picture', id, parent: parent!, file: client.parent.file }, [port1]);
+    else this.#post({ type: 'connect', id, root: client.root, programs: this.#programs.get(client.window) === true }, [port1]);
   }
 
   #post(control: CoreControl, ports: Electron.MessagePortMain[] = []): void {

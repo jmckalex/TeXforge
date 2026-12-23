@@ -63,6 +63,16 @@ export const REQUIRED_APP_FILES = [
   'out/renderer/docs.html',
   'out/renderer/docs.js',
   'out/renderer/docs.css',
+  // a picture window (main/picture-window.ts)
+  'out/picture-preload.cjs',
+  'out/renderer/picture.html',
+  'out/renderer/picture.js',
+  'out/renderer/picture.css',
+  // a table window (main/table-window.ts)
+  'out/table-preload.cjs',
+  'out/renderer/table.html',
+  'out/renderer/table.js',
+  'out/renderer/table.css',
   // the help's window (main/help.ts)
   'out/renderer/help.html',
   'out/renderer/help.js',
@@ -82,6 +92,8 @@ export const REQUIRED_APP_FILES = [
   'out/biblify-worker.cjs',
   // the lint's thread (ChkTeX; without it there is no lint)
   'out/chktex-worker.cjs',
+  // the documentation windows' page reader (without it main reads a manual's pages on its own thread)
+  'out/docs-worker.cjs',
   'out/project-search-worker.cjs',
   'out/project-git-worker.cjs',
   'out/renderer/tools-worker.js',

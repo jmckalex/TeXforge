@@ -1,0 +1,66 @@
+table 1 (line 13): tabular in table
+  fitted: no; landscape: no (else sidewaystable); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l r:simple/r r:simple/r; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not a tabulary
+  → longtable: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not a longtable
+  → xltabular: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not an xltabular
+  → array: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not an array
+  → tblr: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not a tblr
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 31): tabular in sidewaystable
+  fitted: no; landscape: sidewaystable (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l l:simple/l l:simple/l l:simple/l l:simple/l l:simple/l; text columns: 3
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: no, a longtable is its own float: it cannot be in a sidewaystable
+  → xltabular: no, a longtable is its own float: it cannot be in a sidewaystable
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 3 (line 39): tabular
+  fitted: no; landscape: landscape (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l l:simple/l; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 4 (line 48): tabular in subtable
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: c:simple/c c:simple/c; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: no, a longtable is its own float: it cannot be in a subtable
+  → xltabular: no, a longtable is its own float: it cannot be in a subtable
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 5 (line 55): tabular in subtable
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: c:simple/c c:simple/c; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: no, a longtable is its own float: it cannot be in a subtable
+  → xltabular: no, a longtable is its own float: it cannot be in a subtable
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 6 (line 65): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: no, a longtable sets itself on the page: it cannot be inside the minipage environment
+  → xltabular: no, a longtable sets itself on the page: it cannot be inside the minipage environment
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes

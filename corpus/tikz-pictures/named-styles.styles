@@ -1,0 +1,55 @@
+preamble: colour sets none; target natural
+picture 1, line 24
+  style base (preamble): {draw, thick, minimum size=8mm}
+    from tikzset style
+    sets width thick; minSize 8mm
+  style block (preamble, uses base): {base, rectangle, fill=blue!10, rounded corners=1pt}
+    from tikzset style; tikzset append style
+    sets width thick; fill blue!10; corners rounded corners=1pt; shape rectangle; minSize 8mm
+    swatch fill blue!10 #e6e6ff
+  style decision (preamble, uses base): {base, diamond, aspect=2, fill=orange!20}
+    from tikzset style
+    sets width thick; fill orange!20; shape diamond; minSize 8mm
+    swatch fill orange!20 #ffe6cc
+  style flow (preamble): {-{Latex[length=2mm]}, semithick}
+    from tikzset style
+    sets width semithick; arrows -{Latex[length=2mm]}
+  style tag (preamble, 1 arg default gray): {fill=#1!25, draw=#1}
+    from tikzset style; tikzset default
+    sets color #1; fill #1!25
+  style pair (preamble, 2 args): {draw=#1, fill=#2}
+    from tikzset style 2 args
+    sets color #1; fill #2
+  style ring (preamble, 3 args): {circle, draw=#1, fill=#2, line width=#3}
+    from tikzset style n args
+    sets color #1; width #3; fill #2; shape circle
+  style spaced (preamble, 2 args "#1 by #2"): {minimum width=#1, minimum height=#2}
+    from tikzset style args
+  style faded (preamble): {opacity=0.4, dashed}
+    from tikzstyle style; tikzstyle append style
+    sets dash dashed; opacity 0.4
+  style every label (preamble, automatic): {font=\footnotesize}  [TikZ applies it by itself]
+    from tikzset style
+picture 2, line 33
+picture 3, line 42
+  style spot (picture): {draw=red, fill=red!10, thick}
+    from option style; option append style
+    sets color red; width thick; fill red!10
+    swatch stroke red #ff0000; fill red!10 #ffe6e6
+  style flow (preamble): {blue, -{Latex[length=2mm]}, semithick}
+    from tikzset style; option prefix style
+    sets color blue; width semithick; arrows -{Latex[length=2mm]}
+    swatch stroke blue #0000ff
+  style every node (picture, automatic): {font=\small}  [TikZ applies it by itself]
+    from option style
+picture 4, line 55
+  style inner (scope, scoped): {fill=teal!30, draw=teal, rounded corners=2pt}
+    from option style; tikzset append style
+    sets color teal; fill teal!30; corners rounded corners=2pt
+    swatch stroke teal #008080; fill teal!30 #b3d9d9
+  style late (picture): {densely dotted}
+    from tikzset style
+    sets dash densely dotted
+picture 5, line 67
+  style shout (picture): {}  [defined by code (/.code), not by keys]
+    from option code

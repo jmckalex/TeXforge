@@ -26,6 +26,8 @@
  *   tex/texdist/   texmf-tl2025.cnf                                     texdistData
  *   tex/xetex/     icu/icudt76l.dat, ICU's data (21 MB), which TeX
  *                  Live's xetex has compiled in and so does not ship   xetexSupport
+ *   tex/tikz/      tfcapture.tex, the picture editor's capture macros
+ *                  (packages/tikz/tex; docs/22 §1.3)                    tikzDir
  *   tex/licenses/  the licences of the programs above, and a README naming which is whose
  *
  * The sources are the development layout's, as core works it out (`developmentResources()`,
@@ -45,7 +47,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { METAFONT_KIT_DIR, METAFONT_KIT_FILES } from '../../core/src/host/font-maker.ts';
-import { developmentResources, ICU_DATA_FILE } from '../../core/src/host/resources.ts';
+import { developmentResources, ICU_DATA_FILE, TIKZ_CAPTURE_FILE } from '../../core/src/host/resources.ts';
 import { electronPackageDir, repoRoot } from './identity.ts';
 import { mptikzDir } from './notices.ts';
 
@@ -60,6 +62,10 @@ export interface StagedResource {
 
 /** The MCP server's launcher, in Contents/Resources/bin (packaging/bin/texforge-mcp; main/mcp-mode.ts). */
 export const MCP_LAUNCHER = 'texforge-mcp';
+/** Windows' launcher instead, in resources\bin (packaging/bin/texforge-mcp.cmd; package-other.ts). */
+export const MCP_LAUNCHER_WIN = 'texforge-mcp.cmd';
+/** The launchers' sources. */
+export const mcpLauncherSource = (name: string): string => path.join(repoRoot, 'packages', 'app', 'packaging', 'bin', name);
 
 export function stageOneResources(): StagedResource[] {
   return [
@@ -147,6 +153,8 @@ export const GHOSTSCRIPT_FILES = ['gs.mjs', 'gs.wasm'] as const;
 export const TEXDIST_FILES = ['texmf-tl2025.cnf'] as const;
 /** In tex/xetex/, from mp-tikz-wasm's `xetex` bundle (core's ICU_DATA_FILE). */
 export const XETEX_FILES = [ICU_DATA_FILE] as const;
+/** In tex/tikz/, from packages/tikz/tex (core's tikzDir): TeXforge's own, under its licence. */
+export const TIKZ_FILES = [TIKZ_CAPTURE_FILE] as const;
 
 /** Ghostscript's directory in the development layout (core's ghostscriptDir), for its licence files. */
 function ghostscriptDir(): string {
@@ -193,6 +201,7 @@ export function licenceReadme(): string {
     'ghostscript/  Ghostscript 10.08.0 with the pdfwrite device, compiled to WebAssembly (mp-tikz-wasm)',
     'texdist/   texmf-tl2025.cnf, TeX Live 2025\'s texmf.cnf (public domain)',
     'xetex/     icu/icudt76l.dat, the data of ICU 76 that XeTeX reads (Unicode License v3)',
+    "tikz/      tfcapture.tex, TeXforge's capture macros for the picture editor (TeXforge's own, AGPL-3.0-or-later)",
     '',
     ...licenceFiles().map((l) => `licenses/${l.name.padEnd(18)} ${l.covers}`),
     '',
@@ -248,6 +257,7 @@ export function texResources(env: Readonly<Record<string, string | undefined>> =
   need(dev.texdistData, TEXDIST_FILES, 'texdist', "texdist's base texmf.cnf");
   need(dev.xetexSupport ?? null, XETEX_FILES, 'xetex', "ICU's data for XeTeX (mp-tikz-wasm's xetex bundle)");
   need(dev.ghostscriptDir ?? null, GHOSTSCRIPT_FILES, 'ghostscript', "Ghostscript with pdfwrite in WebAssembly, the dvips route's PDF step");
+  need(dev.tikzDir ?? null, TIKZ_FILES, 'tikz', "the picture editor's capture macros (packages/tikz/tex)");
   for (const l of licenceFiles()) {
     if (!existsSync(l.from)) throw new Error(`resources: ${l.from} is missing (licence of ${l.covers})`);
     out.push({ from: l.from, to: path.posix.join(TEX_DIR, 'licenses', l.name), why: `licence: ${l.covers}` });

@@ -7,8 +7,12 @@
 
 import type { ScriptsApi } from './scripts-api.ts';
 import type { DocsOpened } from './docs-api.ts';
+import type { PictureApplyResult, PictureDataFile, PictureDataRead, PictureOpened, PictureOpenRequest, PictureWrap } from './picture-api.ts';
+import type { TableApplyResult, TableOpened, TableOpenRequest } from './table-api.ts';
+import type { AssistantAnswer, AssistantRequest, AssistantState } from './assistant-api.ts';
 import type { TexFilesApi } from './tex-files-api.ts';
 import type { BuildSettings, DocumentEngine as EngineName, FileId } from '@texforge/protocol';
+import type { NewColour, PreambleStyleIntent } from '@texforge/tikz';
 import type { TextFormat } from './text-format.ts';
 import type { CommandsApi } from './commands-api.ts';
 import type { ProjectToolsApi } from './project-tools-api.ts';
@@ -134,19 +138,23 @@ export type FileAction = 'open' | 'rename' | 'trash' | 'new-file' | 'new-folder'
 
 /**
  * What a right click in the editor was on, for its context menu (editor/src/context-menu.ts): a
- * package name, a class name, a label (or a reference to one), a citation key. Only the name: main
- * builds the menu from it, and the window does what is chosen.
+ * package name, a class name, a label (or a reference to one), a citation key; or a TikZ picture
+ * (`picture`, key ''), or a table (`table`, key ''). Only the name: main builds the menu from it,
+ * and the window does what is chosen. `picture`: the click is also in a picture (a label in one),
+ * and Edit Picture is offered; `table`: the click is also in a table, and Edit Table is offered.
  */
 export interface EditorMenuTarget {
-  kind: 'package' | 'class' | 'label' | 'cite';
+  kind: 'package' | 'class' | 'label' | 'cite' | 'picture' | 'table';
   key: string;
+  picture?: true;
+  table?: true;
 }
 
 /**
  * What was chosen in the editor's context menu: the package's documentation, its file of the TeX
- * installation in a read-only tab, or Rename (Cut, Copy and Paste are the menu's own).
+ * installation in a read-only tab, Rename, or Edit Picture (Cut, Copy and Paste are the menu's own).
  */
-export type EditorMenuChoice = 'docs' | 'source' | 'rename';
+export type EditorMenuChoice = 'docs' | 'source' | 'rename' | 'picture' | 'table';
 
 /** The file a package or class name stands for (`siunitx.sty`, `article.cls`), for the menu's Open item. */
 export const packageFileOf = (t: EditorMenuTarget): string => `${t.key}.${t.kind === 'class' ? 'cls' : 'sty'}`;
@@ -182,6 +190,38 @@ export interface FileRead {
 export type WriteResult =
   | { ok: true; stamp: FileStamp }
   | { ok: false; reason: 'conflict' | 'unencodable' | 'refused' | 'io'; message: string };
+
+/**
+ * File → Save As… (main/save-as.ts): what the window sends. The text goes to a file the user
+ * names in main's own save panel, never to a path the window names: `file` (or `key` and `name`
+ * for a read-only tab) only says where the panel starts and which file the tab has, and `open`
+ * only refuses (a name chosen among the window's other tabs is not written).
+ */
+export interface SaveAsRequest {
+  /** The project file the tab has; null for a read-only tab of the TeX installation. */
+  file: FileId | null;
+  /** A read-only tab's key (the installation file's real path): the copy may not be the file itself. */
+  key: string | null;
+  /** The file's name, suggested in the panel (a read-only tab's starts in the project's folder). */
+  name: string;
+  /** The tab's text, '\n' line ends. */
+  text: string;
+  /** The encoding and line ends to write it with; null: UTF-8 with LF. */
+  format: TextFormat | null;
+  /** The project files open in the window's tabs. */
+  open: FileId[];
+}
+
+/**
+ * Where Save As… wrote: a file of the window's project (the tab follows it), or a file outside
+ * it (main has opened it as File → Open File… opens one). `same`: the panel chose the tab's own
+ * file, which the window then saves as File → Save does.
+ */
+export type SaveAsResult =
+  | { ok: true; where: 'project'; path: FileId; stamp: FileStamp }
+  | { ok: true; where: 'outside'; path: string }
+  | { ok: false; reason: 'cancelled' | 'same' }
+  | { ok: false; reason: 'open' | 'refused' | 'unencodable' | 'io'; message: string };
 
 // ---------------------------------------------------------------- settings
 
@@ -408,6 +448,8 @@ export interface OutsideOptions {
 
 export type MenuCommand =
   | 'save'
+  /** File → Save As…: the tab on screen to a new file, named in main's save panel. */
+  | 'save-as'
   | 'save-all'
   | 'export-pdf'
   | 'typeset-from-scratch'
@@ -501,6 +543,49 @@ export interface AppEvents {
   'release-session': number;
   /** Snippet files of the user or of this window's project changed (main/snippets.ts): read them again. */
   'snippets-changed': null;
+  /**
+   * A picture window's Apply (main/picture-window.ts, docs/22 §2.4): replace the editor's link
+   * `link` with `text` if it still holds `base`, with the TikZ libraries it needs added to the
+   * preamble (names of `PICTURE_LIBRARIES`, checked by main), the layers' preamble lines
+   * (`checkPreambleLines`, checked by main), named styles' intents and new colours for the
+   * preamble (packages/tikz `checkPreambleExtra`, checked by main; made in the same Undo step when
+   * the picture is in the main file) and a new picture's figure; answer with
+   * `picture.applied(nonce, …)`.
+   */
+  'picture-apply': { nonce: string; link: number; base: string; text: string; libraries: string[]; preamble: string[]; styles?: PreambleStyleIntent[]; colours?: NewColour[]; wrap?: PictureWrap; files?: PictureDataFile[] };
+  /**
+   * A picture window's Save as Figure File… (main checked `name`): write `figures/<name>.tex` with
+   * `text` through the project write path, then replace the link (if it still holds `base`) with
+   * `\input{figures/<name>}`, the libraries and the layers' preamble lines added; answer with
+   * `picture.applied(nonce, …)`.
+   */
+  'picture-figure': { nonce: string; link: number; base: string; text: string; name: string; libraries: string[]; preamble: string[]; styles?: PreambleStyleIntent[]; colours?: NewColour[] };
+  /** The picture window of the editor's link `link` closed: the link goes. */
+  'picture-closed': { link: number };
+  /** A data file a picture's plot reads, to read (docs/26 P5): the path as the picture writes it; answer with `picture.applied(nonce, PictureDataRead)`. */
+  'picture-read-data': { nonce: string; link: number; path: string };
+  /** The picture window of the editor's link `link` has changes not applied, or no longer has (its gutter mark). */
+  'picture-pending': { link: number; pending: boolean };
+  /**
+   * A table window's Apply (main/table-window.ts, docs/25 §5.4): replace the editor's link `link`
+   * with `text` if it still holds `base`, with the packages its edits need (names of
+   * `TABLE_APPLY_PACKAGES`, checked by main) added to the main file's preamble, in the same Undo
+   * step when the table is in the main file; answer with `table.applied(nonce, …)`.
+   */
+  'table-apply': { nonce: string; link: number; base: string; text: string; packages: string[] };
+  /** The table window of the editor's link `link` closed: the link goes. */
+  'table-closed': { link: number };
+  /** The table window of the editor's link `link` has changes not applied, or no longer has (its gutter mark). */
+  'table-pending': { link: number; pending: boolean };
+  /** A table window's Rename Everywhere: the project's Rename dialog opened for label `key`, `to` in its field (checked by main: shared/table-api.ts `isLabelKey`). */
+  'table-rename': { key: string; to: string };
+  /**
+   * A connected AI assistant's request (main/assistant/server.ts, docs/23 §8), checked by main:
+   * answer with `assistant.answer(nonce, …)` (renderer/assistant-link.ts).
+   */
+  'assistant-request': AssistantRequest;
+  /** The assistants connected to this window now (none: the indicator goes). */
+  'assistant-state': AssistantState;
 }
 
 /** Posted with `window.postMessage` from the preload script to hand over a port to the core. */
@@ -513,10 +598,19 @@ export interface CorePortMessage {
   reason: 'connect' | 'restart';
   /**
    * Which of the window's sessions the port is for: a window keeps one session per document it
-   * has shown (renderer/documents.ts), each on a slot of its own. 0 for the first.
+   * has shown (renderer/document-sessions.ts), each on a slot of its own. 0 for the first.
    */
   slot: number;
 }
+
+/**
+ * The slots a window may ask main for, 0 to CORE_SLOTS − 1: each is a session in the core. The
+ * window keeps KEPT_DOCUMENTS (renderer/document-sessions.ts), fewer; main refuses others.
+ */
+export const CORE_SLOTS = 16;
+
+/** A slot as the window sent it, checked: a whole number from 0 to CORE_SLOTS − 1, or null. */
+export const coreSlot = (raw: unknown): number | null => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < CORE_SLOTS ? raw : null);
 
 /** `ui.sidebarWidth`: the side bar's width in pixels, its bounds and its default. */
 export const SIDEBAR_WIDTH = { min: 150, max: 600, default: 230 } as const;
@@ -627,6 +721,8 @@ export interface TexforgeApi {
      * and the result is a conflict. null: the file must not exist yet.
      */
     write(path: FileId, text: string, format: TextFormat | null, expect: FileStamp | null): Promise<WriteResult>;
+    /** File → Save As…: main asks where in its save panel, writes there, and says where (main/save-as.ts). */
+    saveAs(request: SaveAsRequest): Promise<SaveAsResult>;
   };
   settings: {
     get(): Promise<RendererSettings>;
@@ -650,8 +746,14 @@ export interface TexforgeApi {
     close(): void;
     /** Open the help at a section (its anchor, such as `wrapping`). */
     openHelp(anchor: string): void;
-    /** The editor's context menu (native, shown by main) on a package name, a label or a citation key: what was chosen, or null. */
+    /** The editor's context menu (native, shown by main) on a package name, a label, a citation key or a picture: what was chosen, or null. */
     editorMenu(target: EditorMenuTarget): Promise<EditorMenuChoice | null>;
+    /**
+     * The preview's context menu (native, shown by main) on a TikZ picture: Edit Picture, or for a
+     * beamer frame with several, Edit Picture at Line N for each (`lines`, at most eight); the
+     * index chosen, or null.
+     */
+    previewMenu(lines: number[]): Promise<number | null>;
   };
   /** The command registry's side of main (shared/commands-api.ts). */
   commands: CommandsApi;
@@ -670,6 +772,28 @@ export interface TexforgeApi {
   /** Snippet files and the Scripts menu (shared/scripts-api.ts). */
   scripts: ScriptsApi;
   /** Package documentation (shared/docs-api.ts): main shows it in a window of its own. */
+  assistant: {
+    /** The answer to an `assistant-request` event. */
+    answer(nonce: string, answer: AssistantAnswer): void;
+    /** The indicator's Disconnect: every assistant connected to this window is let go, and the project's Allow forgotten. */
+    disconnect(): void;
+  };
+  picture: {
+    /** Edit Picture: a picture window for the editor's link (docs/22 §3.1), or the open one brought forward. */
+    open(request: PictureOpenRequest): Promise<PictureOpened>;
+    /** The answer to a `picture-apply`, `picture-figure` or `picture-read-data` event. */
+    applied(nonce: string, result: PictureApplyResult | PictureDataRead): void;
+    /** The picture window of the editor's link `link` brought forward (a click on its gutter mark). */
+    focus(link: number): void;
+  };
+  table: {
+    /** Edit Table: a table window for the editor's link (docs/25 §5), or the open one brought forward. */
+    open(request: TableOpenRequest): Promise<TableOpened>;
+    /** The answer to a `table-apply` event. */
+    applied(nonce: string, result: TableApplyResult): void;
+    /** The table window of the editor's link `link` brought forward (a click on its gutter mark). */
+    focus(link: number): void;
+  };
   docs: {
     /** Show a package's documentation (or why there is none) in a documentation window. */
     open(name: string): Promise<DocsOpened>;
@@ -702,6 +826,7 @@ export const INVOKE = {
   projectListing: 'project:listing',
   projectFileMenu: 'project:file-menu',
   editorMenu: 'editor:menu',
+  previewMenu: 'preview:menu',
   projectRename: 'project:rename',
   projectTrash: 'project:trash',
   projectNewFolder: 'project:new-folder',
@@ -722,6 +847,7 @@ export const INVOKE = {
   fsRead: 'fs:read',
   fsReadBytes: 'fs:read-bytes',
   fsWrite: 'fs:write',
+  fsSaveAs: 'fs:save-as',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   updatesAnswer: 'updates:answer',

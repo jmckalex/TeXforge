@@ -30,7 +30,7 @@ describe('the Settings window’s form', () => {
     s.editor.fontSize = 15;
     s.ui.theme = 'dark';
     const model = settingsForm(s);
-    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Notes', 'Bibliography Files', 'Lint (ChkTeX)', 'Saved Typesetting', 'General']);
+    expect(model.sections.map((x) => x.title)).toEqual(['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Notes', 'Bibliography Files', 'Lint (ChkTeX)', 'Saved Typesetting', 'AI Assistant', 'General']);
     const by = new Map(fieldsOf(model).map((f) => [f.id, f]));
     expect(by.get('editor.fontSize')).toMatchObject({ label: 'Font size', value: 15, control: { kind: 'number', min: 6, max: 72, step: 1, integer: false }, hint: 'a number from 6 to 72' });
     expect(by.get('editor.wrap.column')?.control).toEqual({ kind: 'number', min: 10, max: 1000, step: 1, integer: true });
@@ -58,6 +58,24 @@ describe('the Settings window’s form', () => {
     expect(by.get('savedTypesetting.enabled')).toMatchObject({ value: true, control: { kind: 'toggle' } });
     expect(by.get('savedTypesetting.sizeLimitMB')).toMatchObject({ value: 2048, control: { kind: 'number', min: 256, max: 102400, step: 1, integer: true } });
     expect(saved.notes).toEqual([expect.objectContaining({ id: 'saved-typesetting-size', action: { id: 'clear-saved-typesetting', label: 'Clear' } })]);
+    // AI assistants: the MCP server allowed, the window's connection off, review not asked, and a
+    // line saying whether TeXforge listens
+    const assistant = model.sections.find((x) => x.id === 'assistant')!;
+    expect(assistant.fields.map((f) => f.id)).toEqual(['assistant.mcp', 'assistant.connect', 'assistant.reviewEdits']);
+    expect(by.get('assistant.mcp')).toMatchObject({ value: true, control: { kind: 'toggle' }, label: 'Let AI assistants use TeXforge’s MCP server' });
+    expect(by.get('assistant.connect')).toMatchObject({ value: false, control: { kind: 'toggle' } });
+    expect(assistant.fields.filter((f) => f.notice)).toEqual([]);
+    // MCP support off: the window's two settings say they do nothing
+    const offModel = settingsForm({ ...s, assistant: { ...s.assistant, mcp: false, connect: true } });
+    const off = offModel.sections.find((x) => x.id === 'assistant')!.fields;
+    expect(off.map((f) => [f.id, f.notice ?? null])).toEqual([
+      ['assistant.mcp', null],
+      ['assistant.connect', 'This does nothing while MCP support is off.'],
+      ['assistant.reviewEdits', 'This does nothing while MCP support is off.'],
+    ]);
+    expect(checkSetting('assistant.mcp', false)).toEqual({ ok: true, value: false });
+    expect(checkSetting('assistant.mcp', 'off').ok).toBe(false);
+    expect(settingsForm(s, { assistant: 'Off: an assistant works on the files on disk only.' }).sections.find((x) => x.id === 'assistant')!.notes![0]).toMatchObject({ id: 'assistant-status', text: 'Off: an assistant works on the files on disk only.' });
     expect(settingsForm(s, { savedBytes: 1.25e9 }).sections.find((x) => x.id === 'saved')!.notes![0]!.text).toBe('1.3 GB, in TeXforge’s data folder.');
     expect(settingsForm(s, { savedBytes: 0 }).sections.find((x) => x.id === 'saved')!.notes![0]!.text).toBe('nothing, in TeXforge’s data folder.');
   });

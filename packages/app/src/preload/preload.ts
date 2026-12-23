@@ -17,6 +17,9 @@ import {
 } from '../shared/api.ts';
 import { COMMANDS_INVOKE, COMMANDS_SEND } from '../shared/commands-api.ts';
 import { DOCS_INVOKE } from '../shared/docs-api.ts';
+import { PICTURE_INVOKE, PICTURE_SEND } from '../shared/picture-api.ts';
+import { TABLE_INVOKE, TABLE_SEND } from '../shared/table-api.ts';
+import { ASSISTANT_SEND } from '../shared/assistant-api.ts';
 import { PROJECT_TOOLS_INVOKE } from '../shared/project-tools-api.ts';
 import { RENAME_INVOKE } from '../shared/rename-api.ts';
 import { BIB_FETCH_INVOKE } from '../shared/bib-fetch-api.ts';
@@ -82,6 +85,7 @@ const api: TexforgeApi = {
     read: (path) => ipcRenderer.invoke(INVOKE.fsRead, path),
     readBytes: (path) => ipcRenderer.invoke(INVOKE.fsReadBytes, path),
     write: (path, text, format, expect) => ipcRenderer.invoke(INVOKE.fsWrite, path, text, format, expect),
+    saveAs: (request) => ipcRenderer.invoke(INVOKE.fsSaveAs, request),
   },
   settings: {
     get: () => ipcRenderer.invoke(INVOKE.settingsGet),
@@ -98,6 +102,7 @@ const api: TexforgeApi = {
     close: () => ipcRenderer.send(SEND.windowClose),
     openHelp: (anchor) => ipcRenderer.send(SEND.windowOpenHelp, anchor),
     editorMenu: (target) => ipcRenderer.invoke(INVOKE.editorMenu, target),
+    previewMenu: (lines) => ipcRenderer.invoke(INVOKE.previewMenu, lines),
   },
   commands: {
     run: (id) => ipcRenderer.invoke(COMMANDS_INVOKE.run, id),
@@ -141,6 +146,20 @@ const api: TexforgeApi = {
     openFolder: () => ipcRenderer.invoke(SCRIPTS_INVOKE.openFolder),
     importDialog: () => ipcRenderer.invoke(SCRIPTS_INVOKE.importDialog),
     write: (source, name, text, expect) => ipcRenderer.invoke(SCRIPTS_INVOKE.write, source, name, text, expect),
+  },
+  assistant: {
+    answer: (nonce, answer) => ipcRenderer.send(ASSISTANT_SEND.answer, String(nonce), answer),
+    disconnect: () => ipcRenderer.send(ASSISTANT_SEND.disconnect),
+  },
+  picture: {
+    open: (request) => ipcRenderer.invoke(PICTURE_INVOKE.open, request),
+    applied: (nonce, result) => ipcRenderer.send(PICTURE_SEND.applied, String(nonce), result),
+    focus: (link) => ipcRenderer.send(PICTURE_SEND.focus, Number(link)),
+  },
+  table: {
+    open: (request) => ipcRenderer.invoke(TABLE_INVOKE.open, request),
+    applied: (nonce, result) => ipcRenderer.send(TABLE_SEND.applied, String(nonce), result),
+    focus: (link) => ipcRenderer.send(TABLE_SEND.focus, Number(link)),
   },
   docs: {
     open: (name) => ipcRenderer.invoke(DOCS_INVOKE.open, typeof name === 'string' ? name.slice(0, 120) : ''),

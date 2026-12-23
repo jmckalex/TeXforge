@@ -30,6 +30,8 @@ export interface SettingsWindowOptions {
   settings: UserSettingsStore;
   /** Saved typesetting: the room it takes now, and Clear (the core's). */
   savedTypesetting?: { size(): Promise<number>; clear(): Promise<void> };
+  /** The connection to an AI assistant (main/assistant/server.ts): its state in words, and when it changes. */
+  assistant?: { words(): string; onChange(f: () => void): void };
   /** Absolute path of out/settings-preload.cjs. */
   preload: string;
   headless: boolean;
@@ -89,12 +91,13 @@ export class SettingsWindow {
     on(SETTINGS_SEND.close, () => this.#win?.close());
     // whatever changed the settings (this window, a menu, the file by hand), the form follows
     options.settings.onChange(() => void this.#sendModel());
+    options.assistant?.onChange(() => void this.#sendModel());
   }
 
   /** The form, with what saved typesetting takes now. */
   async #model(): Promise<FormModel> {
     const size = this.#o.savedTypesetting ? await this.#o.savedTypesetting.size().catch(() => null) : null;
-    return settingsForm(this.#o.settings.get(), { savedBytes: size });
+    return settingsForm(this.#o.settings.get(), { savedBytes: size, ...(this.#o.assistant ? { assistant: this.#o.assistant.words() } : {}) });
   }
 
   async #sendModel(): Promise<void> {

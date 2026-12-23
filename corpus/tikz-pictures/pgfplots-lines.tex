@@ -1,0 +1,85 @@
+% pgfplots: line plots, legends, labels and styles.
+% A made-up paper for the TikZ editor's corpus (docs/26-pgfplots.md).
+\documentclass[11pt]{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\pgfplotsset{
+  every axis/.append style={font=\small},
+  measured/.style={blue, mark=*, mark size=1.5pt},
+}
+\begin{document}
+\section{A line through points}
+\begin{tikzpicture}
+  \begin{axis}[
+      width=7cm, height=5cm,
+      xlabel={Time (s)}, ylabel={Speed (m/s)},
+      title={A run},
+      xmin=0, xmax=5, ymin=0, ymax=10,
+      grid=major,
+    ]
+    \addplot[red, thick] coordinates {(0,0) (1,2.5) (2,4) (3,6.5) (4,8) (5,9)};
+    \addlegendentry{measured}
+  \end{axis}
+\end{tikzpicture}
+
+\section{Two functions and a legend list}
+\begin{tikzpicture}
+  \begin{axis}[width=7cm, height=5cm, domain=0:2, samples=25, legend pos=north west]
+    \addplot {x^2};
+    \addplot {2*x};
+    \legend{$x^2$, $2x$}
+  \end{axis}
+\end{tikzpicture}
+
+\section{Cycle list, plus and a named style}
+\begin{tikzpicture}
+  \begin{axis}[width=7cm, height=5cm, cycle list name=exotic]
+    \addplot+[smooth] coordinates {(0,1) (1,3) (2,2) (3,4)};
+    \addplot[measured] coordinates {(0,2) (1,1.5) (2,3) (3,2.5)};
+    \addplot+[dashed, mark=none] coordinates {(0,0.5) (3,3.5)};
+  \end{axis}
+\end{tikzpicture}
+
+\section{An inline table}
+\begin{tikzpicture}
+  \begin{axis}[width=7cm, height=5cm, xlabel=$n$, ylabel=$T(n)$]
+    \addplot table {
+      n   t
+      1   0.5
+      2   1.1
+      4   2.0
+      8   4.3
+    };
+    \addplot table[x=n, y=u] {
+      n u % a comment
+      1 0.4
+      2 0.7
+      4 1.6
+      8 3.1
+    };
+    \legend{first, second}
+  \end{axis}
+\end{tikzpicture}
+
+\section{A table with row separators}
+\begin{tikzpicture}
+  \begin{axis}[width=6cm, height=4cm]
+    \addplot table[row sep=\\] {x y\\ 0 1\\ 1 0\\ 2 1\\};
+  \end{axis}
+\end{tikzpicture}
+
+\section{A parametric curve}
+\begin{tikzpicture}
+  \begin{axis}[width=6cm, height=6cm, axis equal, axis lines=middle, samples=60, domain=0:360]
+    \addplot[thick, blue] ({cos(x)}, {sin(x)});
+  \end{axis}
+\end{tikzpicture}
+
+\section{An axis beside a node}
+\begin{tikzpicture}
+  \begin{axis}[name=main, width=5cm, height=4cm, xlabel=$x$]
+    \addplot[domain=-1:1, samples=21, smooth] {x^3};
+  \end{axis}
+  \node[draw, anchor=west] at (main.east) {cubic};
+\end{tikzpicture}
+\end{document}

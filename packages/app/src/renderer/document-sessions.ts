@@ -104,6 +104,11 @@ export class DocumentSessions {
     this.#host = host;
   }
 
+  /** The slot of the shown document's session (a picture window's session is derived from it), or null. */
+  get shownSlot(): number | null {
+    return this.#shown?.slot ?? null;
+  }
+
   /** The shown document's session can be talked to. */
   get connected(): boolean {
     const k = this.#shown;

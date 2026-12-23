@@ -1,0 +1,8 @@
+picture 1, line 5: 3 items: 3 editable
+  points 5, 5 draggable; nodes 1
+       6 editable \draw (0,0) rectangle (3,2);
+       8 editable \draw (0,0) -- (3,2);
+      10 editable \node[draw] at (1.5,1) {plain};
+picture 2 (\tikz), line 13: a block, 0 items: an inline \tikz: the first version opens tikzpicture environments
+
+2 pictures (1 as blocks); 3 items: 3 editable, 0 shown, 0 drawing nothing; points 5, 5 draggable; nodes 1

@@ -1,0 +1,27 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 8: 1 header row
+  column 2 c: 6 numbers, numeric yes, table-format {(}-4.3{***}
+    manner: sign ascii, group "," from 4, 3 decimals at most, parentheses plain
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format={(}-4.3{***}, group-separator={,}, group-minimum-digits=4, input-open-uncertainty=, input-close-uncertainty=], rows 1 wrapped, 4 changes
+    to D: D{.}{.}{5.6}, rows 1 wrapped, 4 changes
+  column 3 c: 8 numbers, numeric yes, table-format {(}-4.3{***}
+    manner: sign ascii, group "," from 4, 3 decimals at most, parentheses plain
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format={(}-4.3{***}, group-separator={,}, group-minimum-digits=4, input-open-uncertainty=, input-close-uncertainty=], rows 1 wrapped, 4 changes
+    to D: D{.}{.}{5.6}, rows 1 wrapped, 4 changes
+  column 4 c: 8 numbers, numeric yes, table-format {(}-4.3{***}
+    manner: sign inmath, group "," from 4, 3 decimals at most, parentheses plain
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic)); row 4 ($ inside: the cell is math already)
+    to S: S[table-format={(}-4.3{***}, group-separator={,}, group-minimum-digits=4, input-open-uncertainty=, input-close-uncertainty=], rows 1 wrapped, 6 changes
+    to D: D{.}{.}{5.6}, rows 1 wrapped, 6 changes
+table 2, tabular, line 25: 1 header row
+  column 2 r: 3 numbers, numeric yes, table-format -2.1
+    manner: sign math, 1 decimal
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic)); row 4 ($ inside: the cell is math already)
+    to S: S[table-format=-2.1], rows 1 wrapped, 4 changes
+    to D: D{.}{.}{2.1}, rows 1 wrapped, 4 changes

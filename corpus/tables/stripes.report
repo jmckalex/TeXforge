@@ -1,0 +1,16 @@
+table 1, tabular, line 14 (in table): 4 rows × 2 columns, 8 cells: 8 editable
+  rules: hline 3; float table
+  manner: a row per line, sep " & ", hline
+      16 editable Town & People \\
+      18 editable Amble & 6000 \\
+      19 editable Bewick & 410 \\
+      20 editable Corby & 900 \\
+table 2, tabular, line 26: 3 rows × 4 columns, 11 cells: 11 editable
+  spans: multicolumn 1; rules: rowcolor
+  manner: rows sharing lines, sep " & "
+      27 editable Item & A & B & C \\
+      28 editable \cellcolor{red!15}\multirow{2}{*}{Pairs} & 1 & 2 & 3 \\
+      29 editable & \multicolumn{2}{c}{\cellcolor[gray]{0.85}both} & 4 \\
+
+2 tables (0 as blocks); 7 rows, 19 cells: 19 editable, 0 shown (0 rows); multicolumn 1, multirow 0
+rules: hline 3, rowcolor

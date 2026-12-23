@@ -10,7 +10,11 @@ The Insert menu holds the constructs you would otherwise type:
 - **Text:** bold, italic, emphasis, typewriter, small capitals, underline, quotation marks, a footnote, a URL and a link.
 - **Mathematics:** inline and display mathematics, `equation`, `align`, `gather`, `cases`, a fraction, a square root, sub- and superscripts, a sum, an integral, a matrix, and [[Insert → Mathematics → Math Symbols…]], which opens the palette below.
 - **Lists and Environments:** `itemize`, `enumerate`, `description`, `\item` and the common environments. [[Insert → Lists and Environments → Environment…]] lists the environments your document already uses first, then the common ones; [[Insert → Lists and Environments → Close Environment]] ends the innermost one still open.
+<!-- table-editor -->
+- **Figures and Tables:** [[Insert → Figures and Tables → Figure…]] and [[Insert → Figures and Tables → Graphics…]] ask for a picture; [[Insert → Figures and Tables → Table…]] and [[Insert → Figures and Tables → Tabular…]] open a gallery of table styles and sizes ([Making a table](#table-gallery)). [[Insert → Figures and Tables → Table from Clipboard]] makes a table of cells copied in a spreadsheet ([Tables from a spreadsheet](#tables-from-a-spreadsheet)).
+<!-- else -->
 - **Figures and Tables:** [[Insert → Figures and Tables → Figure…]] and [[Insert → Figures and Tables → Graphics…]] ask for a picture; [[Insert → Figures and Tables → Table…]] and [[Insert → Figures and Tables → Tabular…]] ask for rows and columns, and use booktabs’ rules when the document loads booktabs. [[Insert → Figures and Tables → Table from Clipboard]] makes a table of cells copied in a spreadsheet ([Tables from a spreadsheet](#tables-from-a-spreadsheet)).
+<!-- /table-editor -->
 - **Code:** a `minted` listing, `\mintinline` and `\inputminted`; a listings `lstlisting`, `\lstinline` and `\lstinputlisting`. The file forms ask for a file and fill in its language from its name ([Code listings](#code-listings)).
 - **References:** `\label`, `\ref`, `\eqref` and `\cite`; `\citep` and `\citet` appear only when the document loads natbib. [[Insert → References → Cite from Bibliography…]] opens the bibliography panel ([Searching the bibliography](#bibliography-search)).
 - **Files:** `\input` and `\include`, from a file picker.
@@ -63,7 +67,11 @@ Copy cells in Excel, Numbers, Google Sheets or LibreOffice, or a table on a web 
 - **Merged cells:** a cell merged across columns becomes `\multicolumn`, one merged down rows `\multirow`.
 - **Packages:** if the document does not load booktabs (or multirow, when a cell is merged down), the `\usepackage` line is added to the main file’s preamble. When you paste into the main file, Undo takes it away with the table; when you paste into another file, the main file gets the line as an edit of its own, and the notice says so.
 
+<!-- table-editor -->
+Where the table goes depends on where you paste. In the text, it is a `table` float with `\centering` and fields for the caption and the label, as [[Insert → Figures and Tables → Table…]] writes one: the cursor is in the caption, and Tab goes to the label. Inside a `table`, a `figure` or a `minipage`, it is the `tabular` alone. Inside a `tabular`, `tabularx` or `longtable`, with the cursor in a cell, the cells fill the table from there ([Pasting into a table](#table-paste)); with the cursor after a row’s `\\`, the copied rows go after that row, and the notice says when their number of columns differs from the table’s. In mathematics, verbatim text, a comment or the preamble, the paste is ordinary text.
+<!-- else -->
 Where the table goes depends on where you paste. In the text, it is a `table` float with `\centering` and fields for the caption and the label, as [[Insert → Figures and Tables → Table…]] writes one: the cursor is in the caption, and Tab goes to the label. Inside a `table`, a `figure` or a `minipage`, it is the `tabular` alone. Inside a `tabular`, `tabularx` or `longtable`, it is only the rows, which go after the row the cursor is in; the notice says when their number of columns differs from the table’s. In mathematics, verbatim text, a comment or the preamble, the paste is ordinary text.
+<!-- /table-editor -->
 
 ![Cells pasted from a spreadsheet: a booktabs table with the cursor in its caption, the notice offering Paste as Text, and the table typeset beside it.](paste-table)
 

@@ -1,0 +1,37 @@
+% longtable: a first head, a head repeated on each page, a foot, a last foot, a caption inside,
+% \\* and \kill.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{longtable,booktabs}
+\begin{document}
+\section{A long list}
+\begin{longtable}{lrl}
+\caption{Stations and their heights.}\label{tab:stations}\\
+\toprule
+Station & Height & Region \\
+\midrule
+\endfirsthead
+\multicolumn{3}{l}{\emph{continued}} \\
+\toprule
+Station & Height & Region \\
+\midrule
+\endhead
+\midrule
+\multicolumn{3}{r}{\emph{continued on the next page}} \\
+\endfoot
+\bottomrule
+\endlastfoot
+Arnfeld & 412 & east \\
+Birkhain & 388 & east \\*
+Corlach & 1020 & north \\
+Dunmore & 15 & coast \\
+Eskvale & 220 & west \\
+\end{longtable}
+
+\section{Widths fixed by a row that is not shown}
+\begin{longtable}{ll}
+A much wider entry than the rest & also wide here \kill
+a & b \\
+c & d \\
+\end{longtable}
+\end{document}

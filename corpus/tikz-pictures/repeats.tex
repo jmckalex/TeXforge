@@ -1,0 +1,29 @@
+% Repeats: \foreach with ranges, pairs, count and evaluate, nested loops, a range that drifts.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\begin{document}
+\section{A row of circles}
+\begin{tikzpicture}
+  \foreach \x in {0,1,...,4} \draw (\x,0) circle (0.2);
+  \draw[->] (-0.5,-0.5) -- (4.5,-0.5);
+\end{tikzpicture}
+
+\section{Pairs, a count and a value worked out}
+\begin{tikzpicture}
+  \foreach \x/\c [count=\i] in {0/red, 1.5/blue, 3/green!50!black} {
+    \fill[\c] (\x,1) circle (3pt);
+    \node[above] at (\x,1.2) {\i};
+  }
+  \foreach \a [evaluate=\a as \r using 1+\a/90] in {0,30,...,90}
+    \draw (0,-1) -- +(\a:\r);
+\end{tikzpicture}
+
+\section{A triangle of squares and a range that drifts}
+\begin{tikzpicture}
+  \foreach \i in {1,...,3}
+    \foreach \j in {1,...,\i}
+      \draw (\i,-\j) rectangle +(0.8,0.8);
+  \foreach \t in {0,0.1,...,0.5} \fill (4+\t*4,-2) circle (1pt);
+\end{tikzpicture}
+\end{document}

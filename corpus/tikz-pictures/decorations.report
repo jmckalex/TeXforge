@@ -1,0 +1,33 @@
+picture 1, line 8: 3 items: 3 editable
+  points 6, 6 draggable; nodes 0
+       9 editable \draw[decorate, decoration={zigzag, amplitude=2pt, segment l
+      10 editable \draw[decorate, decoration=snake] (0,-1) -- (4,-1);
+      11 editable \draw[decorate, decoration={coil, aspect=0.4}] (0,-2) -- (4,
+picture 2, line 15: 3 items: 3 editable
+  points 6, 6 draggable; nodes 0
+      16 editable \draw[mid arrow] (0,0) -- (3,0);
+      17 editable \draw[mid arrow] (3,0) -- (3,2);
+      18 editable \draw[mid arrow] (3,2) -- (0,0);
+picture 3, line 22: 2 items: 2 editable
+  points 4, 4 draggable; nodes 1
+      23 editable \draw (0,0) -- (4,0);
+      24 editable \draw[decorate, decoration={brace, amplitude=6pt}] (0,0.2) -
+picture 4, line 28: 3 items: 3 editable
+  points 5, 5 draggable; nodes 0
+      29 editable \draw[pattern=north east lines] (0,0) rectangle (1.5,1);
+      30 editable \draw[pattern=dots, pattern color=blue] (2,0) rectangle (3.5
+      31 editable \fill[pattern=crosshatch] (4,0) circle (0.5);
+picture 5, line 35: 4 items: 4 editable
+  points 6, 6 draggable; nodes 0
+      36 editable \shade[top color=blue!30, bottom color=white] (0,0) rectangl
+      37 editable \shade[left color=red, right color=yellow] (2.5,0) rectangle
+      38 editable \shade[ball color=gray] (6,0.5) circle (0.5);
+      39 editable \shadedraw[inner color=white, outer color=green!40] (8,0.5) 
+picture 6, line 43: 4 items: 4 editable
+  points 6, 3 draggable; nodes 2
+      44 editable \node[draw] (a) at (0,0) {a};
+      45 editable \node[draw] (b) at (3,1) {b};
+      46 editable \draw[decorate, decoration={snake, amplitude=1pt}, ->] (a) -
+      47 editable \draw[double, double distance=2pt] (a) -- (3,0);
+
+6 pictures (0 as blocks); 19 items: 19 editable, 0 shown, 0 drawing nothing; points 33, 30 draggable; nodes 3

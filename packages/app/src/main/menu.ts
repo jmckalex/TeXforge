@@ -7,7 +7,7 @@
  * so it is built again whenever that changes (`installMenu`).
  *
  * Shortcuts (Cmd on macOS, Ctrl elsewhere):
- *   Open Folder ⌘O · Open File ⇧⌘O · Save ⌘S · Save All ⌥⌘S · Export PDF ⌥⌘E
+ *   Open Folder ⌘O · Open File ⇧⌘O · Save ⌘S · Save As… ⇧⌘S · Save All ⌥⌘S · Export PDF ⌥⌘E
  *   Close Window ⇧⌘W (Close Tab ⌘W, Next and Previous Tab ⇧⌘] ⇧⌘[ and Ctrl+Tab: the registry's)
  *   Find in Source ⌘F · Find in Preview ⌥⌘F · Rewrap Paragraph ⌥Q · Rewrap File ⇧⌥Q
  *   Show Cursor in Preview ⇧⌘J · Follow Cursor ⇧⌘Y · Typeset from Scratch ⇧⌘R
@@ -45,14 +45,23 @@ export interface MenuContext {
    * if that window took it. Absent: such windows get no menu commands.
    */
   docsCommand?: (win: Electron.BaseWindow | undefined, id: MenuCommand) => boolean;
+  /**
+   * The picture windows' own menus (picture-menu.ts, picture-window.ts): `focused` is the menu of
+   * the picture window with the focus, the application menu while it has it (macOS; null when none
+   * has, and always elsewhere); `onChange` tells when that changes; `restore` puts each picture
+   * window's own menu bar back after the application menu is set (Windows and Linux, where Electron
+   * sets it on every window). Absent: the project windows' menu only.
+   */
+  windowMenu?: { focused(): Menu | null; onChange(fn: () => void): void; restore(): void };
 }
 
-/** Build the menu, set it, and build it again whenever what it shows changes. */
+/** Build the menu, set it, and build it again whenever what it shows changes (a picture window's own while it has the focus). */
 export function installMenu(ctx: MenuContext): void {
   let queued = false;
   const set = (): void => {
     queued = false;
-    Menu.setApplicationMenu(buildMenu(ctx));
+    Menu.setApplicationMenu(ctx.windowMenu?.focused() ?? buildMenu(ctx));
+    ctx.windowMenu?.restore();
   };
   const queue = (): void => {
     if (queued) return;
@@ -62,6 +71,7 @@ export function installMenu(ctx: MenuContext): void {
   ctx.windows.onChanged(queue);
   onRegistryMenuChanged(queue);
   onScriptMenuChanged(queue);
+  ctx.windowMenu?.onChange(queue);
   set();
 }
 
@@ -192,6 +202,8 @@ export function buildMenu(ctx: MenuContext): Menu {
         { type: 'separator' },
         // a read-only tab on screen (a file of the TeX installation, tex-files.ts): nothing to save
         command('save', 'Save', 'CmdOrCtrl+S', hasProject && !readOnlyShown(focused)),
+        // also for a read-only tab: an editable copy of it (save-as.ts)
+        command('save-as', 'Save As…', 'CmdOrCtrl+Shift+S', hasProject),
         command('save-all', 'Save All', 'CmdOrCtrl+Alt+S', hasProject),
         {
           id: 'autosave',

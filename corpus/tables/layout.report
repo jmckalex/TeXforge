@@ -1,0 +1,32 @@
+table 1, tabular, line 8: 4 rows × 3 columns, 12 cells: 12 editable
+  manner: a row per line, lined up, sep " & ", indent "  "
+       9 editable Name & Low & High \\
+      10 editable Ash & 2 & 14 \\
+      11 editable Birch & 11 & 19 \\
+      12 editable Cedar & 5 & 30 \\
+table 2, tabular, line 16: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep "&"
+      17 editable a&b&c\\
+      18 editable d&e&f\\
+table 3, tabular, line 22: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep "\t&\t", indent "\t"
+      23 editable left & right \\
+      24 editable more & text \\
+table 4, tabular, line 28: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      29 editable & A & B \\
+      30 editable x & 1 & 2 \\
+table 5, tabular, line 34: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      35 editable Smith \& Jones & 50\% \\
+      36 editable \verb|a&b| & code \\
+table 6, tabular, line 40: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      41 editable $x^2$ & $\frac{a}{b}$ \\
+      42 editable $\begin{array}{cc} 1 & 2 \end{array}$ & $y$ \\
+table 7, tabular, line 46: 2 rows × 1 column, 2 cells: 2 editable
+  manner: rows sharing lines, sep " & "
+      47 editable first \\ [1ex]
+      48 editable second \\
+
+7 tables (0 as blocks); 16 rows, 38 cells: 38 editable, 0 shown (0 rows); multicolumn 0, multirow 0

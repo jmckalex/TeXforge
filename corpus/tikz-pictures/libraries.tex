@@ -1,0 +1,70 @@
+% Matrices, tikz-cd (in a tikzpicture and as its own environment) and pgfplots: shown, not edited by hand.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{tikz-cd}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{matrix, positioning}
+\begin{document}
+\section{A matrix of nodes}
+\begin{tikzpicture}
+  \matrix (m) [matrix of nodes, nodes={draw, minimum size=6mm}, column sep=2mm, row sep=2mm] {
+    1 & 2 & 3 \\
+    4 & 5 & 6 \\
+  };
+  \draw[->, red] (m-1-1) -- (m-2-3);
+\end{tikzpicture}
+
+\section{A matrix with cells}
+\begin{tikzpicture}
+  \matrix[column sep=5mm] {
+    \node[draw] (l) {left}; & \node[draw] (r) {right}; \\
+  };
+  \draw[->] (l) -- (r);
+\end{tikzpicture}
+
+\section{A commutative square}
+\begin{tikzpicture}[commutative diagrams/every diagram]
+  \matrix[matrix of math nodes, name=sq, commutative diagrams/every cell] {
+    A & B \\
+    C & D \\
+  };
+  \path[commutative diagrams/.cd, every arrow, every label]
+    (sq-1-1) edge node {$f$} (sq-1-2)
+    (sq-1-1) edge node[swap] {$g$} (sq-2-1)
+    (sq-1-2) edge node {$h$} (sq-2-2)
+    (sq-2-1) edge node[swap] {$k$} (sq-2-2);
+\end{tikzpicture}
+
+\section{A tikz-cd diagram}
+\begin{tikzcd}
+  A \arrow[r, "f"] \arrow[d, "g"'] & B \arrow[d, "h"] \\
+  C \arrow[r, "k"'] & D
+\end{tikzcd}
+
+\section{An axis and a note}
+\begin{tikzpicture}
+  \begin{axis}[name=plot, width=5cm, height=4cm]
+    \addplot[domain=-1:1] {x^3};
+  \end{axis}
+  \node[draw, right=5mm of plot.east] (note) {cubic};
+\end{tikzpicture}
+
+\section{Two axes}
+\begin{tikzpicture}
+  \begin{axis}[width=4cm, height=3cm]
+    \addplot {x};
+  \end{axis}
+  \begin{axis}[width=4cm, height=3cm, xshift=5cm]
+    \addplot {-x};
+  \end{axis}
+\end{tikzpicture}
+
+\section{A tree}
+\begin{tikzpicture}[level distance=1cm, sibling distance=1.5cm]
+  \node {root}
+    child {node {a}}
+    child {node {b} child {node {c}} child {node {d}}};
+\end{tikzpicture}
+\end{document}

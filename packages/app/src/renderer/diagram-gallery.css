@@ -1,0 +1,64 @@
+/* Insert → Commutative Diagram…'s gallery (diagram-gallery.ts): the templates */
+.cd-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px;
+  max-width: 360px;
+  font-size: 12.5px;
+}
+
+.cd-gallery-items {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.cd-gallery-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cd-gallery-item:hover,
+.cd-gallery-item:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.cd-gallery-pic {
+  width: 96px;
+  height: 75px;
+}
+
+.cd-gallery-arrow {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.cd-gallery-letter,
+.cd-gallery-mark {
+  fill: currentColor;
+  font: italic 10px 'Times New Roman', Times, serif;
+  text-anchor: middle;
+}
+
+.cd-gallery-mark {
+  font-style: normal;
+  font-size: 9px;
+}
+
+.cd-gallery-note {
+  color: var(--muted);
+  font-size: 11.5px;
+}

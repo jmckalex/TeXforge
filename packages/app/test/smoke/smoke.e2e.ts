@@ -264,7 +264,7 @@ test('the window is hidden, sandboxed, isolated, and its CSP holds', async () =>
       // assist, spelling: bibliographies, images and the spell checker's menu (handover/editor-assist.md)
       // rename: bibliographies outside the project for Rename Label or Citation Key… (docs/11 §5)
       // bibTools: Extract Cited References…'s new .bib, written by main (docs/11 §5f)
-      api: ['assist', 'bibFetch', 'bibTools', 'commands', 'core', 'docs', 'fs', 'on', 'project', 'projectTools', 'rename', 'scripts', 'settings', 'shell', 'spelling', 'texFiles', 'updates', 'window'],
+      api: ['assist', 'assistant', 'bibFetch', 'bibTools', 'commands', 'core', 'docs', 'fs', 'on', 'picture', 'project', 'projectTools', 'rename', 'scripts', 'settings', 'shell', 'spelling', 'table', 'texFiles', 'updates', 'window'],
       inline: 'blocked',
       violations: true,
       header: undefined,

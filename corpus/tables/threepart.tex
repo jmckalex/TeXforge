@@ -1,0 +1,50 @@
+% threeparttable with numbered notes, a marker in the caption and two cells pointing to the same
+% note, the list flush left in a small size; and a long table whose head repeats with a continued
+% caption and whose foot says the table goes on.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{threeparttable,longtable,booktabs}
+\begin{document}
+\section{Numbered notes}
+\begin{table}[htbp]
+\centering
+\begin{threeparttable}
+\caption{Catches by boat\tnote{1}.}
+\label{tab:catch}
+\begin{tabular}{lrr}
+\toprule
+Boat & Cod\tnote{2} & Hake\tnote{2} \\
+\midrule
+Ellen & 210 & 95 \\
+Marta\tnote{3} & 180 & 120 \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}[flushleft]\small
+\item[1] Spring season only.
+\item[2] Kilograms landed.
+\item[3] One trip missing.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+
+\section{A long table with its head and foot}
+\begin{longtable}{lr}
+\caption{Lighthouses.}\label{tab:lights}\\
+\toprule
+Light & Range \\
+\midrule
+\endfirsthead
+\caption[]{(continued)}\\
+\toprule
+Light & Range \\
+\midrule
+\endhead
+\midrule
+\multicolumn{2}{r}{\emph{continued on the next page}} \\
+\endfoot
+\endlastfoot
+Arran & 18 \\
+Barra & 22 \\
+\bottomrule
+\end{longtable}
+\end{document}

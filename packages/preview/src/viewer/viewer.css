@@ -233,7 +233,10 @@
 
 .tfv-findbar input {
   font: inherit;
-  width: 180px;
+  font-size: 13px;
+  width: 260px;
+  max-width: 40vw;
+  padding: 3px 6px;
 }
 
 .tfv-confirm {

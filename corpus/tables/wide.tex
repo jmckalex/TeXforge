@@ -1,0 +1,68 @@
+% Wide tables: too wide for the line, with columns of running text beside codes and numbers, to be
+% fitted to the line (tabularx, \resizebox, adjustbox), split in two, or turned to landscape; and
+% narrow ones, a table with \arraystretch and \tabcolsep set in its float, and one in a group.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\section{Sites}
+\begin{table}[htbp]
+  \centering
+  \caption{Survey sites and what was found at each.}\label{tab:sites}
+  \begin{tabular}{llrrl}
+    \toprule
+    Site & Description of the ground & Area & Depth & Finds on the first visit \\
+    \midrule
+    North field & Open pasture on a slope & 12.5 & 0.8 & Flint scrapers and a quern \\
+    River bend & Gravel terrace by the river & 4.2 & 1.6 & Pottery sherds, coarse ware \\
+    Old orchard & Clay soil, wet in spring & 7.9 & 0.5 & Nothing of note in the pits \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Instruments}
+\begin{table}[htbp]
+  \centering
+  \caption{Instruments used in the survey.}\label{tab:instruments}
+  \begin{tabular}{lcccccccc}
+    \toprule
+    Instrument & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug \\
+    \midrule
+    Magnetometer (fluxgate, dual sensor) & 12 & 14 & 13 & 15 & 16 & 18 & 17 & 19 \\
+    Resistance meter (twin probe array) & 8 & 9 & 9 & 10 & 11 & 12 & 12 & 13 \\
+    Ground radar (500 megahertz antenna) & 3 & 3 & 4 & 4 & 5 & 5 & 6 & 6 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{A narrow one}
+\begin{table}[htbp]
+  \centering
+  \renewcommand{\arraystretch}{1.3}
+  \setlength{\tabcolsep}{4pt}
+  \caption{Counts by season.}\label{tab:seasons}
+  \begin{tabular}{lrr}
+    \toprule
+    Season & Sites & Finds \\
+    \midrule
+    Spring & 4 & 31 \\
+    Autumn & 6 & 47 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{In a group}
+\begingroup
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{ll}
+Key & Value \\
+Colour & Grey \\
+\end{tabular}
+\endgroup
+
+\section{Bare}
+\begin{tabular}{lp{5cm}}
+Term & A definition long enough to wrap onto a second line of the paragraph column. \\
+Other & Short. \\
+\end{tabular}
+\end{document}

@@ -1,0 +1,69 @@
+% Around the table: threeparttable with notes, a table turned sideways, a landscape page, two
+% subtables, and a table in a minipage.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{threeparttable,rotating,pdflscape,subcaption,booktabs}
+\begin{document}
+\section{Notes}
+\begin{table}[htbp]
+\centering
+\begin{threeparttable}
+\caption{Yields by plot.}
+\label{tab:yields}
+\begin{tabular}{lrr}
+\toprule
+Plot & Yield\tnote{a} & Rain\tnote{b} \\
+\midrule
+North & 4.2 & 610 \\
+South & 3.9 & 580 \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}
+\item[a] Tonnes per hectare.
+\item[b] Millimetres over the season.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+
+\section{Sideways}
+\begin{sidewaystable}
+\centering
+\begin{tabular}{llllll}
+one & two & three & four & five & six \\
+\end{tabular}
+\caption{A table set sideways.}
+\end{sidewaystable}
+
+\begin{landscape}
+\section{Landscape}
+\begin{tabular}{ll}
+wide & page \\
+\end{tabular}
+\end{landscape}
+
+\section{Subtables}
+\begin{table}[htbp]
+\begin{subtable}{0.45\linewidth}
+\centering
+\begin{tabular}{cc}
+1 & 2 \\
+\end{tabular}
+\caption{First.}
+\end{subtable}\hfill
+\begin{subtable}{0.45\linewidth}
+\centering
+\begin{tabular}{cc}
+3 & 4 \\
+\end{tabular}
+\caption{Second.}
+\end{subtable}
+\caption{Two parts.}
+\end{table}
+
+\section{In a minipage}
+\begin{minipage}{0.5\linewidth}
+\begin{tabular}{l}
+boxed \\
+\end{tabular}
+\end{minipage}
+\end{document}

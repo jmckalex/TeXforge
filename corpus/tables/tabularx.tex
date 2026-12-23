@@ -1,0 +1,43 @@
+% tabularx and xltabular: X columns with \hsize shares, ragged X columns, X beside fixed
+% paragraph columns, a tabularx in a longtable's place (xltabular), and one at a width other than
+% the line's.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{tabularx,xltabular,booktabs}
+\begin{document}
+\section{Shares}
+\begin{table}[htbp]
+  \centering
+  \caption{Methods compared.}\label{tab:methods}
+  \begin{tabularx}{\linewidth}{l>{\hsize=1.4\hsize}X>{\hsize=0.6\hsize}X}
+    \toprule
+    Method & How it works & Cost \\
+    \midrule
+    Coring & A narrow tube is driven into the ground and the core read layer by layer & Low, a day's work \\
+    Trenching & A long trench is cut by hand across the feature & High, a week or more \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Ragged}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X>{\centering\arraybackslash}Xr}
+Left aligned text that wraps across lines & Centred text that wraps too & 42 \\
+Another row of words & More words & 7 \\
+\end{tabularx}
+
+\section{Beside a paragraph column}
+\begin{tabularx}{0.9\linewidth}{p{3cm}X}
+Fixed column of three centimetres & The X column takes what is left of nine tenths of the line \\
+\end{tabularx}
+
+\section{Long}
+\begin{xltabular}{\linewidth}{lX}
+\caption{A long list of terms.}\label{tab:terms}\\
+\toprule
+Term & Meaning \\
+\midrule
+Context & The layer or deposit a find comes from, recorded with its depth and position \\
+Feature & A pit, ditch, wall or other made thing that cannot be lifted \\
+\bottomrule
+\end{xltabular}
+\end{document}

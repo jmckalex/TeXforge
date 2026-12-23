@@ -1,7 +1,8 @@
 /**
  * Editing commands of the editor, given a menu item, a place in the command palette and a key
  * that can be changed: Go to Line…, Re-indent Lines and Toggle Comment. Their functions are in
- * packages/editor/src/commands.ts (`EDITOR_COMMANDS`).
+ * packages/editor/src/commands.ts (`EDITOR_COMMANDS`). Edit Picture is the window's
+ * (renderer/commands/handlers.ts).
  *
  * ⌘/ is CodeMirror's own key for the comment toggle, taken on purpose (taken.ts): the editor's
  * binding is released while the command has it, so the one key runs one command. Go to Line gets
@@ -44,5 +45,15 @@ export const EDIT_COMMANDS: Command[] = [
     key: 'Mod-/',
     menu: { menu: 'Edit', group: 'comment', after: 'rewrap-file' },
     detail: 'Put % before the cursor’s line or every line of the selection, or take it away again',
+  },
+  {
+    // the picture editor (docs/22 §3.1; renderer/picture-links.ts, main/picture-window.ts)
+    id: 'edit.picture',
+    title: 'Edit Picture',
+    run: 'window',
+    // ⌥⌘K is the snippets' Wrap Selection in a Command…
+    key: 'Mod-Alt-o',
+    menu: { menu: 'Edit', group: 'picture', after: 'rewrap-file' },
+    detail: 'The TikZ picture around the cursor in a window of its own: typeset as in the paper, beside its source',
   },
 ];

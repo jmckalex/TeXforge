@@ -1,0 +1,14 @@
+% A made-up paper for latex and dvips: a picture with a filled circle and a node.
+\documentclass{article}
+\usepackage{tikz}
+\begin{document}
+Some text before the picture.
+
+\begin{center}
+\begin{tikzpicture}
+  \draw[thick] (0,0) rectangle (3,2);
+  \fill[red] (1,1) circle (0.5);
+  \node at (2.2,0.5) {dvips};
+\end{tikzpicture}
+\end{center}
+\end{document}

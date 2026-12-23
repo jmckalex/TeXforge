@@ -1,0 +1,50 @@
+% The author's layout: & columns lined up with spaces or not, tabs, no spaces round &, a leading
+% & for an empty first cell, rules on the row's line, \\ followed by [ on the next line, an
+% escaped \& and a % in a cell, \verb in a cell, and mathematics in cells.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\begin{document}
+\section{Lined up}
+\begin{tabular}{lrr}
+  Name   & Low & High \\
+  Ash    & 2   & 14   \\
+  Birch  & 11  & 19   \\
+  Cedar  & 5   & 30   \\
+\end{tabular}
+
+\section{Tight}
+\begin{tabular}{lll}
+a&b&c\\
+d&e&f\\
+\end{tabular}
+
+\section{Tabs}
+\begin{tabular}{ll}
+	left	&	right	\\
+	more	&	text	\\
+\end{tabular}
+
+\section{Leading separator}
+\begin{tabular}{lll}
+ & A & B \\
+x & 1 & 2 \\
+\end{tabular}
+
+\section{Escapes}
+\begin{tabular}{ll}
+Smith \& Jones & 50\% \\
+\verb|a&b| & code \\
+\end{tabular}
+
+\section{Mathematics}
+\begin{tabular}{cc}
+$x^2$ & $\frac{a}{b}$ \\
+$\begin{array}{cc} 1 & 2 \end{array}$ & $y$ \\
+\end{tabular}
+
+\section{An optional argument on the next line}
+\begin{tabular}{l}
+first \\
+[1ex] second \\
+\end{tabular}
+\end{document}

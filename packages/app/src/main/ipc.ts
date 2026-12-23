@@ -8,11 +8,11 @@ import path from 'node:path';
 
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
-import { INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
+import { coreSlot, INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
 import type { CoreHost } from './core-host.ts';
 import { displayUrl, externalUrl } from './external.ts';
-import { editorMenu } from './editor-menu.ts';
+import { editorMenu, previewMenu } from './editor-menu.ts';
 import { fileMenu } from './file-menu.ts';
 import { listProject, listProjectFiles, normalizeFileId, readProjectBytes, readProjectFile, writeProjectFile } from './files.ts';
 import { engineScanner } from './engine-scan.ts';
@@ -96,6 +96,8 @@ export function registerIpc(ctx: IpcContext): void {
   });
   // The editor's menu (editor-menu.ts): a package name, a label or a key comes in, a choice goes back
   handle(INVOKE.editorMenu, (r, target) => editorMenu(r.win, windows.headless, target));
+  // The preview's menu on a picture (editor-menu.ts): line numbers come in, for the items' labels
+  handle(INVOKE.previewMenu, (r, lines) => previewMenu(r.win, windows.headless, lines));
   handle(INVOKE.projectRename, (r, rel, name) => windows.renameEntry(r, rel, name));
   handle(INVOKE.projectTrash, (r, rel, unsaved) => windows.trashEntry(r, rel, unsaved));
   handle(INVOKE.projectNewFolder, (r, parent) => windows.newFolder(r, parent));
@@ -234,6 +236,9 @@ export function registerIpc(ctx: IpcContext): void {
     });
   });
 
+  // File → Save As…: the path written is the answer of main's own save panel, never the window's
+  handle(INVOKE.fsSaveAs, (r, request) => windows.saveAs(r, request));
+
   handle(INVOKE.settingsGet, () => rendererView(settings.get()));
   handle(INVOKE.settingsSet, async (_r, patch) => {
     await settings.update((s) => {
@@ -242,11 +247,12 @@ export function registerIpc(ctx: IpcContext): void {
     return rendererView(settings.get());
   });
 
-  // A slot is one of the window's sessions (one per document it keeps); a bounded number.
-  const slotOf = (raw: unknown): number | null => (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < 1 << 20 ? raw : null);
+  // A slot is one of the window's sessions (one per document it keeps): at most CORE_SLOTS, each a
+  // session in the core. Whether the project may run programs is main's grant, told to the core.
+  const slotOf = coreSlot;
   on(SEND.coreConnect, (r, event, raw) => {
     const slot = raw === undefined ? 0 : slotOf(raw);
-    if (r.project && slot !== null) core.connect(r.id, r.project.root, event.sender, slot);
+    if (r.project && slot !== null) core.connect(r.id, r.project.root, event.sender, slot, r.project.build.nativePrograms === true);
   });
   on(SEND.coreDisconnect, (r, _event, raw) => {
     const slot = slotOf(raw);

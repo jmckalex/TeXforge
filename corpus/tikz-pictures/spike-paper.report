@@ -1,0 +1,45 @@
+picture 1, line 25: 10 items: 10 editable
+  points 21, 20 draggable; nodes 2
+      27 editable \draw[gray, very thin] (0,0) grid (4,3);
+      28 editable \draw[thick] (0,0) rectangle (4,3);
+      29 editable \draw[red, dashed] (0,0) -- (4,3);
+      30 editable \draw[blue, thick] (0.5,0.5) .. controls (1.5,2.5) and (2.5,
+      31 editable \fill[ink] (2,1.5) circle (2pt);
+      31 editable \draw[ink] (2,1.5) circle [radius=0.6];
+      32 editable \draw[->, thick] (4.5,0.5) -- ++(1,0) -- ++(0,1.5) -- +(-0.5
+      33 editable \draw (30:1.2) -- (5.2,2.9) node[right] {$p_k$};
+      34 editable \node[draw, ellipse, inner sep=2pt] (lab) at (2,3.6) {a walk
+      35 editable \draw[->] (lab.south) -- (2,3.05);
+picture 2, line 45: 10 items: 10 editable
+  points 12, 0 draggable; nodes 8
+      46 editable \node[state] (idle) {idle};
+      47 editable \node[state, right=of idle] (busy) {busy $\lambda_1$};
+      48 editable \node[state, below=of busy] (done) {done};
+      49 editable \node[circle, draw, inner sep=1.5pt, left=8mm of idle] (star
+      50 editable \draw[flow] (start) -- (idle);
+      51 editable \draw[flow] (idle) to[bend left=20] node[above] {$a$} (busy)
+      52 editable \draw[flow] (busy) to[bend left=20] node[below] {$b$} (idle)
+      53 editable \draw[flow] (busy) -- node[right] {$c$} (done);
+      54 editable \draw[flow] (done) -| (idle);
+      55 editable \path (idle) edge[flow, loop above] node {$\varepsilon$} (id
+picture 3, line 66: 9 items: 6 editable, 3 shown
+  points 12, 8 draggable; nodes 4
+  shown: a command of the author's or a package's (\tick) (2); a \foreach: what it draws is shown
+      67 editable \draw[->] (-0.3,0) -- (6.5,0) node[right] {$t$};
+      68 shown    \tick{1}{$t_1$}  [a command of the author's or a package's (\tick)]
+      68 shown    \tick{3}{$t_2$}  [a command of the author's or a package's (\tick)]
+      69 shown    \foreach \i in {0,...,4} \node[dot=ink] (d\i) at (\i*\gap, {  [a \foreach: what it draws is shown]
+      72 editable \draw[fill=soft] (0,0) rectangle (2,1);
+      73 editable \node at (1,0.5) {turned};
+      75 editable \draw (0,0) -- (2,0) -- (1,1.5) -- cycle;
+      78 editable \draw[dashed] (d0) -- ($(d0)!0.5!(d4)$) coordinate (mid) -- 
+      79 editable \node[above left] at (mid) {halfway};
+picture 4, line 85: 4 items: 4 editable
+  points 5, 3 draggable; nodes 1
+      86 editable \draw[decorate, decoration={zigzag, amplitude=2pt, segment l
+      87 editable \draw[domain=0:3, smooth, samples=30, ink] plot (\x, {0.6*si
+      88 editable \matrix (m) [matrix of math nodes, row sep=2mm, column sep=4
+      92 editable \draw[->] (m-1-1) -- (m-2-2);
+
+4 pictures (0 as blocks); 33 items: 30 editable, 3 shown, 0 drawing nothing; points 50, 31 draggable; nodes 15
+shown: a command of the author's or a package's (\tick) (2); a \foreach: what it draws is shown

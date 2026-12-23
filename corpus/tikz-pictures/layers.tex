@@ -1,0 +1,32 @@
+% Layers: declared in the preamble, pgfonlayer blocks before and after main, a block split round a
+% statement taken off it. A made-up paper for the TikZ editor's corpus (stage 6).
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\pgfdeclarelayer{background}
+\pgfdeclarelayer{foreground}
+\pgfsetlayers{background,main,foreground}
+\begin{document}
+\section{Behind and in front}
+\begin{tikzpicture}
+  \node[draw, fill=white] (a) at (0,0) {a};
+  \node[draw, fill=white] (b) at (2,1) {b};
+  \begin{pgfonlayer}{background}
+    \fill[yellow!30] (-0.5,-0.5) rectangle (2.5,1.5);
+  \end{pgfonlayer}
+  \begin{pgfonlayer}{foreground}
+    \draw[red, thick] (a) -- (b);
+  \end{pgfonlayer}
+\end{tikzpicture}
+
+\section{A block split}
+\begin{tikzpicture}
+  \begin{pgfonlayer}{background}
+    \fill[gray!20] (0,0) rectangle (3,2);
+  \end{pgfonlayer}
+  \node (c) at (1,1) {c};
+  \begin{pgfonlayer}{background}
+    \draw[blue] (c) -- (3,0);
+  \end{pgfonlayer}
+  \draw (0,0) -- (3,2);
+\end{tikzpicture}
+\end{document}

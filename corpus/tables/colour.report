@@ -1,0 +1,23 @@
+table 1, tabular, line 8: 4 rows × 2 columns, 8 cells: 8 editable
+  manner: a row per line, sep " & "
+       9 editable Colour & Count \\
+      10 editable red & 3 \\
+      11 editable blue & 5 \\
+      12 editable green & 2 \\
+table 2, tabular, line 16: 3 rows × 3 columns, 9 cells: 9 editable
+  rules: rowcolor
+  manner: a row per line, sep " & "
+      18 editable Head & Head & Head \\
+      19 editable a & \cellcolor{yellow!30}b & c \\
+      20 editable d & e & \cellcolor[gray]{0.9}f \\
+table 3, tabular, line 24: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      25 editable shaded & plain \\
+      26 editable shaded & plain \\
+table 4, tabular, line 31: 1 row × 2 columns, 2 cells: 2 editable
+  rules: hline 2
+  manner: a row per line, sep " & ", hline
+      33 editable 1 & 2 \\
+
+4 tables (0 as blocks); 10 rows, 23 cells: 23 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 2, rowcolor

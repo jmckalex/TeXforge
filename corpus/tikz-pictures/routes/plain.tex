@@ -1,0 +1,14 @@
+% A made-up plain TeX file: a picture in plain TeX's form, a scope in it, and an inline one.
+\input tikz
+Some text before the picture.
+
+\tikzpicture[thick]
+  \draw (0,0) rectangle (3,2);
+  \scope[red]
+    \draw (0,0) -- (3,2);
+  \endscope
+  \node[draw] at (1.5,1) {plain};
+\endtikzpicture
+
+And inline, \tikz \draw (0,0) circle (0.2); after.
+\bye

@@ -1,0 +1,7 @@
+picture 1, line 8: 3 items: 3 editable
+  points 4, 4 draggable; nodes 1
+       9 editable \draw[thick] (0,0) rectangle (3,2);
+      10 editable \fill[red] (1,1) circle (0.5);
+      11 editable \node at (2.2,0.5) {dvips};
+
+1 picture (0 as blocks); 3 items: 3 editable, 0 shown, 0 drawing nothing; points 4, 4 draggable; nodes 1

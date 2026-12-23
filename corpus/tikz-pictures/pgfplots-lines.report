@@ -1,0 +1,34 @@
+picture 1, line 12: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 6, 6 draggable
+      13 shown    \begin{axis}[ width=7cm, height=5cm, xlabel={Time (s)}, ylab  [a pgfplots axis (axis): edited in plot mode]
+picture 2, line 26: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 2 plots (2 matched to the run); data points 0, 0 draggable
+      27 shown    \begin{axis}[width=7cm, height=5cm, domain=0:2, samples=25,   [a pgfplots axis (axis): edited in plot mode]
+picture 3, line 35: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 3 plots (3 matched to the run); data points 10, 10 draggable
+      36 shown    \begin{axis}[width=7cm, height=5cm, cycle list name=exotic]   [a pgfplots axis (axis): edited in plot mode]
+picture 4, line 44: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 2 plots (2 matched to the run); data points 8, 4 draggable
+      45 shown    \begin{axis}[width=7cm, height=5cm, xlabel=$n$, ylabel=$T(n)  [a pgfplots axis (axis): edited in plot mode]
+picture 5, line 65: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 3, 3 draggable
+      66 shown    \begin{axis}[width=6cm, height=4cm] \addplot table[row sep=\  [a pgfplots axis (axis): edited in plot mode]
+picture 6, line 72: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 0, 0 draggable
+      73 shown    \begin{axis}[width=6cm, height=6cm, axis equal, axis lines=m  [a pgfplots axis (axis): edited in plot mode]
+picture 7, line 79: 2 items: 1 editable, 1 shown
+  points 1, 0 draggable; nodes 1
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 0, 0 draggable
+      80 shown    \begin{axis}[name=main, width=5cm, height=4cm, xlabel=$x$] \  [a pgfplots axis (axis): edited in plot mode]
+      83 editable \node[draw, anchor=west] at (main.east) {cubic};
+
+7 pictures (0 as blocks); 8 items: 1 editable, 7 shown, 0 drawing nothing; points 1, 0 draggable; nodes 1
+shown: a pgfplots axis (axis): edited in plot mode (7)
+pgfplots: 7 axes, 11 plots (11 matched to the run); data points 27, 23 draggable

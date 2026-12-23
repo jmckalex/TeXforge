@@ -1,0 +1,42 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 8: 1 header row
+  column 2 r: 5 numbers, numeric yes, table-format {\$}4.2
+    manner: group "," from 4, 2 decimals, prefix \$
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format={\$}4.2, group-separator={,}, group-minimum-digits=4], rows 1 wrapped, 6 changes
+    to D: D{.}{.}{6.2}, rows 1 wrapped, 6 changes
+  column 3 r: 5 numbers, numeric yes, table-format {\$}4.2
+    manner: group "," from 4, 2 decimals, prefix \$
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format={\$}4.2, group-separator={,}, group-minimum-digits=4], rows 1 wrapped, 6 changes
+    to D: D{.}{.}{6.2}, rows 1 wrapped, 6 changes
+  column 4 r: 4 numbers, numeric yes, table-format -2.1{\%}
+    manner: sign textminus, 1 decimal, percent \%
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=-2.1{\%}], rows 1 wrapped, 4 changes
+    to D: D{.}{.}{2.3}, rows 1 wrapped, 4 changes
+  computed row 6 "Total": sum of column 2 over rows 2–5, column 3 over rows 2–5
+table 2, tabular, line 22: 1 header row
+  column 2 r: 5 numbers, numeric yes, table-format -5.0
+    manner: sign paren, group "," from 4, 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=-5.0, group-separator={,}, group-minimum-digits=4, bracket-negative-numbers], rows 1 wrapped, 10 changes
+    to D: D{.}{.}{6.0}, rows 1 wrapped, 10 changes
+table 3, tabular, line 36: 1 header row
+  column 2 r: 5 numbers, numeric yes, table-format 3.2{~EUR}
+    manner: 2 decimals, currency EUR
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=3.2{~EUR}], rows 1 wrapped, 8 changes
+    to D: D{.}{.}{3.5}, rows 1 wrapped, 8 changes
+  column 3 r: 4 numbers, numeric yes, table-format 2.0{\%}
+    manner: 0 decimals, percent \%
+    S braces rows 1, 4
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic)); row 4 (a missing value outside \multicolumn (set as math))
+    to S: S[table-format=2.0{\%}], rows 1, 4 wrapped, 5 changes
+    to D: D{.}{.}{2.2}, rows 1, 4 wrapped, 5 changes
+  computed row 6 "Median": median of column 2 over rows 2–5, column 3 over rows 2–5

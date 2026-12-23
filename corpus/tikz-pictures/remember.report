@@ -1,0 +1,30 @@
+picture 1 (\tikz), line 10: 1 item: 1 editable
+  points 0, 0 draggable; nodes 1
+      10 editable \node (m1) {};
+picture 2, line 12: 3 items: 3 editable
+  points 4, 2 draggable; nodes 2
+      13 editable \node[draw] (r1) at (0,0) {remembered};
+      14 editable \node[draw] (r2) at (3,0) {too};
+      15 editable \draw[->] (r1) -- (r2);
+picture 3, line 18: 1 item: 1 editable
+  points 2, 0 draggable; nodes 0
+      19 editable \draw[->, red] (r2.north) to[bend left] (r1.north);
+picture 4, line 23: 4 items: 4 editable
+  points 6, 4 draggable; nodes 2
+      24 editable \node[draw, fill=white] (a) at (0,0) {front};
+      25 editable \node[draw, fill=white] (b) at (2,1) {also};
+      27 editable \fill[yellow!30] (-1,-0.5) rectangle (3,1.5);
+      28 editable \draw[gray] (a) -- (b);
+picture 5, line 33: 3 items: 3 editable
+  points 4, 4 draggable; nodes 2
+      34 editable \node[draw] (x) at (0,0) {x};
+      35 editable \node[draw] (y) at (2,0) {y};
+      37 editable \draw[fill=gray!20] (-0.5,-0.5) rectangle (2.5,0.5);
+picture 6, line 42: 4 items: 4 editable
+  points 1, 0 draggable; nodes 4
+      43 editable \node[draw] (p) {p};
+      44 editable \node[draw, right=of p] (q) {q};
+      45 editable \node[draw, dashed, inner sep=2mm, fit=(p) (q)] (group) {};
+      46 editable \node[above] at (group.north) {group};
+
+6 pictures (0 as blocks); 16 items: 16 editable, 0 shown, 0 drawing nothing; points 17, 10 draggable; nodes 11

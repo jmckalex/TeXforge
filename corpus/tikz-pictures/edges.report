@@ -1,0 +1,24 @@
+picture 1, line 7: 5 items: 5 editable
+  points 8, 4 draggable; nodes 2
+       8 editable \node[draw, circle] (a) at (0,0) {a};
+       9 editable \node[draw, circle] (b) at (3,1) {b};
+      10 editable \draw[->] (a) to[out=45, in=-173] (b);
+      11 editable \draw[->] (a) to[out=-90, in=-90] (b);
+      12 editable \draw (0,-2) to[out=90, in=180, looseness=1.5] (3,-1);
+picture 2, line 16: 6 items: 6 editable
+  points 10, 4 draggable; nodes 2
+      17 editable \node[draw] (p) at (0,0) {p};
+      18 editable \node[draw] (q) at (4,0) {q};
+      19 editable \draw[->] (p) to[bend left=20] (q);
+      20 editable \draw[->] (q) to[bend right=45, looseness=0.8] (p);
+      21 editable \draw[->, bend left] (p) to (q);
+      22 editable \draw (0,-1.5) to[bend right=30] (4,-1.5);
+picture 3, line 26: 5 items: 5 editable
+  points 8, 3 draggable; nodes 3
+      27 editable \node (x) at (0,0) {x};
+      28 editable \node (y) at (2,1) {y};
+      29 editable \node (z) at (4,0) {z};
+      30 editable \path[->] (x) edge[bend left=15] (y) edge[out=0, in=180] (z)
+      31 editable \draw[->] (y) to[relative, out=30, in=150] (z);
+
+3 pictures (0 as blocks); 16 items: 16 editable, 0 shown, 0 drawing nothing; points 26, 11 draggable; nodes 7

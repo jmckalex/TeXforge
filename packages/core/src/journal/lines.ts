@@ -40,21 +40,26 @@ export function scanLine(bytes: Uint8Array, length: number, s: number, cap: numb
  * The exclusive end of the bytes a read's answer depends on, the file's length counting as a byte
  * at its end. A change whose first differing byte is at or beyond this leaves the answer as it was.
  *
- * - line ended by LF or CR LF: `e`;
+ * The bound must hold for as long as the read stays in the journal, through every change that
+ * leaves its answer as it was, not only in the bytes it was read from: the journal records it once
+ * and finds the reads a later change may touch by it (journal.ts `#seqInvalidation`).
+ *
+ * - line ended by CR LF: `e`;
  * - line ended by a bare CR: `e + 1` (the reader looked at byte `e` to rule out CR LF);
+ * - line ended by LF: `e + 1` too. The reader did not look at byte `e`, but a change may replace
+ *   the LF by a bare CR and leave the answer as it was (same bytes, same `e`), and from then on
+ *   the read depends on byte `e`: an LF put there ends the line at `e + 1`;
  * - last line without a terminator (`t === e`): `e + 1` (it ended because the file did);
  * - overlong: `s + cap + 1` (no terminator among the bytes the reader looked at);
  * - end of file at `p`: `p + 1`.
  */
-export function reach(s: number, scan: LineScan, cap: number, bytesAtT?: number): number {
+export function reach(s: number, scan: LineScan, cap: number): number {
   switch (scan.kind) {
     case 'eof':
       return s + 1;
     case 'overlong':
       return s + cap + 1;
     case 'line':
-      if (scan.t === scan.e) return scan.e + 1;
-      if (scan.e === scan.t + 1 && bytesAtT === CR) return scan.e + 1;
-      return scan.e;
+      return scan.e === scan.t + 2 ? scan.e : scan.e + 1;
   }
 }

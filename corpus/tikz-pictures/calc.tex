@@ -1,0 +1,57 @@
+% Coordinates computed by TikZ: the calc library, perpendicular coordinates, intersections, let.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{calc, intersections}
+\begin{document}
+\section{Midpoints}
+\begin{tikzpicture}
+  \coordinate (a) at (0,0);
+  \coordinate (b) at (4,2);
+  \draw (a) -- (b);
+  \fill ($(a)!0.5!(b)$) circle (2pt);
+  \draw[red] ($(a)!0.25!(b)$) -- ($(a)!0.25!90:(b)$);
+\end{tikzpicture}
+
+\section{Sums}
+\begin{tikzpicture}
+  \node[draw] (n) at (0,0) {node};
+  \draw[->] (n.east) -- ($(n.east)+(1.5,0)$);
+  \draw[->] (n.north) -- ($(n.north)+(0,1)$) node[above] {up};
+  \draw ($(n)+(-2,-1)$) rectangle ($(n)+(2,1.5)$);
+\end{tikzpicture}
+
+\section{Perpendiculars}
+\begin{tikzpicture}
+  \node[draw] (p) at (0,0) {p};
+  \node[draw] (q) at (3,2) {q};
+  \draw (p) |- (q);
+  \draw[dashed] (p -| q) -- (q);
+  \fill (p |- q) circle (1.5pt);
+\end{tikzpicture}
+
+\section{Intersections}
+\begin{tikzpicture}
+  \draw[name path=line1] (0,0) -- (3,3);
+  \draw[name path=line2] (0,3) -- (3,0);
+  \fill[red, name intersections={of=line1 and line2}] (intersection-1) circle (2pt);
+\end{tikzpicture}
+
+\section{Let}
+\begin{tikzpicture}
+  \coordinate (c) at (1,1);
+  \draw let \p1 = (c) in (0,0) -- (\x1, 0) -- (\x1,\y1);
+  \draw (c) circle (0.5);
+\end{tikzpicture}
+
+\section{Projections}
+\begin{tikzpicture}
+  \coordinate (o) at (0,0);
+  \coordinate (u) at (4,1);
+  \coordinate (v) at (1,3);
+  \draw[->] (o) -- (u);
+  \draw[->] (o) -- (v);
+  \draw[dashed] (v) -- ($(o)!(v)!(u)$);
+  \draw[thick] (o) -- ($(o)!(v)!(u)$);
+\end{tikzpicture}
+\end{document}

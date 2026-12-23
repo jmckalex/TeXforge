@@ -16,6 +16,7 @@ import { usepackageChange } from '@texforge/editor';
 import { SCRIPT_COMMAND_ID } from '@texforge/editor/snippets';
 
 import type { ProjectInfo, RendererSettings, TexforgeApi } from '../shared/api.ts';
+import type { DiagramTemplate } from '../shared/picture-api.ts';
 import { COMMANDS, settingFlag, titleOf, type Command } from '../shared/commands/index.ts';
 import { symbolById } from '../shared/symbols.ts';
 import { explain } from '../shared/tex-errors.ts';
@@ -55,6 +56,13 @@ export interface ExtrasHost {
   closeTab(): void;
   /** Show the next (1) or previous (-1) tab. False with fewer than two. */
   cycleTab(step: number): boolean;
+  /** Edit → Edit Picture: the picture at the cursor in its window (picture-links.ts). */
+  editPicture?(): void;
+  /** Edit → Table → Edit Table: the table at the cursor in its window (table-links.ts). */
+  editTable?(): void;
+  newPicture?(): void;
+  newDiagram?(template: DiagramTemplate): void;
+  newPlot?(): void;
   /** File → Open TeX Installation File…: its field. */
   openTexFile(): void;
 }
@@ -486,6 +494,12 @@ export class ShellExtras {
             const r = this.#host.editorEl.getBoundingClientRect();
             this.toolbar.pickSize(anchor, source !== 'toolbar', anchor ? undefined : { x: r.left + 40, y: r.top + 40 }, resolve);
           }),
+        pickTable: (id, o) =>
+          new Promise((resolve) => {
+            const anchor = this.toolbar.anchorFor(id);
+            const r = this.#host.editorEl.getBoundingClientRect();
+            this.toolbar.pickTable(anchor, anchor ? undefined : { x: r.left + 40, y: r.top + 40 }, o, resolve);
+          }),
         askName: (title, label, suggestions) => this.#prompt.ask(title, label, suggestions),
         nextProblem: (dir) => this.#nextProblem(dir),
         applyFix: () => this.#applyFix(),
@@ -494,6 +508,17 @@ export class ShellExtras {
         menuItem: (id) => void this.#host.api.commands.menuCommand(id),
         openTexFile: () => this.#host.openTexFile(),
         notice: (text, tone = 'info') => this.#host.notices.show({ id: 'command', tone, text, timeoutMs: 6000 }),
+        editPicture: () => this.#host.editPicture?.(),
+        editTable: () => this.#host.editTable?.(),
+        newPicture: () => this.#host.newPicture?.(),
+        newDiagram: (template) => this.#host.newDiagram?.(template),
+        pickDiagram: (id) =>
+          new Promise((resolve) => {
+            const anchor = this.toolbar.anchorFor(id);
+            const r = this.#host.editorEl.getBoundingClientRect();
+            this.toolbar.pickDiagram(anchor, anchor ? undefined : { x: r.left + 40, y: r.top + 40 }, resolve);
+          }),
+        newPlot: () => this.#host.newPlot?.(),
       },
     };
   }
@@ -545,6 +570,33 @@ export class ShellExtras {
    */
   addPackage(pkg: string): Promise<PackageAdded> {
     return this.#addPackage(pkg, '', true);
+  }
+
+  /**
+   * A package a table window's Apply needs, in the main file (the table in another file): xcolor
+   * with its table option; `tblr-<name>`, tabularray's library (`\UseTblrLibrary{<name>}`).
+   */
+  addTablePackage(pkg: string): Promise<PackageAdded> {
+    const lib = /^tblr-([a-z]{1,40})$/.exec(pkg);
+    if (lib) return this.#addTblrLibrary(lib[1]!);
+    return this.#addPackage(pkg, pkg === 'xcolor' ? 'table' : '', true);
+  }
+
+  /** `\UseTblrLibrary{name}` in the main file's preamble, after its last \usepackage (tabularray's among them), as an edit of that file. */
+  async #addTblrLibrary(name: string): Promise<PackageAdded> {
+    const main = this.#host.project()?.main;
+    const editor = this.#editor;
+    if (!main || !editor) return { error: 'the project has no main file' };
+    const text = editor.textOf(main);
+    if (text === null) return { error: `${main} is not open` };
+    const pre = text.slice(0, Math.max(0, text.search(/\\begin\s*\{document\}/)) || text.length);
+    if (new RegExp(`^[^%\\n]*\\\\UseTblrLibrary\\s*\\{[^}]*\\b${name}\\b`, 'm').test(pre)) return { loaded: true };
+    const change = usepackageChange(text, 'tabularray');
+    if (!change) return { error: `${main} has no \\documentclass line to put it after` };
+    const line = `\\UseTblrLibrary{${name}}`;
+    editor.insertInto(main, change.from, `\n${line}`);
+    this.#factsSoon(0);
+    return { added: line, file: main };
   }
 
   /** Add `\usepackage[options]{pkg}` to the main file's preamble, as an edit of that file (undoable there). */

@@ -1,0 +1,14 @@
+picture 1, line 7: 3 items: 3 editable
+  points 19, 19 draggable; nodes 0
+       8 editable \draw (3,3) -- (2.5,3.87) -- (1.5,3.87) -- (1,3) -- (1.5,2.1
+       9 editable \draw[fill=yellow] (5,4) -- (4.61,3.54) -- (4.05,3.31) -- (4
+      10 editable \draw[blue] (8,3.5) -- (7.13,2) -- (8.87,2) -- cycle;
+picture 2, line 14: 3 items: 2 editable, 1 shown
+  points 2, 2 draggable; nodes 0
+  shown: a \foreach: what it draws is shown
+      15 editable \draw (0,0) -- (4,0);
+      17 shown    \foreach \i in {0,1,2} \fill (\i,0.5) circle (2pt);  [a \foreach: what it draws is shown]
+      19 editable \draw[domain=0:2, samples=10, shift={(2,0)}] plot (\x, {0.2*
+
+2 pictures (0 as blocks); 6 items: 5 editable, 1 shown, 0 drawing nothing; points 21, 21 draggable; nodes 0
+shown: a \foreach: what it draws is shown

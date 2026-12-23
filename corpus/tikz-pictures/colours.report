@@ -1,0 +1,32 @@
+picture 1, line 20: 6 items: 6 editable
+  points 12, 12 draggable; nodes 0
+      21 editable \fill[ink] (0,0) rectangle +(1,1);
+      22 editable \fill[leaf] (1.2,0) rectangle +(1,1);
+      23 editable \fill[sand] (2.4,0) rectangle +(1,1);
+      24 editable \fill[slate] (3.6,0) rectangle +(1,1);
+      25 editable \fill[dusk] (4.8,0) rectangle +(1,1);
+      26 editable \fill[warm] (6,0) rectangle +(1,1);
+picture 2, line 30: 6 items: 6 editable
+  points 12, 12 draggable; nodes 0
+      31 editable \fill[soft] (0,0) rectangle +(1,1);
+      32 editable \fill[shade] (1.2,0) rectangle +(1,1);
+      33 editable \fill[opposite] (2.4,0) rectangle +(1,1);
+      34 editable \fill[mixed] (3.6,0) rectangle +(1,1);
+      35 editable \fill[myOne] (4.8,0) rectangle +(1,1);
+      36 editable \draw[myTwo, line width=2pt] (6,0) -- +(1,1);
+picture 3, line 40: 5 items: 5 editable
+  points 5, 5 draggable; nodes 0
+      41 editable \fill[PineGreen] (0,0) circle (0.4);
+      42 editable \fill[Dandelion!60] (1,0) circle (0.4);
+      43 editable \draw[very thick, RoyalPurple] (2,0) circle (0.4);
+      44 editable \fill[Crimson!40!white] (3,0) circle (0.4);
+      45 editable \draw[draw=SteelBlue, fill=Coral!50] (4,0) circle (0.4);
+picture 4, line 49: 5 items: 3 editable, 2 drawing nothing
+  points 6, 6 draggable; nodes 0
+      50 inert    \definecolor{local}{RGB}{200,120,40}  [a definition (\definecolor)]
+      51 inert    \colorlet{lighter}{local!40}  [a definition (\colorlet)]
+      52 editable \fill[local] (0,0) rectangle +(1,1);
+      53 editable \fill[lighter] (1.2,0) rectangle +(1,1);
+      54 editable \draw[ink, fill=soft, thick] (2.4,0) rectangle +(1,1);
+
+4 pictures (0 as blocks); 22 items: 20 editable, 0 shown, 2 drawing nothing; points 35, 35 draggable; nodes 0

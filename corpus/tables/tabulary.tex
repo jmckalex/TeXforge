@@ -1,0 +1,25 @@
+% tabulary: L, C, R and J columns that tabulary balances by their content, beside plain
+% columns, in a float and bare.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{tabulary}
+\begin{document}
+\section{Balanced}
+\begin{table}[htbp]
+  \centering
+  \caption{Terms balanced by tabulary.}\label{tab:balanced}
+  \begin{tabulary}{\linewidth}{lLR}
+    \hline
+    Term & Meaning, which may run over several lines when it is long & Pages \\
+    \hline
+    Stratum & A layer of soil or rock with its own colour and texture & 12--14 \\
+    Section & A vertical face cut to show the strata & 20 \\
+    \hline
+  \end{tabulary}
+\end{table}
+
+\section{Justified}
+\begin{tabulary}{0.8\linewidth}{CJ}
+Centred & A justified column of running text that tabulary sets to the width its content asks for \\
+\end{tabulary}
+\end{document}

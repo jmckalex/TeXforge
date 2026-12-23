@@ -990,7 +990,9 @@ test('item 7 · plain LuaTeX, named by the project, runs; no TeX installation: s
 test('XeLaTeX and XeTeX: chosen by the preamble or the program line, named in the engine’s tooltip, no notice', async () => {
   const xe = path.join(tmp, 'xe');
   await mkdir(xe);
-  await writeFile(path.join(xe, 'main.tex'), '\\documentclass{article}\n\\usepackage{xeCJK}\n\\begin{document}\nX\n\\end{document}\n');
+  // words far apart on the page, so that a click on each must find its own line (inverse search through XeTeX's SyncTeX)
+  const xeText = '\\documentclass{article}\n\\usepackage{xeCJK}\n\\begin{document}\nX\n\nXetopword begins a paragraph of made-up text near the top of the page.\n\n\\vspace*{12cm}\n\nXelowword begins another, far below it.\n\\end{document}\n';
+  await writeFile(path.join(xe, 'main.tex'), xeText);
   await writeFile(path.join(xe, 'story.tex'), '% !TeX program = xetex\nPlain Xe\\bye\n');
   const w = await openInNewWindow(xe);
   const opened = async () => (await logOf(w)).filter((r) => r.dir === 'out' && r.type === 'open').map((r) => (r.m as { engine: string }).engine);
@@ -999,6 +1001,20 @@ test('XeLaTeX and XeTeX: chosen by the preamble or the program line, named in th
   assert.equal(await attr(w, 'status-engine', 'data-engine'), 'xelatex');
   assert.match((await attr(w, 'status-engine', 'title')) ?? '', /main\.tex: XeLaTeX \(from xeCJK in the preamble\)/);
   assert.equal(await w.locator('[data-testid="notice"][data-id="in-place"]').count(), 0, 'no stand-in notice');
+  // click to source on XeLaTeX's pages: a word found on the page as drawn, then its line in the editor
+  await settled(w, 'xelatex');
+  for (const word of ['Xetopword', 'Xelowword']) {
+    const id = await viewer(w, (v, x: string) => v.controller.locate(0, x), word);
+    assert.ok(id !== null, `${word} found on page 1`);
+    await waitUntil(`${word}: its line revealed`, async () => (await probe(w, (ed) => ed.file())) === 'main.tex' && (await probe(w, (ed) => ed.line())) === lineOf(xeText, word), 10_000);
+  }
+  // and a real modifier-click on the drawn line: the cursor first moved away, to line 1
+  await probe(w, (ed) => ed.select(0));
+  const span = w.locator('[data-testid="viewer-page"][data-index="0"] .tfv-text span', { hasText: 'Xelowword' }).first();
+  const box = await span.boundingBox();
+  assert.ok(box, 'Xelowword drawn on page 1');
+  await span.click({ position: { x: 6, y: box.height / 2 }, modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+  await waitUntil('Xelowword: its line revealed by the click', async () => (await probe(w, (ed) => ed.line())) === lineOf(xeText, 'Xelowword'), 10_000);
   // plain XeTeX, named by a program line
   await showFile(w, 'story.tex');
   await waitUntil('plain XeTeX', async () => (await opened()).includes('xetex'), 30_000);

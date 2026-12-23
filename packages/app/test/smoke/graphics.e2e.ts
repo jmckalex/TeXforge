@@ -3,13 +3,18 @@
  *
  *   MetaPost: opening the .mp file's tab draws its figures (SVG pages, captioned); an edit is
  *   drawn again within a moment; an error is listed at its line and marked in the editor while
- *   the last good drawing stays, marked stale; `forever:` is stopped by the time limit and the
+ *   the last good drawing stays, marked stale, the status bar says so and the figure has the
+ *   error's mark; `forever:` is stopped by the time limit and the
  *   window keeps answering (typing, the TeX document shown and back); the TeX document's preview
- *   comes back as it was left; the status bar names MetaPost; the Outline lists the figures; the
- *   file list's "main" mark stays on the TeX document throughout.
+ *   comes back as it was left; the status bar names MetaPost, without a word count or a wrap
+ *   mode; the Outline lists the figures; the file list's "main" mark stays on the TeX document
+ *   throughout.
  *   PostScript: an EPS is drawn cropped to its bounding box; an edit draws it again; an error is
  *   listed at its line with the last drawing kept; a file write and `%pipe%` are refused (nothing
- *   written, nothing run); `{} loop` is stopped and the window keeps answering.
+ *   written, nothing run); `{} loop` is stopped and the window keeps answering. A file with
+ *   %%Page: comments: the Outline marks the page the cursor is in, judged in the file shown (not
+ *   by the TeX document's cursor). A double click on a figure, a page or a character goes to its
+ *   source (beginfig, %%Page:, beginchar), as ⌘-click does.
  *   Metafont: a font's .mf file beside a TeX document: its tab shows a sample and each character
  *   (pixels, box, labelled points, captioned with its code); an edit is drawn again; an error is
  *   listed at its line with the last drawing kept; `forever:` is stopped; the TeX document comes
@@ -56,6 +61,19 @@ const EPS = `%!PS-Adobe-3.0 EPSF-3.0
 newpath 10 10 moveto 110 70 lineto
 0 0 1 setrgbcolor 2 setlinewidth stroke
 showpage
+`;
+
+/** PostScript of two pages, each marked with a %%Page: comment (lines 4 and 7). */
+const PAGES = `%!PS-Adobe-3.0
+%%Pages: 2
+%%EndComments
+%%Page: 1 1
+newpath 72 72 moveto 300 300 lineto stroke
+showpage
+%%Page: 2 2
+newpath 100 100 moveto 400 100 lineto stroke
+showpage
+%%EOF
 `;
 
 const FONT = `% a made-up font of two characters
@@ -173,6 +191,7 @@ before(async () => {
   await writeFile(path.join(proj, 'main.tex'), MAIN);
   await writeFile(path.join(proj, 'figs.mp'), FIGS);
   await writeFile(path.join(proj, 'art.eps'), EPS);
+  await writeFile(path.join(proj, 'pages.ps'), PAGES);
   await writeFile(path.join(proj, 'font.mf'), FONT);
   await writeFile(path.join(proj, 'glyphs.mf'), GLYPHS);
   await writeFile(path.join(proj, 'glyphchars.mf'), GLYPHCHARS);
@@ -194,6 +213,10 @@ test('MetaPost: drawn, drawn again, errors at their line with the last drawing k
   await waitUntil('two figures', async () => (await phase()) === 'settled' && (await pages().count()) === 2, 60_000);
   assert.equal(await engine(), 'metapost', 'the status bar names MetaPost');
   assert.deepEqual(await marked(), ['main.tex'], 'the TeX document keeps the "main" mark');
+  // neither a word count nor a wrap mode: MetaPost is not prose, and is never wrapped
+  const words = a.page.getByTestId('status-wordcount');
+  const wrap = a.page.getByTestId('status-wrap');
+  await waitUntil('no word count or wrap mode', async () => (await words.isHidden()) && (await wrap.isHidden()), 5000);
   assert.match(await svgOf(0), />Figure 1</);
   assert.match(await svgOf(0), RED);
   assert.match(await svgOf(1), />Figure 2</);
@@ -219,6 +242,10 @@ test('MetaPost: drawn, drawn again, errors at their line with the last drawing k
   assert.equal(await pages().count(), 2, 'the figures stay');
   assert.equal(await shownOf(0), good, 'the last good drawing stays');
   await waitUntil('marked stale', async () => (await pageState(0)) === 'stale', 5000);
+  // as a TeX run stopped by an error: the status bar says so, and the figure with the error has its mark
+  await waitUntil('the status says so', async () => (await phase()) === 'failed' && (await a.page.getByTestId('status-phase').innerText()) === 'Stopped: Isolated expression', 5000);
+  await waitUntil('the figure marked with the error', async () => (await a.page.locator('[data-testid="viewer-page"][data-index="0"] .tfv-badge').count()) === 1, 5000);
+  assert.equal(await a.page.locator('[data-testid="viewer-page"][data-index="1"] .tfv-badge').count(), 0, 'only the figure with the error');
 
   // an endless loop: stopped at the time limit, the window answering meanwhile
   const t1 = Date.now();
@@ -234,6 +261,11 @@ test('MetaPost: drawn, drawn again, errors at their line with the last drawing k
   await setText(FIGS);
   await waitUntil('drawn again', async () => (await problems()).filter((p) => p.file === 'figs.mp').length === 0 && RED.test(await svgOf(0)), 10_000);
 
+  // a double click on a figure goes to its beginfig, as ⌘-click does
+  await probe(a.page, (ed) => ed.select(0));
+  await a.page.locator('[data-testid="viewer-page"][data-index="1"]').dblclick();
+  await waitUntil('figure 2 at its beginfig', async () => (await probe(a.page, (ed) => ed.line())) === 5, 5000);
+
   // the TeX document comes back as it was left, at once: its session typesets nothing again
   const mark = await logLength();
   await show('main.tex');
@@ -243,6 +275,7 @@ test('MetaPost: drawn, drawn again, errors at their line with the last drawing k
   assert.equal(after.filter((t) => t === 'page').length, 0, `no page typeset again (${after.join(' ')})`);
   assert.equal(await phase(), 'settled');
   assert.deepEqual(await marked(), ['main.tex'], 'the "main" mark where it was');
+  await waitUntil('the word count and wrap mode back', async () => /\bwords?$/.test(await words.innerText()) && (await wrap.isVisible()), 5000);
 });
 
 test('PostScript: an EPS drawn cropped, an edit, an error at its line, writes and pipes refused, an endless loop stopped', async () => {
@@ -291,6 +324,31 @@ test('PostScript: an EPS drawn cropped, an edit, an error at its line, writes an
   await waitUntil('the document shown', async () => (await engine()) === 'pdflatex' && (await pages().count()) === 1, 10_000);
 });
 
+test('PostScript with %%Page: comments: the Outline marks the page the cursor is in, in the file shown; a double click on a page goes to its comment', async () => {
+  // the TeX document's cursor low in its file, told to the window (after the editor's pause), then the PostScript file's tab
+  await probe(a.page, (ed) => ed.select(ed.pos(4, 1)));
+  await new Promise((r) => setTimeout(r, 600));
+  await show('pages.ps');
+  await waitUntil('two pages', async () => (await phase()) === 'settled' && (await pages().count()) === 2, 60_000);
+  await a.clickMenu('show-outline');
+  await waitUntil('the pages in the Outline', async () => (await a.page.getByTestId('outline-entry').allInnerTexts()).length === 2, 10_000);
+  const current = (): Promise<string[]> => a.page.locator('[data-testid="outline-entry"][aria-current="true"]').allInnerTexts();
+  // the cursor at the top of the file, before its first page
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(await current(), [], 'no page current with the cursor above the first %%Page:');
+  await probe(a.page, (ed) => ed.select(ed.pos(8, 1)));
+  await waitUntil('page 2 current', async () => /^Page 2\b/.test((await current()).join('|')), 5000);
+  await probe(a.page, (ed) => ed.select(ed.pos(5, 1)));
+  await waitUntil('page 1 current', async () => /^Page 1\b/.test((await current()).join('|')), 5000);
+  // a double click on a page goes to its %%Page: comment, as ⌘-click does; no text stays selected
+  await a.page.locator('[data-testid="viewer-page"][data-index="1"]').dblclick();
+  await waitUntil('page 2 at its %%Page: line', async () => (await probe(a.page, (ed) => ed.line())) === 7, 5000);
+  assert.equal(await a.page.evaluate(() => window.getSelection()?.toString() ?? ''), '', 'no word selected on the page');
+  await a.clickMenu('show-files');
+  await show('main.tex');
+  await waitUntil('the document shown', async () => (await engine()) === 'pdflatex' && (await pages().count()) === 1, 10_000);
+});
+
 test('Metafont: a sample and each character drawn, an edit, an error at its line, an endless loop stopped, the TeX document untouched', async () => {
   await show('font.mf');
   await waitUntil('a sample and two characters', async () => (await phase()) === 'settled' && (await pages().count()) === 3, 60_000);
@@ -330,6 +388,10 @@ test('Metafont: a sample and each character drawn, an edit, an error at its line
 
   await setText(FONT);
   await waitUntil('drawn again', async () => (await problems()).filter((p) => p.file === 'font.mf').length === 0 && />“b”, code 98</.test(await svgOf(2)), 10_000);
+  // a double click on a character goes to its beginchar
+  await probe(a.page, (ed) => ed.select(0));
+  await a.page.locator('[data-testid="viewer-page"][data-index="2"]').dblclick();
+  await waitUntil('“b” at its beginchar', async () => (await probe(a.page, (ed) => ed.line())) === 13, 5000);
 
   // the TeX document comes back as it was left: the font beside it did not disturb it
   const mark = await logLength();

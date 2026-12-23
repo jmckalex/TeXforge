@@ -153,7 +153,7 @@ test('Settings…: ⌘,; a change goes to settings.json and the project window a
   assert.equal(shape.api, 'object', 'its own preload');
   assert.equal(shape.texforge, 'undefined', 'not the project window’s API');
   assert.equal(shape.process, 'undefined');
-  const titles = ['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Notes', 'Bibliography Files', 'Lint (ChkTeX)', 'Saved Typesetting', 'General'];
+  const titles = ['Editor', 'Wrapping', 'Window', 'Snippets and Scripts', 'Notes', 'Bibliography Files', 'Lint (ChkTeX)', 'Saved Typesetting', 'AI Assistant', 'General'];
   assert.deepEqual(shape.sections, titles);
   assert.equal(shape.labelled, true, 'every control has its label');
   assert.equal(shape.title, 'Settings');

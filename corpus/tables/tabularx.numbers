@@ -1,0 +1,9 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabularx, line 12: 1 header row
+table 2, tabularx, line 23: 0 header rows
+  column 3 r: 2 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    to S: S[table-format=2.0], 1 change
+    to D: D{.}{.}{2.0}, 1 change
+table 3, tabularx, line 29: 0 header rows
+table 4, xltabular, line 34: 2 header rows

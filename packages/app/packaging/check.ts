@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 
 import { listAsar, readAsarHeaderText } from './asar.ts';
 import { makeInspectable, readFuses } from './fuses.ts';
-import { MCP_LAUNCHER, BIBLIFY_FILE, CHKTEX_FILES, lockedChktex, CONTEXT_ENGINE_FILES, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
+import { MCP_LAUNCHER, BIBLIFY_FILE, CHKTEX_FILES, lockedChktex, CONTEXT_ENGINE_FILES, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TIKZ_FILES, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { APP_ID, ARCH, CATEGORY, MACHO_ARCH, PRODUCT_NAME, appBundle, packageVersion, repoRoot } from './identity.ts';
 import { capture } from './macos.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
@@ -398,11 +398,12 @@ function checkTexResources(app: string): void {
     ...TEXDIST_FILES.map((f) => `texdist/${f}`),
     ...XETEX_FILES.map((f) => `xetex/${f}`),
     ...GHOSTSCRIPT_FILES.map((f) => `ghostscript/${f}`),
+    ...TIKZ_FILES.map((f) => `tikz/${f}`),
     ...licenceFiles().map((l) => `licenses/${l.name}`),
     'licenses/README.txt',
   ];
   const missing = want.filter((f) => !existsSync(path.join(tex, f)) || statSync(path.join(tex, f)).size === 0);
-  check(missing.length === 0, `Resources/${TEX_DIR} holds the engines (pdfTeX, LuaTeX, LuaHBTeX, XeTeX), biblify, BibTeX, makeindex, dvips, MetaPost (mplib), Metafont and GFtoPK with the Metafont base, Ghostscript, texdist's texmf.cnf, ICU's data and their licences (${want.length} files)`, missing.join('\n'));
+  check(missing.length === 0, `Resources/${TEX_DIR} holds the engines (pdfTeX, LuaTeX, LuaHBTeX, XeTeX), biblify, BibTeX, makeindex, dvips, MetaPost (mplib), Metafont and GFtoPK with the Metafont base, Ghostscript, texdist's texmf.cnf, ICU's data, the picture editor's capture macros and their licences (${want.length} files)`, missing.join('\n'));
   const biblify = path.join(tex, 'tools', BIBLIFY_FILE);
   const biblifySha = existsSync(biblify) ? createHash('sha256').update(readFileSync(biblify)).digest('hex') : null;
   check(biblifySha !== null && biblifySha === lockedBiblify(), `Resources/${TEX_DIR}/tools/${BIBLIFY_FILE} is the module engines/SOURCES.lock pins`, `${biblifySha} vs ${lockedBiblify()}`);

@@ -1,0 +1,34 @@
+% Numbers in a regression table: coefficients with significance stars, standard errors in
+% parentheses under them, negative coefficients with a plain hyphen-minus and in math, and rows of
+% counts and fit statistics. A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\section{Estimates}
+\begin{tabular}{lccc}
+\toprule
+ & (1) & (2) & (3) \\
+\midrule
+Age & 0.123*** & 0.118*** & 0.097** \\
+ & (0.031) & (0.030) & (0.041) \\
+Income & -0.045 & -0.052* & $-0.061$** \\
+ & (0.028) & (0.027) & (0.026) \\
+Education & & 1.204*** & 1.187*** \\
+ & & (0.215) & (0.220) \\
+\midrule
+Observations & 1,250 & 1,250 & 1,180 \\
+$R^2$ & 0.21 & 0.34 & 0.36 \\
+\bottomrule
+\end{tabular}
+
+\section{Effects, in percent}
+\begin{tabular}{lrr}
+\toprule
+Group & Effect & 95\% interval \\
+\midrule
+Young & 12.5 & [8.1, 16.9] \\
+Middle & 4.2 & [0.5, 7.9] \\
+Old & $-$3.8 & [$-$7.2, $-$0.4] \\
+\bottomrule
+\end{tabular}
+\end{document}

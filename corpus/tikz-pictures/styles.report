@@ -1,0 +1,46 @@
+picture 1, line 16: 5 items: 5 editable
+  points 6, 4 draggable; nodes 4
+      17 editable \node[box] (a) at (0,0) {first};
+      18 editable \node[box] (b) at (3,0) {second};
+      19 editable \draw[link] (a) -- (b);
+      20 editable \node[dot=red] at (1.5,-1) {};
+      21 editable \node[dot] at (2,-1) {};
+picture 2, line 25: 3 items: 3 editable
+  points 4, 2 draggable; nodes 2
+      26 editable \node[state] (s) at (0,0) {s};
+      27 editable \node[state] (t) at (2,0) {t};
+      28 editable \draw (s) -- (t);
+picture 3, line 32: 3 items: 3 editable
+  points 4, 4 draggable; nodes 2
+      33 editable \node at (0,0) {one};
+      34 editable \node at (2,0) {two};
+      35 editable \draw (0.5,0) -- (1.5,0);
+picture 4, line 39: 5 items: 5 editable
+  points 9, 9 draggable; nodes 0
+      40 editable \fill[ink] (0,0) rectangle (1,1);
+      41 editable \fill[ink!50] (1.2,0) rectangle (2.2,1);
+      42 editable \fill[ink!40!red] (2.4,0) rectangle (3.4,1);
+      43 editable \fill[soft] (3.6,0) rectangle (4.6,1);
+      44 editable \draw[color=green!60!black, fill=green!10] (5,0.5) circle (0
+picture 5, line 48: 5 items: 5 editable
+  points 10, 10 draggable; nodes 0
+      49 editable \draw[ultra thin] (0,0) -- (4,0);
+      50 editable \draw[line width=2pt] (0,-0.5) -- (4,-0.5);
+      51 editable \draw[dash pattern=on 4pt off 2pt] (0,-1) -- (4,-1);
+      52 editable \draw[dotted, thick] (0,-1.5) -- (4,-1.5);
+      53 editable \draw[densely dashed, opacity=0.5] (0,-2) -- (4,-2);
+picture 6, line 57: 5 items: 5 editable
+  points 10, 10 draggable; nodes 0
+      58 editable \draw[->] (0,0) -- (2,0);
+      59 editable \draw[<->] (0,-0.5) -- (2,-0.5);
+      60 editable \draw[-{Latex[length=3mm]}] (0,-1) -- (2,-1);
+      61 editable \draw[{Circle}-{Stealth}] (0,-1.5) -- (2,-1.5);
+      62 editable \draw[|-|] (0,-2) -- (2,-2);
+picture 7, line 66: 4 items: 2 editable, 2 drawing nothing
+  points 4, 4 draggable; nodes 0
+      67 inert    \tikzset{marked/.style={draw=red, very thick}}  [a definition (\tikzset)]
+      68 inert    \tikzstyle{faint}=[gray!50]  [a definition (\tikzstyle)]
+      69 editable \draw[marked] (0,0) -- (2,0);
+      70 editable \draw[faint] (0,-0.5) -- (2,-0.5);
+
+7 pictures (0 as blocks); 30 items: 28 editable, 0 shown, 2 drawing nothing; points 47, 43 draggable; nodes 8

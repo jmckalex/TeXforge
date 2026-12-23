@@ -1,0 +1,159 @@
+TFCAP 1 pdftex 3.1.11
+BEGIN 5
+U scope+
+U scope+
+M 0
+S 6
+O 6 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter n
+U scope+
+P \pgfsyssoftpath@rectcornertoken {-7.08298pt}{-6.74963pt}\pgfsyssoftpath@rectsizetoken {14.16595pt}{13.49927pt}
+I \pgfsyssoftpath@rectcornertoken {-7.08298pt}{-6.74963pt}\pgfsyssoftpath@rectsizetoken {14.16595pt}{13.49927pt}
+U stroke
+H 7.50002pt 6.83331pt 0.0pt 1.0 0.0 0.0 1.0 -3.75pt -3.41666pt 28.45274pt 0.0pt 0.0pt 28.45274pt
+U scope+
+T 1.0 0.0 0.0 1.0 0.0pt 0.0pt
+U scope+
+U scope-
+U scope-
+N A|rectangle|center|6|7.50002pt 6.83331pt 0.0pt|{1.0}{0.0}{0.0}{1.0}{-3.75pt}{-3.41666pt}|;center=0.0pt,0.0pt;north=0.0pt,6.94963pt;south=0.0pt,-6.94963pt;east=7.28297pt,0.0pt;west=-7.28297pt,0.0pt;north east=7.28297pt,6.94963pt;north west=-7.28297pt,6.94963pt;south east=7.28297pt,-6.94963pt;south west=-7.28297pt,-6.94963pt;text=-3.75pt,-3.41666pt;base=0.0pt,-3.41666pt
+U scope-
+O 6 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P 
+E 6
+M 1
+S 7
+O 7 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter n
+U scope+
+P \pgfsyssoftpath@rectcornertoken {41.62627pt}{-6.74963pt}\pgfsyssoftpath@rectsizetoken {13.7493pt}{13.49927pt}
+I \pgfsyssoftpath@rectcornertoken {41.62627pt}{-6.74963pt}\pgfsyssoftpath@rectsizetoken {13.7493pt}{13.49927pt}
+U stroke
+H 7.08336pt 6.83331pt 0.0pt 1.0 0.0 0.0 1.0 44.95924pt -3.41666pt 28.45274pt 0.0pt 0.0pt 28.45274pt
+U scope+
+T 1.0 0.0 0.0 1.0 0.0pt 0.0pt
+U scope+
+U scope-
+U scope-
+N B|rectangle|west|7|7.08336pt 6.83331pt 0.0pt|{1.0}{0.0}{0.0}{1.0}{44.95924pt}{-3.41666pt}|;center=48.50092pt,0.0pt;north=48.50092pt,6.94963pt;south=48.50092pt,-6.94963pt;east=55.57556pt,0.0pt;west=41.42627pt,0.0pt;north east=55.57556pt,6.94963pt;north west=41.42627pt,6.94963pt;south east=55.57556pt,-6.94963pt;south west=41.42627pt,-6.94963pt;text=44.95924pt,-3.41666pt;base=48.50092pt,-3.41666pt
+U scope-
+O 7 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P 
+E 7
+M 2
+S 8
+O 8 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 8 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 8 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 8 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character .
+O 8 48.50092pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter n
+U scope+
+P \pgfsyssoftpath@rectcornertoken {33.07742pt}{34.14673pt}\pgfsyssoftpath@rectsizetoken {11.48886pt}{12.91592pt}
+H 4.8229pt 4.30554pt 1.94444pt 1.0 0.0 0.0 1.0 36.4104pt 39.42413pt 28.45274pt 0.0pt 0.0pt 28.45274pt
+U scope+
+T 1.0 0.0 0.0 1.0 0.0pt 0.0pt
+U scope+
+U scope-
+U scope-
+N tf@anon@1|rectangle|south|8|4.8229pt 4.30554pt 1.94444pt|{1.0}{0.0}{0.0}{1.0}{36.4104pt}{39.42413pt}|;center=38.82185pt,40.60469pt;north=38.82185pt,47.46265pt;south=38.82185pt,33.74673pt;east=44.96628pt,40.60469pt;west=32.67743pt,40.60469pt;north east=44.96628pt,47.46265pt;north west=32.67743pt,47.46265pt;south east=44.96628pt,33.74673pt;south west=32.67743pt,33.74673pt;text=36.4104pt,39.42413pt;base=38.82185pt,39.42413pt
+U scope-
+O 8 48.50092pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|macro:->pgf@stop
+O 8 48.50092pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {4.63132pt}{6.94963pt}\pgfsyssoftpath@curvetosupportatoken {28.45274pt}{42.67911pt}\pgfsyssoftpath@curvetosupportbtoken {56.90549pt}{42.67911pt}\pgfsyssoftpath@curvetotoken {49.86897pt}{6.94963pt}
+U scope+
+U scope+
+I \pgfsyssoftpath@movetotoken {-1.55997pt}{2.07996pt}\pgfsyssoftpath@curvetosupportatoken {-1.42996pt}{1.29997pt}\pgfsyssoftpath@curvetosupportbtoken {0.0pt}{0.12999pt}\pgfsyssoftpath@curvetotoken {0.38998pt}{0.0pt}\pgfsyssoftpath@curvetosupportatoken {0.0pt}{-0.12999pt}\pgfsyssoftpath@curvetosupportbtoken {-1.42996pt}{-1.29997pt}\pgfsyssoftpath@curvetotoken {-1.55997pt}{-2.07996pt}
+U stroke
+U scope-
+I \pgfsyssoftpath@movetotoken {4.63132pt}{6.94963pt}\pgfsyssoftpath@curvetosupportatoken {28.45274pt}{42.67911pt}\pgfsyssoftpath@curvetosupportbtoken {56.90549pt}{42.67911pt}\pgfsyssoftpath@curvetotoken {50.00615pt}{7.64622pt}
+U stroke
+U scope+
+T -0.19322 -0.98111 0.98111 -0.19322 50.00616pt 7.64622pt
+U scope-
+U scope-
+E 8
+M 3
+S 9
+O 9 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 9 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 9 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 9 0.0pt -28.45274pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character -
+O 9 56.90549pt -28.45274pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character -
+O 9 56.90549pt -56.90549pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {0.0pt}{-28.45274pt}\pgfsyssoftpath@linetotoken {56.90549pt}{-28.45274pt}\pgfsyssoftpath@linetotoken {56.90549pt}{-56.90549pt}
+U scope+
+I \pgfsyssoftpath@movetotoken {0.0pt}{-28.45274pt}\pgfsyssoftpath@linetotoken {56.90549pt}{-28.45274pt}\pgfsyssoftpath@linetotoken {56.90549pt}{-56.90549pt}
+U stroke
+U scope-
+E 9
+M 4
+S 10
+O 10 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 10 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 10 0.0pt -85.35823pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter r
+O 10 28.45274pt -71.13185pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {0.0pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {0.0pt}{-85.35823pt}\pgfsyssoftpath@linetotoken {0.0pt}{-71.13185pt}\pgfsyssoftpath@linetotoken {28.45274pt}{-71.13185pt}\pgfsyssoftpath@linetotoken {28.45274pt}{-85.35823pt}\pgfsyssoftpath@closepathtoken {0.0pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {28.45274pt}{-71.13185pt}
+I \pgfsyssoftpath@movetotoken {0.0pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {0.0pt}{-85.35823pt}\pgfsyssoftpath@linetotoken {0.0pt}{-71.13185pt}\pgfsyssoftpath@linetotoken {28.45274pt}{-71.13185pt}\pgfsyssoftpath@linetotoken {28.45274pt}{-85.35823pt}\pgfsyssoftpath@closepathtoken {0.0pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {28.45274pt}{-71.13185pt}
+U stroke
+E 10
+M 5
+S 11
+O 11 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 11 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 11 28.45274pt -85.35823pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter c
+O 11 28.45274pt -85.35823pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {28.45274pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {29.45274pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {29.45274pt}{-84.80594pt}\pgfsyssoftpath@curvetosupportbtoken {29.00504pt}{-84.35823pt}\pgfsyssoftpath@curvetotoken {28.45274pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportatoken {27.90045pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportbtoken {27.45274pt}{-84.80594pt}\pgfsyssoftpath@curvetotoken {27.45274pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {27.45274pt}{-85.91052pt}\pgfsyssoftpath@curvetosupportbtoken {27.90045pt}{-86.35823pt}\pgfsyssoftpath@curvetotoken {28.45274pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportatoken {29.00504pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportbtoken {29.45274pt}{-85.91052pt}\pgfsyssoftpath@curvetotoken {29.45274pt}{-85.35823pt}\pgfsyssoftpath@closepathtoken {29.45274pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {28.45274pt}{-85.35823pt}
+I \pgfsyssoftpath@movetotoken {28.45274pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {29.45274pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {29.45274pt}{-84.80594pt}\pgfsyssoftpath@curvetosupportbtoken {29.00504pt}{-84.35823pt}\pgfsyssoftpath@curvetotoken {28.45274pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportatoken {27.90045pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportbtoken {27.45274pt}{-84.80594pt}\pgfsyssoftpath@curvetotoken {27.45274pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {27.45274pt}{-85.91052pt}\pgfsyssoftpath@curvetosupportbtoken {27.90045pt}{-86.35823pt}\pgfsyssoftpath@curvetotoken {28.45274pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportatoken {29.00504pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportbtoken {29.45274pt}{-85.91052pt}\pgfsyssoftpath@curvetotoken {29.45274pt}{-85.35823pt}\pgfsyssoftpath@closepathtoken {29.45274pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {28.45274pt}{-85.35823pt}
+U fill
+E 11
+S 11
+O 11 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 11 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 11 56.90549pt -85.35823pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter c
+O 11 56.90549pt -85.35823pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {56.90549pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {57.90549pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {57.90549pt}{-84.80594pt}\pgfsyssoftpath@curvetosupportbtoken {57.45778pt}{-84.35823pt}\pgfsyssoftpath@curvetotoken {56.90549pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportatoken {56.3532pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportbtoken {55.90549pt}{-84.80594pt}\pgfsyssoftpath@curvetotoken {55.90549pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {55.90549pt}{-85.91052pt}\pgfsyssoftpath@curvetosupportbtoken {56.3532pt}{-86.35823pt}\pgfsyssoftpath@curvetotoken {56.90549pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportatoken {57.45778pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportbtoken {57.90549pt}{-85.91052pt}\pgfsyssoftpath@curvetotoken {57.90549pt}{-85.35823pt}\pgfsyssoftpath@closepathtoken {57.90549pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {56.90549pt}{-85.35823pt}
+I \pgfsyssoftpath@movetotoken {56.90549pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {57.90549pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {57.90549pt}{-84.80594pt}\pgfsyssoftpath@curvetosupportbtoken {57.45778pt}{-84.35823pt}\pgfsyssoftpath@curvetotoken {56.90549pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportatoken {56.3532pt}{-84.35823pt}\pgfsyssoftpath@curvetosupportbtoken {55.90549pt}{-84.80594pt}\pgfsyssoftpath@curvetotoken {55.90549pt}{-85.35823pt}\pgfsyssoftpath@curvetosupportatoken {55.90549pt}{-85.91052pt}\pgfsyssoftpath@curvetosupportbtoken {56.3532pt}{-86.35823pt}\pgfsyssoftpath@curvetotoken {56.90549pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportatoken {57.45778pt}{-86.35823pt}\pgfsyssoftpath@curvetosupportbtoken {57.90549pt}{-85.91052pt}\pgfsyssoftpath@curvetotoken {57.90549pt}{-85.35823pt}\pgfsyssoftpath@closepathtoken {57.90549pt}{-85.35823pt}\pgfsyssoftpath@movetotoken {56.90549pt}{-85.35823pt}
+U fill
+E 11
+M 6
+S 12
+O 12 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 12 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 12 0.0pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character -
+O 12 48.50092pt 0.0pt 1.0 0.0 0.0 1.0 0.0pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {7.28297pt}{0.0pt}\pgfsyssoftpath@linetotoken {41.42627pt}{0.0pt}
+I \pgfsyssoftpath@movetotoken {7.28297pt}{0.0pt}\pgfsyssoftpath@linetotoken {41.42627pt}{0.0pt}
+U stroke
+E 12
+M 7
+U scope+
+M 8
+S 14
+O 14 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 14 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 14 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the letter c
+O 14 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {85.35826pt}{0.0pt}\pgfsyssoftpath@movetotoken {99.58463pt}{0.0pt}\pgfsyssoftpath@curvetosupportatoken {99.58463pt}{7.8571pt}\pgfsyssoftpath@curvetosupportbtoken {93.21536pt}{14.22636pt}\pgfsyssoftpath@curvetotoken {85.35826pt}{14.22636pt}\pgfsyssoftpath@curvetosupportatoken {77.50116pt}{14.22636pt}\pgfsyssoftpath@curvetosupportbtoken {71.1319pt}{7.8571pt}\pgfsyssoftpath@curvetotoken {71.1319pt}{0.0pt}\pgfsyssoftpath@curvetosupportatoken {71.1319pt}{-7.8571pt}\pgfsyssoftpath@curvetosupportbtoken {77.50116pt}{-14.22636pt}\pgfsyssoftpath@curvetotoken {85.35826pt}{-14.22636pt}\pgfsyssoftpath@curvetosupportatoken {93.21536pt}{-14.22636pt}\pgfsyssoftpath@curvetosupportbtoken {99.58463pt}{-7.8571pt}\pgfsyssoftpath@curvetotoken {99.58463pt}{0.0pt}\pgfsyssoftpath@closepathtoken {99.58463pt}{0.0pt}\pgfsyssoftpath@movetotoken {85.35826pt}{0.0pt}
+I \pgfsyssoftpath@movetotoken {85.35826pt}{0.0pt}\pgfsyssoftpath@movetotoken {99.58463pt}{0.0pt}\pgfsyssoftpath@curvetosupportatoken {99.58463pt}{7.8571pt}\pgfsyssoftpath@curvetosupportbtoken {93.21536pt}{14.22636pt}\pgfsyssoftpath@curvetotoken {85.35826pt}{14.22636pt}\pgfsyssoftpath@curvetosupportatoken {77.50116pt}{14.22636pt}\pgfsyssoftpath@curvetosupportbtoken {71.1319pt}{7.8571pt}\pgfsyssoftpath@curvetotoken {71.1319pt}{0.0pt}\pgfsyssoftpath@curvetosupportatoken {71.1319pt}{-7.8571pt}\pgfsyssoftpath@curvetosupportbtoken {77.50116pt}{-14.22636pt}\pgfsyssoftpath@curvetotoken {85.35826pt}{-14.22636pt}\pgfsyssoftpath@curvetosupportatoken {93.21536pt}{-14.22636pt}\pgfsyssoftpath@curvetosupportbtoken {99.58463pt}{-7.8571pt}\pgfsyssoftpath@curvetotoken {99.58463pt}{0.0pt}\pgfsyssoftpath@closepathtoken {99.58463pt}{0.0pt}\pgfsyssoftpath@movetotoken {85.35826pt}{0.0pt}
+U stroke
+E 14
+M 9
+S 15
+O 15 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 15 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character [
+O 15 0.0pt 0.0pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character (
+O 15 0.0pt -28.45274pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character -
+O 15 14.22636pt -28.45274pt 1.0 0.0 0.0 1.0 85.35826pt 0.0pt 28.45274pt 0.0pt 0.0pt 28.45274pt|the character ;
+P \pgfsyssoftpath@movetotoken {85.35826pt}{-28.45274pt}\pgfsyssoftpath@linetotoken {99.58463pt}{-28.45274pt}
+U scope+
+I \pgfsyssoftpath@movetotoken {85.35826pt}{-28.45274pt}\pgfsyssoftpath@linetotoken {99.58463pt}{-28.45274pt}
+U stroke
+U scope-
+E 15
+M 10
+U scope-
+M 11
+U scope-
+U discard
+U scope-
+BBOX -7.28297pt -86.35823pt 99.78462pt 47.06265pt -86.35823pt
+BOX 107.0676pt 133.42088pt 0.0pt
+PAGE

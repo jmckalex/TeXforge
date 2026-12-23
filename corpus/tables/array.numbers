@@ -1,0 +1,28 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 12: 0 header rows
+table 2, tabular, line 17: 0 header rows
+  column 2 r: 2 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    to S: S[table-format=2.0], 1 change
+    to D: D{.}{.}{2.0}, 1 change
+table 3, tabular, line 23: 0 header rows
+  column 1 r: 2 numbers, numeric yes, table-format 4.0
+    manner: 0 decimals
+    to S: S[table-format=4.0], 1 change
+    to D: D{.}{.}{4.0}, 1 change
+  column 2 l: 2 numbers, numeric yes, table-format 4.0
+    manner: 0 decimals
+    to S: S[table-format=4.0], 1 change
+    to D: D{.}{.}{4.0}, 1 change
+table 4, tabular, line 29: 0 header rows
+table 5, tabular, line 34: 0 header rows
+table 6, tabular, line 40: 0 header rows
+table 7, array, line 47: 0 header rows
+  column 1 c: 2 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: S[table-format=1.0], 1 change
+    to D: D{.}{.}{1.0}, 1 change
+  column 2 c: 2 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: S[table-format=1.0], 1 change
+    to D: D{.}{.}{1.0}, 1 change

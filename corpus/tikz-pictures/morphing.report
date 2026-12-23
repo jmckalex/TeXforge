@@ -1,0 +1,13 @@
+picture 1, line 8: 4 items: 4 editable
+  points 9, 9 draggable; nodes 0
+       9 editable \draw[decorate, decoration={random steps, amplitude=1pt, seg
+      10 editable \draw[decorate, decoration={bumps, amplitude=2pt}] (0,-1) --
+      11 editable \draw[thick, decorate, decoration={coil, amplitude=3pt, segm
+      12 editable \draw[decorate, decoration={zigzag, amplitude=2pt, segment l
+picture 2, line 16: 3 items: 3 editable
+  points 6, 6 draggable; nodes 1
+      17 editable \draw (0,0) rectangle (4,1);
+      18 editable \draw[decorate, decoration={brace, amplitude=5pt, mirror, ra
+      19 editable \draw[decorate, decoration={brace, amplitude=4pt}] (0,0) -- 
+
+2 pictures (0 as blocks); 7 items: 7 editable, 0 shown, 0 drawing nothing; points 15, 15 draggable; nodes 1

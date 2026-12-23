@@ -74,6 +74,7 @@ Anything TeXforge had to guess, and any setting it could not use, is reported as
 You never need to save to see a change: everything you type reaches the engine at once, saved or not.
 
 - [[File → Save]] writes the file in the editor; [[File → Save All]] writes every changed file.
+- [[File → Save As…]] writes the file on screen to a new file, which you name in a panel that starts beside it. The tab then has the new file, and the old one stays on disk as it was last saved: changes not yet saved go to the new file only. If the preview showed that file (the document being typeset, or a graphics file drawn), it shows the new one, typeset under its own name, with its own PDF. Lines such as `\input` or `\include` that name the old file are not changed, so they still read it. A name open in another tab is refused (close that tab first). Saved outside the project’s folder, the new file opens as its own project, in a window of its own, as [[File → Open File…]] opens a file, and the window you were in keeps the old file as it was last saved. Either way, the new file’s project goes to the top of [[File → Open Recent]].
 - [[File → Save Automatically]] saves [[File → Save Automatically → After a Pause in Typing]] (the default), [[File → Save Automatically → When the Window Loses Focus]], or [[File → Save Automatically → Never]].
 - Closing a window or quitting with unsaved changes asks first.
 

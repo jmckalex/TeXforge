@@ -1,0 +1,31 @@
+table 1, tabular, line 12 (in table): 4 rows × 5 columns, 20 cells: 20 editable
+  rules: bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs, indent "    "
+      14 editable Site & Description of the ground & Area & Depth & Finds on t
+      16 editable North field & Open pasture on a slope & 12.5 & 0.8 & Flint s
+      17 editable River bend & Gravel terrace by the river & 4.2 & 1.6 & Potte
+      18 editable Old orchard & Clay soil, wet in spring & 7.9 & 0.5 & Nothing
+table 2, tabular, line 27 (in table): 4 rows × 9 columns, 36 cells: 36 editable
+  rules: bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs, indent "    "
+      29 editable Instrument & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug \
+      31 editable Magnetometer (fluxgate, dual sensor) & 12 & 14 & 13 & 15 & 1
+      32 editable Resistance meter (twin probe array) & 8 & 9 & 9 & 10 & 11 & 
+      33 editable Ground radar (500 megahertz antenna) & 3 & 3 & 4 & 4 & 5 & 5
+table 3, tabular, line 44 (in table): 3 rows × 3 columns, 9 cells: 9 editable
+  rules: bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs, indent "    "
+      46 editable Season & Sites & Finds \\
+      48 editable Spring & 4 & 31 \\
+      49 editable Autumn & 6 & 47 \\
+table 4, tabular, line 57: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      58 editable Key & Value \\
+      59 editable Colour & Grey \\
+table 5, tabular, line 64: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      65 editable Term & A definition long enough to wrap onto a second line o
+      66 editable Other & Short. \\
+
+5 tables (0 as blocks); 15 rows, 73 cells: 73 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: bottomrule 3, midrule 3, toprule 3

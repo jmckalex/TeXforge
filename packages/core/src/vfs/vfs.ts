@@ -924,7 +924,7 @@ export class Vfs implements EngineFs, World {
     const { bytes, length } = this.#bytes(rec);
     const s = rec.linePos;
     const scan = scanLine(bytes, length, s, into.length);
-    if (rec.seq) this.journal.line(rec.seq, s, into.length, scan, scan.kind === 'line' ? bytes[scan.t] : undefined);
+    if (rec.seq) this.journal.line(rec.seq, s, into.length, scan);
     if (scan.kind === 'eof') return -1;
     if (scan.kind === 'overlong') return -2;
     into.set(bytes.subarray(s, scan.t));

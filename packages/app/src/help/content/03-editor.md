@@ -64,7 +64,7 @@ When a package has several documents, the menu above the manual lists them, the 
 
 ## Files of the TeX installation {#installation-files}
 
-To read a package’s or a class’s own code, right-click its name in `\usepackage` or `\documentclass` and choose **Open** ([The right click](#editor-right-click)), or choose [[File → Open TeX Installation File…]] and type its name: the installed packages and classes are offered as you type (`amsmath`, `article`); any other file is opened by its full name (`size10.clo`, `romanu.mf`). It opens in a tab of the editor marked with a lock, and the editor’s header says *Read-only* and where the file is (*TeX Live: tex/latex/amsmath/amsmath.sty*). It is coloured as its language, and Find, Go to Line, folding and copying work; typing changes nothing, and [[File → Save]] is disabled while it is in front. The file is not part of the project: it is not saved, searched with the project’s files, checked, typeset or listed in the file list, and it is not reopened with the project. Close its tab as any other.
+To read a package’s or a class’s own code, right-click its name in `\usepackage` or `\documentclass` and choose **Open** ([The right click](#editor-right-click)), or choose [[File → Open TeX Installation File…]] and type its name: the installed packages and classes are offered as you type (`amsmath`, `article`); any other file is opened by its full name (`size10.clo`, `romanu.mf`). It opens in a tab of the editor marked with a lock, and the editor’s header says *Read-only* and where the file is (*TeX Live: tex/latex/amsmath/amsmath.sty*). It is coloured as its language, and Find, Go to Line, folding and copying work; typing changes nothing, and [[File → Save]] is disabled while it is in front. To change your own copy of it, choose [[File → Save As…]]: the panel starts in the project’s folder, and the copy replaces the read-only tab with an ordinary one. The file is not part of the project: it is not saved, searched with the project’s files, checked, typeset or listed in the file list, and it is not reopened with the project. Close its tab as any other.
 
 The same tab opens when a click leads into the installation: a problem in Problems whose place is in a package’s file, or a Metafont character made in one of the installation’s files ([Metafont files](#metafont)). TeXforge reads only the files of your TeX distribution’s trees for this (and your own TEXMFHOME tree, if TeX uses it), and never changes them.
 
@@ -80,6 +80,9 @@ Right-click in the text for a menu of what fits the place, with **Cut**, **Copy*
 
 - on a package’s or a class’s name in `\usepackage`, `\documentclass` and the like: **Show Documentation for** it ([A package’s documentation](#package-documentation)), or **Open** its `.sty` or `.cls` file from your TeX installation in a read-only tab ([Files of the TeX installation](#installation-files));
 - on a label or a citation key, wherever it is written (its `\label`, a `\ref`, `\eqref`, `\cref` or another reference, a `\cite` or another citation, its `.bib` entry’s key): **Rename Label** or **Rename Citation Key**, which puts the cursor there and opens the same dialog as [[Edit → Rename Label or Citation Key…]] ([Renaming a label or a citation key](#rename-key));
+<!-- tikz-editor -->
+- in a TikZ picture, its `\end` line included: **Edit Picture** first, which opens the picture in its window ([Opening and closing](#tikz-opening)), then what else was clicked in it, such as a label;
+<!-- /tikz-editor -->
 - on a misspelt word: the spelling’s suggestions ([Spelling](#spelling)).
 
 Elsewhere the right click shows no menu.
@@ -102,7 +105,11 @@ A line longer than the editor is wide is shown on as many rows as it needs, so n
 
 ## Tidy Table {#tidy-table}
 
+<!-- table-editor -->
+With the cursor in a `tabular`, `tabularx`, `longtable`, `array`, an `align`, a matrix or `cases`, [[Edit → Table → Tidy Table]] lines up the `&` and `\\` of its rows into columns, as one step of Undo:
+<!-- else -->
 With the cursor in a `tabular`, `tabularx`, `longtable`, `array`, an `align`, a matrix or `cases`, [[Edit → Tidy Table]] lines up the `&` and `\\` of its rows into columns, as one step of Undo:
+<!-- /table-editor -->
 
 ```
 \begin{tabular}{lrr}

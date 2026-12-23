@@ -1,0 +1,89 @@
+picture 1 (tikzcd), line 11: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative; the older syntax (4)
+      12 cell  1-1    A
+      12 arrow 1-1 → 2-1    editable \arrow{d}
+      12 arrow 1-1 → 1-2    editable \arrow{r}[near start]{\phi}[near end]{\psi}
+      13 cell  1-2    B
+      13 arrow 1-2 → 2-2    editable \arrow[red]{d}{\xi}
+      14 cell  2-1    C
+      14 arrow 2-1 → 2-2    editable \arrow[red]{r}[blue]{\eta}
+      15 cell  2-2    D
+picture 2 (tikzcd), line 21: commutative diagram, 2 × 2: 4 cells, 7 arrows, 7 editable
+  in \[ … \]; relative; short commands (7)
+      22 cell  1-1    A
+      22 arrow 1-1 → 1-2    editable \rar{f}
+      22 arrow 1-1 → 2-1    editable \dar[swap]{g}
+      22 arrow 1-1 → 2-2    editable \drar[dashed]{d}
+      22 cell  1-2    B
+      22 arrow 1-2 → 2-2    editable \dar{h}
+      23 cell  2-1    C
+      23 arrow 2-1 → 2-2    editable \rar[swap]{k}
+      23 cell  2-2    D
+      23 arrow 2-2 → 1-2    editable \uar[bend right, swap]{u}
+      23 arrow 2-2 → 2-1    editable \lar[bend left]{l}
+picture 3 (tikzcd), line 29: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative; \ar
+      30 cell  1-1    A
+      30 arrow 1-1 → 1-2    editable \ar[r, "f"]
+      30 arrow 1-1 → 2-1    editable \ar[d, "g"']
+      30 cell  1-2    B
+      30 arrow 1-2 → 2-2    editable \ar[d, "h"]
+      31 cell  2-1    C
+      31 arrow 2-1 → 2-2    editable \ar[r, "k"']
+      31 cell  2-2    D
+picture 4 (tikzcd), line 37: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative; separator \&
+      38 cell  1-1    A \oplus B
+      38 arrow 1-1 → 1-2    editable \arrow[r, "{\begin{pmatrix} e & f \\ g & h \end{pmatrix}}"]
+      38 arrow 1-1 → 2-1    editable \arrow[d, "p"']
+      39 cell  1-2    C \oplus D
+      39 arrow 1-2 → 2-2    editable \arrow[d, "q"]
+      40 cell  2-1    A
+      40 arrow 2-1 → 2-2    editable \arrow[r, "e"']
+      40 cell  2-2    C
+picture 5 (tikzcd), line 46: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \fbox's argument (read whole); relative; separator \&
+      47 cell  1-1    A
+      47 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      47 arrow 1-1 → 2-1    editable \arrow[d, "g"']
+      47 cell  1-2    B
+      47 arrow 1-2 → 2-2    editable \arrow[d, "h"]
+      48 cell  2-1    C
+      48 arrow 2-1 → 2-2    editable \arrow[r, "k"']
+      48 cell  2-2    D
+picture 6 (tikzcd), line 54: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative; text cells
+      55 cell  1-1    source
+      55 arrow 1-1 → 1-2    editable \arrow[r, "parse"]
+      55 arrow 1-1 → 2-1    editable \arrow[d, "run"']
+      55 cell  1-2    tree
+      55 arrow 1-2 → 2-2    editable \arrow[d, "match"]
+      56 cell  2-1    capture
+      56 arrow 2-1 → 2-2    editable \arrow[r, "read"']
+      56 cell  2-2    picture
+picture 7 (tikzcd), line 62: commutative diagram, 1 × 3: 3 cells, 2 arrows, 2 editable
+  in \[ … \]; relative; plain TeX form
+      63 cell  1-1    A
+      63 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      63 cell  1-2    B
+      63 arrow 1-2 → 1-3    editable \arrow[r, "g"]
+      63 cell  1-3    C
+picture 8 (tikzcd), line 70: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in figure; relative
+      71 cell  1-1    P
+      71 arrow 1-1 → 1-2    editable \arrow[r, "a"]
+      71 arrow 1-1 → 2-1    editable \arrow[d, "b"']
+      71 cell  1-2    Q
+      71 arrow 1-2 → 2-2    editable \arrow[d, "c"]
+      72 cell  2-1    R
+      72 arrow 2-1 → 2-2    editable \arrow[r, "d"']
+      72 cell  2-2    S
+picture 9 (tikzcd), line 79: commutative diagram, 1 × 3: 3 cells, 2 arrows, 2 editable
+  in gather* (read whole); relative; separator \&
+      80 cell  1-1    A
+      80 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      80 cell  1-2    B
+      80 arrow 1-2 → 1-3    editable \arrow[r, "g"]
+      80 cell  1-3    C
+
+9 commutative diagrams (0 as blocks); 34 cells, 35 arrows: 35 editable, 0 shown

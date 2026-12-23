@@ -1,0 +1,49 @@
+% Decorations, patterns and shadings: the effects are TeX's; the statements are read as paths.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathmorphing, decorations.markings, decorations.pathreplacing, patterns, shadings}
+\begin{document}
+\section{Zigzag and snake}
+\begin{tikzpicture}
+  \draw[decorate, decoration={zigzag, amplitude=2pt, segment length=5pt}] (0,0) -- (4,0);
+  \draw[decorate, decoration=snake] (0,-1) -- (4,-1);
+  \draw[decorate, decoration={coil, aspect=0.4}] (0,-2) -- (4,-2);
+\end{tikzpicture}
+
+\section{Markings}
+\begin{tikzpicture}[mid arrow/.style={postaction={decorate, decoration={markings, mark=at position 0.5 with {\arrow{>}}}}}]
+  \draw[mid arrow] (0,0) -- (3,0);
+  \draw[mid arrow] (3,0) -- (3,2);
+  \draw[mid arrow] (3,2) -- (0,0);
+\end{tikzpicture}
+
+\section{A brace}
+\begin{tikzpicture}
+  \draw (0,0) -- (4,0);
+  \draw[decorate, decoration={brace, amplitude=6pt}] (0,0.2) -- (4,0.2) node[midway, above=6pt] {four};
+\end{tikzpicture}
+
+\section{Patterns}
+\begin{tikzpicture}
+  \draw[pattern=north east lines] (0,0) rectangle (1.5,1);
+  \draw[pattern=dots, pattern color=blue] (2,0) rectangle (3.5,1);
+  \fill[pattern=crosshatch] (4,0) circle (0.5);
+\end{tikzpicture}
+
+\section{Shadings}
+\begin{tikzpicture}
+  \shade[top color=blue!30, bottom color=white] (0,0) rectangle (2,1);
+  \shade[left color=red, right color=yellow] (2.5,0) rectangle (4.5,1);
+  \shade[ball color=gray] (6,0.5) circle (0.5);
+  \shadedraw[inner color=white, outer color=green!40] (8,0.5) circle (0.5);
+\end{tikzpicture}
+
+\section{A decorated path through nodes}
+\begin{tikzpicture}
+  \node[draw] (a) at (0,0) {a};
+  \node[draw] (b) at (3,1) {b};
+  \draw[decorate, decoration={snake, amplitude=1pt}, ->] (a) -- (b);
+  \draw[double, double distance=2pt] (a) -- (3,0);
+\end{tikzpicture}
+\end{document}

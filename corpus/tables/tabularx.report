@@ -1,0 +1,23 @@
+table 1, tabularx, line 12 (in table): 3 rows × 3 columns, 9 cells: 9 editable
+  rules: bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs, indent "    "
+      14 editable Method & How it works & Cost \\
+      16 editable Coring & A narrow tube is driven into the ground and the cor
+      17 editable Trenching & A long trench is cut by hand across the feature 
+table 2, tabularx, line 23: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      24 editable Left aligned text that wraps across lines & Centred text tha
+      25 editable Another row of words & More words & 7 \\
+table 3, tabularx, line 29: 1 row × 2 columns, 2 cells: 2 editable
+  manner: a row per line, sep " & "
+      30 editable Fixed column of three centimetres & The X column takes what 
+table 4, xltabular, line 34: 4 rows × 2 columns, 7 cells: 7 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      35 editable \caption{A long list of terms.}\label{tab:terms}\\
+      37 editable Term & Meaning \\
+      39 editable Context & The layer or deposit a find comes from, recorded w
+      40 editable Feature & A pit, ditch, wall or other made thing that cannot
+
+4 tables (0 as blocks); 10 rows, 24 cells: 24 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: bottomrule 2, midrule 2, toprule 2

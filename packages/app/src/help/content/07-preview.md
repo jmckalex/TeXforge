@@ -28,6 +28,9 @@ LaTeX learns what a reference says from the `.aux` file, so on the command line 
 ## Page to source, and back {#page-to-source}
 
 - **From a page to the source:** ⌘-click anywhere on a page, and the editor opens the file, in a tab of its own if need be, at the line that made what you clicked. Edits made since the page was typeset are taken into account.
+<!-- tikz-editor -->
+- **A picture’s window:** right-click a TikZ picture on a page and choose **Edit Picture** to open it in its window ([Opening and closing](#tikz-opening)).
+<!-- /tikz-editor -->
 - **From a link to its target’s source:** ⌘-click a link inside the document, such as a cross-reference or an entry of the table of contents, and the editor goes to the source of what it points to.
 - **From the source to the page:** [[Typeset → Show Cursor in Preview]] scrolls the preview to the cursor’s place and marks it briefly. With [[Typeset → Follow Cursor]] on (or **Follow** on the preview’s toolbar), the preview does this by itself as you type and as the cursor moves, so the page you are changing stays in view.
 

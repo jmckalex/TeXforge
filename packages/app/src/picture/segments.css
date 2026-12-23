@@ -1,0 +1,65 @@
+/* The Inspector's Segments section (segments-section.ts): a row per segment, a point row between two */
+.tp-segrow {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px 0;
+}
+.tp-segrow .note {
+  margin: 0 !important;
+}
+.tp-seghead {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.tp-segn {
+  flex: none;
+  min-width: 1.2em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+.tp-segends {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11.5px var(--mono);
+}
+.tp-segkind {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.tp-segrow > .tp-row {
+  padding-left: calc(1.2em + 6px);
+}
+.tp-segpoint {
+  flex: 1 1 100%;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  padding: 1px 0 1px calc(1.2em + 6px);
+  color: var(--muted);
+}
+.tp-segdot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  background: var(--bg-pane);
+}
+.tp-segpoint > .tp-btn {
+  margin-left: auto;
+}
+.tp-segfoot {
+  flex: 1 1 100%;
+  padding-top: 2px;
+}

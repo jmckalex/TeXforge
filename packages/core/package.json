@@ -8,9 +8,13 @@
     ".": "./src/index.ts",
     "./pdf-pages": "./src/session/pdf-pages.ts"
   },
+  "scripts": {
+    "measure:picture": "node --no-warnings --expose-gc bench/picture.ts"
+  },
   "dependencies": {
     "@texforge/engine-wasm": "*",
     "@texforge/protocol": "*",
+    "@texforge/tikz": "*",
     "@texforge/texdist": "^0.0.0"
   }
 }

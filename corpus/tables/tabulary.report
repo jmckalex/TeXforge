@@ -1,0 +1,12 @@
+table 1, tabulary, line 11 (in table): 3 rows × 3 columns, 9 cells: 9 editable
+  rules: hline 3; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", hline, indent "    "
+      13 editable Term & Meaning, which may run over several lines when it is 
+      15 editable Stratum & A layer of soil or rock with its own colour and te
+      16 editable Section & A vertical face cut to show the strata & 20 \\
+table 2, tabulary, line 22: 1 row × 2 columns, 2 cells: 2 editable
+  manner: a row per line, sep " & "
+      23 editable Centred & A justified column of running text that tabulary s
+
+2 tables (0 as blocks); 4 rows, 11 cells: 11 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 3

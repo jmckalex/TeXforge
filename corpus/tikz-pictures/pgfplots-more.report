@@ -1,0 +1,36 @@
+picture 1, line 10: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 3 plots (3 matched to the run); data points 0, 0 draggable
+      11 shown    \begin{axis}[width=7cm, height=5cm, domain=0:3] \addplot[nam  [a pgfplots axis (axis): edited in plot mode]
+picture 2, line 19: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 4, 4 draggable
+      20 shown    \begin{axis}[width=7cm, height=5cm, ymin=0] \addplot[fill=re  [a pgfplots axis (axis): edited in plot mode]
+picture 3, line 26: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (groupplot): edited in plot mode
+  pgfplots: 2 axes, 2 plots (2 matched to the run); data points 6, 6 draggable
+      27 shown    \begin{groupplot}[group style={group size=2 by 1, horizontal  [a pgfplots axis (groupplot): edited in plot mode]
+picture 4, line 36: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (polaraxis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 0, 0 draggable
+      37 shown    \begin{polaraxis}[width=6cm] \addplot[domain=0:360, samples=  [a pgfplots axis (polaraxis): edited in plot mode]
+picture 5, line 43: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 0, 0 draggable
+      44 shown    \begin{axis}[width=7cm, height=6cm, view={60}{30}] \addplot3  [a pgfplots axis (axis): edited in plot mode]
+picture 6, line 50: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 0 plots (0 matched to the run); data points 0, 0 draggable
+      51 shown    \begin{axis}[width=7cm, height=5cm, domain=0:1] \foreach \k   [a pgfplots axis (axis): edited in plot mode]
+picture 7, line 62: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 2 plots (2 matched to the run); data points 2, 2 draggable
+      63 shown    \begin{axis}[width=6cm, height=4cm] \addplot coordinates {\p  [a pgfplots axis (axis): edited in plot mode]
+picture 8, line 70: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 2, 2 draggable
+      71 shown    \begin{axis}[width=6cm, height=4cm, xmin=0, xmax=4, ymin=0,   [a pgfplots axis (axis): edited in plot mode]
+
+8 pictures (0 as blocks); 8 items: 0 editable, 8 shown, 0 drawing nothing; points 0, 0 draggable; nodes 0
+shown: a pgfplots axis (axis): edited in plot mode (6); a pgfplots axis (groupplot): edited in plot mode; a pgfplots axis (polaraxis): edited in plot mode
+pgfplots: 9 axes, 11 plots (11 matched to the run); data points 14, 14 draggable

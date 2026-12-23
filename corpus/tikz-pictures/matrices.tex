@@ -1,0 +1,37 @@
+% Matrices: matrices of nodes with empty cells, cell options and names, row and column
+% separations, a row's style, a gap after a row; a matrix of node and path cells.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{matrix}
+\begin{document}
+\section{A table of nodes}
+\begin{tikzpicture}
+  \matrix (t) [matrix of nodes, nodes={draw, minimum width=8mm}, row sep=1mm, column sep=2mm,
+               row 1/.style={nodes={fill=black!10}}] {
+    x   & y    & z    \\
+    1   &      & 3    \\
+    |[fill=red!20] (four)| 4 & 5 & 6 \\
+  };
+  \draw[->] (four) to[bend right] (t-2-3);
+\end{tikzpicture}
+
+\section{Math, with a gap after a row}
+\begin{tikzpicture}
+  \matrix[matrix of math nodes, column sep=1cm, row sep=4mm] (d) {
+    A & B \\[2mm]
+    |(c)| C & D \\
+  };
+  \draw[->] (d-1-1) -- (d-1-2);
+  \draw[->] (c) -- (d-2-2);
+\end{tikzpicture}
+
+\section{Cells with nodes and paths}
+\begin{tikzpicture}
+  \matrix[column sep=4mm, row sep=3mm] at (2,0) {
+    \node[draw, circle] (p) {p}; & \draw (0,0) -- (1,0.5); \\
+                                 & \node[draw] (q) {q};   \\
+  };
+  \draw[dashed] (p) -- (q);
+\end{tikzpicture}
+\end{document}

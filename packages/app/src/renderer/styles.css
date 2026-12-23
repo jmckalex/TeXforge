@@ -920,6 +920,41 @@ button.primary {
   color: var(--warning);
 }
 
+/* An AI assistant connected to the window (assistant-link.ts): who, and Disconnect. */
+.sf-assistant {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+}
+
+.sf-assistant[hidden] {
+  display: none;
+}
+
+.assistant-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.assistant-disconnect {
+  font: inherit;
+  font-size: 11px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.assistant-disconnect:hover {
+  border-color: var(--accent);
+}
+
 /* The last session's pages are shown while the project is typeset again (last-pages.ts): a quiet mark while one is in view. */
 .preview-pane {
   position: relative;

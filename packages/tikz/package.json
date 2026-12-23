@@ -1,0 +1,12 @@
+{
+  "name": "@texforge/tikz",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TikZ pictures read for the picture editor: the lossless parser, the capture's reader, matching and the check, the edit functions (docs/22)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tex/tfcapture.tex": "./tex/tfcapture.tex"
+  },
+  "dependencies": {}
+}

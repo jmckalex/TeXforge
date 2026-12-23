@@ -15,7 +15,7 @@ import './viewer/layout/thumbnails.css';
 
 import type { FileId, Request, SessionMessage, View } from '@texforge/protocol';
 import type { MapLine } from './viewer/anchor.ts';
-import { now, ViewerController, type Metric } from './viewer/controller.ts';
+import { now, ViewerController, type Metric, type SourcePoint } from './viewer/controller.ts';
 import { Inspector } from './viewer/inspector.ts';
 import { stepZoom, type Spread, type ZoomMode } from './viewer/layout.ts';
 import { ThumbnailStrip } from './viewer/layout/thumbnails.ts';
@@ -44,6 +44,12 @@ export interface PreviewPaneHost {
   mapLine?: MapLine;
   /** Whether a page is on screen yet, each time that changes (viewer/progress.ts `pagesShown`). */
   pagesShown?(state: PagesShown): void;
+  /**
+   * A right click on a page: what it is on in the source (controller.ts `placeUnder`: the line
+   * under the point, and the page's lines). The host shows a menu for it (the window's: Edit
+   * Picture, docs/22 §3.1) and returns true, or false to leave the click alone. Absent: no menu.
+   */
+  contextMenu?(point: SourcePoint): boolean;
 }
 
 /** Commands the shell's menus send to the preview. */
@@ -78,6 +84,8 @@ export interface PreviewPaneOptions {
   zoom?: ZoomMode;
   spread?: Spread;
   horizontalLock?: boolean;
+  /** The margin round the pages, CSS px (the picture window's room beside its page). */
+  padding?: number;
 }
 
 /** The structural shape of the shell's `PreviewPane`. */
@@ -94,6 +102,8 @@ export interface PreviewPaneLike {
   goToPage(index: number): void;
   /** Find `text` on page `index` and ask the session for its source (inverse search); false if not found. */
   locate(index: number, text: string): Promise<boolean>;
+  /** Whether a double click on a page goes to its source (a graphics file's drawing; off for a document's pages, whose words it selects). */
+  setDoubleClickToSource?(on: boolean): void;
   /**
    * The top (display points) of each heading on its page, found by its text (the last match, as
    * a table of contents comes first), or null where it is not found.
@@ -122,6 +132,7 @@ export const RASTER_WORKER_FILE = 'raster-worker.js';
 export { viewStateOf, type PreviewViewApi, type PreviewViewState } from './viewer/layout/view-state.ts';
 export type { PagesShown, ProgressAction, ProgressView } from './viewer/progress.ts';
 export type { PeekAnswer, PeekPicture, PeekRequest } from './viewer/peek.ts';
+export type { SourceLine, SourcePoint } from './viewer/controller.ts';
 
 export function createPreviewPane(host: PreviewPaneHost, options: PreviewPaneOptions = {}): PreviewPaneLike {
   return new PreviewPane(host, options);
@@ -155,6 +166,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
   readonly #options: PreviewPaneOptions;
   #root!: HTMLDivElement;
   #view!: ViewerView;
+  #doubleClickToSource = false;
   #controller!: ViewerController;
   #pool!: RasterPool;
   #inspector!: Inspector;
@@ -223,7 +235,12 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       },
       inverse: (i, x, y) => controller?.inverseAt(i, x, y),
       link: (i, l, mod) => this.#link(i, l, mod),
+      contextMenu: (i, x, y) => {
+        const point = this.#host.contextMenu ? controller?.placeUnder(i, x, y) : null;
+        return point ? this.#host.contextMenu!(point) : false;
+      },
     });
+    this.#view.doubleClickToSource = this.#doubleClickToSource;
     controller = new ViewerController({
       pool: this.#pool,
       surface: this.#view,
@@ -233,6 +250,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       zoom: this.#options.zoom,
       spread: this.#options.spread,
       horizontalLock: this.#options.horizontalLock,
+      ...(this.#options.padding !== undefined ? { padding: this.#options.padding } : {}),
     });
     this.#controller = controller;
     this.#peek = new Peek(controller, { mapLine: this.#options.mapLine ?? this.#host.mapLine, dpr: () => this.#view.dpr() });
@@ -341,6 +359,11 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     }
     this.#updateToolbar();
     return true;
+  }
+
+  setDoubleClickToSource(on: boolean): void {
+    this.#doubleClickToSource = on;
+    if (this.#view) this.#view.doubleClickToSource = on;
   }
 
   goToPage(index: number): void {

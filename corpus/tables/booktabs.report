@@ -1,0 +1,37 @@
+table 1, tabular, line 13 (in table): 4 rows × 4 columns, 16 cells: 16 editable
+  rules: bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, lined up, sep " & ", booktabs, indent "    "
+      15 editable Month & North & Centre & South \\
+      17 editable January & 81 & 64 & 40 \\
+      18 editable February & 70 & 51 & 38 \\
+      19 editable March & 66 & 49 & 41 \\
+table 2, tabular, line 27 (in table): 5 rows × 5 columns, 23 cells: 23 editable
+  spans: multicolumn 2; rules: cmidrule 2, addlinespace, bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs
+      29 editable & \multicolumn{2}{c}{Before} & \multicolumn{2}{c}{After} \\
+      31 editable Group & Mean & Sd & Mean & Sd \\
+      33 editable Control & 4.1 & 0.8 & 4.2 & 0.9 \\
+      34 editable Treated & 4.0 & 0.7 & 5.3 & 1.1 \\
+      36 editable Pooled & 4.05 & 0.75 & 4.75 & 1.0 \\
+table 3, tabular, line 43: 5 rows × 2 columns, 10 cells: 10 editable
+  rules: addlinespace, bottomrule, midrule, specialrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      45 editable Symbol & Name \\
+      47 editable $\alpha$ & alpha \\
+      48 editable $\beta$ & beta \\
+      50 editable $\omega$ & omega \\
+      52 editable $\Omega$ & capital omega \\
+table 4, tabular, line 57: 2 rows × 3 columns, 6 cells: 6 editable
+  rules: cmidrule 3, bottomrule, morecmidrules, toprule
+  manner: a row per line, sep " & ", booktabs
+      59 editable A & B & C \\
+      61 editable 1 & 2 & 3 \\
+table 5, tabular, line 68 (in table*): 3 rows × 7 columns, 21 cells: 21 editable
+  rules: bottomrule, midrule, toprule; float table*, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs, indent "    "
+      70 editable Site & Mon & Tue & Wed & Thu & Fri & Sat \\
+      72 editable Harbour & 3 & 4 & 2 & 5 & 6 & 1 \\
+      73 editable Station & 2 & 2 & 3 & 3 & 4 & 4 \\
+
+5 tables (0 as blocks); 19 rows, 76 cells: 76 editable, 0 shown (0 rows); multicolumn 2, multirow 0
+rules: bottomrule 5, cmidrule 5, toprule 5, midrule 4, addlinespace 2, morecmidrules, specialrule

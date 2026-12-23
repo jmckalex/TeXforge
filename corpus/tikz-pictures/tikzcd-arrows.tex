@@ -1,0 +1,90 @@
+% tikz-cd, the arrows: tips and tails, dashes, double lines, colours, shifted and bent arrows,
+% loops, crossing over, phantoms, shortening and anchors (docs/24 §1.4).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\usetikzlibrary{decorations.pathmorphing}
+\begin{document}
+\section{Monos, epis, an isomorphism}
+\[
+\begin{tikzcd}
+  K \arrow[r, hook] & G \arrow[r, two heads] & Q \arrow[r, "\sim"] & Q' \arrow[r, equal] & Q'
+\end{tikzcd}
+\]
+
+\section{Tips by name}
+\[
+\begin{tikzcd}
+  A \arrow[r, tail] & B \arrow[r, maps to] & C \arrow[r, harpoon] & D \arrow[r, hook'] & E \\
+  F \arrow[r, leftarrow] & G \arrow[r, leftrightarrow] & H \arrow[r, dash] & I \arrow[r, no head] & J
+\end{tikzcd}
+\]
+
+\section{Named after the symbols}
+\[
+\begin{tikzcd}
+  A \arrow[r, hookrightarrow] & B \arrow[r, twoheadrightarrow] & C \arrow[r, rightarrowtail] & D \arrow[r, mapsto] & E \\
+  F \arrow[r, dashrightarrow] & G \arrow[r, Rightarrow] & H \arrow[r, Leftrightarrow] & I \arrow[r, rightsquigarrow] & J
+\end{tikzcd}
+\]
+
+\section{Styles together}
+\[
+\begin{tikzcd}
+  A \arrow[r, tail, two heads] & B \arrow[r, hook, two heads, dashed, red] & C \arrow[r, maps to, dotted, thick, blue!60!black] & D
+\end{tikzcd}
+\]
+
+\section{An adjunction}
+\[
+\begin{tikzcd}[column sep=large]
+  \mathcal{C} \arrow[r, shift left=1ex, "F"] \arrow[r, phantom, "\scriptstyle\bot"]
+    & \mathcal{D} \arrow[l, shift left=1ex, "G"]
+\end{tikzcd}
+\]
+
+\section{Parallel arrows}
+\[
+\begin{tikzcd}
+  E \arrow[r, "e"] & X \arrow[r, shift left, "f"] \arrow[r, shift right, "g"'] & Y
+    \arrow[r] \arrow[r, shift left=2] \arrow[r, shift right=2] & Z \arrow[l, shift left=4, bend left=10]
+\end{tikzcd}
+\]
+
+\section{Bent arrows and loops}
+\[
+\begin{tikzcd}[row sep=large]
+  A \arrow[r, bend left, "f"] \arrow[r, bend right=50, "g"'] \arrow[loop left, "t"]
+    & B \arrow[d, bend left=20] \arrow[d, bend right=20] \\
+  C \arrow[ur, out=90, in=180] \arrow[r, in=200, out=-20, looseness=1.4, "u"']
+    & D \arrow[loop below]
+\end{tikzcd}
+\]
+
+\section{Crossing over}
+\[
+\begin{tikzcd}
+  A \arrow[dr] & B \arrow[dl, crossing over] \\
+  C & D
+\end{tikzcd}
+\]
+
+\section{Phantoms}
+\[
+\begin{tikzcd}
+  A \arrow[r] \arrow[d] \arrow[dr, phantom, "\ulcorner", very near start] & B \arrow[d] \\
+  C \arrow[r] \arrow[r, phantom, shift right=3ex, "\scriptstyle\text{exact}"] & D \arrow[r, phantom, "\subseteq"] & E
+\end{tikzcd}
+\]
+
+\section{Shortened, anchored, shifted}
+\[
+\begin{tikzcd}[cells={nodes={draw=gray}}, column sep=large]
+  A \arrow[r, shift left] \arrow[r, shorten=2mm, shift right] \arrow[d, shorten <=1ex, shorten >=2ex]
+    & B \arrow[d, xshift=0.7ex] \arrow[d, xshift=-0.7ex] \\
+  C \arrow[r, yshift=0.7ex] \arrow[r, yshift=-0.7ex]
+    & D \arrow[ul, start anchor=north west, end anchor={[yshift=-1ex]south east}]
+\end{tikzcd}
+\]
+\end{document}

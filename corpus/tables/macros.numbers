@@ -1,0 +1,10 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 2, tabular, line 13: 1 header row
+table 3, tabular, line 21: 0 header rows
+table 4, tabular, line 27: 0 header rows
+  column 2 r: 2 numbers, numeric no, table-format 1.0
+    manner: 0 decimals
+    to S: refused: a row is shown, not editable: rows read from a file by \input
+    to D: refused: a row is shown, not editable: rows read from a file by \input
+table 5, tabular, line 34: 1 header row
+table 8, tabular, line 51: 0 header rows

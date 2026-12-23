@@ -1,0 +1,20 @@
+picture 1, line 8: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (semilogyaxis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 5, 5 draggable
+       9 shown    \begin{semilogyaxis}[width=7cm, height=5cm, xlabel=$n$, ylab  [a pgfplots axis (semilogyaxis): edited in plot mode]
+picture 2, line 15: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (loglogaxis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 4, 4 draggable
+      16 shown    \begin{loglogaxis}[width=7cm, height=5cm, xmin=1, xmax=1000,  [a pgfplots axis (loglogaxis): edited in plot mode]
+picture 3, line 22: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 5, 5 draggable
+      23 shown    \begin{axis}[xmode=log, width=7cm, height=5cm, log basis x=2  [a pgfplots axis (axis): edited in plot mode]
+picture 4, line 29: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 5, 5 draggable
+      30 shown    \begin{axis}[x dir=reverse, width=7cm, height=5cm, xtick dis  [a pgfplots axis (axis): edited in plot mode]
+
+4 pictures (0 as blocks); 4 items: 0 editable, 4 shown, 0 drawing nothing; points 0, 0 draggable; nodes 0
+shown: a pgfplots axis (axis): edited in plot mode (2); a pgfplots axis (loglogaxis): edited in plot mode; a pgfplots axis (semilogyaxis): edited in plot mode
+pgfplots: 4 axes, 4 plots (4 matched to the run); data points 19, 19 draggable

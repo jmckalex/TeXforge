@@ -19,7 +19,8 @@ import type { WindowManager, WindowRecord } from '../windows.ts';
 import { BibService } from './bib-service.ts';
 import { answerLint, ChktexService } from './chktex-service.ts';
 import { describeDrop, savePastedImage } from './images.ts';
-import { PackageIndex, validQueries } from './package-index.ts';
+import { builtinTrees, PackageIndex, validPackageNames, validQueries } from './package-index.ts';
+import { defaultTrees } from '../engine-scan.ts';
 import { spellcheckSetting } from './commands.ts';
 import { applySpellcheck, spellMenu } from './spelling.ts';
 
@@ -159,6 +160,16 @@ export function registerAssist(ctx: AssistContext): { bibs: BibService; panel: B
   // the quick fixes' packages: read from the TeX trees, the same for every window
   const packages = new PackageIndex(ctx.dataDir !== undefined ? { dataDir: ctx.dataDir } : {});
   handle(ASSIST_INVOKE.definers, (_r, queries) => packages.definers(validQueries(queries)));
+  // Insert → Table…'s styles: which of their packages the tree the engine will use has (the built-in
+  // tree when TEXFORGE_TREE=builtin or no TeX installation is found, as core's distribution picks)
+  const builtin = new PackageIndex({ ...(ctx.dataDir !== undefined ? { dataDir: ctx.dataDir } : {}), trees: () => builtinTrees(ctx.dataDir) });
+  let usesBuiltin: boolean | null = null;
+  handle(ASSIST_INVOKE.installed, async (_r, names): Promise<string[]> => {
+    const asked = validPackageNames(names);
+    usesBuiltin ??= process.env.TEXFORGE_TREE === 'builtin' || defaultTrees(ctx.dataDir).length <= 1;
+    const have = await (usesBuiltin ? builtin : packages).installed();
+    return asked.filter((n) => have.has(n));
+  });
   // the clipboard, for the commands that paste it (the window's own paste event carries it otherwise)
   handle(ASSIST_INVOKE.clipboard, async (): Promise<ClipboardContent> => {
     const fake = headless ? (globalThis as Seams).texforgeClipboardTest : undefined;

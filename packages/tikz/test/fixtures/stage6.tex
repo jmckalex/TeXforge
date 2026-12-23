@@ -1,0 +1,26 @@
+% A made-up paper for stage 6's round trips (transformations, scopes, angles, clips, layers,
+% decorations, polygons): each edit is typeset again and checked against the run.
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathmorphing, decorations.pathreplacing, backgrounds}
+\pgfdeclarelayer{foreground}
+\pgfsetlayers{background,main,foreground}
+\begin{document}
+\begin{tikzpicture}
+  \draw (0,0) rectangle (2,1);
+  \draw[rotate=20] (3,0) -- (4,1);
+  \begin{scope}[shift={(1,-2)}, rotate=10]
+    \draw (0,0) -- (1,0) -- (1,1);
+    % dots along the base
+    \foreach \i in {0,1,2} \fill (\i,0.5) circle (2pt);
+  \end{scope}
+  \node[draw] (a) at (5,0) {a};
+  \node[draw] (b) at (7,1) {b};
+  \draw (a) to[bend left=20] (b);
+  \draw (a) to[out=90, in=180] (b);
+  \draw[domain=0:2, samples=10] plot (\x, {0.2*\x*\x - 3});
+  \begin{scope}[x=8mm, yscale=0.5, xshift=1cm]
+    \draw (6,-4) -- (8,-4);
+  \end{scope}
+\end{tikzpicture}
+\end{document}

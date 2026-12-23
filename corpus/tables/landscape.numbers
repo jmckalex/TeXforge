@@ -1,0 +1,112 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 11: 1 header row
+  column 2 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 3 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 4 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 5 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 6 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 7 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 8 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 9 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 10 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 11 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 12 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 13 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+table 2, longtable, line 19: 2 header rows
+table 3, tabular, line 32: 1 header row
+  column 2 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 3 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 4 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 5 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 6 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 7 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes

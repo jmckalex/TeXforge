@@ -1,0 +1,44 @@
+% Numbers in a survey: percentages that add to a total, missing values (--, n/a), a decimal comma
+% written as {,} and as a bare comma, and counts with a count row. A made-up paper for the table
+% editor's corpus.
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\section{Answers by group}
+\begin{tabular}{lrrr}
+\toprule
+Answer & Group A & Group B & Group C \\
+\midrule
+Yes & 45.5\% & 38.0\% & 51.2\% \\
+No & 30.25\% & 41.5\% & -- \\
+Unsure & 24.25\% & 20.5\% & 48.8\% \\
+\midrule
+Total & 100.0\% & 100.0\% & 100.0\% \\
+\bottomrule
+\end{tabular}
+
+\section{Werte mit Dezimalkomma}
+\begin{tabular}{lrr}
+\toprule
+Messung & Wert & Abweichung \\
+\midrule
+erste & 3{,}14 & 0{,}02 \\
+zweite & 2{,}718 & 0{,}015 \\
+dritte & 1{,}414 & n/a \\
+vierte & 12{,}5 & 0{,}10 \\
+\bottomrule
+\end{tabular}
+
+\section{Mesures}
+\begin{tabular}{lrr}
+\toprule
+Ville & Pluie (mm) & Jours \\
+\midrule
+Lyon & 832,5 & 112 \\
+Brest & 1\,210,0 & 159 \\
+Nice & 767,25 & 61 \\
+\midrule
+Moyenne & 936,58 & 111 \\
+\bottomrule
+\end{tabular}
+\end{document}

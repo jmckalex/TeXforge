@@ -1,0 +1,79 @@
+picture 1 (tikzcd), line 11: commutative diagram, 2 × 2: 4 cells, 5 arrows, 5 editable
+  in \[ … \]; relative
+      12 cell  1-1    A
+      12 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      12 arrow 1-1 → 2-1    editable \arrow[d, "g"']
+      12 arrow 1-1 → 2-2    editable \arrow[dr, "h" swap]
+      12 cell  1-2    B
+      12 arrow 1-2 → 2-2    editable \arrow[d, "k", swap]
+      13 cell  2-1    C
+      13 arrow 2-1 → 2-2    editable \arrow[r, "l"]
+      13 cell  2-2    D
+picture 2 (tikzcd), line 19: commutative diagram, 1 × 2: 2 cells, 1 arrow, 1 editable
+  in \[ … \]; relative
+      20 cell  1-1    P
+      20 arrow 1-1 → 1-2    editable \arrow[r, "a" near start, "b"', "c" near end, "d"' very nea…
+      20 cell  1-2    Q
+picture 3 (tikzcd), line 26: commutative diagram, 2 × 2: 4 cells, 5 arrows, 5 editable
+  in \[ … \]; relative
+      27 cell  1-1    A
+      27 arrow 1-1 → 1-2    editable \arrow[r, "\phi" description]
+      27 arrow 1-1 → 2-1    editable \arrow[d, "|" marking]
+      27 arrow 1-1 → 2-2    editable \arrow[dr, "\times" marking]
+      27 cell  1-2    B
+      27 arrow 1-2 → 2-2    editable \arrow[d, "\sim" description]
+      28 cell  2-1    C
+      28 arrow 2-1 → 2-2    editable \arrow[r, "\cong" description]
+      28 cell  2-2    D
+picture 4 (tikzcd), line 34: commutative diagram, 2 × 2: 4 cells, 6 arrows, 6 editable
+  in \[ … \]; relative
+      35 cell  1-1    A
+      35 arrow 1-1 → 1-2    editable \arrow[r, "\phi" red]
+      35 arrow 1-1 → 2-1    editable \arrow[d, "\psi"' blue]
+      35 arrow 1-1 → 2-2    editable \arrow[dr, "\theta" {sloped, above}]
+      36 cell  1-2    B
+      36 arrow 1-2 → 2-2    editable \arrow[d, "\chi" {pos=0.3}]
+      37 cell  2-1    C
+      37 arrow 2-1 → 2-2    editable \arrow[r, "\eta"' {near end, font=\small}]
+      37 cell  2-2    D
+      37 arrow 2-2 → 2-1    editable \arrow[l, bend left, "\zeta" {below, inner sep=1ex}]
+picture 5 (tikzcd), line 43: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      44 cell  1-1    X \times Y
+      44 arrow 1-1 → 1-2    editable \arrow[r, "{(f, g)}"]
+      44 arrow 1-1 → 2-1    editable \arrow[d, "{[x, y]}"']
+      44 cell  1-2    A \times B
+      44 arrow 1-2 → 2-2    editable \arrow[d, "\mathrm{pr}_1"]
+      45 cell  2-1    Z
+      45 arrow 2-1 → 2-2    editable \arrow[r, "\text{id}"', "\sim"]
+      45 cell  2-2    A
+picture 6 (tikzcd), line 51: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      52 cell  1-1    A
+      52 arrow 1-1 → 1-2    editable \arrow[r, "f" above]
+      52 arrow 1-1 → 2-1    editable \arrow[d, "g" left]
+      52 cell  1-2    B
+      52 arrow 1-2 → 2-2    editable \arrow[d, "h" right]
+      53 cell  2-1    C
+      53 arrow 2-1 → 2-2    editable \arrow[r, "k" below]
+      53 cell  2-2    D
+picture 7 (tikzcd), line 59: commutative diagram, 1 × 3: 3 cells, 2 arrows, 2 editable
+  in \[ … \]; relative
+      60 cell  1-1    A
+      60 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      60 cell  1-2    B
+      60 arrow 1-2 → 1-3    editable \arrow[r, "g"]
+      60 cell  1-3    C
+picture 8 (tikzcd), line 66: commutative diagram, 2 × 2: 4 cells, 5 arrows, 5 editable
+  in \[ … \]; relative
+      67 cell  1-1    S
+      67 arrow 1-1 → 1-2    editable \arrow[r, "u", ""{name=top, below}]
+      67 arrow 1-1 → 2-1    editable \arrow[d]
+      67 cell  1-2    T
+      67 arrow 1-2 → 2-2    editable \arrow[d]
+      68 cell  2-1    S'
+      68 arrow 2-1 → 2-2    editable \arrow[r, "u'"', ""{name=bottom, above}]
+      68 cell  2-2    T'
+      68 arrow top → bottom editable \arrow[from=top, to=bottom, dotted, no head]
+
+8 commutative diagrams (0 as blocks); 29 cells, 32 arrows: 32 editable, 0 shown

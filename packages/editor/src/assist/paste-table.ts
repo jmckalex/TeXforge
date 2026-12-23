@@ -21,7 +21,7 @@
  */
 
 import { isolateHistory, undo } from '@codemirror/commands';
-import { ChangeSet, EditorSelection, Facet, StateEffect, StateField, type ChangeSpec, type EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { ChangeSet, EditorSelection, StateEffect, StateField, type ChangeSpec, type EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { contextFactsAt } from '../snippets/tex-context.ts';
 import { fieldsOrigin, packagesLoaded, setFields, usepackageChange } from '../insert.ts';
@@ -29,8 +29,10 @@ import { wrapSettings } from '../wrap.ts';
 import { settledPosition, type ImageNotice } from './images.ts';
 import { readRich } from './rich-read.ts';
 import { clipboardTable, type ClipboardData, type TableGrid } from './table-read.ts';
-import { tableLatex } from './table-write.ts';
+import { blockOf, tableLatex } from './table-write.ts';
 import { tableAt } from './tidy-table.ts';
+import { tableEditing, tableHost, type TableHost } from './table-host.ts';
+import { pasteIntoCells } from './table-edit.ts';
 
 /** The user event of a table insertion: not an input event, so hard wrap leaves it alone. */
 export const TABLE_EVENT = 'assist.table';
@@ -331,25 +333,7 @@ function rowIndent(state: EditorState, at: number, unit: string): string {
 
 // ---------------------------------------------------------------- the DOM side
 
-export type PackageAdded = { added: string; file: string } | { loaded: true } | { error: string };
-
-/** What the pane gives the paste handler and the commands. */
-export interface TableHost {
-  /** Paste converts tables by itself (`editor.pasteTables`). */
-  auto(): boolean;
-  /** The file on screen (only LaTeX sources get tables). */
-  file(): string | null;
-  /** The document's main file, when the window knows it. */
-  main(): string | null;
-  /** Add `\usepackage{pkg}` to the main file, another file than the one on screen: what was done. */
-  addPackage?(pkg: string): Promise<PackageAdded>;
-  /** The clipboard's text and HTML (main reads them), for Paste as Table and Paste and Match Style. */
-  clipboard?(): Promise<ClipboardData>;
-  notify(n: ImageNotice): void;
-}
-
-/** The host of the state's view: the pane's (assist/index.ts); none in tests. */
-export const tableHost = Facet.define<() => TableHost | null, (() => TableHost | null) | null>({ combine: (v) => v[0] ?? null });
+export { setTableEditing, tableEditing, tableHost, type PackageAdded, type TableHost } from './table-host.ts';
 
 /**
  * Paste `data` as a table in the view: true when it did (the notice shown, the packages seen to),
@@ -371,6 +355,23 @@ export function pasteTable(view: EditorView, data: ClipboardData, h: TableHost |
   if (!grid) {
     report?.('the clipboard holds no table');
     return false;
+  }
+  // in a table's cell: the cells filled from there, the table growing to take the block (docs/25 §3.9)
+  if (tableEditing() && place.kind === 'rows' && state.selection.main.empty) {
+    const into = pasteIntoCells(state, blockOf(grid));
+    if (into && into.ok) {
+      view.dispatch(into.edit.spec);
+      view.focus();
+      if (h) {
+        const n = into.rows * into.columns;
+        h.notify({ id: 'assist-table', tone: 'info', text: `Pasted into ${n === 1 ? 'a cell' : `${into.rows} × ${into.columns} cells`}${into.grew ? `; the table grew by ${into.grew}` : ''}`, timeoutMs: 6000 });
+      }
+      return true;
+    }
+    if (into && !into.ok) {
+      report?.(into.why);
+      return false;
+    }
   }
   const main = h?.main() ?? null;
   const file = h?.file() ?? null;

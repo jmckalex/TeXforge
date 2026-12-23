@@ -19,12 +19,14 @@ import {
   type EditorMenuTarget,
   type FileEntry,
   type FileOpResult,
+  type FileStamp,
   type FileTarget,
   type MainSource,
   type MenuCommand,
   type ProjectInfo,
   type RendererSettings,
   type RunSwitch,
+  type SaveAsRequest,
   type TexforgeApi,
   type UpdateChoice,
   type UpdateDownloadState,
@@ -35,7 +37,7 @@ import { mayFallBack, preambleKey, runNeedInLog, runNeedOf, type RunNeed } from 
 import { automaticEngine, ENGINE_NAMES } from '../shared/engine-menu.ts';
 import { sessionFactsOf } from '../shared/report.ts';
 import { engineForFile, engineInfo, isTexSource, pathKey, resolveRoot, texFacts, wantsDeep, type TexFacts } from '../shared/standalone.ts';
-import { decodeText, describeFormat } from '../shared/text-format.ts';
+import { decodeText, describeFormat, type TextFormat } from '../shared/text-format.ts';
 import { requestFor, type TexFileAnswer } from '../shared/tex-files-api.ts';
 import { TexFilePicker } from './tex-file-picker.ts';
 import { append, clear, h } from './dom.ts';
@@ -45,6 +47,10 @@ import { fileBytes } from './edits.ts';
 import { HeldDiagnostics } from './held-diagnostics.ts';
 import { keptPages, LastPagesKeeper, LastSessionMark, sameDocument } from './last-pages.ts';
 import { Notices } from './notices.ts';
+import { PictureLinks, type PictureEditor } from './picture-links.ts';
+import { TableLinks, type TableEditor } from './table-links.ts';
+import { currentProjectTools } from './project-tools/controller.ts';
+import { AssistantLink, type AssistantEditor } from './assistant-link.ts';
 import { currentSection, effectiveWrap, headingText, type CursorHit } from './outline.ts';
 import type { PeekRequest } from '@texforge/preview/pane';
 import type { EditorPane, EditorPaneFactory, PreviewPane, PreviewPaneFactory, ReferencePreviewAnswer, ReferencePreviewRequest } from './panes.ts';
@@ -57,6 +63,7 @@ import { Sidebar } from './sidebar.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
 import { downloadNotice, offerNotice, progressWords } from './update-notices.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../shared/features.ts';
 
 export interface ShellFactories {
   editor: EditorPaneFactory;
@@ -135,6 +142,10 @@ export class Shell {
   #editor!: EditorPane;
   /** The command registry's toolbar, Log panel, palettes and keys (extras.ts). */
   #extras: ShellExtras | null = null;
+  #pictures: PictureLinks | null = null;
+  #tables: TableLinks | null = null;
+  /** A connected AI assistant (assistant-link.ts, docs/23 §8). */
+  #assistant: AssistantLink | null = null;
   #preview!: PreviewPane;
 
   #view: View = { type: 'view', pages: null, cursor: null, follow: true };
@@ -182,6 +193,10 @@ export class Shell {
   #labels = new Map<number, string>();
   #autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   #saving: Promise<boolean> | null = null;
+  /** File → Save As… is under way: no autosave meanwhile (it would write the tab's old file). */
+  #savingAs = false;
+  /** The encoding and line ends of each file of the TeX installation read for a read-only tab (Save As… writes its copy so). */
+  readonly #readOnlyFormats = new Map<string, TextFormat>();
   /** Why the last save of a file failed (for the status bar when a tab cannot close). */
   readonly #saveFailed = new Map<FileId, string>();
   /** The text the session has of each file whose tab was closed (it follows the disk for them: #closedChanged). */
@@ -218,6 +233,8 @@ export class Shell {
   readonly #runForgotten = new Set<string>();
   /** The tab #considerDocument last looked at, and its timer for a file being edited into a document. */
   #consideredTab: FileId | null = null;
+  /** The tab the status bar's wrap field was last shown for (none for a graphics file's). */
+  #wrapShownFor: FileId | null = null;
   #documentTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #documents: DocumentApi;
   /** The programs notice (#offerPrograms): what it says, and whether the user closed it. */
@@ -301,6 +318,40 @@ export class Shell {
     this.#api.on('command', (cmd) => void this.#command(cmd));
     this.#api.on('core-state', (s) => this.#coreState(s));
     this.#api.on('release-session', (slot) => this.#sessions.release(slot));
+    // Edit → Edit Picture's windows: their Apply and their closing (picture-links.ts, docs/22 §3)
+    this.#pictures = new PictureLinks({
+      api: this.#api,
+      editor: () => this.#editor as unknown as Partial<PictureEditor>,
+      slot: () => this.#sessions.shownSlot,
+      main: () => this.#project?.main ?? null,
+      notice: (text, tone) => this.#notices.show({ id: 'picture', tone, text, timeoutMs: 8000 }),
+      // the preview's right click on a picture: its file shown at the picture, as an inverse search shows a place
+      reveal: (file, line, column) => this.#revealFromPreview(file, line, column),
+    });
+    // Edit → Table → Edit Table's windows: their Apply and their closing (table-links.ts, docs/25 §5)
+    this.#tables = new TableLinks({
+      api: this.#api,
+      editor: () => this.#editor as unknown as Partial<TableEditor>,
+      slot: () => this.#sessions.shownSlot,
+      main: () => this.#project?.main ?? null,
+      notice: (text, tone) => this.#notices.show({ id: 'table', tone, text, timeoutMs: 8000 }),
+      addPackage: (pkg) => this.#extras?.addTablePackage(pkg) ?? Promise.resolve({ error: 'the window is not ready' }),
+      renameLabel: (key, to) => currentProjectTools()?.rename.offer('label', key, to),
+    });
+    // An AI assistant connected through main (assistant-link.ts): the indicator, its reads and edits
+    this.#assistant = new AssistantLink({
+      api: this.#api,
+      editor: () => this.#editor as unknown as Partial<AssistantEditor>,
+      bar: this.#status.element,
+      notice: (n) => this.#notices.show(n),
+      closeNotice: (id) => this.#notices.close(id),
+      snapshot: () => this.#sessions.snapshot(),
+      diagnostics: () => this.#diagnostics.shown,
+      send: (m) => this.#send(m),
+      nextId: () => this.#nextId++,
+      changeEpoch: () => this.#epochAtChange,
+      readFile: (file) => this.#api.fs.read(file),
+    });
     this.#api.on('settings', (s) => this.#applySettings(s));
     this.#api.on('files-changed', (c) => void this.#filesChanged(c.paths, c.listing));
     this.#api.on('open-file', (file) => void this.#projectReady.then(() => this.#openFile(file)));
@@ -412,6 +463,9 @@ export class Shell {
       openAt: (file, line) => void this.#reveal(file, line),
       // a right click on \usepackage{…}, a label or a citation key: main's menu, then what was chosen
       contextMenu: (target, place) => void this.#contextMenu(target, place),
+      // a click on an open picture's gutter mark: its window comes forward
+      pictureMark: (id) => this.#pictures?.focus(id),
+      tableMark: (id) => this.#tables?.focus(id),
       // a file of the TeX installation, read-only (the editor's own commands)
       openInstallationFile: (what, line) => void this.openInstallationFile(what, line),
     });
@@ -428,6 +482,13 @@ export class Shell {
       openExternal: (url) => void this.#openExternal(url),
       mapLine: (file, line, from, to) => this.#editor.mapLine(file, line, from, to),
       pagesShown: (state) => this.#progress.pages(state),
+      // a right click on a page: Edit Picture for a picture there (picture-links.ts, through SyncTeX);
+      // none while the TikZ editor is held back (shared/features.ts)
+      contextMenu: (point) => {
+        if (!TIKZ_EDITOR || !this.#pictures) return false;
+        void this.#pictures.previewMenu(point);
+        return true;
+      },
     });
     this.#editor.mount(this.#editorEl);
     this.#preview.mount(this.#previewEl);
@@ -447,6 +508,11 @@ export class Shell {
       problemsChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
       closeTab: () => void this.#closeTabCommand(),
       cycleTab: (step) => this.#editor.cycle(step),
+      editPicture: () => void this.#pictures?.editAtCursor(),
+      editTable: () => (TABLE_EDITOR ? void this.#tables?.editAtCursor() : undefined),
+      newPicture: () => void this.#pictures?.newAtCursor(),
+      newDiagram: (template) => void this.#pictures?.newAtCursor(template),
+      newPlot: () => void this.#pictures?.newPlotAtCursor(),
       openTexFile: () => this.#texFilePicker?.show(),
     });
     this.#texFilePicker = new TexFilePicker({
@@ -511,6 +577,8 @@ export class Shell {
 
   #showWrap(): void {
     if (!this.#project) return;
+    // a graphics file is never wrapped (the editor pauses hard wrap there): no mode to name
+    if (graphicsFileKind(this.#editor.active)) return this.#status.set('wrap', '');
     const w = effectiveWrap(this.#project.wrap, this.#settings.editor.wrap);
     const text = w.mode === 'soft' ? 'soft wrap' : w.mode === 'sentence' ? 'hard wrap: sentences' : `hard wrap: ${w.column}`;
     const from = w.project ? 'set by the project’s .texforge.toml' : 'your setting (Settings → Wrapping)';
@@ -873,6 +941,8 @@ export class Shell {
     this.#sidebar.setAppProblems(info.warnings);
     const engineFrom = { 'toml-file': '.texforge.toml, for this file', toml: '.texforge.toml', magic: 'a % !TeX program line', plain: info.engineFound ? `plain TeX that uses ${info.engineFound}` : 'plain TeX: it ends with \\bye', context: 'ConTeXt: \\starttext and no \\documentclass', package: `${info.engineFound ?? 'a package'} in the preamble`, pstricks: `${info.engineFound ?? 'PSTricks'} in the preamble, which needs DVI and dvips`, run: `the last run: ${info.engineFound ?? 'a package'} needs it`, default: 'the default' }[info.engineSource];
     const graphics = graphicsFileKind(info.main);
+    // a drawing has no words for a double click to select: it goes to the source (docs/21)
+    this.#preview.setDoubleClickToSource?.(graphics !== null);
     if (graphics) this.#status.set('engine', GRAPHICS_DRAWN_BY[graphics], `${info.main}: drawn by ${GRAPHICS_DRAWN_BY[graphics]} (docs: Help → Graphics files)`, { 'data-engine': graphics, 'data-document': info.main ?? '' });
     else this.#status.set('engine', ENGINE_NAMES[info.engine], `${info.main ?? 'No document'}: ${ENGINE_NAMES[info.engine]} (from ${engineFrom}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine, 'data-document': info.main ?? '' });
     this.#editor.setTexLanguage?.(info.engine === 'context' ? 'context' : 'latex');
@@ -993,6 +1063,7 @@ export class Shell {
    * the session's messages goes (the messages that follow clear the pages, outline and links).
    */
   #documentSwitched(): void {
+    this.#assistant?.documentSwitched();
     this.#diagnostics.reset();
     this.#showDiagnostics(-1);
     this.#labels.clear();
@@ -1013,6 +1084,8 @@ export class Shell {
 
   #receive(m: SessionMessage): void {
     if ('epoch' in m && m.epoch > this.#epoch) this.#epoch = m.epoch;
+    // an assistant's own question (SyncTeX for it): answered there, the panes not moved
+    if (this.#assistant?.receive(m)) return;
     if (m.type === 'definition') {
       // the editor's question (a hover over a command): answered there, nothing else to do
       this.#definitions.get(m.id)?.(m.definition);
@@ -1119,6 +1192,7 @@ export class Shell {
    */
   async openInstallationFile(what: string, line?: number, say = true): Promise<boolean> {
     const r = await this.#readInstallationFile(what);
+    if (r.ok) this.#readOnlyFormats.set(r.path, r.format);
     if (r.ok && this.#editor.openReadOnly?.({ key: r.path, name: r.name, shown: r.shown, text: r.text }, line)) return true;
     if (say) this.#status.set('message', r.ok ? `${r.name} cannot be shown` : r.message, '', { 'data-tex-file-refused': what });
     return false;
@@ -1876,6 +1950,18 @@ export class Shell {
     }
     const active = buffers.find((b) => b.file === this.#editor.active);
     this.#sidebar.setActive(active?.file ?? null);
+    // A tab shown by a switch reports no cursor until it moves: the Outline's current entry is
+    // judged by the cursor in the file on screen, not by the last tab's (which put a PostScript
+    // file's last page current, its headings being "before" the cursor in another file).
+    const at = active && this.#cursor?.file !== active.file ? this.#editor.cursorPosition() : null;
+    if (at) {
+      this.#cursor = { file: at.file, line: at.line };
+      this.#updateCurrentSection();
+    }
+    if ((active?.file ?? null) !== this.#wrapShownFor) {
+      this.#wrapShownFor = active?.file ?? null;
+      this.#showWrap();
+    }
     this.#considerDocument(active?.file ?? null);
     if (active) {
       const f = describeFormat(active.format);
@@ -1909,7 +1995,7 @@ export class Shell {
 
   /** Autosave: every modified buffer, never over a file changed on disk (that is offered instead). */
   async #autosave(): Promise<void> {
-    if (!this.#dirty || this.#settings.editor.autosave === 'off') return;
+    if (!this.#dirty || this.#settings.editor.autosave === 'off' || this.#savingAs) return;
     await this.#save(null, true);
   }
 
@@ -1948,6 +2034,118 @@ export class Shell {
     } finally {
       this.#saving = null;
     }
+  }
+
+  /**
+   * File → Save As…: the tab on screen to a new file, named in main's save panel (main/save-as.ts:
+   * the path is main's, never the window's). The tab's own file stays as it is on disk: unsaved
+   * changes go to the new file only, and nothing is autosaved meanwhile.
+   *
+   * A file of the project: the tab follows the new file, as after a rename (its text, undo
+   * history and place among the tabs; a picture window's link with it), and so does the
+   * typesetting if it was the document typeset (a session for the new file, under its own job
+   * name). The session gets the old file back as it is on disk. `\input` lines that name the old
+   * file are not changed. A read-only tab of the TeX installation is replaced by a tab of its
+   * editable copy. A file outside the project: main opens it in its own project's window, and
+   * this tab stays on the old file, its unsaved changes taken back (one Undo step) so that no
+   * autosave writes them there.
+   */
+  async #saveAs(): Promise<void> {
+    if (this.#savingAs) return;
+    const ro = this.#editor.readOnlyShown?.() ?? null;
+    const from = ro ? null : this.#editor.active;
+    if (!ro && from === null) return;
+    this.#savingAs = true;
+    if (this.#autosaveTimer) clearTimeout(this.#autosaveTimer);
+    this.#autosaveTimer = null;
+    try {
+      while (this.#saving) await this.#saving;
+      const b = from === null ? undefined : this.#editor.buffers().find((x) => x.file === from);
+      const text = ro ? (this.#editor.readOnlyText?.(ro.key) ?? null) : (b?.text ?? null);
+      if (text === null) return;
+      const name = ro ? ro.name : basename(from!);
+      const request: SaveAsRequest = { file: from, key: ro?.key ?? null, name, text, format: ro ? (this.#readOnlyFormats.get(ro.key) ?? null) : b!.format, open: this.#editor.tabs() };
+      const result = await this.#api.fs.saveAs(request).catch((err: unknown) => ({ ok: false as const, reason: 'io' as const, message: errorText(err) }));
+      if (!result.ok) {
+        // the tab's own file chosen: File → Save
+        if (result.reason === 'same') {
+          if (from !== null) await this.#save([from], false);
+        } else if ('message' in result) {
+          this.#notices.show({ id: 'save-as', tone: 'error', text: `${name} was not saved under a new name.`, detail: /[.!?]$/.test(result.message) ? result.message : `${result.message}.`, timeoutMs: 15_000 });
+        }
+        return;
+      }
+      if (result.where === 'outside') {
+        if (from !== null) await this.#takeBackUnsaved(from);
+        this.#status.set('message', `saved as ${result.path}, opened in its own window`, '', { 'data-saved-as': result.path });
+        return;
+      }
+      if (ro) await this.#copyOpened(ro.key, result.path);
+      else await this.#followSaveAs(from!, result.path, text, result.stamp);
+      this.#status.set('message', `saved as ${result.path}`, '', { 'data-saved-as': result.path });
+    } finally {
+      this.#savingAs = false;
+      if (this.#dirty && this.#settings.editor.autosave === 'delay') this.#scheduleAutosave();
+    }
+  }
+
+  /**
+   * Saved As a file of the project (main has written it): the tab follows it, and the document
+   * typeset with it, if it was that tab's file, from a session of its own (under the new name, the
+   * old document's session kept as any other's); the session gets the old file as it is on disk.
+   */
+  async #followSaveAs(from: FileId, to: FileId, text: string, stamp: FileStamp): Promise<void> {
+    const old = await this.#api.fs.readBytes(from).catch(() => null);
+    const d = this.#document;
+    const graphics = graphicsFileKind(from) !== null;
+    if (d?.main === from && this.#fromMain && (graphics ? graphicsFileKind(to) !== null : isTexSource(to))) {
+      // the new document first, as a rename does (#moved): the tab's move then shows nothing new
+      this.#consideredTab = to;
+      if (graphics) await this.#showGraphics(to);
+      else await this.#chooseDocument(to, text);
+      // a main file that is not a document of its own by its text (its preamble in another file)
+      if (this.#document?.main === from && this.#fromMain) {
+        this.#document = { ...this.#document, main: to };
+        void this.#api.project.showDocument(to).catch(() => undefined);
+        await this.#setProject(this.#shown(this.#fromMain));
+      }
+    }
+    if (this.#consideredTab === from) this.#consideredTab = to;
+    this.#saveFailed.delete(from);
+    // the tab follows (the editor tells the session the old name is gone and gives it the text under the new one)
+    if (!this.#editor.rename(from, to)) {
+      // its tab was closed meanwhile: the new file in a tab of its own
+      await this.#openFile(to);
+      await this.#refreshFiles();
+      return;
+    }
+    this.#editor.markSaved(to, text, stamp);
+    this.#closedTexts.delete(to);
+    // the old file, as it is on disk, back for the session (which may read it: an \input of it)
+    if (old) {
+      const version = this.#editor.baseVersion(from) + 1;
+      this.#editor.setBaseVersion(from, version);
+      this.#closedTexts.set(from, decodeText(old).text);
+      this.#epochAtChange = this.#epoch;
+      this.#send({ type: 'files', changes: [{ file: from, version, text: old }] });
+    }
+    await this.#refreshFiles();
+  }
+
+  /** A read-only tab Saved As a file of the project: a tab of the copy, editable, in its place. */
+  async #copyOpened(key: string, to: FileId): Promise<void> {
+    // the session hears of the new file (a package found in the project before the installation's)
+    if (this.#closedTexts.has(to)) await this.#closedChanged(to);
+    else this.#send({ type: 'disk', files: [to] });
+    if (await this.#openFile(to)) this.#editor.close(key);
+    await this.#refreshFiles();
+  }
+
+  /** A tab Saved As a file outside the project keeps its file, back to its saved text (one Undo step). */
+  async #takeBackUnsaved(file: FileId): Promise<void> {
+    if (!this.#editor.buffers().find((b) => b.file === file)?.dirty) return;
+    const read = await this.#api.fs.read(file).catch(() => null);
+    if (read) this.#editor.reload(read);
   }
 
   /**
@@ -2086,20 +2284,26 @@ export class Shell {
   /**
    * The editor's context menu (main/editor-menu.ts): the documentation of the package clicked, or
    * its file in a read-only tab; Rename for the key clicked (the cursor put on it, then F2's
-   * command, so the same dialog).
+   * command, so the same dialog); Edit Picture for a click in a picture (the cursor put there,
+   * then Edit → Edit Picture's own function).
    */
   async #contextMenu(target: EditorMenuTarget, place: () => boolean): Promise<void> {
-    const choice = await this.#api.window.editorMenu({ kind: target.kind, key: target.key }).catch(() => null);
+    const choice = await this.#api.window.editorMenu({ kind: target.kind, key: target.key, ...(target.picture ? { picture: true as const } : {}), ...(target.table ? { table: true as const } : {}) }).catch(() => null);
     const named = target.kind === 'package' || target.kind === 'class';
     if (choice === 'docs' && named) await this.#api.docs.open(target.key);
     else if (choice === 'source' && named) await this.openInstallationFile(packageFileOf(target));
-    else if (choice === 'rename' && !named && place()) await this.#extras?.runner.run('edit.rename-key', 'menu');
+    else if (choice === 'rename' && (target.kind === 'label' || target.kind === 'cite') && place()) await this.#extras?.runner.run('edit.rename-key', 'menu');
+    else if (choice === 'picture' && (target.kind === 'picture' || target.picture) && place()) await this.#pictures?.editAtCursor();
+    else if (choice === 'table' && (target.kind === 'table' || target.table) && place()) await this.#tables?.editAtCursor();
   }
 
   async #command(cmd: MenuCommand): Promise<void> {
     switch (cmd) {
       case 'save':
         if (this.#editor.active) await this.#save([this.#editor.active], false);
+        break;
+      case 'save-as':
+        await this.#saveAs();
         break;
       case 'save-all':
         await this.#save(null, false);

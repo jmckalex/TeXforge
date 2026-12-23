@@ -1,0 +1,19 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 8: 1 header row
+  column 2 r: 3 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.0}, rows 1 wrapped, 3 changes
+table 2, tabular, line 16: 0 header rows
+table 3, tabular, line 24: 0 header rows
+table 4, tabular, line 31: 0 header rows
+  column 1 c: 1 number, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: S[table-format=1.0], 1 change
+    to D: D{.}{.}{1.0}, 1 change
+  column 2 c: 1 number, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: S[table-format=1.0], 1 change
+    to D: D{.}{.}{1.0}, 1 change

@@ -14,6 +14,7 @@
  *   @texforge/texdist's tools/biblify-worker.ts → out/biblify-worker.cjs   the core's thread that
  *                                                      runs biblify.wasm (found beside core.cjs)
  *   src/main/assist/chktex-worker.ts → out/chktex-worker.cjs   main's thread that runs ChkTeX (the lint)
+ *   src/main/docs-worker.ts → out/docs-worker.cjs   main's thread that reads a manual's page boxes (package-docs.ts)
  *   src/mcp/electron.ts    → out/mcp.mjs               the MCP server (main/mcp-mode.ts; an ES module:
  *                            out/mupdf-wasm.wasm      MuPDF's has a top-level await), MuPDF's wasm beside it
  *   src/renderer/main.ts   → out/renderer/renderer.js  the window (Chromium 152, ES module)
@@ -24,6 +25,10 @@
  *                                                      made from src/help/content/ by src/help/build.ts)
  *   src/docs/main.ts       → out/renderer/docs.js      a package documentation window (docs.html, docs.css;
  *                                                      main/package-docs.ts), with its own preload
+ *   src/picture/main.ts    → out/renderer/picture.js   a picture window (picture.html, picture.css;
+ *                                                      main/picture-window.ts, docs/22), with its own preload
+ *   src/table/main.ts      → out/renderer/table.js     a table window (table.html, table.css;
+ *                                                      main/table-window.ts, docs/25 §5), with its own preload
  *   @texforge/preview/worker → out/renderer/raster-worker.js  the preview's raster worker (ES module),
  *                            out/renderer/mupdf-wasm.wasm     with MuPDF's wasm beside it
  *
@@ -47,7 +52,7 @@ const coreSrc = path.dirname(fileURLToPath(import.meta.resolve('@texforge/core')
 /** texdist's sources, likewise. */
 const texdistSrc = path.dirname(fileURLToPath(import.meta.resolve('@texforge/texdist')));
 
-export type BundleName = 'main' | 'preload' | 'core' | 'renderer' | 'raster-worker' | 'palette-preload' | 'palette' | 'bib-panel-preload' | 'bib-panel' | 'report-preload' | 'report' | 'settings-preload' | 'settings' | 'project-settings-preload' | 'project-settings' | 'help' | 'docs-preload' | 'docs' | 'project-search-worker' | 'project-git-worker' | 'tools-worker' | 'bib-worker' | 'xetex-seed-worker' | 'prepare-worker' | 'dvips-worker' | 'graphics-worker' | 'biblify-worker' | 'script-worker' | 'chktex-worker' | 'mcp';
+export type BundleName = 'main' | 'preload' | 'core' | 'renderer' | 'raster-worker' | 'palette-preload' | 'palette' | 'bib-panel-preload' | 'bib-panel' | 'report-preload' | 'report' | 'settings-preload' | 'settings' | 'project-settings-preload' | 'project-settings' | 'help' | 'docs-preload' | 'docs' | 'picture-preload' | 'picture' | 'table-preload' | 'table' | 'project-search-worker' | 'project-git-worker' | 'tools-worker' | 'bib-worker' | 'xetex-seed-worker' | 'prepare-worker' | 'dvips-worker' | 'graphics-worker' | 'biblify-worker' | 'script-worker' | 'chktex-worker' | 'docs-worker' | 'mcp';
 
 export function configs(options: { minify?: boolean } = {}): Array<{ name: BundleName; options: esbuild.BuildOptions }> {
   const common: esbuild.BuildOptions = {
@@ -97,6 +102,18 @@ export function configs(options: { minify?: boolean } = {}): Array<{ name: Bundl
     {
       name: 'docs',
       options: { ...common, platform: 'browser', format: 'esm', target: 'chrome152', entryPoints: ['src/docs/main.ts'], outfile: 'out/renderer/docs.js' },
+    },
+    // a picture window (main/picture-window.ts, docs/22 §3): its own preload and page, the preview's viewer in it
+    { name: 'picture-preload', options: { ...node, entryPoints: ['src/preload/picture-preload.ts'], outfile: 'out/picture-preload.cjs' } },
+    {
+      name: 'picture',
+      options: { ...common, platform: 'browser', format: 'esm', target: 'chrome152', entryPoints: ['src/picture/main.ts'], outfile: 'out/renderer/picture.js' },
+    },
+    // a table window (main/table-window.ts, docs/25 §5): its own preload and page, the preview's viewer in it
+    { name: 'table-preload', options: { ...node, entryPoints: ['src/preload/table-preload.ts'], outfile: 'out/table-preload.cjs' } },
+    {
+      name: 'table',
+      options: { ...common, platform: 'browser', format: 'esm', target: 'chrome152', entryPoints: ['src/table/main.ts'], outfile: 'out/renderer/table.js' },
     },
     // the help's window (main/help.ts): its page's script; the page itself is made by copyStatic
     {
@@ -152,6 +169,8 @@ export function configs(options: { minify?: boolean } = {}): Array<{ name: Bundl
     { name: 'bib-worker', options: { ...node, entryPoints: ['src/main/assist/bib-worker.ts'], outfile: 'out/bib-worker.cjs' } },
     // the lint's worker thread in main: ChkTeX in WebAssembly (assist/chktex-service.ts); the module itself is a resource
     { name: 'chktex-worker', options: { ...node, entryPoints: ['src/main/assist/chktex-worker.ts'], outfile: 'out/chktex-worker.cjs' } },
+    // the documentation windows' page reader, a worker thread in main (package-docs.ts DocPages)
+    { name: 'docs-worker', options: { ...node, entryPoints: ['src/main/docs-worker.ts'], outfile: 'out/docs-worker.cjs' } },
     // the MCP server, loaded by main/mcp-mode.ts in a process of its own (docs/23-mcp.md): an ES
     // module because MuPDF's is (a top-level await); `require` made for the CommonJS it bundles
     {
@@ -174,6 +193,8 @@ export async function copyStatic(): Promise<void> {
   await copyFile(path.join(appDir, 'src/bib-panel/bib-panel.html'), path.join(outDir, 'renderer/bib-panel.html'));
   await copyFile(path.join(appDir, 'src/report/report.html'), path.join(outDir, 'renderer/report.html'));
   await copyFile(path.join(appDir, 'src/docs/docs.html'), path.join(outDir, 'renderer/docs.html'));
+  await copyFile(path.join(appDir, 'src/picture/picture.html'), path.join(outDir, 'renderer/picture.html'));
+  await copyFile(path.join(appDir, 'src/table/table.html'), path.join(outDir, 'renderer/table.html'));
   await copyFile(path.join(appDir, 'src/settings/settings.html'), path.join(outDir, 'renderer/settings.html'));
   await copyFile(path.join(appDir, 'src/settings/project-settings.html'), path.join(outDir, 'renderer/project-settings.html'));
   await copyFile(mupdfWasm, path.join(outDir, 'renderer', MUPDF_WASM_FILE));
@@ -192,7 +213,7 @@ export async function copyStatic(): Promise<void> {
 
 /** A sandboxed preload has no Node: its bundle may require nothing but 'electron'. */
 export async function checkPreload(): Promise<void> {
-  for (const file of ['preload.cjs', 'palette-preload.cjs', 'bib-panel-preload.cjs', 'report-preload.cjs', 'settings-preload.cjs', 'project-settings-preload.cjs', 'docs-preload.cjs']) {
+  for (const file of ['preload.cjs', 'palette-preload.cjs', 'bib-panel-preload.cjs', 'report-preload.cjs', 'settings-preload.cjs', 'project-settings-preload.cjs', 'docs-preload.cjs', 'picture-preload.cjs', 'table-preload.cjs']) {
     const code = await readFile(path.join(outDir, file), 'utf8');
     const required = [...code.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]!);
     const bad = required.filter((r) => r !== 'electron');

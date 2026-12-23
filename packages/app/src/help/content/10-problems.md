@@ -8,6 +8,12 @@ TeX’s errors and warnings appear in two places at once: in the editor, marked 
 
 ![A misspelt command: marked in the gutter, listed in the Problems tab with its fix, and the Log panel open below the editor.](problems)
 
+<!-- tikz-editor -->
+In a beamer frame, TeX reports an error at the frame’s `\end{frame}` line, or at a line of beamer’s `.vrb` copy of a `fragile` frame. TeXforge marks it at its own line in the frame instead, and **More** says where TeX put it ([Errors on a slide](#tikz-beamer-errors)).
+<!-- else -->
+In a beamer frame, TeX reports an error at the frame’s `\end{frame}` line, or at a line of beamer’s `.vrb` copy of a `fragile` frame. TeXforge marks it at its own line in the frame instead, and **More** says where TeX put it. An error that names nothing to look for, such as a missing semicolon, is marked at the frame’s first picture, with a note saying so; one in a frame with no picture keeps TeX’s line, and its note gives the frame’s lines.
+<!-- /tikz-editor -->
+
 TeX carries on after most errors, as in its non-stop mode on the command line, so the preview shows what it could make of the text.
 
 [[Typeset → Next Problem]] and [[Typeset → Previous Problem]] go from one problem to the next in the source.
