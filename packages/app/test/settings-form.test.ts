@@ -38,7 +38,7 @@ describe('the Settings window’s form', () => {
     expect(by.get('ui.theme')).toMatchObject({ value: 'dark', control: { kind: 'choice', choices: [{ value: 'system', label: 'Follow the system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }] } });
     expect(by.get('ui.gitMarks')).toMatchObject({ value: true, control: { kind: 'toggle' } });
     expect(by.get('editor.fontFamily')).toMatchObject({ value: '', control: { kind: 'text', maxLength: 200 } });
-    expect(model.sections.find((x) => x.id === 'wrap')!.fields.map((f) => f.id)).toEqual(['editor.wrap.mode', 'editor.wrap.column', 'editor.wrap.keepBreaks', 'editor.wrap.braceIndent', 'editor.wrap.itemIndent']);
+    expect(model.sections.find((x) => x.id === 'wrap')!.fields.map((f) => f.id)).toEqual(['editor.wrap.mode', 'editor.wrap.column', 'editor.wrapToWindow', 'editor.scaleText', 'editor.wrap.keepBreaks', 'editor.wrap.braceIndent', 'editor.wrap.itemIndent']);
     expect(by.get('editor.wrap.braceIndent')).toMatchObject({ value: true, control: { kind: 'toggle' } });
     expect(by.get('editor.wrap.itemIndent')).toMatchObject({ value: 'hanging', control: { kind: 'choice' } });
     // wrapping is one choice, in Wrapping: no soft wrap switch in Editor, Tab's re-indenting last there

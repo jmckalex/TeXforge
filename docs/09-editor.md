@@ -531,6 +531,44 @@ blanks breakable) the two re-fills are identical.
 - A dashed ruler at `column` in every mode (hard wrap's column, soft wrap's
   bound), drawn only while the column is inside the text's width: past it,
   lines break at the pane's edge and the ruler would only widen the scroller.
+  Not drawn where soft wrap runs to the window's width (below).
+- **One width of the fill column** (`column-width.ts`), for the ruler, soft
+  wrap's bound and the two functions below. Monospaced font (`0`, `i`, `m`,
+  `W` and the space equally wide): `column` × the character. Proportional: a
+  column has no width of its own, so `column` × the average character of a
+  fixed sample of ordinary English in the editor's font, and 8 % more, in em
+  (never taken from what is on screen; measured again when the font changes
+  or has loaded). The 8 % was checked on 215 hard-wrapped lines of a made-up
+  article in Atkinson Hyperlegible Next at 14 px: column 536.9 px, the widest
+  line 532.4 px, none wider. Before, the ruler stood at `column` ×
+  `defaultCharacterWidth` and soft wrap broke at `column` `ch`, the width of
+  `0`: in that font 726 px of rows with the ruler in the middle of them.
+  `--tf-column-width` (on the scroller, unset for a monospaced font, so that
+  `ch` stays) carries it to soft wrap's bound.
+- **Wrap to Window Width** (`editor.wrapToWindow`, `view.wrap-to-window`,
+  ⌥Z): the facet `wrapToWindow` takes soft wrap's bound and its ruler away, so
+  that rows break at the pane's edge; hard wrap is untouched and keeps its
+  ruler (switched on over such a file, the status bar says why nothing
+  moves). The key is the registry's `Alt-z`, matched by the key code in the
+  window's listener, which takes it (nothing typed, and the menu item does
+  not act as well); while a syllable is composed it is left to the input
+  method. After the switch the cursor's row stands where it stood, if it was
+  in view, else the first row in view stays first (`keepingPlace`).
+- **Fit Editor to Fill Column** (`view.fit-editor`, a window command, once):
+  the divider (`ui.split`) is set so that gutters, column, line paddings and
+  scroll bar fill the editor; where the PDF would get less than 15 % of the
+  panes, the window is made wider first (`window.changeWidth`, within the
+  screen; not in full screen). It switches Scale Text off, and Wrap to Window
+  Width where the file shown has soft wrap.
+- **Scale Text to Editor Width** (`editor.scaleText`, `view.scale-text`): the
+  view plugin `textFit` sets `font-size` on the scroller (text and gutters)
+  to the largest size, in tenths of a px from 8 to 32, at which gutters and
+  column fit (`fittingSize`, from widths in em, so that the size cannot swing
+  with the gutters it changes); at most one change a frame, the place kept.
+  `editor.fontSize` is not changed. Larger and Smaller switch it off and go
+  on from the size shown (the window tells main: `window.shownTextSize`).
+  Read-only tabs have no column: they are shown at the size the file beside
+  them had. Wrap to Window Width and Scale Text switch each other off.
 - CodeMirror's history makes the selection of a redo by mapping the
   selection before the event through its changes, and maps a range by moving
   its start forward and its end back. When the user typed over a selection

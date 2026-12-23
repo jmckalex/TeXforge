@@ -57,6 +57,8 @@ export interface ExtrasHost {
   cycleTab(step: number): boolean;
   /** File → Open TeX Installation File…: its field. */
   openTexFile(): void;
+  /** View → Fit Editor to Fill Column (shell.ts). */
+  fitEditor(): Promise<void>;
 }
 
 /** How long a new error count must hold before the toolbar shows it (no blinking, docs/08 §4). */
@@ -493,6 +495,7 @@ export class ShellExtras {
         cycleTab: (step) => this.#host.cycleTab(step),
         menuItem: (id) => void this.#host.api.commands.menuCommand(id),
         openTexFile: () => this.#host.openTexFile(),
+        fitEditor: () => this.#host.fitEditor(),
         notice: (text, tone = 'info') => this.#host.notices.show({ id: 'command', tone, text, timeoutMs: 6000 }),
       },
     };

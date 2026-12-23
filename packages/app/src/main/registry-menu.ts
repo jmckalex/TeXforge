@@ -41,6 +41,14 @@ export function setMainCommandContext(ctx: MainCommandContext): void {
   mainContext = ctx;
 }
 
+/** The size of the source text where Scale Text sets it (View → Scale Text to Editor Width), per window. */
+const textSizes = new Map<number, number>();
+export function setShownTextSize(record: WindowRecord, px: number | null): void {
+  if (px === null) textSizes.delete(record.id);
+  else textSizes.set(record.id, px);
+}
+export const shownTextSize = (record: WindowRecord | null): number | undefined => (record ? textSizes.get(record.id) : undefined);
+
 /** menu.ts: build the menu again when what the registry's items show changes. */
 export function onRegistryMenuChanged(fn: () => void): void {
   listeners.add(fn);

@@ -6,7 +6,8 @@
  * - hard wrap (wrap.ts) puts real line breaks into the file; a line it cannot break (a long URL,
  *   verbatim, a table row, a file it leaves alone) is drawn wrapped at the pane's edge;
  * - soft wrap puts none in, and the rows of a long line break at the fill column, or at the pane's
- *   edge when the pane is narrower ("bounded", as VS Code's `wordWrap: "bounded"`).
+ *   edge when the pane is narrower ("bounded", as VS Code's `wordWrap: "bounded"`); with Wrap to
+ *   Window Width (`wrapToWindow`) at the pane's edge only, as VS Code's `wordWrap: "on"`.
  *
  * `screenWrap()` is CodeMirror's `EditorView.lineWrapping`, the hanging indent below, and the
  * bound: in soft mode the editor gets the class `cm-tf-bounded` and the column as `--tf-column`,
@@ -35,7 +36,7 @@
 
 import { RangeSetBuilder, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { wrapSettings } from './wrap.ts';
+import { wrapSettings, wrapToWindow } from './wrap.ts';
 
 /**
  * The width of a line's leading spaces and tabs, in columns (a tab to the next multiple of
@@ -132,14 +133,15 @@ const hangTheme = EditorView.baseTheme({
  * session's choice, the project's, the user's), so that a change of mode or column needs nothing
  * else reconfigured.
  */
-const bound = EditorView.editorAttributes.compute([wrapSettings], (state): Record<string, string> => {
+const bound = EditorView.editorAttributes.compute([wrapSettings, wrapToWindow], (state): Record<string, string> => {
   const s = state.facet(wrapSettings);
-  return s.mode === 'soft' ? { class: 'cm-tf-bounded', style: `--tf-column: ${s.column}ch` } : {};
+  return s.mode === 'soft' && !state.facet(wrapToWindow) ? { class: 'cm-tf-bounded', style: `--tf-column: ${s.column}ch` } : {};
 });
 
 const boundTheme = EditorView.baseTheme({
-  // 6px: the line's own left padding; 1px of slack, so that a row exactly the column wide fits
-  '&.cm-tf-bounded .cm-line': { paddingRight: 'max(2px, calc(100% - 7px - var(--tf-column)))' },
+  // 6px: the line's own left padding; 1px of slack, so that a row exactly the column wide fits.
+  // A proportional font's column is not `ch`: column-width.ts measures it
+  '&.cm-tf-bounded .cm-line': { paddingRight: 'max(2px, calc(100% - 7px - var(--tf-column-width, var(--tf-column))))' },
 });
 
 /** Long lines drawn on several rows, with the hanging indent, in every mode; bounded by the fill column in soft mode. */

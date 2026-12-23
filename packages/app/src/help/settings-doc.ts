@@ -114,8 +114,22 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     path: 'editor.wrap.column',
     label: 'Fill column',
     values: 'a whole number from 10 to 1000',
-    what: 'The fill column, in characters, for a project that does not set its own: where hard wrap breaks lines, and where soft wrap starts a new row on screen (or the pane’s edge, if that comes first).',
+    what: 'The fill column, in characters, for a project that does not set its own: where hard wrap breaks lines, and where soft wrap starts a new row on screen (or the pane’s edge, if that comes first). With a proportional font the ruler stands where a line of that many characters of ordinary English ends, with a little room to spare.',
     check: { range: [10, 1000], integer: true },
+  },
+  {
+    path: 'editor.wrapToWindow',
+    label: 'Wrap to window width',
+    values: '`true`, `false`',
+    what: 'With soft wrap, break the rows at the editor’s edge, however wide the window is, instead of at the fill column, and draw no ruler. With hard wrap nothing changes, since its line breaks are in the file. [[View → Wrap to Window Width]] (Option-Z) switches it.',
+    check: { boolean: true },
+  },
+  {
+    path: 'editor.scaleText',
+    label: 'Scale text to the editor’s width',
+    values: '`true`, `false`',
+    what: 'Make the text as large as it can be with the fill column still at the editor’s right edge, and follow the editor as it gets wider or narrower, between 8 and 32 px. The font size is kept and is back when this is off. [[View → Scale Text to Editor Width]] switches it.',
+    check: { boolean: true },
   },
   {
     path: 'editor.wrap.keepBreaks',
