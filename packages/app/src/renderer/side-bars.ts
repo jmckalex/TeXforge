@@ -41,6 +41,44 @@ const DRAG_PX = 5;
 const STEP_PX = 10;
 const SIDES: readonly Side[] = ['left', 'right'];
 
+/** Where a scrolled element was: at its end, or with something at the top of its view. */
+interface Scrolled {
+  top: number;
+  left: number;
+  end: boolean;
+  /** What was at the top of the view, how much of it was above the view, and its height then. */
+  at: { node: Element; above: number; height: number } | null;
+}
+
+function scrolledAt(box: Element): Scrolled {
+  const { scrollTop: top, scrollLeft: left } = box;
+  const end = top > 0 && box.scrollHeight - top - box.clientHeight <= 4;
+  if (end || top === 0) return { top, left, end, at: null };
+  const view = box.getBoundingClientRect().top;
+  let node = box;
+  for (;;) {
+    const next = [...node.children].find((c) => c.getBoundingClientRect().bottom > view + 1);
+    if (!next) break;
+    node = next;
+    if (node.getBoundingClientRect().top >= view) break;
+  }
+  const r = node.getBoundingClientRect();
+  return { top, left, end, at: node === box ? null : { node, above: view - r.top, height: r.height } };
+}
+
+/**
+ * Put it back. The element may be narrower or lower now, its text wrapped anew: the end stays in view
+ * if it was, so that an answer arriving is followed still; else what was being read does.
+ */
+function scrollBack(box: Element, was: Scrolled): void {
+  box.scrollLeft = was.left;
+  box.scrollTop = was.end ? box.scrollHeight : was.top;
+  if (!was.at || !box.contains(was.at.node)) return;
+  const r = was.at.node.getBoundingClientRect();
+  const above = was.at.above > 0 && was.at.height > 0 ? (was.at.above / was.at.height) * r.height : was.at.above;
+  box.scrollTop += above - (box.getBoundingClientRect().top - r.top);
+}
+
 /** A panel: its tab and what is under it. */
 export interface PanelParts {
   tab: HTMLButtonElement;
@@ -92,7 +130,7 @@ export class SideBars {
   /** What is arranged now: nothing is moved while it stays the same. */
   #arranged = '';
   /** Each scrolled element's place, to put back after it was moved or hidden. */
-  readonly #scrolls = new WeakMap<Element, readonly [number, number]>();
+  readonly #scrolls = new WeakMap<Element, Scrolled>();
   /** What had the keyboard when it was hidden. */
   #parked: HTMLElement | null = null;
   #drag: Drag | null = null;
@@ -131,11 +169,17 @@ export class SideBars {
         'scroll',
         (e) => {
           const el = e.target as HTMLElement;
-          if (el.checkVisibility()) this.#scrolls.set(el, [el.scrollTop, el.scrollLeft]);
+          if (el.checkVisibility()) this.#scrolls.set(el, { top: el.scrollTop, left: el.scrollLeft, end: false, at: null });
         },
         { capture: true, passive: true },
       );
     }
+    // the AI bar's input takes fewer lines in a low panel (ai.css)
+    new ResizeObserver(([entry]) => {
+      const height = Math.round(entry!.contentRect.height);
+      // (0 while it is hidden: the height it had stays)
+      if (height > 0) this.aiPanel.style.setProperty('--ai-height', `${height}px`);
+    }).observe(this.aiPanel);
   }
 
   /** Everything where `ui` says, at the widths and heights it says. */
@@ -235,6 +279,8 @@ export class SideBars {
         this.#dividers[side].hidden = !split;
       }
     });
+    // (the widths and heights first: what was in view is found again in the panel as it is now)
+    this.#sizes(ui);
     this.#restoreScrolls();
     this.#restoreKeyboard(inside, caret);
   }
@@ -258,13 +304,13 @@ export class SideBars {
   }
 
   #keepScrolls(): void {
-    for (const el of this.#seen()) if (el.scrollTop || el.scrollLeft || this.#scrolls.has(el)) this.#scrolls.set(el, [el.scrollTop, el.scrollLeft]);
+    for (const el of this.#seen()) if (el.scrollTop || el.scrollLeft || this.#scrolls.has(el)) this.#scrolls.set(el, scrolledAt(el));
   }
 
   #restoreScrolls(): void {
     for (const el of this.#seen()) {
-      const at = this.#scrolls.get(el);
-      if (at) [el.scrollTop, el.scrollLeft] = at;
+      const was = this.#scrolls.get(el);
+      if (was) scrollBack(el, was);
     }
   }
 
@@ -337,11 +383,17 @@ export class SideBars {
     const bar = this.#bars[side];
     const { app } = this.#win;
     const room = (): number => bar.clientHeight - divider.offsetHeight;
+    const top = this.#places[`${side}-top`].root;
+    const save = (share: number, now: boolean): void => {
+      const rounded = Math.round(share * 1000) / 1000;
+      this.#win.setUi(side === 'left' ? { sidebarSplit: rounded } : { rightSidebarSplit: rounded }, now);
+    };
     const set = (share: number, now: boolean): void => {
       const s = rowsShare(share, room());
       if (s === null) return;
-      const rounded = Math.round(s * 1000) / 1000;
-      this.#win.setUi(side === 'left' ? { sidebarSplit: rounded } : { rightSidebarSplit: rounded }, now);
+      save(s, false);
+      // what is saved is what is shown: a place may keep more than asked (styles.css, the AI panel's)
+      save(top.getBoundingClientRect().height / room(), now);
     };
     let dragging = false;
     divider.addEventListener('pointerdown', (ev) => {
@@ -366,7 +418,7 @@ export class SideBars {
       const down = ev.key === 'ArrowDown' ? STEP_PX : ev.key === 'ArrowUp' ? -STEP_PX : 0;
       if (!down) return;
       ev.preventDefault();
-      set((this.#places[`${side}-top`].root.offsetHeight + down) / room(), true);
+      set((top.offsetHeight + down) / room(), true);
     });
   }
 

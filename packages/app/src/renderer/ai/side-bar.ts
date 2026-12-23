@@ -45,6 +45,8 @@ const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 /** How long a Copy button says Copied. */
 const COPIED_MS = 1500;
 
+const sizeOf = (el: Element): string => `${el.clientWidth} × ${el.clientHeight}`;
+
 /** An exchange on screen. */
 interface Drawn {
   pieces: Piece[];
@@ -161,6 +163,8 @@ export class AiSideBar {
   #frame = 0;
   /** The conversation is at its end, and stays there as it grows. */
   #follow = true;
+  /** The transcript's size when the observer last saw it. */
+  #size = '';
   /** The model menu, while it is open. */
   #menu: { element: HTMLElement; groups: Map<AiBackendId, HTMLElement> } | null = null;
 
@@ -186,7 +190,10 @@ export class AiSideBar {
     this.#emptySettings = button({ class: 'ai-button', 'data-testid': 'ai-empty-settings', onclick: () => deps.openSettings() }, 'Settings…');
     this.#empty = h('div', { class: 'ai-empty', 'data-testid': 'ai-empty' }, this.#emptyText, this.#emptySettings);
     this.#transcript = h('div', { class: 'ai-transcript', role: 'region', 'aria-label': 'Conversation', tabindex: 0, 'data-testid': 'ai-transcript' }, this.#empty, this.#list);
-    this.#transcript.addEventListener('scroll', () => (this.#follow = atEnd(this.#transcript)));
+    this.#transcript.addEventListener('scroll', () => {
+      // (a scroll that comes with a new size is the layout's, not the reader's: the observer sees to it)
+      if (sizeOf(this.#transcript) === this.#size) this.#follow = atEnd(this.#transcript);
+    });
 
     this.#apa7 = button(
       { class: 'ai-switch', role: 'switch', title: 'Follow APA Style, 7th edition', 'data-testid': 'ai-apa7', onclick: () => this.#toggleApa7() },
@@ -201,8 +208,12 @@ export class AiSideBar {
     this.element = h('aside', { class: 'ai-side-bar', 'aria-label': 'AI side bar', 'data-testid': 'ai-side-bar' }, head, this.#transcript, foot, this.#announcer, this.#popover.element);
     this.element.addEventListener('keydown', (e) => this.#key(e));
     this.#unsubscribe = deps.onEvent((event) => this.#conversation.receive(event));
-    // the input grows, or the window shrinks: the end stays in view
-    this.#resized = new ResizeObserver(() => this.#keepAtEnd());
+    // the input grows, or the window or the side bar changes: the end stays in view
+    this.#resized = new ResizeObserver(() => {
+      this.#size = sizeOf(this.#transcript);
+      if (this.#transcript.clientHeight > 0 && atEnd(this.#transcript)) this.#follow = true;
+      this.#keepAtEnd();
+    });
     this.#resized.observe(this.#transcript);
     this.settingsChanged();
     this.placeChanged();

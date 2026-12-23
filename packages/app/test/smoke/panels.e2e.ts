@@ -57,6 +57,8 @@ const FIRST = {
   aiBarWidth: 340,
   sidebarSplit: 0.5,
   rightSidebarSplit: 0.5,
+  split: 0.5,
+  swapped: false,
 };
 
 // ---------------------------------------------------------------- the model server
@@ -254,6 +256,36 @@ async function drag(p: Page, panel: string, place: Place): Promise<void> {
 }
 
 const marked = (p: Page): Promise<string[]> => p.locator('.panel-target.over').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset['testid']!));
+
+/** 'ok' when an element is wholly in the window and the pointer finds it at its top and at its bottom. */
+const reach = (p: Page, testId: string): Promise<string> =>
+  p.evaluate((id) => {
+    const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    if (!el?.checkVisibility()) return 'not shown';
+    const r = el.getBoundingClientRect();
+    if (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) return `outside the window: ${Math.round(r.left)}..${Math.round(r.right)} x ${Math.round(r.top)}..${Math.round(r.bottom)}`;
+    for (const y of [r.top + 1.5, r.bottom - 1.5]) {
+      const at = document.elementFromPoint(r.left + r.width / 2, y);
+      if (!at || !el.contains(at)) return `covered by ${at?.closest('[data-testid]')?.getAttribute('data-testid') ?? at?.className ?? 'nothing'}`;
+    }
+    return 'ok';
+  }, testId);
+
+async function reachable(p: Page, testIds: string[], why: string): Promise<void> {
+  const got: Record<string, string> = {};
+  for (const id of testIds) got[id] = await reach(p, id);
+  assert.deepEqual(got, Object.fromEntries(testIds.map((id) => [id, 'ok'])), why);
+}
+
+/** Drag an edge or a divider by `dx`, `dy`, then wait `after` ms. */
+async function pull(p: Page, testId: string, dx: number, dy: number, after = 200): Promise<void> {
+  const at = await centre(p.getByTestId(testId));
+  await p.mouse.move(at.x, at.y);
+  await p.mouse.down();
+  await p.mouse.move(at.x + dx, at.y + dy, { steps: 8 });
+  await p.mouse.up();
+  await sleep(after);
+}
 
 const scrollTop = (p: Page, testId: string): Promise<number> => p.getByTestId(testId).evaluate((el) => el.scrollTop);
 const scrollTo = async (p: Page, testId: string, top: number): Promise<void> => {
@@ -758,6 +790,219 @@ describe('the side bars’ panels', () => {
     await resize(a, 1200, 800);
   });
 
+  /** AI in one place of the right side bar and the Outline in the other. */
+  const aiAndOutline = async (ai: 'right-top' | 'right-bottom'): Promise<void> => {
+    const other = ai === 'right-top' ? 'right-bottom' : 'right-top';
+    await reset();
+    await a.clickMenu('toggle-ai-bar');
+    await move(a, 'outline', other);
+    await move(a, 'ai', ai);
+    await shows(a.page, { 'left-top': 'files* problems search notes', [ai]: 'ai*', [other]: 'outline*' }, `AI ${ai}`);
+  };
+  const RIGHT = ['side-divider-right', 'sidebar-tab-outline', 'sidebar-tab-ai', 'ai-input', 'ai-send'];
+  /** The top place's share of the right side bar's two, as it is shown. */
+  const shownShare = async (): Promise<number> => {
+    const top = (await box(a.page.getByTestId('side-place-right-top'))).height;
+    return top / (top + (await box(a.page.getByTestId('side-place-right-bottom'))).height);
+  };
+
+  it('keeps the divider, both tab rows and AI’s input and Send within reach wherever the divider is pulled', async () => {
+    for (const [w, h] of [[1400, 850], [900, 500]] as const) {
+      await resize(a, w, h);
+      for (const [ai, dy] of [['right-top', -2000], ['right-bottom', 2000]] as const) {
+        await aiAndOutline(ai);
+        await pull(a.page, 'side-divider-right', 0, dy);
+        await reachable(a.page, RIGHT, `${w} × ${h}, AI ${ai}, the divider pulled to AI’s end`);
+        await waitUntil('the share saved is the one shown', async () => Math.abs((await saved(userData))['rightSidebarSplit'] - (await shownShare())) < 0.002, 5000).catch(async () =>
+          assert.equal((await saved(userData))['rightSidebarSplit'], await shownShare(), `${w} × ${h}, AI ${ai}: the share saved`),
+        );
+        await a.page.getByTestId('side-divider-right').dblclick();
+        await reachable(a.page, RIGHT, 'after a double click');
+      }
+    }
+    // in the left side bar, narrow, with a long message typed: the input gives way, not Send
+    const p = a.page;
+    await reset();
+    await a.clickMenu('toggle-ai-bar');
+    for (const panel of ['outline', 'problems', 'search', 'notes', 'ai']) await move(a, panel, 'left-bottom');
+    await shows(p, { 'left-top': 'files*', 'left-bottom': 'outline problems search notes ai*' }, 'five below');
+    await p.getByTestId('ai-input').fill(Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long message.`).join('\n'));
+    await pull(p, 'side-divider-left', 0, 2000);
+    await reachable(p, ['side-divider-left', 'sidebar-tab-files', 'sidebar-tab-ai', 'ai-input', 'ai-send'], '900 × 500, narrow, a long message');
+    await p.getByTestId('ai-input').fill('');
+    await resize(a, 1200, 800);
+  });
+
+  it('shows a share saved earlier that is not possible as the nearest possible one', async () => {
+    await resize(a, 1400, 850);
+    await aiAndOutline('right-top');
+    await setUi(a.page, { rightSidebarSplit: 0.121 });
+    await a.close();
+    a = await launch(userData);
+    await resize(a, 1400, 850);
+    await openProject(a, project);
+    await shows(a.page, { 'left-top': 'files* problems search notes', 'right-top': 'ai*', 'right-bottom': 'outline*' }, 'after the start');
+    await reachable(a.page, RIGHT, 'a start with the saved share 0.121');
+    assert.ok((await shownShare()) > 0.2, `not the 0.121 saved: ${await shownShare()}`);
+    await resize(a, 1200, 800);
+  });
+
+  it('keeps the end of the conversation in view, or what was being read, as AI is moved or changes its size', async () => {
+    await resize(a, 1400, 850);
+    await reset();
+    const p = a.page;
+    await a.clickMenu('toggle-ai-bar');
+    await p.getByTestId('ai-new').click();
+    let out = null as ServerResponse | null;
+    let n = 40;
+    const paragraph = (i: number): string => `Paragraph ${i} of the answer about the two studies of trust and its repair.`;
+    replies.push((res) => {
+      out = res;
+      res.write(chunk({ content: Array.from({ length: n }, (_, i) => paragraph(i + 1)).join('\n\n') }));
+    });
+    const transcript = p.getByTestId('ai-transcript');
+    const arrived = (i: number): Promise<void> => waitUntil(`paragraph ${i}`, async () => (await transcript.textContent())!.includes(`Paragraph ${i} of`), 10_000);
+    const atTheEnd = async (why: string): Promise<void> => {
+      let below = -1;
+      await waitUntil(why, async () => (below = await transcript.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))) <= 4, 3000).catch(() => assert.fail(`${why}: ${below} px below the view`));
+    };
+    /** One more paragraph arrives, and the view follows it. */
+    const more = async (why: string): Promise<void> => {
+      out!.write(chunk({ content: `\n\n${paragraph(++n)}` }));
+      await arrived(n);
+      await atTheEnd(why);
+    };
+    await p.getByTestId('ai-input').fill('Please explain.');
+    await p.getByTestId('ai-input').press('Enter');
+    await arrived(n);
+    await atTheEnd('the answer arriving');
+
+    // while the answer arrives: to a narrower place, to a lower one
+    await move(a, 'ai', 'left-top');
+    await sleep(400);
+    await more('moved to a narrower place while answering');
+    await move(a, 'outline', 'right-top');
+    await move(a, 'ai', 'right-bottom');
+    await sleep(400);
+    await more('moved to a lower place while answering');
+    await move(a, 'ai', 'right-top');
+    await move(a, 'outline', 'left-top');
+    await sleep(400);
+    await more('moved back while answering');
+    // the answer grows while AI cannot be seen: behind another tab, then switched off
+    await move(a, 'ai', 'left-top');
+    for (const [what, hide, show] of [
+      ['behind another tab', () => p.getByTestId('sidebar-tab-files').click(), () => p.getByTestId('sidebar-tab-ai').click()],
+      ['switched off', () => a.clickMenu('toggle-ai-bar'), () => a.clickMenu('toggle-ai-bar')],
+      ['with its side bar hidden', () => a.clickMenu('toggle-sidebar'), () => a.clickMenu('toggle-sidebar')],
+    ] as const) {
+      await hide();
+      await waitUntil(`${what}: not seen`, async () => !(await p.getByTestId('ai-transcript').isVisible()), 5000);
+      for (let i = 0; i < 8; i++) out!.write(chunk({ content: `\n\n${paragraph(++n)}` }));
+      await arrived(n);
+      await show();
+      await atTheEnd(`${what}, then shown again`);
+      await more(`${what}: followed on`);
+    }
+    await move(a, 'ai', 'right-top');
+    await sleep(400);
+    out!.write(chunk({}, 'stop'));
+    out!.end('data: [DONE]\n\n');
+    await waitUntil('the answer ended', async () => (await p.getByTestId('ai-send').textContent()) === 'Send', 10_000);
+
+    // the finished answer
+    for (const [what, moves] of [
+      ['to a narrower place', [['ai', 'left-top']]],
+      ['back', [['ai', 'right-top']]],
+      ['to a lower place', [['outline', 'right-top'], ['ai', 'right-bottom']]],
+    ] as const) {
+      for (const [panel, place] of moves) await move(a, panel, place);
+      await sleep(400);
+      await atTheEnd(`finished, moved ${what}`);
+    }
+    // the divider, then the side bar's edge
+    await pull(p, 'side-divider-right', 0, 120);
+    await atTheEnd('the divider pulled down');
+    await move(a, 'ai', 'right-top');
+    await move(a, 'outline', 'left-top');
+    await sleep(400);
+    await pull(p, 'ai-edge', 90, 0);
+    await atTheEnd('the side bar made narrower');
+    await pull(p, 'ai-edge', -90, 0);
+    await atTheEnd('and wider again');
+
+    // reading further up: the paragraph at the top of the view stays there
+    await transcript.evaluate((el) => (el.scrollTop = Math.round(el.scrollHeight * 0.4)));
+    await sleep(300);
+    const atTop = (): Promise<{ i: number; offset: number }> =>
+      transcript.evaluate((el) => {
+        const top = el.getBoundingClientRect().top;
+        const all = [...el.querySelectorAll('.ai-text p')];
+        const i = all.findIndex((x) => x.getBoundingClientRect().bottom > top + 4);
+        return { i, offset: Math.round(all[i]!.getBoundingClientRect().top - top) };
+      });
+    const reading = await atTop();
+    assert.ok(reading.i > 5 && reading.i < n - 10, `reading in the middle: ${JSON.stringify(reading)}`);
+    for (const [what, act] of [
+      ['moved to a narrower place', () => move(a, 'ai', 'left-top')],
+      ['moved to a place lower and narrower', () => move(a, 'ai', 'left-bottom')],
+      ['moved back', () => move(a, 'ai', 'right-top')],
+      ['the side bar made narrower', () => pull(p, 'ai-edge', 90, 0)],
+      ['hidden and shown', async () => { await a.clickMenu('toggle-right-sidebar'); await a.clickMenu('toggle-right-sidebar'); }],
+      ['switched off and on', async () => { await a.clickMenu('toggle-ai-bar'); await a.clickMenu('toggle-ai-bar'); }],
+    ] as const) {
+      await act();
+      await sleep(400);
+      const now = await atTop();
+      assert.ok(now.i === reading.i && Math.abs(now.offset - reading.offset) <= 30, `${what}: ${JSON.stringify(reading)} was at the top, now ${JSON.stringify(now)}`);
+    }
+    await p.getByTestId('ai-edge').dblclick();
+    await resize(a, 1200, 800);
+  });
+
+  it('keeps the pane divider and Swap Panes through a tab click or Toggle Left Side Bar right after', async () => {
+    await resize(a, 1200, 800);
+    const p = a.page;
+    const shown = (): Promise<[number, boolean]> => p.evaluate(() => [parseFloat(document.querySelector<HTMLElement>('.editor-pane')!.style.flexBasis), document.querySelector('.panes')!.classList.contains('swapped')]);
+    const WAYS: Array<[string, () => Promise<unknown>]> = [
+      ['the divider dragged', () => pull(p, 'splitter', 150, 0, 0)],
+      ['the arrow keys on the divider', async () => { await p.getByTestId('splitter').focus(); for (let i = 0; i < 5; i++) await p.keyboard.press('ArrowRight'); }],
+      ['Fit Editor', async () => { await a.clickMenu('cmd:view.fit-editor'); await waitUntil('fitted', async () => (await shown())[0] !== 30, 10_000); }],
+      ['Swap Panes', async () => { await a.clickMenu('swap-panes'); await waitUntil('swapped', async () => (await shown())[1], 5000); }],
+    ];
+    for (const [what, act] of WAYS) {
+      for (const next of ['a tab click', 'Toggle Left Side Bar'] as const) {
+        const why = `${what}, then ${next}`;
+        await reset();
+        await setUi(p, { split: 0.3 });
+        await waitUntil('the start', async () => String(await shown()) === '30,false', 5000);
+        await act();
+        if (next === 'a tab click') await p.getByTestId('sidebar-tab-outline').click({ delay: 0 });
+        else await a.clickMenu('toggle-sidebar');
+        await sleep(700);
+        const [basis, swapped] = await shown();
+        if (what === 'Swap Panes') assert.equal(swapped, true, `${why}: still swapped on screen`);
+        else assert.notEqual(basis, 30, `${why}: the divider where it was put`);
+        const ui = await saved(userData);
+        assert.ok(Math.abs(ui['split'] * 100 - basis) < 0.01 && ui['swapped'] === swapped, `${why}: saved as shown (${ui['split']}, ${ui['swapped']}; shown ${basis}%, ${swapped})`);
+        if (next === 'a tab click') assert.deepEqual([ui['sidebarTab'], await p.getByTestId('sidebar-tab-outline').getAttribute('aria-selected')], ['outline', 'true'], why);
+        else assert.deepEqual([ui['sidebar'], await p.getByTestId('sidebar').isVisible()], [false, false], why);
+      }
+    }
+  });
+
+  it('keeps the right side bar inside a narrow window with AI on the left', async () => {
+    await reset();
+    await a.clickMenu('toggle-ai-bar');
+    await move(a, 'ai', 'left-top');
+    await move(a, 'outline', 'right-top');
+    await resize(a, 735, 600);
+    const right = await box(a.page.getByTestId('right-sidebar'));
+    assert.ok(right.x + right.width <= 735.5, `the right side bar ends at ${right.x + right.width}`);
+    await reachable(a.page, ['sidebar-edge', 'ai-edge', 'sidebar-tab-ai', 'sidebar-tab-outline', 'ai-input', 'ai-send'], '735 wide');
+    await resize(a, 1200, 800);
+  });
+
   it('keeps the arrangement in a second window, after a restart, and in settings.json', async () => {
     await reset();
     let p = a.page;
@@ -810,15 +1055,17 @@ describe('the side bars’ panels', () => {
       let log = '';
       b.app.process().stderr?.on('data', (d: Buffer) => (log += d.toString()));
       b.app.on('console', (m) => (log += `${m.text()}\n`));
-      // the control: a wrong value is told, so the listening works
+      // what the new version saved, read by the old one (again, now that it is listened to): not a word
+      await writeFile(path.join(old, 'settings.json'), `${text}\n`);
+      await sleep(1500);
+      assert.equal(log.includes('settings'), false, `the old version says nothing of the new keys:\n${log}`);
+      // the control, after it: a wrong value is told, so the listening works
       const wrong = JSON.parse(text) as { ui: Record<string, unknown> };
       wrong.ui['sidebarTab'] = 'no-such-tab';
       await writeFile(path.join(old, 'settings.json'), JSON.stringify(wrong));
       await waitUntil('the old version telling of a wrong value', () => log.includes('invalid setting ignored: ui.sidebarTab'), 10_000);
-      log = '';
       await writeFile(path.join(old, 'settings.json'), text);
       await sleep(1500);
-      assert.equal(log.includes('settings'), false, `the old version says nothing of the new keys:\n${log}`);
       // it shows its own side bar, and keeps what is new to it when it writes
       await openProject(b, project);
       await b.page.getByTestId('sidebar-problems').waitFor();

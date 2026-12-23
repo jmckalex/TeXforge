@@ -154,10 +154,9 @@ export class Shell {
   #readOnlyTold = false;
   /** File → Open TeX Installation File…'s field (tex-file-picker.ts). */
   #texFilePicker: TexFilePicker | null = null;
-  #settingsTimer: ReturnType<typeof setTimeout> | null = null;
   /** This window's saves of `ui` still on their way to main (#setUi). */
   #uiWrites = 0;
-  /** `ui` changed here and not yet saved: a side bar's edge or divider being dragged. */
+  /** `ui` changed here and not yet saved: an edge or a divider being dragged. */
   #uiUnsaved: Partial<RendererSettings['ui']> = {};
   #nextId = FIRST_SHELL_ID;
   #exports = new Map<number, { to: string; started: number }>();
@@ -516,10 +515,10 @@ export class Shell {
     });
   }
 
-  /** The AI side bar's choice of model: in force at once, and saved (with a `ui` change still to be saved). */
+  /** The AI side bar's choice of model: in force at once, and saved. */
   #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel'>>): void {
     this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, ...ai } };
-    void this.#api.settings.set({ ai, ...(this.#settingsTimer ? { ui: this.#settings.ui } : {}) });
+    void this.#api.settings.set({ ai });
   }
 
   /** View → AI Side Bar: switched on and shown, the cursor in its input; or off, when it is in front. */
@@ -546,7 +545,7 @@ export class Shell {
     this.#uiWrites++;
     const done = (s?: RendererSettings): void => {
       if (--this.#uiWrites > 0 || !s) return;
-      this.#settings = { ...this.#settings, ui: s.ui };
+      this.#settings = { ...this.#settings, ui: { ...s.ui, ...this.#uiUnsaved } };
       this.#applyLayout();
     };
     void this.#api.settings.set({ ui: changed }).then(done, () => done());
@@ -570,8 +569,8 @@ export class Shell {
   /** Settings apply at once (docs/11 §4): at start, from another window, or settings.json edited by hand. */
   #applySettings(s: RendererSettings): void {
     const before = this.#settings;
-    // (while a change of `ui` is on its way to main, what main sends may be older than it)
-    this.#settings = this.#uiWrites > 0 ? { ...s, ui: before.ui } : s;
+    // (main's `ui` may be older than a change of this window's: one on its way, or a drag not yet saved)
+    this.#settings = { ...s, ui: this.#uiWrites > 0 ? before.ui : { ...s.ui, ...this.#uiUnsaved } };
     this.#extras?.applySettings(s);
     this.#editor.setFontSize(s.editor.fontSize);
     this.#editor.setFontFamily(s.editor.fontFamily);
@@ -627,11 +626,7 @@ export class Shell {
       await this.#api.window.changeWidth(change);
       await frames(3);
     }
-    if (beside) {
-      this.#settings.ui.split = Math.min(0.85, Math.max(0.15, need / panes()));
-      this.#applyLayout();
-      this.#saveSettings({ ui: this.#settings.ui });
-    }
+    if (beside) this.#setUi({ split: Math.min(0.85, Math.max(0.15, need / panes())) }, true);
     await frames(2);
     if ((this.#editor.fit?.()?.delta ?? 0) > 4) this.#status.flash(`The window is too narrow for ${found.column} columns at this text size.`);
   }
@@ -646,6 +641,7 @@ export class Shell {
 
   #wireSplitter(splitter: HTMLElement): void {
     let dragging = false;
+    const split = (f: number): number => Math.min(0.85, Math.max(0.15, f));
     splitter.addEventListener('pointerdown', (ev) => {
       dragging = true;
       splitter.setPointerCapture(ev.pointerId);
@@ -654,16 +650,14 @@ export class Shell {
     splitter.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
       const r = this.#panes.getBoundingClientRect();
-      let f = (ev.clientX - r.left) / r.width;
-      if (this.#settings.ui.swapped) f = 1 - f;
-      this.#settings.ui.split = Math.min(0.85, Math.max(0.15, f));
-      this.#applyLayout();
+      const f = (ev.clientX - r.left) / r.width;
+      this.#setUi({ split: split(this.#settings.ui.swapped ? 1 - f : f) }, false);
     });
     const end = (): void => {
       if (!dragging) return;
       dragging = false;
       this.#app.classList.remove('resizing');
-      this.#saveSettings({ ui: this.#settings.ui });
+      this.#setUi({}, true);
     };
     splitter.addEventListener('pointerup', end);
     splitter.addEventListener('pointercancel', end);
@@ -671,19 +665,8 @@ export class Shell {
       const step = ev.key === 'ArrowLeft' ? -0.02 : ev.key === 'ArrowRight' ? 0.02 : 0;
       if (!step) return;
       const dir = this.#settings.ui.swapped ? -1 : 1;
-      this.#settings.ui.split = Math.min(0.85, Math.max(0.15, this.#settings.ui.split + step * dir));
-      this.#applyLayout();
-      this.#saveSettings({ ui: this.#settings.ui });
+      this.#setUi({ split: split(this.#settings.ui.split + step * dir) }, true);
     });
-  }
-
-  #saveSettings(patch: Partial<RendererSettings>): void {
-    this.#settings = { ...this.#settings, ...patch };
-    if (this.#settingsTimer) clearTimeout(this.#settingsTimer);
-    this.#settingsTimer = setTimeout(() => {
-      this.#settingsTimer = null;
-      void this.#api.settings.set({ ui: this.#settings.ui });
-    }, 300);
   }
 
   async #showWelcome(): Promise<void> {
@@ -2215,8 +2198,7 @@ export class Shell {
         this.#toggleAiBar();
         break;
       case 'swap-panes':
-        this.#saveSettings({ ui: { ...this.#settings.ui, swapped: !this.#settings.ui.swapped } });
-        this.#applyLayout();
+        this.#setUi({ swapped: !this.#settings.ui.swapped }, true);
         break;
       case 'show-files':
       case 'show-outline':

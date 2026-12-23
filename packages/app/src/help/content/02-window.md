@@ -31,7 +31,7 @@ There are three ways to move a panel:
 
 The panel moved comes to the front of its new place, and that side bar opens. Moving the AI panel while it is off switches it on. *Put All Panels Back*, at the end of both menus, puts all six where they were at first.
 
-The divider between a side bar’s two places can be dragged; a double click on it gives each half of the height, and while it has the keyboard focus the arrow keys move it. Each place keeps at least 100 pixels. The arrangement is saved, the same in every window and after a restart.
+The divider between a side bar’s two places can be dragged; a double click on it gives each half of the height, and while it has the keyboard focus the arrow keys move it. Each place keeps at least 100 pixels, one with the AI panel in front at least 210. The arrangement is saved, the same in every window and after a restart.
 
 ## The editor and its toolbar {#the-editor-pane}
 

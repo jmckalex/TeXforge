@@ -58,7 +58,10 @@
 /* ---------------------------------------------------------------- the model */
 
 .ai-head {
-  flex: none;
+  /* gives way, cut off at its own edge, before the input and Send would */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
   padding: 6px 8px;
   border-bottom: 1px solid var(--line);
   font-size: 12px;
@@ -347,13 +350,14 @@
   gap: 6px;
 }
 
-/* as tall as its text, up to eight lines */
+/* as tall as its text, up to eight lines; in a low panel fewer, so that Send stays in view
+   (--ai-height: the panel's height, side-bars.ts) */
 .ai-input {
   flex: 1;
   min-width: 0;
   field-sizing: content;
   min-height: calc(1lh + 10px);
-  max-height: calc(8lh + 10px);
+  max-height: min(calc(8lh + 10px), max(calc(1lh + 10px), var(--ai-height, 100vh) - 170px));
   margin: 0;
   padding: 4px 6px;
   resize: none;

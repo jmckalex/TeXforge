@@ -1000,9 +1000,12 @@ the top of the right one, each row with its tabs.
 - **The frame** (`renderer/side-bars.ts`): two side bars, their places, edges
   and dividers. The panels' elements are moved, never made again, and the
   scroll places, the keyboard and a selection in a field are put back after a
-  move or once a hidden panel is seen again; a name being typed in the file
-  list is not taken as given by the move (`Sidebar.keeping`). `Sidebar` owns
-  what is in five of the panels, the AI dock puts its bar in the sixth.
+  move or once a hidden panel is seen again; a scroll place as *at the end*
+  or as the element at the top of the view, since the panel may be narrower
+  or lower now (so an answer arriving stays followed, and what was being read
+  stays in view). A name being typed in the file list is not taken as given
+  by the move (`Sidebar.keeping`). `Sidebar` owns what is in five of the
+  panels, the AI dock puts its bar in the sixth.
 - **Moving.** A right click on a tab (a native menu, `main/panel-menu.ts`);
   dragging a tab (pointer events, after 5 px; the four places are drawn as
   targets; Esc or a release elsewhere changes nothing; not the browser's drag
@@ -1022,11 +1025,16 @@ the top of the right one, each row with its tabs.
 - **Sizes.** Each side bar's edge by the panes is dragged, moved by 10 px with
   ← and →, and gives the usual width on a double click; never more than half
   the window. The divider between two places likewise (↑ and ↓; a double
-  click gives half each); each place keeps 100 px, and in a lower side bar
-  the two share the height.
-- **Saving.** The window sends only the `ui` keys that changed, and keeps its
-  own `ui` while such a change is on its way to main; the store does not take
-  the file of an earlier write of its own for an edit by hand (`reload`).
+  click gives half each); each place keeps 100 px, the one with the AI panel
+  in front 210 px, and in a lower side bar the two share the height. What a
+  place cannot hold is cut off at its own edge; the AI bar's input takes fewer
+  lines in a low panel, so that Send stays in view. The share saved is the one
+  shown.
+- **Saving.** The window sends only the `ui` keys that changed, at once (the
+  splitter and Swap Panes too; an edge or a divider being dragged once it is
+  let go), and keeps its own `ui` while such a change is on its way to main;
+  the store does not take the file of an earlier write of its own for an edit
+  by hand (`reload`).
 - Tests: `panels.test.ts`, `panels-menu.test.ts`; e2e `panels` (`npm run
   e2e:panels`; with `TEXFORGE_PANEL_OLD_APP=<app folder of an earlier build>`
   also that the earlier version starts with the settings written, and with
