@@ -33,7 +33,7 @@ const never = () => setInterval(() => undefined, 1000);
 const quit = (code) => process.stdout.write('', () => process.exit(code));
 
 process.stdout.on('error', () => process.exit(0));
-note({ args, cwd: process.cwd(), marker: env.FAKE_CLAUDE_MARKER });
+note({ args, cwd: process.cwd(), marker: env.FAKE_CLAUDE_MARKER, memoryOff: [env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, env.CLAUDE_CODE_DISABLE_AUTO_MEMORY] });
 
 // ---------------------------------------------------------------------------- --help
 

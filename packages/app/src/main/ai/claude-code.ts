@@ -1,10 +1,11 @@
 /**
  * The Claude Code backend of the AI side bar (docs/24-ai-side-bar.md). It runs the installed,
  * unmodified `claude` program: one process for each conversation, started at its first message in
- * an empty folder of TeXforge's own, so that no project file can configure it. One JSON line goes
- * in for each message and the answer comes out as lines (claude-stream.ts). TeXforge's five tools,
- * on a private socket (live-mcp.ts), are the only tools it has. Signing in happens in Terminal,
- * through Claude Code's own sign-in: nothing here reads, stores or passes on a Claude token.
+ * an empty folder of TeXforge's own, so that no project file can configure it, and without the
+ * user's own instruction files. One JSON line goes in for each message and the answer comes out
+ * as lines (claude-stream.ts). TeXforge's five tools, on a private socket (live-mcp.ts), are the
+ * only tools it has. Signing in happens in Terminal, through Claude Code's own sign-in: nothing
+ * here reads, stores or passes on a Claude token.
  */
 import { spawn as nodeSpawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,6 +27,14 @@ const MODELS: readonly AiModel[] = [
   { id: 'opus', label: 'Opus' },
   { id: 'sonnet', label: 'Sonnet' },
 ];
+
+/**
+ * Added to the environment of a conversation's process. The user's CLAUDE.md files and Claude
+ * Code's auto memory are written for other work, and both kinds of model are to get the same
+ * prompt. An AGENTS.md is read from the folder the program runs in and those above it, so those
+ * are kept out by where workDir lies.
+ */
+const WITHOUT_INSTRUCTIONS = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
 
 /** The longest each check of the program may take. */
 const CHECK_MS = 10_000;
@@ -354,7 +363,10 @@ interface Conversation {
 export function createClaudeBackend(o: {
   /** What starts TeXforge as the MCP server that passes lines to a socket: `--connect <socket>` is added. */
   relay: { command: string; args: string[]; env: Record<string, string> };
-  /** An empty folder of TeXforge's own, in which the program runs. */
+  /**
+   * An empty folder of TeXforge's own, in which the program runs. Main passes one in the user's
+   * temporary folder, so that none of the user's instruction files lies above it.
+   */
   workDir: string;
   version: string;
   config: () => { path: string; model: string };
@@ -441,7 +453,7 @@ export function createClaudeBackend(o: {
         alwaysLoad: true, // the first turn waits until the tools are there
       };
       const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, model });
-      session = new Session(start(program, args, { cwd: o.workDir, env }), live, model);
+      session = new Session(start(program, args, { cwd: o.workDir, env: { ...env, ...WITHOUT_INSTRUCTIONS } }), live, model);
       return session;
     } catch (e) {
       live.close();

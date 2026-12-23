@@ -31,6 +31,13 @@ AI assistant (MCP)" (`packages/app/src/help/content/13-ai-assistant.md`).
   `CodeResources`, answers `initialize` and nothing else on stdout, exits 0 when its input
   closes) and `test:packaging` (staged; runs the app's binary with `TEXFORGE_MCP=1` and its
   arguments, through a link too, with `ELECTRON_RUN_AS_NODE` removed).
+- With `TEXFORGE_MCP=1` and `--connect <socket>` (an absolute path) the process is no server but a
+  relay for the AI side bar: `startMcpMode` keeps it unseen as above, loads no `out/mcp.mjs`,
+  reads neither the settings folder nor the data folder, and only passes lines between its
+  standard streams and that Unix socket. Claude Code starts it so, from the MCP configuration
+  `main/ai/claude-code.ts` gives it; at the other end the open TeXforge offers the side bar's
+  five tools (`main/ai/live-mcp.ts`, `shared/ai-tools.ts`). It quits when either side closes.
+  Checked by `packages/app/test/ai-live-mcp.test.ts`, Electron mocked.
 
 ## 2. The protocol (`mcp/jsonrpc.ts`, `mcp/server.ts`)
 
@@ -126,7 +133,7 @@ listener of any kind is added; the switches give nothing that `open -a TeXforge 
 
 ## 5. Security
 
-- Standard streams only: no socket, no port, no listener.
+- Standard streams only: no socket, no port, no listener (the relay of §1 is not the server).
 - One project root; paths confined by real path; TeX installation files by name only.
 - No tool writes, deletes or renames a file, edits or saves a buffer, closes a tab, or changes
   a setting or permission. The project's permissions apply as in the window; what a document
@@ -194,3 +201,9 @@ needs a channel into the running app, and with it:
    `edit` and `save` only if the user's consent covers them.
 
 Until then the user is told (help, `list_tabs`) that unsaved text is not seen.
+
+The `--connect` relay of §1 is not this channel: it serves only the Claude Code that the AI side
+bar starts itself, each of those processes with a new socket of its own (in a folder of mode 0700
+under the temporary folder, one connection, then no listener) and the side bar's five tools. It
+has no setting, consent dialog, indicator or peer check (points 1 to 3), and an assistant started
+elsewhere is not given it.

@@ -117,6 +117,7 @@ interface Note {
   args?: string[];
   cwd?: string;
   marker?: string;
+  memoryOff?: Array<string | null>;
   message?: { message: { content: Array<{ text: string }> } };
   server?: unknown;
   signal?: string;
@@ -393,7 +394,6 @@ unix('an answer', () => {
       '--system-prompt', SYSTEM_PROMPT,
     ]);
     expect(session!.options.cwd).toBe(t.workDir);
-    expect(session!.options.env).toBe(t.env);
     const notes = t.notes();
     expect(notes.find((n) => n.args?.includes('-p'))).toMatchObject({ cwd: fs.realpathSync(t.workDir), marker: 'handed on' });
     // alwaysLoad: with input as stream-json, this is what makes the first turn wait for the tools
@@ -401,6 +401,17 @@ unix('an answer', () => {
     expect(path.basename(path.dirname(socketOf(session!.args)))).toMatch(/^texforge-ai-/);
     expect(notes.find((n) => n.tools)!.tools).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
     expect(notes.find((n) => n.message)!.message).toEqual({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message('Hello?') }] }, parent_tool_use_id: null });
+  });
+
+  test("the user's instruction files and auto memory are off; the rest of the environment arrives as it is", async () => {
+    const t = setup({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }); // a user who has auto memory forced on
+    const before = { ...t.env };
+    await t.backend.run(turn('Hi'));
+    expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
+    expect(t.notes().find((n) => n.args?.includes('-p'))!.memoryOff).toEqual(['1', '1']);
+    // a check is no conversation and gets it unchanged, as TeXforge's own environment stays
+    for (const s of t.started) if (!s.args.includes('-p')) expect(s.options.env).toBe(t.env);
+    expect(t.env).toEqual(before);
   });
 
   test("the turn's model is named, else the one of Settings", async () => {
