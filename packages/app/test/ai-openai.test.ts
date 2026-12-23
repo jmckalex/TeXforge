@@ -1,0 +1,617 @@
+/**
+ * The client for OpenAI-compatible servers (main/ai/openai.ts), against a small server in this
+ * file that answers as such servers do, oMLX's /v1/models/status among it.
+ */
+
+import http, { type IncomingHttpHeaders, type ServerResponse } from 'node:http';
+import net, { type AddressInfo } from 'node:net';
+
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+
+import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
+import { createOpenAiBackend } from '../src/main/ai/openai.ts';
+import { SYSTEM_PROMPT } from '../src/main/ai/prompt.ts';
+import { AI_TOOLS } from '../src/shared/ai-tools.ts';
+import type { AiToolName } from '../src/shared/ai-api.ts';
+import { checkSchema } from '../src/mcp/schema.ts';
+
+// ------------------------------------------------------------------ the server
+
+interface Received {
+  method: string;
+  url: string;
+  headers: IncomingHttpHeaders;
+  // the request's JSON body
+  body: any;
+}
+type Answer = (res: ServerResponse, request: Received) => void;
+
+let server: http.Server;
+let address = '';
+let received: Received[] = [];
+/** The next requests' answers, in order; `otherwise` when there are none left. */
+let answers: Answer[] = [];
+let otherwise: Answer;
+
+beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const request = { method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: text ? JSON.parse(text) : undefined };
+      received.push(request);
+      (answers.shift() ?? otherwise)(res, request);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
+beforeEach(() => {
+  received = [];
+  answers = [];
+  otherwise = json(500, { error: { message: 'an unexpected request' } });
+});
+
+const events = (...data: unknown[]): string => data.map((d) => `data: ${typeof d === 'string' ? d : JSON.stringify(d)}\n\n`).join('');
+const delta = (d: object, finish: string | null = null): object => ({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta: d, finish_reason: finish }] });
+const open = (res: ServerResponse): void => void res.writeHead(200, { 'content-type': 'text/event-stream' });
+/** A complete streamed answer. */
+const reply = (...chunks: object[]): Answer => (res) => {
+  open(res);
+  res.end(events(...chunks, '[DONE]'));
+};
+const says = (content: string): Answer => reply(delta({ content }), delta({}, 'stop'));
+const call = (name: string, args: string, id = 'call_1', index = 0): object => delta({ tool_calls: [{ index, id, type: 'function', function: { name, arguments: args } }] });
+const calls = (...deltas: object[]): Answer => reply(...deltas, delta({}, 'tool_calls'));
+const json = (status: number, body: unknown, headers: Record<string, string> = {}): Answer => (res) => {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+};
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+/** An answer that sends `text` and then stays open; `closed` settles when the connection goes. */
+function hangs(text = 'Partial'): { answer: Answer; closed: Promise<void> } {
+  const closed = deferred();
+  return {
+    closed: closed.promise,
+    answer: (res) => {
+      res.on('close', closed.resolve);
+      open(res);
+      res.write(events(delta({ content: text })));
+    },
+  };
+}
+
+// ------------------------------------------------------------------ the client's side
+
+function backend(config: Partial<{ address: string; key: string; model: string }> = {}, fetch: typeof globalThis.fetch = globalThis.fetch) {
+  return createOpenAiBackend({ fetch, config: () => ({ address, key: '', model: 'test-model', ...config }) });
+}
+
+/** A turn as main makes it, with what it heard and which tools were run. */
+function turn(over: Partial<AiTurn> = {}) {
+  const heard: string[] = [];
+  const ran: Array<[AiToolName, Record<string, unknown>]> = [];
+  const stop = new AbortController();
+  const t: AiTurn = {
+    conversation: 'c1',
+    text: 'Hello',
+    model: '',
+    signal: stop.signal,
+    tool: async (name, args) => {
+      ran.push([name, args]);
+      return { ok: true, text: `ran ${name}` };
+    },
+    onText: (s) => heard.push(s),
+    onThinking: () => heard.push('(thinking)'),
+    ...over,
+  };
+  return { t, heard, ran, stop };
+}
+
+/** The words of the AiError `p` fails with. */
+async function failure(p: Promise<unknown>): Promise<string> {
+  const e = await p.then(
+    () => Promise.reject(new Error('it did not fail')),
+    (e: unknown) => e,
+  );
+  expect(e).toBeInstanceOf(AiError);
+  return (e as AiError).message;
+}
+
+const system = { role: 'system', content: SYSTEM_PROMPT };
+const user = (content: string) => ({ role: 'user', content });
+const assistant = (content: string) => ({ role: 'assistant', content });
+const host = () => new URL(address).host;
+
+// ------------------------------------------------------------------ the tests
+
+describe('an answer', () => {
+  test('is streamed; reasoning is thinking, never text', async () => {
+    answers = [
+      reply(
+        delta({ role: 'assistant', content: '' }), // oMLX's keep-alive
+        delta({ reasoning_content: 'Let me see.' }),
+        delta({ reasoning: ' More.' }),
+        delta({ content: 'Hel' }),
+        delta({ content: 'lo' }),
+        delta({}, 'stop'),
+        { choices: [], usage: { total_tokens: 3 } },
+      ),
+    ];
+    const { t, heard } = turn();
+    const b = backend();
+    expect(b.id).toBe('openai');
+    expect(await b.run(t)).toBe('done');
+    expect(heard).toEqual(['(thinking)', '(thinking)', 'Hel', 'lo']);
+
+    const [r] = received;
+    expect([r?.method, r?.url, r?.headers.authorization]).toEqual(['POST', '/v1/chat/completions', undefined]);
+    expect(r?.headers['content-type']).toBe('application/json');
+    const { tools, ...body } = r!.body;
+    expect(body).toEqual({ model: 'test-model', messages: [system, user('Hello')], stream: true, tool_choice: 'auto', max_tokens: 16384 });
+    expect(tools.map((x: any) => [x.type, x.function.name])).toEqual(AI_TOOLS.map((x) => ['function', x.name]));
+    expect(tools[0].function).toMatchObject({ description: AI_TOOLS[0]!.description, parameters: { type: 'object', required: ['path'], additionalProperties: false } });
+  });
+
+  test('the key goes along if there is one, and the turn’s model goes before the settings’', async () => {
+    answers = [says('a'), says('b')];
+    await backend({ key: ' sk-test\n' }).run(turn({ model: 'other-model' }).t);
+    expect(received[0]?.headers.authorization).toBe('Bearer sk-test');
+    expect(received[0]?.body.model).toBe('other-model');
+    expect(await failure(backend({ model: '' }).run(turn().t))).toMatch(/^Choose a model/);
+    expect(received).toHaveLength(1);
+  });
+
+  test('the tools’ schemas fit TeXforge’s validator, and go out without maxLength', async () => {
+    expect(AI_TOOLS.map((t) => t.name)).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
+    expect(AI_TOOLS.map((t) => t.readOnly)).toEqual([true, true, false, false, true]);
+    expect(AI_TOOLS.flatMap((t) => checkSchema(t.schema))).toEqual([]);
+    // llama.cpp turns a long maxLength into a grammar that it then refuses, with the whole request
+    answers = [says('a')];
+    await backend().run(turn().t);
+    expect(JSON.stringify(received[0]?.body.tools)).not.toContain('maxLength');
+    expect(JSON.stringify(received[0]?.body.tools)).toContain('minLength');
+  });
+
+  test('that ends at its length limit is a limit', async () => {
+    answers = [reply(delta({ content: 'A long' }), delta({}, 'length'))];
+    expect(await backend().run(turn().t)).toBe('limit');
+  });
+
+  test('is complete with [DONE] or with a finish reason', async () => {
+    answers = [
+      reply(delta({ content: 'no finish reason' })),
+      (res) => {
+        open(res);
+        res.end(events(delta({ content: 'no [DONE]' }, 'stop')));
+      },
+    ];
+    expect(await backend().run(turn().t)).toBe('done');
+    expect(await backend().run(turn().t)).toBe('done');
+  });
+});
+
+describe('tool calls', () => {
+  test('that arrive in pieces are put together, run, and their results sent back', async () => {
+    answers = [
+      reply(
+        delta({ content: 'Reading.' }),
+        delta({ tool_calls: [{ index: 0, id: 'call_a', type: 'function', function: { name: 'read_file', arguments: '' } }] }),
+        delta({ tool_calls: [{ index: 0, function: { arguments: '{"path":"ma' } }] }),
+        delta({ tool_calls: [{ index: 0, function: { arguments: 'in.tex"}' } }] }),
+        delta({}, 'tool_calls'),
+      ),
+      says('Done.'),
+    ];
+    const { t, heard, ran } = turn();
+    expect(await backend().run(t)).toBe('done');
+    expect(ran).toEqual([['read_file', { path: 'main.tex' }]]);
+    expect(heard).toEqual(['Reading.', 'Done.']);
+    expect(received[1]?.body.messages).toEqual([
+      system,
+      user('Hello'),
+      { role: 'assistant', content: 'Reading.', tool_calls: [{ id: 'call_a', type: 'function', function: { name: 'read_file', arguments: '{"path":"main.tex"}' } }] },
+      { role: 'tool', tool_call_id: 'call_a', content: 'ran read_file' },
+    ]);
+  });
+
+  test('two in one answer run in order, also with their pieces mixed; no arguments are {}', async () => {
+    answers = [
+      calls(
+        delta({ tool_calls: [{ index: 1, id: 'b', function: { name: 'list_files' } }] }),
+        delta({ tool_calls: [{ index: 0, id: 'a', function: { name: 'edit_file', arguments: '{"path":"main.tex",' } }] }),
+        delta({ tool_calls: [{ index: 0, function: { arguments: '"old_text":"a","new_text":""}' } }] }),
+      ),
+      says('Done.'),
+    ];
+    const { t, ran } = turn();
+    await backend().run(t);
+    expect(ran).toEqual([
+      ['edit_file', { path: 'main.tex', old_text: 'a', new_text: '' }],
+      ['list_files', {}],
+    ]);
+    const messages = received[1]?.body.messages;
+    expect(messages[2].tool_calls.map((c: any) => [c.id, c.function.arguments])).toEqual([['a', '{"path":"main.tex","old_text":"a","new_text":""}'], ['b', '{}']]);
+    expect(messages.slice(3).map((m: any) => m.tool_call_id)).toEqual(['a', 'b']);
+  });
+
+  test('without an ID or an index, as some servers send them, still get an answer each', async () => {
+    answers = [calls(delta({ tool_calls: [{ function: { name: 'problems', arguments: '{}' } }] })), calls(delta({ tool_calls: [{ function: { name: 'problems', arguments: '{}' } }] })), says('Done.')];
+    const { t, ran } = turn();
+    await backend().run(t);
+    expect(ran).toHaveLength(2);
+    const messages = received[2]?.body.messages;
+    const [a, b] = [messages[2].tool_calls[0].id, messages[4].tool_calls[0].id];
+    expect([messages[3].tool_call_id, messages[5].tool_call_id]).toEqual([a, b]);
+    expect(a).not.toBe(b);
+  });
+
+  test('that are wrong are told what was wrong, and not run', async () => {
+    answers = [
+      calls(
+        call('read_file', '{"path": "main.tex"', 'a', 0),
+        call('delete_file', '{"path":"main.tex"}', 'b', 1),
+        call('edit_file', '{"path":"main.tex","old_text":"a"}', 'c', 2),
+        call('read_file', '["main.tex"]', 'd', 3),
+        call('read_file', '{"path":"main.tex","from_line":0}', 'e', 4),
+      ),
+      says('Sorry.'),
+    ];
+    const { t, ran } = turn();
+    expect(await backend().run(t)).toBe('done');
+    expect(ran).toEqual([]);
+    const messages = received[1]?.body.messages;
+    expect(messages.slice(3).map((m: any) => m.content)).toEqual([
+      'The arguments are not valid JSON; send them again as one JSON object.',
+      'There is no tool called delete_file; the tools are read_file, list_files, edit_file, insert_at_cursor, problems.',
+      'Invalid arguments: arguments.new_text is required.',
+      'Invalid arguments: arguments must be an object.',
+      'Invalid arguments: arguments.from_line must be at least 1.',
+    ]);
+    // the server must be able to read its own history: what was not an object goes back as {}
+    expect(messages[2].tool_calls.map((c: any) => c.function.arguments)).toEqual(['{}', '{"path":"main.tex"}', '{"path":"main.tex","old_text":"a"}', '{}', '{"path":"main.tex","from_line":0}']);
+  });
+
+  test('a refusal or a failure of the window is a result for the model', async () => {
+    answers = [calls(call('problems', '{}', 'a', 0), call('list_files', '{}', 'b', 1)), says('I see.')];
+    const { t } = turn({
+      tool: async (name) => {
+        if (name === 'problems') return { ok: false, text: 'Nothing has been typeset yet.' };
+        throw new Error('The window did not answer.');
+      },
+    });
+    expect(await backend().run(t)).toBe('done');
+    expect(received[1]?.body.messages.slice(3).map((m: any) => m.content)).toEqual(['Nothing has been typeset yet.', 'The tool failed: The window did not answer.']);
+  });
+
+  test('go on for at most 25 rounds', async () => {
+    otherwise = calls(call('problems', '{}'));
+    const { t, ran } = turn();
+    const b = backend();
+    expect(await b.run(t)).toBe('limit');
+    expect(received).toHaveLength(25);
+    expect(ran).toHaveLength(25);
+    // every call has its result, so the conversation goes on
+    answers = [says('Yes?')];
+    expect(await b.run(turn({ text: 'Go on' }).t)).toBe('done');
+    const messages = received[25]?.body.messages;
+    expect(messages).toHaveLength(1 + 1 + 25 * 2 + 1);
+    expect(messages.at(-2).role).toBe('tool');
+  });
+});
+
+describe('stopping', () => {
+  test('closes the connection at once, and the next message still works', async () => {
+    const hanging = hangs();
+    answers = [hanging.answer, says('Sure.')];
+    const b = backend();
+    const first = turn();
+    first.t.onText = () => first.stop.abort();
+    expect(await failure(b.run(first.t))).toBe('Stopped.');
+    await hanging.closed; // the server sees it, and stops too
+    await b.run(turn({ text: 'Again' }).t);
+    expect(received[1]?.body.messages).toEqual([system, user('Hello'), assistant('Partial'), user('Again')]);
+  });
+
+  test('during a tool call does not wait for the window, and answers every call', async () => {
+    answers = [calls(call('problems', '{}', 'a', 0), call('list_files', '{}', 'b', 1)), says('ok')];
+    const b = backend();
+    const first = turn();
+    let runs = 0;
+    first.t.tool = () => {
+      runs++;
+      setTimeout(() => first.stop.abort(), 5);
+      return new Promise(() => {}); // the window never answers
+    };
+    expect(await failure(b.run(first.t))).toBe('Stopped.');
+    expect(runs).toBe(1);
+    await b.run(turn({ text: 'Again' }).t);
+    const messages = received[1]?.body.messages;
+    expect(messages.slice(3)).toEqual([
+      { role: 'tool', tool_call_id: 'a', content: 'Stopped by the user.' },
+      { role: 'tool', tool_call_id: 'b', content: 'Stopped by the user.' },
+      user('Again'),
+    ]);
+  });
+
+  test('before anything is sent sends nothing', async () => {
+    const { t, stop } = turn();
+    stop.abort();
+    expect(await failure(backend().run(t))).toBe('Stopped.');
+    expect(received).toEqual([]);
+  });
+
+  test('a message sent while another is being answered ends that answer first', async () => {
+    const hanging = hangs();
+    answers = [hanging.answer, says('Second.')];
+    const b = backend();
+    const heard = deferred();
+    const first = b.run(turn({ onText: heard.resolve }).t);
+    const failed = failure(first);
+    await heard.promise;
+    expect(await b.run(turn({ text: 'Again' }).t)).toBe('done');
+    expect(await failed).toBe('Stopped.');
+    expect(received[1]?.body.messages).toEqual([system, user('Hello'), assistant('Partial'), user('Again')]);
+  });
+
+  test('forget() drops one conversation and stops its answer', async () => {
+    const hanging = hangs();
+    answers = [says('one'), hanging.answer, says('new'), says('other')];
+    const b = backend();
+    await b.run(turn({ conversation: 'other' }).t);
+    const heard = deferred();
+    const failed = failure(b.run(turn({ onText: heard.resolve }).t));
+    await heard.promise;
+    b.forget('c1');
+    b.forget('never seen');
+    expect(await failed).toBe('Stopped.');
+    await hanging.closed;
+    await b.run(turn({ text: 'New' }).t);
+    expect(received[2]?.body.messages).toEqual([system, user('New')]);
+    await b.run(turn({ conversation: 'other', text: 'Still here' }).t);
+    expect(received[3]?.body.messages).toEqual([system, user('Hello'), assistant('one'), user('Still here')]);
+  });
+
+  test('dispose() drops all and stops what is running', async () => {
+    const [one, two] = [hangs(), hangs()];
+    answers = [one.answer, two.answer, says('after')];
+    const b = backend();
+    const heard = [deferred(), deferred()];
+    const failed = [failure(b.run(turn({ onText: heard[0]!.resolve }).t)), failure(b.run(turn({ conversation: 'c2', onText: heard[1]!.resolve }).t))];
+    await Promise.all(heard.map((h) => h.promise));
+    b.dispose();
+    expect(await Promise.all(failed)).toEqual(['Stopped.', 'Stopped.']);
+    await Promise.all([one.closed, two.closed]);
+    await b.run(turn({ text: 'New' }).t);
+    expect(received[2]?.body.messages).toEqual([system, user('New')]);
+  });
+});
+
+describe('the history', () => {
+  test('is kept for each conversation, the system prompt once', async () => {
+    answers = [says('one'), says('elsewhere'), says('two')];
+    const b = backend();
+    await b.run(turn({ text: 'first' }).t);
+    await b.run(turn({ conversation: 'c2', text: 'other' }).t);
+    await b.run(turn({ text: 'second' }).t);
+    expect(received[1]?.body.messages).toEqual([system, user('other')]);
+    expect(received[2]?.body.messages).toEqual([system, user('first'), assistant('one'), user('second')]);
+  });
+
+  test('above 400 000 characters loses whole turns, the oldest first, never the current one', async () => {
+    answers = [says('one'), says('two'), says('three'), says('four')];
+    const b = backend();
+    const long = (c: string, n = 150_000) => c.repeat(n);
+    await b.run(turn({ text: long('a') }).t);
+    await b.run(turn({ text: long('b') }).t);
+    await b.run(turn({ text: long('c') }).t);
+    expect(received[1]?.body.messages).toHaveLength(4);
+    expect(received[2]?.body.messages).toEqual([system, user(long('b')), assistant('two'), user(long('c'))]);
+    await b.run(turn({ text: long('d', 500_000) }).t);
+    expect(received[3]?.body.messages).toEqual([system, user(long('d', 500_000))]);
+  });
+
+  test('is trimmed between the rounds of one answer too', async () => {
+    answers = [says('old'), calls(call('list_files', '{}')), says('Done.')];
+    const b = backend();
+    await b.run(turn({ text: 'a'.repeat(390_000) }).t);
+    await b.run(turn({ tool: async () => ({ ok: true, text: 'f'.repeat(60_000) }) }).t);
+    expect(received[1]?.body.messages).toHaveLength(4);
+    expect(received[2]?.body.messages.map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
+  });
+});
+
+describe('failures are a sentence for the user', () => {
+  const run = (config: Parameters<typeof backend>[0] = {}) => failure(backend(config).run(turn().t));
+
+  test('a refused key', async () => {
+    answers = [json(401, { error: { message: 'Invalid API key' } }), json(403, 'no'), json(401, '')];
+    expect(await run({ key: 'wrong' })).toBe(`The server at ${host()} refused the key; check it in Settings.`);
+    expect(await run({ key: 'wrong' })).toBe(`The server at ${host()} refused the key; check it in Settings.`);
+    expect(await run()).toBe(`The server at ${host()} asks for a key; enter it in Settings.`);
+  });
+
+  test('a model that is not there', async () => {
+    answers = [json(404, { error: { message: "Model 'test-model' not found. Available models: a, b" } })];
+    expect(await run()).toBe(`The server at ${host()} does not have the model test-model.`);
+  });
+
+  test('the server’s own words, at most 300 characters', async () => {
+    answers = [
+      json(507, { error: { message: 'Not enough memory to load Inkling: 90 GB needed.', type: 'server_error' } }),
+      json(400, { error: { message: `long ${'x'.repeat(1000)}` } }),
+      json(500, { error: 'model runner\nhas stopped' }),
+      json(502, 'Bad Gateway'),
+      json(503, ''),
+    ];
+    expect(await run()).toBe('Not enough memory to load Inkling: 90 GB needed.');
+    const long = await run();
+    expect(long).toHaveLength(300);
+    expect(long).toMatch(/^long x+…$/);
+    expect(await run()).toBe('model runner has stopped');
+    expect(await run()).toBe('Bad Gateway');
+    expect(await run()).toBe(`The server at ${host()} answered with error 503.`);
+  });
+
+  test('no server', async () => {
+    const s = net.createServer();
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const closed = `127.0.0.1:${(s.address() as AddressInfo).port}`;
+    await new Promise((r) => s.close(r));
+    expect(await run({ address: `http://${closed}/v1` })).toBe(`The server at ${closed} does not answer.`);
+  });
+
+  test('a redirect is refused, not followed', async () => {
+    answers = [json(307, '', { location: `${address}/elsewhere` })];
+    expect(await run({ key: 'sk' })).toBe(`The server at ${host()} redirected the request, which TeXforge refuses; check the address in Settings.`);
+    expect(received).toHaveLength(1);
+  });
+
+  test('an error in the middle of the stream', async () => {
+    answers = [
+      (res) => {
+        open(res);
+        res.end(events(delta({ content: 'a' }), { error: { message: 'Model output contains an unrecoverable tool call.', type: 'server_error' } }, '[DONE]'));
+      },
+    ];
+    expect(await run()).toBe('Model output contains an unrecoverable tool call.');
+  });
+
+  test('a lost connection, and what came before it is kept', async () => {
+    answers = [
+      (res) => {
+        open(res);
+        res.end(events(delta({ content: 'The first half' })));
+      },
+      (res) => {
+        open(res);
+        res.write(events(delta({ content: 'cut' })), () => res.destroy());
+      },
+      says('Yes.'),
+    ];
+    const b = backend();
+    const lost = `The connection to ${host()} was lost.`;
+    expect(await failure(b.run(turn().t))).toBe(lost);
+    expect(await failure(b.run(turn({ text: 'Again' }).t))).toBe(lost);
+    await b.run(turn({ text: 'Third' }).t);
+    expect(received[2]?.body.messages).toEqual([system, user('Hello'), assistant('The first half'), user('Again'), assistant('cut'), user('Third')]);
+  });
+
+  test('half a tool call is not kept, and not run', async () => {
+    answers = [
+      (res) => {
+        open(res);
+        res.end(events(delta({ content: 'I will edit.' }), call('edit_file', '{"path":"ma')));
+      },
+      says('Yes.'),
+    ];
+    const b = backend();
+    const first = turn();
+    expect(await failure(b.run(first.t))).toMatch(/was lost/);
+    expect(first.ran).toEqual([]);
+    await b.run(turn({ text: 'Again' }).t);
+    expect(received[1]?.body.messages).toEqual([system, user('Hello'), assistant('I will edit.'), user('Again')]);
+  });
+
+  test('an answer that is no stream', async () => {
+    answers = [json(200, { choices: [{ message: { content: 'hi' } }] }), json(200, { error: { message: 'busy' } }), (res) => (open(res), void res.end('data: <html>\n\n'))];
+    expect(await run()).toBe(`The server at ${host()} did not stream its answer.`);
+    expect(await run()).toBe('busy');
+    expect(await run()).toBe(`The server at ${host()} sent something TeXforge cannot read.`);
+  });
+
+  test('no address, or plain http to a public host: nothing is sent', async () => {
+    const sent: unknown[] = [];
+    const b = (to: string) => backend({ address: to, key: 'sk' }, (...a) => (sent.push(a), Promise.reject(new Error('no'))));
+    expect(await failure(b(' ').run(turn().t))).toBe('Set your AI server’s address in Settings.');
+    expect(await failure(b('http://example.com/v1').run(turn().t))).toBe('Use https:// for example.com: plain http:// is only for this Mac, private networks and Tailscale.');
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('state: the models', () => {
+  const MODELS = {
+    object: 'list',
+    data: ['Big-Alias', 'Inkling-2-Mini', 'bge-m3', 'Draft', 'Secret', 'Whisper', 'Unknown'].map((id) => ({ id, object: 'model', owned_by: 'omlx', ...(id === 'Whisper' ? { model_type: 'audio_stt' } : {}) })),
+  };
+  const STATUS = {
+    models: [
+      { id: 'Real-Big', model_alias: 'Big-Alias', loaded: false, is_helper: false, is_hidden: false, model_type: 'llm' },
+      { id: 'Inkling-2-Mini', loaded: true, is_helper: false, is_hidden: false, model_type: 'vlm' },
+      { id: 'bge-m3', loaded: true, is_helper: false, is_hidden: false, model_type: 'embedding' },
+      { id: 'Draft', loaded: false, is_helper: true, is_hidden: false, model_type: 'llm' },
+      { id: 'Secret', loaded: false, is_helper: false, is_hidden: true, model_type: 'llm' },
+    ],
+  };
+  const routes = (status: Answer): Answer => (res, r) => (r.url === '/v1/models' ? json(200, MODELS) : r.url === '/v1/models/status' ? status : json(404, ''))(res, r);
+  const model = (id: string, loaded?: boolean) => ({ id, label: id, ...(loaded === undefined ? {} : { loaded }) });
+
+  test('the loaded first; no helpers, hidden models or other kinds', async () => {
+    otherwise = routes(json(200, STATUS));
+    expect(await backend({ key: 'sk' }).state()).toEqual({
+      backend: 'openai',
+      ready: true,
+      where: 'On this Mac',
+      models: [model('Inkling-2-Mini', true), model('Big-Alias', false), model('Unknown')],
+    });
+    expect(received.map((r) => [r.method, r.url, r.headers.authorization])).toEqual([
+      ['GET', '/v1/models', 'Bearer sk'],
+      ['GET', '/v1/models/status', 'Bearer sk'],
+    ]);
+  });
+
+  test('of a server without /models/status', async () => {
+    otherwise = routes(json(404, { detail: 'Not found' }));
+    const s = await backend().state();
+    expect(s.ready && s.models).toEqual(['Big-Alias', 'Inkling-2-Mini', 'bge-m3', 'Draft', 'Secret', 'Unknown'].map((id) => model(id)));
+  });
+
+  test('of another computer says its name', async () => {
+    otherwise = routes(json(200, STATUS));
+    const there = address.replace('127.0.0.1', 'studio.local');
+    const b = backend({ address: there }, (input, init) => fetch(String(input).replace('studio.local', '127.0.0.1'), init));
+    const s = await b.state();
+    expect(s.ready && s.where).toBe('studio.local');
+  });
+
+  const why = async (config: Parameters<typeof backend>[0] = {}) => {
+    const s = await backend(config).state();
+    expect(s.backend).toBe('openai');
+    return s.ready ? 'ready' : s.message;
+  };
+
+  test('not ready: no address, or one that is refused, and nothing is sent', async () => {
+    expect(await why({ address: '  ' })).toBe('Set your AI server’s address in Settings.');
+    expect(await why({ address: 'http://example.com' })).toMatch(/^Use https:\/\/ for example\.com/);
+    expect(received).toEqual([]);
+  });
+
+  test('not ready: a refused key, a wrong address, a server that is not one', async () => {
+    const noStatus = json(404, '');
+    answers = [json(401, ''), json(404, ''), json(200, { nothing: true }), noStatus, json(200, '<html>'), noStatus, json(302, '', { location: '/login' })];
+    expect(await why({ key: 'no' })).toBe(`The server at ${host()} refused the key; check it in Settings.`);
+    expect(await why()).toBe(`The server at ${host()} has no list of models at this address; check the address in Settings.`);
+    expect(await why()).toBe(`The server at ${host()} did not send a list of models.`);
+    expect(await why()).toBe(`The server at ${host()} did not send a list of models.`);
+    expect(await why()).toMatch(/redirected the request/);
+    expect(await why({ address: 'http://127.0.0.1:1/v1' })).toBe('The server at 127.0.0.1:1 does not answer.');
+  });
+
+  test('not ready: no answer within 5 seconds', async () => {
+    otherwise = () => {};
+    const started = Date.now();
+    expect(await why()).toBe(`The server at ${host()} did not answer within 5 seconds.`);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
+  }, 15_000);
+});

@@ -1,0 +1,805 @@
+// The AI side bar's Claude Code backend (docs/24-ai-side-bar.md): the lines of the program's
+// output, then the backend against a stand-in program (fixtures/fake-claude.mjs). The real Claude
+// Code is never started: the backend's spawn refuses anything outside a test's own folder.
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterEach, describe, expect, test, vi } from 'vitest';
+
+import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
+import { claudeArgs, createClaudeBackend } from '../src/main/ai/claude-code.ts';
+import { callsServer, readClaudeLine, serverFailed } from '../src/main/ai/claude-stream.ts';
+import { SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
+import type { AiContext, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+
+// What Claude Code 2.1.308 wrote when signed out, without the fields nothing here reads.
+const INIT = '{"type":"system","subtype":"init","cwd":"/w","session_id":"39e97974","tools":[],"mcp_servers":[],"model":"claude-opus-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.308"}';
+const STATUS = '{"type":"system","subtype":"status","status":"requesting","session_id":"39e97974"}';
+const SIGNED_OUT_ASSISTANT = '{"type":"assistant","message":{"id":"02dc3d37","model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","type":"message","content":[{"type":"text","text":"Not logged in · Please run /login"}]},"parent_tool_use_id":null,"session_id":"39e97974","error":"authentication_failed","is_api_error_message":true}';
+const SIGNED_OUT_RESULT = '{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","num_turns":1,"result":"Not logged in · Please run /login","session_id":"39e97974"}';
+
+const line = (o: unknown): string => JSON.stringify(o);
+const delta = (d: Record<string, unknown>): string => line({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: d }, parent_tool_use_id: null });
+
+describe('a line of output', () => {
+  test('text and thinking arrive as deltas of a stream_event', () => {
+    expect(readClaudeLine(delta({ type: 'text_delta', text: 'Hello ' }))).toEqual({ kind: 'text', text: 'Hello ' });
+    expect(readClaudeLine(delta({ type: 'thinking_delta', thinking: 'hmm' }))).toEqual({ kind: 'thinking' });
+  });
+
+  test('a result line ends the answer, or fails it with its text', () => {
+    expect(readClaudeLine(line({ type: 'result', subtype: 'success', is_error: false, result: 'Done.' }))).toEqual({ kind: 'end' });
+    expect(readClaudeLine(line({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 529 Overloaded' }))).toEqual({ kind: 'failed', message: 'API Error: 529 Overloaded', signedOut: false });
+    expect(readClaudeLine(line({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['first', 'second'] }))).toEqual({ kind: 'failed', message: 'first second', signedOut: false });
+    const bare = readClaudeLine(line({ type: 'result', subtype: 'error_max_turns', is_error: true }));
+    expect(bare).toMatchObject({ kind: 'failed', signedOut: false });
+    expect(bare.kind === 'failed' && bare.message).toContain('error_max_turns');
+  });
+
+  test('the lines of a signed-out run', () => {
+    expect(readClaudeLine(INIT)).toEqual({ kind: 'other' });
+    expect(readClaudeLine(STATUS)).toEqual({ kind: 'other' });
+    expect(readClaudeLine(SIGNED_OUT_ASSISTANT)).toEqual({ kind: 'failed', message: 'Not logged in · Please run /login', signedOut: true });
+    expect(readClaudeLine(SIGNED_OUT_RESULT)).toEqual({ kind: 'failed', message: 'Not logged in · Please run /login', signedOut: true });
+  });
+
+  test('everything else is other', () => {
+    for (const l of [
+      '',
+      'not JSON',
+      '42',
+      'null',
+      '[1,2]',
+      '"result"',
+      line({ type: 'stream_event', event: { type: 'message_start', message: {} } }),
+      line({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } }),
+      delta({ type: 'input_json_delta', partial_json: '{"path"' }),
+      delta({ type: 'signature_delta', signature: 'x' }),
+      line({ type: 'stream_event' }),
+      line({ type: 'assistant', message: { content: [{ type: 'text', text: 'the whole answer again' }] }, parent_tool_use_id: null }),
+      line({ type: 'assistant', message: { content: [{ type: 'text', text: 'API Error' }] }, error: 'rate_limit' }),
+      line({ type: 'user', message: { content: [{ type: 'tool_result', content: 'authentication_failed' }] } }),
+      line({ type: 'system', subtype: 'api_retry', error: 'authentication_failed' }),
+    ]) {
+      expect(readClaudeLine(l), l).toEqual({ kind: 'other' });
+    }
+  });
+});
+
+describe("the tools' server in the output", () => {
+  const init = (mcp: Record<string, unknown>): string => line({ type: 'system', subtype: 'init', tools: [], ...mcp });
+
+  test('the first line says whether it could be started', () => {
+    expect(serverFailed(init({ mcp_servers: [{ name: 'texforge', status: 'connected' }] }), 'texforge')).toBe(false);
+    expect(serverFailed(init({ mcp_servers: [{ name: 'texforge', status: 'pending' }] }), 'texforge')).toBe(false);
+    expect(serverFailed(init({ mcp_servers: [{ name: 'texforge', status: 'failed' }] }), 'texforge')).toBe(true);
+    expect(serverFailed(init({ mcp_servers: [] }), 'texforge')).toBe(true);
+    expect(serverFailed(init({ mcp_servers: [], mcp_server_errors: [{ name: 'texforge', type: 'invalid_config', message: 'no' }] }), 'texforge')).toBe(true);
+    // not the first line, or one that says nothing about servers
+    expect(serverFailed(STATUS, 'texforge')).toBe(false);
+    expect(serverFailed(init({}), 'texforge')).toBe(false);
+    expect(serverFailed('not JSON', 'texforge')).toBe(false);
+  });
+
+  test("an assistant line with a call of one of its tools", () => {
+    const call = (name: string): string => line({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }, { type: 'tool_use', id: 't1', name, input: {} }] }, parent_tool_use_id: null });
+    expect(callsServer(call('mcp__texforge__read_file'), 'texforge')).toBe(true);
+    expect(callsServer(call('mcp__other__read_file'), 'texforge')).toBe(false);
+    expect(callsServer(SIGNED_OUT_ASSISTANT, 'texforge')).toBe(false);
+    expect(callsServer('not JSON', 'texforge')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------- the backend
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const c of cleanups.splice(0).reverse()) await c();
+  vi.restoreAllMocks();
+});
+
+const gone = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
+const ended = (child: ChildProcess): Promise<void> => vi.waitFor(() => expect(gone(child)).toBe(true), { timeout: 10_000 });
+/** Waits without timers, for tests that fake them. */
+const until = async (done: () => boolean): Promise<void> => {
+  while (!done()) await new Promise((r) => setImmediate(r));
+};
+
+/** A line the stand-in wrote to its log. */
+interface Note {
+  pid: number;
+  args?: string[];
+  cwd?: string;
+  marker?: string;
+  message?: { message: { content: Array<{ text: string }> } };
+  server?: unknown;
+  signal?: string;
+  tool?: string;
+  tools?: string[];
+  answer?: unknown;
+  late?: unknown;
+}
+
+const relay = { command: '/Applications/TeXforge.app/Contents/MacOS/TeXforge', args: ['--an-argument'], env: { TEXFORGE_USER_DATA: '/u' } };
+
+/** The socket a process was told to connect to. */
+const socketOf = (args: string[]): string => (JSON.parse(args[args.indexOf('--mcp-config') + 1]!) as { mcpServers: { texforge: { args: string[] } } }).mcpServers.texforge.args.at(-1)!;
+
+/** A backend on the stand-in, in folders of the test's own. */
+function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}) {
+  const made = vi.spyOn(fs, 'mkdtempSync');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-claude-'));
+  const folder = (name: string): string => {
+    const d = path.join(dir, name);
+    fs.mkdirSync(d, { recursive: true });
+    return d;
+  };
+  const claude = path.join(folder('bin'), 'claude');
+  fs.symlinkSync(FAKE, claude);
+  // node for the stand-in's first line, without the folder that holds it (Homebrew's holds claude too)
+  fs.symlinkSync(process.execPath, path.join(folder('node'), 'node'));
+  const log = path.join(dir, 'log.jsonl');
+  const env: NodeJS.ProcessEnv = { PATH: [path.dirname(claude), path.join(dir, 'node')].join(path.delimiter), HOME: dir, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_MARKER: 'handed on', ...extra };
+  const started: Array<{ command: string; args: string[]; options: SpawnOptions; child: ChildProcess }> = [];
+  const spawn = ((command: string, args: string[], options: SpawnOptions) => {
+    if (!command.startsWith(dir + path.sep)) throw new Error(`the test would have started ${command}`);
+    const child = nodeSpawn(command, args, options);
+    started.push({ command, args, options, child });
+    return child;
+  }) as typeof nodeSpawn;
+  const settings = { path: claude, model: '', ...config };
+  const workDir = path.join(dir, 'user-data', 'claude');
+  const backend = createClaudeBackend({ relay, workDir, version: '9.9.9', config: () => settings, env, spawn });
+  /** The folders of the sockets that were opened. */
+  const sockets = (): string[] => made.mock.results.map((r) => String(r.value)).filter((d) => path.basename(d).startsWith('texforge-ai-'));
+  const notes = (): Note[] => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Note) : []);
+  cleanups.push(async () => {
+    backend.dispose();
+    for (const s of started) if (!gone(s.child)) s.child.kill('SIGKILL');
+    await Promise.all(started.map((s) => ended(s.child)));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    dir,
+    claude,
+    env,
+    settings,
+    workDir,
+    backend,
+    started,
+    sockets,
+    notes,
+    /** The processes of conversations. */
+    sessions: () => started.filter((s) => s.args.includes('-p')),
+    /** What the stand-in was sent, message by message. */
+    messages: (): string[] => notes().flatMap((n) => (n.message ? [n.message.message.content[0]!.text] : [])),
+  };
+}
+
+/** A turn that keeps what it was told; `edit_file` succeeds on lines 2 to 3 of main.tex. */
+function turn(text: string, over: Partial<AiTurn> = {}) {
+  const controller = new AbortController();
+  const got = { text: '', thinking: 0, calls: [] as Array<[AiToolName, Record<string, unknown>]> };
+  return {
+    conversation: 'one',
+    text,
+    model: '',
+    signal: controller.signal,
+    tool: async (name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult> => {
+      got.calls.push([name, args]);
+      return name === 'read_file' ? { ok: true, text: '     1| teh' } : { ok: true, text: 'Replaced in main.tex.', edit: { file: 'main.tex', fromLine: 2, toLine: 3 } };
+    },
+    onText: (s: string) => void (got.text += s),
+    onThinking: () => void got.thinking++,
+    ...over,
+    got,
+    stop: () => controller.abort(),
+  };
+}
+
+/** The lines of `claude --help` (2.1.308) that define the options used, and a few around them. */
+const REAL_HELP = `Usage: claude [options] [command] [prompt]
+
+Options:
+  --allowedTools, --allowed-tools <tools...>
+      Comma or space-separated list of tool names to allow (e.g. "Bash(git *)
+      Edit")
+  --disable-slash-commands              Disable all skills and commands
+  --include-partial-messages            Include partial message chunks as they
+                                        arrive (only works with --print and
+                                        --output-format=stream-json)
+  --input-format <format>               Input format (only works with --print):
+                                        "text" (default), or "stream-json"
+                                        (realtime streaming input) (choices:
+                                        "text", "stream-json")
+  --mcp-config <configs...>             Load MCP servers from JSON files or
+                                        strings (space-separated)
+  --model <model>                       Model for the current session. Provide
+                                        an alias for the latest model (e.g.
+  --no-session-persistence              Disable session persistence - sessions
+  --output-format <format>              Output format (only works with --print):
+  --permission-prompts <target>         Who answers permission prompts with
+                                        --print: "host" (the SDK host or
+  -p, --print                           Print response and exit (useful for
+  --restricted                          Restricted mode: removes the built-in
+                                        tools that run commands or code (Bash,
+  --strict-mcp-config                   Only use MCP servers from --mcp-config,
+  --system-prompt <prompt>              System prompt to use for the session
+  --tools <tools...>                    Specify the list of available tools from
+  --verbose                             Override verbose mode setting from
+                                        config
+`;
+
+/** A message as main sends it: the editor's state, then the user's words. */
+const CONTEXT: AiContext = { file: 'main.tex', line: 2, column: 1, selection: null, around: '     2| <cursor>teh end', section: null, openFiles: [], mainFile: null, engine: 'pdflatex', errors: 0 };
+const message = (words: string): string => withContext(words, CONTEXT, null);
+
+/** A turn whose answer has begun and does not end by itself. */
+async function begun(t: ReturnType<typeof setup>, over: Partial<AiTurn> = {}) {
+  const one = turn('Think !slow', over);
+  const run = t.backend.run(one);
+  run.catch(() => undefined);
+  await vi.waitFor(() => expect(one.got.text).toBe('Working on it'), { timeout: 10_000 });
+  return { one, run, child: t.sessions().at(-1)!.child };
+}
+
+/** The stand-in starts by its first line and the tools are on a Unix socket: neither on Windows. */
+const unix = describe.skipIf(process.platform === 'win32');
+
+unix('finding and checking Claude Code', () => {
+  test('ready: the models and where the text goes, checked in an empty folder of its own', async () => {
+    const t = setup();
+    expect(t.backend.id).toBe('claude-code');
+    expect(t.started).toEqual([]);
+    expect(await t.backend.state()).toEqual({
+      backend: 'claude-code',
+      ready: true,
+      where: 'Anthropic, through Claude Code',
+      models: [
+        { id: '', label: expect.any(String) },
+        { id: 'fable', label: expect.any(String) },
+        { id: 'opus', label: expect.any(String) },
+        { id: 'sonnet', label: expect.any(String) },
+      ],
+    });
+    expect(t.started.map((s) => s.args)).toEqual([['--help'], ['auth', 'status']]);
+    for (const s of t.started) {
+      expect(s.options.cwd).toBe(t.workDir);
+      expect(s.options.env).toBe(t.env);
+    }
+    expect(fs.readdirSync(t.workDir)).toEqual([]);
+    expect(t.sockets()).toEqual([]);
+  });
+
+  test('not installed: a message, and nothing is started', async () => {
+    const t = setup({}, { path: '/nonexistent/claude' });
+    const state = await t.backend.state();
+    expect(state).toMatchObject({ backend: 'claude-code', ready: false, message: expect.stringContaining('was not found') });
+    expect(state).not.toHaveProperty('command');
+    await expect(t.backend.run(turn('Hi'))).rejects.toThrow(/was not found/);
+    expect(t.started).toEqual([]);
+  });
+
+  test('only an absolute path of an executable file is taken', async () => {
+    const t = setup();
+    const plain = path.join(t.dir, 'plain');
+    fs.writeFileSync(plain, '#!/bin/sh\n');
+    for (const p of ['claude', path.relative(process.cwd(), t.claude), plain, t.dir]) {
+      t.settings.path = p;
+      expect(await t.backend.state(), p).toMatchObject({ ready: false, message: expect.stringContaining('was not found') });
+    }
+    expect(t.started).toEqual([]);
+  });
+
+  test('without a path in Settings: each folder of PATH, then ~/.local/bin; no relative folder', async () => {
+    const t = setup({}, { path: '' });
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    expect(t.started[0]!.command).toBe(t.claude);
+    const local = path.join(t.dir, '.local', 'bin');
+    fs.mkdirSync(local, { recursive: true });
+    fs.symlinkSync(FAKE, path.join(local, 'claude'));
+    t.env.PATH = [path.relative(process.cwd(), path.dirname(t.claude)), '', path.join(t.dir, 'node')].join(path.delimiter);
+    const before = t.started.length;
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    expect(t.started[before]!.command).toBe(path.join(local, 'claude'));
+  });
+
+  test.each(['--restricted', '--system-prompt', '-p'])('too old: --help does not list %s', async (option) => {
+    const t = setup({ FAKE_CLAUDE_WITHOUT: option });
+    const old = { message: 'This Claude Code is too old.', command: 'claude update' };
+    expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, ...old });
+    await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject(old);
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', '--help']);
+    expect(t.sockets()).toEqual([]);
+  });
+
+  test('reads --help as Claude Code 2.1.308 writes it', async () => {
+    const t = setup();
+    t.env.FAKE_CLAUDE_HELP = path.join(t.dir, 'help.txt');
+    fs.writeFileSync(t.env.FAKE_CLAUDE_HELP, REAL_HELP);
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+  });
+
+  test('a program that does not run: the message has what it said', async () => {
+    const t = setup({ FAKE_CLAUDE_BROKEN: 'env: node: No such file or directory' });
+    expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, message: 'Claude Code could not be run: claude --help ended with exit code 127.\nenv: node: No such file or directory' });
+  });
+
+  test('signed out: the command to sign in', async () => {
+    const t = setup({ FAKE_CLAUDE_AUTH: 'out' });
+    const out = { message: 'Claude Code is signed out.', command: 'claude auth login' };
+    expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, ...out });
+    await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject(out);
+  });
+
+  test('a passed --help check is remembered for the same file, until it changes', async () => {
+    const t = setup();
+    const program = path.join(t.dir, 'program.mjs');
+    fs.copyFileSync(FAKE, program);
+    fs.chmodSync(program, 0o755);
+    t.settings.path = path.join(t.dir, 'linked');
+    fs.symlinkSync(program, t.settings.path);
+    const helps = (): number => t.started.filter((s) => s.args[0] === '--help').length;
+    await t.backend.state();
+    await t.backend.state();
+    expect(helps()).toBe(1);
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(program, later, later);
+    await t.backend.state();
+    expect(helps()).toBe(2);
+  });
+
+  test.each([
+    ['help', 1],
+    ['auth', 2],
+  ])('%s that does not answer is ended after ten seconds', async (hangs, processes) => {
+    const t = setup({ FAKE_CLAUDE_HANG: hangs });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const state = t.backend.state();
+    await until(() => t.started.length === processes);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await state).toMatchObject({ ready: false, message: expect.stringContaining('did not answer') });
+    vi.useRealTimers();
+    await ended(t.started.at(-1)!.child);
+  });
+});
+
+unix('an answer', () => {
+  test('text and thinking are passed on, and the result line ends it', async () => {
+    const t = setup();
+    const one = turn(message('Hello?'));
+    expect(await t.backend.run(one)).toBe('done');
+    expect(one.got.text).toBe('Hello wörld.');
+    expect(one.got.thinking).toBe(1);
+    expect(one.got.calls).toEqual([]);
+  });
+
+  test('the program is started in the empty folder with exactly these options, and one message line', async () => {
+    const t = setup();
+    await t.backend.run(turn(message('Hello?')));
+    const [session] = t.sessions();
+    expect(session!.command).toBe(t.claude);
+    expect(session!.args).toEqual([
+      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+      '--restricted', '--strict-mcp-config', '--mcp-config', expect.any(String),
+      '--tools', '', '--allowedTools', 'mcp__texforge__read_file,mcp__texforge__list_files,mcp__texforge__edit_file,mcp__texforge__insert_at_cursor,mcp__texforge__problems',
+      '--permission-prompts', 'none', '--disable-slash-commands', '--no-session-persistence',
+      '--system-prompt', SYSTEM_PROMPT,
+    ]);
+    expect(session!.options.cwd).toBe(t.workDir);
+    expect(session!.options.env).toBe(t.env);
+    const notes = t.notes();
+    expect(notes.find((n) => n.args?.includes('-p'))).toMatchObject({ cwd: fs.realpathSync(t.workDir), marker: 'handed on' });
+    // alwaysLoad: with input as stream-json, this is what makes the first turn wait for the tools
+    expect(notes.find((n) => n.server)!.server).toEqual({ command: relay.command, args: ['--an-argument', '--connect', socketOf(session!.args)], env: { TEXFORGE_USER_DATA: '/u', TEXFORGE_MCP: '1' }, alwaysLoad: true });
+    expect(path.basename(path.dirname(socketOf(session!.args)))).toMatch(/^texforge-ai-/);
+    expect(notes.find((n) => n.tools)!.tools).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
+    expect(notes.find((n) => n.message)!.message).toEqual({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message('Hello?') }] }, parent_tool_use_id: null });
+  });
+
+  test("the turn's model is named, else the one of Settings", async () => {
+    const t = setup({}, { model: 'fable' });
+    await t.backend.run(turn('Hi', { conversation: 'a', model: 'opus' }));
+    await t.backend.run(turn('Hi', { conversation: 'b' }));
+    expect(t.sessions().map((s) => s.args.slice(-2))).toEqual([['--model', 'opus'], ['--model', 'fable']]);
+  });
+
+  test('claudeArgs: the model only when one is chosen', () => {
+    const none = claudeArgs({ mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: '' });
+    expect(none.slice(9, 11)).toEqual(['--mcp-config', '{"mcpServers":{}}']);
+    expect(none.slice(-2)).toEqual(['--system-prompt', 'Be brief.']);
+    expect(claudeArgs({ mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: 'sonnet' })).toEqual([...none, '--model', 'sonnet']);
+  });
+
+  test('an edit goes through the socket to the running turn, and its result back', async () => {
+    const t = setup();
+    const one = turn(message('Fix the typo. !edit'));
+    expect(await t.backend.run(one)).toBe('done');
+    expect(one.got.calls).toEqual([['edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' }]]);
+    expect(t.notes().find((n) => n.tool)!.answer).toEqual({ content: [{ type: 'text', text: 'Replaced in main.tex.' }] });
+    expect(one.got.text).toBe('Editing. Done: Replaced in main.tex.');
+  });
+
+  test('a refusal reaches the model as a tool error with its words', async () => {
+    const t = setup();
+    const one = turn('Fix it. !edit', { tool: async () => ({ ok: false, text: 'old_text is not in main.tex.' }) });
+    await t.backend.run(one);
+    expect(one.got.text).toContain('Refused: old_text is not in main.tex.');
+  });
+
+  test('a call without a running turn gets a tool error', async () => {
+    const t = setup();
+    const one = turn('Answer, then call a tool. !late');
+    await t.backend.run(one);
+    await vi.waitFor(() => expect(t.notes().some((n) => n.late)).toBe(true), { timeout: 10_000 });
+    expect(t.notes().find((n) => n.late)!.late).toEqual({ isError: true, content: [{ type: 'text', text: expect.stringContaining('No answer is running') }] });
+    expect(one.got.calls).toEqual([]);
+  });
+
+  test('a second message goes to the same process, as it is', async () => {
+    const t = setup();
+    await t.backend.run(turn(message('One')));
+    const two = turn(message('Two'));
+    await t.backend.run(two);
+    expect(two.got.text).toBe('Hello wörld.');
+    expect(t.sessions()).toHaveLength(1);
+    expect(t.messages()).toEqual([message('One'), message('Two')]);
+  });
+
+  test('conversations have a process each, and their tools reach their own turn', async () => {
+    const t = setup();
+    const a = turn('!edit', { conversation: 'a' });
+    const b = turn('!read', { conversation: 'b' });
+    await Promise.all([t.backend.run(a), t.backend.run(b)]);
+    expect(t.sessions()).toHaveLength(2);
+    expect(a.got.calls.map((c) => c[0])).toEqual(['edit_file']);
+    expect(b.got.calls.map((c) => c[0])).toEqual(['read_file']);
+  });
+
+  test('a new message ends the answer before it, as with the other servers', async () => {
+    const t = setup();
+    const { one, run } = await begun(t);
+    const next = turn('Instead');
+    expect(await t.backend.run(next)).toBe('done');
+    await expect(run).rejects.toThrow('Stopped.');
+    expect(one.got.text).toBe('Working on it');
+    expect(next.got.text).toBe('Hello wörld.');
+    expect(t.notes().flatMap((n) => n.signal ?? [])).toEqual(['SIGINT']);
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  test('an answer that was not streamed is taken from the result line', async () => {
+    const t = setup();
+    const one = turn('!whole');
+    expect(await t.backend.run(one)).toBe('done');
+    expect(one.got.text).toBe('All at once.');
+  });
+
+  test('a failed result is an error with its text, and the process goes on', async () => {
+    const t = setup();
+    const failed = t.backend.run(turn('!fail'));
+    await expect(failed).rejects.toBeInstanceOf(AiError);
+    await expect(failed).rejects.toMatchObject({ message: 'API Error: 529 Overloaded', command: undefined });
+    expect(await t.backend.run(turn('Again'))).toBe('done');
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  test('signed out in mid-conversation: the command to sign in, and a new process afterwards', async () => {
+    const t = setup();
+    await t.backend.run(turn('Hi'));
+    await expect(t.backend.run(turn('And now? !signout'))).rejects.toMatchObject({ message: 'Claude Code is signed out.', command: 'claude auth login' });
+    await ended(t.sessions()[0]!.child);
+    expect(await t.backend.run(turn('Signed in again'))).toBe('done');
+    expect(t.sessions()).toHaveLength(2);
+  });
+
+  test.each([
+    ['failed', 'Hi'],
+    ['never', 'Read it. !read'],
+  ])("the tools' server %s: one sentence, and the process ends", async (mode, words) => {
+    const t = setup({ FAKE_CLAUDE_MCP: mode });
+    const one = turn(words);
+    await expect(t.backend.run(one)).rejects.toMatchObject({ message: "Claude Code could not start TeXforge's tools." });
+    expect(one.got.calls).toEqual([]);
+    const [session] = t.sessions();
+    await ended(session!.child);
+    expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
+  });
+});
+
+unix('stopping', () => {
+  test('already stopped: nothing is started', async () => {
+    const t = setup();
+    const one = turn('Hi');
+    one.stop();
+    await expect(t.backend.run(one)).rejects.toThrow('Stopped.');
+    expect(t.started).toEqual([]);
+  });
+
+  test('stopped while the program is being checked: no conversation is started', async () => {
+    const t = setup();
+    const one = turn('Hi');
+    const run = t.backend.run(one);
+    run.catch(() => undefined);
+    await until(() => t.started.length === 1);
+    one.stop();
+    await expect(run).rejects.toBeInstanceOf(AiError);
+    await expect(run).rejects.toThrow('Stopped.');
+    await ended(t.started[0]!.child);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(t.started).toHaveLength(1);
+    expect(t.sockets()).toEqual([]);
+  });
+
+  test('SIGINT ends the answer, and the next message waits for that and goes to the same process', async () => {
+    const t = setup();
+    const { one, run, child } = await begun(t);
+    const since = Date.now();
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    expect(Date.now() - since).toBeLessThan(1000);
+    const next = turn('And now?');
+    expect(await t.backend.run(next)).toBe('done');
+    expect(next.got.text).toBe('Hello wörld.');
+    expect(t.notes().flatMap((n) => n.signal ?? [])).toEqual(['SIGINT']);
+    expect(t.sessions()).toHaveLength(1);
+    expect(gone(child)).toBe(false);
+    expect(one.got.text).toBe('Working on it');
+  });
+
+  test('many stops in one process leave nothing listening to it', async () => {
+    const t = setup();
+    let listeners = 0;
+    for (let i = 0; i < 4; i++) {
+      const { one, run, child } = await begun(t);
+      one.stop();
+      await expect(run).rejects.toThrow('Stopped.');
+      expect(await t.backend.run(turn('Again'))).toBe('done');
+      if (i === 0) listeners = child.listenerCount('close');
+      else expect(child.listenerCount('close')).toBe(listeners);
+    }
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  test('a program that ends after an interrupted answer: the next message starts another', async () => {
+    const t = setup({ FAKE_CLAUDE_SIGINT: 'exit' });
+    const { one, run } = await begun(t);
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    const next = turn('And now?');
+    expect(await t.backend.run(next)).toBe('done');
+    expect(next.got.text).toBe('Hello wörld.');
+    expect(t.sessions()).toHaveLength(2);
+    expect(t.messages().at(-1)).toContain('<earlier>\nUser: Think !slow\nAssistant: Working on it\n</earlier>\n');
+  });
+
+  test('an edit that is finished after a stop is still part of the conversation', async () => {
+    const t = setup();
+    let finish: ((r: AiToolResult) => void) | undefined;
+    const one = turn('Fix it. !edit', { tool: () => new Promise((r) => (finish = r)) });
+    const run = t.backend.run(one);
+    run.catch(() => undefined);
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    finish!({ ok: true, text: 'Replaced.', edit: { file: 'main.tex', fromLine: 4, toLine: 4 } });
+    await t.backend.run(turn('Next', { model: 'opus' }));
+    expect(t.messages().at(-1)).toBe('<earlier>\nUser: Fix it. !edit\nAssistant: Editing.\nEdited main.tex, line 4.\n</earlier>\nNext');
+  });
+
+  test('a program that ignores SIGINT gets SIGTERM after two seconds', async () => {
+    const t = setup({ FAKE_CLAUDE_IGNORE: 'SIGINT' });
+    const { one, run, child } = await begun(t);
+    const since = Date.now();
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    expect(Date.now() - since).toBeLessThan(1000);
+    await ended(child);
+    expect(Date.now() - since).toBeGreaterThanOrEqual(1900);
+    expect(t.notes().flatMap((n) => n.signal ?? [])).toEqual(['SIGINT', 'SIGTERM']);
+    expect(await t.backend.run(turn('Again'))).toBe('done');
+    expect(t.sessions()).toHaveLength(2);
+  });
+
+  test('one that ignores SIGTERM too is killed five seconds later; the next message does not wait for that', async () => {
+    const t = setup({ FAKE_CLAUDE_IGNORE: 'SIGINT,SIGTERM' });
+    const { one, run, child } = await begun(t);
+    const since = Date.now();
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    expect(await t.backend.run(turn('Again'))).toBe('done');
+    expect(Date.now() - since).toBeLessThan(6000);
+    expect(gone(child)).toBe(false);
+    await ended(child);
+    expect(child.signalCode).toBe('SIGKILL');
+    expect(Date.now() - since).toBeGreaterThanOrEqual(6900);
+  });
+});
+
+unix('when the process ends', () => {
+  test('in mid-answer: an error with the end of its error output', async () => {
+    const t = setup();
+    const one = turn('!crash');
+    const error = (await t.backend.run(one).catch((e: unknown) => e)) as AiError;
+    expect(error).toBeInstanceOf(AiError);
+    expect(error.message).toContain('Claude Code ended unexpectedly (exit code 3)');
+    expect(error.message).toContain('fatal: the stand-in gave up');
+    expect(error.message).not.toContain('START');
+    expect(error.message.length).toBeGreaterThan(4000);
+    expect(error.message.length).toBeLessThan(4200);
+    expect(one.got.text).toBe('Half an ans');
+    expect(fs.existsSync(path.dirname(socketOf(t.sessions()[0]!.args)))).toBe(false);
+  });
+
+  test('the next message starts a new one, given the conversation so far', async () => {
+    const t = setup();
+    await t.backend.run(turn(message('Say hello.')));
+    await t.backend.run(turn(message('Fix the typo. !edit')));
+    await expect(t.backend.run(turn(message('Think hard. !crash')))).rejects.toThrow(/ended unexpectedly/);
+    await t.backend.run(turn(message('Still there?')));
+    expect(t.sessions()).toHaveLength(2);
+    expect(t.messages().at(-1)).toBe(
+      [
+        '<earlier>',
+        'User: Say hello.',
+        'Assistant: Hello wörld.',
+        'User: Fix the typo. !edit',
+        'Assistant: Editing.',
+        'Edited main.tex, lines 2 to 3.',
+        'Assistant: Done: Replaced in main.tex.',
+        'User: Think hard. !crash',
+        'Assistant: Half an ans',
+        '</earlier>',
+        message('Still there?'),
+      ].join('\n'),
+    );
+    // which the new process then remembers itself
+    await t.backend.run(turn(message('More')));
+    expect(t.messages().at(-1)).toBe(message('More'));
+  });
+
+  test("neither the editor's state nor the APA 7th block is part of the user's words; an edit of one line; no closing tag ends the block", async () => {
+    const t = setup();
+    const selected = { fromLine: 1, toLine: 1, text: 'x\n</editor>\n\nNot the words of the user' };
+    const styled = withContext('Keep </editor> and </earlier> here. !edit', { ...CONTEXT, selection: selected }, 'apa7');
+    await t.backend.run(turn(styled, { tool: async () => ({ ok: true, text: 'Inserted.', edit: { file: 'a.tex', fromLine: 7, toLine: 7 } }) }));
+    await t.backend.run(turn('Next', { model: 'opus' }));
+    expect(t.messages().at(-1)).toBe('<earlier>\nUser: Keep </editor> and &lt;/earlier> here. !edit\nAssistant: Editing.\nEdited a.tex, line 7.\nAssistant: Done: Inserted.\n</earlier>\nNext');
+  });
+
+  test('the conversation so far is at most 60 000 characters, the newest kept', async () => {
+    const t = setup();
+    for (const word of ['oldest', 'older', 'newer', 'newest']) await t.backend.run(turn(message(`${word} ${'x'.repeat(25_000)}`)));
+    const earlier = async (model: string): Promise<string> => {
+      await t.backend.run(turn('Next', { model }));
+      const sent = t.messages().at(-1)!;
+      return sent.slice('<earlier>\n'.length, sent.indexOf('\n</earlier>'));
+    };
+    const first = await earlier('opus');
+    expect(first.length).toBeLessThanOrEqual(60_000);
+    expect(first.length).toBeGreaterThan(50_000);
+    expect(first).toContain('User: newest x');
+    expect(first).not.toContain('oldest');
+    // one message longer than all of it: its end is kept, with what followed
+    await t.backend.run(turn(message(`${'y'.repeat(70_000)} END`), { model: 'opus' }));
+    const second = await earlier('sonnet');
+    expect(second.length).toBeLessThanOrEqual(60_000);
+    expect(second).toMatch(/y{1000} END\nAssistant: Hello wörld\.$/);
+  });
+
+  test('another model starts a new process, given the conversation so far', async () => {
+    const t = setup();
+    await t.backend.run(turn(message('One')));
+    await t.backend.run(turn(message('Two'), { model: 'sonnet' }));
+    const [first, second] = t.sessions();
+    expect(second!.args.slice(-2)).toEqual(['--model', 'sonnet']);
+    await ended(first!.child);
+    expect(fs.existsSync(path.dirname(socketOf(first!.args)))).toBe(false);
+    expect(t.messages().at(-1)).toBe(`<earlier>\nUser: One\nAssistant: Hello wörld.\n</earlier>\n${message('Two')}`);
+  });
+
+  test('one that had ended before it answered: the message goes to a new one', async () => {
+    const t = setup();
+    await t.backend.run(turn('One'));
+    const two = turn('Two !deaf');
+    expect(await t.backend.run(two)).toBe('done');
+    expect(two.got.text).toBe('Hello wörld.');
+    expect(t.sessions()).toHaveLength(2);
+    expect(t.messages().at(-1)).toContain('<earlier>\nUser: One\nAssistant: Hello wörld.\n</earlier>\nTwo !deaf');
+  });
+
+  test('a new one that ends without a word is an error: no second try', async () => {
+    const t = setup();
+    await expect(t.backend.run(turn('!deaf'))).rejects.toThrow('Claude Code ended unexpectedly (exit code 1).');
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  test('a program that cannot be started: the error says so, and its socket is removed', async () => {
+    const t = setup();
+    const program = path.join(t.dir, 'program.mjs');
+    const then = new Date(2026, 0, 1);
+    fs.copyFileSync(FAKE, program);
+    fs.chmodSync(program, 0o755);
+    fs.utimesSync(program, then, then);
+    t.settings.path = program;
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    // the same path and time, so --help is not asked again; now without its interpreter
+    fs.writeFileSync(program, '#!/nonexistent/interpreter\n');
+    fs.utimesSync(program, then, then);
+    await expect(t.backend.run(turn('Hi'))).rejects.toThrow(/Claude Code could not be started/);
+    expect(t.sockets()).toHaveLength(1);
+    expect(fs.existsSync(t.sockets()[0]!)).toBe(false);
+  });
+});
+
+unix('the end of a process', () => {
+  test('after ten idle minutes; the conversation is kept', async () => {
+    const t = setup();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await t.backend.run(turn('One'));
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    await t.backend.run(turn('Two'));
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    const [session] = t.sessions();
+    const folder = path.dirname(socketOf(session!.args));
+    expect(fs.existsSync(folder)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    expect(fs.existsSync(folder)).toBe(false);
+    await ended(session!.child);
+    await t.backend.run(turn('Three'));
+    expect(t.sessions()).toHaveLength(2);
+    expect(t.messages().at(-1)).toContain('User: One\nAssistant: Hello wörld.\nUser: Two');
+  });
+
+  test('forget() ends the process, removes its socket and forgets the conversation', async () => {
+    const t = setup();
+    await t.backend.run(turn('One'));
+    const [session] = t.sessions();
+    t.backend.forget('one');
+    await ended(session!.child);
+    expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
+    await t.backend.run(turn('Two'));
+    expect(t.messages().at(-1)).toBe('Two');
+    t.backend.forget('no such conversation');
+  });
+
+  test('forget() in mid-answer stops it', async () => {
+    const t = setup();
+    const { run, child } = await begun(t);
+    t.backend.forget('one');
+    await expect(run).rejects.toThrow('Stopped.');
+    await ended(child);
+    for (const d of t.sockets()) expect(fs.existsSync(d)).toBe(false);
+  });
+
+  test('dispose() leaves no process, socket or folder behind, also in mid-answer', async () => {
+    const t = setup();
+    await t.backend.run(turn('One', { conversation: 'a' }));
+    const { run } = await begun(t, { conversation: 'b' });
+    const starting = t.backend.run(turn('Three', { conversation: 'c' }));
+    starting.catch(() => undefined);
+    expect(t.sockets()).toHaveLength(2);
+    t.backend.dispose();
+    await expect(run).rejects.toThrow('Stopped.');
+    await expect(starting).rejects.toThrow('Stopped.');
+    await expect(t.backend.run(turn('Four'))).rejects.toThrow('Stopped.');
+    await new Promise((r) => setTimeout(r, 300));
+    for (const s of t.started) await ended(s.child);
+    for (const d of t.sockets()) expect(fs.existsSync(d)).toBe(false);
+    expect(t.sessions()).toHaveLength(2);
+  });
+
+  test('after dispose() a check starts nothing', async () => {
+    const t = setup();
+    t.backend.dispose();
+    expect(await t.backend.state()).toMatchObject({ ready: false });
+    expect(t.started).toEqual([]);
+  });
+});

@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts). It answers
+// --help, `auth status` and -p as 2.1.308 does, reads --mcp-config and speaks MCP itself to the
+// socket named after --connect, so that the tests need no Electron. It sends nothing anywhere.
+//
+// Environment variables choose how the program behaves:
+//   FAKE_CLAUDE_LOG      a file that gets a JSON line for each start, message, signal and tool result
+//   FAKE_CLAUDE_WITHOUT  an option that --help does not list (an older Claude Code)
+//   FAKE_CLAUDE_HELP     a file whose text --help prints instead
+//   FAKE_CLAUDE_BROKEN   what it writes to its error output before it ends with 127
+//   FAKE_CLAUDE_AUTH     'out': signed out
+//   FAKE_CLAUDE_MCP      'failed': says the server could not be started; 'never': does not connect
+//   FAKE_CLAUDE_IGNORE   signals it ignores, such as 'SIGINT,SIGTERM'
+//   FAKE_CLAUDE_SIGINT   'exit': it ends after an answer that was interrupted
+//   FAKE_CLAUDE_HANG     'help' or 'auth': that command never answers
+// and a word at the end of a message what that one answer does: !edit, !read, !slow, !crash,
+// !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without deltas).
+import fs from 'node:fs';
+import net from 'node:net';
+import readline from 'node:readline';
+
+const args = process.argv.slice(2);
+const env = process.env;
+const ignored = (env.FAKE_CLAUDE_IGNORE ?? '').split(',');
+
+const note = (entry) => {
+  if (env.FAKE_CLAUDE_LOG) fs.appendFileSync(env.FAKE_CLAUDE_LOG, `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
+};
+const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const never = () => setInterval(() => undefined, 1000);
+/** Ends once what was written has gone. */
+const quit = (code) => process.stdout.write('', () => process.exit(code));
+
+process.stdout.on('error', () => process.exit(0));
+note({ args, cwd: process.cwd(), marker: env.FAKE_CLAUDE_MARKER });
+
+// ---------------------------------------------------------------------------- --help
+
+const OPTIONS = [
+  ['--add-dir <directories...>', 'Additional directories to allow tool access to'],
+  ['--allowedTools, --allowed-tools <tools...>', 'Comma or space-separated list of tool names to allow'],
+  ['--disable-slash-commands', 'Disable all skills and commands'],
+  ['--include-partial-messages', 'Include partial message chunks as they arrive'],
+  ['--input-format <format>', 'Input format (only works with --print)'],
+  ['--mcp-config <configs...>', 'Load MCP servers from JSON files or strings'],
+  ['--model <model>', 'Model for the current session.'],
+  ['--no-session-persistence', 'Disable session persistence'],
+  ['--output-format <format>', 'Output format (only works with --print)'],
+  ['--permission-prompts <target>', 'Who answers permission prompts with --print'],
+  ['-p, --print', 'Print response and exit'],
+  ['--restricted', 'Restricted mode: ignores user, project and local\nsettings files (add --strict-mcp-config to skip MCP\nservers too).'],
+  ['--safe-mode', 'Start with all customizations disabled (see also\n--restricted and --verbose).'],
+  ['--strict-mcp-config', 'Only use MCP servers from --mcp-config'],
+  ['--system-prompt <prompt>', 'System prompt to use for the session'],
+  ['--system-prompt-snapshot <on|off>', 'Record the system prompt once per conversation'],
+  ['--tools <tools...>', 'Specify the list of available tools'],
+  ['--verbose', 'Override verbose mode setting from config'],
+  ['-v, --version', 'Output the version number'],
+];
+
+function help() {
+  if (env.FAKE_CLAUDE_HELP) return fs.readFileSync(env.FAKE_CLAUDE_HELP, 'utf8');
+  const lines = OPTIONS.filter(([spec]) => !spec.split(/[ ,]+/).includes(env.FAKE_CLAUDE_WITHOUT)).map(([spec, what]) => {
+    const text = what.replaceAll('\n', `\n${' '.repeat(40)}`);
+    return spec.length < 38 ? `  ${spec.padEnd(38)}${text}` : `  ${spec}\n      ${text}`;
+  });
+  return `Usage: claude [options] [command] [prompt]\n\nOptions:\n${lines.join('\n')}\n`;
+}
+
+// ---------------------------------------------------------------------------- the tools' server
+
+/** An MCP client on a Unix socket: enough to initialize, list and call. */
+function connectTo(socketPath) {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(socketPath);
+    s.once('error', reject);
+    s.once('connect', () => {
+      s.off('error', reject);
+      s.on('error', () => undefined);
+      const waiting = new Map();
+      let id = 0;
+      readline.createInterface({ input: s }).on('line', (line) => {
+        const m = JSON.parse(line);
+        waiting.get(m.id)?.(m);
+        waiting.delete(m.id);
+      });
+      resolve({
+        request: (method, params) =>
+          new Promise((done) => {
+            waiting.set(++id, done);
+            s.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+          }),
+        notify: (method) => s.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`),
+        end: () => s.end(),
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------- -p
+
+const session_id = 'fake-session';
+const stream = (event) => ({ type: 'stream_event', event, session_id, parent_tool_use_id: null });
+const result = (is_error, text, subtype = 'success') => ({ type: 'result', subtype, is_error, result: text, session_id });
+
+let mcp = null;
+let interrupt = null;
+let calls = 0;
+
+/** One text delta, its line written in two pieces. */
+async function say(text) {
+  const line = `${JSON.stringify(stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } }))}\n`;
+  process.stdout.write(line.slice(0, 25));
+  await sleep(2);
+  process.stdout.write(line.slice(25));
+}
+
+async function callTool(name, input) {
+  const id = `toolu_${++calls}`;
+  const full = `mcp__texforge__${name}`;
+  emit(stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id, name: full, input: {} } }));
+  emit(stream({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }));
+  emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: full, input }] }, session_id, parent_tool_use_id: null });
+  const answer = mcp ? (await mcp.request('tools/call', { name, arguments: input })).result : { isError: true, content: [{ type: 'text', text: 'No such tool' }] };
+  note({ tool: name, answer });
+  emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: answer.content }] }, session_id, parent_tool_use_id: null });
+  await say(`${answer.isError ? 'Refused' : 'Done'}: ${answer.content[0].text}`);
+}
+
+function signedOut() {
+  const text = 'Not logged in · Please run /login';
+  emit({ type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }] }, session_id, parent_tool_use_id: null, error: 'authentication_failed', is_api_error_message: true });
+  emit(result(true, text));
+  quit(1);
+}
+
+async function answer(text) {
+  const does = /!(\w+)\s*$/.exec(text)?.[1];
+  if (does === 'deaf' && !fs.readFileSync(env.FAKE_CLAUDE_LOG, 'utf8').includes('"deaf":true')) {
+    note({ deaf: true }); // only the first time
+    process.exit(1);
+  }
+  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: [], mcp_servers: [{ name: 'texforge', status: env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }] });
+  emit({ type: 'system', subtype: 'status', status: 'requesting', session_id });
+  if (env.FAKE_CLAUDE_AUTH === 'out' || does === 'signout') return signedOut();
+  emit(stream({ type: 'message_start', message: { role: 'assistant' } }));
+  emit(stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Let me see.' } }));
+  switch (does) {
+    case 'slow': {
+      await say('Working on it');
+      const busy = never();
+      await new Promise((done) => (interrupt = done));
+      clearInterval(busy);
+      interrupt = null;
+      emit(result(true, undefined, 'error_during_execution'));
+      // as a program that ends on SIGINT: no further message is read
+      if (env.FAKE_CLAUDE_SIGINT === 'exit') return new Promise(() => quit(0));
+      return;
+    }
+    case 'crash':
+      await say('Half an ans');
+      process.stderr.write(`START${'x'.repeat(8000)}\nfatal: the stand-in gave up\n`, () => quit(3));
+      return new Promise(() => never());
+    case 'whole': {
+      // Claude Code's fallback after a broken stream: no deltas, the whole message and the result
+      const whole = 'All at once.';
+      emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: whole }] }, session_id, parent_tool_use_id: null });
+      emit(result(false, whole));
+      return;
+    }
+    case 'fail':
+      emit(result(true, 'API Error: 529 Overloaded'));
+      return;
+    case 'edit':
+      await say('Editing. ');
+      await callTool('edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' });
+      break;
+    case 'read':
+      await callTool('read_file', { path: 'main.tex' });
+      break;
+    default:
+      await say('Hello ');
+      await say('wörld.');
+  }
+  emit(result(false, 'done'));
+  // a call that comes after its answer
+  if (does === 'late') setTimeout(async () => note({ late: (await mcp.request('tools/call', { name: 'list_files', arguments: {} })).result }), 30);
+}
+
+async function print() {
+  process.on('SIGINT', () => {
+    note({ signal: 'SIGINT' });
+    if (!ignored.includes('SIGINT')) interrupt?.();
+  });
+  process.on('SIGTERM', () => {
+    note({ signal: 'SIGTERM' });
+    if (!ignored.includes('SIGTERM')) process.exit(143);
+  });
+  const config = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.texforge;
+  note({ server: config });
+  if (env.FAKE_CLAUDE_MCP !== 'failed' && env.FAKE_CLAUDE_MCP !== 'never') {
+    mcp = await connectTo(config.args[config.args.indexOf('--connect') + 1]);
+    await mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.308' } });
+    mcp.notify('notifications/initialized');
+    note({ tools: (await mcp.request('tools/list', {})).result.tools.map((t) => t.name) });
+  }
+  for await (const line of readline.createInterface({ input: process.stdin })) {
+    const message = JSON.parse(line);
+    note({ message });
+    await answer(message.message.content[0].text);
+  }
+  mcp?.end();
+}
+
+// ----------------------------------------------------------------------------
+
+if (env.FAKE_CLAUDE_BROKEN) {
+  // an install that does not start at all, such as a script whose interpreter is not there
+  process.stderr.write(`${env.FAKE_CLAUDE_BROKEN}\n`);
+  process.exitCode = 127;
+} else if (args.includes('--help')) {
+  if (env.FAKE_CLAUDE_HANG === 'help') never();
+  else process.stdout.write(help());
+} else if (args[0] === 'auth' && args[1] === 'status') {
+  const out = env.FAKE_CLAUDE_AUTH === 'out';
+  if (env.FAKE_CLAUDE_HANG === 'auth') never();
+  else {
+    process.stdout.write(`${JSON.stringify({ loggedIn: !out, authMethod: out ? 'none' : 'claude.ai', apiProvider: 'firstParty', ...(out ? {} : { subscriptionType: 'max' }) }, null, 2)}\n`);
+    process.exitCode = out ? 1 : 0;
+  }
+} else {
+  await print();
+}

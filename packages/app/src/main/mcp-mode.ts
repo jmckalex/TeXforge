@@ -5,8 +5,13 @@
  * TeXforge is not disturbed), and keeps Chromium's own files in a folder of its own, removed when
  * it ends. It reads TeXforge's settings folder (never writes it) and shares the data folder with
  * the app through the preparation lock. The server itself is out/mcp.mjs (mcp/electron.ts).
+ *
+ * With `--connect <socket>` the process is instead the link between Claude Code and an open window
+ * (docs/24-ai-side-bar.md): it loads nothing of the server, reads none of TeXforge's folders, and
+ * only passes lines between its standard streams and that window's socket (main/ai/live-mcp.ts).
  */
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,21 +24,68 @@ import { coreDataDir } from './data-dir.ts';
 
 export const isMcpLaunch = (env: NodeJS.ProcessEnv): boolean => env.TEXFORGE_MCP === '1';
 
-/** Turns this process into the MCP server: call before the app is ready, instead of the window's start. */
-export function startMcpMode(given: string | null): void {
-  // TeXforge's settings folder, as the app would use it; then Chromium is given one of its own
-  const settingsDir = given ?? app.getPath('userData');
-  const dataDir = coreDataDir({ platform: process.platform, userData: settingsDir, userDataGiven: given !== null, env: process.env, home: os.homedir() });
-  process.env.TEXFORGE_DATA_DIR = dataDir;
+/** `--connect <socket>`: this process only passes lines between its standard streams and an open window. */
+export function relayTarget(argv: readonly string[]): string | null {
+  const i = argv.indexOf('--connect');
+  const p = i >= 0 ? argv[i + 1] : undefined;
+  return p && path.isAbsolute(p) ? p : null;
+}
+
+export interface RelayStreams {
+  stdin: NodeJS.ReadableStream;
+  stdout: NodeJS.WritableStream;
+  stderr: NodeJS.WritableStream;
+}
+
+/** Passes what comes in to the socket and back until one side closes; `end` is called once. */
+export function startRelay(socket: string, end: (code: number) => void, io: RelayStreams = process): void {
+  let ended = false;
+  const once = (code: number): void => {
+    if (ended) return;
+    ended = true;
+    end(code);
+  };
+  const s = net.connect(socket);
+  io.stdin.pipe(s);
+  s.pipe(io.stdout);
+  s.on('error', (e) => {
+    io.stderr.write(`texforge-mcp: ${e.message}\n`);
+    once(1);
+  });
+  s.on('close', () => once(0));
+  // the assistant has gone: an error left unheard would open Electron's dialog
+  io.stdin.on('error', () => once(0));
+  io.stdout.on('error', () => once(0));
+  io.stderr.on('error', () => undefined);
+}
+
+/** Shows nothing: no Dock icon, and Chromium's files in a folder of their own, which the returned function removes as it quits. */
+function stayHidden(): (code: number) => void {
   const own = fs.mkdtempSync(path.join(os.tmpdir(), 'texforge-mcp-app-'));
   app.setPath('userData', own);
   app.setPath('sessionData', own);
   app.disableHardwareAcceleration();
   if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
-  const end = (code: number): void => {
+  return (code) => {
     fs.rmSync(own, { recursive: true, force: true });
     app.exit(code);
   };
+}
+
+/** Turns this process into the MCP server, or the relay: call before the app is ready, instead of the window's start. */
+export function startMcpMode(given: string | null, io: RelayStreams = process): void {
+  const socket = relayTarget(process.argv);
+  if (socket !== null) {
+    const end = stayHidden();
+    // the lines pass at once; quitting waits until Chromium has finished starting
+    startRelay(socket, (code) => void app.whenReady().then(() => end(code)), io);
+    return;
+  }
+  // TeXforge's settings folder, as the app would use it; then Chromium is given one of its own
+  const settingsDir = given ?? app.getPath('userData');
+  const dataDir = coreDataDir({ platform: process.platform, userData: settingsDir, userDataGiven: given !== null, env: process.env, home: os.homedir() });
+  process.env.TEXFORGE_DATA_DIR = dataDir;
+  const end = stayHidden();
   void app
     .whenReady()
     .then(async () => {
