@@ -11,6 +11,8 @@
  * beside the control.
  */
 
+import type { AiBackendId, AiState } from './ai-api.ts';
+
 /** A piece of a setting's help text: words, `code`, a menu path, or a link into the help. */
 export type HelpPiece = { t: 'text'; text: string } | { t: 'code'; text: string } | { t: 'menu'; text: string } | { t: 'link'; text: string; anchor: string };
 
@@ -124,6 +126,36 @@ export type ThemeSearchResult = { ok: true; found: ThemeFound[] } | { ok: false;
 /** What came of installing, using or removing a theme; `message` says it, when there is something to say. */
 export type ThemeResult = { ok: true; message?: string } | { ok: false; message: string };
 
+// ---------------------------------------------------------------- the AI Side Bar part (docs/24-ai-side-bar.md)
+
+/** The Settings window's part for the AI side bar, after Themes. */
+export const AI_SECTION = 'ai';
+/** The longest key a page may hand main; an address and a model's name have limits of their own. */
+export const AI_KEY_MAX = 4096;
+
+/** A setting of the side bar that the part changes: `ai.<field>` of settings.json. */
+export const AI_PART_FIELDS = ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudePath'] as const;
+export type AiPartField = (typeof AI_PART_FIELDS)[number];
+
+/** What the part shows: the side bar's settings, and what main reads beside them. No key. */
+export interface AiPartState {
+  backend: AiBackendId;
+  omlx: boolean;
+  address: string;
+  model: string;
+  claudeModel: string;
+  claudePath: string;
+  /** oMLX's address on this Mac, from oMLX's own settings; null when it is not set up. */
+  omlxAddress: string | null;
+  /** Whether a key is saved for `address`. */
+  keySaved: boolean;
+  /** Where the text goes: 'On this Mac', a host name or 'Anthropic, through Claude Code'; '' while no server is set up. */
+  where: string;
+}
+
+/** A change made: what is set now; or why it was not. */
+export type AiSetResult = { ok: true; state: AiPartState } | { ok: false; message: string };
+
 export interface SettingsWindowApi {
   state(): Promise<SettingsWindowState>;
   set(id: string, value: unknown): Promise<SetResult>;
@@ -153,6 +185,18 @@ export interface SettingsWindowApi {
   removeTheme(id: string): Promise<ThemeResult>;
   /** The themes, or the one in use, changed. */
   onThemes(listener: (state: ThemesState) => void): void;
+  /** The AI side bar's settings, with what main reads beside them. Nothing is sent and nothing started. */
+  ai(): Promise<AiPartState>;
+  /** Change one of the AI side bar's settings, checked in main as settings.json is. */
+  setAi(field: AiPartField, value: string | boolean): Promise<AiSetResult>;
+  /** Save the key of the server at `address`, the one the settings name; '' removes it. */
+  setAiKey(address: string, key: string): Promise<AiSetResult>;
+  /** Check: ask the model server for its models, or whether Claude Code is installed and signed in. */
+  checkAi(backend: AiBackendId): Promise<AiState>;
+  /** Copy the command the last check of Claude Code gave; false if it gave none. */
+  copyAiCommand(): Promise<boolean>;
+  /** The AI side bar's settings, or what main reads beside them, changed. */
+  onAi(listener: (state: AiPartState) => void): void;
 }
 
 export const SETTINGS_INVOKE = {
@@ -165,9 +209,14 @@ export const SETTINGS_INVOKE = {
   installThemeFile: 'settings-window:install-theme-file',
   useTheme: 'settings-window:use-theme',
   removeTheme: 'settings-window:remove-theme',
+  ai: 'settings-window:ai',
+  setAi: 'settings-window:set-ai',
+  setAiKey: 'settings-window:set-ai-key',
+  checkAi: 'settings-window:check-ai',
+  copyAiCommand: 'settings-window:copy-ai-command',
 } as const;
 export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', section: 'settings-window:section', close: 'settings-window:close' } as const;
-export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed' } as const;
+export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed', ai: 'settings-window:ai-changed' } as const;
 export const SETTINGS_PAGE = 'settings.html';
 
 // ---------------------------------------------------------------- Project Settings…

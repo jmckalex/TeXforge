@@ -11,6 +11,15 @@ export function isThisMac(host: string): boolean {
   return host === 'localhost' || host === '[::1]' || (isIPv4(host) && host.startsWith('127.'));
 }
 
+/**
+ * Where the text sent to a server's address goes, in words for the user: 'On this Mac', or the
+ * host's name; '' for an address that is none.
+ */
+export function placeOf(address: string): string {
+  const host = URL.parse(address)?.hostname.replace(/\.$/, '') ?? '';
+  return isThisMac(host) ? 'On this Mac' : host;
+}
+
 /** Whether plain http may go to a host: this Mac, a private network or Tailscale. */
 function isNear(host: string): boolean {
   if (isThisMac(host) || host.endsWith('.local') || host.endsWith('.ts.net')) return true;

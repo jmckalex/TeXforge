@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { withContext } from '../src/main/ai/prompt.ts';
 import { readContext, type ContextSource } from '../src/renderer/ai/context.ts';
+import { AI_LIMITS } from '../src/shared/ai-api.ts';
 
 /** A source with `main.tex` on screen; `|` marks the cursor. */
 function source(marked: string, over: Partial<ContextSource> = {}): ContextSource {
@@ -136,6 +137,15 @@ describe('the selection', () => {
     expect(c.selection!.text).toMatch(/\n\[cut: the selection has 50000 characters and only the first 19800 are shown; insert_at_cursor would replace all of it\]$/);
     const whole = 'x'.repeat(20_000);
     expect(readContext({ ...source(`|${whole}`), from: 0, to: whole.length }).selection!.text).toBe(whole);
+  });
+});
+
+describe('what main takes (AI_LIMITS)', () => {
+  it('cuts the heading and the open files to it', () => {
+    const openFiles = Array.from({ length: AI_LIMITS.openFiles + 5 }, (_, i) => `chapter-${i}.tex`);
+    const c = readContext(source('a|b', { section: 'S'.repeat(AI_LIMITS.section + 100), openFiles }));
+    expect(c.section).toHaveLength(AI_LIMITS.section);
+    expect(c.openFiles).toEqual(openFiles.slice(0, AI_LIMITS.openFiles));
   });
 });
 

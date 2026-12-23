@@ -1,0 +1,64 @@
+# The AI side bar
+
+A side bar on the right of the window, in which you ask about your document and say what to change. It knows the file on screen, where the cursor is and what is selected; it answers in words and edits the files itself. It works with a model server that speaks OpenAI’s API, such as oMLX on your Mac, or with the Claude Code program installed on your computer. Nothing is sent, and no program is started, until you send a message, open its model menu or press **Check** in Settings ([What is sent, and where](#ai-bar-privacy)).
+
+An AI program outside TeXforge can also typeset your project and look at the result: [Using TeXforge with an AI assistant (MCP)](#ai-assistant).
+
+## Opening it {#ai-bar-open}
+
+[[View → AI Side Bar]] opens it, with the keyboard in its input, and closes it. Drag its left edge to change its width. Whether it is open, and its width, are remembered. The button at its top chooses the model, and the line under it says where your text goes.
+
+## oMLX on this Mac {#ai-bar-omlx}
+
+1. Start oMLX, with a model that can call tools.
+2. Open [[TeXforge → Settings…]], choose **AI Side Bar**, and turn on **Use oMLX on This Mac**. The address found is shown under the switch.
+3. Choose a model: press **Check** there, or open the model menu at the top of the side bar.
+
+TeXforge reads oMLX’s address and key from oMLX’s own settings file, `~/.omlx/settings.json`, each time it needs them, and keeps no copy: change them in oMLX, and TeXforge follows. If you keep oMLX’s files elsewhere, leave the switch off and enter its address and key as for another server.
+
+## Another server {#ai-bar-server}
+
+A server that speaks OpenAI’s API can be on your computer, on your network or on the internet. With **Use oMLX on This Mac** off, in the same section of Settings:
+
+- **Address**: the server’s address, such as `http://127.0.0.1:1234/v1`. `https://` goes anywhere; plain `http://` only to this computer, private networks and Tailscale, so that your key and your text do not cross the internet in the open.
+- **Key**: only for a server that asks for one. Type it and press **Save**. TeXforge keeps it encrypted in a file of its own, `ai-keys.json`, beside [settings.json](#the-settings-file) (on a Mac, with a secret kept in your Keychain; macOS may ask you to allow it). It is never shown again, and never written to `settings.json` or a log. **Remove** deletes it.
+- **Model**: press **Check** and choose one from the list, or type its name. Editing needs a model that can call tools.
+
+## The program on your computer {#ai-bar-claude}
+
+TeXforge can use the Claude Code program installed on your computer in place of a server.
+
+1. Install Claude Code, and sign in in Terminal with `claude auth login`.
+2. In [[TeXforge → Settings…]], under **AI Side Bar**, choose **Claude Code on this computer** for **Who answers**, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
+3. Choose its model if you like: Claude Code’s own choice, Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
+
+TeXforge never offers a Claude login and never reads or stores a Claude token: you sign in with Claude Code’s own sign-in. It runs the program in an empty folder of its own, with TeXforge’s tools and no others, without your `CLAUDE.md` files, and the program saves no session. The side bar’s model menu lists the server’s models and these, so you can change between them at any time.
+
+## Asking and editing {#ai-bar-asking}
+
+Above the input, the side bar says what your message will be about: the file and the line, or what is selected. Type, and press Return; Shift-Return starts a new line. “Here” and “this” mean the selection, or the place of the cursor if nothing is selected: select a sentence and ask for it to be shorter, or put the cursor after a paragraph and ask for the next one.
+
+The answer says what the model read and changed, with **Show** beside each edit to go to it. An edit goes into the editor as if you had typed it, and the pages follow: one [[Edit → Undo]] takes back one edit. It is saved when you save the file, or by autosave if you use it.
+
+**Stop**, or Escape, ends an answer, and nothing more is changed. Escape otherwise takes you back to the editor. **New Conversation** starts afresh. Conversations are not kept: they are gone when you close the window or open another project.
+
+## What it cannot do {#ai-bar-limits}
+
+- **Change a linked file**, one that is a symbolic link or lies in a linked folder. It can read it.
+- **Change a file whose name, or whose folder’s name, begins with a dot**, such as `.texforge.toml` or `.latexmkrc`, or a `latexmkrc`: these can decide what a project may run.
+- **Add commands that run programs**, such as `\write18`, `\ShellEscape`, a piped `\input` or Lua’s `os.execute`. Type them yourself if you want them. It looks for the usual spellings; whether TeX may run a program at all is still a matter of the [project’s permission](#programs).
+- **Reach outside the project.** It names files by their paths in the project, and reads and changes text files only (`.tex`, `.bib` and the like). It cannot make, rename or delete files, run programs or change settings.
+
+## APA 7th {#ai-bar-apa}
+
+While the **APA 7th** switch above the input is on, the model is asked to follow APA Style, 7th edition, in what it writes and changes: citations through the citation commands your document uses, with keys from your `.bib` files, and numbers, statistics, tense, wording, headings and tables. The rules go with each message, and tell the model never to change or round a reported value. The switch is remembered for each project. Check the model’s work as you would a co-author’s.
+
+## What is sent, and where {#ai-bar-privacy}
+
+Opening the side bar or Settings sends nothing and starts no program.
+
+- **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in. Nothing of your documents goes.
+- **Check** in Settings does the same for the one you chose.
+- **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and its section; the selection; up to 40 lines either side of the cursor; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files, the list of its files and the list of errors and warnings: what it asks for is sent too.
+
+A message and what the model reads go to the server you set up, with its key if you saved one, or, by the Claude Code program, to Anthropic, under your own sign-in and Anthropic’s terms. With a server on your own computer, nothing leaves the computer. Use the side bar on a project whose contents you are content to send where it says.

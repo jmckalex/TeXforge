@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { SETTINGS_DOC } from '../src/help/settings-doc.ts';
-import { applySetting, checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
+import { applySetting, checkAiSetting, checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
 import { defaultUserSettings, settingsToWrite, UserSettingsStore } from '../src/main/settings.ts';
 import type { FormField } from '../src/shared/settings-window-api.ts';
 
@@ -146,6 +146,48 @@ describe('the Settings window’s form', () => {
     expect(settingMessage({ control: { kind: 'number', step: 1, integer: true } }, 'x')).toBe('Enter a whole number.');
     expect(settingMessage({ control: { kind: 'text' } }, 'a{b}')).toBe('This cannot contain { }.');
     expect(settingMessage({ control: { kind: 'text' } }, 3)).toBe('Enter text.');
+  });
+});
+
+describe('the AI side bar’s settings in the window', () => {
+  const AI_PATHS = ['ai.backend', 'ai.omlx', 'ai.address', 'ai.model', 'ai.claudeModel', 'ai.claudePath'];
+
+  it('has the side bar’s switch and width in Window, and leaves the rest to the AI Side Bar part', () => {
+    const model = settingsForm(defaultUserSettings());
+    const window = model.sections.find((x) => x.id === 'window')!.fields.map((f) => f.id);
+    expect(window.slice(window.indexOf('ui.sidebarWidth') + 1, window.indexOf('ui.sidebarWidth') + 3)).toEqual(['ui.aiBar', 'ui.aiBarWidth']);
+    expect(fieldsOf(model).find((f) => f.id === 'ui.aiBarWidth')).toMatchObject({ value: 340, control: { kind: 'number', min: 240, max: 700 }, hint: 'pixels, from 240 to 700' });
+    expect(fieldsOf(model).filter((f) => f.id.startsWith('ai.'))).toEqual([]);
+    for (const id of AI_PATHS) expect(checkSetting(id, ''), id).toEqual({ ok: false, message: 'This setting is not changed here.' });
+    expect(checkSetting('ui.aiBarWidth', '800')).toEqual({ ok: false, message: 'Enter a number from 240 to 700.' });
+  });
+
+  it('checks what that part sends as settings.json is checked, and says why a value is refused', () => {
+    expect(checkAiSetting('backend', 'claude-code')).toEqual({ ok: true, id: 'ai.backend', value: 'claude-code' });
+    expect(checkAiSetting('omlx', true)).toEqual({ ok: true, id: 'ai.omlx', value: true });
+    expect(checkAiSetting('address', ' http://127.0.0.1:8002 ')).toEqual({ ok: true, id: 'ai.address', value: 'http://127.0.0.1:8002/v1' });
+    expect(checkAiSetting('address', '')).toEqual({ ok: true, id: 'ai.address', value: '' });
+    expect(checkAiSetting('model', ' qwen ')).toEqual({ ok: true, id: 'ai.model', value: 'qwen' });
+    expect(checkAiSetting('claudeModel', '')).toEqual({ ok: true, id: 'ai.claudeModel', value: '' });
+    expect(checkAiSetting('claudePath', '/opt/homebrew/bin/claude')).toEqual({ ok: true, id: 'ai.claudePath', value: '/opt/homebrew/bin/claude' });
+    const why = (field: string, value: unknown): string => {
+      const r = checkAiSetting(field, value);
+      return r.ok ? `taken: ${String(r.value)}` : r.message;
+    };
+    // the address: checkAddress()'s own sentence
+    expect(why('address', 'http://example.com/v1')).toBe('Use https:// for example.com: plain http:// is only for this Mac, private networks and Tailscale.');
+    expect(why('address', 'not an address')).toBe('That is not a server address; one looks like http://127.0.0.1:8002/v1.');
+    expect(why('address', `https://example.com/${'a'.repeat(500)}`)).toBe('An address can have at most 500 characters.');
+    expect(why('address', null)).toBe('Enter the server’s address as text.');
+    expect(why('model', 'a'.repeat(201))).toBe('A model’s name can have at most 200 characters, all of them printable.');
+    expect(why('claudeModel', '-p')).toBe('A model’s name can have at most 200 printable characters, and cannot begin with “-”.');
+    expect(why('claudePath', 'claude')).toBe('Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.');
+    expect(why('backend', 'codex')).toBe('Choose a model server or Claude Code on this computer.');
+    expect(why('omlx', 'yes')).toBe('This is on or off.');
+    for (const field of ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudePath']) expect(checkAiSetting(field, undefined).ok, field).toBe(false);
+    for (const field of ['ai.model', 'ui.theme', 'keys', 'where', '__proto__', 'constructor', 7, null]) {
+      expect(checkAiSetting(field, 'x'), String(field)).toEqual({ ok: false, message: 'This setting is not changed here.' });
+    }
   });
 });
 

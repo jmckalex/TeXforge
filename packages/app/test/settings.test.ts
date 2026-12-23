@@ -4,7 +4,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { effectiveBuild, parseProjectToml } from '../src/main/project-settings.ts';
 import { appearanceOf, applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, setColorThemeKinds, UserSettingsStore } from '../src/main/settings.ts';
@@ -131,8 +131,9 @@ describe('user settings', () => {
     // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits;
     // `snippets`: what the window's snippets do (docs/18 §3.1); `notes`: what the Notes panel lists;
     // `bib`: the checks of .bib files, writing in them, the patterns of new citation keys (docs/09 §7);
-    // `lint`: ChkTeX on, and the warnings changed (docs/09 §7 "Lint")
-    expect(Object.keys(rendererView(s)).sort()).toEqual(['bib', 'editor', 'keys', 'lint', 'notes', 'snippets', 'ui']);
+    // `lint`: ChkTeX on, and the warnings changed (docs/09 §7 "Lint");
+    // `ai`: the AI side bar's model, without the server's address and the program (docs/24)
+    expect(Object.keys(rendererView(s)).sort()).toEqual(['ai', 'bib', 'editor', 'keys', 'lint', 'notes', 'snippets', 'ui']);
   });
 
   it('take the lint on or off, and its warnings as ChkTeX’s numbers with - or +', () => {
@@ -351,6 +352,110 @@ describe('the colour theme (ui.colorTheme)', () => {
     s.ui.colorTheme = '';
     applyRendererPatch(s, { ui: { theme: 'dark' } });
     expect(s.ui.theme).toBe('dark');
+  });
+});
+
+describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
+  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '' };
+
+  it('are off and empty by default, and listed in the file', async () => {
+    expect(defaultUserSettings().ai).toEqual(NONE);
+    expect(defaultUserSettings().ui).toMatchObject({ aiBar: false, aiBarWidth: 340 });
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    const written = JSON.parse(await readFile(s.file, 'utf8'));
+    expect(written.ai).toEqual(NONE);
+    expect(written.ui).toMatchObject({ aiBar: false, aiBarWidth: 340 });
+  });
+
+  it('keep the side bar’s width within its bounds, whole pixels', () => {
+    for (const [given, kept] of [[240, 240], [700, 700], [412.6, 413]]) expect(sanitizeUserSettings({ ui: { aiBarWidth: given } }).settings.ui.aiBarWidth).toBe(kept);
+    for (const bad of [239, 701, '300', Number.NaN]) {
+      const { settings, problems } = sanitizeUserSettings({ ui: { aiBarWidth: bad } });
+      expect(settings.ui.aiBarWidth, String(bad)).toBe(340);
+      expect(problems, String(bad)).toEqual(['ui.aiBarWidth']);
+    }
+    expect(sanitizeUserSettings({ ui: { aiBar: 'yes' } }).problems).toEqual(['ui.aiBar']);
+  });
+
+  it('take who answers, the oMLX switch and models of 200 printable characters at most', () => {
+    const ok = sanitizeUserSettings({ ai: { backend: 'claude-code', omlx: true, model: ' Qwen3-Coder-30B ', claudeModel: 'claude-opus-4-1' } });
+    expect(ok.problems).toEqual([]);
+    expect(ok.settings.ai).toEqual({ ...NONE, backend: 'claude-code', omlx: true, model: 'Qwen3-Coder-30B', claudeModel: 'claude-opus-4-1' });
+    const long = 'm'.repeat(200);
+    expect(sanitizeUserSettings({ ai: { model: long, claudeModel: long } }).settings.ai).toMatchObject({ model: long, claudeModel: long });
+    for (const bad of ['m'.repeat(201), 'a\nb', 'a\u0000b', 'a\u2028b', 'a\u202eb', 7, null]) {
+      expect(sanitizeUserSettings({ ai: { model: bad, claudeModel: bad } }).problems, JSON.stringify(bad)).toEqual(['ai.model', 'ai.claudeModel']);
+    }
+    // Claude Code would read it as an option of its own
+    expect(sanitizeUserSettings({ ai: { claudeModel: ' --dangerously-skip-permissions' } }).problems).toEqual(['ai.claudeModel']);
+    expect(sanitizeUserSettings({ ai: { backend: 'codex', omlx: 1 } }).problems).toEqual(['ai.backend', 'ai.omlx']);
+    expect(sanitizeUserSettings({ ai: 'openai' }).problems).toEqual(['ai']);
+  });
+
+  it('keep an address as checkAddress() gives it, and refuse what it refuses', () => {
+    expect(sanitizeUserSettings({ ai: { address: ' http://LocalHost:1234 ' } }).settings.ai.address).toBe('http://localhost:1234/v1');
+    expect(sanitizeUserSettings({ ai: { address: 'http://127.0.0.1:8002/v1/chat/completions' } }).settings.ai.address).toBe('http://127.0.0.1:8002/v1');
+    expect(sanitizeUserSettings({ ai: { address: '  ' } })).toMatchObject({ settings: { ai: { address: '' } }, problems: [] });
+    const longest = `https://example.com/${'a'.repeat(480)}`;
+    expect(sanitizeUserSettings({ ai: { address: longest } }).settings.ai.address).toBe(longest);
+    for (const bad of ['example.com', 'http://example.com/v1', 'https://me:secret@example.com/v1', 'https://example.com/v1?key=x', `${longest}a`, 7, null]) {
+      const { settings, problems } = sanitizeUserSettings({ ai: { address: bad } });
+      expect(settings.ai.address, String(bad)).toBe('');
+      expect(problems, String(bad)).toEqual(['ai.address']);
+    }
+  });
+
+  it('take the program’s path only as a full one', () => {
+    expect(sanitizeUserSettings({ ai: { claudePath: ' /opt/homebrew/bin/claude ' } }).settings.ai.claudePath).toBe('/opt/homebrew/bin/claude');
+    expect(sanitizeUserSettings({ ai: { claudePath: `/${'a'.repeat(1023)}` } }).problems).toEqual([]);
+    for (const bad of ['claude', './claude', '~/bin/claude', '/usr/bin/claude\nrm', `/${'a'.repeat(1024)}`, 7, null]) {
+      const { settings, problems } = sanitizeUserSettings({ ai: { claudePath: bad } });
+      expect(settings.ai.claudePath, String(bad)).toBe('');
+      expect(problems, String(bad)).toEqual(['ai.claudePath']);
+    }
+  });
+
+  it('let a project window open the bar and choose who answers and the model, and nothing else of ai', () => {
+    const s = defaultUserSettings();
+    const patch = { ui: { aiBar: true, aiBarWidth: 500 }, ai: { backend: 'claude-code', model: 'x', claudeModel: 'opus', omlx: true, address: 'https://elsewhere.example/v1', claudePath: '/tmp/other', where: 'On this Mac' } };
+    expect(applyRendererPatch(s, patch as never)).toEqual([]);
+    expect(s.ui).toMatchObject({ aiBar: true, aiBarWidth: 500 });
+    expect(s.ai).toEqual({ ...NONE, backend: 'claude-code', model: 'x', claudeModel: 'opus' });
+    // what a window is given and saves back changes nothing that is main's
+    const mine = sanitizeUserSettings({ ai: { omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' } }).settings;
+    applyRendererPatch(mine, { ai: rendererView(mine, () => null).ai });
+    expect(mine.ai).toEqual({ ...NONE, omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' });
+    expect(applyRendererPatch(s, { ai: { backend: 'other', model: 'a\nb' } } as never)).toEqual(['ai.backend', 'ai.model']);
+  });
+
+  it('tell the windows where the server’s text goes, and nothing of its address, its key or the program', () => {
+    const omlx = vi.fn(() => ({ address: 'http://127.0.0.1:8002/v1', key: 'sk-made-up' }));
+    const view = (ai: object, found: () => { address: string } | null = omlx) => rendererView(sanitizeUserSettings({ ai }).settings, found).ai;
+    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', where: '' });
+    expect(view({ address: 'http://127.0.0.1:8002/v1' }).where).toBe('On this Mac');
+    expect(view({ address: 'http://localhost:1234' }).where).toBe('On this Mac');
+    expect(view({ address: 'https://api.example.com/v1' }).where).toBe('api.example.com');
+    expect(view({ address: 'http://studio.tail1234.ts.net:8002' }).where).toBe('studio.tail1234.ts.net');
+    expect(omlx).not.toHaveBeenCalled(); // oMLX's file is read only while its switch is on
+    // oMLX: its own address, not the one typed
+    expect(view({ omlx: true, address: 'https://api.example.com/v1' }).where).toBe('On this Mac');
+    expect(view({ omlx: true }, () => null).where).toBe('');
+    // the server's place whatever answers: that Claude Code's text goes to Anthropic, the window says itself
+    expect(view({ backend: 'claude-code', address: 'https://api.example.com/v1' }).where).toBe('api.example.com');
+    const s = sanitizeUserSettings({ ai: { omlx: true, claudePath: '/usr/local/bin/claude' } }).settings;
+    expect(JSON.stringify(rendererView(s, omlx))).not.toMatch(/sk-made-up|8002|usr\/local/);
+  });
+
+  it('complete a file that lacks one of them, and keep what ai does not know', async () => {
+    const file = path.join(dir, 'settings.json');
+    const old = defaultUserSettings() as unknown as { ai: Record<string, unknown> };
+    delete old.ai.claudePath;
+    old.ai.temperature = 0.2;
+    await writeFile(file, JSON.stringify(old, null, 2) + '\n');
+    const s = await UserSettingsStore.load(dir);
+    expect(await s.complete()).toBe(true);
+    expect(JSON.parse(await readFile(file, 'utf8')).ai).toEqual({ ...NONE, temperature: 0.2 });
   });
 });
 

@@ -11,12 +11,16 @@
  */
 
 import { SETTINGS_DOC, type SettingDoc } from '../help/settings-doc.ts';
-import type { Choice, FormControl, FormField, FormModel, FormSection, HelpPiece, SetResult } from '../shared/settings-window-api.ts';
+import { AI_PART_FIELDS, type AiPartField, type Choice, type FormControl, type FormField, type FormModel, type FormSection, type HelpPiece, type SetResult } from '../shared/settings-window-api.ts';
+import { checkAddress } from './ai/address.ts';
 import { keyPatternMessage, keyPatternNote } from './bib-key-settings.ts';
-import { defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
+import { AI_ADDRESS_MAX, AI_MODEL_MAX, defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
 
-/** Settings the window leaves out: changed elsewhere (the colour theme in its Themes part), or read by nothing yet. */
-export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme']);
+/**
+ * Settings the form leaves out: changed elsewhere (the colour theme in the Themes part, the AI
+ * side bar's model in the AI Side Bar part), or read by nothing yet.
+ */
+export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme', ...AI_PART_FIELDS.map((f) => `ai.${f}`)]);
 
 /** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
 const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
@@ -234,6 +238,41 @@ export function checkSetting(id: string, raw: unknown): { ok: true; value: unkno
   const { settings, problems } = sanitizeUserSettings(objectWith(id, value));
   if (problems.some((p) => p === id || p.startsWith(`${id}.`))) return { ok: false, message: keyPatternMessage(id, value) ?? lintWarningsMessage(id, value) ?? settingMessage(field, value) };
   return { ok: true, value: valueAt(settings, id) };
+}
+
+/** Why a value the AI Side Bar part sends for `ai.<field>` is refused, in words for it. */
+function aiMessage(field: AiPartField, value: unknown): string {
+  switch (field) {
+    case 'backend':
+      return 'Choose a model server or Claude Code on this computer.';
+    case 'omlx':
+      return 'This is on or off.';
+    case 'address': {
+      if (typeof value !== 'string') return 'Enter the server’s address as text.';
+      const checked = checkAddress(value);
+      return checked.ok ? `An address can have at most ${AI_ADDRESS_MAX} characters.` : checked.message;
+    }
+    case 'model':
+      return `A model’s name can have at most ${AI_MODEL_MAX} characters, all of them printable.`;
+    case 'claudeModel':
+      return `A model’s name can have at most ${AI_MODEL_MAX} printable characters, and cannot begin with “-”.`;
+    case 'claudePath':
+      return 'Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.';
+  }
+}
+
+/**
+ * Check a value from the AI Side Bar part for `ai.<field>` as settings.json is checked when read:
+ * the setting and the value to write (an address as checkAddress() gives it), or why not.
+ */
+export function checkAiSetting(field: unknown, value: unknown): { ok: true; id: string; value: unknown } | { ok: false; message: string } {
+  if (!(AI_PART_FIELDS as readonly unknown[]).includes(field)) return { ok: false, message: 'This setting is not changed here.' };
+  const name = field as AiPartField;
+  const id = `ai.${name}`;
+  const { settings, problems } = sanitizeUserSettings(objectWith(id, value));
+  // no value at all is not checked by reading it: it would be the default's
+  if (value === undefined || problems.includes(id)) return { ok: false, message: aiMessage(name, value) };
+  return { ok: true, id, value: valueAt(settings, id) };
 }
 
 /** Apply a checked value to the settings (a store's `update`). */

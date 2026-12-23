@@ -9,7 +9,7 @@
 import { validate, type Schema } from '../../mcp/schema.ts';
 import type { AiModel, AiState } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
-import { checkAddress, isThisMac } from './address.ts';
+import { checkAddress, placeOf } from './address.ts';
 import { AiError, type AiBackend, type AiTurn } from './backend.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 import { sseData } from './sse.ts';
@@ -78,11 +78,15 @@ function parsed(text: string): unknown {
   }
 }
 
-/** The server's own words for an error: error.message if the body has it, else the body. */
-function serverWords(body: string): string {
+/**
+ * The server's own words for an error: error.message if the body has it, else the body. A server
+ * may quote the request in them, so the key is taken out, before they are cut to length.
+ */
+function serverWords(body: string, key: string): string {
   const error = (parsed(body) as { error?: unknown } | null | undefined)?.error;
   const message = typeof error === 'string' ? error : (error as { message?: unknown } | null | undefined)?.message;
-  const text = (typeof message === 'string' && message ? message : body).replace(/\s+/g, ' ').trim();
+  let text = (typeof message === 'string' && message ? message : body).replace(/\s+/g, ' ').trim();
+  if (key) text = text.replaceAll(key, '[key]');
   return text.length > MAX_ERROR ? `${text.slice(0, MAX_ERROR - 1)}…` : text;
 }
 
@@ -216,7 +220,7 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
       throw new AiError(s.key ? `The server at ${s.host} refused the key; check it in Settings.` : `The server at ${s.host} asks for a key; enter it in Settings.`);
     }
     if (response.status === 404) throw new AiError(notFound);
-    throw new AiError(serverWords(body) || `The server at ${s.host} answered with error ${response.status}.`);
+    throw new AiError(serverWords(body, s.key) || `The server at ${s.host} answered with error ${response.status}.`);
   }
 
   async function listModels(s: Server): Promise<AiModel[]> {
@@ -242,7 +246,7 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
     const lost = `The connection to ${s.host} was lost.`;
     if (response.headers.get('content-type')?.includes('application/json')) {
       const text = await response.text().catch(() => '');
-      throw new AiError((parsed(text) as { error?: unknown } | undefined)?.error ? serverWords(text) : `The server at ${s.host} did not stream its answer.`);
+      throw new AiError((parsed(text) as { error?: unknown } | undefined)?.error ? serverWords(text, s.key) : `The server at ${s.host} did not stream its answer.`);
     }
     if (!response.body) throw new AiError(lost);
     const calls = new Map<number, Call>();
@@ -258,7 +262,7 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
         }
         const chunk = parsed(data) as Chunk | null | undefined;
         if (chunk === undefined) throw new AiError(`The server at ${s.host} sent something TeXforge cannot read.`);
-        if (chunk?.error) throw new AiError(serverWords(data));
+        if (chunk?.error) throw new AiError(serverWords(data, s.key));
         const choice = chunk?.choices?.[0];
         const delta = choice?.delta;
         if (delta?.reasoning_content || delta?.reasoning) turn.onThinking();
@@ -312,8 +316,7 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
       try {
         const s = server();
         const models = await listModels(s);
-        const { hostname } = new URL(s.address);
-        return { backend: 'openai', ready: true, models, where: isThisMac(hostname) ? 'On this Mac' : hostname };
+        return { backend: 'openai', ready: true, models, where: placeOf(s.address) };
       } catch (e) {
         if (e instanceof AiError) return { backend: 'openai', ready: false, message: e.message };
         throw e;

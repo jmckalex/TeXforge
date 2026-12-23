@@ -472,6 +472,21 @@ describe('failures are a sentence for the user', () => {
     expect(await run({ address: `http://${closed}/v1` })).toBe(`The server at ${closed} does not answer.`);
   });
 
+  test('a server that repeats the key in its error: the key is not passed on', async () => {
+    const key = 'sk-made-up-4f1c';
+    answers = [
+      json(400, { error: { message: `bad header Authorization: Bearer ${key} (${key})` } }),
+      json(200, { error: { message: `no model for ${key}` } }),
+      (res) => (open(res), void res.end(events({ error: { message: `${key} is out of credit` } }))),
+      json(500, `${'x'.repeat(290)}${key}`),
+    ];
+    expect(await run({ key })).toBe('bad header Authorization: Bearer [key] ([key])');
+    expect(await run({ key })).toBe('no model for [key]');
+    expect(await run({ key })).toBe('[key] is out of credit');
+    // taken out before the words are cut to length, so that no part of it is left
+    expect(await run({ key })).not.toContain('sk-');
+  });
+
   test('a redirect is refused, not followed', async () => {
     answers = [json(307, '', { location: `${address}/elsewhere` })];
     expect(await run({ key: 'sk' })).toBe(`The server at ${host()} redirected the request, which TeXforge refuses; check the address in Settings.`);

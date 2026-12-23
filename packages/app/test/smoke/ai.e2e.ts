@@ -1,0 +1,734 @@
+/**
+ * The AI side bar in the real app, headless (docs/24-ai-side-bar.md), with a small
+ * OpenAI-compatible server and the stand-in for Claude Code (fixtures/fake-claude.mjs), which
+ * starts TeXforge itself as the real program does (the --connect relay). Nothing leaves this Mac,
+ * the real program is never started, and HOME is a folder of the run's own.
+ *
+ *   before a message or the model menu no request goes out and no program runs; the menu command
+ *   opens the bar; a message carries the editor's state, the system prompt and the five tools, and
+ *   the APA 7th block only with the switch on; an edit changes the source, is typeset and undone in
+ *   one step; insert_at_cursor goes where the cursor was; Stop closes the connection and nothing
+ *   is edited after it; the same edit through the stand-in program and the relay; closing the
+ *   window leaves no process, socket or folder; the width, the bar and the switch are kept.
+ *
+ *   npm run e2e:ai -w @texforge/app          (builds first)
+ *
+ * With TEXFORGE_AI_PICTURES naming a folder it takes pictures of the side bar instead, to be
+ * looked at; with TEXFORGE_AI_PICTURES_THEME naming a .vsix, some in its theme too. Build first,
+ * then
+ *
+ *   TEXFORGE_AI_PICTURES=dir node --test test/smoke/ai.e2e.ts
+ */
+
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import http, { type IncomingHttpHeaders, type ServerResponse } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import type { EditorProbe } from '@texforge/editor';
+import type { Page } from 'playwright-core';
+
+import { SYSTEM_PROMPT } from '../../src/main/ai/prompt.ts';
+import { alive, App, REPO, sleep, strays, waitUntil } from './harness.ts';
+
+const PICTURES = process.env.TEXFORGE_AI_PICTURES ?? '';
+const FAKE = fileURLToPath(new URL('../fixtures/fake-claude.mjs', import.meta.url));
+const TOOL_NAMES = ['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems'];
+
+const MAIN = `\\documentclass{article}
+\\begin{document}
+\\section{Introduction}
+The survey was sent to all members of teh club.
+Most of them answered within a week.
+
+\\section{Method}
+We counted the answers by hand.
+\\end{document}
+`;
+
+// ---------------------------------------------------------------- the model server
+
+interface Asked {
+  url: string;
+  headers: IncomingHttpHeaders;
+  body: any;
+  /** Resolves when the connection of this request is over. */
+  closed: Promise<void>;
+  isClosed: boolean;
+}
+
+type Reply = (res: ServerResponse, asked: Asked) => void | Promise<void>;
+
+/** One event of an answer, as OpenAI-compatible servers stream it. */
+const chunk = (delta: object, finish: string | null = null): string => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+/** An answer of words, in small pieces. */
+const says = (words: string): Reply => (res) => {
+  for (let i = 0; i < words.length; i += 7) res.write(chunk({ content: words.slice(i, i + 7) }));
+  res.write(chunk({}, 'stop'));
+  res.end('data: [DONE]\n\n');
+};
+
+/** A call of a tool, its arguments in two pieces, after some words. */
+const calls = (name: string, args: object, words = ''): Reply => (res) => {
+  if (words) res.write(chunk({ content: words }));
+  const json = JSON.stringify(args);
+  res.write(chunk({ tool_calls: [{ index: 0, id: `call_${name}`, type: 'function', function: { name, arguments: json.slice(0, 9) } }] }));
+  res.write(chunk({ tool_calls: [{ index: 0, function: { arguments: json.slice(9) } }] }));
+  res.write(chunk({}, 'tool_calls'));
+  res.end('data: [DONE]\n\n');
+};
+
+class ModelServer {
+  url = '';
+  /** Every request made, in order. */
+  readonly requests: Asked[] = [];
+  /** What the next requests for an answer get, in order. */
+  readonly replies: Reply[] = [];
+  models: Array<{ id: string; loaded: boolean }> = [
+    { id: 'tiny-chat', loaded: true },
+    { id: 'big-chat', loaded: false },
+  ];
+  readonly #server = http.createServer((req, res) => void this.#answer(req, res));
+
+  async listen(): Promise<void> {
+    await new Promise<void>((done) => this.#server.listen(0, '127.0.0.1', done));
+    const address = this.#server.address() as { port: number };
+    this.url = `http://127.0.0.1:${address.port}/v1`;
+  }
+
+  async close(): Promise<void> {
+    this.#server.closeAllConnections();
+    await new Promise((done) => this.#server.close(done));
+  }
+
+  /** The requests for an answer. */
+  get chats(): Asked[] {
+    return this.requests.filter((r) => r.url === '/v1/chat/completions');
+  }
+
+  async #answer(req: http.IncomingMessage, res: ServerResponse): Promise<void> {
+    let raw = '';
+    req.setEncoding('utf8');
+    for await (const piece of req) raw += piece as string;
+    const asked: Asked = { url: req.url ?? '', headers: req.headers, body: raw ? JSON.parse(raw) : null, closed: Promise.resolve(), isClosed: false };
+    asked.closed = new Promise((done) =>
+      res.on('close', () => {
+        asked.isClosed = true;
+        done();
+      }),
+    );
+    this.requests.push(asked);
+    const json = (status: number, value: unknown): void => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(value));
+    };
+    if (req.url === '/v1/models') return json(200, { data: this.models.map((m) => ({ id: m.id })) });
+    if (req.url === '/v1/models/status') return json(200, { models: this.models.map((m) => ({ id: m.id, loaded: m.loaded, model_type: 'llm' })) });
+    if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not here' } });
+    const reply = this.replies.shift();
+    if (!reply) return json(500, { error: { message: 'the test has nothing to answer' } });
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.flushHeaders();
+    await reply(res, asked);
+  }
+}
+
+// ---------------------------------------------------------------- the run's folders, and the app
+
+let tmp = '';
+let bin = '';
+let home = '';
+let claudeLog = '';
+const server = new ModelServer();
+
+before(async () => {
+  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-ai-e2e-')));
+  bin = path.join(tmp, 'bin');
+  home = path.join(tmp, 'home');
+  claudeLog = path.join(tmp, 'claude.jsonl');
+  await mkdir(bin);
+  await mkdir(home);
+  // the stand-in, and node for its first line, without the folder that holds it (which may hold claude)
+  await symlink(FAKE, path.join(bin, 'claude'));
+  await symlink(process.execPath, path.join(bin, 'node'));
+  await server.listen();
+});
+
+after(async () => {
+  // a check that failed can leave the stand-in running: an app that did not quit was killed
+  for (const e of await noted()) for (const pid of [e['pid'], e['relay']]) if (typeof pid === 'number' && alive(pid)) process.kill(pid, 'SIGKILL');
+  await server.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+/** The settings the app starts with: the test's server, and the stand-in as Claude Code. */
+const settings = (more: { ai?: Record<string, unknown>; ui?: Record<string, unknown> } = {}): Record<string, unknown> => ({
+  editor: { autosave: 'off', spellcheck: false, wrap: { mode: 'off', column: 80 } },
+  ui: { theme: 'light', ...more.ui },
+  ai: { backend: 'openai', omlx: false, address: server.url, model: '', claudeModel: '', claudePath: path.join(bin, 'claude'), ...more.ai },
+});
+
+/** The app with PATH and HOME of the run's own, so that no other program and none of the user's files are found. */
+function launch(userData: string, start?: Record<string, unknown>, env: Record<string, string> = {}, args: string[] = []): Promise<App> {
+  return App.launch({
+    userData,
+    ...(start ? { settings: start } : {}),
+    warmFormats: true,
+    args,
+    env: { PATH: [bin, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, FAKE_CLAUDE_LOG: claudeLog, FAKE_CLAUDE_MCP: 'spawn', ...env },
+  });
+}
+
+/** What the stand-in noted: a line for each start, message, signal and tool answer. */
+async function noted(): Promise<Array<Record<string, any>>> {
+  if (!existsSync(claudeLog)) return [];
+  return (await readFile(claudeLog, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, any>);
+}
+
+// ---------------------------------------------------------------- the window
+
+// the editor's probe: the function is this file's own, never data
+const compose = (body: string): ((...x: unknown[]) => unknown) => new Function('el', 'x', body) as (...x: unknown[]) => unknown;
+const probe = <T>(p: Page, fn: (ed: EditorProbe, arg: never) => T, arg?: unknown): Promise<T> =>
+  p.getByTestId('editor-text').evaluate(compose(`return (${fn.toString()})(el.texforgeEditor, x);`) as (el: Element, x: unknown) => T, arg) as Promise<T>;
+
+const text = (a: App): Promise<string> => probe(a.page, (ed) => ed.text());
+
+async function openProject(a: App, folder: string, file = 'main.tex'): Promise<void> {
+  await a.path('open-folder', folder);
+  await a.clickMenu('open-folder');
+  await waitUntil(`${file} in the editor`, async () => (await probe(a.page, (ed) => ed.file()).catch(() => null)) === file, 60_000);
+}
+
+const phase = async (a: App): Promise<{ phase: string | null; epoch: number }> => {
+  const status = a.page.getByTestId('status-phase');
+  return { phase: await status.getAttribute('data-phase'), epoch: Number(await status.getAttribute('data-epoch')) };
+};
+
+/** The pages typeset after epoch `epoch` have settled. */
+const settledAfter = (a: App, epoch: number): Promise<void> =>
+  waitUntil(`typeset after epoch ${epoch}`, async () => {
+    const now = await phase(a);
+    return now.phase === 'settled' && now.epoch > epoch;
+  }, 180_000);
+
+/** Select `words` on line `line` of the file on screen. */
+async function select(a: App, line: number, words: string): Promise<void> {
+  const source = (await text(a)).split('\n')[line - 1]!;
+  const column = source.indexOf(words) + 1;
+  assert.ok(column > 0, `line ${line} has “${words}”`);
+  await probe(a.page, (ed, x: number[]) => ed.select(ed.pos(x[0]!, x[1]!), ed.pos(x[0]!, x[1]! + x[2]!)), [line, column, words.length]);
+}
+
+const input = (a: App) => a.page.getByTestId('ai-input');
+const send = (a: App) => a.page.getByTestId('ai-send');
+const answer = (a: App) => a.page.getByTestId('ai-answer').last();
+/** The test ID of the element with the keyboard, looked for in the editor's shadow root too. */
+const focused = (a: App): Promise<string> =>
+  a.page.evaluate(() => {
+    let e = document.activeElement;
+    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+    return (e as HTMLElement | null)?.dataset['testid'] ?? e?.tagName ?? '';
+  });
+
+async function say(a: App, words: string): Promise<void> {
+  await input(a).fill(words);
+  await input(a).press('Enter');
+}
+
+/** The answer has `words` and is over. */
+const answered = (a: App, words: string): Promise<void> =>
+  waitUntil(`an answer with “${words}”`, async () => (await answer(a).textContent().catch(() => ''))!.includes(words) && (await send(a).textContent()) === 'Send', 60_000);
+
+const saved = async (a: App, file: string, expected: string): Promise<void> => {
+  await a.clickMenu('save-all');
+  await waitUntil(`${path.basename(file)} saved`, async () => (await readFile(file, 'utf8')) === expected);
+};
+
+/** One Undo, in the editor. */
+async function undo(a: App): Promise<void> {
+  await a.page.getByTestId('editor-text').focus();
+  await a.page.keyboard.press('ControlOrMeta+z');
+}
+
+// ---------------------------------------------------------------- the checks
+
+describe('the AI side bar', { skip: PICTURES !== '' }, () => {
+  let proj = '';
+  let other = '';
+  let userData = '';
+  let main = '';
+  let a: App | null = null;
+  let tempBefore = new Set<string>();
+  /** What View → AI Side Bar was before a project was open. */
+  let welcome: { enabled: boolean; checked: boolean } | null = null;
+
+  before(async () => {
+    proj = path.join(tmp, 'proj');
+    other = path.join(tmp, 'other');
+    userData = path.join(tmp, 'user-data');
+    main = path.join(proj, 'main.tex');
+    await mkdir(proj);
+    await mkdir(other);
+    await writeFile(main, MAIN);
+    await writeFile(path.join(other, 'main.tex'), MAIN);
+    tempBefore = new Set(await readdir(os.tmpdir()));
+    a = await launch(userData, settings());
+    welcome = await a.menuItem('toggle-ai-bar');
+    await openProject(a, proj);
+    await settledAfter(a, -1);
+  });
+
+  after(async () => {
+    await a?.close().catch(() => undefined);
+  });
+
+  test('before the first message and the model menu, nothing is asked and nothing runs', async () => {
+    const app = a!;
+    assert.deepEqual(welcome && { enabled: welcome.enabled, checked: welcome.checked }, { enabled: false, checked: false }, 'off without a project');
+    assert.equal(await app.page.getByTestId('ai-side-bar').count(), 0, 'no side bar is made before it is opened');
+    const item = await app.menuItem('toggle-ai-bar');
+    assert.deepEqual(item, { label: 'AI Side Bar', enabled: true, checked: false, accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I' });
+
+    await app.clickMenu('toggle-ai-bar');
+    await app.page.getByTestId('ai-side-bar').waitFor();
+    await waitUntil('the cursor in the input', async () => (await focused(app)) === 'ai-input');
+    await waitUntil('the check mark', async () => (await app.menuItem('toggle-ai-bar'))!.checked);
+    assert.equal(await app.page.getByTestId('ai-model').textContent(), 'Choose a Model▾');
+    assert.match((await app.page.getByTestId('ai-where').textContent())!, /On this Mac$/);
+    assert.match((await app.page.getByTestId('ai-empty').textContent())!, /Choose a model/);
+    assert.equal(await app.page.getByTestId('ai-place').textContent(), 'main.tex, line 1');
+
+    // typing without sending, Escape to the editor, and the menu again: still nothing
+    await input(app).fill('Is this clear?');
+    await input(app).press('Escape');
+    await waitUntil('the editor again', async () => (await focused(app)) === 'editor-text');
+    await app.clickMenu('toggle-ai-bar');
+    await waitUntil('the bar hidden', async () => !(await app.page.getByTestId('ai-side-bar').isVisible()));
+    await waitUntil('no check mark', async () => !(await app.menuItem('toggle-ai-bar'))!.checked);
+    await app.clickMenu('toggle-ai-bar');
+    await waitUntil('the cursor in the input', async () => (await focused(app)) === 'ai-input');
+    assert.equal(await input(app).inputValue(), 'Is this clear?', 'what was typed is still there');
+
+    // another setting changed just after opening it does not close it again
+    await app.clickMenu('toggle-ai-bar');
+    await waitUntil('the bar hidden', async () => !(await app.page.getByTestId('ai-side-bar').isVisible()));
+    await app.clickMenu('toggle-ai-bar');
+    await waitUntil('the bar', () => app.page.getByTestId('ai-side-bar').isVisible());
+    await app.clickMenu('theme-dark');
+    await sleep(800);
+    assert.ok(await app.page.getByTestId('ai-side-bar').isVisible(), 'the bar is still open');
+    assert.ok((await app.menuItem('toggle-ai-bar'))!.checked);
+    await app.clickMenu('theme-light');
+    await sleep(500);
+    assert.deepEqual(server.requests, []);
+    assert.equal(existsSync(claudeLog), false);
+  });
+
+  test('the model menu asks the server and Claude Code, and the model chosen is kept', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-model').click();
+    const rows = app.page.getByTestId('ai-menu-model');
+    await waitUntil('the models', async () => (await rows.count()) === 6);
+    assert.deepEqual(await rows.allTextContents(), ['tiny-chatloaded', 'big-chat', "✓Claude Code's choice", 'Fable', 'Opus', 'Sonnet'].map((r) => r.replace('✓', '')));
+    assert.deepEqual(server.requests.map((r) => r.url).sort(), ['/v1/models', '/v1/models/status']);
+    const runs = (await noted()).filter((e) => e['args']).map((e) => (e['args'] as string[]).join(' '));
+    assert.deepEqual(runs, ['--help', 'auth status']);
+
+    await rows.filter({ hasText: 'tiny-chat' }).click();
+    await waitUntil('the button', async () => (await app.page.getByTestId('ai-model').textContent()) === 'tiny-chat▾');
+    assert.equal(await app.page.getByTestId('ai-menu').count(), 0, 'the menu is closed');
+    await waitUntil('the choice saved', async () => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { model: string } }).ai.model === 'tiny-chat');
+    assert.match((await app.page.getByTestId('ai-empty').textContent())!, /Ask about the document/);
+  });
+
+  test('a message carries the editor’s state, the system prompt and the five tools; APA 7th only when on', async () => {
+    const app = a!;
+    await select(app, 4, 'all members');
+    await waitUntil('the selection above the input', async () => (await app.page.getByTestId('ai-place').textContent()) === 'main.tex, line 4, 2 words selected');
+    server.replies.push(says('It reads well.'));
+    await say(app, 'Is this clear?');
+    await answered(app, 'It reads well.');
+    const first = server.chats.at(-1)!;
+    assert.equal(first.headers['authorization'], undefined, 'no key was saved');
+    assert.equal(first.headers['cookie'], undefined);
+    assert.equal(first.body.model, 'tiny-chat');
+    assert.equal(first.body.stream, true);
+    assert.deepEqual(first.body.tools.map((t: any) => t.function.name), TOOL_NAMES);
+    assert.deepEqual(first.body.messages[0], { role: 'system', content: SYSTEM_PROMPT });
+    const asked = first.body.messages[1];
+    assert.equal(asked.role, 'user');
+    assert.match(asked.content, /^<editor>\nfile: main\.tex \(open: main\.tex; main file: main\.tex; engine: pdflatex; errors: 0\)\ncursor: line 4, column \d+, in section "1 Introduction"\n/);
+    assert.ok(asked.content.includes('selected: line 4\n<selection>\nall members\n</selection>\n'), asked.content);
+    assert.ok(asked.content.includes('     4| The survey was sent to all members<cursor> of teh club.\n'), asked.content);
+    assert.ok(asked.content.endsWith('</editor>\n\nIs this clear?'), asked.content);
+    assert.ok(!asked.content.includes('<style'));
+
+    const apa = app.page.getByTestId('ai-apa7');
+    assert.equal(await apa.getAttribute('aria-checked'), 'false');
+    await apa.click();
+    assert.equal(await apa.getAttribute('aria-checked'), 'true');
+    server.replies.push(says('Yes, in APA style too.'));
+    await say(app, 'And now?');
+    await answered(app, 'APA style');
+    const second = server.chats.at(-1)!.body.messages;
+    assert.deepEqual(second.map((m: any) => m.role), ['system', 'user', 'assistant', 'user']);
+    assert.equal(second[1].content, asked.content, 'the message before stays as it was sent');
+    assert.match(second[3].content, /\n<\/editor>\n\n<style name="APA 7th">\n[\s\S]+\n<\/style>\n\nAnd now\?$/);
+  });
+
+  test('an edit changes the source, the pages are typeset again, and one Undo gives back the exact bytes', async () => {
+    const app = a!;
+    const bytes = await readFile(main);
+    await app.page.getByTestId('ai-new').click();
+    const before = (await phase(app)).epoch;
+    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' }, 'Fixing it. '), says('I corrected the typo.'));
+    await say(app, 'Fix the typo.');
+    await answered(app, 'I corrected the typo.');
+    assert.equal(await text(app), MAIN.replace('teh', 'the'));
+    assert.equal((await app.page.getByTestId('ai-tool').textContent())!, 'Edited main.tex, line 4Show');
+    const told = server.chats.at(-1)!.body.messages.find((m: any) => m.role === 'tool');
+    assert.equal(told.tool_call_id, 'call_edit_file');
+    assert.match(told.content, /^Edited main\.tex; line 4 now reads:\n/);
+    await settledAfter(app, before);
+    await saved(app, main, MAIN.replace('teh', 'the'));
+
+    await undo(app);
+    await waitUntil('undone', async () => (await text(app)) === MAIN);
+    await saved(app, main, MAIN);
+    assert.deepEqual(await readFile(main), bytes);
+  });
+
+  test('insert_at_cursor goes where the cursor was, although text was typed above it meanwhile', async () => {
+    const app = a!;
+    await probe(app.page, (ed) => ed.select(ed.pos(8, 10_000)));
+    let release = (): void => undefined;
+    const gate = new Promise<void>((done) => (release = done));
+    const count = server.chats.length;
+    server.replies.push(
+      async (res, asked) => {
+        await gate;
+        await calls('insert_at_cursor', { text: ' Then we checked them.' })(res, asked);
+      },
+      says('Added.'),
+    );
+    await say(app, 'Add a sentence here.');
+    await waitUntil('the request', () => server.chats.length > count);
+    await probe(app.page, (ed) => ed.select(ed.pos(3, 1)));
+    await app.page.getByTestId('editor-text').focus();
+    await app.page.keyboard.insertText('% typed while waiting\n');
+    release();
+    await answered(app, 'Added.');
+    const typed = MAIN.replace('\\section{Introduction}', '% typed while waiting\n\\section{Introduction}');
+    assert.equal(await text(app), typed.replace('by hand.', 'by hand. Then we checked them.'));
+    // one Undo takes the model's insertion alone, the next what was typed
+    await undo(app);
+    await waitUntil('the insertion undone', async () => (await text(app)) === typed);
+    await undo(app);
+    await waitUntil('the typing undone', async () => (await text(app)) === MAIN);
+  });
+
+  test('Stop closes the connection, and a call that comes late edits nothing', async () => {
+    const app = a!;
+    const count = server.chats.length;
+    server.replies.push((res) => void res.write(chunk({ content: 'Working on it' })));
+    await say(app, 'Take your time.');
+    await waitUntil('the first words', async () => (await answer(app).textContent())!.includes('Working on it'));
+    assert.equal(await send(app).textContent(), 'Stop');
+    const asked = server.chats[count]!;
+    // what main sends the window from here on
+    await app.app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+      const g = globalThis as unknown as { __aiEvents: unknown[] };
+      g.__aiEvents = [];
+      const sendOn = contents.send.bind(contents);
+      contents.send = (channel: string, ...args: unknown[]) => {
+        if (channel === 'app:event' && args[0] === 'ai') g.__aiEvents.push(args[1]);
+        sendOn(channel, ...args);
+      };
+    });
+    await send(app).click();
+    await waitUntil('the connection closed', () => asked.isClosed, 10_000);
+    await waitUntil('Stopped', async () => (await app.page.getByTestId('ai-end').last().textContent()) === 'Stopped.');
+    assert.equal(await send(app).textContent(), 'Send');
+    const tools = await app.page.getByTestId('ai-tool').count();
+    // a call main had already sent when Stop was pressed arrives now
+    const late = await app.app.evaluate(({ BrowserWindow }) => {
+      const events = (globalThis as unknown as { __aiEvents: Array<{ type: string; turn: string }> }).__aiEvents;
+      const turn = events.find((e) => e.type === 'end')!.turn;
+      BrowserWindow.getAllWindows()[0]!.webContents.send('app:event', 'ai', { type: 'tool', turn, call: { id: 'call-late', name: 'edit_file', args: { path: 'main.tex', old_text: 'teh club', new_text: 'the club' } } });
+      return turn;
+    });
+    assert.ok(late);
+    await sleep(700);
+    assert.equal(await text(app), MAIN);
+    assert.equal(await app.page.getByTestId('ai-tool').count(), tools);
+  });
+
+  test('the same edit through the stand-in program and the real relay', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-model').click();
+    const opus = app.page.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model').filter({ hasText: 'Opus' });
+    await opus.click();
+    await waitUntil('the button', async () => (await app.page.getByTestId('ai-model').textContent()) === 'Opus▾');
+    assert.match((await app.page.getByTestId('ai-where').textContent())!, /Anthropic, through Claude Code$/);
+    await waitUntil('the choice saved', async () => {
+      const { ai } = JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { backend: string; claudeModel: string } };
+      return ai.backend === 'claude-code' && ai.claudeModel === 'opus';
+    });
+    await app.page.getByTestId('ai-new').click();
+    const chats = server.chats.length;
+    await say(app, 'Fix the typo !edit');
+    await answered(app, 'Done: Edited main.tex');
+    assert.equal(await text(app), MAIN.replace('teh', 'the'));
+    assert.equal(await app.page.getByTestId('ai-tool').textContent(), 'Edited main.tex, line 4Show');
+    assert.equal(server.chats.length, chats, 'the server is not asked');
+
+    const log = await noted();
+    const run = log.find((e) => (e['args'] as string[] | undefined)?.includes('-p'))!;
+    assert.equal((run['args'] as string[])[(run['args'] as string[]).indexOf('--model') + 1], 'opus');
+    assert.match(run['cwd'] as string, /texforge-claude$/);
+    const { server: config } = log.find((e) => e['server'])!;
+    assert.match(config.command, /Electron|TeXforge/);
+    assert.ok(config.args.includes('--connect'));
+    assert.equal(config.env.TEXFORGE_MCP, '1');
+    const relay = log.find((e) => e['relay'])!['relay'] as number;
+    assert.ok(alive(relay), 'the relay runs while the conversation is open');
+    assert.deepEqual(log.find((e) => e['tools'])!['tools'], TOOL_NAMES);
+    assert.ok(!log.find((e) => e['tool'])!['answer'].isError);
+    assert.deepEqual(log.filter((e) => e['stray'] !== undefined || e['relayFailed']), [], 'nothing but MCP on the relay’s output');
+
+    await undo(app);
+    await waitUntil('undone', async () => (await text(app)) === MAIN);
+  });
+
+  test('closing the window leaves no process, socket or folder', async () => {
+    const app = a!;
+    // the side bar's width and the switch, for the next test
+    await app.page.getByTestId('ai-edge').focus();
+    for (let i = 0; i < 3; i++) await app.page.keyboard.press('ArrowLeft');
+    await waitUntil('the width saved', async () => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ui: { aiBarWidth: number } }).ui.aiBarWidth === 370);
+    await waitUntil('the switch kept with the project', async () => /"ai":\s*\{\s*"style":\s*"apa7"/.test(await readFile(path.join(userData, 'project-view.json'), 'utf8')));
+    // an answer is running as the window closes
+    await say(app, 'Wait !slow');
+    await waitUntil('the first words', async () => (await answer(app).textContent())!.includes('Working on it'));
+    await app.clickMenu('save-all');
+    // the socket's file goes once the program has connected (live-mcp.ts); its folder stays
+    const socket = (await noted()).find((e) => e['server'])!['server'].args.at(-1) as string;
+    assert.ok(existsSync(path.dirname(socket)), 'the tools’ folder is there while the program runs');
+    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close()).catch(() => undefined);
+    await waitUntil('the app has quit', () => !alive(app.mainPid!), 30_000);
+
+    const log = await noted();
+    const pids = new Set(log.flatMap((e) => [e['pid'], e['relay']]).filter((p): p is number => typeof p === 'number'));
+    assert.ok(pids.size >= 3);
+    await waitUntil('every process ended', () => [...pids].every((p) => !alive(p)), 10_000);
+    for (const e of log) {
+      if (e['cwd']) assert.equal(existsSync(e['cwd'] as string), false, `${e['cwd']} is left`);
+      if (!e['server']) continue;
+      const used = e['server'].args.at(-1) as string;
+      assert.equal(existsSync(used), false, `${used} is left`);
+      assert.equal(existsSync(path.dirname(used)), false, `${path.dirname(used)} is left`);
+    }
+    await waitUntil('no helper of the app left', () => strays(userData).length === 0, 10_000);
+    const left = (await readdir(os.tmpdir())).filter((n) => /^texforge-(ai|claude|mcp-app)\b/.test(n) && !tempBefore.has(n) && n !== path.basename(tmp));
+    assert.deepEqual(left, []);
+  });
+
+  test('its width, whether it is open and APA 7th are as they were when the project is opened again', async () => {
+    await a!.close().catch(() => undefined);
+    a = await launch(userData);
+    const app = a;
+    assert.equal(await app.page.getByTestId('ai-side-bar').count(), 0, 'no bar without a project');
+    await openProject(app, proj);
+    const bar = app.page.getByTestId('ai-side-bar');
+    await bar.waitFor();
+    assert.equal(Math.round((await bar.boundingBox())!.width), 370);
+    await waitUntil('APA 7th on', async () => (await app.page.getByTestId('ai-apa7').getAttribute('aria-checked')) === 'true');
+    await waitUntil('the check mark', async () => (await app.menuItem('toggle-ai-bar'))!.checked);
+    assert.notEqual(await focused(app), 'ai-input', 'opening a project does not take the cursor');
+
+    // a new project, in a window of its own, starts with the switch off
+    await app.path('open-folder', other);
+    await app.clickMenu('open-folder');
+    await waitUntil('the second window', () => app.app.windows().length === 2);
+    const second = app.app.windows().find((w) => w !== app.page)!;
+    await second.getByTestId('ai-side-bar').waitFor({ timeout: 60_000 });
+    await waitUntil('its file', async () => (await probe(second, (ed) => ed.file()).catch(() => null)) === 'main.tex', 60_000);
+    await sleep(500);
+    assert.equal(await second.getByTestId('ai-apa7').getAttribute('aria-checked'), 'false');
+    assert.equal(await app.page.getByTestId('ai-apa7').getAttribute('aria-checked'), 'true');
+  });
+});
+
+// ---------------------------------------------------------------- the pictures
+
+const TYPO = ['a well-made book', 'a well-maed book'] as const;
+const FIXED = 'I corrected “maed” to “made” in the first sentence of the introduction. Other things you might change:\n\n1. **Line 27** could say *a well-made page* to avoid repeating “book”.\n2. The third sentence could be split in two.\n3. `\\ref` to a section is written with a tie, as you do elsewhere:\n\n```latex\nSection~\\ref{sec:history} describes that practice.\n```';
+
+describe('pictures of the AI side bar', { skip: PICTURES === '' }, () => {
+  test('to be looked at', { timeout: 900_000 }, async (t) => {
+    const out = path.resolve(PICTURES);
+    await mkdir(out, { recursive: true });
+    const project = path.join(tmp, 'article');
+    await cp(path.join(REPO, 'corpus', 'article'), project, { recursive: true });
+    const source = (await readFile(path.join(project, 'main.tex'), 'utf8')).replace(TYPO[0], TYPO[1]);
+    await writeFile(path.join(project, 'main.tex'), source);
+    server.models = [
+      { id: 'Qwen3.6-35B-A3B-4bit', loaded: true },
+      { id: 'gemma-4-26b-a4b-it-4bit', loaded: false },
+      { id: 'Llama-4-Scout-17B-16E-Instruct-4bit', loaded: false },
+    ];
+    const taken: string[] = [];
+
+    let a = await launch(path.join(tmp, 'pictures'), settings(), {}, ['--force-device-scale-factor=2']);
+    t.after(() => a.close());
+
+    // Playwright pins pages to light; null lets them follow the application
+    const follow = (): Promise<void> => a.page.emulateMedia({ colorScheme: null });
+    const resize = (width: number, height: number): Promise<void> =>
+      a.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), [width, height] as const);
+    const frames = (): Promise<unknown> => a.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const shoot = async (name: string): Promise<void> => {
+      await sleep(700);
+      await frames();
+      await writeFile(path.join(out, `${name}.png`), await a.page.screenshot({ scale: 'device', animations: 'disabled' }));
+      taken.push(name);
+    };
+    const theme = async (name: 'light' | 'dark'): Promise<void> => {
+      await a.clickMenu(`theme-${name}`);
+      await waitUntil(`${name} theme`, async () => (await a.page.evaluate(() => document.documentElement.dataset['theme'])) === name);
+    };
+    const both = async (name: string): Promise<void> => {
+      await theme('light');
+      await shoot(`light-${name}`);
+      await theme('dark');
+      await shoot(`dark-${name}`);
+      await theme('light');
+    };
+    const openPictures = async (): Promise<void> => {
+      await follow();
+      await resize(1280, 820);
+      await openProject(a, project);
+      await settledAfter(a, -1);
+      await a.clickMenu('zoom-fit-width');
+    };
+    const drag = async (to: number): Promise<void> => {
+      const edge = (await a.page.getByTestId('ai-edge').boundingBox())!;
+      const bar = (await a.page.getByTestId('ai-side-bar').boundingBox())!;
+      await a.page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+      await a.page.mouse.down();
+      await a.page.mouse.move(bar.x + bar.width - to, edge.y + 200, { steps: 5 });
+      await a.page.mouse.up();
+      await a.page.mouse.move(2, 2);
+      // saved a moment after the drag, as the left side bar's width: a theme chosen before would undo it
+      await waitUntil(`the width ${to} saved`, async () => (JSON.parse(await readFile(path.join(tmp, 'pictures', 'settings.json'), 'utf8')) as { ui: { aiBarWidth: number } }).ui.aiBarWidth === to);
+      assert.equal(Math.round((await a.page.getByTestId('ai-side-bar').boundingBox())!.width), to);
+    };
+    const menu = async (): Promise<void> => {
+      await a.page.getByTestId('ai-model').click();
+      await waitUntil('the models', async () => (await a.page.getByTestId('ai-menu-model').count()) >= 3);
+      await waitUntil('Claude Code answered', async () => !(await a.page.getByTestId('ai-menu-claude-code').textContent())!.includes('Looking'));
+    };
+    const asked = async (words: string, replies: Reply[], expected: string): Promise<void> => {
+      server.replies.push(...replies);
+      await say(a, words);
+      await answered(a, expected);
+      await a.page.mouse.move(2, 2);
+    };
+    const fixIt = async (): Promise<void> => {
+      await select(a, 27, 'a well-maed book');
+      await asked('Fix the typo here, and list anything else you would change.', [calls('edit_file', { path: 'main.tex', old_text: TYPO[1], new_text: TYPO[0] }, 'Let me fix it. '), says(FIXED)], 'Section~');
+    };
+    const undoEdit = async (): Promise<void> => {
+      await undo(a);
+      await waitUntil('undone', async () => (await text(a)) === source);
+    };
+
+    await openPictures();
+    await a.clickMenu('toggle-ai-bar');
+    await a.page.getByTestId('ai-side-bar').waitFor();
+    await both('01-empty-no-model');
+    await menu();
+    await both('02-menu');
+    await a.page.getByTestId('ai-menu-model').first().click();
+    await both('03-empty');
+
+    await fixIt();
+    await sleep(1500);
+    await both('04-answer');
+    await a.page.getByTestId('ai-apa7').click();
+    await resize(1600, 900);
+    await drag(700);
+    await both('05-width-700');
+    await drag(240);
+    await both('06-width-240');
+    await menu();
+    await both('07-menu-at-240');
+    // (Escape in the input closes the menu, which was opened with the mouse)
+    await input(a).press('Escape');
+    await waitUntil('the menu closed', async () => (await a.page.getByTestId('ai-menu').count()) === 0);
+    await drag(340);
+    await resize(1280, 820);
+    await a.page.getByTestId('ai-apa7').click();
+
+    // the server's error, and a message with several lines being written
+    await asked('Tighten the abstract.', [(res) => void res.end(`data: ${JSON.stringify({ error: { message: 'Model Qwen3.6-35B-A3B-4bit failed to load: not enough memory (needs 21.4 GB).' } })}\n\n`)], 'not enough memory');
+    await input(a).fill('Try again, and keep these:\n- the order of the sentences\n- the citations');
+    await both('08-error');
+    await input(a).fill('');
+
+    // a running answer
+    server.replies.push((res) => void res.write(chunk({ content: 'Here is a shorter abstract. I kept the three claims of the old one and ' })));
+    await say(a, 'Shorten the abstract.');
+    await waitUntil('the words', async () => (await answer(a).textContent())!.includes('three claims'));
+    await a.page.mouse.move(2, 2);
+    await both('09-running');
+    await send(a).click();
+
+    const vsix = process.env.TEXFORGE_AI_PICTURES_THEME;
+    if (vsix) {
+      await undoEdit();
+      await a.clickMenu('open-settings');
+      await waitUntil('Settings', () => a.app.windows().some((w) => w.url().endsWith('/settings.html')), 15_000);
+      const s = a.app.windows().find((w) => w.url().endsWith('/settings.html'))!;
+      await s.getByTestId('section-tab-themes').click();
+      await a.path('open-file', path.resolve(vsix));
+      await s.getByTestId('theme-install-file').click();
+      await waitUntil('the theme installed', async () => (await s.getByTestId('theme-report').innerText()).startsWith('Installed'), 30_000);
+      await a.app.evaluate(({ BrowserWindow }) => {
+        for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().endsWith('/settings.html')) w.close();
+      });
+      await a.page.getByTestId('ai-new').click();
+      await sleep(1000);
+      await shoot('theme-01-empty');
+      await fixIt();
+      await sleep(1500);
+      await shoot('theme-02-answer');
+      await menu();
+      await shoot('theme-03-menu');
+      await input(a).press('Escape');
+    }
+    await a.clickMenu('save-all');
+    await a.close();
+
+    // Claude Code, signed out
+    a = await launch(path.join(tmp, 'pictures-out'), settings({ ai: { backend: 'claude-code' } }), { FAKE_CLAUDE_AUTH: 'out' }, ['--force-device-scale-factor=2']);
+    await openPictures();
+    await a.clickMenu('toggle-ai-bar');
+    await a.page.getByTestId('ai-side-bar').waitFor();
+    await menu();
+    await both('10-signed-out-menu');
+    await input(a).press('Escape');
+    await say(a, 'Check my introduction.');
+    await waitUntil('signed out', async () => (await a.page.getByTestId('ai-command').count()) === 1);
+    await a.page.mouse.move(2, 2);
+    await both('11-signed-out');
+    t.diagnostic(`${taken.length} pictures in ${out}: ${taken.join(', ')}`);
+  });
+});

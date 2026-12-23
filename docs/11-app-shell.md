@@ -233,6 +233,14 @@ to do more than typeset.
   package at 40 MiB, 20 s is a timeout. Headless the seam
   `texforgeMarketplaceSeam` answers, or it is offline. The window's page asks
   main and never touches the network.
+  *As built, the AI side bar* (docs/24): requests to the model server set in
+  Settings, only when the user sends a message, opens the side bar's model menu
+  or presses Check there, from an in-memory session of its own (`texforge-ai`:
+  no cookies, no cache) whose `webRequest` lock allows that server's origin and
+  nothing else; `https` anywhere, plain `http` only to this Mac, private
+  networks and Tailscale, redirects refused. With Claude Code chosen, the
+  installed program connects to Anthropic itself, under the user's own
+  sign-in; TeXforge starts it on those same three occasions.
 
 As built (M6):
 
@@ -649,6 +657,16 @@ As built (M6):
   default 230). The side bar's right edge is dragged to change it (the
   arrow keys move it by 10 when the edge has the focus; a double click
   gives back 230); the side bar never takes more than half the window.
+- **The AI side bar** (docs/24): `ui.aiBar` (open or not) and
+  `ui.aiBarWidth` (240–700, default 340; its left edge is dragged as the
+  side bar's right one, and it never takes more than half the window).
+  `ai` holds who answers (`backend`: `openai` or `claude-code`), the server
+  (`omlx`, `address`, `model`) and Claude Code (`claudeModel`,
+  `claudePath`); a window can change `backend`, `model` and `claudeModel`
+  only, and is told `where` the text goes, not the address. Server keys are
+  in `ai-keys.json` beside `settings.json`, encrypted with `safeStorage`
+  (in memory when headless). The APA 7th switch is kept for each project,
+  as `ai.style` of its view (`project-view.json`, §5e).
 - **Autosave (app beta):** `editor.autosave` is `off`, `delay` (the default;
   `editor.autosaveDelayMs` after the last change) or `focus` (when the window
   loses focus). Closing a window or quitting with unsaved changes asks
@@ -895,6 +913,10 @@ As built (app beta), what the shell joins up:
   (forward search), Rewrap Paragraph, the project's wrap mode, light / dark /
   system appearance (`ui.theme`, applied through the root's `data-theme` and
   `nativeTheme`) or a colour theme, About.
+- **The AI side bar** (docs/24): View → AI Side Bar (⌃⇧⌘I; Ctrl+Alt+Shift+I
+  elsewhere), a check item, off without a project. A column right of the
+  panes, made at its first opening, in which the user asks about the
+  document and a model edits it; opening it puts the cursor in its input.
 
 **Colour themes (2026-12-22).** A VS Code colour theme gives TeXforge's
 windows and source editor their colours; the typeset pages keep Paper and

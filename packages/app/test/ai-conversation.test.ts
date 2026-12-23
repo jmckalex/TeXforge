@@ -40,12 +40,13 @@ function setup() {
     toolResult: vi.fn((turn: string, callId: string, result: AiToolResult) => void results.push([turn, callId, result])),
     stop: vi.fn((turn: string) => void log.push(`stop ${turn}`)),
     forget: vi.fn((conversation: string) => void log.push(`forget ${conversation}`)),
+    openSettings: vi.fn(),
   };
   const deps = {
     ai,
     context: vi.fn(() => CONTEXT),
     hold: vi.fn((turn: string) => void log.push(`hold ${turn}`)),
-    run: vi.fn((call: AiToolCall, turn: string) => new Promise<AiToolResult>((done, fail) => runs.push({ call, turn, done, fail }))),
+    run: vi.fn((call: AiToolCall, turn: string, _stopped: () => boolean) => new Promise<AiToolResult>((done, fail) => runs.push({ call, turn, done, fail }))),
     choice: () => choice,
     apa7: () => style.apa7,
     newId: () => `id-${++ids}`,
@@ -277,6 +278,22 @@ describe('stopping', () => {
     expect(t.view.changed).toHaveBeenCalledWith(t.last());
     expect(t.results).toEqual([['id-2', 'c1', edit(3)]]);
     expect(t.announced).toHaveLength(1);
+  });
+
+  it('tells a call that is running that it was stopped, or that the conversation is new', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.call('c1', 'edit_file', { path: 'main.tex' });
+    const first = t.deps.run.mock.calls[0]![2];
+    expect(first()).toBe(false);
+    t.conversation.stop();
+    expect(first()).toBe(true);
+    t.conversation.send('two');
+    t.call('c2', 'edit_file', { path: 'main.tex' });
+    const second = t.deps.run.mock.calls[1]![2];
+    expect([first(), second()]).toEqual([true, false]);
+    t.conversation.reset();
+    expect(second()).toBe(true);
   });
 
   it('changes nothing with the events of an old turn, and answers its calls', () => {

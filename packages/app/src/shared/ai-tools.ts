@@ -55,7 +55,7 @@ export const AI_TOOLS: readonly AiTool[] = [
       type: 'object',
       properties: {
         path: PATH,
-        old_text: { type: 'string', minLength: 1, maxLength: MAX_TEXT, description: 'The text to replace, exactly as it stands in the file.' },
+        old_text: { type: 'string', maxLength: MAX_TEXT, description: 'The text to replace, exactly as it stands in the file; empty only for an empty file.' },
         new_text: { type: 'string', maxLength: MAX_TEXT, description: 'The text to put there instead; empty to delete.' },
       },
       required: ['path', 'old_text', 'new_text'],

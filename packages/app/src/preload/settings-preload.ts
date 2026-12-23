@@ -1,21 +1,35 @@
 /**
  * The Settings window's preload (sandboxed, context-isolated): `window.settingsWindow`, the small
  * API of shared/settings-window-api.ts, and nothing else. The page can name a setting and a value,
- * one of the window's buttons (Clear, for saved typesetting), or, for colour themes, the words of a
- * Marketplace search and the ID of an extension or theme; main checks them
- * (main/settings-window.ts). Bundled to out/settings-preload.cjs; it may require
- * only 'electron'.
+ * one of the window's buttons (Clear, for saved typesetting), for colour themes the words of a
+ * Marketplace search and the ID of an extension or theme, and for the AI side bar one of its
+ * settings and a value, a key to keep for the server named in the settings, and which kind of
+ * model to check; main checks them (main/settings-window.ts). Bundled to out/settings-preload.cjs;
+ * it may require only 'electron'.
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
 
-import { SETTING_VALUE_MAX, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_SEND, THEME_TEXT_MAX, type FormModel, type SettingsWindowApi, type ThemesState } from '../shared/settings-window-api.ts';
+import {
+  AI_KEY_MAX,
+  SETTING_VALUE_MAX,
+  SETTINGS_EVENT,
+  SETTINGS_INVOKE,
+  SETTINGS_SEND,
+  THEME_TEXT_MAX,
+  type AiPartState,
+  type FormModel,
+  type SettingsWindowApi,
+  type ThemesState,
+} from '../shared/settings-window-api.ts';
 
 const word = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
 const value = (v: unknown): unknown => (typeof v === 'boolean' || typeof v === 'number' ? v : word(v, SETTING_VALUE_MAX + 1));
 // a theme's words for main to check: what is not a string stays none (never '', which would mean
 // TeXforge's own colours), and one too long stays too long
 const themeWord = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, THEME_TEXT_MAX + 1) : null);
+// a key likewise: '' would remove the one saved
+const keyWord = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, AI_KEY_MAX + 1) : null);
 
 const api: SettingsWindowApi = {
   state: () => ipcRenderer.invoke(SETTINGS_INVOKE.state),
@@ -39,6 +53,14 @@ const api: SettingsWindowApi = {
   removeTheme: (id) => ipcRenderer.invoke(SETTINGS_INVOKE.removeTheme, themeWord(id)),
   onThemes: (listener) => {
     ipcRenderer.on(SETTINGS_EVENT.themes, (_e, state: ThemesState) => listener(state));
+  },
+  ai: () => ipcRenderer.invoke(SETTINGS_INVOKE.ai),
+  setAi: (field, v) => ipcRenderer.invoke(SETTINGS_INVOKE.setAi, word(field, 20), value(v)),
+  setAiKey: (address, key) => ipcRenderer.invoke(SETTINGS_INVOKE.setAiKey, word(address, SETTING_VALUE_MAX), keyWord(key)),
+  checkAi: (backend) => ipcRenderer.invoke(SETTINGS_INVOKE.checkAi, word(backend, 20)),
+  copyAiCommand: () => ipcRenderer.invoke(SETTINGS_INVOKE.copyAiCommand),
+  onAi: (listener) => {
+    ipcRenderer.on(SETTINGS_EVENT.ai, (_e, state: AiPartState) => listener(state));
   },
 };
 

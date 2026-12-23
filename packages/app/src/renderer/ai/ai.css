@@ -3,10 +3,11 @@
    Code's colour themes apply; text written straight on --bg-side takes --fg-side. */
 
 .ai-side-bar {
-  /* the width (240 to 700 px) is the window's to set; never more than half the window */
-  flex: 0 0 340px;
+  /* the width (240 to 700 px) is the window's to set; never more than half the window, and it
+     gives way to the panes first in a narrow one */
+  flex: 0 1 340px;
   max-width: 50%;
-  min-width: 0;
+  min-width: 240px;
   min-height: 0;
   position: relative;
   display: flex;
@@ -14,6 +15,11 @@
   background: var(--bg-side);
   color: var(--fg-side, var(--fg));
   border-left: 1px solid var(--line);
+}
+
+/* the panes keep some room beside it */
+.workspace:has(> .ai-side-bar:not([hidden])) > .column {
+  min-width: 320px;
 }
 
 /* read by VoiceOver, not seen, and not copied with a selection */
@@ -179,13 +185,14 @@
   color: var(--muted);
 }
 
+/* long lines wrap (a LaTeX paragraph is often one line); Copy takes the text as it was sent */
 .ai-code pre {
   margin: 0;
   padding: 6px 8px;
-  overflow-x: auto;
   font: 12px/1.45 var(--mono);
   tab-size: 2;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .ai-code code {
@@ -273,7 +280,8 @@
   width: 22px;
   height: 12px;
   border-radius: 6px;
-  background: var(--line);
+  /* an outline in a colour that is read as text: --line is all but invisible in some themes */
+  box-shadow: inset 0 0 0 1px var(--muted);
 }
 
 .ai-switch-track::after {
@@ -289,6 +297,7 @@
 
 .ai-switch[aria-checked='true'] .ai-switch-track {
   background: var(--accent);
+  box-shadow: none;
 }
 
 .ai-switch[aria-checked='true'] .ai-switch-track::after {
@@ -338,6 +347,37 @@
   cursor: default;
 }
 
+/* ---------------------------------------------------------------- a narrow bar */
+
+/* The head and the foot take two lines each, so that the model's name and the place can be read.
+   (The bar itself is no query container: the model menu in it is placed in the window.) After the
+   rules it changes, which have the same weight. */
+.ai-head,
+.ai-foot {
+  container-type: inline-size;
+}
+
+@container (width < 300px) {
+  .ai-head-row,
+  .ai-foot-row {
+    flex-wrap: wrap;
+  }
+
+  .ai-foot-row {
+    row-gap: 2px;
+  }
+
+  .ai-model,
+  .ai-place {
+    flex-basis: 100%;
+  }
+
+  .ai-new,
+  .ai-switch {
+    margin-left: auto;
+  }
+}
+
 /* ---------------------------------------------------------------- the model menu */
 
 /* one width, so that the popover stays in the window while the answers arrive */
@@ -372,6 +412,8 @@
 .ai-menu .ai-command {
   margin: 0 8px 4px;
   overflow-wrap: anywhere;
+  /* the menu is the pane's colour already */
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
 }
 
 .ai-menu .ai-menu-row {

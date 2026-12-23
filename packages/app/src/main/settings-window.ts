@@ -15,18 +15,25 @@
  * from a file chosen in main's dialog, using and removing. A theme installed is used at once, the
  * first of several. The part is told again whenever the store or the setting changes.
  *
+ * Its AI Side Bar part (docs/24-ai-side-bar.md) sets `ai` of settings.json, but for the form,
+ * which leaves it out. Main reads beside it, from files alone, where oMLX answers and whether a
+ * key is saved for the server; a key goes to main to be kept and never comes back. Only Check asks
+ * a server or starts a program. The part is told again whenever the settings change.
+ *
  * Security (docs/11 §3): sandboxed and context-isolated, its own minimal preload
  * (preload/settings-preload.ts), served from texforge://app under the same CSP. Its IPC is answered
- * only for its own page; it can set only the settings the form shows, each checked here, and the
- * themes' calls check every argument.
+ * only for its own page; it can set only the settings the form shows and the AI side bar's, each
+ * checked here, and the themes' and the side bar's calls check every argument.
  */
 
 import { access } from 'node:fs/promises';
 
-import { BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, clipboard, ipcMain, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
+import type { AiBackendId, AiState } from '../shared/ai-api.ts';
 import { APP_ORIGIN } from '../shared/api.ts';
 import {
+  AI_KEY_MAX,
   isSectionId,
   SETTING_VALUE_MAX,
   SETTINGS_EVENT,
@@ -34,6 +41,8 @@ import {
   SETTINGS_PAGE,
   SETTINGS_SEND,
   THEME_TEXT_MAX,
+  type AiPartState,
+  type AiSetResult,
   type FormModel,
   type SetResult,
   type SettingsWindowState,
@@ -42,9 +51,10 @@ import {
   type ThemeSearchResult,
   type ThemesState,
 } from '../shared/settings-window-api.ts';
+import { placeOf } from './ai/address.ts';
 import type { HelpWindow } from './help.ts';
 import { pickOpen } from './prompt.ts';
-import { applySetting, checkSetting, settingsForm } from './settings-form.ts';
+import { applySetting, checkAiSetting, checkSetting, settingsForm } from './settings-form.ts';
 import type { UserSettingsStore } from './settings.ts';
 import { extensionIdValid } from './themes/marketplace-rules.ts';
 import type { Marketplace } from './themes/marketplace.ts';
@@ -58,6 +68,18 @@ export interface SettingsWindowThemes {
   marketplace: Pick<Marketplace, 'search'>;
 }
 
+/** The AI side bar (main.ts), as the window uses it. */
+export interface SettingsWindowAi {
+  /** What Check finds: asks the model server, or starts Claude Code. */
+  state(backend: AiBackendId): Promise<AiState>;
+  /** Whether a key is saved for a server's address. */
+  hasKey(address: string): boolean;
+  /** Save a key for a server's address; '' removes it. Throws a sentence for the user. */
+  setKey(address: string, key: string): void;
+  /** Where oMLX answers on this Mac; null if it is not set up. */
+  omlx(): { address: string } | null;
+}
+
 export interface SettingsWindowOptions {
   settings: UserSettingsStore;
   /** Saved typesetting: the room it takes now, and Clear (the core's). */
@@ -69,6 +91,8 @@ export interface SettingsWindowOptions {
   help: HelpWindow;
   /** Colour themes (main.ts). Absent: as if they could not be loaded. */
   themes?: SettingsWindowThemes;
+  /** The AI side bar's part (main.ts). Absent: it can set the settings, but check and keep nothing. */
+  ai?: SettingsWindowAi;
 }
 
 const NO_THEMES = 'TeXforge could not load its themes, so it cannot install or use one. Quit TeXforge and open it again.';
@@ -99,6 +123,8 @@ export class SettingsWindow {
   #section: string | null = null;
   /** The section the window was opened at, for a page not loaded yet to show (`open`). */
   #asked: string | null = null;
+  /** The command the last check of Claude Code gave, for Copy Command; '' for none. */
+  #command = '';
 
   constructor(options: SettingsWindowOptions) {
     this.#o = options;
@@ -142,10 +168,17 @@ export class SettingsWindow {
     handle(SETTINGS_INVOKE.installThemeFile, () => this.#installThemeFile());
     handle(SETTINGS_INVOKE.useTheme, (id) => this.#useTheme(id));
     handle(SETTINGS_INVOKE.removeTheme, (id) => this.#removeTheme(id));
+    // the AI Side Bar part
+    handle(SETTINGS_INVOKE.ai, () => this.#aiState());
+    handle(SETTINGS_INVOKE.setAi, (field, value) => this.#setAi(field, value));
+    handle(SETTINGS_INVOKE.setAiKey, (address, key) => this.#setAiKey(address, key));
+    handle(SETTINGS_INVOKE.checkAi, (backend) => this.#checkAi(backend));
+    handle(SETTINGS_INVOKE.copyAiCommand, () => this.#copyCommand());
     // whatever changed the settings (this window, a menu, the file by hand), the form follows
     options.settings.onChange(() => {
       void this.#sendModel();
       this.#sendThemes();
+      this.#sendAi();
     });
     // a theme installed or removed: the part's list, and what Appearance says of the one in use
     options.themes?.store?.onChange(() => {
@@ -327,6 +360,66 @@ export class SettingsWindow {
     } catch (err) {
       return { ok: false, message: sentence(err, 'Could not remove that theme.') };
     }
+  }
+
+  // ---------------------------------------------------------------- the AI Side Bar part
+
+  /** The side bar's settings, with what main reads beside them: files only, so nothing is sent. */
+  #aiState(): AiPartState {
+    const { backend, omlx, address, model, claudeModel, claudePath } = this.#o.settings.get().ai;
+    const omlxAddress = this.#o.ai?.omlx()?.address ?? null;
+    const keySaved = address !== '' && (this.#o.ai?.hasKey(address) ?? false);
+    const where = backend === 'claude-code' ? 'Anthropic, through Claude Code' : placeOf(omlx ? (omlxAddress ?? '') : address);
+    return { backend, omlx, address, model, claudeModel, claudePath, omlxAddress, keySaved, where };
+  }
+
+  #sendAi(): void {
+    const w = this.window();
+    if (w) w.webContents.send(SETTINGS_EVENT.ai, this.#aiState());
+  }
+
+  async #setAi(field: unknown, value: unknown): Promise<AiSetResult> {
+    const checked = checkAiSetting(field, value);
+    if (!checked.ok) return checked;
+    await this.#o.settings.update((s) => applySetting(s, checked.id, checked.value));
+    return { ok: true, state: this.#aiState() };
+  }
+
+  /** A key is kept only for the server the settings name, and goes to no window again. */
+  #setAiKey(address: unknown, key: unknown): AiSetResult {
+    const ai = this.#o.ai;
+    if (!ai) return { ok: false, message: 'TeXforge cannot keep a key here.' };
+    const server = this.#o.settings.get().ai.address;
+    if (!server || address !== server) return { ok: false, message: 'That is not the server in the settings.' };
+    const clean = typeof key === 'string' ? key.trim() : null;
+    // it goes in a request's header: printable ASCII
+    if (clean === null || clean.length > AI_KEY_MAX || !/^[\x20-\x7e]*$/.test(clean)) return { ok: false, message: `A key can have at most ${AI_KEY_MAX} characters, all of them plain printable ones.` };
+    try {
+      ai.setKey(server, clean);
+    } catch (err) {
+      return { ok: false, message: sentence(err, 'Could not save the key.') };
+    }
+    return { ok: true, state: this.#aiState() };
+  }
+
+  async #checkAi(backend: unknown): Promise<AiState> {
+    if (backend !== 'openai' && backend !== 'claude-code') return { backend: 'openai', ready: false, message: 'TeXforge cannot check that.' };
+    const ai = this.#o.ai;
+    if (!ai) return { backend, ready: false, message: 'TeXforge cannot check that here.' };
+    let state: AiState;
+    try {
+      state = await ai.state(backend);
+    } catch {
+      state = { backend, ready: false, message: 'The check failed.' }; // an error's words could quote a request, the key in it
+    }
+    if (backend === 'claude-code') this.#command = state.ready ? '' : (state.command ?? '');
+    return state;
+  }
+
+  #copyCommand(): boolean {
+    if (!this.#command) return false;
+    clipboard.writeText(this.#command);
+    return true;
   }
 
   #fromPage(event: IpcMainInvokeEvent | IpcMainEvent): boolean {

@@ -224,6 +224,8 @@ export const MENU_KEYS: readonly Reserved[] = ([
   .concat([
     { key: 'Cmd-,', what: 'TeXforge → Settings…', holder: 'menu', platform: 'mac' },
     { key: 'Ctrl-,', what: 'Help → Settings…', holder: 'menu', platform: 'other' },
+    { key: 'Ctrl-Cmd-Shift-i', what: 'View → AI Side Bar', holder: 'menu', platform: 'mac', id: 'toggle-ai-bar' },
+    { key: 'Ctrl-Alt-Shift-i', what: 'View → AI Side Bar', holder: 'menu', platform: 'other', id: 'toggle-ai-bar' },
     { key: 'Ctrl-Cmd-f', what: 'View → Enter Full Screen', holder: 'menu', platform: 'mac' },
     { key: 'F11', what: 'View → Full Screen', holder: 'menu', platform: 'other' },
     { key: 'Cmd-h', what: 'TeXforge → Hide TeXforge', holder: 'menu', platform: 'mac' },

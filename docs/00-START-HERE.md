@@ -38,6 +38,7 @@ this way; this file says how to read the rest and how to work.
 | `21-graphics-files.md` | MetaPost, Metafont and PostScript files: their sessions, the worker and its limits, labels, proof sheets, the editor's modes |
 | `22-tikz-editor.md` | A picture editor for TikZ in a window of its own: reading a picture by a parse checked against an instrumented run, minimal edits written back, the picture session, the tools, a staged plan (design; mockup in `mockups/tikz-editor.html`) |
 | `23-mcp.md` | The MCP server for an AI assistant: stage A (stdio, one confined project, a headless session, read-only tools, the open tabs and open-at-line through the app's own launch), the lock on shared preparation, and what stage B (the open window) needs |
+| `24-ai-side-bar.md` | The AI side bar: the two kinds of model (an OpenAI-compatible server, the Claude Code program), the five tools the window carries out, edits as one undo step, what is sent and when, settings and keys, tests |
 
 ## 2. Vocabulary
 

@@ -16,6 +16,7 @@ import type { AssistApi, SpellingApi } from './assist-api.ts';
 import type { BibToolsApi } from './bib-tools-api.ts';
 import type { RenameApi } from './rename-api.ts';
 import type { BibFetchApi } from './bib-fetch-api.ts';
+import type { AiApi, AiBackendId, AiEvent } from './ai-api.ts';
 
 // ---------------------------------------------------------------- projects and files
 
@@ -271,6 +272,10 @@ export interface RendererSettings {
     split: number;
     /** The side bar's width in pixels, 150–600 (dragged by its right edge). Absent: 230. */
     sidebarWidth?: number;
+    /** Whether the AI side bar, on the right of the window, is open (docs/24). */
+    aiBar: boolean;
+    /** Its width in pixels, within `AI_BAR_WIDTH` (dragged by its left edge). */
+    aiBarWidth: number;
     /** Preview on the left. */
     swapped: boolean;
     previewTheme: 'paper' | 'night';
@@ -294,6 +299,20 @@ export interface RendererSettings {
   bib?: BibSettings;
   /** The lint: ChkTeX's warnings on TeX files as hints (docs/09 §7 "Lint"). Each absent: the default. */
   lint?: LintSettings;
+  /** The model of the AI side bar (docs/24). */
+  ai: AiSettings;
+}
+
+/** What a window knows of the AI settings; the server's address and key stay in main. */
+export interface AiSettings {
+  /** Which kind of model answers. */
+  backend: AiBackendId;
+  /** The model on the server; '': none chosen yet. */
+  model: string;
+  /** Claude Code's model; '': its own choice. */
+  claudeModel: string;
+  /** Where the text goes with the backend 'openai': 'On this Mac', a host name, or '' while no server is set up. Main works it out; what a window sends for it is ignored. */
+  where: string;
 }
 
 /**
@@ -412,6 +431,8 @@ export type MenuCommand =
   | 'export-pdf'
   | 'typeset-from-scratch'
   | 'toggle-sidebar'
+  /** View → AI Side Bar (docs/24). */
+  | 'toggle-ai-bar'
   | 'swap-panes'
   | 'show-files'
   | 'show-outline'
@@ -501,6 +522,8 @@ export interface AppEvents {
   'release-session': number;
   /** Snippet files of the user or of this window's project changed (main/snippets.ts): read them again. */
   'snippets-changed': null;
+  /** What the model says and asks, for the AI side bar (shared/ai-api.ts; main/ai/service.ts). */
+  ai: AiEvent;
 }
 
 /** Posted with `window.postMessage` from the preload script to hand over a port to the core. */
@@ -520,6 +543,9 @@ export interface CorePortMessage {
 
 /** `ui.sidebarWidth`: the side bar's width in pixels, its bounds and its default. */
 export const SIDEBAR_WIDTH = { min: 150, max: 600, default: 230 } as const;
+
+/** `ui.aiBarWidth`: the same for the AI side bar on the right. */
+export const AI_BAR_WIDTH = { min: 240, max: 700, default: 340 };
 
 export const CORE_PORT_MESSAGE = 'texforge:core-port';
 
@@ -667,6 +693,8 @@ export interface TexforgeApi {
   spelling: SpellingApi;
   /** Extract Cited References…: the new .bib read, saved and written in main (shared/bib-tools-api.ts). */
   bibTools: BibToolsApi;
+  /** The AI side bar's model (shared/ai-api.ts; main/ai/service.ts). */
+  ai: AiApi;
   /** Snippet files and the Scripts menu (shared/scripts-api.ts). */
   scripts: ScriptsApi;
   /** Package documentation (shared/docs-api.ts): main shows it in a window of its own. */

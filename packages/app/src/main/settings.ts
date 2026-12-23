@@ -13,10 +13,13 @@ import path from 'node:path';
 import type { FileId } from '@texforge/protocol';
 import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
 import { parseWarningList } from '@texforge/editor/lint';
-import { SIDEBAR_WIDTH, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
+import type { AiBackendId } from '../shared/ai-api.ts';
+import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import type { ThemeKind } from '../shared/color-theme.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
+import { checkAddress, placeOf } from './ai/address.ts';
+import { readOmlx } from './ai/omlx.ts';
 import { atomicWrite } from './files.ts';
 
 /**
@@ -40,8 +43,16 @@ export interface UserBibSettings extends BibSettings {
   treatLinkedAsProject?: boolean;
 }
 
-export interface UserSettings extends RendererSettings {
+export interface UserSettings extends Omit<RendererSettings, 'ai'> {
   version: 1;
+  /**
+   * The AI side bar (docs/24-ai-side-bar.md). A window's settings patch can change `backend`,
+   * `model` and `claudeModel` only: `omlx`, `address` and `claudePath`, which say where the text
+   * goes and which program runs, change in the Settings window or in the file (`mergeRenderer`
+   * leaves them out). The windows are given `where` in their place (`rendererView`). No key is
+   * here: main keeps them (main/ai/key-store.ts), and oMLX keeps its own (main/ai/omlx.ts).
+   */
+  ai: { backend: AiBackendId; omlx: boolean; address: string; model: string; claudeModel: string; claudePath: string };
   /**
    * The windows' `ui`, with one setting that only main reads: `colorTheme`, the ID of the VS Code
    * colour theme in use (main/themes/), '' for none. While that theme is installed, its light or
@@ -125,7 +136,7 @@ export function defaultUserSettings(): UserSettings {
     },
     // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
     // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
-    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', colorTheme: '', toolbar: true, gitMarks: true },
+    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, aiBar: false, aiBarWidth: AI_BAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', colorTheme: '', toolbar: true, gitMarks: true },
     keys: {},
     // snippets.enabled: off until the user turns it on (Settings → Snippets and Scripts): text that
     // changes as it is typed surprises someone who does not know snippets
@@ -139,6 +150,8 @@ export function defaultUserSettings(): UserSettings {
     bib: { checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: DEFAULT_KEY_PATTERN, keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false },
     // the lint: ChkTeX's warnings as hints, on (shared/api.ts LintSettings says why); its warnings as ChkTeX and the project's .chktexrc have them
     lint: { chktex: true, warnings: '' },
+    // the AI side bar: no server is set up until the user names one or turns oMLX on
+    ai: { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '' },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -159,9 +172,13 @@ const oneOf = <T extends string>(v: unknown, values: readonly T[]): v is T => ty
 const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 
 const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search', 'notes'];
+const AI_BACKENDS: readonly AiBackendId[] = ['openai', 'claude-code'];
+
+/** The windows' part as the settings hold it: `ai` without `where`, which rendererView() works out. */
+type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<AiSettings, 'backend' | 'model' | 'claudeModel'> };
 
 /** Copy the valid fields of `src` onto `dst` (renderer-visible part). */
-function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]): void {
+function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
   if (!isObj(src)) return;
   const e = src.editor;
   if (isObj(e)) {
@@ -200,6 +217,8 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (u.sidebarTab !== undefined) oneOf(u.sidebarTab, SIDEBAR_TABS) ? (dst.ui.sidebarTab = u.sidebarTab) : problems.push('ui.sidebarTab');
     if (u.split !== undefined) num(u.split, 0.15, 0.85) ? (dst.ui.split = u.split) : problems.push('ui.split');
     if (u.sidebarWidth !== undefined) num(u.sidebarWidth, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max) ? (dst.ui.sidebarWidth = Math.round(u.sidebarWidth)) : problems.push('ui.sidebarWidth');
+    if (u.aiBar !== undefined) typeof u.aiBar === 'boolean' ? (dst.ui.aiBar = u.aiBar) : problems.push('ui.aiBar');
+    if (u.aiBarWidth !== undefined) num(u.aiBarWidth, AI_BAR_WIDTH.min, AI_BAR_WIDTH.max) ? (dst.ui.aiBarWidth = Math.round(u.aiBarWidth)) : problems.push('ui.aiBarWidth');
     if (u.swapped !== undefined) typeof u.swapped === 'boolean' ? (dst.ui.swapped = u.swapped) : problems.push('ui.swapped');
     if (u.previewTheme !== undefined) oneOf(u.previewTheme, ['paper', 'night'] as const) ? (dst.ui.previewTheme = u.previewTheme) : problems.push('ui.previewTheme');
     if (u.theme !== undefined) oneOf(u.theme, ['system', 'light', 'dark'] as const) ? (dst.ui.theme = u.theme) : problems.push('ui.theme');
@@ -247,6 +266,16 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (li.chktex !== undefined) typeof li.chktex === 'boolean' ? (dst.lint = { ...dst.lint, chktex: li.chktex }) : problems.push('lint.chktex');
     if (li.warnings !== undefined) typeof li.warnings === 'string' && li.warnings.length <= 300 && parseWarningList(li.warnings) !== null ? (dst.lint = { ...dst.lint, warnings: li.warnings.trim() }) : problems.push('lint.warnings');
   }
+  // the AI side bar: who answers, and with which model; where the server is and which program runs
+  // are main's (sanitizeUserSettings)
+  const ai = src.ai;
+  if (ai !== undefined && !isObj(ai)) problems.push('ai');
+  if (isObj(ai)) {
+    if (ai.backend !== undefined) oneOf(ai.backend, AI_BACKENDS) ? (dst.ai.backend = ai.backend) : problems.push('ai.backend');
+    if (ai.model !== undefined) modelName(ai.model) ? (dst.ai.model = ai.model.trim()) : problems.push('ai.model');
+    // one that begins with "-" would be read by Claude Code as an option of its own
+    if (ai.claudeModel !== undefined) modelName(ai.claudeModel) && !ai.claudeModel.trim().startsWith('-') ? (dst.ai.claudeModel = ai.claudeModel.trim()) : problems.push('ai.claudeModel');
+  }
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
   if (src.keys !== undefined) {
@@ -277,6 +306,29 @@ function noteList(v: unknown): v is string {
 /** A CSS font-family list, without anything that could end the declaration it goes into. */
 function fontFamily(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 200 && !/[;{}<>\\]/.test(v);
+}
+
+/** A model's name, a server's address and a program's path, in characters at most. */
+export const AI_MODEL_MAX = 200;
+export const AI_ADDRESS_MAX = 500;
+export const AI_PATH_MAX = 1024;
+
+/** A model's name: printable characters, at most AI_MODEL_MAX. */
+function modelName(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= AI_MODEL_MAX && !/[\p{C}\p{Zl}\p{Zp}]/u.test(v);
+}
+
+/** A server's address as it is kept: '' or what checkAddress() makes of it; null when refused. */
+function aiAddress(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length > AI_ADDRESS_MAX) return null;
+  if (v.trim() === '') return '';
+  const checked = checkAddress(v);
+  return checked.ok && checked.address.length <= AI_ADDRESS_MAX ? checked.address : null;
+}
+
+/** `ai.claudePath`: '' (TeXforge looks for the program) or a full path. */
+function programPath(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= AI_PATH_MAX && !/\p{Cc}/u.test(v) && (v.trim() === '' || path.isAbsolute(v.trim()));
 }
 
 /** The characters of a colour theme's ID ('' is none). Whether it is installed is the theme store's to say. */
@@ -312,6 +364,17 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   }
   const ru = raw.ui;
   if (isObj(ru) && ru.colorTheme !== undefined) colorThemeId(ru.colorTheme) ? (s.ui.colorTheme = ru.colorTheme) : problems.push('ui.colorTheme');
+  // main only too: where the model server is (and so where the text goes), and which program runs
+  const ra = raw.ai;
+  if (isObj(ra)) {
+    if (ra.omlx !== undefined) typeof ra.omlx === 'boolean' ? (s.ai.omlx = ra.omlx) : problems.push('ai.omlx');
+    if (ra.address !== undefined) {
+      const address = aiAddress(ra.address);
+      if (address === null) problems.push('ai.address');
+      else s.ai.address = address;
+    }
+    if (ra.claudePath !== undefined) programPath(ra.claudePath) ? (s.ai.claudePath = ra.claudePath.trim()) : problems.push('ai.claudePath');
+  }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
   const st = raw.savedTypesetting;
@@ -392,10 +455,22 @@ export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererS
   return problems;
 }
 
-/** What a window is given: `ui.theme` is what it puts in `data-theme`, so the theme's kind while one is in use. */
-export function rendererView(s: UserSettings): RendererSettings {
+/**
+ * What a window is given: `ui.theme` is what it puts in `data-theme`, so the theme's kind while
+ * one is in use. Of `ai`, what it may change, and `where` (oMLX's own file is read for it only
+ * while its switch is on).
+ */
+export function rendererView(s: UserSettings, omlx: () => { address: string } | null = readOmlx): RendererSettings {
   const { colorTheme: _main, ...ui } = s.ui;
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...ui, theme: appearanceOf(s) }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}) };
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...ui, theme: appearanceOf(s) }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}), ai: aiView(s.ai, omlx) };
+}
+
+/**
+ * The windows' part of `ai`. `where` is the model server's place, whatever answers: 'On this Mac',
+ * its host's name, or '' while none is set up (a window says itself where Claude Code sends).
+ */
+function aiView({ backend, omlx: useOmlx, address, model, claudeModel }: UserSettings['ai'], omlx: () => { address: string } | null): AiSettings {
+  return { backend, model, claudeModel, where: placeOf(useOmlx ? (omlx()?.address ?? '') : address) };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */
@@ -410,7 +485,7 @@ export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint', 'ai']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does
@@ -521,7 +596,7 @@ export class UserSettingsStore {
     if (!isObj(raw) || sanitizeUserSettings(raw).problems.length > 0) return false;
     const now = this.#settings as unknown as Record<string, unknown>;
     const lacks = (have: Record<string, unknown>, want: Record<string, unknown>, deep: boolean): boolean =>
-      Object.keys(want).some((k) => !(k in have) || (deep && (k === 'editor' || k === 'ui') && isObj(have[k]) && isObj(want[k]) && lacks(have[k], want[k] as Record<string, unknown>, false)));
+      Object.keys(want).some((k) => !(k in have) || (deep && (k === 'editor' || k === 'ui' || k === 'ai') && isObj(have[k]) && isObj(want[k]) && lacks(have[k], want[k] as Record<string, unknown>, false)));
     if (!lacks(raw, now, true)) return false;
     await this.update(() => undefined);
     return true;

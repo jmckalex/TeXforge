@@ -94,6 +94,8 @@ export function sanitizeSessionView(raw: unknown): SessionView | null {
     const unsaved = [...new Set(r['unsaved'].slice(0, SESSION_VIEW_LIMITS.tabs).map(fileId).filter((f): f is string => f !== null && seen.has(f)))];
     if (unsaved.length > 0) view.unsaved = unsaved;
   }
+  // the AI side bar's switches (docs/24): APA 7th, kept only while it is on
+  if ((r['ai'] as { style?: unknown } | null | undefined)?.style === 'apa7') view.ai = { style: 'apa7' };
   return view;
 }
 
@@ -127,6 +129,7 @@ export async function existingSessionView(root: string, view: SessionView | null
   const tabs = view.tabs.filter((_t, i) => keep[i]);
   const out: SessionView = { tabs, active: view.active !== null && tabs.some((t) => t.file === view.active) ? view.active : null };
   if (view.preview) out.preview = view.preview;
+  if (view.ai) out.ai = view.ai;
   if (view.folders) {
     const there = await Promise.all(view.folders.map(isFolder));
     const folders = view.folders.filter((_f, i) => there[i]);

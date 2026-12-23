@@ -1,0 +1,576 @@
+// The AI side bar's side of main (main/ai/service.ts, docs/24-ai-side-bar.md): what a window may
+// ask, one answer at a time, tool calls and their answers, stopping, and what a window that goes
+// takes with it. Electron, the two backends and oMLX's file are stand-ins: nothing is sent and no
+// program is started.
+
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { AiBackendId, AiContext, AiEvent, AiMessage } from '../src/shared/ai-api.ts';
+import type { AiTurn } from '../src/main/ai/backend.ts';
+
+interface Running {
+  turn: AiTurn;
+  done: (how: 'done' | 'limit') => void;
+  fail: (e: unknown) => void;
+}
+
+/** A backend that answers only when the test says so. */
+interface Fake {
+  id: AiBackendId;
+  options: any;
+  runs: Running[];
+  state: ReturnType<typeof vi.fn>;
+  run: ReturnType<typeof vi.fn>;
+  forget: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+  busy: ReturnType<typeof vi.fn>;
+  ended: ReturnType<typeof vi.fn>;
+}
+
+const mocks = vi.hoisted(() => ({
+  handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+  listeners: new Map<string, (event: unknown, ...args: unknown[]) => void>(),
+  app: new Map<string, Array<(event: { preventDefault(): void }) => void>>(),
+  quit: null as unknown as ReturnType<typeof vi.fn>,
+  backends: {} as Record<string, unknown>,
+  omlx: null as { address: string; key: string } | null,
+  omlxReads: 0,
+  temp: '',
+  partitions: [] as Array<{ name: string; options: unknown }>,
+  beforeRequest: null as ((details: { url: string }, callback: (r: { cancel: boolean }) => void) => void) | null,
+  fetched: [] as Array<{ url: string; init: RequestInit }>,
+}));
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => mocks.handlers.set(channel, fn),
+    on: (channel: string, fn: (event: unknown, ...args: unknown[]) => void) => mocks.listeners.set(channel, fn),
+  },
+  app: {
+    isPackaged: false,
+    getAppPath: () => '/the/app',
+    getPath: (name: string) => (name === 'temp' ? mocks.temp : '/elsewhere'),
+    on: (event: string, fn: (e: { preventDefault(): void }) => void) => mocks.app.set(event, [...(mocks.app.get(event) ?? []), fn]),
+    quit: () => mocks.quit(),
+  },
+  session: {
+    fromPartition: (name: string, options: unknown) => {
+      mocks.partitions.push({ name, options });
+      return {
+        setPermissionRequestHandler: () => undefined,
+        setPermissionCheckHandler: () => undefined,
+        webRequest: { onBeforeRequest: (fn: typeof mocks.beforeRequest) => (mocks.beforeRequest = fn) },
+        fetch: async (url: string, init: RequestInit) => {
+          mocks.fetched.push({ url, init });
+          return new Response('ok');
+        },
+      };
+    },
+  },
+}));
+
+const fake = (id: AiBackendId, options: unknown): Fake => {
+  const runs: Running[] = [];
+  const backend: Fake = {
+    id,
+    options,
+    runs,
+    state: vi.fn(async () => ({ backend: id, ready: true, models: [], where: 'here' })),
+    run: vi.fn((turn: AiTurn) => new Promise<'done' | 'limit'>((done, fail) => runs.push({ turn, done, fail }))),
+    forget: vi.fn(),
+    dispose: vi.fn(),
+    busy: vi.fn(() => false),
+    ended: vi.fn(async () => undefined),
+  };
+  mocks.backends[id] = backend;
+  return backend;
+};
+
+vi.mock('../src/main/ai/openai.ts', () => ({ createOpenAiBackend: (o: unknown) => fake('openai', o) }));
+vi.mock('../src/main/ai/claude-code.ts', () => ({ createClaudeBackend: (o: unknown) => fake('claude-code', o) }));
+vi.mock('../src/main/ai/omlx.ts', () => ({
+  readOmlx: () => {
+    mocks.omlxReads++;
+    return mocks.omlx;
+  },
+}));
+
+const { registerAi, TOOL_TIMEOUT_MS } = await import('../src/main/ai/service.ts');
+const { AI_INVOKE, AI_SEND, AI_LIMITS } = await import('../src/shared/ai-api.ts');
+const { withContext } = await import('../src/main/ai/prompt.ts');
+const { AiError } = await import('../src/main/ai/backend.ts');
+
+const openai = (): Fake => mocks.backends['openai'] as Fake;
+const claude = (): Fake => mocks.backends['claude-code'] as Fake;
+
+// ---------------------------------------------------------------- windows, settings, keys
+
+interface FakeWindow {
+  id: number;
+  contents: EventEmitter;
+  frame: EventEmitter;
+  record: { id: number; project: { root: string } | null; win: { webContents: EventEmitter; on: EventEmitter['on']; once: EventEmitter['once'] } };
+}
+
+const events: Array<{ window: number; event: AiEvent }> = [];
+const records = new Map<EventEmitter, FakeWindow['record']>();
+const changed: Array<() => void> = [];
+const windows = {
+  fromSender: (contents: EventEmitter, url: string | undefined) => (url?.startsWith('texforge://app/') ? (records.get(contents) ?? null) : null),
+  send: (record: { id: number }, name: string, payload: AiEvent) => {
+    if (name === 'ai') events.push({ window: record.id, event: payload });
+  },
+  onChanged: (fn: () => void) => changed.push(fn),
+  all: () => [...records.values()],
+};
+
+let ids = 0;
+function makeWindow(root: string | null = '/papers/one'): FakeWindow {
+  const contents = new EventEmitter();
+  const frame = new EventEmitter();
+  const id = ++ids;
+  const record = { id, project: root === null ? null : { root }, win: { webContents: contents, on: frame.on.bind(frame), once: frame.once.bind(frame) } };
+  records.set(contents, record);
+  return { id, contents, frame, record };
+}
+
+const settings = {
+  ai: { backend: 'openai' as AiBackendId, omlx: false, address: 'http://127.0.0.1:8002/v1', model: 'the-model', claudeModel: 'opus', claudePath: '/bin/claude' },
+};
+const keys = { has: vi.fn(() => true), get: vi.fn((address: string) => `key of ${address}`), set: vi.fn() };
+
+function register() {
+  return registerAi({ windows: windows as never, settings: { get: () => settings } as never, keys, version: '9.9.9' });
+}
+
+const from = (w: FakeWindow) => ({ sender: w.contents, senderFrame: { url: 'texforge://app/index.html' } });
+const invoke = (w: FakeWindow, channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => mocks.handlers.get(channel)!(from(w), ...args));
+const send = (w: FakeWindow, channel: string, ...args: unknown[]): void => mocks.listeners.get(channel)!(from(w), ...args);
+
+const context: AiContext = { file: 'main.tex', line: 3, column: 1, selection: null, around: '     3| <cursor>', section: null, openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'pdflatex', errors: 0 };
+const message = (over: Partial<AiMessage> = {}): AiMessage => ({ turn: 't1', conversation: 'c1', text: 'Fix the typo.', context, style: null, ...over });
+const heard = (w: FakeWindow): AiEvent[] => events.filter((e) => e.window === w.id).map((e) => e.event);
+const tick = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(0));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mocks.handlers.clear();
+  mocks.listeners.clear();
+  mocks.app.clear();
+  mocks.quit = vi.fn();
+  mocks.backends = {};
+  mocks.omlx = null;
+  mocks.omlxReads = 0;
+  mocks.temp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-ai-service-'));
+  mocks.partitions.length = 0;
+  mocks.beforeRequest = null;
+  mocks.fetched.length = 0;
+  events.length = 0;
+  records.clear();
+  changed.length = 0;
+  keys.get.mockClear();
+  settings.ai.backend = 'openai';
+  settings.ai.omlx = false;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  fs.rmSync(mocks.temp, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- the tests
+
+describe('before a message or the model menu', () => {
+  it('nothing is read, sent or started', () => {
+    register();
+    expect(mocks.partitions).toEqual([]);
+    expect(mocks.omlxReads).toBe(0);
+    expect(keys.get).not.toHaveBeenCalled();
+    for (const b of [openai(), claude()]) {
+      expect(b.state).not.toHaveBeenCalled();
+      expect(b.run).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('what a window may ask', () => {
+  it('only a TeXforge window is heard', async () => {
+    register();
+    const w = makeWindow();
+    const stranger = { sender: new EventEmitter(), senderFrame: { url: 'https://example.org/' } };
+    for (const channel of [AI_INVOKE.state, AI_INVOKE.send]) {
+      await expect(Promise.resolve().then(() => mocks.handlers.get(channel)!(stranger, 'openai'))).rejects.toThrow(/refused/);
+    }
+    await invoke(w, AI_INVOKE.send, message());
+    mocks.listeners.get(AI_SEND.stop)!(stranger, 't1');
+    mocks.listeners.get(AI_SEND.forget)!(stranger, 'c1');
+    expect(openai().runs[0]!.turn.signal.aborted).toBe(false);
+    expect(openai().forget).not.toHaveBeenCalled();
+  });
+
+  it('state: the backend asked for', async () => {
+    const service = register();
+    const w = makeWindow();
+    await expect(invoke(w, AI_INVOKE.state, 'claude-code')).resolves.toMatchObject({ backend: 'claude-code' });
+    await expect(service.state('openai')).resolves.toMatchObject({ backend: 'openai' });
+    await expect(invoke(w, AI_INVOKE.state, 'gemini')).rejects.toThrow(/refused/);
+  });
+
+  it('a message goes to the model of Settings with the editor’s state in front', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message({ style: 'apa7' }));
+    const { turn } = openai().runs[0]!;
+    expect(turn.text).toBe(withContext('Fix the typo.', context, 'apa7'));
+    expect(turn.model).toBe('the-model');
+    settings.ai.backend = 'claude-code';
+    const other = makeWindow();
+    await invoke(other, AI_INVOKE.send, message({ turn: 't2', conversation: 'c2' }));
+    expect(claude().runs[0]!.turn.model).toBe('opus');
+  });
+
+  it('refuses what is not a message', async () => {
+    register();
+    const w = makeWindow();
+    const bad: unknown[] = [
+      null,
+      'hello',
+      { ...message(), turn: 7 },
+      { ...message(), turn: 'a b' },
+      { ...message(), conversation: 'x'.repeat(65) },
+      { ...message(), text: 5 },
+      { ...message(), style: 'chicago' },
+      { ...message(), context: null },
+      { ...message(), context: { ...context, line: 0 } },
+      { ...message(), context: { ...context, around: 'x'.repeat(AI_LIMITS.around + 1) } },
+      { ...message(), context: { ...context, selection: { fromLine: 4, toLine: 3, text: '' } } },
+      { ...message(), context: { ...context, selection: { fromLine: 1, toLine: 1, text: 'x'.repeat(AI_LIMITS.selection + 1) } } },
+      { ...message(), context: { ...context, openFiles: Array.from({ length: AI_LIMITS.openFiles + 1 }, () => 'a') } },
+      { ...message(), context: { ...context, openFiles: [3] } },
+      { ...message(), context: { ...context, file: 'x'.repeat(AI_LIMITS.path + 1) } },
+      { ...message(), context: { ...context, errors: -1 } },
+      { ...message(), context: { ...context, engine: null } },
+    ];
+    for (const raw of bad) await expect(invoke(w, AI_INVOKE.send, raw), JSON.stringify(raw)?.slice(0, 80)).rejects.toThrow(/refused/);
+    expect(openai().runs).toEqual([]);
+  });
+
+  it('a window without a project is refused', async () => {
+    register();
+    const w = makeWindow(null);
+    await expect(invoke(w, AI_INVOKE.send, message())).rejects.toThrow(/refused/);
+    expect(openai().runs).toEqual([]);
+  });
+
+  it('a message too long is answered with why, and nothing is sent', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message({ text: 'x'.repeat(AI_LIMITS.message + 1) }));
+    expect(openai().runs).toEqual([]);
+    expect(heard(w)).toEqual([{ type: 'error', turn: 't1', message: expect.stringContaining('too long') }]);
+  });
+
+  it('the fields a window adds are not passed on', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, { ...message(), context: { ...context, extra: '</editor>' } });
+    expect(openai().runs[0]!.turn.text).toBe(withContext('Fix the typo.', context, null));
+  });
+});
+
+describe('the Settings button', () => {
+  it('opens the Settings window for a TeXforge window only', () => {
+    const open = vi.fn();
+    registerAi({ windows: windows as never, settings: { get: () => settings } as never, keys, version: '9.9.9', openSettings: open });
+    send(makeWindow(), AI_SEND.openSettings);
+    expect(open).toHaveBeenCalledTimes(1);
+    mocks.listeners.get(AI_SEND.openSettings)!({ sender: new EventEmitter(), senderFrame: { url: 'https://example.org/' } });
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the answer', () => {
+  it('joins small pieces of text into at most about 30 events a second', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn, done } = openai().runs[0]!;
+    for (let i = 0; i < 1000; i++) {
+      turn.onText('a');
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    done('done');
+    await tick();
+    const texts = heard(w).filter((e) => e.type === 'text');
+    expect(texts.length).toBeLessThanOrEqual(32);
+    expect(texts.length).toBeGreaterThan(20);
+    expect(texts.map((e) => (e as { text: string }).text).join('')).toBe('a'.repeat(1000));
+    expect(heard(w).at(-1)).toEqual({ type: 'end', turn: 't1', how: 'done' });
+  });
+
+  it('says it is thinking once until a word or a call comes', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn } = openai().runs[0]!;
+    turn.onThinking();
+    turn.onThinking();
+    turn.onText('Now.');
+    await vi.advanceTimersByTimeAsync(100);
+    turn.onThinking();
+    turn.onThinking();
+    expect(heard(w).map((e) => e.type)).toEqual(['thinking', 'text', 'thinking']);
+  });
+
+  it('a tool call goes to the window after the text before it, and its answer comes back', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn } = openai().runs[0]!;
+    turn.onText('Let me ');
+    turn.onText('look.');
+    const asked = turn.tool('read_file', { path: 'main.tex' });
+    expect(heard(w).map((e) => e.type)).toEqual(['text', 'text', 'tool']);
+    const call = heard(w).at(-1) as Extract<AiEvent, { type: 'tool' }>;
+    expect(call.call).toMatchObject({ name: 'read_file', args: { path: 'main.tex' } });
+    send(w, AI_SEND.toolResult, 't1', call.call.id, { ok: true, text: 'the text', edit: { file: 'main.tex', fromLine: 1, toLine: 2 }, more: 'ignored' });
+    await expect(asked).resolves.toEqual({ ok: true, text: 'the text', edit: { file: 'main.tex', fromLine: 1, toLine: 2 } });
+  });
+
+  it('without an answer the call gets an error after 60 seconds', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const asked = openai().runs[0]!.turn.tool('problems', {});
+    const got = vi.fn();
+    void asked.then(got);
+    await vi.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS - 1);
+    expect(got).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+    expect(TOOL_TIMEOUT_MS).toBe(60_000);
+  });
+
+  it('ignores answers to calls it did not make, or that are over, and takes a broken one as a failure', async () => {
+    register();
+    const w = makeWindow();
+    const other = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn } = openai().runs[0]!;
+    const asked = turn.tool('problems', {});
+    const got = vi.fn();
+    void asked.then(got);
+    const call = (heard(w)[0] as Extract<AiEvent, { type: 'tool' }>).call.id;
+    send(w, AI_SEND.toolResult, 't1', 'call-999', { ok: true, text: 'no such call' });
+    send(w, AI_SEND.toolResult, 't2', call, { ok: true, text: 'no such turn' });
+    send(other, AI_SEND.toolResult, 't1', call, { ok: true, text: 'not your window' });
+    await tick();
+    expect(got).not.toHaveBeenCalled();
+    send(w, AI_SEND.toolResult, 't1', call, { ok: 'yes', text: 'broken' });
+    await expect(asked).resolves.toMatchObject({ ok: false });
+    send(w, AI_SEND.toolResult, 't1', call, { ok: true, text: 'late' });
+    const again = turn.tool('problems', {});
+    const second = (heard(w).at(-1) as Extract<AiEvent, { type: 'tool' }>).call.id;
+    expect(second).not.toBe(call);
+    send(w, AI_SEND.toolResult, 't1', second, { ok: true, text: 'x'.repeat(AI_LIMITS.result + 1) });
+    await expect(again).resolves.toMatchObject({ ok: false });
+  });
+
+  it('an error reaches the window in its words, with its command', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    openai().runs[0]!.fail(new AiError('Claude Code is signed out.', 'claude auth login'));
+    await tick();
+    expect(heard(w)).toEqual([{ type: 'error', turn: 't1', message: 'Claude Code is signed out.', command: 'claude auth login' }]);
+  });
+});
+
+describe('stopping', () => {
+  it('Stop ends the answer: the backend is told, a waiting call gets an error, and nothing more is said', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn, done } = openai().runs[0]!;
+    const asked = turn.tool('problems', {});
+    send(w, AI_SEND.stop, 'another turn');
+    expect(turn.signal.aborted).toBe(false);
+    send(w, AI_SEND.stop, 't1');
+    expect(turn.signal.aborted).toBe(true);
+    await expect(asked).resolves.toEqual({ ok: false, text: 'Stopped by the user.' });
+    const said = heard(w).length;
+    turn.onText('late words');
+    turn.onThinking();
+    await expect(turn.tool('list_files', {})).resolves.toEqual({ ok: false, text: 'Stopped by the user.' });
+    done('done');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard(w)).toHaveLength(said);
+    expect(heard(w).at(-1)).toEqual({ type: 'end', turn: 't1', how: 'stopped' });
+  });
+
+  it('a new message stops the answer running in that window, not in another', async () => {
+    register();
+    const w = makeWindow();
+    const other = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    await invoke(other, AI_INVOKE.send, message({ turn: 'o1', conversation: 'o' }));
+    await invoke(w, AI_INVOKE.send, message({ turn: 't2' }));
+    const [first, theirs, second] = openai().runs;
+    expect(first!.turn.signal.aborted).toBe(true);
+    expect(theirs!.turn.signal.aborted).toBe(false);
+    expect(second!.turn.signal.aborted).toBe(false);
+    expect(heard(w)).toEqual([{ type: 'end', turn: 't1', how: 'stopped' }]);
+    expect(second!.turn.conversation).toBe(first!.turn.conversation);
+    expect(theirs!.turn.conversation).not.toBe(first!.turn.conversation);
+  });
+
+  it('a conversation is a window’s own: another window can neither join nor drop it', async () => {
+    register();
+    const w = makeWindow();
+    const other = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    await invoke(other, AI_INVOKE.send, message({ turn: 't2' }));
+    const [first, second] = openai().runs;
+    expect(second!.turn.conversation).not.toBe(first!.turn.conversation);
+    send(other, AI_SEND.forget, 'c1');
+    expect(openai().forget.mock.calls).toEqual([[second!.turn.conversation]]);
+    send(w, AI_SEND.forget, 'c1');
+    expect(openai().forget.mock.calls).toEqual([[second!.turn.conversation], [first!.turn.conversation]]);
+    expect(first!.turn.signal.aborted).toBe(true);
+  });
+
+  it('a conversation told to two kinds of model is forgotten by both', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    openai().runs[0]!.done('done');
+    await tick();
+    settings.ai.backend = 'claude-code';
+    await invoke(w, AI_INVOKE.send, message({ turn: 't2' }));
+    send(w, AI_SEND.forget, 'c1');
+    expect(openai().forget).toHaveBeenCalledTimes(1);
+    expect(claude().forget).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['reloads', (w: FakeWindow) => w.contents.emit('did-navigate')],
+    ['loses its page', (w: FakeWindow) => w.contents.emit('render-process-gone')],
+    ['closes', (w: FakeWindow) => w.frame.emit('closed')],
+    ['opens another project', (w: FakeWindow) => {
+      w.record.project = { root: '/papers/two' };
+      for (const fn of changed) fn();
+    }],
+  ])('a window that %s loses its answer and its conversations', async (_what, happens) => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn } = openai().runs[0]!;
+    const asked = turn.tool('problems', {});
+    happens(w);
+    expect(turn.signal.aborted).toBe(true);
+    await expect(asked).resolves.toMatchObject({ ok: false });
+    expect(openai().forget.mock.calls).toEqual([[turn.conversation]]);
+  });
+
+  it('a project that is only read again keeps them', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    w.record.project = { root: '/papers/one' };
+    for (const fn of changed) fn();
+    expect(openai().runs[0]!.turn.signal.aborted).toBe(false);
+    expect(openai().forget).not.toHaveBeenCalled();
+  });
+});
+
+describe('the model server', () => {
+  it('is Settings’ address with its saved key, or oMLX’s own while its switch is on', () => {
+    register();
+    const config = openai().options.config as () => { address: string; key: string; model: string };
+    expect(config()).toEqual({ address: 'http://127.0.0.1:8002/v1', key: 'key of http://127.0.0.1:8002/v1', model: 'the-model' });
+    expect(mocks.omlxReads).toBe(0);
+    settings.ai.omlx = true;
+    mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
+    expect(config()).toEqual({ address: 'http://127.0.0.1:8123/v1', key: 'omlx-key', model: 'the-model' });
+    mocks.omlx = null;
+    expect(() => config()).toThrow(AiError);
+    expect(() => config()).toThrow(/oMLX/);
+  });
+
+  it('is asked through a session of its own, in memory, without cookies, and only at its origin', async () => {
+    register();
+    const { config, fetch: aiFetch } = openai().options as { config: () => unknown; fetch: typeof fetch };
+    config();
+    await aiFetch('http://127.0.0.1:8002/v1/models', { method: 'GET', redirect: 'error' });
+    await aiFetch('http://127.0.0.1:8002/v1/models', {});
+    expect(mocks.partitions).toEqual([{ name: 'texforge-ai', options: { cache: false } }]);
+    expect(mocks.fetched[0]).toEqual({ url: 'http://127.0.0.1:8002/v1/models', init: { method: 'GET', redirect: 'error', credentials: 'omit' } });
+    const allowed = (url: string): boolean => {
+      let cancel = true;
+      mocks.beforeRequest!({ url }, (r) => (cancel = r.cancel));
+      return !cancel;
+    };
+    expect(allowed('http://127.0.0.1:8002/v1/chat/completions')).toBe(true);
+    for (const url of ['http://127.0.0.1:8003/v1', 'https://127.0.0.1:8002/v1', 'http://localhost:8002/v1', 'https://example.org/', 'file:///etc/passwd', 'not a url']) {
+      expect(allowed(url), url).toBe(false);
+    }
+  });
+});
+
+describe('Claude Code', () => {
+  it('reaches the tools through this app itself, and runs in a folder of its own in the temporary folder', () => {
+    register();
+    expect(claude().options.relay).toEqual({ command: process.execPath, args: ['/the/app'], env: {} });
+    expect(claude().options.workDir).toBe(path.join(mocks.temp, 'texforge-claude'));
+    expect(claude().options.config()).toEqual({ path: '/bin/claude', model: 'opus' });
+    expect(claude().options.version).toBe('9.9.9');
+  });
+
+  it('quitting waits until its processes have ended, and removes its folder', async () => {
+    register();
+    const workDir = path.join(mocks.temp, 'texforge-claude');
+    fs.mkdirSync(workDir);
+    let over = (): void => undefined;
+    claude().busy.mockReturnValue(true);
+    claude().ended.mockReturnValue(new Promise<void>((r) => (over = r)));
+    const quitting = { preventDefault: vi.fn() };
+    for (const fn of mocks.app.get('will-quit') ?? []) fn(quitting);
+    expect(claude().dispose).toHaveBeenCalled();
+    expect(openai().dispose).toHaveBeenCalled();
+    expect(quitting.preventDefault).toHaveBeenCalled();
+    expect(mocks.quit).not.toHaveBeenCalled();
+    claude().busy.mockReturnValue(false);
+    over();
+    await tick();
+    expect(mocks.quit).toHaveBeenCalled();
+    for (const fn of mocks.app.get('quit') ?? []) fn({ preventDefault: () => undefined });
+    expect(fs.existsSync(workDir)).toBe(false);
+  });
+
+  it('a folder that is not empty is left', () => {
+    register();
+    const workDir = path.join(mocks.temp, 'texforge-claude');
+    fs.mkdirSync(workDir);
+    fs.writeFileSync(path.join(workDir, 'kept'), '');
+    for (const fn of mocks.app.get('quit') ?? []) fn({ preventDefault: () => undefined });
+    expect(fs.existsSync(path.join(workDir, 'kept'))).toBe(true);
+  });
+});
+
+describe('dispose', () => {
+  it('stops every answer and ends the backends', async () => {
+    const service = register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    service.dispose();
+    expect(openai().runs[0]!.turn.signal.aborted).toBe(true);
+    expect(openai().forget).toHaveBeenCalled();
+    expect(openai().dispose).toHaveBeenCalled();
+    expect(claude().dispose).toHaveBeenCalled();
+  });
+});

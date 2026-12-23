@@ -7,9 +7,13 @@ import { statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { app, session, type Session } from 'electron';
+import { app, safeStorage, session, type Session } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
+import { AI_SECTION } from '../shared/settings-window-api.ts';
+import { createKeyStore } from './ai/key-store.ts';
+import { readOmlx } from './ai/omlx.ts';
+import { registerAi } from './ai/service.ts';
 import { handleAppScheme, registerAppScheme } from './app-protocol.ts';
 import { CoreHost } from './core-host.ts';
 import { holdQuit } from './quit-hold.ts';
@@ -185,6 +189,9 @@ if (isMcpLaunch(process.env)) {
       requestTrust(wm, settings, record, kind);
     let helpWindow: HelpWindow | null = null;
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
+    // the AI side bar (docs/24-ai-side-bar.md): the models' side; server keys, encrypted, beside settings.json
+    const keys = createKeyStore({ file: path.join(path.dirname(settings.file), 'ai-keys.json'), headless: launch.headless, safeStorage });
+    const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), openSettings: () => settingsWindow.open(AI_SECTION) });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
     const assist = registerAssist({
       windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir,
@@ -214,6 +221,7 @@ if (isMcpLaunch(process.env)) {
       help,
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
       themes: { store: themes, marketplace },
+      ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => keys.set(address, key), omlx: () => readOmlx() },
     });
     const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
     setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, docs, projectSettings });

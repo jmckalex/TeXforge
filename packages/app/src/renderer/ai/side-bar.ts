@@ -22,7 +22,8 @@ export interface AiSideBarDeps {
   context(): AiContext;
   /** Remember the cursor's place for this turn: insert_at_cursor goes there. Called just before a message is sent. */
   hold(turn: string): void;
-  run(call: AiToolCall, turn: string): Promise<AiToolResult>;
+  /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
+  run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
   reveal(file: string, fromLine: number, toLine: number): void;
   /** The model in use, its name for the user, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
   choice(): { backend: AiBackendId; model: string; label: string; where: string };
@@ -130,7 +131,7 @@ export class AiSideBar {
       this.#modelName,
       h('span', { 'aria-hidden': 'true' }, '▾'),
     );
-    const fresh = button({ class: 'ai-button', 'data-testid': 'ai-new', onclick: () => this.#newConversation() }, 'New Conversation');
+    const fresh = button({ class: 'ai-button ai-new', 'data-testid': 'ai-new', onclick: () => this.#newConversation() }, 'New Conversation');
     this.#whereLine = h('div', { class: 'ai-where', 'data-testid': 'ai-where' }, h('span', { class: 'ai-hidden' }, 'Where your text goes: '), this.#where);
     const head = h('div', { class: 'ai-head' }, h('div', { class: 'ai-head-row' }, this.#modelButton, fresh), this.#whereLine);
 

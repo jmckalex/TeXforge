@@ -67,4 +67,26 @@ export interface AiApi {
   toolResult(turn: string, callId: string, result: AiToolResult): void;
   stop(turn: string): void;
   forget(conversation: string): void;
+  /** The Settings window, at its AI Side Bar part. */
+  openSettings(): void;
 }
+
+/** The most main takes from a window (main/ai/service.ts); renderer/ai/context.ts cuts to these. */
+export const AI_LIMITS = {
+  /** The user's message, in characters. */
+  message: 200_000,
+  around: 12_000,
+  selection: 20_000,
+  section: 500,
+  openFiles: 200,
+  /** A file's path, and the engine's name. */
+  path: 1024,
+  /** A tool's answer; the longest is a list of 500 files with long paths. */
+  result: 600_000,
+} as const;
+
+/** `ipcRenderer.invoke` channels. */
+export const AI_INVOKE = { state: 'ai:state', send: 'ai:send' } as const;
+
+/** `ipcRenderer.send` channels (no reply). */
+export const AI_SEND = { toolResult: 'ai:tool-result', stop: 'ai:stop', forget: 'ai:forget', openSettings: 'ai:open-settings' } as const;

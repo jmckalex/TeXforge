@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'vitest';
 
-import { checkAddress, isThisMac } from '../src/main/ai/address.ts';
+import { checkAddress, isThisMac, placeOf } from '../src/main/ai/address.ts';
 
 describe('an address that works', () => {
   test.each([
@@ -66,4 +66,18 @@ describe('an address that is refused', () => {
 test('this Mac’s own addresses', () => {
   expect(['localhost', '127.0.0.1', '127.9.9.9', '[::1]'].every(isThisMac)).toBe(true);
   expect(['mac.local', '10.0.0.1', '100.64.0.1', 'localhost.example.com', '127.example.com'].some(isThisMac)).toBe(false);
+});
+
+test.each([
+  ['http://127.0.0.1:8002/v1', 'On this Mac'],
+  ['http://localhost:1234/v1', 'On this Mac'],
+  ['http://localhost.:1234/v1', 'On this Mac'],
+  ['http://[::1]:8002/v1', 'On this Mac'],
+  ['https://api.example.com/v1', 'api.example.com'],
+  ['http://studio.local:8002/v1', 'studio.local'],
+  ['http://100.64.0.1:8002/v1', '100.64.0.1'],
+  ['', ''],
+  ['not an address', ''],
+])('where the text of %j goes: %j', (address, place) => {
+  expect(placeOf(address)).toBe(place);
 });

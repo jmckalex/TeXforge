@@ -9,8 +9,10 @@ import type { Diagnostic, FileChange, FileId, FilesChanged, View } from '@texfor
 import { describe, expect, it } from 'vitest';
 
 import { kindOf } from '../src/main/files.ts';
+import { validate } from '../src/mcp/schema.ts';
 import { runTool, type ToolHost } from '../src/renderer/ai/tools.ts';
 import type { AiToolCall, AiToolName } from '../src/shared/ai-api.ts';
+import { AI_TOOLS } from '../src/shared/ai-tools.ts';
 import type { FileEntry } from '../src/shared/api.ts';
 
 type Edit = { from: number; to: number; insert: string; expect: string };
@@ -466,6 +468,27 @@ describe('problems', () => {
     expect(rows.length).toBe(51);
     expect(rows[0]).toContain('error in main.tex, line 56');
     expect(rows[50]).toBe('10 more are left out.');
+  });
+});
+
+describe('after Stop', () => {
+  it('nothing is edited, and the refusal says so', async () => {
+    const p = project();
+    let stopped = false;
+    // as the window's host (renderer/ai/host.ts): once the turn is stopped, nothing is applied
+    const host: ToolHost = { ...stand(p), stopped: () => stopped, editor: { applyEdit: (f, e) => (stopped ? null : p.editor.applyEdit(f, e)), heldPlace: p.editor.heldPlace } };
+    p.hold('main.tex', 'The ');
+    stopped = true;
+    expect(refused(await edit(host, 'short', 'long'))).toBe('Stopped by the user.');
+    expect(refused(await insert(host, 'x'))).toBe('Stopped by the user.');
+    expect(p.applied).toEqual([]);
+  });
+});
+
+describe('the schema main checks a call with', () => {
+  it('lets an empty old_text through, which the window allows for an empty file only', () => {
+    const tool = AI_TOOLS.find((t) => t.name === 'edit_file')!;
+    expect(validate(tool.schema, { path: 'a.tex', old_text: '', new_text: 'x' })).toBeNull();
   });
 });
 

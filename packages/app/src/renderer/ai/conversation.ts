@@ -42,7 +42,8 @@ export interface ConversationDeps {
   ai: AiApi;
   context(): AiContext;
   hold(turn: string): void;
-  run(call: AiToolCall, turn: string): Promise<AiToolResult>;
+  /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
+  run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
   choice(): Choice;
   apa7(): boolean;
   /** Turn and conversation IDs: crypto.randomUUID(), unless a test says otherwise. */
@@ -181,7 +182,7 @@ export class Conversation {
   #carryOut(exchange: Exchange, part: ToolPart): void {
     let run: Promise<AiToolResult>;
     try {
-      run = this.#deps.run(part.call, exchange.turn);
+      run = this.#deps.run(part.call, exchange.turn, () => this.#running !== exchange);
     } catch (e) {
       run = Promise.reject(e);
     }

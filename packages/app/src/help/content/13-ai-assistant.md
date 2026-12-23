@@ -4,6 +4,8 @@ An AI assistant that edits your files, such as Claude Code or Claude Desktop, ca
 
 The assistant changes your files with its own tools; TeXforge typesets what is on disk and reports back. Nothing in TeXforge’s window changes unless the assistant asks it to show a file.
 
+This is about programs outside TeXforge. For asking and editing inside TeXforge’s own window, see [The AI side bar](#ai-side-bar).
+
 ## Setting it up {#ai-assistant-setup}
 
 The server comes with TeXforge, in the app: `/Applications/TeXforge.app/Contents/Resources/bin/texforge-mcp`. It is given the project’s folder; every path the assistant names is inside it.
@@ -53,6 +55,6 @@ TeXforge changes neither file: you add the server, and you can remove it. If TeX
 
 ## Privacy {#ai-assistant-privacy}
 
-TeXforge sends nothing anywhere: the server talks only to the assistant that started it, through that program’s standard input and output, and it listens on no network port. But what the server answers goes to the assistant, and so to the company that runs the assistant’s model: file text, pages as pictures, the errors and the log. Use it on projects whose contents you are content to share with that company.
+The MCP server sends nothing anywhere: it talks only to the assistant that started it, through that program’s standard input and output, and it listens on no network port. But what the server answers goes to the assistant, and so to the company that runs the assistant’s model: file text, pages as pictures, the errors and the log. Use it on projects whose contents you are content to share with that company.
 
 The server shares TeXforge’s data folder with the app (the formats and font caches TeXforge makes once), and reads your settings, your permissions for the project and the window’s list of tabs. It changes none of them.

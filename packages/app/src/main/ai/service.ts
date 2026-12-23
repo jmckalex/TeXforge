@@ -1,0 +1,406 @@
+/**
+ * The AI side bar's side of main (docs/24-ai-side-bar.md): `window.texforge.ai`
+ * (shared/ai-api.ts). A message starts a turn of the window's conversation with the kind of model
+ * in Settings. What the model says and which tools it calls go back to the window as `ai` events,
+ * and the window, which has the text and the editor, carries the calls out and answers.
+ *
+ * Main checks all that a window says. One answer runs at a time in each window. Stop, a new
+ * message, a reload, closing the window and another project end it; the last three also drop the
+ * window's conversations. Nothing is sent and no program is started before a message is sent or
+ * the model menu is opened. Quitting waits until Claude Code's processes have ended.
+ */
+
+import { rmdirSync } from 'node:fs';
+import path from 'node:path';
+
+import { app, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent, type Session } from 'electron';
+
+import { AI_INVOKE, AI_LIMITS, AI_SEND, type AiBackendId, type AiContext, type AiEvent, type AiMessage, type AiState, type AiToolName, type AiToolResult } from '../../shared/ai-api.ts';
+import { holdQuit } from '../quit-hold.ts';
+import type { UserSettingsStore } from '../settings.ts';
+import type { WindowManager, WindowRecord } from '../windows.ts';
+import { checkAddress } from './address.ts';
+import { AiError, type AiBackend } from './backend.ts';
+import { createClaudeBackend } from './claude-code.ts';
+import type { KeyStore } from './key-store.ts';
+import { readOmlx } from './omlx.ts';
+import { createOpenAiBackend } from './openai.ts';
+import { withContext } from './prompt.ts';
+
+export interface AiService {
+  /** What the model menu, and Settings' Check, show: asks the server, or starts Claude Code. */
+  state(backend: AiBackendId): Promise<AiState>;
+  /** Stop every answer and end every process of the models. */
+  dispose(): void;
+}
+
+/** A tool call that the window has not answered by then gets an error. */
+export const TOOL_TIMEOUT_MS = 60_000;
+/** The least time between two pieces of an answer's text: at most about 30 events a second. */
+const TEXT_GAP_MS = 33;
+/** The longest quitting waits for Claude Code's processes (its backend kills them after 5 s). */
+const QUIT_MS = 6000;
+/** The model server's own session: in memory, without cookies. */
+const PARTITION = 'texforge-ai';
+
+const STOPPED: AiToolResult = { ok: false, text: 'Stopped by the user.' };
+const LATE: AiToolResult = { ok: false, text: 'TeXforge did not answer within 60 seconds, so it is not known whether this was done; read the file before you try again.' };
+const UNREADABLE: AiToolResult = { ok: false, text: 'TeXforge’s answer could not be read, so it is not known whether this was done; read the file before you try again.' };
+
+// ---------------------------------------------------------------- what a window sends
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A turn's or a conversation's ID (the window makes them with crypto.randomUUID()). */
+const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+const isTextOrNull = (v: unknown, max: number): v is string | null => v === null || isText(v, max);
+const isWhole = (v: unknown, least: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= least;
+
+/** The editor's state a message carries, rebuilt field by field; null if it is not one. */
+function readContext(raw: unknown): AiContext | null {
+  if (!isObj(raw)) return null;
+  const { file, line, column, selection, around, section, openFiles, mainFile, engine, errors } = raw;
+  if (!isTextOrNull(file, AI_LIMITS.path) || !isWhole(line, 1) || !isWhole(column, 1) || !isText(around, AI_LIMITS.around)) return null;
+  if (!isTextOrNull(section, AI_LIMITS.section) || !isTextOrNull(mainFile, AI_LIMITS.path) || !isText(engine, AI_LIMITS.path) || !isWhole(errors, 0)) return null;
+  if (!Array.isArray(openFiles) || openFiles.length > AI_LIMITS.openFiles || !openFiles.every((f) => isText(f, AI_LIMITS.path))) return null;
+  let selected: AiContext['selection'] = null;
+  if (selection !== null) {
+    if (!isObj(selection)) return null;
+    const { fromLine, toLine, text } = selection;
+    if (!isWhole(fromLine, 1) || !isWhole(toLine, fromLine) || !isText(text, AI_LIMITS.selection)) return null;
+    selected = { fromLine, toLine, text };
+  }
+  return { file, line, column, selection: selected, around, section, openFiles: [...(openFiles as string[])], mainFile, engine, errors };
+}
+
+/** A message; its text may still be too long, which the user is told. */
+function readMessage(raw: unknown): AiMessage | null {
+  if (!isObj(raw)) return null;
+  const { turn, conversation, text, style } = raw;
+  if (!isId(turn) || !isId(conversation) || typeof text !== 'string' || (style !== null && style !== 'apa7')) return null;
+  const context = readContext(raw['context']);
+  return context && { turn, conversation, text, context, style };
+}
+
+/** The window's answer to a tool call; null if it is not one. */
+function readResult(raw: unknown): AiToolResult | null {
+  if (!isObj(raw)) return null;
+  const { ok, text, edit } = raw;
+  if (typeof ok !== 'boolean' || !isText(text, AI_LIMITS.result)) return null;
+  if (edit === undefined) return { ok, text };
+  if (!isObj(edit)) return null;
+  const { file, fromLine, toLine } = edit;
+  if (!isText(file, AI_LIMITS.path) || !isWhole(fromLine, 1) || !isWhole(toLine, fromLine)) return null;
+  return { ok, text, edit: { file, fromLine, toLine } };
+}
+
+// ---------------------------------------------------------------- what a window is sent
+
+/** A turn's events on their way to its window: text that arrives in small pieces is joined. */
+class Outgoing {
+  readonly #turn: string;
+  readonly #send: (event: AiEvent) => void;
+  #text = '';
+  #sentAt = -Infinity;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #thinking = false;
+
+  constructor(turn: string, send: (event: AiEvent) => void) {
+    this.#turn = turn;
+    this.#send = send;
+  }
+
+  text(words: string): void {
+    this.#text += words;
+    if (this.#timer !== null || this.#text === '') return;
+    const wait = this.#sentAt + TEXT_GAP_MS - Date.now();
+    if (wait <= 0) this.#flush();
+    else this.#timer = setTimeout(() => this.#flush(), wait);
+  }
+
+  /** Said once until a word or a call comes: a reasoning model sends many of these. */
+  thinking(): void {
+    this.#flush();
+    if (this.#thinking) return;
+    this.#thinking = true;
+    this.#send({ type: 'thinking', turn: this.#turn });
+  }
+
+  /** Any other event, after the text that came before it. */
+  event(event: AiEvent): void {
+    this.#flush();
+    this.#thinking = false;
+    this.#send(event);
+  }
+
+  #flush(): void {
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    if (this.#text === '') return;
+    const text = this.#text;
+    this.#text = '';
+    this.#sentAt = Date.now();
+    this.#thinking = false;
+    this.#send({ type: 'text', turn: this.#turn, text });
+  }
+}
+
+// ---------------------------------------------------------------- the service
+
+/** An answer that is running. */
+interface Turn {
+  window: number;
+  id: string;
+  /** Its conversation, as the backends know it. */
+  conversation: string;
+  stop: AbortController;
+  /** The tool calls the window has not answered, by ID. */
+  calls: Map<string, (result: AiToolResult) => void>;
+  out: Outgoing;
+}
+
+/** A window's conversations: for which project, and which backends have been told of each. */
+interface Told {
+  root: string;
+  conversations: Map<string, Set<AiBackend>>;
+}
+
+export function registerAi(o: {
+  windows: WindowManager;
+  settings: UserSettingsStore;
+  keys: KeyStore;
+  version: string;
+  /** The Settings window, at its AI Side Bar part (main.ts). */
+  openSettings?: () => void;
+}): AiService {
+  const { windows, settings, keys } = o;
+  const running = new Map<number, Turn>();
+  const told = new Map<number, Told>();
+  const watched = new WeakSet<WindowRecord>();
+  let calls = 0;
+
+  // ------------------------------------------------ the model server
+
+  /** The origin of the server in use: its session asks nothing else. */
+  let origin = '';
+  let net: Session | null = null;
+
+  /** Where the next message goes, and with which key: read anew for each message. */
+  function server(): { address: string; key: string; model: string } {
+    const ai = settings.get().ai;
+    let address = ai.address;
+    let key = '';
+    if (ai.omlx) {
+      const omlx = readOmlx();
+      if (!omlx) throw new AiError('oMLX is not set up on this Mac. Turn oMLX off in Settings and enter your server’s address.');
+      ({ address, key } = omlx);
+    } else {
+      const checked = checkAddress(address);
+      if (checked.ok) key = keys.get(checked.address);
+    }
+    origin = URL.parse(address)?.origin ?? '';
+    return { address, key, model: ai.model };
+  }
+
+  function netSession(): Session {
+    if (net) return net;
+    net = session.fromPartition(PARTITION, { cache: false });
+    net.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    net.setPermissionCheckHandler(() => false);
+    net.webRequest.onBeforeRequest((details, callback) => callback({ cancel: origin === '' || URL.parse(details.url)?.origin !== origin }));
+    return net;
+  }
+
+  // Chromium's network stack, not Node's fetch, which gives up after 300 s without data
+  const fetchFromServer = (input: string, init?: RequestInit): Promise<Response> => netSession().fetch(input, { ...init, credentials: 'omit' });
+
+  // ------------------------------------------------ the backends
+
+  const openai = createOpenAiBackend({ fetch: fetchFromServer as typeof globalThis.fetch, config: server });
+  // the temporary folder, so that none of the user's AGENTS.md files lies above it
+  const workDir = path.join(app.getPath('temp'), 'texforge-claude');
+  const claude = createClaudeBackend({
+    // the app's own binary, which passes Claude Code's lines on to this process (mcp-mode.ts, --connect)
+    relay: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], env: {} },
+    workDir,
+    version: o.version,
+    config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel }),
+  });
+  const backendOf = (id: AiBackendId): AiBackend => (id === 'claude-code' ? claude : openai);
+
+  // ------------------------------------------------ a turn
+
+  const live = (turn: Turn): boolean => running.get(turn.window) === turn;
+
+  /** Stop the window's answer, if one is running. */
+  function stop(window: number): void {
+    const turn = running.get(window);
+    if (!turn) return;
+    running.delete(window);
+    turn.stop.abort();
+    for (const answer of [...turn.calls.values()]) answer(STOPPED);
+    turn.out.event({ type: 'end', turn: turn.id, how: 'stopped' });
+  }
+
+  /** The answer is over, in the words of its backend. */
+  function finish(turn: Turn, event: AiEvent): void {
+    if (!live(turn)) return;
+    running.delete(turn.window);
+    for (const answer of [...turn.calls.values()]) answer(STOPPED);
+    turn.out.event(event);
+  }
+
+  /** A tool call of the model: the window carries it out. */
+  function ask(turn: Turn, name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult> {
+    if (!live(turn)) return Promise.resolve(STOPPED);
+    const id = `call-${++calls}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => answer(LATE), TOOL_TIMEOUT_MS);
+      const answer = (result: AiToolResult): void => {
+        clearTimeout(timer);
+        turn.calls.delete(id);
+        resolve(result);
+      };
+      turn.calls.set(id, answer);
+      turn.out.event({ type: 'tool', turn: turn.id, call: { id, name, args } });
+    });
+  }
+
+  function start(record: WindowRecord, message: AiMessage): void {
+    stop(record.id);
+    const out = new Outgoing(message.turn, (event) => windows.send(record, 'ai', event));
+    if (message.text.length > AI_LIMITS.message) {
+      out.event({ type: 'error', turn: message.turn, message: `Your message is too long (more than ${AI_LIMITS.message.toLocaleString('en-US')} characters); send it in parts.` });
+      return;
+    }
+    const { ai } = settings.get();
+    const backend = backendOf(ai.backend);
+    const turn: Turn = { window: record.id, id: message.turn, conversation: `${record.id}:${message.conversation}`, stop: new AbortController(), calls: new Map(), out };
+    running.set(record.id, turn);
+    remember(record, turn.conversation, backend);
+    void backend
+      .run({
+        conversation: turn.conversation,
+        text: withContext(message.text, message.context, message.style),
+        model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model,
+        signal: turn.stop.signal,
+        tool: (name, args) => ask(turn, name, args),
+        onText: (words) => void (live(turn) && out.text(words)),
+        onThinking: () => void (live(turn) && out.thinking()),
+      })
+      .then(
+        (how) => finish(turn, { type: 'end', turn: turn.id, how }),
+        (e: unknown) => {
+          const command = e instanceof AiError ? e.command : undefined;
+          finish(turn, { type: 'error', turn: turn.id, message: e instanceof Error ? e.message : String(e), ...(command ? { command } : {}) });
+        },
+      );
+  }
+
+  // ------------------------------------------------ windows and their conversations
+
+  /** The window's answer stops, and its conversations are forgotten. */
+  function drop(window: number): void {
+    stop(window);
+    const had = told.get(window);
+    told.delete(window);
+    for (const [conversation, backends] of had?.conversations ?? []) for (const b of backends) b.forget(conversation);
+  }
+
+  /** A conversation of the window, to be forgotten when the window reloads, closes or changes project. */
+  function remember(record: WindowRecord, conversation: string, backend: AiBackend): void {
+    let known = told.get(record.id);
+    if (!known) told.set(record.id, (known = { root: record.project!.root, conversations: new Map() }));
+    let backends = known.conversations.get(conversation);
+    if (!backends) known.conversations.set(conversation, (backends = new Set()));
+    backends.add(backend);
+    if (watched.has(record)) return;
+    watched.add(record);
+    const gone = (): void => drop(record.id);
+    record.win.webContents.on('did-navigate', gone);
+    record.win.webContents.on('render-process-gone', gone);
+    record.win.once('closed', gone);
+  }
+
+  /** A window showing another project now loses what was said of the last one. */
+  function checkProject(record: WindowRecord): void {
+    const known = told.get(record.id);
+    if (known && known.root !== record.project?.root) drop(record.id);
+  }
+
+  windows.onChanged(() => {
+    for (const record of windows.all()) checkProject(record);
+  });
+
+  function forget(window: number, conversation: string): void {
+    const key = `${window}:${conversation}`;
+    if (running.get(window)?.conversation === key) stop(window);
+    const had = told.get(window);
+    for (const backend of had?.conversations.get(key) ?? []) backend.forget(key);
+    had?.conversations.delete(key);
+  }
+
+  // ------------------------------------------------ IPC (the sender checks of ipc.ts)
+
+  const sender = (event: IpcMainInvokeEvent | IpcMainEvent): WindowRecord | null => windows.fromSender(event.sender, event.senderFrame?.url);
+  const handle = (channel: string, fn: (record: WindowRecord, ...args: unknown[]) => unknown): void => {
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      const record = sender(event);
+      if (!record) throw new Error('refused: the request did not come from a TeXforge window');
+      return fn(record, ...args);
+    });
+  };
+  const on = (channel: string, fn: (record: WindowRecord, ...args: unknown[]) => void): void => {
+    ipcMain.on(channel, (event, ...args: unknown[]) => {
+      const record = sender(event);
+      if (record) fn(record, ...args);
+    });
+  };
+
+  const state = (backend: AiBackendId): Promise<AiState> => backendOf(backend).state();
+
+  handle(AI_INVOKE.state, (_record, backend) => {
+    if (backend !== 'openai' && backend !== 'claude-code') throw new Error('refused: unknown kind of model');
+    return state(backend);
+  });
+  handle(AI_INVOKE.send, (record, raw) => {
+    const message = readMessage(raw);
+    if (!message) throw new Error('refused: not a message of the AI side bar');
+    if (!record.project) throw new Error('refused: this window has no project');
+    checkProject(record);
+    start(record, message);
+  });
+  on(AI_SEND.toolResult, (record, turnId, callId, raw) => {
+    const turn = running.get(record.id);
+    if (!turn || turn.id !== turnId || typeof callId !== 'string') return;
+    turn.calls.get(callId)?.(readResult(raw) ?? UNREADABLE);
+  });
+  on(AI_SEND.stop, (record, turnId) => {
+    if (running.get(record.id)?.id === turnId) stop(record.id);
+  });
+  on(AI_SEND.forget, (record, conversation) => {
+    if (isId(conversation)) forget(record.id, conversation);
+  });
+  on(AI_SEND.openSettings, () => o.openSettings?.());
+
+  // ------------------------------------------------ quitting
+
+  function dispose(): void {
+    for (const window of new Set([...running.keys(), ...told.keys()])) drop(window);
+    claude.dispose();
+    openai.dispose();
+  }
+
+  // no process may be left behind: SIGTERM first, then wait until they have ended
+  app.on('will-quit', dispose);
+  holdQuit(app, { busy: () => claude.busy(), idle: () => claude.ended(), maxMs: QUIT_MS });
+  app.on('quit', () => {
+    try {
+      rmdirSync(workDir); // only if it is empty, as it is left
+    } catch {
+      // never made, or not empty
+    }
+  });
+
+  return { state, dispose };
+}

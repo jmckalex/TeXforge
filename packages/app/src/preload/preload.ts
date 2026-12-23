@@ -15,6 +15,7 @@ import {
   type CorePortMessage,
   type TexforgeApi,
 } from '../shared/api.ts';
+import { AI_INVOKE, AI_SEND } from '../shared/ai-api.ts';
 import { COMMANDS_INVOKE, COMMANDS_SEND } from '../shared/commands-api.ts';
 import { DOCS_INVOKE } from '../shared/docs-api.ts';
 import { PROJECT_TOOLS_INVOKE } from '../shared/project-tools-api.ts';
@@ -135,6 +136,14 @@ const api: TexforgeApi = {
   },
   spelling: spellingApi,
   bibTools: bibToolsApi,
+  ai: {
+    state: (backend) => ipcRenderer.invoke(AI_INVOKE.state, backend),
+    send: (message) => ipcRenderer.invoke(AI_INVOKE.send, message),
+    toolResult: (turn, callId, result) => ipcRenderer.send(AI_SEND.toolResult, turn, callId, result),
+    stop: (turn) => ipcRenderer.send(AI_SEND.stop, turn),
+    forget: (conversation) => ipcRenderer.send(AI_SEND.forget, conversation),
+    openSettings: () => ipcRenderer.send(AI_SEND.openSettings),
+  },
   scripts: {
     load: () => ipcRenderer.invoke(SCRIPTS_INVOKE.load),
     menu: (state) => ipcRenderer.send(SCRIPTS_SEND.menu, state),

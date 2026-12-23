@@ -15,6 +15,7 @@ import type { ClientMessage, Definition, Diagnostic, FileChange, FileId, Reply, 
 import {
   packageFileOf,
   SIDEBAR_WIDTH,
+  type AiSettings,
   type CoreState,
   type EditorMenuTarget,
   type FileEntry,
@@ -54,6 +55,7 @@ import { ShellExtras } from './extras.ts';
 import { firstError, PreviewProgress } from './preview-progress.ts';
 import { GRAPHICS_DRAWN_BY, graphicsFileKind } from '../shared/graphics.ts';
 import { Sidebar } from './sidebar.ts';
+import { AiDock, type AiEditor } from './ai/dock.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
 import { downloadNotice, offerNotice, progressWords } from './update-notices.ts';
@@ -127,6 +129,9 @@ export class Shell {
   #sidebar!: Sidebar;
   /** The side bar's right edge, dragged to change its width (`ui.sidebarWidth`). */
   #sidebarEdge!: HTMLElement;
+  /** The AI side bar on the right (ai/dock.ts, docs/24), and the project's APA 7th switch (kept with the view). */
+  #ai: AiDock | null = null;
+  #apa7 = false;
   #status!: StatusBar;
   #notices!: Notices;
   #presenter!: StatusPresenter;
@@ -397,8 +402,12 @@ export class Shell {
         this.#followAt = this.#cursorPlace() ?? `${file}:${line}`;
         this.#updateCurrentSection();
         this.#followCursorQuietly();
+        this.#ai?.placeChanged();
       },
-      moved: (file, line) => this.#followCursor(file, line),
+      moved: (file, line) => {
+        this.#followCursor(file, line);
+        this.#ai?.placeChanged();
+      },
       heldChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
       referencePreview: (r) => this.#referencePreview(r),
       definition: (name) => this.#definition(name),
@@ -432,6 +441,7 @@ export class Shell {
     this.#editor.mount(this.#editorEl);
     this.#preview.mount(this.#previewEl);
     this.#previewEl.append(this.#lastSession.element);
+    this.#ai = this.#aiDock();
     // a scroll in either pane (no event crosses the editor's shadow root but these): the view is kept
     for (const type of ['wheel', 'pointerup', 'keyup'] as const) this.#panes.addEventListener(type, () => this.#viewKeeper.changed(), { passive: true, capture: true });
     this.#extras = new ShellExtras({
@@ -464,11 +474,63 @@ export class Shell {
     this.#status.set('core', '', '', { 'data-state': 'starting' });
   }
 
+  /** The AI side bar, made when it is first opened, and what it asks of the window. */
+  #aiDock(): AiDock {
+    return new AiDock({
+      api: this.#api,
+      editor: this.#editor as EditorPane & AiEditor,
+      workspace: this.#workspace,
+      app: this.#app,
+      settings: () => this.#settings,
+      setUi: (patch, save) => {
+        this.#settings.ui = { ...this.#settings.ui, ...patch };
+        this.#applyLayout();
+        if (save) this.#saveSettings({ ui: this.#settings.ui });
+      },
+      setAi: (patch) => this.#chooseModel(patch),
+      project: () => this.#project,
+      files: () => this.#listing,
+      mainFile: () => this.#mainMark(),
+      section: (file, line) => {
+        const i = currentSection(this.#outline, { file, line }, this.#cursorHit, this.#headingTops);
+        return i < 0 ? null : headingText(this.#outline[i]!.title).full;
+      },
+      problems: () => this.#diagnostics.shown,
+      opened: (file) => void this.#closedTexts.delete(file),
+      reveal: (file, line) => void this.#reveal(file, line),
+      apa7: () => this.#apa7,
+      setApa7: (on) => {
+        this.#apa7 = on;
+        this.#viewKeeper.changed();
+      },
+    });
+  }
+
+  /** The AI side bar's choice of model: in force at once, and saved (with a `ui` change still to be saved). */
+  #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel'>>): void {
+    this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, ...ai } };
+    void this.#api.settings.set({ ai, ...(this.#settingsTimer ? { ui: this.#settings.ui } : {}) });
+  }
+
+  /** View → AI Side Bar: on opening, the cursor goes to its input. */
+  #toggleAiBar(): void {
+    if (!this.#project) return;
+    const open = !this.#settings.ui.aiBar;
+    const inside = this.#ai?.hasFocus ?? false;
+    // saved at once: a change of another setting that main sends before a delayed save would undo it
+    this.#settings.ui = { ...this.#settings.ui, aiBar: open };
+    void this.#api.settings.set({ ui: this.#settings.ui });
+    this.#applyLayout();
+    if (open) this.#ai?.focus();
+    else if (inside) this.#editor.focus();
+  }
+
   #applyLayout(): void {
     const ui = this.#settings.ui;
     this.#sidebar.element.hidden = !ui.sidebar || this.#project === null;
     this.#sidebarEdge.hidden = this.#sidebar.element.hidden;
     this.#sidebar.element.style.flexBasis = `${ui.sidebarWidth ?? SIDEBAR_WIDTH.default}px`;
+    this.#ai?.layout();
     this.#panes.classList.toggle('swapped', ui.swapped);
     this.#editorEl.style.flexBasis = `${(ui.split * 100).toFixed(2)}%`;
     this.#app.classList.toggle('night', ui.previewTheme === 'night');
@@ -500,6 +562,7 @@ export class Shell {
     }
     this.#sidebar.select(s.ui.sidebarTab, false);
     this.#applyLayout();
+    this.#ai?.settingsChanged();
     this.#showWrap();
     this.#status.attrs('app', {
       'data-font-size': String(s.editor.fontSize),
@@ -603,6 +666,7 @@ export class Shell {
     this.#column.classList.add('welcoming');
     this.#sidebar.element.hidden = true;
     this.#sidebarEdge.hidden = true;
+    this.#ai?.layout();
     this.#welcome.hidden = false;
     clear(this.#welcome);
     const recent = await this.#api.project.recent();
@@ -885,6 +949,9 @@ export class Shell {
       if (before) {
         this.#diagnostics.reset();
         this.#showDiagnostics(-1);
+        // another project: the AI side bar's conversation and switch are its own
+        this.#apa7 = false;
+        this.#ai?.projectChanged();
       }
     }
     if (info.wantsPrograms && (!same || before?.wantsPrograms !== info.wantsPrograms)) this.#askPrograms(`This project wants to run programs on your computer: ${info.wantsPrograms}`);
@@ -917,6 +984,8 @@ export class Shell {
       const view = await kept;
       if (this.#project?.root !== root) return;
       this.#restoredPreview = view?.preview ?? null;
+      this.#apa7 = view?.ai?.style === 'apa7';
+      this.#ai?.settingsChanged();
       const restored = await restoreView(view, this.#restoreHost(root));
       if (this.#project?.root !== root) return;
       this.#viewRestored = true;
@@ -964,7 +1033,7 @@ export class Shell {
     const folders = this.#sidebar.openFolders();
     // which tabs have unsaved text: for an AI assistant's list_tabs (docs/23-mcp.md), which reads the disk
     const unsaved = this.#editor.buffers().filter((b) => b.dirty && tabs.some((t) => t.file === b.file)).map((b) => b.file);
-    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}), ...(unsaved.length > 0 ? { unsaved } : {}) };
+    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}), ...(unsaved.length > 0 ? { unsaved } : {}), ...(this.#apa7 ? { ai: { style: 'apa7' as const } } : {}) };
   }
 
   /**
@@ -1860,6 +1929,7 @@ export class Shell {
   }
 
   #editorChanged(): void {
+    this.#ai?.placeChanged();
     const buffers = this.#editor.buffers();
     const dirty = buffers.some((b) => b.dirty);
     if (dirty !== this.#dirty) {
@@ -2114,6 +2184,9 @@ export class Shell {
       case 'toggle-sidebar':
         this.#saveSettings({ ui: { ...this.#settings.ui, sidebar: !this.#settings.ui.sidebar } });
         this.#applyLayout();
+        break;
+      case 'toggle-ai-bar':
+        this.#toggleAiBar();
         break;
       case 'swap-panes':
         this.#saveSettings({ ui: { ...this.#settings.ui, swapped: !this.#settings.ui.swapped } });

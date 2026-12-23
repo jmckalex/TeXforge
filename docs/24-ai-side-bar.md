@@ -1,0 +1,193 @@
+# 24 — The AI side bar
+
+A side bar on the right of the window. It knows the file on screen, the cursor and the selection,
+answers questions about the project, and edits its files. Two kinds of model answer: a server that
+speaks OpenAI's API (first oMLX on this Mac), or the Claude Code program installed on this
+computer. A switch makes the model follow APA Style, 7th edition. The user's page is the help's
+"The AI side bar" (`packages/app/src/help/content/13-ai-side-bar.md`). It is not the MCP server of
+`23-mcp.md`, which serves an assistant running outside TeXforge, though Claude Code's tools are
+offered through the same server code.
+
+What holds it together:
+
+- The window has the text, the cursor and the editor, so the window carries out the tools; main
+  talks to the model. Every edit is one undo step.
+- Nothing is sent and no program is started until the user sends a message or opens the model menu
+  (or presses Check in Settings).
+- The document and the model's words are untrusted. Main checks every argument that comes from a
+  window and from a model, and an answer is shown in text nodes only.
+- One answer runs at a time in each window. After Stop nothing is edited any more, not even by a
+  call that had already begun.
+
+## 1. The parts
+
+| File (under `packages/`) | What it does |
+| --- | --- |
+| `app/src/shared/ai-api.ts` | What a window and main say to each other (`window.texforge.ai`, the app event `ai`), and `AI_LIMITS` |
+| `app/src/shared/ai-tools.ts` | The five tools: names, descriptions, schemas (checked with `mcp/schema.ts`) |
+| `app/src/main/ai/service.ts` | Main's side: IPC with sender checks, one answer per window, tool calls to the window and back, the model server's session, quitting |
+| `app/src/main/ai/backend.ts` | `AiBackend`, what both kinds of model are to the service |
+| `app/src/main/ai/openai.ts`, `sse.ts` | OpenAI-compatible servers |
+| `app/src/main/ai/claude-code.ts`, `claude-stream.ts`, `live-mcp.ts` | Claude Code, its output, and its tools' socket |
+| `app/src/main/ai/prompt.ts` | What the model is told |
+| `app/src/main/ai/address.ts`, `key-store.ts`, `omlx.ts` | The server's address, its key, and oMLX's own settings |
+| `app/src/renderer/ai/dock.ts` | The bar's place in the window and what it asks of it; made at the first opening |
+| `app/src/renderer/ai/conversation.ts`, `side-bar.ts`, `markdown.ts`, `ai.css` | The conversation (no DOM), its view, and the Markdown it shows |
+| `app/src/renderer/ai/context.ts`, `tools.ts` | The editor's state sent with a message; the five tools (both without the DOM) |
+| `editor/src/ai-place.ts`, `pane.ts` | Held places, `applyEdit`, the tint of changed lines |
+
+The other changes are small: `main.ts` registers the service and the key store, `menu.ts` has the
+item, `shell.ts` makes an `AiDock`, `preload.ts` exposes `ai`, `mcp-mode.ts` has the `--connect`
+relay, `settings.ts` and the Settings window have `ai`, and a project's saved view has `ai.style`
+(`project-view.json`).
+
+## 2. A message and its answer
+
+1. The window reads the editor at the moment of sending (`context.ts`): the file, the cursor's line
+   and column, the selection (up to 20,000 characters), up to 40 lines either side of the cursor
+   with `<cursor>` at its place (12,000 characters), the section, the open files, the main file,
+   the engine and the number of errors. It holds the cursor's place under the turn's ID
+   (`holdPlace`), and sends the message with the turn's ID, the conversation's ID and the APA 7th
+   switch.
+2. Main checks IDs, types and sizes (`readMessage`), stops the window's running answer, and runs a
+   turn of the backend that Settings name. A conversation is per window.
+3. The backend's text comes to the window as `ai` events, joined into at most about 30 a second
+   (`Outgoing`); "thinking" is said once until words or a call come.
+4. A tool call goes to the window as a `tool` event; the window answers with `toolResult`. Without
+   an answer in 60 seconds the model is told that it is not known whether the call was done. An
+   answer for an unknown or finished call is ignored.
+5. The turn ends with `end` (`done`, `stopped` or `limit`) or `error` (words, and a Terminal command
+   where one helps).
+
+**Stop** (the button, Escape, New Conversation, another project) aborts the backend's turn and
+answers the pending calls with "Stopped by the user." In the window a call of a turn that is over
+changes nothing: the tool host's `applyEdit` gives null once `stopped()` (`dock.ts`), and the
+refusal says why.
+
+A window that reloads, closes or opens another project has its answer stopped and its
+conversations forgotten. Quitting waits (up to 6 seconds, `holdQuit`) until Claude Code's
+processes have ended; the sockets' folders and the working folder are removed. Conversations are
+kept in memory only.
+
+## 3. The tools
+
+| Tool | What it does |
+| --- | --- |
+| `read_file` | Numbered lines of a text file, with unsaved changes; at most 1,500 lines and 60,000 characters a call |
+| `list_files` | The project's files as the Files list has them, with size and kind, at most 500 |
+| `edit_file` | Replaces `old_text`, which must occur exactly once, with `new_text` |
+| `insert_at_cursor` | Inserts at the held place, or replaces what was selected there |
+| `problems` | Errors and warnings as Problems shows them, errors first, at most 50 |
+
+A refusal is an ordinary result (`ok: false`) with one sentence that says what to do instead, so
+that the model can try again. A path must be one that `list_files` gives (a wrong one is answered
+with similar paths). `old_text` may be empty only for an empty file. Refused for editing: a file
+or folder whose name begins with a dot (`.texforge.toml` decides what may run), a `latexmkrc`, a
+file that is not `.tex`, `.bib` or text, a file reached through a link (where it leads is not
+known in the window), and a change that adds something that runs programs (`\write18`,
+`\ShellEscape`, a piped `\input` or `\openin`, `os.execute`, `io.popen`, expl3's shell commands),
+counted with comments removed too, so that uncommenting one is adding it. These are the usual
+spellings; what the engine may run at all is the project's shell escape (docs/11 §4).
+
+An edit goes through `TexEditorPane.applyEdit`: the text expected at the place is checked, the
+change is one undo step (`isolateHistory`) with the user event `ai` (not typing, so hard wrap
+refills nothing), it goes to the session like any edit, and the changed lines are tinted for 4
+seconds. Only the part of `old_text` that changes is replaced, so that the cursor and the held
+places around it stay. A file that is not open is opened in a tab behind the one on screen.
+`holdPlace` keeps the selection of the file on screen in its state (`ai-place.ts`); it moves with
+every change, and a second insertion follows the first.
+
+## 4. OpenAI-compatible servers
+
+- **The address** (`address.ts`): `https` anywhere; `http` only to this Mac, private networks,
+  `.local`, Tailscale (`100.64/10`, `.ts.net`). A pasted `…/chat/completions` or `…/models` is cut
+  back, and `/v1` is added to a bare origin. User names, queries and fragments are refused.
+- **Address and key** come from oMLX's `~/.omlx/settings.json` while `ai.omlx` is on
+  (`omlx.ts`), else from `ai.address` and the key store, read anew for each message.
+- **The session:** requests go through an in-memory session of its own (`texforge-ai`), without
+  cookies, whose `webRequest` lock allows the origin of the address in use and nothing else.
+  Chromium's network stack, not Node's `fetch`, which gives up after 300 seconds without data, and
+  a local model can take longer to begin. Redirects are refused.
+- **The protocol:** `GET /models` (5 seconds), with oMLX's `/models/status` for the loaded ones
+  and the kind of each; `POST /chat/completions`, streamed, `max_tokens` 16,384. The calls of a
+  reply are run and the model asked again, at most 25 rounds. The oldest turns are dropped above
+  400,000 characters. `maxLength` is left out of the schemas sent, because llama.cpp makes a
+  grammar of a long one and then refuses it; the arguments are still checked against the whole
+  schema.
+- A server's own error words are shown (300 characters at most) with the key taken out.
+
+## 5. Claude Code
+
+- **The program:** `ai.claudePath`, else `claude` in `PATH`, `~/.local/bin`, `/opt/homebrew/bin`
+  or `/usr/local/bin`. Its `--help` must list every option used ("too old": `claude update`), and
+  `claude auth status` must say signed in (`claude auth login`). Signing in happens in Terminal:
+  TeXforge offers no login and reads and keeps no token.
+- **A process per conversation**, `claude -p` with JSON lines in and out, in
+  `texforge-claude` in the temporary folder. It is empty, and it lies outside the home folder, so
+  that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY` keep out the user's own instructions. `--restricted`,
+  `--strict-mcp-config`, `--tools ''` (no tools of its own) with only TeXforge's five allowed,
+  `--no-session-persistence`, TeXforge's system prompt (`claudeArgs`). It ends after 10 idle
+  minutes; a new one is told the newest 60,000 characters of the conversation.
+- **Stop:** SIGINT, so that the process stays for the next message; SIGTERM after 2 seconds
+  without a result, and SIGKILL 5 seconds after that.
+- **The tools:** `live-mcp.ts` listens on a Unix socket in a new folder that only the user can
+  read, takes one connection, and serves `shared/ai-tools.ts` with `mcp/server.ts`. The MCP
+  configuration names TeXforge's own binary with `TEXFORGE_MCP=1` and `--connect <socket>`, which
+  only passes lines between its standard streams and the socket (docs/23 §1). Results may be up to
+  500,000 characters, so that Claude Code does not put a long one into a file it cannot read.
+
+## 6. What the model is told
+
+The system prompt (`prompt.ts`) is the same for both kinds. In front of each message goes an
+`<editor>` block with what §2 reads; while the APA 7th switch is on, a `<style name="APA 7th">`
+block follows it, with each message, and nothing about style goes otherwise. A `<` that would open
+or close one of these tags in the document's text is written `&lt;`.
+
+## 7. In the window
+
+- **View → AI Side Bar** (⌃⇧⌘I on a Mac, since ⌃⌘I is Insert → `\item`; Ctrl+Alt+Shift+I
+  elsewhere), checked while open, off without a project. Opening it puts the cursor in its input.
+- The bar stands right of the column, made at its first opening. Its left edge is dragged (arrow
+  keys move it by 10; a double click gives 340 back); it is 240 to 700 px and never more than half
+  the window. `ui.aiBar` and `ui.aiBarWidth` in `settings.json`.
+- The model menu lists the server's models (loaded ones first) and Claude Code's; a kind that is
+  not ready says why, with its command, **Copy Command** and **Check Again**. Under the button stands
+  where the text goes: "On this Mac", the server's host, or "Anthropic, through Claude Code".
+- Return sends, Shift-Return starts a line, Escape closes the menu, else stops a running answer,
+  else goes to the editor. A menu opened with the mouse, as the toolbar's, leaves the keyboard
+  where it was: Escape closes it while that is in the bar.
+- An answer is shown as far as `markdown.ts` reads it (paragraphs, headings, lists, bold, italics,
+  code, code blocks with Copy): no HTML and no links.
+- The APA 7th switch is kept for each project, off in a new one, as `ai.style` of the project's view
+  (`SessionView`, `project-view.json`).
+
+## 8. Settings and keys
+
+`ai` in `settings.json`: `backend` (`openai`, `claude-code`), `omlx`, `address`, `model`,
+`claudeModel`, `claudePath`. A window's settings patch can change `backend`, `model` and
+`claudeModel` only; where the text goes and which program runs change in the Settings window (its
+**AI Side Bar** part) or in the file. A window is given `where` in place of the address. Keys are in
+`ai-keys.json` beside `settings.json` (mode 0600), encrypted with Electron's `safeStorage` (on a
+Mac with a secret in the Keychain, which macOS may ask about), per server; they never go to a
+window or a log. Headless, the store stays in memory, so that no test touches the Keychain.
+
+## 9. Tests
+
+- Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-sse`, `ai-claude` (with the stand-in
+  program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-live-mcp`, `ai-tools`,
+  `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
+  `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and
+  `settings-form`; `packages/editor/test/ai-edit.test.ts`.
+- `npm run e2e:ai -w @texforge/app`: the app headless with a small server and the stand-in
+  program, which starts the real `--connect` relay. Nothing leaves the Mac and the real `claude`
+  is never started. With `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and
+  with `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too.
+
+## 10. What only a real model shows
+
+Whether a model keeps to the system prompt and the APA 7th rules, how well a local model quotes
+`old_text`, how oMLX and Claude Code behave beyond what the stand-ins copy (2.1.308 for Claude
+Code), and whether `--restricted` works with a plan sign-in. A changed server address while
+another window's answer runs makes that answer's next request fail, because the session's lock
+follows the last address used.

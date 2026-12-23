@@ -421,3 +421,64 @@ button[aria-disabled='true'] {
 .theme-report.error {
   color: var(--error);
 }
+
+/* the AI Side Bar part (ai-part.ts) */
+.ai-part [hidden] {
+  display: none;
+}
+.ai-part .intro {
+  margin: 0 2px 8px;
+}
+.ai-part > .group ~ .group,
+.ai-part > .ai-claude {
+  margin-top: 10px;
+}
+.ai-part input[type='password'] {
+  width: 220px;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+}
+.ai-part select {
+  max-width: 220px;
+}
+.ai-buttons {
+  display: flex;
+  gap: 6px;
+}
+.ai-status {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+.ai-status:empty {
+  margin: 0;
+}
+.ai-status.warning {
+  color: var(--warning);
+}
+.ai-status.error {
+  color: var(--error);
+}
+.ai-to-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+.ai-command {
+  font: 11px var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.ai-where {
+  margin: 10px 2px 0;
+  line-height: 1.4;
+}

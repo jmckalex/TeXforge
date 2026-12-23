@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts). It answers
-// --help, `auth status` and -p as 2.1.308 does, reads --mcp-config and speaks MCP itself to the
-// socket named after --connect, so that the tests need no Electron. It sends nothing anywhere.
+// A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts, smoke/ai.e2e.ts).
+// It answers --help, `auth status` and -p as 2.1.308 does, reads --mcp-config and speaks MCP
+// itself to the socket named after --connect, so that the unit tests need no Electron, or (as the
+// real program does) starts the server named there. It sends nothing anywhere.
 //
 // Environment variables choose how the program behaves:
 //   FAKE_CLAUDE_LOG      a file that gets a JSON line for each start, message, signal and tool result
@@ -9,12 +10,14 @@
 //   FAKE_CLAUDE_HELP     a file whose text --help prints instead
 //   FAKE_CLAUDE_BROKEN   what it writes to its error output before it ends with 127
 //   FAKE_CLAUDE_AUTH     'out': signed out
-//   FAKE_CLAUDE_MCP      'failed': says the server could not be started; 'never': does not connect
+//   FAKE_CLAUDE_MCP      'failed': says the server could not be started; 'never': does not connect;
+//                        'spawn': starts the server of --mcp-config and talks to it on its streams
 //   FAKE_CLAUDE_IGNORE   signals it ignores, such as 'SIGINT,SIGTERM'
 //   FAKE_CLAUDE_SIGINT   'exit': it ends after an answer that was interrupted
 //   FAKE_CLAUDE_HANG     'help' or 'auth': that command never answers
 // and a word at the end of a message what that one answer does: !edit, !read, !slow, !crash,
 // !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without deltas).
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import readline from 'node:readline';
@@ -70,7 +73,33 @@ function help() {
 
 // ---------------------------------------------------------------------------- the tools' server
 
-/** An MCP client on a Unix socket: enough to initialize, list and call. */
+/** An MCP client on a pair of streams: enough to initialize, list and call. */
+function client(input, output, end) {
+  const waiting = new Map();
+  let id = 0;
+  readline.createInterface({ input }).on('line', (line) => {
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      note({ stray: line }); // nothing but MCP may come
+      return;
+    }
+    waiting.get(m.id)?.(m);
+    waiting.delete(m.id);
+  });
+  return {
+    request: (method, params) =>
+      new Promise((done) => {
+        waiting.set(++id, done);
+        output.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      }),
+    notify: (method) => output.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`),
+    end,
+  };
+}
+
+/** The socket named after --connect, without the program that --mcp-config names (no Electron). */
 function connectTo(socketPath) {
   return new Promise((resolve, reject) => {
     const s = net.connect(socketPath);
@@ -78,24 +107,25 @@ function connectTo(socketPath) {
     s.once('connect', () => {
       s.off('error', reject);
       s.on('error', () => undefined);
-      const waiting = new Map();
-      let id = 0;
-      readline.createInterface({ input: s }).on('line', (line) => {
-        const m = JSON.parse(line);
-        waiting.get(m.id)?.(m);
-        waiting.delete(m.id);
-      });
-      resolve({
-        request: (method, params) =>
-          new Promise((done) => {
-            waiting.set(++id, done);
-            s.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-          }),
-        notify: (method) => s.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`),
-        end: () => s.end(),
-      });
+      resolve(client(s, s, () => s.end()));
     });
   });
+}
+
+/**
+ * The server of --mcp-config, started as Claude Code starts it and spoken to on its standard
+ * streams. It gets only the variables the MCP SDK hands on, those of its entry, and two that keep
+ * a test's app out of sight and its temporary files in the test's folder.
+ */
+function startServer({ command, args: options, env: own }) {
+  const handed = ['HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER', 'TMPDIR', 'TEXFORGE_HEADLESS'];
+  const given = Object.fromEntries(handed.filter((name) => env[name] !== undefined).map((name) => [name, env[name]]));
+  const child = spawn(command, options, { env: { ...given, ...own }, stdio: ['pipe', 'pipe', 'pipe'] });
+  note({ relay: child.pid });
+  child.stdin.on('error', () => undefined);
+  child.stderr.on('data', (chunk) => note({ relayErrors: String(chunk) }));
+  child.on('error', (e) => note({ relayFailed: e.message }));
+  return client(child.stdout, child.stdin, () => child.stdin.end());
 }
 
 // ---------------------------------------------------------------------------- -p
@@ -200,7 +230,7 @@ async function print() {
   const config = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.texforge;
   note({ server: config });
   if (env.FAKE_CLAUDE_MCP !== 'failed' && env.FAKE_CLAUDE_MCP !== 'never') {
-    mcp = await connectTo(config.args[config.args.indexOf('--connect') + 1]);
+    mcp = env.FAKE_CLAUDE_MCP === 'spawn' ? startServer(config) : await connectTo(config.args[config.args.indexOf('--connect') + 1]);
     await mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.308' } });
     mcp.notify('notifications/initialized');
     note({ tools: (await mcp.request('tools/list', {})).result.tools.map((t) => t.name) });

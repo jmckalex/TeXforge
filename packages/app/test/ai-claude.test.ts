@@ -814,3 +814,29 @@ unix('the end of a process', () => {
     expect(t.started).toEqual([]);
   });
 });
+
+unix('what quitting waits for (service.ts)', () => {
+  test('busy while a process runs; ended() waits for every one of them', async () => {
+    const t = setup();
+    expect(t.backend.busy()).toBe(false);
+    await t.backend.state();
+    expect(t.backend.busy()).toBe(false);
+    await t.backend.run(turn('Hello'));
+    expect(t.backend.busy()).toBe(true);
+    t.backend.dispose();
+    await t.backend.ended();
+    expect(t.backend.busy()).toBe(false);
+    for (const s of t.started) expect(gone(s.child)).toBe(true);
+    await t.backend.ended(); // none left: at once
+  });
+
+  test('also one that ignores the signals, until it is killed', async () => {
+    const t = setup({ FAKE_CLAUDE_IGNORE: 'SIGINT,SIGTERM' });
+    const { child } = await begun(t);
+    const since = Date.now();
+    t.backend.dispose();
+    await t.backend.ended();
+    expect(child.signalCode).toBe('SIGKILL');
+    expect(Date.now() - since).toBeGreaterThanOrEqual(4900);
+  }, 15_000);
+});

@@ -272,6 +272,12 @@ export function buildMenu(ctx: MenuContext): Menu {
         },
         { type: 'separator' },
         command('toggle-sidebar', 'Toggle Side Bar', 'CmdOrCtrl+Alt+B'),
+        // the AI side bar (docs/24): ⌃⌘I is Insert → \item, so ⇧ with it
+        {
+          ...command('toggle-ai-bar', 'AI Side Bar', mac ? 'Ctrl+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', hasProject),
+          type: 'checkbox',
+          checked: hasProject && (s?.ui.aiBar ?? false),
+        },
         command('show-files', 'Files', 'CmdOrCtrl+Shift+E'),
         command('show-outline', 'Outline', 'CmdOrCtrl+Shift+L'),
         command('show-problems', 'Problems', 'CmdOrCtrl+Shift+M'),

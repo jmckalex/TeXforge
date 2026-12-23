@@ -25,6 +25,8 @@ export interface ToolHost {
   editor: Required<Pick<EditorPane, 'applyEdit' | 'heldPlace'>>;
   /** The problems as the window shows them now. */
   diagnostics(): readonly Diagnostic[];
+  /** Whether the answer the call is part of has been stopped: applyEdit then changes nothing. */
+  stopped?(): boolean;
 }
 
 /** What one call of read_file gives at most. */
@@ -260,6 +262,9 @@ async function edited(host: ToolHost, path: string, lines: { fromLine: number; t
   return { ok: true, text: out.join('\n'), edit: { file: path, fromLine, toLine } };
 }
 
+/** Why applyEdit did nothing, in words for the model: a stop, else `changed`. */
+const notDone = (host: ToolHost, changed: string): AiToolResult => refuse(host.stopped?.() ? 'Stopped by the user.' : changed);
+
 /** Where old_text stands, exactly once, if the change may be made there; else why not. */
 function placeOfOld(path: string, text: string, oldText: string, newText: string): number | string {
   let at = 0;
@@ -312,7 +317,7 @@ async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<
   const at = placeOfOld(path, text, oldText, newText);
   if (typeof at === 'string') return refuse(at);
   const lines = host.editor.applyEdit(path, smallest(at, oldText, newText));
-  if (lines === null) return refuse(`${path} changed just now, so read it again and retry.`);
+  if (lines === null) return notDone(host, `${path} changed just now, so read it again and retry.`);
   return edited(host, path, lines, 'Edited');
 }
 
@@ -332,7 +337,7 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   const program = addsProgram(path, text, text.slice(0, at.from) + insert + text.slice(at.to));
   if (program !== null) return refuse(program);
   const lines = host.editor.applyEdit(path, { from: at.from, to: at.to, insert, expect: replaced });
-  if (lines === null) return refuse(`${path} changed just now, so read it again and use edit_file.`);
+  if (lines === null) return notDone(host, `${path} changed just now, so read it again and use edit_file.`);
   return edited(host, path, lines, at.from === at.to ? 'Inserted into' : 'Replaced the selection in');
 }
 

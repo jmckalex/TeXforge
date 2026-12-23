@@ -352,6 +352,14 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal, e
 
 // ---------------------------------------------------------------------------- the backend
 
+/** The Claude Code backend, and what quitting waits for (service.ts). */
+export interface ClaudeBackend extends AiBackend {
+  /** Whether any process it started is still running. */
+  busy(): boolean;
+  /** Resolves when every process running now has ended. */
+  ended(): Promise<void>;
+}
+
 interface Conversation {
   history: Exchange[];
   session: Session | null;
@@ -372,20 +380,28 @@ export function createClaudeBackend(o: {
   config: () => { path: string; model: string };
   env?: NodeJS.ProcessEnv;
   spawn?: typeof import('node:child_process').spawn;
-}): AiBackend {
+}): ClaudeBackend {
   const env = o.env ?? process.env;
   const start = o.spawn ?? nodeSpawn;
   const conversations = new Map<string, Conversation>();
   /** The checks now running, and the programs (path and change time) whose --help listed every option. */
   const checks = new Set<ChildProcess>();
   const passed = new Set<string>();
+  /** Every process started and not yet ended. */
+  const processes = new Set<ChildProcess>();
   let disposed = false;
+
+  function tracked<T extends ChildProcess>(child: T): T {
+    processes.add(child);
+    child.once('close', () => processes.delete(child));
+    return child;
+  }
 
   /** Runs the program once, for what it writes. */
   function ask(program: string, args: string[]): Promise<{ code: number | null; out: string; errors: Buffer }> {
     return new Promise((resolve, reject) => {
       if (disposed) return reject(stopped());
-      const child = start(program, args, { cwd: o.workDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = tracked(start(program, args, { cwd: o.workDir, env, stdio: ['ignore', 'pipe', 'pipe'] }));
       checks.add(child);
       let out = '';
       let errors: Buffer = Buffer.alloc(0);
@@ -453,7 +469,7 @@ export function createClaudeBackend(o: {
         alwaysLoad: true, // the first turn waits until the tools are there
       };
       const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, model });
-      session = new Session(start(program, args, { cwd: o.workDir, env: { ...env, ...WITHOUT_INSTRUCTIONS } }), live, model);
+      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...env, ...WITHOUT_INSTRUCTIONS } })), live, model);
       return session;
     } catch (e) {
       live.close();
@@ -547,6 +563,10 @@ export function createClaudeBackend(o: {
       disposed = true;
       for (const conversation of [...conversations.keys()]) forget(conversation);
       for (const child of checks) child.kill('SIGKILL');
+    },
+    busy: () => processes.size > 0,
+    ended: async () => {
+      await Promise.all([...processes].map((child) => new Promise<void>((done) => child.once('close', () => done()))));
     },
   };
 }

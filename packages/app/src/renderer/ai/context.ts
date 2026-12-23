@@ -5,7 +5,7 @@
  */
 
 import type { FileId } from '@texforge/protocol';
-import type { AiContext } from '../../shared/ai-api.ts';
+import { AI_LIMITS, type AiContext } from '../../shared/ai-api.ts';
 
 export interface ContextSource {
   /** The file on screen; null if none is. */
@@ -24,8 +24,8 @@ export interface ContextSource {
 
 /** Lines before and after the cursor, and the most characters of them and of the selection. */
 const LINES_AROUND = 40;
-const AROUND_CHARS = 12_000;
-const SELECTION_CHARS = 20_000;
+const AROUND_CHARS = AI_LIMITS.around;
+const SELECTION_CHARS = AI_LIMITS.selection;
 
 /** A line as the model sees it, with its number (from 1): `   201| …`. */
 export const numberedLine = (n: number, text: string): string => `${String(n).padStart(6)}| ${text}`;
@@ -96,7 +96,7 @@ function around(lines: readonly string[], row: number, column: number): string {
 }
 
 export function readContext(source: ContextSource): AiContext {
-  const facts = { openFiles: [...source.openFiles], mainFile: source.mainFile, engine: source.engine, errors: source.errors };
+  const facts = { openFiles: source.openFiles.slice(0, AI_LIMITS.openFiles), mainFile: source.mainFile, engine: source.engine, errors: source.errors };
   if (source.file === null) return { file: null, line: 1, column: 1, selection: null, around: '', section: null, ...facts };
   const { text } = source;
   const inText = (n: number): number => Math.max(0, Math.min(n, text.length));
@@ -123,7 +123,7 @@ export function readContext(source: ContextSource): AiContext {
     column: [...text.slice(lineStart, head)].length + 1,
     selection,
     around: around(text.split('\n'), line - 1, head - lineStart),
-    section: source.section,
+    section: source.section === null ? null : clip(source.section, AI_LIMITS.section),
     ...facts,
   };
 }
