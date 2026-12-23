@@ -49,15 +49,16 @@
   font-size: 11px;
 }
 
+/* what rings or fills something on the side bar itself takes the accent made for it (--accent-side) */
 .ai-button:focus-visible,
 .ai-switch:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-side, var(--accent));
   outline-offset: 1px;
 }
 
 /* (inside, where the edge of the side bar would cut it) */
 .ai-transcript:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-side, var(--accent));
   outline-offset: -2px;
 }
 
@@ -296,7 +297,7 @@
 }
 
 .ai-switch[aria-checked='true'] .ai-switch-track {
-  background: var(--accent);
+  background: var(--accent-side, var(--accent));
   box-shadow: none;
 }
 
@@ -330,8 +331,8 @@
 }
 
 .ai-input:focus-visible {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--accent-side, var(--accent));
+  box-shadow: 0 0 0 1px var(--accent-side, var(--accent));
 }
 
 /* one height, with a default button's look (Send) and without (Stop) */

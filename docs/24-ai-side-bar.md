@@ -45,10 +45,10 @@ relay, `settings.ts` and the Settings window have `ai`, and a project's saved vi
 
 1. The window reads the editor at the moment of sending (`context.ts`): the file, the cursor's line
    and column, the selection (up to 20,000 characters), up to 40 lines either side of the cursor
-   with `<cursor>` at its place (12,000 characters), the section (named only if its heading stands
-   in the same file before the cursor), the open files, the main file, the engine and the number of
-   errors. It holds the cursor's place under the turn's ID (`holdPlace`), and sends the message with
-   the turn's ID, the conversation's ID and the APA 7th switch.
+   with `<cursor>` at its place (12,000 characters), the section (named only if a heading of the
+   same file stands on or above the cursor's line), the open files, the main file, the engine and
+   the number of errors. It holds the cursor's place under the turn's ID (`holdPlace`), and sends
+   the message with the turn's ID, the conversation's ID and the APA 7th switch.
 2. Main checks IDs, types and sizes (`readMessage`), stops the window's running answer, and runs a
    turn of the backend that Settings name. A conversation is per window. Main keeps its words (the
    user's, the answers, a line for each edit that the window reports) and hands them to each turn
@@ -104,12 +104,15 @@ every change, and a second insertion follows the first.
 An edit is also refused, or made to wait, in these cases, each with its sentence for the model:
 
 - A held selection keeps the text that was selected. Once the user has typed over it or into it, or
-  deleted it, `insert_at_cursor` is refused: "The user has changed the selected text since, so read
-  those lines again and use edit_file." A held cursor without a selection stays as it is.
-- What replaces a selection must not bring again 40 characters in a row that stand before or after
-  it in its paragraph, other than some the selection held itself (a run of white space counted as
-  one space): "The new text repeats what stands around the selection, so give only what replaces the
-  selected text." An insertion at a cursor is not checked.
+  deleted it, `insert_at_cursor` is refused: "The user has changed the selected text since, so leave
+  those lines as they are and write your text in the answer instead." (The model is not sent on to
+  `edit_file`, which could write over the new words.) A held cursor without a selection stays as it
+  is.
+- What replaces a selection must not bring again the 40 characters directly before or after it, or
+  stretches of 30 or more characters from elsewhere in its paragraph that add up to 100. What the
+  selection held itself does not count, and a run of white space counts as one space. The refusal:
+  "The new text repeats what stands around the selection, so give only what replaces the selected
+  text." An insertion at a cursor is not checked.
 - While a macro, a snippet or a script holds a group of steps open, an edit would join its undo
   step, so `applyEdit` gives null: "The editor is carrying out another command, so try again."
 - While the user composes a character (Korean input) in a file, an edit of that file waits until the
@@ -152,6 +155,10 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   every option used ("too old": `claude update`), and `claude auth status` must say signed in
   (`claude auth login`). Signing in happens in Terminal: TeXforge offers no login and reads and
   keeps no token.
+- **Its `PATH`:** every start gets first the folder the program was found in, then the folders of
+  `PATH` that are absolute and lie in no open project. Installed with npm, `claude` begins with
+  `#!/usr/bin/env node`, and opened from the Finder, TeXforge has only the system's folders in
+  `PATH`; a project's folder there could offer a `node` of its own.
 - **A process per conversation**, `claude -p` with JSON lines in and out, in
   `texforge-claude` in the temporary folder. It is empty, and it lies outside the home folder, so
   that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
@@ -223,8 +230,9 @@ Chromium knows) no key is saved. Headless, the store stays in memory, so that no
 Keychain.
 
 In the Settings window, text still being typed in Address, Model or Program's path is taken when the
-window closes or TeXforge quits; the result of Check scrolls into view; Copy Command comes before
-Check in the order of Tab; and Remove is off while the address is refused.
+window closes or TeXforge quits (a quit waits, at most 2 seconds, until `settings.json` is written:
+`holdQuit` in `main.ts`); the result of the server's Check scrolls into view; Check comes before
+Copy Command in the order of Tab; and Remove is off while the address is refused.
 
 ## 9. Tests
 
@@ -235,8 +243,13 @@ Check in the order of Tab; and Remove is off while the address is refused.
   `settings-form`; `packages/editor/test/ai-edit.test.ts`.
 - `npm run e2e:ai -w @texforge/app`: the app headless with a small server and the stand-in
   program, which starts the real `--connect` relay. Nothing leaves the Mac and the real `claude`
-  is never started. With `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and
-  with `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too.
+  is never started. It covers among other things ⌘Z pressed in the bar, an edit that comes while a
+  Korean syllable is being composed, words typed over the selection while the model works, a
+  server's redirect, and text still being typed in Settings when its window closes or TeXforge
+  quits. With `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and with
+  `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too;
+  `TEXFORGE_AI_PICTURES_THEMES=<theme files>` takes the same scenes without a theme and in each of
+  them, and lists what the computed colours say cannot be read well.
 
 ## 10. What only a real model shows
 

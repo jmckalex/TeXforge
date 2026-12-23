@@ -276,7 +276,8 @@ unix('finding and checking Claude Code', () => {
     expect(t.started.map((s) => s.args)).toEqual([['--help'], ['auth', 'status']]);
     for (const s of t.started) {
       expect(s.options.cwd).toBe(t.workDir);
-      expect(s.options.env).toBe(t.env);
+      // the environment as it is, here: the program's folder already comes first in PATH
+      expect(s.options.env).toEqual(t.env);
     }
     expect(fs.readdirSync(t.workDir)).toEqual([]);
     expect(t.sockets()).toEqual([]);
@@ -313,6 +314,37 @@ unix('finding and checking Claude Code', () => {
     const before = t.started.length;
     expect(await t.backend.state()).toMatchObject({ ready: true });
     expect(t.started[before]!.command).toBe(path.join(local, 'claude'));
+    expect(t.started[before]!.options.env!.PATH).toBe([local, path.join(t.dir, 'node')].join(path.delimiter));
+  });
+
+  test('an npm-installed claude finds the node that stands only beside it: its folder comes first in PATH', async () => {
+    const t = setup();
+    const npm = path.join(t.dir, 'npm', 'bin');
+    fs.mkdirSync(npm, { recursive: true });
+    fs.symlinkSync(FAKE, path.join(npm, 'claude')); // a link: the folder of the link counts, not its target's
+    fs.symlinkSync(process.execPath, path.join(npm, 'node'));
+    t.settings.path = path.join(npm, 'claude');
+    const system = path.join(t.dir, 'system'); // as from the Finder: no node in any folder of PATH
+    t.env.PATH = system;
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    expect(await t.backend.run(turn('Hi'))).toBe('done');
+    expect(t.started.map((s) => s.options.env!.PATH)).toEqual(t.started.map(() => [npm, system].join(path.delimiter)));
+  });
+
+  test('no start gets a folder of PATH that is relative or lies in an open project', async () => {
+    const open: string[] = [];
+    const t = setup({}, {}, () => open);
+    const paper = path.join(t.dir, 'paper');
+    const link = path.join(t.dir, 'linked-paper');
+    fs.mkdirSync(path.join(paper, 'bin'), { recursive: true });
+    fs.symlinkSync(paper, link);
+    open.push(paper);
+    const node = path.join(t.dir, 'node');
+    t.env.PATH = ['bin', '.', '', path.join(paper, 'bin'), paper, path.join(link, 'bin'), node].join(path.delimiter);
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    await t.backend.run(turn('Hi'));
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p']);
+    expect(t.started.map((s) => s.options.env!.PATH)).toEqual(t.started.map(() => [path.dirname(t.claude), node].join(path.delimiter)));
   });
 
   test('a folder of PATH in an open project is passed over; the program set in Settings is not', async () => {
@@ -436,8 +468,8 @@ unix('an answer', () => {
     await t.backend.run(turn('Hi'));
     expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
     expect(t.notes().find((n) => n.args?.includes('-p'))!.memoryOff).toEqual(['1', '1']);
-    // a check is no conversation and gets it unchanged, as TeXforge's own environment stays
-    for (const s of t.started) if (!s.args.includes('-p')) expect(s.options.env).toBe(t.env);
+    // a check is no conversation and gets no such flags, and TeXforge's own environment stays
+    for (const s of t.started) if (!s.args.includes('-p')) expect(s.options.env).toEqual(before);
     expect(t.env).toEqual(before);
   });
 

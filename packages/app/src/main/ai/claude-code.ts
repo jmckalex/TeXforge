@@ -99,15 +99,30 @@ function real(folder: string): string {
 }
 
 /**
- * The path of Settings, else `claude` in a folder of PATH or a usual place; only absolute paths are
- * looked at, and no folder of PATH that lies in an open project, whose files may be anyone's.
+ * The folders of PATH in which programs are looked for, and which every start of Claude Code gets:
+ * the absolute ones that lie in no open project, whose files may be anyone's.
  */
-function findClaude(set: string, env: NodeJS.ProcessEnv, projects: readonly string[]): string | null {
-  if (set) return isProgram(set) ? set : null;
+function searched(env: NodeJS.ProcessEnv, projects: readonly string[]): string[] {
   const roots = projects.map(real);
-  const onPath = (env.PATH ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d) && !roots.some((root) => isWithin(root, real(d))));
-  const folders = [...onPath, path.join(env.HOME || os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
-  return folders.filter((d) => path.isAbsolute(d)).map((d) => path.join(d, 'claude')).find(isProgram) ?? null;
+  return (env.PATH ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d) && !roots.some((root) => isWithin(root, real(d))));
+}
+
+/** The path of Settings, else `claude` in one of `folders` (see `searched`) or a usual place; only absolute paths count. */
+function findClaude(set: string, env: NodeJS.ProcessEnv, folders: readonly string[]): string | null {
+  if (set) return isProgram(set) ? set : null;
+  const places = [...folders, path.join(env.HOME || os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  return places.map((d) => path.join(d, 'claude')).find(isProgram) ?? null;
+}
+
+/**
+ * The environment the program is started with. PATH begins with the folder the program was found
+ * in: installed with npm it starts with `#!/usr/bin/env node`, and opened from the Finder,
+ * TeXforge has only the system's folders in PATH, which hold no node. The folders of `searched`
+ * follow.
+ */
+function startEnv(env: NodeJS.ProcessEnv, program: string, folders: readonly string[]): NodeJS.ProcessEnv {
+  const own = path.dirname(program);
+  return { ...env, PATH: [own, ...folders.filter((d) => d !== own)].join(path.delimiter) };
 }
 
 /** The options `--help` lists: the names at the start of its lines, not those a description mentions. */
@@ -328,7 +343,7 @@ export function createClaudeBackend(o: {
   workDir: string;
   version: string;
   config: () => { path: string; model: string };
-  /** The folders of the open projects, in which no `claude` of PATH is taken. */
+  /** The folders of the open projects, from which nothing is taken through PATH: not `claude`, nor what it starts with. */
   projects: () => readonly string[];
   env?: NodeJS.ProcessEnv;
   spawn?: typeof import('node:child_process').spawn;
@@ -350,10 +365,10 @@ export function createClaudeBackend(o: {
   }
 
   /** Runs the program once, for what it writes. */
-  function ask(program: string, args: string[]): Promise<{ code: number | null; out: string; errors: Buffer }> {
+  function ask(program: string, args: string[], childEnv: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string; errors: Buffer }> {
     return new Promise((resolve, reject) => {
       if (disposed) return reject(stopped());
-      const child = tracked(start(program, args, { cwd: o.workDir, env, stdio: ['ignore', 'pipe', 'pipe'] }));
+      const child = tracked(start(program, args, { cwd: o.workDir, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] }));
       checks.add(child);
       let out = '';
       let errors: Buffer = Buffer.alloc(0);
@@ -373,25 +388,32 @@ export function createClaudeBackend(o: {
     });
   }
 
-  /** The program, found and able to take the options of claudeArgs(), with the folder it runs in. */
-  async function prepare(): Promise<string> {
-    const program = findClaude(o.config().path.trim(), env, o.projects());
+  /**
+   * The program, found and able to take the options of claudeArgs(), and the environment to start
+   * it with; the folder it runs in is made.
+   */
+  async function prepare(): Promise<{ program: string; childEnv: NodeJS.ProcessEnv }> {
+    const folders = searched(env, o.projects());
+    const program = findClaude(o.config().path.trim(), env, folders);
     if (!program) throw new AiError('Claude Code was not found. Install it, or give its path in Settings.');
     fs.mkdirSync(o.workDir, { recursive: true });
+    const childEnv = startEnv(env, program, folders);
     const version = `${program}\0${fs.statSync(program).mtimeMs}`;
-    if (passed.has(version)) return program;
-    const help = await ask(program, ['--help']);
-    if (help.code !== 0) throw new AiError(`Claude Code could not be run: claude --help ended with exit code ${help.code}.${said(help.errors)}`);
-    const listed = listedOptions(help.out);
-    const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any' }).filter((a) => a.startsWith('-'));
-    if (!needed.every((a) => listed.has(a))) throw new AiError('This Claude Code is too old.', 'claude update');
-    passed.add(version);
-    return program;
+    if (!passed.has(version)) {
+      const help = await ask(program, ['--help'], childEnv);
+      if (help.code !== 0) throw new AiError(`Claude Code could not be run: claude --help ended with exit code ${help.code}.${said(help.errors)}`);
+      const listed = listedOptions(help.out);
+      const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any' }).filter((a) => a.startsWith('-'));
+      if (!needed.every((a) => listed.has(a))) throw new AiError('This Claude Code is too old.', 'claude update');
+      passed.add(version);
+    }
+    return { program, childEnv };
   }
 
   async function state(): Promise<AiState> {
     try {
-      const status = await ask(await prepare(), ['auth', 'status']);
+      const { program, childEnv } = await prepare();
+      const status = await ask(program, ['auth', 'status'], childEnv);
       if (!signedIn(status.out)) throw signedOut();
       return { backend: 'claude-code', ready: true, models: MODELS.map((m) => ({ ...m })), where: 'Anthropic, through Claude Code' };
     } catch (e) {
@@ -402,7 +424,7 @@ export function createClaudeBackend(o: {
 
   /** A new process with the socket of its tools; if `stop` comes meanwhile, nothing is left of either. */
   async function open(model: string, stop: AbortSignal): Promise<Session> {
-    const program = await prepare();
+    const { program, childEnv } = await prepare();
     if (stop.aborted) throw stopped();
     let session: Session | null = null;
     const live = await openLiveMcp({
@@ -421,7 +443,7 @@ export function createClaudeBackend(o: {
         alwaysLoad: true, // the first turn waits until the tools are there
       };
       const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, model });
-      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...env, ...WITHOUT_INSTRUCTIONS } })), live, model);
+      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...childEnv, ...WITHOUT_INSTRUCTIONS } })), live, model);
       return session;
     } catch (e) {
       live.close();

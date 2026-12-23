@@ -14,8 +14,10 @@
  *   npm run e2e:ai -w @texforge/app          (builds first)
  *
  * With TEXFORGE_AI_PICTURES naming a folder it takes pictures of the side bar instead, to be
- * looked at; with TEXFORGE_AI_PICTURES_THEME naming a .vsix, some in its theme too. Build first,
- * then
+ * looked at; with TEXFORGE_AI_PICTURES_THEME naming a .vsix, some in its theme too. With
+ * TEXFORGE_AI_PICTURES_THEMES naming theme files (.vsix or a theme's .json, separated like PATH)
+ * it takes instead the same scenes without a theme, light and dark, and in each of them, and
+ * lists what the computed colours say cannot be read well. Build first, then
  *
  *   TEXFORGE_AI_PICTURES=dir node --test test/smoke/ai.e2e.ts
  */
@@ -36,6 +38,8 @@ import { SYSTEM_PROMPT } from '../../src/main/ai/prompt.ts';
 import { alive, App, REPO, sleep, strays, waitUntil } from './harness.ts';
 
 const PICTURES = process.env.TEXFORGE_AI_PICTURES ?? '';
+/** TEXFORGE_AI_PICTURES_THEMES: theme files to take the pictures in instead, separated like PATH. */
+const THEMES = (process.env.TEXFORGE_AI_PICTURES_THEMES ?? '').split(path.delimiter).filter(Boolean);
 const FAKE = fileURLToPath(new URL('../fixtures/fake-claude.mjs', import.meta.url));
 const TOOL_NAMES = ['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems'];
 
@@ -533,7 +537,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await answered(app, 'Done.');
     assert.equal(await text(app), MAIN.replace('all members', 'everyone'));
     const told = server.chats.at(-1)!.body.messages.filter((m: any) => m.role === 'tool').at(-1);
-    assert.equal(told.content, 'The user has changed the selected text since, so read those lines again and use edit_file.');
+    assert.equal(told.content, 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
     await undoAll(app);
   });
 
@@ -791,9 +795,8 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
     }
   });
 
-  // main has the value before the app quits, but nothing makes it wait until settings.json is
-  // written (main.ts holds the quit only for the core and the last pages): lost now and then
-  test('what is being typed is written when TeXforge quits', { todo: 'main.ts does not wait for the write of settings.json while quitting' }, async () => {
+  // main waits for the write of settings.json before the app quits (main.ts, holdQuit)
+  test('what is being typed is written when TeXforge quits', async () => {
     const userData = path.join(tmp, 'settings-quit');
     const app = await launch(userData, settings({ ai: { model: 'tiny-chat' } }));
     try {
@@ -846,7 +849,7 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
 const TYPO = ['a well-made book', 'a well-maed book'] as const;
 const FIXED = 'I corrected “maed” to “made” in the first sentence of the introduction. Other things you might change:\n\n1. **Line 27** could say *a well-made page* to avoid repeating “book”.\n2. The third sentence could be split in two.\n3. `\\ref` to a section is written with a tie, as you do elsewhere:\n\n```latex\nSection~\\ref{sec:history} describes that practice.\n```';
 
-describe('pictures of the AI side bar', { skip: PICTURES === '' }, () => {
+describe('pictures of the AI side bar', { skip: PICTURES === '' || THEMES.length > 0 }, () => {
   test('to be looked at', { timeout: 900_000 }, async (t) => {
     const out = path.resolve(PICTURES);
     await mkdir(out, { recursive: true });
@@ -1014,4 +1017,192 @@ describe('pictures of the AI side bar', { skip: PICTURES === '' }, () => {
     await both('11-signed-out');
     t.diagnostic(`${taken.length} pictures in ${out}: ${taken.join(', ')}`);
   });
+});
+
+// ---------------------------------------------------------------- the side bar in colour themes
+
+const NEMO = 'NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp';
+const GALLERY_ANSWER = `I fixed “maed”. The second change was not made.
+
+**Two ways to cite**
+
+1. A *narrative* citation names the authors in the sentence.
+2. A *parenthetical* one keeps them in brackets, with \`\\parencite\`.
+
+| Form | Command |
+|---|---|
+| Narrative | \\textcite |
+| Parenthetical | \\parencite |
+
+In a table of your document:
+
+\`\`\`latex
+\\begin{tabular}{ll}
+  Narrative     & \\verb|\\textcite|  \\\\
+  Parenthetical & \\verb|\\parencite| \\\\
+\\end{tabular}
+\`\`\``;
+
+interface Unread {
+  what: string;
+  ratio: number;
+  color: string;
+  on: string;
+}
+
+/**
+ * What of the side bar and its menu the computed colours say cannot be read well, the browser
+ * mixing the see-through ones: a text under 4.5 : 1 on what lies behind it, and under 3 : 1 the
+ * switch (its knob on its track, the track on the bar) and the focus ring.
+ */
+const unread = (a: App): Promise<Unread[]> =>
+  a.page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    /** The colour of `layers` painted one on another, on white. */
+    const painted = (layers: string[]): number[] => {
+      for (const layer of ['#fff', ...layers]) {
+        ctx.fillStyle = layer;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const behind = (el: Element | null): string[] => (el ? [...behind(el.parentElement), getComputedStyle(el).backgroundColor] : []);
+    const light = (c: number[]): number => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const hex = (c: number[]): string => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    const found: Array<{ what: string; ratio: number; color: string; on: string }> = [];
+    const check = (what: string, layers: string[], color: string, least: number): void => {
+      const on = painted(layers);
+      const drawn = painted([...layers, color]);
+      const [hi, lo] = [light(drawn), light(on)].sort((p, q) => q - p);
+      const ratio = (hi! + 0.05) / (lo! + 0.05);
+      if (ratio < least) found.push({ what, ratio: Math.round(ratio * 100) / 100, color: hex(drawn), on: hex(on) });
+    };
+    for (const root of document.querySelectorAll('.ai-side-bar, .ai-menu')) {
+      const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+        const el = n.parentElement!;
+        const words = n.textContent!.trim();
+        // (what cannot be used need not be read so well)
+        if (words && el.checkVisibility() && !el.closest('.ai-hidden, [aria-disabled="true"]')) check(`${el.className || el.tagName} “${words.slice(0, 30)}”`, behind(el), getComputedStyle(el).color, 4.5);
+      }
+      for (const field of root.querySelectorAll('textarea')) check('the input’s words', behind(field), getComputedStyle(field).color, 4.5);
+      for (const track of root.querySelectorAll('.ai-switch-track')) {
+        const style = getComputedStyle(track);
+        const on = track.closest('[aria-checked="true"]') !== null;
+        const bar = behind(track.parentElement);
+        // off, the track is an outline (an inset shadow) in the colour of the knob
+        const knob = getComputedStyle(track, '::after').backgroundColor;
+        if (on) check('the switch’s track on the bar', bar, style.backgroundColor, 3);
+        check('the switch’s knob', on ? [...bar, style.backgroundColor] : bar, knob, 3);
+      }
+    }
+    const focus = document.activeElement;
+    if (focus?.closest('.ai-side-bar') && focus.matches(':focus-visible')) {
+      const style = getComputedStyle(focus);
+      const ring = style.outlineStyle === 'none' ? style.borderTopColor : style.outlineColor;
+      check('the focus ring', behind(focus.parentElement), ring, 3);
+    }
+    return found;
+  });
+
+/** Install the theme of `file` through Settings; its first theme is then in use. */
+async function installTheme(a: App, userData: string, file: string): Promise<string> {
+  await a.clickMenu('open-settings');
+  await waitUntil('Settings', () => a.app.windows().some((w) => w.url().endsWith('/settings.html')), 15_000);
+  const s = a.app.windows().find((w) => w.url().endsWith('/settings.html'))!;
+  await s.getByTestId('section-tab-themes').click();
+  await a.path('open-file', path.resolve(file));
+  await s.getByTestId('theme-install-file').click();
+  await waitUntil('the theme installed', async () => (await s.getByTestId('theme-report').innerText()).startsWith('Installed'), 30_000);
+  await a.app.evaluate(({ BrowserWindow }) => {
+    for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().endsWith('/settings.html')) w.close();
+  });
+  const { ui } = JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ui: { colorTheme: string } };
+  assert.ok(ui.colorTheme, 'a colour theme is in use');
+  return ui.colorTheme;
+}
+
+describe('pictures of the AI side bar in colour themes', { skip: PICTURES === '' || THEMES.length === 0 }, () => {
+  const looks = [
+    { name: 'light', theme: 'light', file: '' },
+    { name: 'dark', theme: 'dark', file: '' },
+    ...THEMES.map((file) => ({ name: path.basename(file).replace(/(\.theme[^.]*)?\.(vsix|json)$|-color-theme\.json$/, ''), theme: 'light', file })),
+  ];
+  for (const look of looks)
+    test(look.name, { timeout: 600_000 }, async (t) => {
+      const out = path.resolve(PICTURES);
+      await mkdir(out, { recursive: true });
+      const dir = path.join(tmp, `theme-${look.name}`);
+      const project = path.join(dir, 'article');
+      await mkdir(dir, { recursive: true });
+      await cp(path.join(REPO, 'corpus', 'article'), project, { recursive: true });
+      await writeFile(path.join(project, 'main.tex'), (await readFile(path.join(project, 'main.tex'), 'utf8')).replace(TYPO[0], TYPO[1]));
+      server.models = [{ id: NEMO, loaded: true }, { id: 'gemma-4-26b-a4b-it-4bit', loaded: false }, { id: 'Llama-4-Scout-17B-16E-Instruct-4bit', loaded: false }];
+      const userData = path.join(dir, 'user-data');
+      const a = await launch(userData, settings({ ai: { model: NEMO }, ui: { theme: look.theme } }), {}, ['--force-device-scale-factor=2']);
+      t.after(() => a.close());
+      // Playwright pins pages to light; null lets them follow the application
+      await a.page.emulateMedia({ colorScheme: null });
+      await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 900));
+      await openProject(a, project);
+      await settledAfter(a, -1);
+      await a.clickMenu('zoom-fit-width');
+      if (look.file) t.diagnostic(`theme in use: ${await installTheme(a, userData, look.file)}`);
+      await a.clickMenu('toggle-ai-bar');
+      await a.page.getByTestId('ai-apa7').click();
+
+      const found = new Map<string, Unread>();
+      const shoot = async (name: string): Promise<void> => {
+        await a.page.mouse.move(2, 2);
+        await sleep(700);
+        await a.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await writeFile(path.join(out, `${look.name}-${name}.png`), await a.page.screenshot({ scale: 'device', animations: 'disabled' }));
+        for (const u of await unread(a)) found.set(`${u.what} ${u.color} ${u.on}`, u);
+      };
+      const transcript = a.page.locator('.ai-transcript');
+
+      // an edit made, one refused, and an answer with a list, a table and code
+      await select(a, 27, 'a well-maed book');
+      server.replies.push(
+        calls('edit_file', { path: 'main.tex', old_text: TYPO[1], new_text: TYPO[0] }, 'Let me fix it. '),
+        calls('edit_file', { path: 'main.tex', old_text: 'words that are not in the file', new_text: 'x' }),
+        says(GALLERY_ANSWER),
+      );
+      await say(a, 'Fix the typo, and show the two ways to cite in a short table.');
+      await answered(a, 'tabular');
+      await transcript.evaluate((el) => (el.scrollTop = 0));
+      await shoot('1-answer');
+      await transcript.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await shoot('2-answer-end');
+
+      // an error, then a model that thinks; the input has the focus
+      server.replies.push((res) => void res.end(`data: ${JSON.stringify({ error: { message: 'Model failed to load: not enough memory (needs 21.4 GB).' } })}\n\n`));
+      await say(a, 'Tighten the abstract.');
+      await answered(a, 'not enough memory');
+      server.replies.push(() => undefined);
+      await say(a, 'Try again.');
+      await waitUntil('the seconds', async () => /[5-9] s$/.test((await a.page.getByTestId('ai-thinking').last().textContent()) ?? ''), 15_000);
+      await input(a).fill('And keep the citations');
+      await input(a).focus();
+      await shoot('3-busy');
+
+      // the model menu
+      await a.page.getByTestId('ai-model').click();
+      await waitUntil('the models', async () => (await a.page.getByTestId('ai-menu-model').count()) >= 3);
+      await waitUntil('Claude Code answered', async () => !(await a.page.getByTestId('ai-menu-claude-code').textContent())!.includes('Looking'));
+      await shoot('4-menu');
+      await input(a).press('Escape');
+      await waitUntil('the menu closed', async () => (await a.page.getByTestId('ai-menu').count()) === 0);
+
+      // the keyboard on the switch
+      await input(a).focus();
+      await a.page.keyboard.press('Shift+Tab');
+      assert.equal(await focused(a), 'ai-apa7');
+      await shoot('5-focus');
+      await send(a).click();
+      t.diagnostic(`hard to read in ${look.name}: ${JSON.stringify([...found.values()])}`);
+    });
 });

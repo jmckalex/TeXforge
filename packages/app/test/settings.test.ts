@@ -355,6 +355,32 @@ describe('the colour theme (ui.colorTheme)', () => {
   });
 });
 
+describe('writes under way (a quit waits for them, main.ts)', () => {
+  it('are under way from update() until the last write has ended', async () => {
+    const s = await UserSettingsStore.load(dir);
+    expect(s.isWriting()).toBe(false);
+    const first = s.update((x) => void (x.editor.fontSize = 15));
+    expect(s.isWriting()).toBe(true);
+    const second = s.update((x) => void (x.editor.fontSize = 16));
+    await first;
+    expect(s.isWriting()).toBe(true);
+    await s.writesEnded();
+    expect(s.isWriting()).toBe(false);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.fontSize).toBe(16);
+    await second;
+  });
+
+  it('are over when a write fails, too', async () => {
+    const s = await UserSettingsStore.load(path.join(dir, 'sub'));
+    await writeFile(path.join(dir, 'sub'), ''); // a file where the folder should be
+    const failed = s.update((x) => void (x.editor.fontSize = 15));
+    expect(s.isWriting()).toBe(true);
+    await s.writesEnded(); // never rejects
+    expect(s.isWriting()).toBe(false);
+    await expect(failed).rejects.toThrow();
+  });
+});
+
 describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
   const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '' };
 

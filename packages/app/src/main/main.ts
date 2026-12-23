@@ -75,6 +75,8 @@ let windows: WindowManager | null = null;
 let core: CoreHost | null = null;
 /** How long quitting waits for the core's sessions to save their typesetting. */
 const CORE_FLUSH_MS = 5000;
+/** How long quitting waits for settings.json to be written. */
+const SETTINGS_WRITE_MS = 2000;
 
 /** The renderer may load nothing from the network or the disk: everything comes from texforge://. */
 function lockDown(ses: Session): void {
@@ -153,6 +155,9 @@ if (isMcpLaunch(process.env)) {
     // the per-user tree the session reads, for what a preamble's packages need (engine-scan.ts)
     engineScanner.configure({ dataDir });
     const settings = await UserSettingsStore.load(userData);
+    // A quit waits for a write of the settings: what is being typed in Settings… is handed over as
+    // its window closes, and the process would end before settings.json is written.
+    holdQuit(app, { busy: () => settings.isWriting(), idle: () => settings.writesEnded(), maxMs: SETTINGS_WRITE_MS });
     for (const p of settings.loadProblems) console.warn(`texforge settings: ${p}`);
 
     // VS Code colour themes (main/themes/): those installed are in themes/ beside settings.json, and

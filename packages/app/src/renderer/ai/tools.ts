@@ -399,8 +399,9 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   const at = host.editor.heldPlace(place);
   if (text === null || at === null || at.file !== path) return refuse(`${path} changed just now, so read it again and use edit_file.`);
   const replaced = text.slice(at.from, at.to);
-  // what was selected is replaced only as it was: typed over, it is the user's now
-  if (at.selected !== '' && replaced !== at.selected) return refuse('The user has changed the selected text since, so read those lines again and use edit_file.');
+  // what was selected is replaced only as it was: typed over, it is the user's now (and not sent
+  // on to edit_file, which could write over the new words)
+  if (at.selected !== '' && replaced !== at.selected) return refuse('The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
   if (replaced === insert) return refuse(insert === '' ? 'text is empty, so give the text to insert.' : 'That text is already there, so go on without inserting it.');
   if (at.from !== at.to && repeatsAround(text, at.from, at.to, insert)) return refuse('The new text repeats what stands around the selection, so give only what replaces the selected text.');
   const program = addsProgram(path, text, text.slice(0, at.from) + insert + text.slice(at.to));

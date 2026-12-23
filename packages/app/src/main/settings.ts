@@ -516,6 +516,8 @@ export class UserSettingsStore {
   readonly file: string;
   #settings: UserSettings;
   #writing: Promise<void> = Promise.resolve();
+  /** Writes begun and not yet ended. */
+  #writes = 0;
   /** What this store last wrote, so that its own writes are not taken for edits by hand. */
   #written = '';
   /** The file as last read or written: what the store keeps of it that it does not know. */
@@ -575,8 +577,21 @@ export class UserSettingsStore {
       await mkdir(path.dirname(this.file), { recursive: true });
       await atomicWrite(this.file, new TextEncoder().encode(snapshot));
     });
+    this.#writes++;
+    const over = (): void => void this.#writes--;
+    void this.#writing.then(over, over);
     this.#notify();
     return this.#writing;
+  }
+
+  /** Whether a write of the file is under way. */
+  isWriting(): boolean {
+    return this.#writes > 0;
+  }
+
+  /** Resolves when the last write has ended, well or not. */
+  writesEnded(): Promise<void> {
+    return this.#writing.catch(() => undefined);
   }
 
   /**

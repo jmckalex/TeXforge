@@ -435,7 +435,8 @@ describe('insert_at_cursor', () => {
   });
 
   it('replaces only what was selected: typed over or deleted since, it is left alone', async () => {
-    const changed = 'The user has changed the selected text since, so read those lines again and use edit_file.';
+    // not edit_file, which could write over the user's new words: the model is to answer instead
+    const changed = 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.';
     /** `survey` selected, then typed over, typed into or deleted: what the place holds now. */
     for (const now of ['o', 'surveys', 'ur group', '']) {
       const p = project();

@@ -781,6 +781,16 @@ describe('every colour of the windows and the editor', () => {
     expect(declared('extras.css', '.problem-context, .problem-help', 'color')).toBe('var(--fg)');
   });
 
+  it('rings and fills what stands on the AI side bar in --accent-side', () => {
+    // the focus rings, the switch while it is on and the input's ring stand on --bg-side
+    const accent = 'var(--accent-side, var(--accent))';
+    expect(declared('ai.css', '.ai-button:focus-visible, .ai-switch:focus-visible', 'outline')).toBe(`2px solid ${accent}`);
+    expect(declared('ai.css', '.ai-transcript:focus-visible', 'outline')).toBe(`2px solid ${accent}`);
+    expect(declared('ai.css', ".ai-switch[aria-checked='true'] .ai-switch-track", 'background')).toBe(accent);
+    expect(declared('ai.css', '.ai-input:focus-visible', 'border-color')).toBe(accent);
+    expect(declared('ai.css', '.ai-input:focus-visible', 'box-shadow')).toBe(`0 0 0 1px ${accent}`);
+  });
+
   it('is a property a theme gives a value', () => {
     const used = propertiesInUse();
     expect([...used]).toEqual(expect.arrayContaining(['--bg', '--sidebar', '--field-fill', '--syn-comment-weight', '--ed-cursor']));
