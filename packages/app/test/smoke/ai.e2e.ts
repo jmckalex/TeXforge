@@ -1222,6 +1222,50 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     }
   });
 
+  // the AI panel on, but not seen: nothing runs until it is (renderer/ai/dock.ts, panels.ts `panelSeen`)
+  test('behind another tab in its place, the bar asks nothing until that tab gives way; then once', async () => {
+    const from = (await noted()).length;
+    // AI and the Outline in the right side bar's top place, the Outline in front
+    const panelPlaces = { files: 'left-top', outline: 'right-top', problems: 'left-top', search: 'left-top', notes: 'left-top', ai: 'right-top' };
+    const { a } = await withProject('versions-tab', {}, {}, { aiBar: true, panelPlaces, aiInFront: false, frontPanels: { 'right-top': 'outline' } });
+    try {
+      await settledAfter(a, -1); // the window is ready: it has asked for its typesetting
+      await sleep(1500);
+      assert.equal(await a.page.getByTestId('ai-side-bar').isVisible(), false, 'the Outline is in front');
+      assert.deepEqual(await startsSince(from), [], 'not seen: nothing runs');
+      await a.page.getByTestId('sidebar-tab-ai').click();
+      await labelled(a, VERSIONS[0]!);
+      assert.deepEqual(await startsSince(from), LOOK);
+      await a.page.getByTestId('sidebar-tab-outline').click();
+      await a.page.getByTestId('sidebar-tab-ai').click();
+      await sleep(800);
+      assert.deepEqual(await startsSince(from), LOOK, 'in front again: nothing more runs');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('in a side bar that is hidden, the bar asks nothing until the side bar is shown; then once', async () => {
+    const from = (await noted()).length;
+    const { a } = await withProject('versions-hidden', {}, {}, { aiBar: true, rightSidebar: false });
+    try {
+      await settledAfter(a, -1);
+      await sleep(1500);
+      assert.equal(await a.page.getByTestId('ai-side-bar').isVisible(), false, 'the right side bar is hidden');
+      assert.deepEqual(await startsSince(from), [], 'not seen: nothing runs');
+      await a.clickMenu('toggle-right-sidebar');
+      await labelled(a, VERSIONS[0]!);
+      assert.deepEqual(await startsSince(from), LOOK);
+      await a.clickMenu('toggle-right-sidebar');
+      await waitUntil('hidden again', async () => !(await a.page.getByTestId('ai-side-bar').isVisible()));
+      await a.clickMenu('toggle-right-sidebar');
+      await sleep(800);
+      assert.deepEqual(await startsSince(from), LOOK, 'shown again: nothing more runs');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
   test('a model server chosen: nothing is started until Claude Code is chosen in Settings', async () => {
     const from = (await noted()).length;
     const { a } = await withProject('versions-server', { backend: 'openai' });
@@ -1360,6 +1404,165 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     } finally {
       await a.close().catch(() => undefined);
     }
+  });
+});
+
+// ---------------------------------------------------------------- the model menu where the AI panel stands low
+
+/** Where the AI panel stands: its place, the top place's share of that side bar, and the window. */
+interface Low {
+  place: 'left-bottom' | 'right-bottom';
+  share: number;
+  window: [number, number];
+}
+/** The lower place pressed to the least AI keeps (210 px), and at half height, in two windows. */
+const LOW: Low[] = (['left-bottom', 'right-bottom'] as const).flatMap((place) => [0.95, 0.5].flatMap((share) => [[1400, 850], [900, 500]].map((window) => ({ place, share, window: window as [number, number] }))));
+const lowName = (c: Low): string => `${c.place}, ${c.share === 0.95 ? '210 px' : 'half height'}, ${c.window.join(' x ')}`;
+
+describe('the model menu where the AI panel stands low', { skip: PICTURES !== '' }, () => {
+  let a: App | null = null;
+  let usual: ModelServer['models'];
+  const model = (i: number): string => `local-model-${String(i).padStart(2, '0')}-27B-instruct`;
+  const serve = (n: number): void => void (server.models = Array.from({ length: n }, (_, i) => ({ id: model(i + 1), loaded: i === 0 })));
+
+  before(async () => {
+    usual = server.models;
+    const dir = path.join(tmp, 'menu');
+    const project = path.join(dir, 'paper');
+    await mkdir(project, { recursive: true });
+    await writeFile(path.join(project, 'main.tex'), MAIN);
+    a = await launch(path.join(dir, 'user-data'), settings({ ai: { model: model(1) }, ui: { aiBar: true } }));
+    await openProject(a, project);
+  });
+  after(async () => {
+    server.models = usual;
+    await a?.close().catch(() => undefined);
+  });
+
+  const set = (patch: object): Promise<void> =>
+    a!.page.evaluate((p) => (window as unknown as { texforge: { settings: { set(p: unknown): Promise<unknown> } } }).texforge.settings.set(p).then(() => undefined), patch);
+
+  /** The AI panel there, the Outline in the other place of the right side bar when AI is on that side. */
+  async function put(c: Low): Promise<void> {
+    const places = c.place === 'left-bottom' ? { ai: 'left-bottom', outline: 'left-top' } : { ai: 'right-bottom', outline: 'right-top' };
+    await set({ ui: { panelPlaces: places, sidebarSplit: c.share, rightSidebarSplit: c.share } });
+    await a!.app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0]!.setContentSize(s[0]!, s[1]!), c.window);
+    await waitUntil('the window', () => a!.page.evaluate(([w, h]) => innerWidth === w && innerHeight === h, c.window));
+    await sleep(300);
+  }
+
+  /** Both kinds have their rows: `n` of the server's and the four of Claude Code. */
+  async function rows(n: number): Promise<void> {
+    const menu = a!.page.getByTestId('ai-menu');
+    await waitUntil('the rows', async () => (await menu.getByTestId('ai-menu-model').count()) === n + 4 && !(await menu.textContent())!.includes('Looking'), 30_000);
+    await sleep(200);
+  }
+
+  /** The open menu: the rows the pointer cannot reach (scrolled to, if it scrolls), and where all is. */
+  const measure = () =>
+    a!.page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="ai-side-bar"]')!;
+      const pop = bar.querySelector<HTMLElement>('[data-testid="popover"]')!;
+      const lost = [...pop.querySelectorAll<HTMLElement>('.tb-menu-row')].filter((row) => {
+        row.scrollIntoView({ block: 'nearest' });
+        const r = row.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !hit || !row.contains(hit);
+      });
+      const names = lost.map((row) => row.textContent);
+      pop.scrollTop = 0;
+      const { left, top, right, bottom } = pop.getBoundingClientRect();
+      const button = bar.querySelector('[data-testid="ai-model"]')!.getBoundingClientRect();
+      return {
+        lost: names,
+        menu: { left, top, right, bottom },
+        button: { top: button.top, bottom: button.bottom },
+        window: [innerWidth, innerHeight],
+        place: Math.round(bar.closest('.sb-place')!.getBoundingClientRect().height),
+      };
+    });
+
+  for (const n of [8, 30]) {
+    test(`with ${n} models every row can be reached and clicked, and the button is not covered`, { timeout: 300_000 }, async () => {
+      serve(n);
+      const faults: string[] = [];
+      for (const c of LOW) {
+        await put(c);
+        await a!.page.getByTestId('ai-model').click();
+        await rows(n);
+        const m = await measure();
+        const wrong: string[] = [];
+        if (c.share === 0.95 && Math.abs(m.place - 210) > 2) wrong.push(`the place is ${m.place} px high`);
+        assert.ok(m.button.top >= 200, `${lowName(c)}: there is room above the button (${m.button.top} px)`);
+        if (m.lost.length > 0) wrong.push(`${m.lost.length} rows cannot be clicked`);
+        if (m.menu.left < 0 || m.menu.top < 0 || m.menu.right > m.window[0]! || m.menu.bottom > m.window[1]!) wrong.push(`the menu runs out of the window (${Math.round(m.menu.top)} to ${Math.round(m.menu.bottom)} of ${m.window[1]})`);
+        if (m.menu.bottom > m.button.top && m.menu.top < m.button.bottom) wrong.push('the menu covers its button');
+        if (wrong.length > 0) faults.push(`${lowName(c)}: ${wrong.join(', ')}`);
+        // and a real click on the server's last model, which takes it
+        const last = a!.page.getByTestId('ai-menu').locator(`[data-model="${model(n)}"]`);
+        const clicked = await last.click({ timeout: 3000 }).then(() => true, () => false);
+        if (!clicked) {
+          faults.push(`${lowName(c)}: the last model cannot be clicked`);
+          await a!.page.getByTestId('ai-model').click(); // closes the menu
+        } else await labelled(a!, model(n));
+        await waitUntil('the menu closed', async () => (await a!.page.getByTestId('ai-menu').count()) === 0);
+      }
+      assert.deepEqual(faults, []);
+    });
+  }
+
+  test('where it fits on neither side, it takes the larger one and leaves the button free', async () => {
+    serve(30);
+    for (const window of [[1400, 850], [900, 500]] as Array<[number, number]>) {
+      // the panel begins above the middle: more room below its button than above, too little for the menu
+      await put({ place: 'right-bottom', share: 0.35, window });
+      await a!.page.getByTestId('ai-model').click();
+      await rows(30);
+      const m = await measure();
+      const below = m.window[1]! - m.button.bottom;
+      assert.ok(m.button.top > 150 && m.button.top < below, `${window.join(' x ')}: more room below (${below} px) than above (${m.button.top} px)`);
+      assert.ok(m.menu.top >= m.button.bottom && m.menu.bottom <= m.window[1]!, `${window.join(' x ')}: below the button and in the window (${m.menu.top} to ${m.menu.bottom}, the button ends at ${m.button.bottom})`);
+      assert.deepEqual(m.lost, []);
+      await a!.page.getByTestId('ai-model').click();
+    }
+  });
+
+  test('opened with the keyboard, the model in use keeps it and stays in view; Escape gives it back', async () => {
+    serve(30);
+    await put({ place: 'right-bottom', share: 0.95, window: [1400, 850] });
+    await set({ ai: { model: model(25) } });
+    await labelled(a!, model(25));
+    await a!.page.getByTestId('ai-model').focus();
+    await a!.page.keyboard.press('Enter');
+    await rows(30);
+    /** The model of the row with the keyboard, if the pointer could reach it too. */
+    const held = (): Promise<string | null> =>
+      a!.page.evaluate(() => {
+        const row = document.activeElement as HTMLElement;
+        const r = row.getBoundingClientRect();
+        return row.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) ? (row.dataset['model'] ?? row.textContent) : null;
+      });
+    assert.equal(await held(), model(25), 'the keyboard is on the model in use, in view');
+    const m = await measure();
+    assert.ok(m.menu.bottom <= m.button.top, 'above the button');
+    await a!.page.keyboard.press('ArrowDown');
+    assert.equal(await held(), model(26));
+    await a!.page.keyboard.press('Escape');
+    assert.equal(await a!.page.getByTestId('ai-menu').count(), 0);
+    assert.equal(await focused(a!), 'ai-model');
+  });
+
+  test('with room below, the menu opens below its button, as before', async () => {
+    serve(30);
+    await set({ ui: { panelPlaces: { ai: 'right-top', outline: 'left-top' } } });
+    await a!.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1400, 850));
+    await sleep(500);
+    await a!.page.getByTestId('ai-model').click();
+    await rows(30);
+    const m = await measure();
+    assert.ok(m.menu.top >= m.button.bottom, 'below the button');
+    assert.deepEqual(m.lost, []);
+    await a!.page.getByTestId('ai-model').click();
   });
 });
 

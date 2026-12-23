@@ -149,7 +149,8 @@ export class AiSideBar {
   readonly #deps: AiSideBarDeps;
   readonly #conversation: Conversation;
   readonly #models: ModelMenu;
-  readonly #popover = new Popover();
+  // its rows arrive after it opens, and its button may stand at the bottom of the window
+  readonly #popover = new Popover({ fillsLater: true });
   readonly #modelName = h('span', { class: 'ai-model-name' });
   readonly #modelButton: HTMLButtonElement;
   readonly #where = h('span');

@@ -353,12 +353,13 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   `--strict-mcp-config` with no servers, `--tools ''`, no session kept) and the environment of
   `auth status`, only after a check has found a plan sign-in, and never for a message. The check
   is the model menu's, Settings' **Check** or the **quiet look**: the side bar asks for it
-  (`ai:look`, `AiDock`) when it is shown and Claude Code answers, and main does the same while the
-  Settings window shows its AI Side Bar part (`settings-window.ts`: the part shown, or a setting
-  changed while it is). Main looks only while `ai.backend` is Claude Code (`service.ts` `look`),
-  once for each program while the app runs, also if it finds no plan sign-in, and says nothing; the
-  menu and Check say why. A side bar open as a project opens asks only after the window has asked
-  for its first typesetting, so that the start is not slower. The check does not wait for the list.
+  (`ai:look`, `AiDock`) when it is seen (its panel in front, in a side bar that is shown) and
+  Claude Code answers, and main does the same while the Settings window shows its AI Side Bar part
+  (`settings-window.ts`: the part shown, or a setting changed while it is). Main looks only while
+  `ai.backend` is Claude Code (`service.ts` `look`), once for each program while the app runs,
+  also if it finds no plan sign-in, and says nothing; the menu and Check say why. A side bar open
+  as a project opens asks only after the window has asked for its first typesetting, so that the
+  start is not slower. The check does not wait for the list.
   A program (path, size and change time of the file) is asked once while the app runs.
   One that answers with an error or without models, or not within 5 s, leaves the plain names,
   without a message, and is ended.
@@ -463,7 +464,11 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   is not ready says why, with its command, **Copy Command** and **Check Again**. Under the button
   stands where the text goes: "On this Mac", the server's host, or "Anthropic, through Claude
   Code". A long model name is cut on the button, whose title has it whole; one of Claude Code's,
-  which ends in the version, takes the line, with New Conversation below it.
+  which ends in the version, takes the line, with New Conversation below it. Its rows arrive after
+  it opens and the button may stand low, so this popover is placed again whenever its size changes
+  (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
+  room, no higher than that room, so that it scrolls. The toolbar's popovers are placed once, as
+  before.
 - Return sends, Shift-Return starts a line, Escape closes the menu, else stops a running answer,
   else goes to the editor. A menu opened with the mouse, as the toolbar's, leaves the keyboard
   where it was: Escape closes it while that is in the bar.

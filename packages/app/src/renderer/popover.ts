@@ -3,6 +3,11 @@
  * after Clew's: below its button, kept on screen; Escape or a click outside closes it; arrow
  * keys move through its rows. Opened with the mouse it leaves the keyboard focus where it was
  * (the editor); opened with the keyboard it takes the focus and gives it back when closed.
+ *
+ * A popover whose rows arrive after it opens (`fillsLater`: the AI side bar's model menu, whose
+ * button may stand low) is placed again whenever its size changes, and never over its button where
+ * there is room beside it: below if it fits, else on the side with more room, no higher than that
+ * room, so that it scrolls. Once above its button it stays there while it is open.
  */
 
 import { h } from './dom.ts';
@@ -27,9 +32,17 @@ export function deepActive(): HTMLElement | null {
   return el;
 }
 
+/** The least room above or below a button, in px, that a popover is fitted into: some four rows. */
+const ROOM_PX = 120;
+
 export class Popover {
   readonly element: HTMLElement;
   #anchor: HTMLElement | null = null;
+  #at: { x: number; y: number } | undefined;
+  /** It has gone above its button, and stays there while it is open. */
+  #above = false;
+  /** Places a popover that fills later again as its size changes (in the next frame); else null. */
+  readonly #sized: ResizeObserver | null;
   #returnFocus: HTMLElement | null = null;
   #onClose: (() => void) | null = null;
   readonly #outside = (e: PointerEvent): void => {
@@ -38,13 +51,14 @@ export class Popover {
     this.close(false);
   };
 
-  constructor() {
+  constructor({ fillsLater = false }: { fillsLater?: boolean } = {}) {
     this.element = h('div', { class: 'tb-popover', role: 'dialog', hidden: true, 'data-testid': 'popover' });
     this.element.addEventListener('keydown', (e) => this.#key(e));
     // a press inside never takes the focus from the editor (rows run on click)
     this.element.addEventListener('pointerdown', (e) => {
       if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
     });
+    this.#sized = fillsLater ? new ResizeObserver(() => requestAnimationFrame(() => this.isOpen && this.#place())) : null;
   }
 
   get isOpen(): boolean {
@@ -64,13 +78,17 @@ export class Popover {
     this.element.replaceChildren(content);
     this.element.hidden = false;
     anchor?.setAttribute('aria-expanded', 'true');
-    this.#place(anchor, opts.at);
+    this.#at = opts.at;
+    this.#above = false;
+    this.#place();
+    this.#sized?.observe(this.element);
     document.addEventListener('pointerdown', this.#outside, true);
     if (opts.keyboard) (this.element.querySelector<HTMLElement>('.tb-grid-cell[tabindex="0"]') ?? this.#focusables()[0])?.focus();
   }
 
   close(restore = true): void {
     if (this.element.hidden) return;
+    this.#sized?.disconnect();
     this.element.hidden = true;
     this.element.replaceChildren();
     this.#anchor?.setAttribute('aria-expanded', 'false');
@@ -84,17 +102,36 @@ export class Popover {
     done?.();
   }
 
-  #place(anchor: HTMLElement | null, at?: { x: number; y: number }): void {
+  /** Below the anchor (or at the point), kept on screen; one that fills later, clear of its button (see the top). */
+  #place(): void {
     const el = this.element;
+    const anchor = this.#anchor;
+    const scrolled = el.scrollTop;
     el.style.left = '0px';
     el.style.top = '0px';
-    const r = anchor?.getBoundingClientRect() ?? { left: at?.x ?? window.innerWidth / 2 - 120, bottom: at?.y ?? 80 };
+    el.style.maxHeight = ''; // the stylesheet's, to measure what it asks for
+    const r = anchor?.getBoundingClientRect() ?? { left: this.#at?.x ?? window.innerWidth / 2 - 120, top: 0, bottom: this.#at?.y ?? 80 };
     const w = el.offsetWidth;
-    const hgt = el.offsetHeight;
+    let hgt = el.offsetHeight;
     const x = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
-    const y = Math.max(4, Math.min(r.bottom + 4, window.innerHeight - hgt - 4));
+    let y = Math.max(4, Math.min(r.bottom + 4, window.innerHeight - hgt - 4));
+    if (this.#sized && anchor) {
+      const above = r.top - 8;
+      const below = window.innerHeight - r.bottom - 8;
+      this.#above = above >= ROOM_PX && (this.#above || (hgt > below && above > below));
+      const room = this.#above ? above : below;
+      // with less room than that on both sides it stays where it is, over its button
+      if (room >= ROOM_PX) {
+        if (hgt > room) el.style.maxHeight = `${(hgt = room)}px`;
+        y = this.#above ? r.top - 4 - hgt : r.bottom + 4;
+      }
+    }
     el.style.left = `${Math.round(x)}px`;
     el.style.top = `${Math.round(y)}px`;
+    el.scrollTop = scrolled;
+    // made lower, it must not leave the row with the keyboard out of view
+    const held = document.activeElement;
+    if (this.#sized && held && held !== el && el.contains(held)) held.scrollIntoView({ block: 'nearest' });
   }
 
   #focusables(): HTMLElement[] {
