@@ -49,7 +49,7 @@ import { BIB_FILE } from './key-sites.ts';
 import { citationsOf, citedMarks } from './bib/marks.ts';
 import { BibWatch } from './bib/watch.ts';
 import { LINTED_FILE, LintWatch } from './lint/watch.ts';
-import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiLines, aiPlaceIn, aiSupport, dropAiPlace, holdAiPlace, tintAiLines, untintAiLines } from './ai-place.ts';
+import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiEditStart, aiJoins, aiLines, aiPlaceIn, aiSupport, dropAiPlace, holdAiPlace, keepAiEdit, tintAiLines, untintAiLines } from './ai-place.ts';
 import type { LintWarning } from './lint/chktex.ts';
 import type { BibProblem } from './bib/check.ts';
 import type { QuickFix } from './fixes/plan.ts';
@@ -767,6 +767,11 @@ export class TexEditorPane {
         if (mapped !== null) pos = e.buffer.pending ? e.buffer.pending.mapPos(mapped, 1) : mapped;
       }
     }
+    if (pos === null && from !== undefined) {
+      // a version the log has forgotten, but made by an edit of the side bar's, which kept its place
+      const kept = aiEditStart(state, from, line);
+      if (kept !== null) pos = kept + Math.max(0, column - 1);
+    }
     if (pos === null) {
       const l = state.doc.line(Math.min(Math.max(1, line), state.doc.lines));
       pos = Math.min(l.to, l.from + Math.max(0, column - 1));
@@ -1159,12 +1164,14 @@ export class TexEditorPane {
    * The side bar's changes of an open file, on screen or not: one undo step of that file, sent to
    * the session like any edit, with a user event that is not typing (the hard wrap refills
    * nothing). `expect` is the text at each change's from..to now; the changes ascend and are
-   * apart. The lines of each new text are tinted for a while. The first and the last of them, and
-   * the version of the text they are lines of (for `reveal`; none while the text cannot be sent);
-   * null if the file is not open, a change's text is not there, or a group of steps is open in it
-   * (a macro's, a script's), which the change would join.
+   * apart. A cursor at an insertion marked `ahead` goes behind it: it stood before the word
+   * there; a held place at one marked `joins` stays in front of it. The lines of each new text
+   * are tinted for a while. The first and the last of them, and the version of the text they are
+   * lines of (for `reveal`; none while the text cannot be sent); null if the file is not open, a
+   * change's text is not there, or a group of steps is open in it (a macro's, a script's), which
+   * the change would join.
    */
-  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string }>): { fromLine: number; toLine: number; version?: number } | null {
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null {
     this.#stash();
     const e = this.#entries.get(file);
     if (!e || inOneStep(e.state) || changes.length === 0) return null;
@@ -1183,16 +1190,26 @@ export class TexEditorPane {
       return at;
     });
     const tint = ++this.#aiTints;
+    const ahead = new Set(changes.filter((c) => c.ahead).map((c) => c.from));
+    const moved = e.state.changes(made);
+    const { ranges, mainIndex } = e.state.selection;
     this.#apply(file, e, {
       changes: made,
+      // (CodeMirror leaves a cursor before what is inserted at it)
+      selection: EditorSelection.create(
+        ranges.map((r) => (r.empty && ahead.has(r.from) ? EditorSelection.cursor(moved.mapPos(r.from, 1)) : r.map(moved))),
+        mainIndex,
+      ),
       effects: now.map((at) => tintAiLines.of({ id: tint, ...at })),
-      annotations: [Transaction.userEvent.of(AI_EVENT), isolateHistory.of('full')],
+      annotations: [Transaction.userEvent.of(AI_EVENT), aiJoins.of(new Set(changes.filter((c) => c.joins).map((c) => c.from))), isolateHistory.of('full')],
     });
     const doc = e.state.doc;
     // (clamped: another extension of the state may add its own changes to a transaction)
     const linesOf = ({ from, to }: { from: number; to: number }): { fromLine: number; toLine: number } => aiLines(doc, Math.min(from, doc.length), Math.min(to, doc.length));
     const lines = { fromLine: linesOf(now[0]!).fromLine, toLine: linesOf(now[now.length - 1]!).toLine };
     const version = e.buffer.pending === null ? e.buffer.version : undefined;
+    // Show's: the version log forgets versions, this place does not
+    if (version !== undefined) this.dispatchTo(file, { effects: keepAiEdit.of({ version, line: lines.fromLine, at: doc.line(lines.fromLine).from }) });
     const timer = setTimeout(() => {
       this.#aiTimers.delete(timer);
       // the tab the file is in now (it may have been renamed; a closed one is gone)

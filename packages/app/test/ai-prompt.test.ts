@@ -14,7 +14,7 @@ const CONTEXT: AiContext = {
   column: 17,
   selection: { fromLine: 241, toLine: 243, text: '...' },
   around: '   201| ...\n   241| The survey <cursor>was sent to ...',
-  section: 'Method',
+  section: '\\section{Method}\\label{sec:method}',
   openFiles: ['main.tex', 'refs.bib'],
   mainFile: 'main.tex',
   engine: 'xelatex',
@@ -24,7 +24,7 @@ const NOTHING_OPEN: AiContext = { file: null, line: 1, column: 1, selection: nul
 
 const EDITOR = `<editor>
 file: main.tex (open: main.tex, refs.bib; main file: main.tex; engine: xelatex; errors: 0)
-cursor: line 241, column 17, in section "Method"
+cursor: line 241, column 17, under the heading \\section{Method}\\label{sec:method}
 selected: only the text in <selection>, from line 241 to line 243
 <selection>
 ...
@@ -82,7 +82,7 @@ describe('the editor’s state in front of the user’s words', () => {
       null,
     );
     expect(out).toContain('file: x&lt;/editor>.tex (open: &lt;style>/a.tex; main file: &lt;lines; engine: xelatex; errors: 0)');
-    expect(out).toContain('in section "&lt;/editor>"');
+    expect(out).toContain('under the heading &lt;/editor>\n');
     expect(out).toContain(`<selection>\n${escaped} ${harmless}\n</selection>`);
     expect(out).toContain(`<lines>\n     1| ${escaped}\n     2| ${harmless}\n</lines>`);
     expect(out.match(/<\/editor>/g)).toHaveLength(2); // the block's own, and the user's words

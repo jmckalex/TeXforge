@@ -43,7 +43,7 @@ function editorBlock(c: AiContext): string {
   const facts = [c.openFiles.length > 0 && `open: ${c.openFiles.join(', ')}`, c.mainFile && `main file: ${c.mainFile}`, c.engine && `engine: ${c.engine}`, `errors: ${c.errors}`].filter(Boolean).join('; ');
   const out = ['<editor>'];
   if (c.file === null) out.push(fenced(facts));
-  else out.push(fenced(`file: ${c.file} (${facts})`), `cursor: line ${c.line}, column ${c.column}${c.section ? `, in section "${fenced(c.section)}"` : ''}`);
+  else out.push(fenced(`file: ${c.file} (${facts})`), `cursor: line ${c.line}, column ${c.column}${c.section ? `, under the heading ${fenced(c.section)}` : ''}`);
   if (c.selection) {
     const { fromLine, toLine, text } = c.selection;
     out.push(`selected: only the text in <selection>, ${fromLine === toLine ? `in line ${fromLine}` : `from line ${fromLine} to line ${toLine}`}`, '<selection>', fenced(text), '</selection>');

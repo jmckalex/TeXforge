@@ -26,7 +26,7 @@ export interface AiEditor {
   focus(): void;
   held(d: Diagnostic): boolean;
   lineNow(file: FileId, line: number, version: number | undefined): number;
-  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string }>): { fromLine: number; toLine: number; version?: number } | null;
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null;
   holdPlace(name: string): { file: FileId; from: number; to: number } | null;
   heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' } | null;
   busyWith(file: FileId): 'composing' | 'command' | null;
@@ -54,8 +54,8 @@ export interface AiWindow {
   project(): { engine: string } | null;
   files(): readonly FileEntry[];
   mainFile(): FileId | null;
-  /** The heading the line `line` of `file` is under, or null. */
-  section(file: FileId, line: number): string | null;
+  /** The line of `file` on which the heading above its line `line` stands, or null. */
+  section(file: FileId, line: number): number | null;
   /** The problems as the window shows them. */
   problems(): readonly Diagnostic[];
   /** A file opened in the background has a tab again. */

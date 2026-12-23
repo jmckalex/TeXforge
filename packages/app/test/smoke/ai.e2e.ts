@@ -415,7 +415,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     assert.deepEqual(first.body.messages[0], { role: 'system', content: SYSTEM_PROMPT });
     const asked = first.body.messages[1];
     assert.equal(asked.role, 'user');
-    assert.match(asked.content, /^<editor>\nfile: main\.tex \(open: main\.tex; main file: main\.tex; engine: pdflatex; errors: 0\)\ncursor: line 4, column \d+, in section "1 Introduction"\n/);
+    assert.match(asked.content, /^<editor>\nfile: main\.tex \(open: main\.tex; main file: main\.tex; engine: pdflatex; errors: 0\)\ncursor: line 4, column \d+, under the heading \\section\{Introduction\}\n/);
     assert.ok(asked.content.includes('selected: only the text in <selection>, in line 4\n<selection>\nall members\n</selection>\n'), asked.content);
     assert.ok(asked.content.includes('     4| The survey was sent to all members<cursor> of teh club.\n'), asked.content);
     assert.ok(asked.content.endsWith('</editor>\n\nIs this clear?'), asked.content);
@@ -563,7 +563,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const asked = server.chats.at(-1)!.body.messages.at(-1).content as string;
     // (the headings of main.tex come before it in the document, and are not the table's)
     assert.match(asked, /^<editor>\nfile: table\.tex \(.*\)\ncursor: line 2, column 1\n/);
-    assert.ok(!asked.includes('in section'), asked);
+    assert.ok(!asked.includes('under the heading'), asked);
     await app.page.locator('[data-testid="editor-tab"][data-file="main.tex"]').click();
     await waitUntil('main.tex again', async () => (await probe(app.page, (ed) => ed.file())) === 'main.tex');
   });
@@ -679,8 +679,8 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
       await say(app, 'Read linked.txt.');
       await answered(app, 'I may not read it.');
       const told = server.chats.at(-1)!.body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content as string);
-      assert.equal(told[0], 'linked.txt is a link that leads out of the project, so the side bar does not read it; tell the user.');
-      assert.match(told[1]!, /^linked\.txt \(a link out of the project, cannot be read\)$/m);
+      assert.equal(told[0], 'linked.txt is a link to a file outside the project or to a hidden one, so the side bar does not read it; tell the user.');
+      assert.match(told[1]!, /^linked\.txt \(a link the side bar does not follow\)$/m);
       assert.ok(!server.chats.some((c) => JSON.stringify(c.body).includes('the-words-of-a-secret')));
     } finally {
       await rm(linked);

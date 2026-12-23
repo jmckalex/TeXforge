@@ -6,7 +6,6 @@
 
 import type { FileId, Structure } from '@texforge/protocol';
 import { AI_LIMITS, type AiContext } from '../../shared/ai-api.ts';
-import { headingText } from '../outline.ts';
 
 export interface ContextSource {
   /** The file on screen; null if none is. */
@@ -16,7 +15,8 @@ export interface ContextSource {
   head: number;
   from: number;
   to: number;
-  section: string | null;
+  /** The line of `text` on which the heading above the cursor stands (`sectionAbove`); null if none. */
+  section: number | null;
   openFiles: readonly FileId[];
   mainFile: FileId | null;
   engine: string;
@@ -27,19 +27,24 @@ export interface ContextSource {
 const LINES_AROUND = 40;
 const AROUND_CHARS = AI_LIMITS.around;
 const SELECTION_CHARS = AI_LIMITS.selection;
+/** The most characters of a heading's line. */
+const HEADING_CHARS = 200;
+/** A sectioning command, KOMA-Script's too; what a comment holds is taken off the line first. */
+const HEADING = /\\(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph|add(?:part|chap|sec))(?![A-Za-z@])/;
 
 /** A line as the model sees it, with its number (from 1): `   201| …`. */
 export const numberedLine = (n: number, text: string): string => `${String(n).padStart(6)}| ${text}`;
 
 /**
- * The section the model is told: the title of the last heading of `file` at or before line `line`,
- * or null. A heading of another file is never named, so that a bibliography or a table's file,
- * which come after every heading of the document, are not told its last one.
+ * The line of the last heading of `file` at or before line `line`, as the outline has it, or null.
+ * A heading of another file is never named, so that a bibliography or a table's file, which come
+ * after every heading of the document, are not told its last one. Only the line is taken: the
+ * outline's titles are what TeX wrote, and can hold whatever a document read, from anywhere.
  */
-export function sectionAbove(outline: Structure['outline'], file: FileId, line: number): string | null {
-  let best: Structure['outline'][number] | null = null;
-  for (const o of outline) if (o.file === file && o.line !== undefined && o.line <= line && (best === null || o.line >= best.line!)) best = o;
-  return best && headingText(best.title).full;
+export function sectionAbove(outline: Structure['outline'], file: FileId, line: number): number | null {
+  let best: number | null = null;
+  for (const o of outline) if (o.file === file && o.line !== undefined && o.line <= line && (best === null || o.line > best)) best = o.line;
+  return best;
 }
 
 const highSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
@@ -71,6 +76,15 @@ function cutAbout(line: string, column: number, room: number): string {
 }
 
 const leftOut = (first: number, last: number): string => `[cut: ${first === last ? `line ${first} is` : `lines ${first} to ${last} are`} left out]`;
+
+/**
+ * A heading's line as the source has it now, for the model: trimmed and cut; null if no heading
+ * command stands on it (the text changed since it was typeset).
+ */
+function headingLine(line: string | undefined): string | null {
+  const code = line?.replace(/(?<!\\)((?:\\\\)*)%.*/, '$1').replaceAll('\\\\', '');
+  return code !== undefined && HEADING.test(code) ? clip(line!.trim(), HEADING_CHARS) : null;
+}
 
 /**
  * The numbered lines about the cursor (`row` from 0, `column` in UTF-16 units) with `<cursor>` at
@@ -129,13 +143,14 @@ export function readContext(source: ContextSource): AiContext {
     selection = { fromLine: lineOf(text, from), toLine: lineOf(text, text[to - 1] === '\n' ? to - 1 : to), text: selected };
   }
 
+  const lines = text.split('\n');
   return {
     file: source.file,
     line,
     column: [...text.slice(lineStart, head)].length + 1,
     selection,
-    around: around(text.split('\n'), line - 1, head - lineStart),
-    section: source.section === null ? null : clip(source.section, AI_LIMITS.section),
+    around: around(lines, line - 1, head - lineStart),
+    section: source.section === null ? null : headingLine(lines[source.section - 1]),
     ...facts,
   };
 }

@@ -591,13 +591,62 @@ describe('insert_at_cursor', () => {
     expect(await replacing('Third.\n', '\nThird.\n\nFourth.\n\n', `${PARAGRAPHS.slice(0, PARAGRAPHS.indexOf('Third.'))}`)).toBe(`${PARAGRAPHS.slice(0, -7)}\nThird.\n\nFourth.\n\n`);
     expect(await replacing(`${SECOND}\n\n`, '')).toBe('First one.\n\nThird.\n');
   });
+
+  it('puts no blank before a mark that belongs to the word before it', async () => {
+    const line = 'The effect however was small.\n';
+    expect(await replacing(' however', ', however,', 'The effect', line)).toBe('The effect, however, was small.\n');
+    // nor a line break, which TeX reads as a blank
+    expect(await replacing('\nhowever', ', however,', 'The effect', 'The effect\nhowever was small.\n')).toBe('The effect, however, was small.\n');
+    // each such mark, those of Korean and Japanese text too
+    for (const mark of [',', '.', ';', ':', '!', '?', ')', ']', '}', "'", "''", '"', '’', '”', '\\}', '。', '、', '）', '」']) expect(await replacing(' x', mark, 'a', 'a x b\n'), mark).toBe(`a${mark} b\n`);
+    // what only begins like one keeps its blank
+    for (const words of ['.5', '"quoted"', "'quoted'", '!`Sí', '(aside)', "``quoted''", '--- too']) expect(await replacing(' x', words, 'a', 'a x b\n'), words).toBe(`a ${words} b\n`);
+  });
+
+  it('keeps a paragraph’s end before such a mark, and a line break behind a comment', async () => {
+    expect(await replacing('\n\nx', '.', 'a', 'a\n\nx b\n')).toBe('a\n\n. b\n');
+    // on one line with the comment the new text would be a part of it
+    expect(await replacing('\nhowever', ', however,', 'The effect % seen', 'The effect % seen\nhowever was small.\n')).toBe('The effect % seen\n, however, was small.\n');
+    // (\% is no comment)
+    expect(await replacing('\nhowever', ', however,', 'Of 5\\%', 'Of 5\\%\nhowever few.\n')).toBe('Of 5\\%, however, few.\n');
+  });
+
+  it('says that only the white space at the ends differs, rather than that the text is there', async () => {
+    const white = 'Only the white space at the ends of the selection differs, and insert_at_cursor keeps that, so use edit_file to change it.';
+    // the selection, after `before`, and the text given for it
+    for (const [before, selected, given] of [['a', ' survey ', 'survey'], ['a', ' survey', 'survey'], ['a ', 'survey ', 'survey'], ['a ', 'survey\n', 'survey']] as const) {
+      const p = project({ 'p.tex': selected.endsWith('\n') ? 'a survey\nwent.\n' : 'a survey went.\n' });
+      p.hold('p.tex', before, selected);
+      expect(refused(await insert(p, given)), JSON.stringify(selected)).toBe(white);
+      expect(p.applied).toEqual([]);
+    }
+  });
+
+  // ---------------------------------------------------------------- line breaks the hard wrap moved
+
+  it('takes a selection for unchanged when only its line breaks are others, and replaces what stands there', async () => {
+    const changed = 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.';
+    // what stands where 'two three' was selected, and whether those are still its words
+    for (const [now, same] of [['two\n  three', true], ['two  three', true], ['two\n\nthree', false], ['two\n \t\nthree', false], ['twothree', false], ['two, three', false]] as const) {
+      const p = project({ 'p.tex': 'One two three four.\n' });
+      p.hold('p.tex', 'One ', 'two three');
+      const at = p.places.get('turn')!;
+      p.tabs.set('p.tex', `One ${now} four.\n`);
+      p.places.set('turn', { ...at, to: at.from + now.length, changedBy: 'user' });
+      const result = await insert(p, '2 3');
+      if (same) {
+        expect(result.ok, now).toBe(true);
+        expect(p.tabs.get('p.tex'), now).toBe('One 2 3 four.\n');
+      } else expect(refused(result), now).toBe(changed);
+    }
+  });
 });
 
-describe('a link out of the project', () => {
+describe('a link the side bar does not follow', () => {
   it('is not read, open in a tab or not, unless it leads to a bibliography; list_files says so', async () => {
     const p = project({ 'notes.txt': 'SECRET\n', 'away/notes.tex': 'SECRET\n', 'shared/library.bib': '@book{b,}\n' });
     p.listing = p.listing.map((f) => (f.path === 'notes.txt' ? { ...f, link: true, outside: 'other' } : f.path === 'away/notes.tex' ? { ...f, via: 'away', outside: 'tex' } : f.path === 'shared/library.bib' ? { ...f, via: 'shared', outside: 'bib' } : f));
-    const no = (path: string): string => `${path} is a link that leads out of the project, so the side bar does not read it; tell the user.`;
+    const no = (path: string): string => `${path} is a link to a file outside the project or to a hidden one, so the side bar does not read it; tell the user.`;
     for (const path of ['notes.txt', 'away/notes.tex']) {
       expect(refused(await run(p, 'read_file', { path }))).toBe(no(path));
       p.tabs.set(path, 'SECRET\n');
@@ -606,8 +655,8 @@ describe('a link out of the project', () => {
     }
     expect((await run(p, 'read_file', { path: 'shared/library.bib' })).text).toContain('@book{b,}');
     const list = (await run(p, 'list_files')).text;
-    expect(list).toContain('\nnotes.txt (a link out of the project, cannot be read)\n');
-    expect(list).toContain('away/notes.tex (a link out of the project, cannot be read)');
+    expect(list).toContain('\nnotes.txt (a link the side bar does not follow)\n');
+    expect(list).toContain('away/notes.tex (a link the side bar does not follow)');
     expect(list).toContain('shared/library.bib (10 bytes, bib)');
     expect(list).not.toContain('SECRET');
   });
@@ -664,10 +713,12 @@ describe('a name stored in the other Unicode form', () => {
 describe('a long text', () => {
   it('is searched in time that grows with its length only', async () => {
     const p = project({ 'long.tex': 'a'.repeat(2 * 1024 * 1024) });
-    for (const old of [`b${'a'.repeat(100_000)}`, `${'a'.repeat(100_000)}b`, 'a'.repeat(100_001)]) {
+    // (the last took indexOf most of a minute, the others it finds quickly or not at all)
+    for (const old of [`b${'a'.repeat(100_000)}`, `${'a'.repeat(100_000)}b`, 'a'.repeat(100_001), `${'a'.repeat(50_000)}b${'a'.repeat(50_000)}`]) {
       const from = performance.now();
       expect(refused(await edit(p, old, 'x', 'long.tex'))).toMatch(/^old_text (is not in long\.tex|occurs 1000 times or more)/);
-      expect(performance.now() - from).toBeLessThan(200);
+      // (far above what a busy machine takes, and far below the fault's most of a minute)
+      expect(performance.now() - from).toBeLessThan(2000);
     }
     expect(p.applied).toEqual([]);
   });

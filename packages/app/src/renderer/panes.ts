@@ -224,7 +224,7 @@ export interface EditorPane {
   /** The read-only tabs' keys, in tab order (`close` closes one). */
   readOnlyTabs?(): string[];
   /** Change an open file for the AI side bar, as one undo step (pane.ts `applyEdit`): the first and last line of the new texts, or null if nothing was changed. */
-  applyEdit?(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string }>): { fromLine: number; toLine: number; version?: number } | null;
+  applyEdit?(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null;
   /** Remember the selection of the file on screen under `name`; later edits carry it along. */
   holdPlace?(name: string): { file: FileId; from: number; to: number } | null;
   /** Where a held place is now, what was selected there and who changed that since; null if its file was closed. */

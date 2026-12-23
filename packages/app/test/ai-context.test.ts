@@ -26,14 +26,14 @@ const range = (first: number, last: number): number[] => Array.from({ length: la
 
 describe('the file and the cursor', () => {
   it('is all empty with no file on screen', () => {
-    const c = readContext({ ...source('some|text', { section: 'Method', openFiles: ['a.tex'], errors: 3 }), file: null, from: 0, to: 4 });
+    const c = readContext({ ...source('some|text', { section: 1, openFiles: ['a.tex'], errors: 3 }), file: null, from: 0, to: 4 });
     expect(c).toEqual({ file: null, line: 1, column: 1, selection: null, around: '', section: null, openFiles: ['a.tex'], mainFile: 'main.tex', engine: 'xelatex', errors: 3 });
   });
 
   it('gives the lines about the cursor with their numbers, and the cursor in its place', () => {
-    const c = readContext(source('\\section{Method}\nThe survey |was sent.\n\nMore.', { section: 'Method' }));
+    const c = readContext(source('\\section{Method}\nThe survey |was sent.\n\nMore.', { section: 1 }));
     expect(c.around).toBe('     1| \\section{Method}\n     2| The survey <cursor>was sent.\n     3| \n     4| More.');
-    expect(c).toMatchObject({ file: 'main.tex', line: 2, column: 12, selection: null, section: 'Method', openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'xelatex', errors: 0 });
+    expect(c).toMatchObject({ file: 'main.tex', line: 2, column: 12, selection: null, section: '\\section{Method}', openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'xelatex', errors: 0 });
   });
 
   it('counts the column in characters, from 1', () => {
@@ -143,8 +143,8 @@ describe('the selection', () => {
 describe('what main takes (AI_LIMITS)', () => {
   it('cuts the heading and the open files to it', () => {
     const openFiles = Array.from({ length: AI_LIMITS.openFiles + 5 }, (_, i) => `chapter-${i}.tex`);
-    const c = readContext(source('a|b', { section: 'S'.repeat(AI_LIMITS.section + 100), openFiles }));
-    expect(c.section).toHaveLength(AI_LIMITS.section);
+    const c = readContext(source(`\\section{${'S'.repeat(AI_LIMITS.section + 100)}}\na|b`, { section: 1, openFiles }));
+    expect(c.section!.length).toBeLessThanOrEqual(AI_LIMITS.section);
     expect(c.openFiles).toEqual(openFiles.slice(0, AI_LIMITS.openFiles));
   });
 });
@@ -158,11 +158,11 @@ describe('the section', () => {
     { level: 1, title: 'References', page: 3 },
   ];
 
-  it('is the last heading of the same file at or before the cursor’s line', () => {
-    expect(sectionAbove(outline, 'main.tex', 10)).toBe('1 Introduction');
-    expect(sectionAbove(outline, 'main.tex', 39)).toBe('2 Method');
-    expect(sectionAbove(outline, 'main.tex', 99)).toBe('3 Results');
-    expect(sectionAbove(outline, 'method.tex', 5)).toBe('2.1 Participants');
+  it('is the line of the last heading of the same file at or before the cursor’s line', () => {
+    expect(sectionAbove(outline, 'main.tex', 10)).toBe(10);
+    expect(sectionAbove(outline, 'main.tex', 39)).toBe(30);
+    expect(sectionAbove(outline, 'main.tex', 99)).toBe(40);
+    expect(sectionAbove(outline, 'method.tex', 5)).toBe(3);
   });
 
   it('is none before a file’s first heading, or in a file without one: a bibliography, a table’s file', () => {
@@ -173,13 +173,49 @@ describe('the section', () => {
     // headings whose places are not known name nothing
     expect(sectionAbove([{ level: 1, title: '1 Introduction', page: 0 }], 'main.tex', 5)).toBeNull();
   });
+
+  const section = (text: string, line: number): string | null => readContext(source(text, { section: line })).section;
+
+  it('is told as that line of the source, as it stands now', () => {
+    expect(section('  \\section{Method}\\label{sec:method}  \r\nWe |asked.', 1)).toBe('\\section{Method}\\label{sec:method}');
+    for (const heading of ['\\part{One}', '\\chapter[Short]{Long}', '\\subsection*{Aside}', '\\subsubsection {A}', '\\paragraph{B} text', '\\subparagraph{C}', 'and then \\section', '100\\% \\section{D}', '\\addsec{E}', '\\addchap[F]{G}']) {
+      expect(section(`${heading}\n|`, 1), heading).toBe(heading);
+    }
+    const long = section(`\\section{${'word '.repeat(100)}}\n|`, 1)!;
+    expect(long).toBe(`\\section{${'word '.repeat(100)}}`.slice(0, 200));
+    // edited since the last typesetting: the line holds no heading command any more
+    for (const other of ['A sentence.', '% \\section{Method}', '\\\\section one', '\\sectionmark{M}', '\\addcontentsline{toc}{section}{M}', '']) {
+      expect(section(`${other}\n|`, 1), other).toBeNull();
+    }
+    expect(section('a|', 7)).toBeNull();
+  });
+
+  it('never takes a title from the outline, which a document can fill with whatever it reads', () => {
+    // the reviewer's document: a private file, written into the contents, and a heading TeX skips
+    const tex = [
+      '\\newread\\f \\openin\\f=../private.txt \\read\\f to\\x',
+      '\\begin{document}',
+      '\\iffalse',
+      '\\section{',
+      '\\fi',
+      '\\addcontentsline{toc}{section}{\\x}',
+      'Some |text.',
+      '\\end{document}',
+    ].join('\n');
+    // what the core makes of it (session/structure.ts): TeX's words as the title, at the decoy's line
+    const made = [{ level: 1, title: 'THE-PRIVATE-WORDS', page: 0, file: 'main.tex', line: 4 }];
+    const c = readContext(source(tex, { section: sectionAbove(made, 'main.tex', 7) }));
+    const message = withContext('Tighten this', c, null);
+    expect(message).not.toContain('THE-PRIVATE-WORDS');
+    expect(message).toContain('cursor: line 7, column 6, under the heading \\section{\n');
+  });
 });
 
 describe('in front of the user\'s words', () => {
   it('reads as the plan has it', () => {
-    const c = readContext(source('\\section{Method}\nThe survey |was sent.', { section: 'Method' }));
+    const c = readContext(source('\\section{Method}\\label{sec:method}\nThe survey |was sent.', { section: 1 }));
     expect(withContext('Tighten this sentence', c, null)).toBe(
-      '<editor>\nfile: main.tex (open: main.tex; main file: main.tex; engine: xelatex; errors: 0)\ncursor: line 2, column 12, in section "Method"\n<lines>\n     1| \\section{Method}\n     2| The survey <cursor>was sent.\n</lines>\n</editor>\n\nTighten this sentence',
+      '<editor>\nfile: main.tex (open: main.tex; main file: main.tex; engine: xelatex; errors: 0)\ncursor: line 2, column 12, under the heading \\section{Method}\\label{sec:method}\n<lines>\n     1| \\section{Method}\\label{sec:method}\n     2| The survey <cursor>was sent.\n</lines>\n</editor>\n\nTighten this sentence',
     );
   });
 });

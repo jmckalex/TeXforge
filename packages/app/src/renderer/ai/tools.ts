@@ -9,6 +9,7 @@
  * can try again. Without the DOM, so that unit tests load it.
  */
 
+import { reworded } from '@texforge/editor';
 import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import type { FileEntry, FileKind } from '../../shared/api.ts';
@@ -282,7 +283,7 @@ async function readFile(host: ToolHost, args: Record<string, unknown>): Promise<
   if (typeof entry === 'string') return refuse(entry);
   const path = entry.path;
   // a link may be anything on the disk under a harmless name; a bibliography kept in one place for all papers is common
-  if (outOfProject(entry)) return refuse(`${path} is a link that leads out of the project, so the side bar does not read it; tell the user.`);
+  if (notFollowed(entry)) return refuse(`${path} is a link to a file outside the project or to a hidden one, so the side bar does not read it; tell the user.`);
   if (!TEXT_KINDS.has(entry.kind)) return refuse(`${path} is not a text file, so it cannot be read; read a .tex, .bib or text file instead.`);
   const text = await textOf(host, openAs(host, path));
   if (text === null) return refuse(unreadable(path));
@@ -300,13 +301,13 @@ async function readFile(host: ToolHost, args: Record<string, unknown>): Promise<
   return { ok: true, text: out.join('\n') };
 }
 
-/** A link out of the project whose file the model may not have. */
-const outOfProject = (f: FileEntry): boolean => f.outside !== undefined && f.outside !== 'bib';
+/** A link out of the project or to a hidden file of it, whose file the model may not have. */
+const notFollowed = (f: FileEntry): boolean => f.outside !== undefined && f.outside !== 'bib';
 
 function listFiles(host: ToolHost): AiToolResult {
   const files = host.files();
   if (files.length === 0) return { ok: true, text: 'The project has no files.' };
-  const rows = files.slice(0, LISTED_FILES).map((f) => (outOfProject(f) ? `${f.path} (a link out of the project, cannot be read)` : `${f.path} (${f.size} bytes, ${f.kind})`));
+  const rows = files.slice(0, LISTED_FILES).map((f) => (notFollowed(f) ? `${f.path} (a link the side bar does not follow)` : `${f.path} (${f.size} bytes, ${f.kind})`));
   if (files.length > LISTED_FILES) rows.push(`${files.length - LISTED_FILES} more files are not listed; ask the user for the path of one you miss.`);
   return { ok: true, text: rows.join('\n') };
 }
@@ -395,18 +396,31 @@ function placeOfOld(path: string, text: string, oldText: string, newText: string
 }
 
 /**
+ * How a text begins that belongs to the word before it: with a closing mark, bracket or quote,
+ * and not with what only begins like one (`.5`, `'quoted'`, `!`` for ¡).
+ */
+const CLINGS = /^(?:[,;:!?)\]}’”、。，．；：！？）］｝」』】〉》](?!`)|\.(?![\p{L}\p{N}])|['"](?![\p{L}\p{N}])|\\\})/u;
+/** A comment on a line: a `%` that no backslash escapes. */
+const COMMENT = /(?<!\\)(?:\\\\)*%/;
+
+/**
  * `insert`, which replaces the selection `was`, with at each end at least the white space the
  * selection had there: a triple click selects the line break too, and a model ends no text with
- * one, so that two paragraphs would run together. An empty text stays empty.
+ * one, so that two paragraphs would run together. But nothing is put in front of a text that
+ * belongs to the word before it, unless the selection began with a blank line, or with a line
+ * break behind a comment, which would swallow the text. `line`: what stands before the selection
+ * on its line. An empty text stays empty.
  */
-function spaced(was: string, insert: string): string {
+function spaced(was: string, insert: string, line: string): string {
   if (insert === '') return '';
   const lead = (s: string): string => s.slice(0, s.length - s.trimStart().length);
   const trail = (s: string): string => s.slice(s.trimEnd().length);
   const breaks = (s: string): number => s.split('\n').length - 1;
   // the selection's own, where the text has fewer line breaks there, or nothing where it had some
   const kept = (had: string, has: string): string => (breaks(has) < breaks(had) || (has === '' && had !== '') ? had : has);
-  const started = kept(lead(was), lead(insert)) + insert.slice(lead(insert).length);
+  const front = lead(was);
+  const clings = CLINGS.test(insert) && (breaks(front) === 0 || (breaks(front) === 1 && !COMMENT.test(line)));
+  const started = clings ? insert : kept(front, lead(insert)) + insert.slice(lead(insert).length);
   return started.slice(0, started.length - trail(started).length) + kept(trail(was), trail(started));
 }
 
@@ -433,7 +447,8 @@ async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<
   if (text === null) return refuse(unreadable(path));
   const at = placeOfOld(path, text, oldText, newText);
   if (typeof at === 'string') return refuse(at);
-  const lines = host.editor.applyEdit(path, changesOf(at, oldText, newText));
+  const [before, after] = [text.slice(Math.max(0, at - 2), at), text.slice(at + oldText.length, at + oldText.length + 3)];
+  const lines = host.editor.applyEdit(path, changesOf(at, oldText, newText, before, after));
   if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and retry.`);
   return edited(host, path, lines, 'Edited');
 }
@@ -455,12 +470,15 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   // what was selected is replaced only as it was. Broken up by an edit of the model's own, the
   // model reads and goes on; typed over, it is the user's now (and not sent on to edit_file,
   // which could write over the new words)
-  if (at.selected !== '' && replaced !== at.selected)
+  if (at.selected !== '' && reworded(at.selected, replaced))
     return refuse(at.changedBy === 'own' ? 'Your own edit has changed the selected text since, so read those lines again and use edit_file.' : 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
   // the cursor stood in words an edit of the model's replaced: its place in them is not known
   if (at.selected === '' && at.changedBy === 'own') return refuse('Your own edit has changed the text at the cursor since, so read those lines again and use edit_file.');
-  const insert = at.from === at.to ? given : spaced(replaced, given);
-  if (replaced === insert) return refuse(insert === '' ? 'text is empty, so give the text to insert.' : 'That text is already there, so go on without inserting it.');
+  const insert = at.from === at.to ? given : spaced(replaced, given, text.slice(text.lastIndexOf('\n', at.from - 1) + 1, at.from));
+  if (replaced === insert) {
+    if (insert === '') return refuse('text is empty, so give the text to insert.');
+    return refuse(given === replaced ? 'That text is already there, so go on without inserting it.' : 'Only the white space at the ends of the selection differs, and insert_at_cursor keeps that, so use edit_file to change it.');
+  }
   if (at.from !== at.to && repeatsAround(text, at.from, at.to, insert)) return refuse('The new text repeats what stands around the selection, so give only what replaces the selected text.');
   const program = addsProgram(path, text, text.slice(0, at.from) + insert + text.slice(at.to));
   if (program !== null) return refuse(program);
