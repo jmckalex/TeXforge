@@ -38,7 +38,7 @@ TeXforge never offers a Claude login and never reads or stores a Claude token: y
 
 Above the input, the side bar says what your message will be about: the file and the line, or what is selected. Type, and press Return; Shift-Return starts a new line. “Here” and “this” mean the selection, or the place of the cursor if nothing is selected: select a sentence and ask for it to be shorter, or put the cursor after a paragraph and ask for the next one.
 
-The answer says what the model read and changed, with **Show** beside each edit to go to it. An edit goes into the editor as if you had typed it, and the pages follow: one [[Edit → Undo]] takes back one edit. It is saved when you save the file, or by autosave if you use it.
+The answer says what the model read and changed, with **Show** beside each edit to go to it. An edit goes into the editor as if you had typed it, and the pages follow: one [[Edit → Undo]] takes back one edit. While the input is empty, the keys of [[Edit → Undo]] and [[Edit → Redo]] work from the side bar too; if the last edit was made in a file that is not on screen, the first press only shows that file. It is saved when you save the file, or by autosave if you use it.
 
 **Stop**, or Escape, ends an answer, and nothing more is changed. Escape otherwise takes you back to the editor. **New Conversation** starts afresh. Conversations are not kept: they are gone when you close the window or open another project.
 

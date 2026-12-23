@@ -20,7 +20,11 @@ export interface KeyStore {
   set(address: string, key: string): void; // '' as the key removes it
 }
 
-export function createKeyStore(o: { file: string; headless: boolean; safeStorage: Pick<Electron.SafeStorage, 'isEncryptionAvailable' | 'encryptString' | 'decryptString'> }): KeyStore {
+export function createKeyStore(o: {
+  file: string;
+  headless: boolean;
+  safeStorage: Pick<Electron.SafeStorage, 'isEncryptionAvailable' | 'encryptString' | 'decryptString'> & Partial<Pick<Electron.SafeStorage, 'getSelectedStorageBackend'>>;
+}): KeyStore {
   if (o.headless) {
     const kept = new Map<string, string>();
     return {
@@ -93,7 +97,10 @@ export function createKeyStore(o: { file: string; headless: boolean; safeStorage
         if (keys.delete(address)) write(keys, 'TeXforge could not remove the key.');
         return;
       }
-      if (!o.safeStorage.isEncryptionAvailable()) throw new AiError('TeXforge cannot save the key, because this system offers no way to encrypt it.');
+      // Linux without a keyring: safeStorage then encrypts with a password that is in every copy of it
+      if (!o.safeStorage.isEncryptionAvailable() || o.safeStorage.getSelectedStorageBackend?.() === 'basic_text') {
+        throw new AiError('TeXforge cannot save the key, because this system offers no way to encrypt it.');
+      }
       let sealed: string;
       try {
         sealed = o.safeStorage.encryptString(key).toString('base64');

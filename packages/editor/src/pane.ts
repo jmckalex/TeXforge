@@ -11,7 +11,7 @@
 
 import { openSearchPanel } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
-import { isolateHistory } from '@codemirror/commands';
+import { isolateHistory, redo, undo } from '@codemirror/commands';
 import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { Definition, Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
@@ -40,6 +40,7 @@ import { EditorAssist, type AssistApi, type PackageAdded } from './assist/index.
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
 import { insertSnippet, snippetConfig, type SnippetConfig } from './snippets/editor.ts';
 import { SnippetLibrary, type Snippet } from './snippets/library.ts';
+import { inOneStep } from './snippets/one-step.ts';
 import { labelBlock, labelOffset, referencePreviewCompartment, referencePreviews, referencePreviewSource, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
 import { commandDefinitionSource, commandHovers } from './assist/engine-names.ts';
 import { detailsOf, rowOf, type PackedBib } from './assist/bib.ts';
@@ -1158,12 +1159,13 @@ export class TexEditorPane {
    * The side bar's change of an open file, on screen or not: one undo step of that file, sent to
    * the session like any edit, with a user event that is not typing (the hard wrap refills
    * nothing). `expect` is the text at from..to now. The lines the new text takes, which are
-   * tinted for a while; null if the file is not open or its text there is not `expect`.
+   * tinted for a while; null if the file is not open, its text there is not `expect`, or a group
+   * of steps is open in it (a macro's, a script's), which the change would join.
    */
   applyEdit(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null {
     this.#stash();
     const e = this.#entries.get(file);
-    if (!e) return null;
+    if (!e || inOneStep(e.state)) return null;
     const { from, to, expect } = edit;
     if (from < 0 || from > to || to > e.state.doc.length || e.state.doc.sliceString(from, to) !== expect) return null;
     // the editor's line ends, so that the new text is as long as it says
@@ -1210,14 +1212,32 @@ export class TexEditorPane {
     return { file, from, to };
   }
 
-  /** Where a held place is now; null if its file was closed (or newer places have taken its turn). */
-  heldPlace(name: string): { file: FileId; from: number; to: number } | null {
+  /** Where a held place is now, and what was selected there ('' for a cursor); null if its file was closed (or newer places have taken its turn). */
+  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string } | null {
     this.#stash();
     for (const [file, e] of this.#entries) {
       const at = aiPlaceIn(e.state, name);
-      if (at) return { file, from: at.from, to: at.to };
+      if (at) return { file, ...at };
     }
     return null;
+  }
+
+  /**
+   * What keeps the side bar from changing a file now: an input method composing in it, on screen
+   * (a change of its line would break the syllable), or a group of steps held open (a macro's, a
+   * script's: a change would join its undo step). Null if nothing does.
+   */
+  busyWith(file: FileId): 'composing' | 'command' | null {
+    const shown = file === this.#active ? this.#view : null;
+    if (shown?.compositionStarted) return 'composing';
+    const state = shown?.state ?? this.#entries.get(file)?.state;
+    return state && inOneStep(state) ? 'command' : null;
+  }
+
+  /** ⌘Z or ⇧⌘Z passed on from elsewhere in the window (the side bar): as with the keyboard in the editor. */
+  undoOrRedo(step: 'undo' | 'redo'): boolean {
+    const view = this.view;
+    return view !== null && (step === 'undo' ? undo : redo)(view);
   }
 
   /**

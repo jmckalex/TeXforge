@@ -2,8 +2,15 @@ import type { AiBackendId, AiState, AiToolName, AiToolResult } from '../../share
 
 export interface AiTurn {
   conversation: string;
-  /** The user's words with the editor's state in front (prompt.ts). */
+  /** The user's words with the editor's state, and the style's rules, in front (prompt.ts). */
   text: string;
+  /** Whether the APA 7th rules go with this message. */
+  style: 'apa7' | null;
+  /**
+   * The words of the conversation before this message, as an <earlier> block ('' if there are
+   * none): for a model that has not heard them.
+   */
+  earlier: string;
   /** The model's ID, or '' for the backend's own choice. */
   model: string;
   signal: AbortSignal;

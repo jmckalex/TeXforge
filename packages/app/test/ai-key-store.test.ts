@@ -121,6 +121,16 @@ describe('keys on disk', () => {
     expect(keys.has(THERE)).toBe(false);
   });
 
+  test('on Linux without a keyring safeStorage only seems to encrypt (basic_text): no key is saved', async () => {
+    const without = { ...fakeSafeStorage(), getSelectedStorageBackend: () => 'basic_text' as const };
+    expect(thrown(() => createKeyStore({ file, headless: false, safeStorage: without }).set(HERE, KEY))).toBe('TeXforge cannot save the key, because this system offers no way to encrypt it.');
+    expect(without.encryptString).not.toHaveBeenCalled();
+    await expect(readFile(file, 'utf8')).rejects.toThrow(/ENOENT/);
+    const kept = createKeyStore({ file, headless: false, safeStorage: { ...fakeSafeStorage(), getSelectedStorageBackend: () => 'gnome_libsecret' as const } });
+    kept.set(HERE, KEY);
+    expect(kept.get(HERE)).toBe(KEY);
+  });
+
   test('a key the system will not encrypt or decrypt: one sentence, without the key or the system’s words', async () => {
     const s = fakeSafeStorage();
     s.encryptString.mockImplementationOnce((text) => {

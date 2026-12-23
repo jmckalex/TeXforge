@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { withContext } from '../src/main/ai/prompt.ts';
-import { readContext, type ContextSource } from '../src/renderer/ai/context.ts';
+import { readContext, sectionAbove, type ContextSource } from '../src/renderer/ai/context.ts';
 import { AI_LIMITS } from '../src/shared/ai-api.ts';
 
 /** A source with `main.tex` on screen; `|` marks the cursor. */
@@ -146,6 +146,32 @@ describe('what main takes (AI_LIMITS)', () => {
     const c = readContext(source('a|b', { section: 'S'.repeat(AI_LIMITS.section + 100), openFiles }));
     expect(c.section).toHaveLength(AI_LIMITS.section);
     expect(c.openFiles).toEqual(openFiles.slice(0, AI_LIMITS.openFiles));
+  });
+});
+
+describe('the section', () => {
+  const outline = [
+    { level: 1, title: '1  Introduction', page: 0, file: 'main.tex', line: 10 },
+    { level: 1, title: '2 Method', page: 1, file: 'main.tex', line: 30 },
+    { level: 2, title: '2.1 Participants', page: 1, file: 'method.tex', line: 3 },
+    { level: 1, title: '3 Results', page: 2, file: 'main.tex', line: 40 },
+    { level: 1, title: 'References', page: 3 },
+  ];
+
+  it('is the last heading of the same file at or before the cursor’s line', () => {
+    expect(sectionAbove(outline, 'main.tex', 10)).toBe('1 Introduction');
+    expect(sectionAbove(outline, 'main.tex', 39)).toBe('2 Method');
+    expect(sectionAbove(outline, 'main.tex', 99)).toBe('3 Results');
+    expect(sectionAbove(outline, 'method.tex', 5)).toBe('2.1 Participants');
+  });
+
+  it('is none before a file’s first heading, or in a file without one: a bibliography, a table’s file', () => {
+    expect(sectionAbove(outline, 'main.tex', 9)).toBeNull();
+    expect(sectionAbove(outline, 'method.tex', 2)).toBeNull();
+    expect(sectionAbove(outline, 'refs.bib', 100)).toBeNull();
+    expect(sectionAbove(outline, 'tables/means.tex', 100)).toBeNull();
+    // headings whose places are not known name nothing
+    expect(sectionAbove([{ level: 1, title: '1 Introduction', page: 0 }], 'main.tex', 5)).toBeNull();
   });
 });
 

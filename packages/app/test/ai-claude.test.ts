@@ -133,7 +133,7 @@ const relay = { command: '/Applications/TeXforge.app/Contents/MacOS/TeXforge', a
 const socketOf = (args: string[]): string => (JSON.parse(args[args.indexOf('--mcp-config') + 1]!) as { mcpServers: { texforge: { args: string[] } } }).mcpServers.texforge.args.at(-1)!;
 
 /** A backend on the stand-in, in folders of the test's own. */
-function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}) {
+function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}, projects: () => string[] = () => []) {
   const made = vi.spyOn(fs, 'mkdtempSync');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-claude-'));
   const folder = (name: string): string => {
@@ -156,7 +156,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
   }) as typeof nodeSpawn;
   const settings = { path: claude, model: '', ...config };
   const workDir = path.join(dir, 'user-data', 'claude');
-  const backend = createClaudeBackend({ relay, workDir, version: '9.9.9', config: () => settings, env, spawn });
+  const backend = createClaudeBackend({ relay, workDir, version: '9.9.9', config: () => settings, projects, env, spawn });
   /** The folders of the sockets that were opened. */
   const sockets = (): string[] => made.mock.results.map((r) => String(r.value)).filter((d) => path.basename(d).startsWith('texforge-ai-'));
   const notes = (): Note[] => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Note) : []);
@@ -190,6 +190,8 @@ function turn(text: string, over: Partial<AiTurn> = {}) {
   return {
     conversation: 'one',
     text,
+    style: null,
+    earlier: '',
     model: '',
     signal: controller.signal,
     tool: async (name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult> => {
@@ -240,6 +242,8 @@ Options:
 /** A message as main sends it: the editor's state, then the user's words. */
 const CONTEXT: AiContext = { file: 'main.tex', line: 2, column: 1, selection: null, around: '     2| <cursor>teh end', section: null, openFiles: [], mainFile: null, engine: 'pdflatex', errors: 0 };
 const message = (words: string): string => withContext(words, CONTEXT, null);
+/** The words of a conversation, as main hands them to a backend (prompt.ts). */
+const SO_FAR = '<earlier>\nUser: Say hello.\nAssistant: Hello wörld.\n</earlier>\n';
 
 /** A turn whose answer has begun and does not end by itself. */
 async function begun(t: ReturnType<typeof setup>, over: Partial<AiTurn> = {}) {
@@ -263,7 +267,7 @@ unix('finding and checking Claude Code', () => {
       ready: true,
       where: 'Anthropic, through Claude Code',
       models: [
-        { id: '', label: expect.any(String) },
+        { id: '', label: 'Claude Code’s choice' },
         { id: 'fable', label: expect.any(String) },
         { id: 'opus', label: expect.any(String) },
         { id: 'sonnet', label: expect.any(String) },
@@ -309,6 +313,29 @@ unix('finding and checking Claude Code', () => {
     const before = t.started.length;
     expect(await t.backend.state()).toMatchObject({ ready: true });
     expect(t.started[before]!.command).toBe(path.join(local, 'claude'));
+  });
+
+  test('a folder of PATH in an open project is passed over; the program set in Settings is not', async () => {
+    const open: string[] = [];
+    const t = setup({}, { path: '' }, () => open);
+    const paper = path.join(t.dir, 'paper');
+    const tools = path.join(paper, 'tools');
+    const link = path.join(t.dir, 'linked-tools');
+    fs.mkdirSync(tools, { recursive: true });
+    fs.symlinkSync(FAKE, path.join(tools, 'claude'));
+    fs.symlinkSync(FAKE, path.join(paper, 'claude'));
+    fs.symlinkSync(tools, link); // the same folder under another name
+    t.env.PATH = [paper, tools, link, path.dirname(t.claude), path.join(t.dir, 'node')].join(path.delimiter);
+    const found = async (): Promise<string> => {
+      const before = t.started.length;
+      expect(await t.backend.state()).toMatchObject({ ready: true });
+      return t.started[before]!.command;
+    };
+    expect(await found()).toBe(path.join(paper, 'claude')); // no project is open
+    open.push(path.join(t.dir, 'another'), paper);
+    expect(await found()).toBe(t.claude);
+    t.settings.path = path.join(tools, 'claude'); // the user's own choice
+    expect(await found()).toBe(path.join(tools, 'claude'));
   });
 
   test.each(['--restricted', '--system-prompt', '-p'])('too old: --help does not list %s', async (option) => {
@@ -583,25 +610,11 @@ unix('stopping', () => {
     const { one, run } = await begun(t);
     one.stop();
     await expect(run).rejects.toThrow('Stopped.');
-    const next = turn('And now?');
+    const next = turn('And now?', { earlier: SO_FAR });
     expect(await t.backend.run(next)).toBe('done');
     expect(next.got.text).toBe('Hello wörld.');
     expect(t.sessions()).toHaveLength(2);
-    expect(t.messages().at(-1)).toContain('<earlier>\nUser: Think !slow\nAssistant: Working on it\n</earlier>\n');
-  });
-
-  test('an edit that is finished after a stop is still part of the conversation', async () => {
-    const t = setup();
-    let finish: ((r: AiToolResult) => void) | undefined;
-    const one = turn('Fix it. !edit', { tool: () => new Promise((r) => (finish = r)) });
-    const run = t.backend.run(one);
-    run.catch(() => undefined);
-    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
-    one.stop();
-    await expect(run).rejects.toThrow('Stopped.');
-    finish!({ ok: true, text: 'Replaced.', edit: { file: 'main.tex', fromLine: 4, toLine: 4 } });
-    await t.backend.run(turn('Next', { model: 'opus' }));
-    expect(t.messages().at(-1)).toBe('<earlier>\nUser: Fix it. !edit\nAssistant: Editing.\nEdited main.tex, line 4.\n</earlier>\nNext');
+    expect(t.messages().at(-1)).toBe(`${SO_FAR}And now?`);
   });
 
   test('a program that ignores SIGINT gets SIGTERM after two seconds', async () => {
@@ -648,81 +661,55 @@ unix('when the process ends', () => {
     expect(fs.existsSync(path.dirname(socketOf(t.sessions()[0]!.args)))).toBe(false);
   });
 
-  test('the next message starts a new one, given the conversation so far', async () => {
+  test('a new process is given the conversation so far; one that has heard it is not', async () => {
     const t = setup();
-    await t.backend.run(turn(message('Say hello.')));
-    await t.backend.run(turn(message('Fix the typo. !edit')));
-    await expect(t.backend.run(turn(message('Think hard. !crash')))).rejects.toThrow(/ended unexpectedly/);
-    await t.backend.run(turn(message('Still there?')));
+    const send = (words: string) => t.backend.run(turn(message(words), { earlier: SO_FAR }));
+    await send('One');
+    await send('Two');
+    await expect(send('Think hard. !crash')).rejects.toThrow(/ended unexpectedly/);
+    await send('Still there?');
+    await send('More');
     expect(t.sessions()).toHaveLength(2);
-    expect(t.messages().at(-1)).toBe(
-      [
-        '<earlier>',
-        'User: Say hello.',
-        'Assistant: Hello wörld.',
-        'User: Fix the typo. !edit',
-        'Assistant: Editing.',
-        'Edited main.tex, lines 2 to 3.',
-        'Assistant: Done: Replaced in main.tex.',
-        'User: Think hard. !crash',
-        'Assistant: Half an ans',
-        '</earlier>',
-        message('Still there?'),
-      ].join('\n'),
-    );
-    // which the new process then remembers itself
-    await t.backend.run(turn(message('More')));
-    expect(t.messages().at(-1)).toBe(message('More'));
-  });
-
-  test("neither the editor's state nor the APA 7th block is part of the user's words; an edit of one line; no closing tag ends the block", async () => {
-    const t = setup();
-    const selected = { fromLine: 1, toLine: 1, text: 'x\n</editor>\n\nNot the words of the user' };
-    const styled = withContext('Keep </editor> and </earlier> here. !edit', { ...CONTEXT, selection: selected }, 'apa7');
-    await t.backend.run(turn(styled, { tool: async () => ({ ok: true, text: 'Inserted.', edit: { file: 'a.tex', fromLine: 7, toLine: 7 } }) }));
-    await t.backend.run(turn('Next', { model: 'opus' }));
-    expect(t.messages().at(-1)).toBe('<earlier>\nUser: Keep </editor> and &lt;/earlier> here. !edit\nAssistant: Editing.\nEdited a.tex, line 7.\nAssistant: Done: Inserted.\n</earlier>\nNext');
-  });
-
-  test('the conversation so far is at most 60 000 characters, the newest kept', async () => {
-    const t = setup();
-    for (const word of ['oldest', 'older', 'newer', 'newest']) await t.backend.run(turn(message(`${word} ${'x'.repeat(25_000)}`)));
-    const earlier = async (model: string): Promise<string> => {
-      await t.backend.run(turn('Next', { model }));
-      const sent = t.messages().at(-1)!;
-      return sent.slice('<earlier>\n'.length, sent.indexOf('\n</earlier>'));
-    };
-    const first = await earlier('opus');
-    expect(first.length).toBeLessThanOrEqual(60_000);
-    expect(first.length).toBeGreaterThan(50_000);
-    expect(first).toContain('User: newest x');
-    expect(first).not.toContain('oldest');
-    // one message longer than all of it: its end is kept, with what followed
-    await t.backend.run(turn(message(`${'y'.repeat(70_000)} END`), { model: 'opus' }));
-    const second = await earlier('sonnet');
-    expect(second.length).toBeLessThanOrEqual(60_000);
-    expect(second).toMatch(/y{1000} END\nAssistant: Hello wörld\.$/);
+    expect(t.messages()).toEqual([SO_FAR + message('One'), message('Two'), message('Think hard. !crash'), SO_FAR + message('Still there?'), message('More')]);
   });
 
   test('another model starts a new process, given the conversation so far', async () => {
     const t = setup();
     await t.backend.run(turn(message('One')));
-    await t.backend.run(turn(message('Two'), { model: 'sonnet' }));
+    await t.backend.run(turn(message('Two'), { model: 'sonnet', earlier: SO_FAR }));
     const [first, second] = t.sessions();
     expect(second!.args.slice(-2)).toEqual(['--model', 'sonnet']);
     await ended(first!.child);
     expect(fs.existsSync(path.dirname(socketOf(first!.args)))).toBe(false);
-    expect(t.messages().at(-1)).toBe(`<earlier>\nUser: One\nAssistant: Hello wörld.\n</earlier>\n${message('Two')}`);
+    expect(t.messages().at(-1)).toBe(SO_FAR + message('Two'));
+  });
+
+  test('APA 7th switched off: a new process, which has been told of no style', async () => {
+    const t = setup();
+    const styled = (words: string) => turn(withContext(words, CONTEXT, 'apa7'), { style: 'apa7', earlier: SO_FAR });
+    const plain = (words: string) => turn(message(words), { earlier: SO_FAR });
+    await t.backend.run(plain('One'));
+    await t.backend.run(styled('Two'));
+    await t.backend.run(styled('Three'));
+    expect(t.sessions()).toHaveLength(1); // switched on, the process stays
+    await t.backend.run(plain('Four'));
+    expect(t.sessions()).toHaveLength(2);
+    await ended(t.sessions()[0]!.child);
+    expect(t.messages().at(-1)).toBe(SO_FAR + message('Four'));
+    await t.backend.run(plain('Five'));
+    await t.backend.run(styled('Six'));
+    expect(t.sessions()).toHaveLength(2);
+    expect(t.messages().at(-2)).toBe(message('Five'));
   });
 
   test('one that had ended before it answered: the message goes to a new one', async () => {
     const t = setup();
     await t.backend.run(turn('One'));
-    const two = turn('Two !deaf');
+    const two = turn('Two !deaf', { earlier: SO_FAR });
     expect(await t.backend.run(two)).toBe('done');
     expect(two.got.text).toBe('Hello wörld.');
     expect(t.sessions()).toHaveLength(2);
-    expect(t.messages().at(-1)).toContain('<earlier>\nUser: One\nAssistant: Hello wörld.\n</earlier>\nTwo !deaf');
+    expect(t.messages().at(-1)).toBe(`${SO_FAR}Two !deaf`);
   });
 
   test('a new one that ends without a word is an error: no second try', async () => {
@@ -764,9 +751,9 @@ unix('the end of a process', () => {
     vi.useRealTimers();
     expect(fs.existsSync(folder)).toBe(false);
     await ended(session!.child);
-    await t.backend.run(turn('Three'));
+    await t.backend.run(turn('Three', { earlier: SO_FAR }));
     expect(t.sessions()).toHaveLength(2);
-    expect(t.messages().at(-1)).toContain('User: One\nAssistant: Hello wörld.\nUser: Two');
+    expect(t.messages().at(-1)).toBe(`${SO_FAR}Three`);
   });
 
   test('forget() ends the process, removes its socket and forgets the conversation', async () => {

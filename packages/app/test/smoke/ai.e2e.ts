@@ -89,6 +89,8 @@ class ModelServer {
   readonly requests: Asked[] = [];
   /** What the next requests for an answer get, in order. */
   readonly replies: Reply[] = [];
+  /** An origin every request is sent on to (302), when set. */
+  redirect: string | null = null;
   models: Array<{ id: string; loaded: boolean }> = [
     { id: 'tiny-chat', loaded: true },
     { id: 'big-chat', loaded: false },
@@ -127,6 +129,11 @@ class ModelServer {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(value));
     };
+    if (this.redirect) {
+      res.writeHead(302, { location: `${this.redirect}${req.url}` });
+      res.end();
+      return;
+    }
     if (req.url === '/v1/models') return json(200, { data: this.models.map((m) => ({ id: m.id })) });
     if (req.url === '/v1/models/status') return json(200, { models: this.models.map((m) => ({ id: m.id, loaded: m.loaded, model_type: 'llm' })) });
     if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not here' } });
@@ -256,6 +263,12 @@ async function undo(a: App): Promise<void> {
   await a.page.keyboard.press('ControlOrMeta+z');
 }
 
+/** Undo until the source is as it was at the start. */
+async function undoAll(a: App): Promise<void> {
+  for (let i = 0; i < 8 && (await text(a)) !== MAIN; i++) await undo(a);
+  assert.equal(await text(a), MAIN);
+}
+
 // ---------------------------------------------------------------- the checks
 
 describe('the AI side bar', { skip: PICTURES !== '' }, () => {
@@ -276,6 +289,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await mkdir(proj);
     await mkdir(other);
     await writeFile(main, MAIN);
+    await writeFile(path.join(proj, 'notes.tex'), 'Notes on teh survey.\n');
     await writeFile(path.join(other, 'main.tex'), MAIN);
     tempBefore = new Set(await readdir(os.tmpdir()));
     a = await launch(userData, settings());
@@ -335,7 +349,8 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await app.page.getByTestId('ai-model').click();
     const rows = app.page.getByTestId('ai-menu-model');
     await waitUntil('the models', async () => (await rows.count()) === 6);
-    assert.deepEqual(await rows.allTextContents(), ['tiny-chatloaded', 'big-chat', "✓Claude Code's choice", 'Fable', 'Opus', 'Sonnet'].map((r) => r.replace('✓', '')));
+    assert.deepEqual(await rows.allTextContents(), ['tiny-chatloaded', 'big-chat', '✓Claude Code’s choice', 'Fable', 'Opus', 'Sonnet'].map((r) => r.replace('✓', '')));
+    assert.deepEqual(await app.page.locator('.ai-menu-title').allTextContents(), ['Model serverOn this Mac', 'Runs the Claude Code program']);
     assert.deepEqual(server.requests.map((r) => r.url).sort(), ['/v1/models', '/v1/models/status']);
     const runs = (await noted()).filter((e) => e['args']).map((e) => (e['args'] as string[]).join(' '));
     assert.deepEqual(runs, ['--help', 'auth status']);
@@ -345,6 +360,27 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     assert.equal(await app.page.getByTestId('ai-menu').count(), 0, 'the menu is closed');
     await waitUntil('the choice saved', async () => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { model: string } }).ai.model === 'tiny-chat');
     assert.match((await app.page.getByTestId('ai-empty').textContent())!, /Ask about the document/);
+  });
+
+  test('a long model name is cut on the button, whose title has all of it; Claude Code’s choice is named so', async () => {
+    const app = a!;
+    const long = 'NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp';
+    const button = app.page.getByTestId('ai-model');
+    const choose = async (row: string): Promise<void> => {
+      await button.click();
+      await app.page.getByTestId('ai-menu-model').filter({ hasText: row }).click();
+      await waitUntil(`the button with ${row}`, async () => (await button.textContent()) === `${row}▾`);
+    };
+    server.models.push({ id: long, loaded: false });
+    try {
+      await choose(long);
+      assert.equal(await button.getAttribute('title'), `Model: ${long}`);
+      assert.ok(await app.page.locator('.ai-model-name').evaluate((el) => el.scrollWidth > el.clientWidth), 'the name is cut');
+      await choose('Claude Code’s choice');
+    } finally {
+      server.models.pop();
+      await choose('tiny-chat');
+    }
   });
 
   test('a message carries the editor’s state, the system prompt and the five tools; APA 7th only when on', async () => {
@@ -364,7 +400,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const asked = first.body.messages[1];
     assert.equal(asked.role, 'user');
     assert.match(asked.content, /^<editor>\nfile: main\.tex \(open: main\.tex; main file: main\.tex; engine: pdflatex; errors: 0\)\ncursor: line 4, column \d+, in section "1 Introduction"\n/);
-    assert.ok(asked.content.includes('selected: line 4\n<selection>\nall members\n</selection>\n'), asked.content);
+    assert.ok(asked.content.includes('selected: only the text in <selection>, in line 4\n<selection>\nall members\n</selection>\n'), asked.content);
     assert.ok(asked.content.includes('     4| The survey was sent to all members<cursor> of teh club.\n'), asked.content);
     assert.ok(asked.content.endsWith('</editor>\n\nIs this clear?'), asked.content);
     assert.ok(!asked.content.includes('<style'));
@@ -404,6 +440,48 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     assert.deepEqual(await readFile(main), bytes);
   });
 
+  test('⌘Z in the side bar takes the edit back, without a click into the editor', async () => {
+    const app = a!;
+    const bytes = await readFile(main);
+    await app.page.getByTestId('ai-new').click();
+    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' }), says('Fixed.'));
+    await say(app, 'Fix the typo.');
+    await answered(app, 'Fixed.');
+    const fixed = MAIN.replace('teh', 'the');
+    assert.equal(await text(app), fixed);
+    assert.equal(await focused(app), 'ai-input');
+
+    await app.page.keyboard.press('ControlOrMeta+z');
+    await waitUntil('undone', async () => (await text(app)) === MAIN);
+    assert.equal(await focused(app), 'ai-input', 'the keyboard stays in the bar');
+    await saved(app, main, MAIN);
+    assert.deepEqual(await readFile(main), bytes);
+    await app.page.keyboard.press('ControlOrMeta+Shift+z');
+    await waitUntil('redone', async () => (await text(app)) === fixed);
+    // with words in the input the key is the input's own
+    await input(app).fill('more');
+    await app.page.keyboard.press('ControlOrMeta+z');
+    await sleep(300);
+    assert.equal(await text(app), fixed);
+    await input(app).fill('');
+    await app.page.keyboard.press('ControlOrMeta+z');
+    await waitUntil('undone again', async () => (await text(app)) === MAIN);
+
+    // an edit in a file that is not on screen: the first press shows it, the next undoes it
+    server.replies.push(calls('edit_file', { path: 'notes.tex', old_text: 'teh', new_text: 'the' }), says('Fixed there too.'));
+    await say(app, 'And in the notes.');
+    await answered(app, 'Fixed there too.');
+    assert.equal(await probe(app.page, (ed) => ed.file()), 'main.tex');
+    await app.page.keyboard.press('ControlOrMeta+z');
+    await waitUntil('notes.tex shown', async () => (await probe(app.page, (ed) => ed.file())) === 'notes.tex');
+    assert.equal(await text(app), 'Notes on the survey.\n', 'nothing is undone yet');
+    assert.equal(await focused(app), 'ai-input');
+    await app.page.keyboard.press('ControlOrMeta+z');
+    await waitUntil('undone there', async () => (await text(app)) === 'Notes on teh survey.\n');
+    await app.page.locator('[data-testid="editor-tab"][data-file="main.tex"]').click();
+    await waitUntil('main.tex again', async () => (await probe(app.page, (ed) => ed.file())) === 'main.tex');
+  });
+
   test('insert_at_cursor goes where the cursor was, although text was typed above it meanwhile', async () => {
     const app = a!;
     await probe(app.page, (ed) => ed.select(ed.pos(8, 10_000)));
@@ -433,11 +511,122 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await waitUntil('the typing undone', async () => (await text(app)) === MAIN);
   });
 
+  test('words typed over the selection while the model works stay as typed', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    await select(app, 4, 'all members');
+    let release = (): void => undefined;
+    const gate = new Promise<void>((done) => (release = done));
+    const count = server.chats.length;
+    server.replies.push(
+      async (res, asked) => {
+        await gate;
+        await calls('insert_at_cursor', { text: 'every member' })(res, asked);
+      },
+      says('Done.'),
+    );
+    await say(app, 'Tighten this.');
+    await waitUntil('the request', () => server.chats.length > count);
+    await app.page.getByTestId('editor-text').focus();
+    await app.page.keyboard.type('everyone');
+    release();
+    await answered(app, 'Done.');
+    assert.equal(await text(app), MAIN.replace('all members', 'everyone'));
+    const told = server.chats.at(-1)!.body.messages.filter((m: any) => m.role === 'tool').at(-1);
+    assert.equal(told.content, 'The user has changed the selected text since, so read those lines again and use edit_file.');
+    await undoAll(app);
+  });
+
+  test('a syllable being composed survives an edit of its line; one left standing is not cut into', async () => {
+    const app = a!;
+    const cdp = await app.app.context().newCDPSession(app.page);
+    /** As an input method does: the syllable as it is being composed. */
+    const ime = (t: string): Promise<unknown> => cdp.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length });
+    const commit = (t: string): Promise<unknown> => cdp.send('Input.insertText', { text: t });
+    const fix = async (words: string): Promise<() => void> => {
+      let release = (): void => undefined;
+      const gate = new Promise<void>((done) => (release = done));
+      const count = server.chats.length;
+      server.replies.push(
+        async (res, asked) => {
+          await gate;
+          await calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' })(res, asked);
+        },
+        says(words),
+      );
+      await say(app, 'Fix the typo.');
+      await waitUntil('the request', () => server.chats.length > count);
+      return release;
+    };
+    await app.page.getByTestId('ai-new').click();
+
+    // composed on the line the model changes: the call waits for the syllable's end
+    let release = await fix('Fixed.');
+    await probe(app.page, (ed) => ed.select(ed.pos(4, 1)));
+    await app.page.getByTestId('editor-text').focus();
+    // (no one types within milliseconds of the click into the editor, and a composition that begins
+    // at once after the input of the bar loses its first letter, with no AI about it)
+    await sleep(300);
+    await ime('ㅎ');
+    await ime('하');
+    release();
+    await sleep(1000);
+    assert.ok((await text(app)).includes('teh club'), 'held back while composing');
+    await ime('한');
+    await commit('한');
+    await answered(app, 'Fixed.');
+    assert.equal(await text(app), MAIN.replace('teh', 'the').replace('The survey', '한The survey'));
+    await undoAll(app);
+
+    // left standing: after five seconds the call is refused, and the syllable stays
+    release = await fix('Later, then.');
+    await probe(app.page, (ed) => ed.select(ed.pos(4, 1)));
+    await app.page.getByTestId('editor-text').focus();
+    await sleep(300);
+    await ime('ㄱ');
+    const count = server.chats.length;
+    release();
+    await waitUntil('the refusal', () => server.chats.length > count, 15_000);
+    assert.equal(server.chats.at(-1)!.body.messages.at(-1).content, 'The user is typing there, so try again.');
+    await answered(app, 'Later, then.');
+    await commit('ㄱ');
+    assert.equal(await text(app), MAIN.replace('The survey', 'ㄱThe survey'));
+    await undoAll(app);
+  });
+
+  test('a redirect is refused, and the place it points to hears nothing', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    const elsewhere = new ModelServer();
+    await elsewhere.listen();
+    server.redirect = new URL(elsewhere.url).origin;
+    try {
+      const count = server.chats.length;
+      await say(app, 'Where does this go?');
+      await waitUntil('the refusal', async () => (await app.page.getByTestId('ai-end').last().textContent())!.includes('redirected the request'));
+      assert.equal(server.chats.length, count + 1, 'asked once');
+      await sleep(500);
+      assert.deepEqual(elsewhere.requests, []);
+    } finally {
+      server.redirect = null;
+      await elsewhere.close();
+    }
+  });
+
   test('Stop closes the connection, and a call that comes late edits nothing', async () => {
     const app = a!;
     const count = server.chats.length;
-    server.replies.push((res) => void res.write(chunk({ content: 'Working on it' })));
+    let write = (): void => undefined;
+    const silent = new Promise<void>((done) => (write = done));
+    server.replies.push(async (res) => {
+      await silent;
+      res.write(chunk({ content: 'Working on it' }));
+    });
     await say(app, 'Take your time.');
+    // nothing for a while: Thinking… counts its seconds, which VoiceOver does not hear
+    await waitUntil('the seconds', async () => /^Thinking… ([5-9]|1\d) s$/.test((await app.page.getByTestId('ai-thinking').last().textContent()) ?? ''), 15_000);
+    assert.equal(await app.page.getByTestId('ai-thinking-seconds').last().getAttribute('aria-hidden'), 'true');
+    write();
     await waitUntil('the first words', async () => (await answer(app).textContent())!.includes('Working on it'));
     assert.equal(await send(app).textContent(), 'Stop');
     const asked = server.chats[count]!;
@@ -566,6 +755,92 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
   });
 });
 
+// ---------------------------------------------------------------- the AI Side Bar part of Settings
+
+describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
+  async function openSettings(app: App): Promise<Page> {
+    await app.clickMenu('open-settings');
+    const settingsPage = (): Page | undefined => app.app.windows().find((w) => !w.isClosed() && w.url().endsWith('/settings.html'));
+    await waitUntil('Settings', () => settingsPage() !== undefined, 15_000);
+    const s = settingsPage()!;
+    await s.getByTestId('section-tab-ai').click();
+    return s;
+  }
+  const savedAi = async (userData: string): Promise<Record<string, unknown>> => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: Record<string, unknown> }).ai;
+
+  test('what is being typed is written when the window is closed by its red button', async () => {
+    const userData = path.join(tmp, 'settings-close');
+    const app = await launch(userData, settings({ ai: { model: 'tiny-chat' } }));
+    try {
+      let s = await openSettings(app);
+      await s.getByTestId('setting-ai.model').fill('typed-then-closed');
+      // as the red button does
+      await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
+      await waitUntil('the model written', async () => (await savedAi(userData))['model'] === 'typed-then-closed');
+      s = await openSettings(app);
+      await s.getByTestId('setting-ai.address').fill('http://127.0.0.1:9/v1');
+      await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
+      await waitUntil('the address written', async () => (await savedAi(userData))['address'] === 'http://127.0.0.1:9/v1');
+      s = await openSettings(app);
+      await s.getByTestId('setting-ai.backend').selectOption('claude-code');
+      await s.getByTestId('setting-ai.claudePath').fill('/typed/then/closed');
+      await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
+      await waitUntil('the path written', async () => (await savedAi(userData))['claudePath'] === '/typed/then/closed');
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  });
+
+  // main has the value before the app quits, but nothing makes it wait until settings.json is
+  // written (main.ts holds the quit only for the core and the last pages): lost now and then
+  test('what is being typed is written when TeXforge quits', { todo: 'main.ts does not wait for the write of settings.json while quitting' }, async () => {
+    const userData = path.join(tmp, 'settings-quit');
+    const app = await launch(userData, settings({ ai: { model: 'tiny-chat' } }));
+    try {
+      const s = await openSettings(app);
+      await s.getByTestId('setting-ai.address').fill('http://127.0.0.1:9/v1');
+      await app.app.evaluate(({ app }) => app.quit()).catch(() => undefined);
+      await waitUntil('the app has quit', () => !alive(app.mainPid!), 30_000);
+      assert.equal((await savedAi(userData))['address'], 'http://127.0.0.1:9/v1');
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  });
+
+  test('Check’s result is in view, Remove is off with a refused address, and Copy Command follows Check', async () => {
+    const userData = path.join(tmp, 'settings-check');
+    // nothing answers on port 9
+    const app = await launch(userData, settings({ ai: { address: 'http://127.0.0.1:9/v1' } }), { FAKE_CLAUDE_AUTH: 'out' });
+    try {
+      const s = await openSettings(app);
+      await s.getByTestId('ai-check-server').click();
+      const result = s.getByTestId('ai-check-server-status');
+      await waitUntil('the result', async () => (await result.textContent())!.includes('does not answer'));
+      const below = await result.evaluate((el) => el.getBoundingClientRect().bottom - window.innerHeight);
+      assert.ok(below <= 0, `${below} px of the result lie below the window`);
+
+      const remove = s.getByTestId('ai-key-remove');
+      await s.getByTestId('ai-key').fill('a-test-key');
+      await s.getByTestId('ai-key-save').click();
+      await waitUntil('Remove usable', async () => (await remove.getAttribute('aria-disabled')) === 'false');
+      await s.getByTestId('setting-ai.address').fill('http://example.com/v1');
+      await s.getByTestId('setting-ai.address').press('Enter');
+      await waitUntil('the address refused', () => s.getByTestId('error-ai.address').isVisible());
+      assert.equal(await remove.getAttribute('aria-disabled'), 'true');
+      await s.getByTestId('setting-ai.address').press('Escape');
+
+      await s.getByTestId('setting-ai.backend').selectOption('claude-code');
+      await s.getByTestId('ai-check-claude').click();
+      await waitUntil('signed out', () => s.getByTestId('ai-claude-command').isVisible());
+      await s.getByTestId('ai-check-claude').focus();
+      await s.keyboard.press('Tab');
+      assert.equal(await s.evaluate(() => (document.activeElement as HTMLElement).dataset['testid']), 'ai-claude-copy');
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  });
+});
+
 // ---------------------------------------------------------------- the pictures
 
 const TYPO = ['a well-made book', 'a well-maed book'] as const;
@@ -580,7 +855,7 @@ describe('pictures of the AI side bar', { skip: PICTURES === '' }, () => {
     const source = (await readFile(path.join(project, 'main.tex'), 'utf8')).replace(TYPO[0], TYPO[1]);
     await writeFile(path.join(project, 'main.tex'), source);
     server.models = [
-      { id: 'Qwen3.6-35B-A3B-4bit', loaded: true },
+      { id: 'NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp', loaded: true },
       { id: 'gemma-4-26b-a4b-it-4bit', loaded: false },
       { id: 'Llama-4-Scout-17B-16E-Instruct-4bit', loaded: false },
     ];
@@ -683,12 +958,20 @@ describe('pictures of the AI side bar', { skip: PICTURES === '' }, () => {
     await both('08-error');
     await input(a).fill('');
 
+    // a model that thinks for a while: its seconds are counted
+    server.replies.push(() => undefined);
+    await say(a, 'Is the argument of the second section sound?');
+    await waitUntil('the seconds', async () => /[6-9] s$/.test((await a.page.getByTestId('ai-thinking').last().textContent()) ?? ''), 15_000);
+    await a.page.mouse.move(2, 2);
+    await both('09-thinking');
+    await send(a).click();
+
     // a running answer
     server.replies.push((res) => void res.write(chunk({ content: 'Here is a shorter abstract. I kept the three claims of the old one and ' })));
     await say(a, 'Shorten the abstract.');
     await waitUntil('the words', async () => (await answer(a).textContent())!.includes('three claims'));
     await a.page.mouse.move(2, 2);
-    await both('09-running');
+    await both('10-running');
     await send(a).click();
 
     const vsix = process.env.TEXFORGE_AI_PICTURES_THEME;

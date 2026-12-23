@@ -6,8 +6,10 @@
  *
  * Main checks all that a window says. One answer runs at a time in each window. Stop, a new
  * message, a reload, closing the window and another project end it; the last three also drop the
- * window's conversations. Nothing is sent and no program is started before a message is sent or
- * the model menu is opened. Quitting waits until Claude Code's processes have ended.
+ * window's conversations. Main keeps the words of each conversation, so that a switch to the other
+ * kind of model, or a new process of Claude Code, can be told what was said. Nothing is sent and
+ * no program is started before a message is sent or the model menu is opened. Quitting waits until
+ * Claude Code's processes have ended.
  */
 
 import { rmdirSync } from 'node:fs';
@@ -25,7 +27,7 @@ import { createClaudeBackend } from './claude-code.ts';
 import type { KeyStore } from './key-store.ts';
 import { readOmlx } from './omlx.ts';
 import { createOpenAiBackend } from './openai.ts';
-import { withContext } from './prompt.ts';
+import { Transcript, withContext } from './prompt.ts';
 
 export interface AiService {
   /** What the model menu, and Settings' Check, show: asks the server, or starts Claude Code. */
@@ -151,18 +153,34 @@ class Outgoing {
 interface Turn {
   window: number;
   id: string;
-  /** Its conversation, as the backends know it. */
+  /** Its conversation, as the backends know it, and the words said in it. */
   conversation: string;
+  words: Transcript;
   stop: AbortController;
-  /** The tool calls the window has not answered, by ID. */
+  /** The tool calls the model waits for, by ID. */
   calls: Map<string, (result: AiToolResult) => void>;
   out: Outgoing;
 }
 
-/** A window's conversations: for which project, and which backends have been told of each. */
+/** A tool call that a window was sent and has not answered. */
+interface Sent {
+  window: number;
+  turn: string;
+  words: Transcript;
+  /** Gives the model the result; only the first one counts. */
+  answer: (result: AiToolResult) => void;
+}
+
+/** A conversation of a window: the kind of model that was asked last, and what was said. */
+interface Conversation {
+  backend: AiBackend;
+  words: Transcript;
+}
+
+/** A window's conversations, and for which project they are. */
 interface Told {
   root: string;
-  conversations: Map<string, Set<AiBackend>>;
+  conversations: Map<string, Conversation>;
 }
 
 export function registerAi(o: {
@@ -177,16 +195,31 @@ export function registerAi(o: {
   const running = new Map<number, Turn>();
   const told = new Map<number, Told>();
   const watched = new WeakSet<WindowRecord>();
+  /** By call ID. */
+  const sent = new Map<string, Sent>();
   let calls = 0;
 
   // ------------------------------------------------ the model server
 
-  /** The origin of the server in use: its session asks nothing else. */
-  let origin = '';
+  /** The origins of the running answers and of the requests being made, counted: the session asks no other. */
+  const inUse = new Map<string, number>();
   let net: Session | null = null;
 
+  /** Lets the session reach `origin` until the function that this returns is called. */
+  function use(origin: string): () => void {
+    inUse.set(origin, (inUse.get(origin) ?? 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const others = inUse.get(origin)! - 1;
+      if (others > 0) inUse.set(origin, others);
+      else inUse.delete(origin);
+    };
+  }
+
   /** Where the next message goes, and with which key: read anew for each message. */
-  function server(): { address: string; key: string; model: string } {
+  function server(): { address: string; key: string; model: string; omlx: boolean } {
     const ai = settings.get().ai;
     let address = ai.address;
     let key = '';
@@ -198,8 +231,7 @@ export function registerAi(o: {
       const checked = checkAddress(address);
       if (checked.ok) key = keys.get(checked.address);
     }
-    origin = URL.parse(address)?.origin ?? '';
-    return { address, key, model: ai.model };
+    return { address, key, model: ai.model, omlx: ai.omlx };
   }
 
   function netSession(): Session {
@@ -207,7 +239,7 @@ export function registerAi(o: {
     net = session.fromPartition(PARTITION, { cache: false });
     net.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     net.setPermissionCheckHandler(() => false);
-    net.webRequest.onBeforeRequest((details, callback) => callback({ cancel: origin === '' || URL.parse(details.url)?.origin !== origin }));
+    net.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !inUse.has(URL.parse(details.url)?.origin ?? '') }));
     return net;
   }
 
@@ -216,7 +248,7 @@ export function registerAi(o: {
 
   // ------------------------------------------------ the backends
 
-  const openai = createOpenAiBackend({ fetch: fetchFromServer as typeof globalThis.fetch, config: server });
+  const openai = createOpenAiBackend({ fetch: fetchFromServer as typeof globalThis.fetch, config: server, use });
   // the temporary folder, so that none of the user's AGENTS.md files lies above it
   const workDir = path.join(app.getPath('temp'), 'texforge-claude');
   const claude = createClaudeBackend({
@@ -225,6 +257,7 @@ export function registerAi(o: {
     workDir,
     version: o.version,
     config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel }),
+    projects: () => windows.all().flatMap((r) => (r.project ? [r.project.root] : [])),
   });
   const backendOf = (id: AiBackendId): AiBackend => (id === 'claude-code' ? claude : openai);
 
@@ -262,6 +295,8 @@ export function registerAi(o: {
         resolve(result);
       };
       turn.calls.set(id, answer);
+      sent.set(id, { window: turn.window, turn: turn.id, words: turn.words, answer });
+      turn.words.pause();
       turn.out.event({ type: 'tool', turn: turn.id, call: { id, name, args } });
     });
   }
@@ -275,17 +310,27 @@ export function registerAi(o: {
     }
     const { ai } = settings.get();
     const backend = backendOf(ai.backend);
-    const turn: Turn = { window: record.id, id: message.turn, conversation: `${record.id}:${message.conversation}`, stop: new AbortController(), calls: new Map(), out };
+    const conversation = `${record.id}:${message.conversation}`;
+    const { words } = remember(record, conversation, backend);
+    // what was said before this message, for a model that has not heard it
+    const earlier = words.block();
+    words.user(message.text);
+    const turn: Turn = { window: record.id, id: message.turn, conversation, words, stop: new AbortController(), calls: new Map(), out };
     running.set(record.id, turn);
-    remember(record, turn.conversation, backend);
     void backend
       .run({
-        conversation: turn.conversation,
+        conversation,
         text: withContext(message.text, message.context, message.style),
+        style: message.style,
+        earlier,
         model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model,
         signal: turn.stop.signal,
         tool: (name, args) => ask(turn, name, args),
-        onText: (words) => void (live(turn) && out.text(words)),
+        onText: (text) => {
+          if (!live(turn)) return;
+          words.say(text);
+          out.text(text);
+        },
         onThinking: () => void (live(turn) && out.thinking()),
       })
       .then(
@@ -304,22 +349,32 @@ export function registerAi(o: {
     stop(window);
     const had = told.get(window);
     told.delete(window);
-    for (const [conversation, backends] of had?.conversations ?? []) for (const b of backends) b.forget(conversation);
+    for (const [conversation, { backend }] of had?.conversations ?? []) backend.forget(conversation);
+    for (const [id, call] of sent) if (call.window === window) sent.delete(id);
   }
 
-  /** A conversation of the window, to be forgotten when the window reloads, closes or changes project. */
-  function remember(record: WindowRecord, conversation: string, backend: AiBackend): void {
+  /**
+   * The window's conversation that a message is part of, to be forgotten when the window reloads,
+   * closes or changes project. With another kind of model than last time, the old one forgets it:
+   * the new one gets the words.
+   */
+  function remember(record: WindowRecord, id: string, backend: AiBackend): Conversation {
     let known = told.get(record.id);
     if (!known) told.set(record.id, (known = { root: record.project!.root, conversations: new Map() }));
-    let backends = known.conversations.get(conversation);
-    if (!backends) known.conversations.set(conversation, (backends = new Set()));
-    backends.add(backend);
-    if (watched.has(record)) return;
-    watched.add(record);
-    const gone = (): void => drop(record.id);
-    record.win.webContents.on('did-navigate', gone);
-    record.win.webContents.on('render-process-gone', gone);
-    record.win.once('closed', gone);
+    let conversation = known.conversations.get(id);
+    if (!conversation) known.conversations.set(id, (conversation = { backend, words: new Transcript() }));
+    else if (conversation.backend !== backend) {
+      conversation.backend.forget(id);
+      conversation.backend = backend;
+    }
+    if (!watched.has(record)) {
+      watched.add(record);
+      const gone = (): void => drop(record.id);
+      record.win.webContents.on('did-navigate', gone);
+      record.win.webContents.on('render-process-gone', gone);
+      record.win.once('closed', gone);
+    }
+    return conversation;
   }
 
   /** A window showing another project now loses what was said of the last one. */
@@ -336,7 +391,7 @@ export function registerAi(o: {
     const key = `${window}:${conversation}`;
     if (running.get(window)?.conversation === key) stop(window);
     const had = told.get(window);
-    for (const backend of had?.conversations.get(key) ?? []) backend.forget(key);
+    had?.conversations.get(key)?.backend.forget(key);
     had?.conversations.delete(key);
   }
 
@@ -371,9 +426,13 @@ export function registerAi(o: {
     start(record, message);
   });
   on(AI_SEND.toolResult, (record, turnId, callId, raw) => {
-    const turn = running.get(record.id);
-    if (!turn || turn.id !== turnId || typeof callId !== 'string') return;
-    turn.calls.get(callId)?.(readResult(raw) ?? UNREADABLE);
+    const call = typeof callId === 'string' ? sent.get(callId) : undefined;
+    if (!call || call.window !== record.id || call.turn !== turnId) return;
+    sent.delete(callId as string);
+    const result = readResult(raw) ?? UNREADABLE;
+    // an edit the window made is part of the conversation, also if the answer is over meanwhile
+    if (result.ok && result.edit) call.words.edit(result.edit);
+    call.answer(result);
   });
   on(AI_SEND.stop, (record, turnId) => {
     if (running.get(record.id)?.id === turnId) stop(record.id);

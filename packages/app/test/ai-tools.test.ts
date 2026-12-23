@@ -6,17 +6,17 @@
 
 import { createEditorPane } from '@texforge/editor';
 import type { Diagnostic, FileChange, FileId, FilesChanged, View } from '@texforge/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { kindOf } from '../src/main/files.ts';
 import { validate } from '../src/mcp/schema.ts';
 import { runTool, type ToolHost } from '../src/renderer/ai/tools.ts';
-import type { AiToolCall, AiToolName } from '../src/shared/ai-api.ts';
+import type { AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 import { AI_TOOLS } from '../src/shared/ai-tools.ts';
 import type { FileEntry } from '../src/shared/api.ts';
 
 type Edit = { from: number; to: number; insert: string; expect: string };
-type Place = { file: FileId; from: number; to: number };
+type Place = { file: FileId; from: number; to: number; selected: string };
 
 class Project implements ToolHost {
   readonly disk: Map<FileId, string>;
@@ -29,6 +29,8 @@ class Project implements ToolHost {
   opened: FileId[] = [];
   /** Run when a text is asked for, as what the user does while a tool waits. */
   meanwhile: ((file: FileId) => void) | null = null;
+  /** What the editor is busy with in a file (pane.ts `busyWith`). */
+  busy: (file: FileId) => 'composing' | 'command' | null = () => null;
 
   constructor(files: Record<string, string>) {
     this.disk = new Map(Object.entries(files));
@@ -65,6 +67,7 @@ class Project implements ToolHost {
       return { fromLine: line(edit.from), toLine: line(edit.from + edit.insert.replace(/\n$/, '').length) };
     },
     heldPlace: (name) => this.places.get(name) ?? null,
+    busyWith: (file) => this.busy(file),
   };
 
   diagnostics(): readonly Diagnostic[] {
@@ -75,7 +78,7 @@ class Project implements ToolHost {
   hold(file: FileId, after: string, selected = ''): void {
     this.tabs.set(file, this.tabs.get(file) ?? this.disk.get(file)!);
     const from = this.tabs.get(file)!.indexOf(after) + after.length;
-    this.places.set('turn', { file, from, to: from + selected.length });
+    this.places.set('turn', { file, from, to: from + selected.length, selected });
   }
 }
 
@@ -125,7 +128,7 @@ describe('a path that is not listed', () => {
     }
     expect(asked).toBe(0);
     expect(p.opened).toEqual([]);
-    p.places.set('turn', { file: 'gone.tex', from: 0, to: 0 });
+    p.places.set('turn', { file: 'gone.tex', from: 0, to: 0, selected: '' });
     expect(refused(await insert(p, 'x'))).toMatch(/^No file of the project is called gone\.tex/);
   });
 
@@ -318,7 +321,7 @@ describe('what is never changed', () => {
     const p = project(Object.fromEntries(locked.map((path) => [path, 'keep\n'])));
     for (const path of locked) {
       expect(refused(await edit(p, 'keep', 'changed', path)), path).toMatch(/so (do not change it|it cannot be changed)|cannot be changed/);
-      p.places.set('turn', { file: path, from: 0, to: 0 });
+      p.places.set('turn', { file: path, from: 0, to: 0, selected: '' });
       expect(refused(await insert(p, 'changed')), path).toMatch(/cannot be changed|do not change it/);
     }
     expect(p.opened).toEqual([]);
@@ -425,10 +428,92 @@ describe('insert_at_cursor', () => {
       p.meanwhile = null;
       p.tabs.set(file, `typed\n${p.tabs.get(file)!}`);
       const at = p.places.get('turn')!;
-      p.places.set('turn', { file, from: at.from + 6, to: at.to + 6 });
+      p.places.set('turn', { ...at, from: at.from + 6, to: at.to + 6 });
     };
     expect((await insert(p, ' Yes.')).ok).toBe(true);
     expect(p.tabs.get('main.tex')).toBe(`typed\n${MAIN.replace('to all.', 'to all. Yes.')}`);
+  });
+
+  it('replaces only what was selected: typed over or deleted since, it is left alone', async () => {
+    const changed = 'The user has changed the selected text since, so read those lines again and use edit_file.';
+    /** `survey` selected, then typed over, typed into or deleted: what the place holds now. */
+    for (const now of ['o', 'surveys', 'ur group', '']) {
+      const p = project();
+      p.hold('main.tex', 'The ', 'survey');
+      const from = p.places.get('turn')!.from;
+      p.tabs.set('main.tex', `${MAIN.slice(0, from)}${now}${MAIN.slice(from + 6)}`);
+      p.places.set('turn', { file: 'main.tex', from, to: from + now.length, selected: 'survey' });
+      expect(refused(await insert(p, 'study')), now).toBe(changed);
+      expect(p.applied, now).toEqual([]);
+    }
+  });
+
+  it('refuses a text that brings again what stands around the selection', async () => {
+    const repeats = 'The new text repeats what stands around the selection, so give only what replaces the selected text.';
+    // run e2 of the trial with a real model: the whole paragraph, rewritten, for its last sentence
+    const paragraph =
+      'Apologies differ a great deal in what they contain. Some express regret and promise to do better. Others explain what went wrong, who was affected, and what has been changed to prevent a second failure. \\citet{ortiz2017} called the second kind a transparent apology and argued that its value lies less in the expression of remorse than in the information it gives readers, who can then judge for themselves whether the organization understands the problem. The argument is appealing, but the evidence for it is mixed. ';
+    const sentence =
+      'In some studies the presence of detail appears to have had the effect of providing readers with a sense of reassurance, whereas in other studies it instead had the effect of reminding them of just how severe the failure had been, leaving their overall evaluations of the organization largely unchanged \\citep{varga2019,brennan2021}.';
+    const rewritten =
+      'Apologies differ in content: some express regret and promise improvement, while others explain what went wrong, whom they affected, and how they will prevent recurrence. \\citet{ortiz2017} called the latter transparent apologies, arguing that their value lies in the information they provide rather than in remorse, allowing readers to judge whether the organization understands the problem. Although this argument is appealing, the evidence is mixed: detail can reassure readers or remind them of the failure’s severity, leaving their evaluations of the organization largely unchanged \\citep{varga2019,brennan2021}.';
+    const file = `\\section{Introduction}\nUnrelated text.\n\n${paragraph}${sentence}\n\nThe present study tests whether a transparent apology restores trust.\n`;
+    const p = project({ 'main.tex': file });
+    p.hold('main.tex', paragraph, sentence);
+    expect(refused(await insert(p, rewritten))).toBe(repeats);
+    expect(p.applied).toEqual([]);
+    // what replaced that sentence in the other run of the request is put in
+    const shorter = 'In some studies, detail seemed to reassure readers, whereas in others it highlighted the severity of the failure, leaving overall evaluations largely unchanged \\citep{varga2019,brennan2021}.';
+    expect((await insert(p, shorter)).ok).toBe(true);
+  });
+
+  it('looks at the 40 characters on each side, in the selection’s paragraph, white space run together', async () => {
+    const repeats = /repeats what stands around/;
+    const before = 'The first sentence of this paragraph is long enough.';
+    const after = 'And the last sentence of this paragraph is long too.';
+    const file = `An earlier paragraph with more than forty characters in it.\n\n${before}\nMiddle one.\n${after}\n\nA later paragraph with more than forty characters in it.\n`;
+    const run = async (text: string, selected = 'Middle one.'): Promise<AiToolResult> => {
+      const p = project({ 'main.tex': file });
+      p.hold('main.tex', `${before}\n`, selected);
+      return insert(p, text);
+    };
+    // the line before, or the one after, given again (a line break in the file, a space in the text)
+    expect(refused(await run(`${before} A new middle.`))).toMatch(repeats);
+    expect(refused(await run(`A new middle.  ${after}`))).toMatch(repeats);
+    expect((await run('A new middle.')).ok).toBe(true);
+    // another paragraph's text is not around the selection
+    expect((await run('An earlier paragraph with more than forty characters in it.')).ok).toBe(true);
+    expect((await run('A later paragraph with more than forty characters in it.')).ok).toBe(true);
+    // what the selection held already is no sign of it
+    expect((await run(`Middle one. ${after}`, `Middle one.\n${after}`)).ok).toBe(true);
+    // with fewer than 40 characters on a side, that side is not looked at
+    const short = project({ 'main.tex': 'It was short.\nMiddle one.\nAlso short.\n' });
+    short.hold('main.tex', 'It was short.\n', 'Middle one.');
+    expect((await insert(short, 'It was short. Also short.')).ok).toBe(true);
+  });
+
+  it('lets through a term that stands elsewhere in the paragraph, and refuses a long run of it', async () => {
+    const repeats = /repeats what stands around/;
+    const term = 'the elaboration likelihood model of persuasion';
+    const long = 'Attitudes that people form by thinking a message through with care are held longer and resist later attempts to change them.';
+    const paragraph = `We draw on ${term}. ${long} A week later the participants were asked again.`;
+    const file = `\\section{Theory}\n${paragraph} We framed the hypotheses with it. That choice is discussed below, where its limits are set out.\n`;
+    const run = async (text: string): Promise<AiToolResult> => {
+      const p = project({ 'main.tex': file });
+      p.hold('main.tex', `${paragraph} `, 'We framed the hypotheses with it.');
+      return insert(p, text);
+    };
+    expect(term.length).toBe(46);
+    expect((await run(`We framed the hypotheses with ${term}.`)).ok).toBe(true);
+    // a run of 100 characters from further up is more than a term
+    expect(long.length).toBeGreaterThan(100);
+    expect(refused(await run(`${long} We framed the hypotheses with it.`))).toMatch(repeats);
+  });
+
+  it('does not look for repeats at a cursor: nothing is replaced there', async () => {
+    const p = project({ 'main.tex': 'A sentence long enough to be looked at when it is repeated.\n' });
+    p.hold('main.tex', 'repeated.');
+    expect((await insert(p, '\nA sentence long enough to be looked at when it is repeated.')).ok).toBe(true);
   });
 
   it('says what to do with no place, or nothing to change', async () => {
@@ -476,12 +561,78 @@ describe('after Stop', () => {
     const p = project();
     let stopped = false;
     // as the window's host (renderer/ai/host.ts): once the turn is stopped, nothing is applied
-    const host: ToolHost = { ...stand(p), stopped: () => stopped, editor: { applyEdit: (f, e) => (stopped ? null : p.editor.applyEdit(f, e)), heldPlace: p.editor.heldPlace } };
+    const host: ToolHost = { ...stand(p), stopped: () => stopped, editor: { ...p.editor, applyEdit: (f, e) => (stopped ? null : p.editor.applyEdit(f, e)) } };
     p.hold('main.tex', 'The ');
     stopped = true;
     expect(refused(await edit(host, 'short', 'long'))).toBe('Stopped by the user.');
     expect(refused(await insert(host, 'x'))).toBe('Stopped by the user.');
     expect(p.applied).toEqual([]);
+  });
+});
+
+describe('while the user composes (an input method) or the editor runs a command', () => {
+  const typing = 'The user is typing there, so try again.';
+
+  it('waits for the composition to end, then edits', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = project();
+      let composing = true;
+      p.busy = (file) => (file === 'main.tex' && composing ? 'composing' : null);
+      let done: AiToolResult | null = null;
+      void edit(p, 'short', 'long').then((r) => (done = r));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(done).toBeNull();
+      expect(p.applied).toEqual([]);
+      composing = false;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).toMatchObject({ ok: true });
+      expect(p.tabs.get('main.tex')).toBe(MAIN.replace('short', 'long'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up after five seconds, and after Stop', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = project();
+      p.busy = () => 'composing';
+      p.hold('main.tex', 'The ');
+      let done: AiToolResult | null = null;
+      void insert(p, 'x').then((r) => (done = r));
+      await vi.advanceTimersByTimeAsync(4900);
+      expect(done).toBeNull();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).toEqual({ ok: false, text: typing });
+      let stopped = false;
+      const host: ToolHost = { ...stand(p), stopped: () => stopped };
+      done = null;
+      void edit(host, 'short', 'long').then((r) => (done = r));
+      await vi.advanceTimersByTimeAsync(1000);
+      stopped = true;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(done).toEqual({ ok: false, text: 'Stopped by the user.' });
+      expect(p.applied).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes on at once in a file that is not the one composed in', async () => {
+    const p = project();
+    p.busy = (file) => (file === 'main.tex' ? 'composing' : null);
+    expect((await edit(p, 'Method.', 'Methods.', 'sections/method.tex')).ok).toBe(true);
+  });
+
+  it('says that a command of the editor is in the way', async () => {
+    const p = project();
+    p.busy = () => 'command';
+    const host: ToolHost = { ...stand(p), editor: { ...p.editor, applyEdit: () => null } };
+    p.hold('main.tex', 'The ');
+    const command = 'The editor is carrying out another command, so try again.';
+    expect(refused(await edit(host, 'short', 'long'))).toBe(command);
+    expect(refused(await insert(host, 'x'))).toBe(command);
   });
 });
 

@@ -10,9 +10,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 
 import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
 import { createOpenAiBackend } from '../src/main/ai/openai.ts';
-import { SYSTEM_PROMPT } from '../src/main/ai/prompt.ts';
+import { LEFT_OUT, SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
 import { AI_TOOLS } from '../src/shared/ai-tools.ts';
-import type { AiToolName } from '../src/shared/ai-api.ts';
+import type { AiContext, AiToolName } from '../src/shared/ai-api.ts';
 import { checkSchema } from '../src/mcp/schema.ts';
 
 // ------------------------------------------------------------------ the server
@@ -94,8 +94,8 @@ function hangs(text = 'Partial'): { answer: Answer; closed: Promise<void> } {
 
 // ------------------------------------------------------------------ the client's side
 
-function backend(config: Partial<{ address: string; key: string; model: string }> = {}, fetch: typeof globalThis.fetch = globalThis.fetch) {
-  return createOpenAiBackend({ fetch, config: () => ({ address, key: '', model: 'test-model', ...config }) });
+function backend(config: Partial<{ address: string; key: string; model: string; omlx: boolean }> = {}, fetch: typeof globalThis.fetch = globalThis.fetch, use?: (origin: string) => () => void) {
+  return createOpenAiBackend({ fetch, config: () => ({ address, key: '', model: 'test-model', ...config }), ...(use ? { use } : {}) });
 }
 
 /** A turn as main makes it, with what it heard and which tools were run. */
@@ -106,6 +106,8 @@ function turn(over: Partial<AiTurn> = {}) {
   const t: AiTurn = {
     conversation: 'c1',
     text: 'Hello',
+    style: null,
+    earlier: '',
     model: '',
     signal: stop.signal,
     tool: async (name, args) => {
@@ -133,6 +135,17 @@ const system = { role: 'system', content: SYSTEM_PROMPT };
 const user = (content: string) => ({ role: 'user', content });
 const assistant = (content: string) => ({ role: 'assistant', content });
 const host = () => new URL(address).host;
+
+/**
+ * As a strict chat template reads a history: without the system prompt, the calls and their results
+ * the user and the assistant take turns, each with words; and a result is never left to the user.
+ */
+function takesTurns(messages: any[]): void {
+  const said = messages.slice(1).filter((m) => m.role !== 'tool' && !m.tool_calls);
+  expect(said.map((m) => m.role)).toEqual(said.map((_, i) => (i % 2 ? 'assistant' : 'user')));
+  for (const m of said) expect(m.content).toMatch(/\S/);
+  messages.forEach((m, i) => m.role === 'tool' && expect(['tool', 'assistant']).toContain(messages[i + 1]?.role));
+}
 
 // ------------------------------------------------------------------ the tests
 
@@ -306,8 +319,10 @@ describe('tool calls', () => {
     answers = [says('Yes?')];
     expect(await b.run(turn({ text: 'Go on' }).t)).toBe('done');
     const messages = received[25]?.body.messages;
-    expect(messages).toHaveLength(1 + 1 + 25 * 2 + 1);
-    expect(messages.at(-2).role).toBe('tool');
+    expect(messages).toHaveLength(1 + 1 + 25 * 2 + 1 + 1);
+    expect(messages.at(-3).role).toBe('tool');
+    expect(messages.at(-2)).toEqual(assistant('The answer was cut off at its limit.'));
+    takesTurns(messages);
   });
 });
 
@@ -341,6 +356,8 @@ describe('stopping', () => {
     expect(messages.slice(3)).toEqual([
       { role: 'tool', tool_call_id: 'a', content: 'Stopped by the user.' },
       { role: 'tool', tool_call_id: 'b', content: 'Stopped by the user.' },
+      // some templates refuse a message of the user straight after a tool's result
+      assistant('Stopped by the user.'),
       user('Again'),
     ]);
   });
@@ -417,9 +434,19 @@ describe('the history', () => {
     await b.run(turn({ text: long('b') }).t);
     await b.run(turn({ text: long('c') }).t);
     expect(received[1]?.body.messages).toHaveLength(4);
-    expect(received[2]?.body.messages).toEqual([system, user(long('b')), assistant('two'), user(long('c'))]);
+    // what is cut is said: the history then begins with a line about it
+    expect(received[2]?.body.messages).toEqual([system, user(`${LEFT_OUT}\n\n${long('b')}`), assistant('two'), user(long('c'))]);
     await b.run(turn({ text: long('d', 500_000) }).t);
-    expect(received[3]?.body.messages).toEqual([system, user(long('d', 500_000))]);
+    expect(received[3]?.body.messages).toEqual([system, user(`${LEFT_OUT}\n\n${long('d', 500_000)}`)]);
+  });
+
+  test('after a cut the line about it stays at the start, once', async () => {
+    answers = [says('one'), says('two'), says('three'), says('four')];
+    const b = backend();
+    const long = (c: string) => c.repeat(150_000);
+    for (const c of ['a', 'b', 'c']) await b.run(turn({ text: long(c) }).t);
+    await b.run(turn({ text: 'short' }).t);
+    expect(received[3]?.body.messages).toEqual([system, user(`${LEFT_OUT}\n\n${long('b')}`), assistant('two'), user(long('c')), assistant('three'), user('short')]);
   });
 
   test('is trimmed between the rounds of one answer too', async () => {
@@ -429,6 +456,181 @@ describe('the history', () => {
     await b.run(turn({ tool: async () => ({ ok: true, text: 'f'.repeat(60_000) }) }).t);
     expect(received[1]?.body.messages).toHaveLength(4);
     expect(received[2]?.body.messages.map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
+  });
+});
+
+describe('the history takes turns', () => {
+  /** An answer that opens and never says a word; `arrived` settles when it is asked for. */
+  function silent(): { answer: Answer; arrived: Promise<void> } {
+    const arrived = deferred();
+    return { arrived: arrived.promise, answer: (res) => (open(res), void arrived.resolve()) };
+  }
+
+  test('after Stop before the first word the history says so', async () => {
+    const waiting = silent();
+    answers = [waiting.answer, says('Yes.')];
+    const b = backend();
+    const first = turn();
+    const failed = failure(b.run(first.t));
+    await waiting.arrived;
+    first.stop.abort();
+    expect(await failed).toBe('Stopped.');
+    await b.run(turn({ text: 'Again' }).t);
+    expect(received[1]?.body.messages).toEqual([system, user('Hello'), assistant('Stopped by the user.'), user('Again')]);
+  });
+
+  test.each([
+    ['an error of the server', json(500, { error: { message: 'busy' } })],
+    ['an answer that is no stream', json(200, { choices: [] })],
+    ['an empty answer', reply(delta({}, 'stop'))],
+  ])('after %s the history says that the answer failed', async (_what, first) => {
+    answers = [first, says('Yes.')];
+    const b = backend();
+    await b.run(turn().t).catch(() => undefined);
+    await b.run(turn({ text: 'Again' }).t);
+    expect(received[1]?.body.messages).toEqual([system, user('Hello'), assistant('The answer failed.'), user('Again')]);
+  });
+
+  test('and after a failure that follows a result of a tool', async () => {
+    answers = [calls(call('problems', '{}', 'a')), json(500, ''), says('Yes.')];
+    const b = backend();
+    expect(await failure(b.run(turn().t))).toMatch(/error 500/);
+    await b.run(turn({ text: 'Again' }).t);
+    expect(received[2]?.body.messages.slice(3)).toEqual([{ role: 'tool', tool_call_id: 'a', content: 'ran problems' }, assistant('The answer failed.'), user('Again')]);
+    takesTurns(received[2]?.body.messages);
+  });
+
+  const edit = call('edit_file', '{"path":"main.tex","old_text":"a","new_text":"b"}');
+  const nothing = reply(delta({}, 'stop'));
+
+  test.each([
+    ['an edit and then nothing', [calls(edit), nothing], 'Done.'],
+    ['an edit and then empty lines', [calls(edit), says('\n\n')], 'Done.'],
+    ['words, an edit and then nothing', [calls(delta({ content: 'Fixing.' }), edit), nothing], 'Done.'],
+    ['neither a word nor a call', [nothing], 'The answer failed.'],
+    ['nothing but empty lines', [says('\n\n')], 'The answer failed.'],
+    ['the length limit before the first word', [reply(delta({ reasoning_content: 'Hm.' }), delta({}, 'length'))], 'The answer was cut off at its limit.'],
+    ['the length limit after a call', [reply(edit, delta({}, 'length'))], 'The answer was cut off at its limit.'],
+  ])('after %s the history gets words that the window does not', async (_what, first, words) => {
+    answers = [...first, says('Yes.')];
+    const b = backend();
+    const one = turn();
+    await b.run(one.t);
+    expect(one.heard.join('')).not.toContain(words);
+    await b.run(turn({ text: 'Again' }).t);
+    const messages = received.at(-1)!.body.messages;
+    expect(messages.slice(-2)).toEqual([assistant(words), user('Again')]);
+    takesTurns(messages);
+  });
+});
+
+describe('APA 7th in the history', () => {
+  const CONTEXT: AiContext = { file: 'main.tex', line: 1, column: 1, selection: null, around: '     1| <cursor>', section: null, openFiles: [], mainFile: null, engine: 'pdflatex', errors: 0 };
+  const styled = (words: string) => withContext(words, CONTEXT, 'apa7');
+  const plain = (words: string) => withContext(words, CONTEXT, null);
+
+  test('stays while the switch is on, and leaves every message once it is off', async () => {
+    answers = [says('one'), says('two'), says('three'), says('four')];
+    const b = backend();
+    await b.run(turn({ text: styled('One'), style: 'apa7' }).t);
+    await b.run(turn({ text: styled('Two'), style: 'apa7' }).t);
+    // as they were sent, so that the server can reuse what it has read
+    expect(received[1]?.body.messages).toEqual([system, user(styled('One')), assistant('one'), user(styled('Two'))]);
+    await b.run(turn({ text: plain('Three') }).t);
+    expect(received[2]?.body.messages).toEqual([system, user(plain('One')), assistant('one'), user(plain('Two')), assistant('two'), user(plain('Three'))]);
+    expect(JSON.stringify(received[2]?.body.messages.slice(1))).not.toContain('<style');
+    await b.run(turn({ text: styled('Four'), style: 'apa7' }).t);
+    expect(received[3]?.body.messages.filter((m: any) => m.content.includes('<style name'))).toEqual([user(styled('Four'))]);
+  });
+
+  test('also behind the words of an earlier conversation', async () => {
+    answers = [says('one'), says('two')];
+    const b = backend();
+    const earlier = '<earlier>\nUser: Before\n</earlier>\n';
+    await b.run(turn({ text: styled('One'), style: 'apa7', earlier }).t);
+    await b.run(turn({ text: plain('Two') }).t);
+    expect(received[1]?.body.messages[1]).toEqual(user(earlier + plain('One')));
+  });
+});
+
+describe('a conversation the server has not heard', () => {
+  test('begins with the words so far; one it has heard does not get them again', async () => {
+    answers = [says('one'), says('two'), says('three')];
+    const b = backend();
+    const earlier = '<earlier>\nUser: Before\n</earlier>\n';
+    await b.run(turn({ text: 'first', earlier }).t);
+    await b.run(turn({ text: 'second', earlier: `${earlier}more` }).t);
+    expect(received[1]?.body.messages).toEqual([system, user(`${earlier}first`), assistant('one'), user('second')]);
+    b.forget('c1');
+    await b.run(turn({ text: 'third', earlier }).t);
+    expect(received[2]?.body.messages).toEqual([system, user(`${earlier}third`)]);
+  });
+});
+
+describe('the origins in use', () => {
+  function uses() {
+    const used: string[] = [];
+    let held = 0;
+    return {
+      used,
+      held: () => held,
+      use: (origin: string) => {
+        used.push(origin);
+        held++;
+        return () => void held--;
+      },
+    };
+  }
+
+  test('the server of an answer is in use until the answer is over, however it ends', async () => {
+    const { used, held, use } = uses();
+    const seen: number[] = [];
+    const counted = (then: Answer): Answer => (res, r) => (seen.push(held()), then(res, r));
+    answers = [counted(calls(call('problems', '{}'))), counted(says('Done.')), counted(json(500, ''))];
+    const b = backend({}, globalThis.fetch, use);
+    await b.run(turn({ tool: async () => (seen.push(held()), { ok: true, text: 'none' }) }).t);
+    expect(held()).toBe(0);
+    await b.run(turn().t).catch(() => undefined);
+    expect(seen).toEqual([1, 1, 1, 1]);
+    expect(held()).toBe(0);
+    expect(used).toEqual([new URL(address).origin, new URL(address).origin]);
+    const hanging = hangs();
+    answers = [hanging.answer];
+    const first = turn();
+    first.t.onText = () => first.stop.abort();
+    await failure(b.run(first.t));
+    expect(held()).toBe(0);
+  });
+
+  test('the server is in use while its models are listed, not afterwards', async () => {
+    const { used, held, use } = uses();
+    const seen: number[] = [];
+    otherwise = (res, r) => (seen.push(held()), json(r.url === '/v1/models' ? 200 : 404, { data: [] })(res, r));
+    await backend({}, globalThis.fetch, use).state();
+    expect(seen).toEqual([1, 1]);
+    expect([held(), used]).toEqual([0, [new URL(address).origin]]);
+    otherwise = json(401, '');
+    await backend({}, globalThis.fetch, use).state();
+    expect(held()).toBe(0);
+  });
+});
+
+describe('while oMLX is used, the words do not send the user to rows that are hidden', () => {
+  const run = (config: Parameters<typeof backend>[0]) => failure(backend({ omlx: true, ...config }).run(turn().t));
+
+  test('no server, a refused key, no list of models', async () => {
+    expect(await run({ address: 'http://127.0.0.1:1/v1' })).toBe('oMLX does not answer. Is it running?');
+    answers = [json(401, ''), json(403, ''), json(404, '')];
+    expect(await run({ key: 'no' })).toBe('oMLX refused the key from its own settings.');
+    expect(await run({})).toBe('oMLX refused the key from its own settings.');
+    const state = await backend({ omlx: true }).state();
+    expect(state).toEqual({ backend: 'openai', ready: false, message: 'oMLX sent no list of models.' });
+  });
+
+  test('all other sentences are as they were', async () => {
+    answers = [json(404, ''), json(500, { error: { message: 'Not enough memory.' } })];
+    expect(await run({})).toBe(`The server at ${host()} does not have the model test-model.`);
+    expect(await run({})).toBe('Not enough memory.');
   });
 });
 

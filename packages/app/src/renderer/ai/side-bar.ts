@@ -9,7 +9,7 @@
 import type { AiApi, AiBackendId, AiContext, AiEvent, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
-import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, lineRange, menuGroup, modelButton, ModelMenu, placeText, toolLine, type Exchange, type ToolPart } from './conversation.ts';
+import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Exchange, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
@@ -33,7 +33,14 @@ export interface AiSideBarDeps {
   copy(text: string): void;
   openSettings(): void;
   focusEditor(): void;
+  /** Show a file of the project, the keyboard staying where it is; false if there is no such file any more. */
+  showFile(file: string): boolean;
+  /** Undo or redo in the editor, as with the keyboard there. */
+  history(step: 'undo' | 'redo'): void;
 }
+
+/** ⌘ or Ctrl. */
+const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
 /** How long a Copy button says Copied. */
 const COPIED_MS = 1500;
@@ -43,6 +50,9 @@ interface Drawn {
   pieces: Piece[];
   parts: HTMLElement;
   thinking: HTMLElement;
+  /** The seconds behind Thinking…, and the timer that counts them. */
+  seconds: HTMLElement;
+  tick?: ReturnType<typeof setTimeout>;
   end: HTMLElement;
   endKey: string;
 }
@@ -197,6 +207,7 @@ export class AiSideBar {
     this.#unsubscribe();
     this.#popover.close(false);
     this.#conversation.dispose();
+    this.#stopClocks();
     cancelAnimationFrame(this.#frame);
     this.#resized.disconnect();
     this.element.remove();
@@ -207,15 +218,23 @@ export class AiSideBar {
   #key(e: KeyboardEvent): void {
     // a row of the menu has taken it
     if (e.defaultPrevented) return;
-    const action = keyAction(e, { input: e.target === this.#input, running: this.#conversation.running });
+    const action = keyAction(e, { input: e.target === this.#input, running: this.#conversation.running, empty: this.#input.value === '', mac });
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
     if (action === 'send') this.#submit(true);
+    else if (action === 'undo' || action === 'redo') this.#history(action);
     // (opened with the mouse, the menu leaves the keyboard outside it)
     else if (this.#popover.isOpen) this.#popover.close(true);
     else if (action === 'stop') this.#conversation.stop();
     else this.#deps.focusEditor();
+  }
+
+  /** ⌘Z or ⇧⌘Z in the bar, for the editor: a press first shows the file of the last edit, if another is on screen. */
+  #history(step: 'undo' | 'redo'): void {
+    const file = this.#conversation.lastEditedFile;
+    if (file !== null && file !== this.#deps.place().file && this.#deps.showFile(file)) return;
+    this.#deps.history(step);
   }
 
   #sendOrStop(e: MouseEvent): void {
@@ -359,6 +378,7 @@ export class AiSideBar {
 
   #cleared(): void {
     this.#changed.clear();
+    this.#stopClocks();
     this.#drawn.clear();
     clear(this.#list);
     clear(this.#announcer);
@@ -391,10 +411,12 @@ export class AiSideBar {
   #add(exchange: Exchange): Drawn {
     // Try Again is under the last answer only
     for (const [earlier, shown] of this.#drawn) this.#drawEnd(shown, earlier);
+    const seconds = h('span', { 'aria-hidden': 'true', 'data-testid': 'ai-thinking-seconds' });
     const drawn: Drawn = {
       pieces: [],
       parts: h('div'),
-      thinking: h('div', { class: 'ai-thinking', 'data-testid': 'ai-thinking' }, 'Thinking…'),
+      thinking: h('div', { class: 'ai-thinking', 'data-testid': 'ai-thinking' }, 'Thinking…', seconds),
+      seconds,
       end: h('div', { 'data-testid': 'ai-end' }),
       endKey: '',
     };
@@ -424,8 +446,21 @@ export class AiSideBar {
       if (part.kind === 'text') this.#drawText(piece, part.text);
       else this.#drawTool(piece, part);
     });
-    drawn.thinking.hidden = !exchange.thinking;
+    this.#drawThinking(drawn, exchange);
     this.#drawEnd(drawn, exchange);
+  }
+
+  /** Thinking…, with its seconds after a while, counted while it shows (VoiceOver does not hear them). */
+  #drawThinking(drawn: Drawn, exchange: Exchange): void {
+    clearTimeout(drawn.tick);
+    drawn.thinking.hidden = !exchange.thinking;
+    const seconds = exchange.thinking ? thinkingSeconds(Date.now() - exchange.since) : '';
+    if (drawn.seconds.textContent !== seconds) drawn.seconds.textContent = seconds;
+    if (exchange.thinking) drawn.tick = setTimeout(() => this.#drawThinking(drawn, exchange), 500);
+  }
+
+  #stopClocks(): void {
+    for (const drawn of this.#drawn.values()) clearTimeout(drawn.tick);
   }
 
   /** Only what changed is drawn again: the rest keeps its place, its buttons and a selection in it. */

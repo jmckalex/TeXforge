@@ -223,12 +223,16 @@ export interface EditorPane {
   readOnlyShown?(): { key: string; name: string; shown: string } | null;
   /** The read-only tabs' keys, in tab order (`close` closes one). */
   readOnlyTabs?(): string[];
-  /** Change an open file for the AI side bar, as one undo step. Null if the file is not open or its text there is not `expect`. */
+  /** Change an open file for the AI side bar, as one undo step. Null if the file is not open, its text there is not `expect`, or a group of steps is open in it. */
   applyEdit?(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null;
   /** Remember the selection of the file on screen under `name`; later edits carry it along. */
   holdPlace?(name: string): { file: FileId; from: number; to: number } | null;
-  /** Where a held place is now; null if its file was closed. */
-  heldPlace?(name: string): { file: FileId; from: number; to: number } | null;
+  /** Where a held place is now, and what was selected there; null if its file was closed. */
+  heldPlace?(name: string): { file: FileId; from: number; to: number; selected: string } | null;
+  /** What keeps the AI side bar from changing a file now: an input method composing in it, or a group of steps open. */
+  busyWith?(file: FileId): 'composing' | 'command' | null;
+  /** Undo or redo in the file on screen, as with the keyboard in the editor. */
+  undoOrRedo?(step: 'undo' | 'redo'): boolean;
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;

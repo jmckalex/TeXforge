@@ -1,16 +1,16 @@
 /**
  * What the model is told (docs/24-ai-side-bar.md): the system prompt, the same for both kinds of
- * model; in front of each message the state of the editor; and, while its switch is on, the
- * rules of APA 7th. Pure.
+ * model; in front of each message the state of the editor; while its switch is on, the rules of
+ * APA 7th; and, for a model that has not heard the conversation, its words so far. Pure.
  */
 
-import type { AiContext } from '../../shared/ai-api.ts';
+import type { AiContext, AiToolResult } from '../../shared/ai-api.ts';
 
 export const SYSTEM_PROMPT: string = String.raw`
 You are the writing assistant in TeXforge, a LaTeX editor. Each message from the user starts with the state of the editor: the file, the cursor, the selection and the lines around it.
 Use the tools to read the project and to change it. A change appears in the editor at once, and the user can undo it.
 Change only what the user asked for. Keep their wording, line breaks and LaTeX commands everywhere else.
-"Here", "this" and "this sentence" mean the selection, or the place of the cursor if nothing is selected.
+"Here", "this" and "this sentence" mean the selection, or the place of the cursor if nothing is selected. The selection is only the text between <selection> and </selection>, often one sentence inside a long line: change only that text.
 Never invent references, data or results. If a citation key is not in the project's .bib files, say so.
 A message can carry a <style> block. Follow it for that message.
 Answer in a few plain sentences. After a change, say in one sentence what you changed, without repeating the text.
@@ -36,7 +36,7 @@ Headings, table titles and figure titles in title case. Their numbers, bold and 
  * Text from the document (and the project's file names) must not open or close one of the
  * blocks: the `<` of such a tag is written &lt;. Everything else stays, as LaTeX needs < and &.
  */
-const fenced = (text: string): string => text.replace(/<(?=\/?(?:editor|selection|lines|style))/gi, '&lt;');
+const fenced = (text: string): string => text.replace(/<(?=\/?(?:editor|selection|lines|style|earlier))/gi, '&lt;');
 
 /** The <editor> block; what has no value is left out. The window has cut the texts to size. */
 function editorBlock(c: AiContext): string {
@@ -46,7 +46,7 @@ function editorBlock(c: AiContext): string {
   else out.push(fenced(`file: ${c.file} (${facts})`), `cursor: line ${c.line}, column ${c.column}${c.section ? `, in section "${fenced(c.section)}"` : ''}`);
   if (c.selection) {
     const { fromLine, toLine, text } = c.selection;
-    out.push(fromLine === toLine ? `selected: line ${fromLine}` : `selected: lines ${fromLine} to ${toLine}`, '<selection>', fenced(text), '</selection>');
+    out.push(`selected: only the text in <selection>, ${fromLine === toLine ? `in line ${fromLine}` : `from line ${fromLine} to line ${toLine}`}`, '<selection>', fenced(text), '</selection>');
   }
   if (c.around) out.push('<lines>', fenced(c.around), '</lines>');
   out.push('</editor>');
@@ -56,4 +56,97 @@ function editorBlock(c: AiContext): string {
 /** The user's words with the editor's state, and the style's rules, in front of them. */
 export function withContext(text: string, context: AiContext, style: 'apa7' | null): string {
   return [editorBlock(context), ...(style === 'apa7' ? [APA7] : []), text].join('\n\n');
+}
+
+/** A message that went with the APA 7th block, without it: for a history once the switch is off. */
+export const withoutStyle = (message: string): string => message.replace(`</editor>\n\n${APA7}\n\n`, '</editor>\n\n');
+
+// ---------------------------------------------------------------------------- the conversation so far
+
+/** The most the <earlier> block holds (characters). */
+const EARLIER_CHARS = 60_000;
+/** The first line of what is left of a conversation whose beginning was cut off. */
+export const LEFT_OUT = '[The beginning of this conversation was left out.]';
+
+/**
+ * The words of a conversation, for a model that has not heard it (a new process of Claude Code,
+ * or the other kind of model): what the user wrote, what was answered, and a line for each edit.
+ * The oldest go first, whole messages only.
+ */
+export class Transcript {
+  /** Each message, and each line of an edit: what is told may begin at a message only. */
+  #entries: Array<{ text: string; message: boolean }> = [];
+  /** The answer being written. */
+  #answer = '';
+  /** Whether anything was dropped for good. */
+  #cut = false;
+
+  user(words: string): void {
+    this.pause();
+    this.#add(`User: ${words}`, true);
+  }
+
+  say(words: string): void {
+    this.#answer += words;
+  }
+
+  /** What is said from here on is another message: a call of a tool comes between. */
+  pause(): void {
+    const answer = this.#answer.trim();
+    this.#answer = '';
+    if (answer) this.#add(`Assistant: ${answer}`, true);
+  }
+
+  edit({ file, fromLine, toLine }: NonNullable<AiToolResult['edit']>): void {
+    this.pause();
+    this.#add(`Edited ${file}, ${fromLine === toLine ? `line ${fromLine}` : `lines ${fromLine} to ${toLine}`}.`, false);
+  }
+
+  /** The <earlier> block that goes in front of a message; '' if nothing was said. */
+  block(): string {
+    this.pause();
+    if (this.#entries.length === 0) return '';
+    const whole = this.#from(0);
+    if (!this.#cut && whole.length <= EARLIER_CHARS) return `<earlier>\n${whole}\n</earlier>\n`;
+    const room = EARLIER_CHARS - LEFT_OUT.length - 1;
+    const start = this.#start(room);
+    let kept = this.#from(start);
+    const leftOut = this.#cut || start > 0;
+    const most = leftOut ? room : EARLIER_CHARS;
+    // the newest message alone is too long: its end goes, and not half a character stays
+    if (kept.length > most) kept = `${kept.slice(0, most - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+    return `<earlier>\n${leftOut ? `${LEFT_OUT}\n` : ''}${kept}\n</earlier>\n`;
+  }
+
+  #add(text: string, message: boolean): void {
+    // no word of the conversation can close the block
+    this.#entries.push({ text: text.replace(/<(?=\/?earlier)/gi, '&lt;'), message });
+    const start = this.#start(EARLIER_CHARS);
+    if (start === 0) return;
+    this.#entries.splice(0, start); // could never be told again
+    this.#cut = true;
+  }
+
+  #from(start: number): string {
+    return this.#entries
+      .slice(start)
+      .map((e) => e.text)
+      .join('\n');
+  }
+
+  /** The oldest message from which all that follows fits in `room`; else the newest message. */
+  #start(room: number): number {
+    let start = 0;
+    let found = false;
+    let size = -1;
+    for (let i = this.#entries.length - 1; i >= 0; i--) {
+      size += this.#entries[i]!.text.length + 1;
+      if (size > room && found) break;
+      if (!this.#entries[i]!.message) continue;
+      start = i;
+      found = true;
+      if (size > room) break;
+    }
+    return start;
+  }
 }

@@ -27,6 +27,8 @@ export interface Exchange {
   readonly parts: Part[];
   /** At the start, after a tool call, and whenever the model says it is thinking, until a word. */
   thinking: boolean;
+  /** When the thinking shown began (ms): at the start, at a tool call, or again after words. */
+  since: number;
   /** null while the answer runs. */
   outcome: Outcome | null;
 }
@@ -89,6 +91,12 @@ export class Conversation {
     return this.#running !== null;
   }
 
+  /** The file of the last edit this conversation made, or null. */
+  get lastEditedFile(): string | null {
+    const files = this.#exchanges.flatMap((x) => x.parts.flatMap((p) => (p.kind === 'tool' && p.result?.edit ? [p.result.edit.file] : [])));
+    return files.at(-1) ?? null;
+  }
+
   send(words: string): Sent {
     // the indentation of the first line is part of what was written; blank lines around are not
     const text = words.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
@@ -96,7 +104,7 @@ export class Conversation {
     if (this.#running) return 'busy';
     if (!hasModel(this.#deps.choice())) return 'no-model';
     const turn = this.#newId();
-    const exchange: Exchange = { turn, words: text, parts: [], thinking: true, outcome: null };
+    const exchange: Exchange = { turn, words: text, parts: [], thinking: true, since: Date.now(), outcome: null };
     this.#exchanges.push(exchange);
     this.#running = exchange;
     this.#view.changed(exchange);
@@ -163,6 +171,7 @@ export class Conversation {
     if (event.type === 'thinking') {
       if (running.thinking) return;
       running.thinking = true;
+      running.since = Date.now();
     } else if (event.type === 'text') {
       if (!event.text) return;
       const last = running.parts.at(-1);
@@ -173,6 +182,7 @@ export class Conversation {
       const part: ToolPart = { kind: 'tool', call: event.call, result: null };
       running.parts.push(part);
       running.thinking = true;
+      running.since = Date.now();
       this.#carryOut(running, part);
     }
     this.#view.changed(running);
@@ -247,6 +257,12 @@ export function toolLine(call: AiToolCall, result: AiToolResult | null): ToolLin
   return { text: `Edited ${edit.file}, ${lineRange(edit.fromLine, edit.toLine)}`, title: null, show: edit };
 }
 
+/** After this long the seconds are counted behind Thinking… (ms). */
+const THINKING_COUNTS_MS = 5000;
+
+/** What stands behind Thinking…, which has stood for `ms`: its seconds, after a while. */
+export const thinkingSeconds = (ms: number): string => (ms < THINKING_COUNTS_MS ? '' : ` ${Math.floor(ms / 1000)} s`);
+
 /** What stands under an answer that did not simply finish. */
 export function endNote(outcome: Outcome): string | null {
   if (outcome.how === 'error') return outcome.message || 'The answer failed.';
@@ -270,7 +286,7 @@ export const hasModel = (choice: { backend: AiBackendId; model: string }): boole
 /** The button that opens the model menu: what it shows, and its name for VoiceOver. */
 export function modelButton(choice: Choice): { text: string; name: string } {
   if (!hasModel(choice)) return { text: 'Choose a Model', name: 'Choose a Model' };
-  const text = choice.label || choice.model || 'Claude Code';
+  const text = choice.label || choice.model || 'Claude Code’s choice';
   return { text, name: `Model: ${text}` };
 }
 
@@ -326,7 +342,7 @@ export class ModelMenu {
 }
 
 export interface MenuGroup {
-  title: 'Server' | 'Claude Code';
+  title: 'Model server' | 'Runs the Claude Code program';
   /** Where a server's text goes. */
   where: string | null;
   /** 'Looking…', or why there is nothing to choose. */
@@ -337,7 +353,7 @@ export interface MenuGroup {
 }
 
 export function menuGroup(backend: AiBackendId, state: AiState | null, choice: { backend: AiBackendId; model: string }): MenuGroup {
-  const group: MenuGroup = { title: backend === 'openai' ? 'Server' : 'Claude Code', where: null, note: null, command: null, models: [], checkAgain: false };
+  const group: MenuGroup = { title: backend === 'openai' ? 'Model server' : 'Runs the Claude Code program', where: null, note: null, command: null, models: [], checkAgain: false };
   if (!state) return { ...group, note: 'Looking…' };
   if (!state.ready) return { ...group, note: state.message, command: state.command ?? null, checkAgain: true };
   if (backend === 'openai') group.where = state.where;
@@ -350,6 +366,7 @@ export function menuGroup(backend: AiBackendId, state: AiState | null, choice: {
 
 export interface KeyPress {
   key: string;
+  code: string;
   keyCode: number;
   isComposing: boolean;
   shiftKey: boolean;
@@ -358,10 +375,20 @@ export interface KeyPress {
   metaKey: boolean;
 }
 
-/** What a key in the side bar does; null: it is left to the element it was typed in. */
-export function keyAction(e: KeyPress, at: { input: boolean; running: boolean }): 'send' | 'stop' | 'editor' | null {
-  // while an input method composes (Korean, Japanese, …), Return and Escape are its own
+/** The key Z as the menus take it: the letter, or on a keyboard that types no Latin letters (Korean) its place. */
+const isZ = (e: KeyPress): boolean => (/^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === 'z' : e.code === 'KeyZ');
+
+/**
+ * What a key in the side bar does; null: it is left to the element it was typed in. `empty`:
+ * nothing is typed in the input; `mac`: the platform, for ⌘ or Ctrl.
+ */
+export function keyAction(e: KeyPress, at: { input: boolean; running: boolean; empty: boolean; mac: boolean }): 'send' | 'stop' | 'editor' | 'undo' | 'redo' | null {
+  // while an input method composes (Korean, Japanese, …), Return, Escape and the rest are its own
   if (e.isComposing || e.keyCode === 229) return null;
+  // ⌘Z and ⇧⌘Z (Ctrl elsewhere) with nothing typed in the bar are the editor's: an edit of the
+  // answer is taken back without a click into the editor
+  const command = at.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (at.empty && command && !e.altKey && isZ(e)) return e.shiftKey ? 'redo' : 'undo';
   if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return null;
   if (e.key === 'Enter') return at.input ? 'send' : null;
   if (e.key === 'Escape') return at.running ? 'stop' : 'editor';

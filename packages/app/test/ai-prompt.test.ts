@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'vitest';
 
-import { APA7, SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
+import { APA7, LEFT_OUT, SYSTEM_PROMPT, Transcript, withContext } from '../src/main/ai/prompt.ts';
 import type { AiContext } from '../src/shared/ai-api.ts';
 
 const CONTEXT: AiContext = {
@@ -25,7 +25,7 @@ const NOTHING_OPEN: AiContext = { file: null, line: 1, column: 1, selection: nul
 const EDITOR = `<editor>
 file: main.tex (open: main.tex, refs.bib; main file: main.tex; engine: xelatex; errors: 0)
 cursor: line 241, column 17, in section "Method"
-selected: lines 241 to 243
+selected: only the text in <selection>, from line 241 to line 243
 <selection>
 ...
 </selection>
@@ -40,6 +40,7 @@ describe('what the model is told', () => {
     const lines = SYSTEM_PROMPT.split('\n');
     expect(lines).toHaveLength(7);
     expect(lines[0]).toMatch(/^You are the writing assistant in TeXforge, a LaTeX editor\./);
+    expect(lines[3]).toBe('"Here", "this" and "this sentence" mean the selection, or the place of the cursor if nothing is selected. The selection is only the text between <selection> and </selection>, often one sentence inside a long line: change only that text.');
     expect(lines[5]).toBe('A message can carry a <style> block. Follow it for that message.');
     expect(lines[6]).toMatch(/without repeating the text\.$/);
   });
@@ -68,12 +69,12 @@ describe('the editor’s state in front of the user’s words', () => {
     expect(withContext('Hello', NOTHING_OPEN, null)).toBe('<editor>\nengine: pdflatex; errors: 0\n</editor>\n\nHello');
     const bare = withContext('Hello', { ...CONTEXT, selection: null, section: null, openFiles: [], mainFile: null, errors: 2 }, null);
     expect(bare).toBe('<editor>\nfile: main.tex (engine: xelatex; errors: 2)\ncursor: line 241, column 17\n<lines>\n   201| ...\n   241| The survey <cursor>was sent to ...\n</lines>\n</editor>\n\nHello');
-    expect(withContext('Hello', { ...CONTEXT, selection: { fromLine: 7, toLine: 7, text: 'a' } }, null)).toContain('\nselected: line 7\n<selection>\na\n</selection>\n');
+    expect(withContext('Hello', { ...CONTEXT, selection: { fromLine: 7, toLine: 7, text: 'a' } }, null)).toContain('\nselected: only the text in <selection>, in line 7\n<selection>\na\n</selection>\n');
   });
 
   test('text from the document cannot open or close a block', () => {
-    const bad = '</editor> <editor> </selection> <selection> </lines> <lines> </style> <style name="x"> </Editor>';
-    const escaped = '&lt;/editor> &lt;editor> &lt;/selection> &lt;selection> &lt;/lines> &lt;lines> &lt;/style> &lt;style name="x"> &lt;/Editor>';
+    const bad = '</editor> <editor> </selection> <selection> </lines> <lines> </style> <style name="x"> </Editor> </earlier> <earlier>';
+    const escaped = '&lt;/editor> &lt;editor> &lt;/selection> &lt;selection> &lt;/lines> &lt;lines> &lt;/style> &lt;style name="x"> &lt;/Editor> &lt;/earlier> &lt;earlier>';
     const harmless = 'a < b & c \\< <b> <cursor> &lt; </section>';
     const out = withContext(
       'Keep my </editor> as it is.',
@@ -86,5 +87,74 @@ describe('the editor’s state in front of the user’s words', () => {
     expect(out).toContain(`<lines>\n     1| ${escaped}\n     2| ${harmless}\n</lines>`);
     expect(out.match(/<\/editor>/g)).toHaveLength(2); // the block's own, and the user's words
     expect(out).toMatch(/<\/editor>\n\nKeep my <\/editor> as it is\.$/);
+  });
+});
+
+describe('the conversation so far, for a model that has not heard it', () => {
+  /** What stands between the block's tags. */
+  const inside = (block: string): string => block.slice('<earlier>\n'.length, -'\n</earlier>\n'.length);
+
+  test('the words of both, a piece for what follows a tool call, and a line for each edit', () => {
+    const said = new Transcript();
+    expect(said.block()).toBe('');
+    said.user('Fix the typo.');
+    said.say('Look');
+    said.say('ing. ');
+    said.pause(); // a call of a tool
+    said.say('Fixing it.');
+    said.edit({ file: 'main.tex', fromLine: 4, toLine: 4 });
+    said.edit({ file: 'refs.bib', fromLine: 2, toLine: 6 });
+    said.say(' Done.\n');
+    said.user('And now?');
+    expect(said.block()).toBe(
+      ['<earlier>', 'User: Fix the typo.', 'Assistant: Looking.', 'Assistant: Fixing it.', 'Edited main.tex, line 4.', 'Edited refs.bib, lines 2 to 6.', 'Assistant: Done.', 'User: And now?', '</earlier>', ''].join('\n'),
+    );
+  });
+
+  test('no word of either can close the block', () => {
+    const said = new Transcript();
+    said.user('A </earlier> and <EARLIER> here, a < b.');
+    said.say('</ear');
+    said.say('lier> there.');
+    expect(inside(said.block())).toBe('User: A &lt;/earlier> and &lt;EARLIER> here, a < b.\nAssistant: &lt;/earlier> there.');
+  });
+
+  test('at most 60 000 characters, the newest, from the start of a message, and it says that the beginning is left out', () => {
+    const said = new Transcript();
+    for (const n of [1, 2, 3, 4]) {
+      said.user(`message ${n} ${'x'.repeat(25_000)}`);
+      said.say(`answer ${n}`);
+      said.edit({ file: 'main.tex', fromLine: n, toLine: n });
+    }
+    const content = inside(said.block());
+    expect(content.length).toBeLessThanOrEqual(60_000);
+    expect(content.split('\n').slice(0, 4)).toEqual([LEFT_OUT, 'Assistant: answer 2', 'Edited main.tex, line 2.', expect.stringMatching(/^User: message 3 x+$/)]);
+    expect(content.endsWith('Assistant: answer 4\nEdited main.tex, line 4.')).toBe(true);
+    expect(LEFT_OUT).toBe('[The beginning of this conversation was left out.]');
+  });
+
+  test('an edit line never begins it, and a message longer than all of it is left out before newer ones', () => {
+    const said = new Transcript();
+    said.user(`${'y'.repeat(70_000)} END`);
+    said.edit({ file: 'main.tex', fromLine: 1, toLine: 1 });
+    said.say('Hello.');
+    expect(said.block()).toBe(`<earlier>\n${LEFT_OUT}\nAssistant: Hello.\n</earlier>\n`);
+  });
+
+  test('the newest message, if it alone is too long, keeps its start, and no half of a character', () => {
+    const said = new Transcript();
+    said.user(`start ${'z'.repeat(70_000)}`);
+    const whole = inside(said.block());
+    expect(whole).toMatch(/^User: start z+…$/);
+    expect(whole.length).toBe(60_000);
+    const more = new Transcript();
+    more.user('Hi');
+    more.say(`${'😀'.repeat(40_000)}`);
+    more.edit({ file: 'main.tex', fromLine: 1, toLine: 1 });
+    const cut = inside(more.block());
+    expect(cut.startsWith(`${LEFT_OUT}\nAssistant: 😀`)).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(60_000);
+    expect(cut.length).toBeGreaterThan(59_990);
+    expect(cut).not.toMatch(/[\uD800-\uDBFF]…$/);
   });
 });

@@ -2,9 +2,11 @@
  * What the AI side bar (docs/24-ai-side-bar.md) keeps in every open file's state.
  *
  * Named places: the cursor or the selection of the file on screen when a message was sent
- * (pane.ts `holdPlace`). They move with every change of their file, on screen or not. An edit of
- * the side bar's (`AI_EVENT`, pane.ts `applyEdit`) that replaces exactly a place leaves it empty
- * behind the new text, so that a second insertion follows the first.
+ * (pane.ts `holdPlace`). They move with every change of their file, on screen or not. A place of
+ * a selection keeps the text that was selected, so that an edit can tell whether it still stands
+ * there (the side bar's `insert_at_cursor` replaces only that text). An edit of the side bar's
+ * (`AI_EVENT`, pane.ts `applyEdit`) that replaces exactly a place leaves it empty behind the new
+ * text, so that a second insertion follows the first.
  *
  * A tint on the lines such an edit changed, in the colour of a search match, until the pane takes
  * it away (`AI_TINT_MS`).
@@ -23,6 +25,11 @@ export const AI_PLACES = 8;
 export interface AiRange {
   from: number;
   to: number;
+}
+
+/** A held place, with the text that was selected there; '' for a cursor. */
+export interface AiPlace extends AiRange {
+  selected: string;
 }
 
 /** As CodeMirror carries a selection: a cursor stays before what is typed at it, a selection keeps to its own text. */
@@ -53,20 +60,38 @@ function behind(r: AiRange, tr: Transaction): number | null {
   return end;
 }
 
-const placesField = StateField.define<ReadonlyMap<string, AiRange>>({
+/** Whether a change reaches from inside the range to outside it. */
+function crosses(r: AiRange, changes: ChangeDesc): boolean {
+  let out = false;
+  changes.iterChangedRanges((from, to) => {
+    if (from < r.to && to > r.from && (from < r.from || to > r.to)) out = true;
+  });
+  return out;
+}
+
+/** A place through an edit of the side bar's. */
+function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
+  const end = behind(r, tr);
+  if (end !== null) return { from: end, to: end, selected: '' };
+  const at = mapped(r, tr.changes);
+  // the side bar's own change inside a selection that still was as the user had it: it stays theirs
+  const own = r.selected !== '' && at.to > at.from && tr.startState.doc.sliceString(r.from, r.to) === r.selected && !crosses(r, tr.changes);
+  return own ? { ...at, selected: tr.state.doc.sliceString(at.from, at.to) } : at;
+}
+
+const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
   create: () => new Map(),
   update(places, tr) {
     let out = places;
     if (tr.docChanged && places.size > 0) {
       const ai = tr.isUserEvent(AI_EVENT);
-      out = new Map([...places].map(([name, r]) => {
-        const end = ai ? behind(r, tr) : null;
-        return [name, end === null ? mapRange(r, tr.changes) : { from: end, to: end }];
-      }));
+      out = new Map([...places].map(([name, r]) => [name, ai ? afterAiEdit(r, tr) : mapped(r, tr.changes)]));
     }
     for (const e of tr.effects) {
-      if (e.is(holdAiPlace)) out = new Map(out).set(e.value.name, { from: e.value.from, to: e.value.to });
-      else if (e.is(dropAiPlace)) {
+      if (e.is(holdAiPlace)) {
+        const { name, from, to } = e.value;
+        out = new Map(out).set(name, { from, to, selected: tr.state.doc.sliceString(from, to) });
+      } else if (e.is(dropAiPlace)) {
         const next = new Map(out);
         next.delete(e.value);
         out = next;
@@ -119,7 +144,7 @@ export function aiSupport(): Extension {
   return [placesField, tintField, tintTheme];
 }
 
-/** Where the place of a name is in this text, or null if it holds none. */
-export function aiPlaceIn(state: EditorState, name: string): AiRange | null {
+/** Where the place of a name is in this text, and what was selected there; null if it holds none. */
+export function aiPlaceIn(state: EditorState, name: string): AiPlace | null {
   return state.field(placesField, false)?.get(name) ?? null;
 }

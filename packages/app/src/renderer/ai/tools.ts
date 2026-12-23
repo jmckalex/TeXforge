@@ -22,7 +22,7 @@ export interface ToolHost {
   text(file: FileId): Promise<string | null>;
   /** Open a file's tab without showing it, if it is not open. False if that failed. */
   openQuietly(file: FileId): Promise<boolean>;
-  editor: Required<Pick<EditorPane, 'applyEdit' | 'heldPlace'>>;
+  editor: Required<Pick<EditorPane, 'applyEdit' | 'heldPlace' | 'busyWith'>>;
   /** The problems as the window shows them now. */
   diagnostics(): readonly Diagnostic[];
   /** Whether the answer the call is part of has been stopped: applyEdit then changes nothing. */
@@ -38,6 +38,17 @@ const SHOWN_CHARS = 8000;
 const PROBLEMS = 50;
 /** Occurrences of old_text are counted up to here. */
 const MANY = 1000;
+/**
+ * Signs that the model gave more than what replaces the selection, in characters of the paragraph
+ * around it: the `NEXT` directly before it or after it; or stretches of `PART` or more from
+ * anywhere there that make `LONG` together.
+ */
+const NEXT = 40;
+const PART = 30;
+const LONG = 100;
+/** How long an edit waits for an input method to finish composing, and how often it looks (ms). */
+const COMPOSING_MS = 5000;
+const COMPOSING_STEP_MS = 50;
 
 /** The kinds of file the editor opens (as the side bar's list, sidebar.ts). */
 const TEXT_KINDS: ReadonlySet<FileKind> = new Set(['tex', 'bib', 'text']);
@@ -262,8 +273,59 @@ async function edited(host: ToolHost, path: string, lines: { fromLine: number; t
   return { ok: true, text: out.join('\n'), edit: { file: path, fromLine, toLine } };
 }
 
-/** Why applyEdit did nothing, in words for the model: a stop, else `changed`. */
-const notDone = (host: ToolHost, changed: string): AiToolResult => refuse(host.stopped?.() ? 'Stopped by the user.' : changed);
+/** Why applyEdit did nothing to `file`, in words for the model: a stop, a command of the editor, else `changed`. */
+const notDone = (host: ToolHost, file: FileId, changed: string): AiToolResult =>
+  refuse(host.stopped?.() ? 'Stopped by the user.' : host.editor.busyWith(file) === 'command' ? 'The editor is carrying out another command, so try again.' : changed);
+
+/**
+ * Waits while the user composes in `file` with an input method (Korean, Japanese, Chinese): a
+ * change then would break the syllable. Why the change is not made after all, or null. Nothing
+ * comes between this and the read of the text and its change, which follow at once.
+ */
+async function composed(host: ToolHost, file: FileId): Promise<string | null> {
+  for (const end = Date.now() + COMPOSING_MS; host.editor.busyWith(file) === 'composing'; ) {
+    if (host.stopped?.()) return 'Stopped by the user.';
+    if (Date.now() >= end) return 'The user is typing there, so try again.';
+    await new Promise((done) => setTimeout(done, COMPOSING_STEP_MS));
+  }
+  return null;
+}
+
+/** What stands before and after from..to in its paragraph: the lines up to a blank one. */
+function around(text: string, from: number, to: number): [string, string] {
+  const blank = /\n[ \t]*\n/;
+  const rest = text.slice(to);
+  // a selection that takes its line's end: what follows is on the next line, which may be blank
+  const after = text[to - 1] === '\n' && /^[ \t]*(\n|$)/.test(rest) ? '' : rest.split(blank, 1)[0]!;
+  return [text.slice(0, from).split(blank).pop()!, after];
+}
+
+/**
+ * Whether `insert` brings again what stands around from..to in its paragraph, and was not in the
+ * selection itself (see `NEXT`): then the model gave more than what replaces the selection, at
+ * worst the whole paragraph written anew (run e2 of the trial with a real model). A term that
+ * stands elsewhere in the paragraph is no sign of it. White space counts as one space.
+ */
+function repeatsAround(text: string, from: number, to: number, insert: string): boolean {
+  const flat = (s: string): string => s.replace(/\s+/g, ' ');
+  const [put, was] = [flat(insert), flat(text.slice(from, to))];
+  const [before, after] = around(text, from, to).map(flat) as [string, string];
+  const again = (run: string): boolean => put.includes(run) && !was.includes(run);
+  if (before.length >= NEXT && again(before.slice(-NEXT))) return true;
+  if (after.length >= NEXT && again(after.slice(0, NEXT))) return true;
+  const parts = new Set<string>();
+  for (const side of [before, after]) for (let i = 0; i + PART <= side.length; i++) parts.add(side.slice(i, i + PART));
+  // how many characters of the text stand in such stretches, each counted once
+  let repeated = 0;
+  let end = 0;
+  for (let i = 0; i + PART <= put.length; i++) {
+    const run = put.slice(i, i + PART);
+    if (!parts.has(run) || was.includes(run)) continue;
+    repeated += i + PART - Math.max(i, end);
+    end = i + PART;
+  }
+  return repeated >= LONG;
+}
 
 /** Where old_text stands, exactly once, if the change may be made there; else why not. */
 function placeOfOld(path: string, text: string, oldText: string, newText: string): number | string {
@@ -311,13 +373,15 @@ async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<
   const early = placeOfOld(path, read, oldText, newText);
   if (typeof early === 'string') return refuse(early);
   if (!(await host.openQuietly(path))) return refuse(`${path} could not be opened, so leave it as it is and tell the user.`);
+  const typing = await composed(host, path);
+  if (typing !== null) return refuse(typing);
   // and again: the open buffer may differ from what was read, or have changed meanwhile
   const text = await textOf(host, path);
   if (text === null) return refuse(unreadable(path));
   const at = placeOfOld(path, text, oldText, newText);
   if (typeof at === 'string') return refuse(at);
   const lines = host.editor.applyEdit(path, smallest(at, oldText, newText));
-  if (lines === null) return notDone(host, `${path} changed just now, so read it again and retry.`);
+  if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and retry.`);
   return edited(host, path, lines, 'Edited');
 }
 
@@ -328,16 +392,21 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   const no = mayNotEdit(host, path);
   if (no !== null) return refuse(no);
   const insert = unixEnds(String(args['text']));
+  const typing = await composed(host, path);
+  if (typing !== null) return refuse(typing);
   const text = await textOf(host, path);
   // where the place is now: it moves with whatever is typed while the text is read
   const at = host.editor.heldPlace(place);
   if (text === null || at === null || at.file !== path) return refuse(`${path} changed just now, so read it again and use edit_file.`);
   const replaced = text.slice(at.from, at.to);
+  // what was selected is replaced only as it was: typed over, it is the user's now
+  if (at.selected !== '' && replaced !== at.selected) return refuse('The user has changed the selected text since, so read those lines again and use edit_file.');
   if (replaced === insert) return refuse(insert === '' ? 'text is empty, so give the text to insert.' : 'That text is already there, so go on without inserting it.');
+  if (at.from !== at.to && repeatsAround(text, at.from, at.to, insert)) return refuse('The new text repeats what stands around the selection, so give only what replaces the selected text.');
   const program = addsProgram(path, text, text.slice(0, at.from) + insert + text.slice(at.to));
   if (program !== null) return refuse(program);
   const lines = host.editor.applyEdit(path, { from: at.from, to: at.to, insert, expect: replaced });
-  if (lines === null) return notDone(host, `${path} changed just now, so read it again and use edit_file.`);
+  if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and use edit_file.`);
   return edited(host, path, lines, at.from === at.to ? 'Inserted into' : 'Replaced the selection in');
 }
 

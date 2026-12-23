@@ -55,6 +55,7 @@ import { ShellExtras } from './extras.ts';
 import { firstError, PreviewProgress } from './preview-progress.ts';
 import { GRAPHICS_DRAWN_BY, graphicsFileKind } from '../shared/graphics.ts';
 import { Sidebar } from './sidebar.ts';
+import { sectionAbove } from './ai/context.ts';
 import { AiDock, type AiEditor } from './ai/dock.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
@@ -491,13 +492,11 @@ export class Shell {
       project: () => this.#project,
       files: () => this.#listing,
       mainFile: () => this.#mainMark(),
-      section: (file, line) => {
-        const i = currentSection(this.#outline, { file, line }, this.#cursorHit, this.#headingTops);
-        return i < 0 ? null : headingText(this.#outline[i]!.title).full;
-      },
+      section: (file, line) => sectionAbove(this.#outline, file, line),
       problems: () => this.#diagnostics.shown,
       opened: (file) => void this.#closedTexts.delete(file),
       reveal: (file, line) => void this.#reveal(file, line),
+      show: (file) => void this.#openFile(file),
       apa7: () => this.#apa7,
       setApa7: (on) => {
         this.#apa7 = on;

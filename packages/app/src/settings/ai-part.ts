@@ -146,7 +146,7 @@ export function aiPart(api: SettingsWindowApi): AiPart {
     h(
       'div',
       { class: 'group' },
-      row(null, 'Check the program', 'Looks for the program, and asks it whether you are signed in.', [claudeReport, toRun], checkClaude),
+      row(null, 'Check the program', 'Looks for the program, and asks it whether you are signed in.', [claudeReport], checkClaude, toRun),
       row('ai-claude-model', 'Model', 'The model Claude Code is asked for.', [], claudeModel),
       row('ai-claude-path', 'Program’s path', 'Only if TeXforge does not find the program: its full path.', [programError], program),
     ),
@@ -217,14 +217,17 @@ export function aiPart(api: SettingsWindowApi): AiPart {
     text(address, addressError, v.address);
     key.disabled = !v.address.value.trim();
     off(save, !v.key.usable || !key.value.trim());
-    off(remove, !v.key.saved);
+    off(remove, !v.key.saved || v.address.error !== null);
     keyStatus.textContent = v.key.status;
     say(keyReport, v.key.report);
     text(name, nameError, v.model);
     names.hidden = v.model.list.length === 0;
     fill(names, [{ value: '', label: 'Choose a model…' }, ...v.model.list], v.model.list.some((c) => c.value === v.model.value) ? v.model.value : '');
     off(checkServer, v.server.running);
+    const said = serverReport.textContent;
     say(serverReport, v.server.report);
+    // the result can lie below the window's edge
+    if (serverReport.textContent && serverReport.textContent !== said) serverReport.scrollIntoView({ block: 'nearest' });
 
     off(checkClaude, v.claude.running);
     say(claudeReport, v.claude.report);
@@ -240,6 +243,8 @@ export function aiPart(api: SettingsWindowApi): AiPart {
   api.onAi((state) => model.setState(state));
   void api.ai().then((state) => model.setState(state));
   draw();
+  // the window closed (its red button, or quitting): what is being typed is written, as when the field is left
+  window.addEventListener('pagehide', () => (document.activeElement as HTMLElement | null)?.blur());
 
   return { element, focus: () => backend.focus() };
 }

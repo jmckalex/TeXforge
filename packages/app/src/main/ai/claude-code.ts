@@ -3,9 +3,10 @@
  * unmodified `claude` program: one process for each conversation, started at its first message in
  * an empty folder of TeXforge's own, so that no project file can configure it, and without the
  * user's own instruction files. One JSON line goes in for each message and the answer comes out
- * as lines (claude-stream.ts). TeXforge's five tools, on a private socket (live-mcp.ts), are the
- * only tools it has. Signing in happens in Terminal, through Claude Code's own sign-in: nothing
- * here reads, stores or passes on a Claude token.
+ * as lines (claude-stream.ts); a new process is first given the conversation so far, which main
+ * keeps. TeXforge's five tools, on a private socket (live-mcp.ts), are the only tools it has.
+ * Signing in happens in Terminal, through Claude Code's own sign-in: nothing here reads, stores or
+ * passes on a Claude token.
  */
 import { spawn as nodeSpawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,6 +16,7 @@ import path from 'node:path';
 import { LineReader } from '../../mcp/jsonrpc.ts';
 import type { AiModel, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
+import { isWithin } from '../paths.ts';
 import { AiError, type AiBackend, type AiTurn } from './backend.ts';
 import { callsServer, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
 import { openLiveMcp, type LiveMcp } from './live-mcp.ts';
@@ -22,7 +24,7 @@ import { SYSTEM_PROMPT } from './prompt.ts';
 
 /** Claude Code's own choice, and its names for the newest models. */
 const MODELS: readonly AiModel[] = [
-  { id: '', label: "Claude Code's choice" },
+  { id: '', label: 'Claude Code’s choice' },
   { id: 'fable', label: 'Fable' },
   { id: 'opus', label: 'Opus' },
   { id: 'sonnet', label: 'Sonnet' },
@@ -45,8 +47,6 @@ const INTERRUPT_MS = 2000;
 const KILL_MS = 5000;
 /** What is kept of the program's error output, for the message if it ends unexpectedly (bytes). */
 const ERROR_BYTES = 4096;
-/** The conversation so far, as a new process is given it (characters). */
-const EARLIER_CHARS = 60_000;
 
 const NOT_ANSWERING: AiToolResult = { ok: false, text: 'No answer is running, so nothing was done.' };
 
@@ -89,11 +89,25 @@ function isProgram(file: string): boolean {
   }
 }
 
-/** The path of Settings, else `claude` in a folder of PATH or a usual place; only absolute paths are looked at. */
-function findClaude(set: string, env: NodeJS.ProcessEnv): string | null {
-  const folders = [...(env.PATH ?? '').split(path.delimiter), path.join(env.HOME || os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
-  const places = set ? [set] : folders.filter((d) => path.isAbsolute(d)).map((d) => path.join(d, 'claude'));
-  return places.find(isProgram) ?? null;
+/** A folder's path with its links followed, or as it is written if there is no such folder. */
+function real(folder: string): string {
+  try {
+    return fs.realpathSync(folder);
+  } catch {
+    return path.resolve(folder);
+  }
+}
+
+/**
+ * The path of Settings, else `claude` in a folder of PATH or a usual place; only absolute paths are
+ * looked at, and no folder of PATH that lies in an open project, whose files may be anyone's.
+ */
+function findClaude(set: string, env: NodeJS.ProcessEnv, projects: readonly string[]): string | null {
+  if (set) return isProgram(set) ? set : null;
+  const roots = projects.map(real);
+  const onPath = (env.PATH ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d) && !roots.some((root) => isWithin(root, real(d))));
+  const folders = [...onPath, path.join(env.HOME || os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  return folders.filter((d) => path.isAbsolute(d)).map((d) => path.join(d, 'claude')).find(isProgram) ?? null;
 }
 
 /** The options `--help` lists: the names at the start of its lines, not those a description mentions. */
@@ -107,67 +121,6 @@ function signedIn(status: string): boolean {
   } catch {
     return false;
   }
-}
-
-// ---------------------------------------------------------------------------- the conversation so far
-
-/** The user's own words: prompt.ts puts the editor's state, and perhaps a style, in front of them. */
-function wordsOf(text: string): string {
-  let rest = text;
-  for (const [open, close] of [['<editor>\n', '\n</editor>\n\n'], ['<style ', '\n</style>\n\n']] as const) {
-    const end = rest.startsWith(open) ? rest.indexOf(close) : -1;
-    if (end >= 0) rest = rest.slice(end + close.length);
-  }
-  return rest;
-}
-
-/** One message and its answer, as a new process is told them: the words, the answer, a line for each edit. */
-class Exchange {
-  /** Whether the message was written to a process. */
-  sent = false;
-  readonly #lines: string[];
-  #answer = '';
-
-  constructor(words: string) {
-    this.#lines = [`User: ${words}`];
-  }
-
-  say(text: string): void {
-    this.#answer += text;
-  }
-
-  /** What is said from here on is another piece of the answer. */
-  pause(): void {
-    if (this.#answer.trim()) this.#lines.push(`Assistant: ${this.#answer.trim()}`);
-    this.#answer = '';
-  }
-
-  edited({ file, fromLine, toLine }: NonNullable<AiToolResult['edit']>): void {
-    this.pause();
-    this.#lines.push(`Edited ${file}, ${fromLine === toLine ? `line ${fromLine}` : `lines ${fromLine} to ${toLine}`}.`);
-  }
-
-  text(): string {
-    this.pause();
-    return this.#lines.join('\n');
-  }
-}
-
-/** Adds an exchange, and drops those too old to be told again. */
-function remember(history: Exchange[], exchange: Exchange): void {
-  history.push(exchange);
-  let size = 0;
-  for (let i = history.length - 1; i >= 0; i--) {
-    size += history[i]!.text().length + 1;
-    if (size > EARLIER_CHARS) return void history.splice(0, i);
-  }
-}
-
-/** The block in front of a new process's first message: the newest 60 000 characters. */
-function earlier(history: Exchange[]): string {
-  const all = history.map((e) => e.text()).join('\n').replace(/<(\/?earlier)/gi, '&lt;$1');
-  const kept = all.slice(-EARLIER_CHARS).replace(/^[\uDC00-\uDFFF]/, ''); // not half a character
-  return `<earlier>\n${kept}\n</earlier>\n`;
 }
 
 // ---------------------------------------------------------------------------- a process
@@ -189,6 +142,8 @@ class Session {
   listener: Listener | null = null;
   /** Settles when an interrupted answer is over. */
   stopping: Promise<void> | undefined;
+  /** Whether it was told a style, which it would keep to. */
+  styled = false;
   /** It was told to end: no further message goes to it. */
   #spent = false;
   #errors: Buffer = Buffer.alloc(0);
@@ -293,13 +248,12 @@ class Session {
 }
 
 /** Writes one message to a process and waits for the end of its answer. */
-function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal, exchange: Exchange): Promise<'done'> {
+function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): Promise<'done'> {
   return new Promise((resolve, reject) => {
     let heard = false;
     let spoke = false;
     const pass = (words: string): void => {
       spoke = true;
-      exchange.say(words);
       turn.onText(words);
     };
     const settle = (): void => {
@@ -337,15 +291,12 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal, e
       },
       async tool(name, args) {
         heard = true;
-        exchange.pause();
-        const result = await turn.tool(name, args);
-        if (result.ok && result.edit) exchange.edited(result.edit);
-        return result;
+        return turn.tool(name, args);
       },
       closed: (why) => fail(heard ? new AiError(why) : new Unheard(why), false),
     };
     stop.addEventListener('abort', abort, { once: true });
-    exchange.sent = true;
+    session.styled ||= turn.style !== null;
     session.write(text);
   });
 }
@@ -361,7 +312,6 @@ export interface ClaudeBackend extends AiBackend {
 }
 
 interface Conversation {
-  history: Exchange[];
   session: Session | null;
   /** Stops the answer that is running: the user's Stop, forget() or dispose(). */
   running: AbortController | null;
@@ -378,6 +328,8 @@ export function createClaudeBackend(o: {
   workDir: string;
   version: string;
   config: () => { path: string; model: string };
+  /** The folders of the open projects, in which no `claude` of PATH is taken. */
+  projects: () => readonly string[];
   env?: NodeJS.ProcessEnv;
   spawn?: typeof import('node:child_process').spawn;
 }): ClaudeBackend {
@@ -423,7 +375,7 @@ export function createClaudeBackend(o: {
 
   /** The program, found and able to take the options of claudeArgs(), with the folder it runs in. */
   async function prepare(): Promise<string> {
-    const program = findClaude(o.config().path.trim(), env);
+    const program = findClaude(o.config().path.trim(), env, o.projects());
     if (!program) throw new AiError('Claude Code was not found. Install it, or give its path in Settings.');
     fs.mkdirSync(o.workDir, { recursive: true });
     const version = `${program}\0${fs.statSync(program).mtimeMs}`;
@@ -478,22 +430,22 @@ export function createClaudeBackend(o: {
   }
 
   /** The answer to a turn, from the conversation's process or a new one. */
-  async function answer(c: Conversation, turn: AiTurn, stop: AbortSignal, exchange: Exchange): Promise<'done'> {
+  async function answer(c: Conversation, turn: AiTurn, stop: AbortSignal): Promise<'done'> {
     const model = turn.model || o.config().model;
     for (let again = false; ; again = true) {
       await c.session?.stopping;
       if (stop.aborted) throw stopped();
-      if (c.session && !c.session.takes(model)) {
+      // another model than it was started with, or a style that is off now: a new one
+      if (c.session && (!c.session.takes(model) || (c.session.styled && turn.style === null))) {
         c.session.end();
         c.session = null;
       }
       const used = c.session;
       const session = used ?? (await open(model, stop));
       c.session = session;
-      // a new process is told what the conversation was
-      const text = used || c.history.length === 0 ? turn.text : earlier(c.history) + turn.text;
       try {
-        return await send(session, text, turn, stop, exchange);
+        // a new process is told what the conversation was
+        return await send(session, used ? turn.text : turn.earlier + turn.text, turn, stop);
       } catch (e) {
         // it had ended between two messages, unnoticed: once more, with a new one
         if (!(e instanceof Unheard && used && !again)) throw e;
@@ -506,7 +458,7 @@ export function createClaudeBackend(o: {
   async function run(turn: AiTurn): Promise<'done'> {
     if (disposed || turn.signal.aborted) throw stopped();
     let found = conversations.get(turn.conversation);
-    if (!found) conversations.set(turn.conversation, (found = { history: [], session: null, running: null }));
+    if (!found) conversations.set(turn.conversation, (found = { session: null, running: null }));
     const c = found;
     // a new message ends the answer before it, as with the other servers
     c.running?.abort();
@@ -515,12 +467,10 @@ export function createClaudeBackend(o: {
     const abort = (): void => stop.abort();
     turn.signal.addEventListener('abort', abort, { once: true });
     c.running = stop;
-    const exchange = new Exchange(wordsOf(turn.text));
     /** Once, as soon as the answer is over, however it ended. */
     const over = (): void => {
       if (c.running !== stop) return;
       c.running = null;
-      if (exchange.sent) remember(c.history, exchange);
       c.idle = setTimeout(() => {
         c.session?.end();
         c.session = null;
@@ -535,7 +485,7 @@ export function createClaudeBackend(o: {
       });
     });
     try {
-      return await Promise.race([answer(c, turn, stop.signal, exchange), cancelled]);
+      return await Promise.race([answer(c, turn, stop.signal), cancelled]);
     } catch (e) {
       throw asAiError(e);
     } finally {

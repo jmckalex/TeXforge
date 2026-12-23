@@ -11,7 +11,7 @@ import type { AiModel, AiState } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { checkAddress, placeOf } from './address.ts';
 import { AiError, type AiBackend, type AiTurn } from './backend.ts';
-import { SYSTEM_PROMPT } from './prompt.ts';
+import { LEFT_OUT, SYSTEM_PROMPT, withoutStyle } from './prompt.ts';
 import { sseData } from './sse.ts';
 
 /** Rounds of tool calls in one answer. */
@@ -47,6 +47,8 @@ type Message = { role: 'system' | 'user'; content: string } | Assistant | { role
 interface Conversation {
   /** Each turn: the user's message, and all that was said and run for it. */
   turns: Message[][];
+  /** Whether turns have been dropped, the oldest first. */
+  cut: boolean;
   /** The turn being answered. */
   running: { stop: AbortController; done: Promise<unknown> } | null;
 }
@@ -57,6 +59,8 @@ interface Server {
   host: string;
   key: string;
   model: string;
+  /** oMLX on this Mac: its address and key are not in Settings. */
+  omlx: boolean;
 }
 
 /**
@@ -168,12 +172,21 @@ async function toolResult(call: Call, turn: AiTurn, signal: AbortSignal): Promis
   }
 }
 
-/** Drop whole turns, the oldest first, while the conversation is too long; never the current one. */
-function trim(turns: Message[][]): void {
+/** Drop whole turns, the oldest first, while the conversation is too long; never the current one. Says whether any went. */
+function trim(turns: Message[][]): boolean {
   const size = (turn: Message[]): number =>
     turn.reduce((n, m) => n + m.content.length + (m.role === 'assistant' ? (m.tool_calls ?? []).reduce((k, c) => k + c.function.arguments.length, 0) : 0), 0);
   let total = turns.reduce((n, turn) => n + size(turn), 0);
+  const had = turns.length;
   while (turns.length > 1 && total > MAX_HISTORY) total -= size(turns.shift()!);
+  return turns.length < had;
+}
+
+/** What goes to the server: the system prompt, and the history, which says so if its beginning was cut off. */
+function requested({ turns, cut }: Conversation): Message[] {
+  const history = turns.flat(); // a turn begins with the user's message
+  if (cut) history[0] = { role: 'user', content: `${LEFT_OUT}\n\n${history[0]!.content}` };
+  return [{ role: 'system', content: SYSTEM_PROMPT }, ...history];
 }
 
 /** Give every call still without a result one, so that the history stays valid after a stop. */
@@ -185,17 +198,34 @@ function closeCalls(turn: Message[]): void {
   for (const call of last.tool_calls?.slice(turn.length - at - 1) ?? []) turn.push({ role: 'tool', tool_call_id: call.id, content: 'Stopped by the user.' });
 }
 
-export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config: () => { address: string; key: string; model: string } }): AiBackend {
+/**
+ * Every turn in the history ends with words of the assistant, because some templates refuse roles
+ * that do not alternate. Where the model's did not, `words` go into the history, not to the window.
+ */
+function endTurn(turn: Message[], words: string): void {
+  const last = turn.at(-1)!;
+  if (last.role !== 'assistant') turn.push({ role: 'assistant', content: words });
+  else if (!/\S/.test(last.content)) last.content = words;
+}
+
+export function createOpenAiBackend(o: {
+  fetch: typeof globalThis.fetch;
+  config: () => { address: string; key: string; model: string; omlx?: boolean };
+  /** A server's origin is in use, for an answer or a list of models, until the call that this returns. */
+  use?: (origin: string) => () => void;
+}): AiBackend {
   const conversations = new Map<string, Conversation>();
   /** Numbers the calls of a server that sends no IDs. */
   let unnamed = 0;
 
+  const inUse = (s: Server): (() => void) | undefined => o.use?.(new URL(s.address).origin);
+
   function server(): Server {
-    const { address, key, model } = o.config();
+    const { address, key, model, omlx = false } = o.config();
     if (!address.trim()) throw new AiError('Set your AI server’s address in Settings.');
     const checked = checkAddress(address);
     if (!checked.ok) throw new AiError(checked.message);
-    return { address: checked.address, host: new URL(checked.address).host, key: key.trim(), model };
+    return { address: checked.address, host: new URL(checked.address).host, key: key.trim(), model, omlx };
   }
 
   /** A request that the server answered with success; anything else is an AiError. */
@@ -212,11 +242,13 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
       init.signal.throwIfAborted();
       // Node's words for it, and Electron's
       const redirected = /unexpected redirect|redirect policy|redirect was cancelled/i.test(`${String(e)} ${String((e as Error).cause)}`);
-      throw new AiError(redirected ? `The server at ${s.host} redirected the request, which TeXforge refuses; check the address in Settings.` : `The server at ${s.host} does not answer.`);
+      if (redirected) throw new AiError(`The server at ${s.host} redirected the request, which TeXforge refuses; check the address in Settings.`);
+      throw new AiError(s.omlx ? 'oMLX does not answer. Is it running?' : `The server at ${s.host} does not answer.`);
     }
     if (response.ok) return response;
     const body = await response.text().catch(() => '');
     if (response.status === 401 || response.status === 403) {
+      if (s.omlx) throw new AiError('oMLX refused the key from its own settings.');
       throw new AiError(s.key ? `The server at ${s.host} refused the key; check it in Settings.` : `The server at ${s.host} asks for a key; enter it in Settings.`);
     }
     if (response.status === 404) throw new AiError(notFound);
@@ -228,7 +260,7 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
       const response = await request(s, path, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) }, notFound);
       return response.json().catch(() => undefined);
     };
-    const list = await get('/models', `The server at ${s.host} has no list of models at this address; check the address in Settings.`);
+    const list = await get('/models', s.omlx ? 'oMLX sent no list of models.' : `The server at ${s.host} has no list of models at this address; check the address in Settings.`);
     // oMLX says here which models are loaded and what kind each is; other servers answer 404
     const status = await get('/models/status', '').catch(() => undefined);
     const models = chatModels(list, status);
@@ -290,22 +322,34 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
 
   /** One turn: ask, run the tools the model calls, and ask again with their results. */
   async function answer(c: Conversation, s: Server, model: string, turn: AiTurn, signal: AbortSignal): Promise<'done' | 'limit'> {
-    const messages: Message[] = [{ role: 'user', content: turn.text }];
+    // with the switch off nothing about style is sent; while it is on the history stays as it was sent
+    if (turn.style === null) for (const m of c.turns.flat()) if (m.role === 'user') m.content = withoutStyle(m.content);
+    // a server that has not heard the conversation is told what was said
+    const messages: Message[] = [{ role: 'user', content: c.turns.length === 0 ? turn.earlier + turn.text : turn.text }];
     c.turns.push(messages);
+    const release = inUse(s);
     try {
+      let how: 'done' | 'limit' = 'limit';
       for (let round = 0; round < MAX_ROUNDS; round++) {
-        trim(c.turns);
-        const { calls, finish } = await ask(s, model, [{ role: 'system', content: SYSTEM_PROMPT }, ...c.turns.flat()], turn, messages, signal);
+        c.cut = trim(c.turns) || c.cut;
+        const { calls, finish } = await ask(s, model, requested(c), turn, messages, signal);
         for (const call of calls) {
           signal.throwIfAborted();
           messages.push({ role: 'tool', tool_call_id: call.id, content: await toolResult(call, turn, signal) });
         }
-        if (finish === 'length') return 'limit';
-        if (calls.length === 0) return 'done';
+        if (finish !== 'length' && calls.length === 0) how = 'done';
+        if (finish === 'length' || calls.length === 0) break;
       }
-      return 'limit';
-    } finally {
+      // a model that said nothing at all, neither a word nor a call, failed
+      const silent = !messages.some((m) => m.role === 'assistant' && (m.tool_calls || /\S/.test(m.content)));
+      endTurn(messages, how === 'limit' ? 'The answer was cut off at its limit.' : silent ? 'The answer failed.' : 'Done.');
+      return how;
+    } catch (e) {
       closeCalls(messages);
+      endTurn(messages, signal.aborted ? 'Stopped by the user.' : 'The answer failed.');
+      throw e;
+    } finally {
+      release?.();
     }
   }
 
@@ -315,8 +359,12 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
     async state(): Promise<AiState> {
       try {
         const s = server();
-        const models = await listModels(s);
-        return { backend: 'openai', ready: true, models, where: placeOf(s.address) };
+        const release = inUse(s);
+        try {
+          return { backend: 'openai', ready: true, models: await listModels(s), where: placeOf(s.address) };
+        } finally {
+          release?.();
+        }
       } catch (e) {
         if (e instanceof AiError) return { backend: 'openai', ready: false, message: e.message };
         throw e;
@@ -329,7 +377,7 @@ export function createOpenAiBackend(o: { fetch: typeof globalThis.fetch; config:
       const model = turn.model || s.model;
       if (!model) throw new AiError('Choose a model first, in the menu at the top of the side bar.');
       let c = conversations.get(turn.conversation);
-      if (!c) conversations.set(turn.conversation, (c = { turns: [], running: null }));
+      if (!c) conversations.set(turn.conversation, (c = { turns: [], cut: false, running: null }));
       // one answer at a time: a new message ends the one before, which closes its history first
       while (c.running) {
         c.running.stop.abort();

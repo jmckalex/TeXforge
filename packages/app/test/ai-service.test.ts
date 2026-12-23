@@ -444,19 +444,6 @@ describe('stopping', () => {
     expect(first!.turn.signal.aborted).toBe(true);
   });
 
-  it('a conversation told to two kinds of model is forgotten by both', async () => {
-    register();
-    const w = makeWindow();
-    await invoke(w, AI_INVOKE.send, message());
-    openai().runs[0]!.done('done');
-    await tick();
-    settings.ai.backend = 'claude-code';
-    await invoke(w, AI_INVOKE.send, message({ turn: 't2' }));
-    send(w, AI_SEND.forget, 'c1');
-    expect(openai().forget).toHaveBeenCalledTimes(1);
-    expect(claude().forget).toHaveBeenCalledTimes(1);
-  });
-
   it.each([
     ['reloads', (w: FakeWindow) => w.contents.emit('did-navigate')],
     ['loses its page', (w: FakeWindow) => w.contents.emit('render-process-gone')],
@@ -488,23 +475,142 @@ describe('stopping', () => {
   });
 });
 
+describe('the words of a conversation', () => {
+  /** The ID of the last call the window was sent. */
+  const called = (w: FakeWindow): string => (heard(w).filter((e) => e.type === 'tool').at(-1) as Extract<AiEvent, { type: 'tool' }>).call.id;
+  const edited = (file: string, fromLine: number, toLine: number) => ({ ok: true, text: 'Edited.', edit: { file, fromLine, toLine } });
+  const block = (...lines: string[]): string => ['<earlier>', ...lines, '</earlier>', ''].join('\n');
+
+  /** Sends a message and returns the turn that main made of it. */
+  async function ask(w: FakeWindow, over: Partial<AiMessage>, of: () => Fake = openai): Promise<Running> {
+    await invoke(w, AI_INVOKE.send, message(over));
+    return of().runs.at(-1)!;
+  }
+
+  it('go to each turn, for a model that has not heard them: what was asked and answered, and a line for each edit', async () => {
+    register();
+    const w = makeWindow();
+    const first = await ask(w, { text: 'Fix the typo.' });
+    expect(first.turn.earlier).toBe('');
+    first.turn.onText('Looking. ');
+    const read = first.turn.tool('read_file', { path: 'main.tex' });
+    send(w, AI_SEND.toolResult, 't1', called(w), { ok: true, text: 'the text' });
+    await read;
+    first.turn.onText('Now ');
+    first.turn.onText('this.');
+    const refused = first.turn.tool('edit_file', {});
+    send(w, AI_SEND.toolResult, 't1', called(w), { ok: false, text: 'old_text is not there.', edit: { file: 'main.tex', fromLine: 9, toLine: 9 } });
+    await refused;
+    const done = first.turn.tool('edit_file', {});
+    send(w, AI_SEND.toolResult, 't1', called(w), edited('main.tex', 4, 4));
+    await done;
+    first.turn.onText('Done.');
+    first.done('done');
+    await tick();
+    const second = await ask(w, { turn: 't2', text: 'And now?', style: 'apa7' });
+    expect(second.turn.earlier).toBe(block('User: Fix the typo.', 'Assistant: Looking.', 'Assistant: Now this.', 'Edited main.tex, line 4.', 'Assistant: Done.'));
+    expect([first.turn.style, second.turn.style]).toEqual([null, 'apa7']);
+    expect(second.turn.text).toBe(withContext('And now?', context, 'apa7'));
+  });
+
+  it('stay with the server for another of its models', async () => {
+    register();
+    const w = makeWindow();
+    (await ask(w, {})).done('done');
+    await tick();
+    settings.ai.model = 'another-model';
+    await ask(w, { turn: 't2' });
+    expect(openai().forget).not.toHaveBeenCalled();
+    settings.ai.model = 'the-model';
+  });
+
+  it('move with a switch of the kind of model: the old one forgets the conversation', async () => {
+    register();
+    const w = makeWindow();
+    const first = await ask(w, { text: 'One' });
+    first.turn.onText('1');
+    first.done('done');
+    await tick();
+    settings.ai.backend = 'claude-code';
+    const second = await ask(w, { turn: 't2', text: 'Two' }, claude);
+    expect(openai().forget.mock.calls).toEqual([[first.turn.conversation]]);
+    expect(second.turn.earlier).toBe(block('User: One', 'Assistant: 1'));
+    second.turn.onText('2');
+    second.done('done');
+    await tick();
+    settings.ai.backend = 'openai';
+    const third = await ask(w, { turn: 't3', text: 'Three' });
+    expect(claude().forget.mock.calls).toEqual([[first.turn.conversation]]);
+    expect(third.turn.earlier).toBe(block('User: One', 'Assistant: 1', 'User: Two', 'Assistant: 2'));
+    // forgetting the conversation reaches the model that has it now
+    send(w, AI_SEND.forget, 'c1');
+    expect(openai().forget.mock.calls).toHaveLength(2);
+    expect(claude().forget.mock.calls).toHaveLength(1);
+  });
+
+  it('keep a message that failed, and what Stop left of an answer, with an edit the window reports after it', async () => {
+    register();
+    const w = makeWindow();
+    (await ask(w, { text: 'Lost' })).fail(new AiError('The server does not answer.'));
+    await tick();
+    const second = await ask(w, { turn: 't2', text: 'Again' });
+    second.turn.onText('Half');
+    void second.turn.tool('edit_file', {});
+    const call = called(w);
+    send(w, AI_SEND.stop, 't2');
+    second.turn.onText(' and no more');
+    send(w, AI_SEND.toolResult, 't1', call, edited('main.tex', 7, 7)); // not that turn's
+    send(w, AI_SEND.toolResult, 't2', call, edited('main.tex', 2, 3));
+    send(w, AI_SEND.toolResult, 't2', call, edited('main.tex', 8, 8)); // answered already
+    expect((await ask(w, { turn: 't3', text: 'Next' })).turn.earlier).toBe(block('User: Lost', 'User: Again', 'Assistant: Half', 'Edited main.tex, lines 2 to 3.'));
+  });
+
+  it('keep an edit that is reported after the 60 seconds', async () => {
+    register();
+    const w = makeWindow();
+    const first = await ask(w, { text: 'Edit' });
+    const late = first.turn.tool('edit_file', {});
+    const call = called(w);
+    await vi.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS);
+    await expect(late).resolves.toMatchObject({ ok: false });
+    send(w, AI_SEND.toolResult, 't1', call, edited('main.tex', 5, 5));
+    first.done('done');
+    await tick();
+    expect((await ask(w, { turn: 't2' })).turn.earlier).toBe(block('User: Edit', 'Edited main.tex, line 5.'));
+  });
+
+  it('end with the conversation: New Conversation, a reload, and nothing of a message too long', async () => {
+    register();
+    const w = makeWindow();
+    (await ask(w, {})).done('done');
+    await tick();
+    await invoke(w, AI_INVOKE.send, message({ turn: 'long', text: 'x'.repeat(AI_LIMITS.message + 1) }));
+    expect((await ask(w, { turn: 't2' })).turn.earlier).toBe(block('User: Fix the typo.'));
+    expect((await ask(w, { turn: 't3', conversation: 'c2' })).turn.earlier).toBe('');
+    send(w, AI_SEND.forget, 'c2');
+    expect((await ask(w, { turn: 't4', conversation: 'c2' })).turn.earlier).toBe('');
+    w.contents.emit('did-navigate');
+    expect((await ask(w, { turn: 't5' })).turn.earlier).toBe('');
+  });
+});
+
 describe('the model server', () => {
   it('is Settings’ address with its saved key, or oMLX’s own while its switch is on', () => {
     register();
-    const config = openai().options.config as () => { address: string; key: string; model: string };
-    expect(config()).toEqual({ address: 'http://127.0.0.1:8002/v1', key: 'key of http://127.0.0.1:8002/v1', model: 'the-model' });
+    const config = openai().options.config as () => { address: string; key: string; model: string; omlx: boolean };
+    expect(config()).toEqual({ address: 'http://127.0.0.1:8002/v1', key: 'key of http://127.0.0.1:8002/v1', model: 'the-model', omlx: false });
     expect(mocks.omlxReads).toBe(0);
     settings.ai.omlx = true;
     mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
-    expect(config()).toEqual({ address: 'http://127.0.0.1:8123/v1', key: 'omlx-key', model: 'the-model' });
+    expect(config()).toEqual({ address: 'http://127.0.0.1:8123/v1', key: 'omlx-key', model: 'the-model', omlx: true });
     mocks.omlx = null;
     expect(() => config()).toThrow(AiError);
     expect(() => config()).toThrow(/oMLX/);
   });
 
-  it('is asked through a session of its own, in memory, without cookies, and only at its origin', async () => {
+  it('is asked through a session of its own, in memory, without cookies, and only at the origins in use', async () => {
     register();
-    const { config, fetch: aiFetch } = openai().options as { config: () => unknown; fetch: typeof fetch };
+    const { config, fetch: aiFetch, use } = openai().options as { config: () => unknown; fetch: typeof fetch; use: (origin: string) => () => void };
     config();
     await aiFetch('http://127.0.0.1:8002/v1/models', { method: 'GET', redirect: 'error' });
     await aiFetch('http://127.0.0.1:8002/v1/models', {});
@@ -515,10 +621,27 @@ describe('the model server', () => {
       mocks.beforeRequest!({ url }, (r) => (cancel = r.cancel));
       return !cancel;
     };
-    expect(allowed('http://127.0.0.1:8002/v1/chat/completions')).toBe(true);
+    const chat = 'http://127.0.0.1:8002/v1/chat/completions';
+    expect(allowed(chat), 'no answer is running and no request is being made').toBe(false);
+    const running = use('http://127.0.0.1:8002');
+    expect(allowed(chat)).toBe(true);
     for (const url of ['http://127.0.0.1:8003/v1', 'https://127.0.0.1:8002/v1', 'http://localhost:8002/v1', 'https://example.org/', 'file:///etc/passwd', 'not a url']) {
       expect(allowed(url), url).toBe(false);
     }
+    // the address changes while that answer runs, and another window asks the new one
+    settings.ai.address = 'http://127.0.0.1:9000/v1';
+    config();
+    const asked = use('http://127.0.0.1:9000');
+    const same = use('http://127.0.0.1:8002');
+    expect([allowed(chat), allowed('http://127.0.0.1:9000/v1/models')]).toEqual([true, true]);
+    running();
+    running(); // once
+    expect(allowed(chat), 'another answer still uses it').toBe(true);
+    same();
+    expect([allowed(chat), allowed('http://127.0.0.1:9000/v1/models')]).toEqual([false, true]);
+    asked();
+    expect(allowed('http://127.0.0.1:9000/v1/models')).toBe(false);
+    settings.ai.address = 'http://127.0.0.1:8002/v1';
   });
 });
 
@@ -529,6 +652,15 @@ describe('Claude Code', () => {
     expect(claude().options.workDir).toBe(path.join(mocks.temp, 'texforge-claude'));
     expect(claude().options.config()).toEqual({ path: '/bin/claude', model: 'opus' });
     expect(claude().options.version).toBe('9.9.9');
+  });
+
+  it('is told the folders of the open projects, as they are when it looks for the program', () => {
+    register();
+    expect(claude().options.projects()).toEqual([]);
+    makeWindow('/papers/one');
+    makeWindow(null);
+    makeWindow('/papers/two');
+    expect(claude().options.projects()).toEqual(['/papers/one', '/papers/two']);
   });
 
   it('quitting waits until its processes have ended, and removes its folder', async () => {

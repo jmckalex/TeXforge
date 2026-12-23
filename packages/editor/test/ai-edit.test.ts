@@ -15,6 +15,7 @@ import { applyByteEdits } from '../src/adapter.ts';
 import { AI_PLACES, AI_TINT_MS, aiTintedLines } from '../src/ai-place.ts';
 import { encodeText, type TextFormat } from '../src/bytes.ts';
 import { TexEditorPane, type FileRead } from '../src/pane.ts';
+import { beginOneStep, endOneStep } from '../src/snippets/one-step.ts';
 
 vi.mock('@codemirror/view', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@codemirror/view')>();
@@ -276,6 +277,57 @@ describe('applyEdit', () => {
   });
 });
 
+describe('while the editor is busy', () => {
+  it('changes nothing while a group of steps is open (a macro’s, a script’s): it would join that undo step', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    w.pane.show('main.tex');
+    expect(w.pane.busyWith('main.tex')).toBeNull();
+    beginOneStep(w.pane.view!);
+    expect(w.pane.busyWith('main.tex')).toBe('command');
+    expect(w.pane.busyWith('other.tex')).toBeNull();
+    expect(w.replace('two', '2')).toBeNull();
+    // also while another tab is on screen
+    w.pane.show('other.tex');
+    expect(w.pane.busyWith('main.tex')).toBe('command');
+    expect(w.replace('two', '2')).toBeNull();
+    expect(w.sent).toBe(0);
+    w.pane.show('main.tex');
+    endOneStep(w.pane.view!);
+    expect(w.pane.busyWith('main.tex')).toBeNull();
+    expect(w.replace('two', '2')).toEqual({ fromLine: 2, toLine: 2 });
+  });
+
+  it('says that an input method is composing in the file on screen', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    w.pane.show('main.tex');
+    Object.assign(w.pane.view!, { compositionStarted: true });
+    expect(w.pane.busyWith('main.tex')).toBe('composing');
+    expect(w.pane.busyWith('other.tex')).toBeNull();
+    Object.assign(w.pane.view!, { compositionStarted: false });
+    expect(w.pane.busyWith('main.tex')).toBeNull();
+  });
+});
+
+describe('undo and redo passed on to the editor', () => {
+  it('act on the file on screen, as the keys in the editor do', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    w.pane.show('main.tex');
+    w.replace('two', '2');
+    expect(w.pane.undoOrRedo('undo')).toBe(true);
+    expect(w.text()).toBe(TEXT);
+    w.inStep();
+    expect(w.pane.undoOrRedo('undo')).toBe(false);
+    expect(w.pane.undoOrRedo('redo')).toBe(true);
+    expect(w.text()).toBe('one\n2\nthree\n');
+    w.inStep();
+    w.pane.show('other.tex');
+    expect(w.pane.undoOrRedo('undo')).toBe(false);
+    expect(w.text()).toBe('one\n2\nthree\n');
+    // no view, no file on screen
+    expect(open({ 'main.tex': TEXT }, false).pane.undoOrRedo('undo')).toBe(false);
+  });
+});
+
 describe('held places', () => {
   it('are the selection of the file on screen, and null with none', () => {
     const w = open();
@@ -303,7 +355,7 @@ describe('held places', () => {
 
     w.type(0, 'zero\n');
     expect(w.held('two')).toEqual(['main.tex', 'two']);
-    expect(w.pane.heldPlace('cursor')).toEqual({ file: 'main.tex', from: 13, to: 13 });
+    expect(w.pane.heldPlace('cursor')).toEqual({ file: 'main.tex', from: 13, to: 13, selected: '' });
     // at the ends of the selection: not taken into it
     w.type(9, '<');
     w.type(13, '>');
@@ -314,14 +366,19 @@ describe('held places', () => {
     // the user goes on typing at the held cursor: it stays where it was
     const at = w.pane.heldPlace('cursor')!.from;
     w.type(at, 'more ');
-    expect(w.pane.heldPlace('cursor')).toEqual({ file: 'main.tex', from: at, to: at });
+    expect(w.pane.heldPlace('cursor')).toEqual({ file: 'main.tex', from: at, to: at, selected: '' });
     // over the selection: the place takes what stands there now
     const two = w.pane.heldPlace('two')!;
     w.type(two.from, 'TWO!', two.to);
     expect(w.held('two')).toEqual(['main.tex', 'TWO!']);
+    // into its middle: the place grows, and keeps the text that was selected
+    w.type(two.from + 2, 'o ');
+    expect(w.held('two')).toEqual(['main.tex', 'TWo O!']);
+    expect(w.pane.heldPlace('two')!.selected).toBe('two');
     // over more than the selection: an empty place behind it, not one that would replace it all
     w.type(0, 'all new ', w.text()!.indexOf('!') + 3);
-    expect(w.pane.heldPlace('two')).toEqual({ file: 'main.tex', from: 8, to: 8 });
+    // (the place a deletion left behind: it held a selection, which is gone)
+    expect(w.pane.heldPlace('two')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: 'two' });
     expect(w.pane.heldPlace('cursor')!.from).toBeGreaterThanOrEqual(8);
     w.inStep();
   });
@@ -347,7 +404,7 @@ describe('held places', () => {
       w.insertAt(at.from, text);
     }
     expect(w.text()).toBe('one first second\ntwo\nthree\n');
-    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 16, to: 16 });
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 16, to: 16, selected: '' });
   });
 
   it('that were a selection stand behind what replaced it', () => {
@@ -355,12 +412,12 @@ describe('held places', () => {
     w.select(4, 7);
     w.pane.holdPlace('turn');
     w.replace('two', 'deux');
-    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8 });
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: '' });
     w.insertAt(8, ' and more');
     expect(w.text()).toBe('one\ndeux and more\nthree\n');
     // one undo step each, and the place follows
     w.run(undo);
-    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8 });
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: '' });
   });
 
   it('keep to their text through an edit of the side bar elsewhere, or inside them', () => {
@@ -395,6 +452,52 @@ describe('held places', () => {
     w.pane.holdPlace('turn');
     w.pane.reload(read('main.tex', 'zero\none\ntwo\nthree\n'));
     expect(w.held('turn')).toEqual(['main.tex', 'three']);
+  });
+
+  it('of a selection keep the text that was selected: typed into or deleted, the place no longer holds it', () => {
+    /** `teh club` selected and held, then what the user does: [what the place holds now, what was selected]. */
+    const after = (does: (w: Window) => void): [string, string] => {
+      const w = open({ 'main.tex': 'We like teh club a lot.\n' });
+      w.pane.setWrapMode('soft');
+      w.select(8, 16);
+      w.pane.holdPlace('turn');
+      does(w);
+      const at = w.pane.heldPlace('turn')!;
+      return [w.text()!.slice(at.from, at.to), at.selected];
+    };
+    expect(after(() => undefined)).toEqual(['teh club', 'teh club']);
+    // over all of it, key by key: the first one replaces the selection
+    expect(after((w) => {
+      w.type(8, 'o', 16);
+      w.type(9, 'ur group');
+    })).toEqual(['o', 'teh club']);
+    expect(after((w) => w.type(11, 'x'))).toEqual(['tehx club', 'teh club']);
+    expect(after((w) => {
+      w.type(8, 'really ');
+      w.type(23, ' here');
+    })).toEqual(['teh club', 'teh club']);
+    expect(after((w) => w.type(8, '', 16))).toEqual(['', 'teh club']);
+  });
+
+  it('of a selection keep it as the user’s through an edit of the side bar inside it, and only there', () => {
+    const w = open({ 'main.tex': 'We like teh club a lot.\n' });
+    w.select(8, 16);
+    w.pane.holdPlace('turn');
+    w.replace('teh', 'the');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 16, selected: 'the club' });
+    // across an end of the selection: what is left of it is not what was selected
+    w.replace('club a lot', 'group');
+    const at = w.pane.heldPlace('turn')!;
+    expect(at.selected).toBe('the club');
+    expect(w.text()!.slice(at.from, at.to)).not.toBe(at.selected);
+    // and one typed into stays typed into, whatever the side bar then does there
+    const u = open({ 'main.tex': 'We like teh club a lot.\n' });
+    u.pane.setWrapMode('soft');
+    u.select(8, 16);
+    u.pane.holdPlace('turn');
+    u.type(11, 'x');
+    u.replace('club', 'group');
+    expect(u.pane.heldPlace('turn')!.selected).toBe('teh club');
   });
 
   it('are gone with a closed file, also when it is opened again', () => {

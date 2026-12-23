@@ -28,7 +28,9 @@ export interface AiEditor {
   lineNow(file: FileId, line: number, version: number | undefined): number;
   applyEdit(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null;
   holdPlace(name: string): { file: FileId; from: number; to: number } | null;
-  heldPlace(name: string): { file: FileId; from: number; to: number } | null;
+  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string } | null;
+  busyWith(file: FileId): 'composing' | 'command' | null;
+  undoOrRedo(step: 'undo' | 'redo'): boolean;
 }
 
 // TexEditorPane must keep providing it
@@ -59,13 +61,15 @@ export interface AiWindow {
   /** A file opened in the background has a tab again. */
   opened(file: FileId): void;
   reveal(file: FileId, line: number): void;
+  /** Show a file, opening it if it has no tab; the keyboard stays where it is. */
+  show(file: FileId): void;
   /** The project's APA 7th switch. */
   apa7(): boolean;
   setApa7(on: boolean): void;
 }
 
 /** Claude Code's model, as the button at the top of the side bar names it. */
-const CLAUDE_NAMES: Record<string, string> = { '': 'Claude Code', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet' };
+const CLAUDE_NAMES: Record<string, string> = { '': 'Claude Code’s choice', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet' };
 
 /** Copy text: the async clipboard where allowed, else through a hidden field. */
 async function copyText(text: string): Promise<void> {
@@ -206,6 +210,13 @@ export class AiDock {
       copy: (text) => void copyText(text),
       openSettings: () => api.ai.openSettings(),
       focusEditor: () => editor.focus(),
+      showFile: (file) => {
+        // (renamed or deleted since it was edited: the key then goes to the editor as it is)
+        if (!editor.tabs().includes(file) && !win.files().some((f) => f.path === file)) return false;
+        win.show(file);
+        return true;
+      },
+      history: (step) => void editor.undoOrRedo(step),
     };
   }
 
@@ -256,6 +267,7 @@ export class AiDock {
       editor: {
         applyEdit: (file, edit) => (stopped() ? null : editor.applyEdit(file, edit)),
         heldPlace: (name) => editor.heldPlace(name),
+        busyWith: (file) => editor.busyWith(file),
       },
       diagnostics: () =>
         win

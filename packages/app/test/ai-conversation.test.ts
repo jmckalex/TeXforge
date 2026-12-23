@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { atEnd, Conversation, emptyText, hasModel, keyAction, menuGroup, modelButton, ModelMenu, placeText, toolLine, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
+import { atEnd, Conversation, emptyText, hasModel, keyAction, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
 import type { AiBackendId, AiContext, AiMessage, AiState, AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 
 const CONTEXT: AiContext = { file: 'main.tex', line: 3, column: 1, selection: null, around: '', section: null, openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'pdflatex', errors: 0 };
@@ -149,6 +149,31 @@ describe('an answer', () => {
     t.say(' More.');
     expect(t.last().thinking).toBe(false);
     expect(shape(t.last())).toEqual(['\nHello. More.']);
+  });
+
+  it('counts its thinking from when that began: at the message, at a tool call, and after words', () => {
+    vi.useFakeTimers({ now: 1000 });
+    try {
+      const t = setup();
+      t.conversation.send('one');
+      expect(t.last().since).toBe(1000);
+      vi.advanceTimersByTime(2000);
+      t.think();
+      expect(t.last().since).toBe(1000);
+      t.say('Hel');
+      vi.advanceTimersByTime(3000);
+      t.think();
+      expect(t.last().since).toBe(6000);
+      vi.advanceTimersByTime(1000);
+      t.call('c1', 'list_files');
+      expect(t.last().since).toBe(7000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the seconds of its thinking after five', () => {
+    expect([0, 4999, 5000, 12_900, 72_000].map(thinkingSeconds)).toEqual(['', '', ' 5 s', ' 12 s', ' 72 s']);
   });
 
   it('is announced once, when it is complete, without the marks', () => {
@@ -411,6 +436,31 @@ describe('a new conversation', () => {
     expect(t.log.slice(-2)).toEqual(['stop id-2', 'forget id-1']);
     expect(t.view.cleared).not.toHaveBeenCalled();
   });
+  it('knows the file of the last edit of the conversation that was made', async () => {
+    const t = setup();
+    expect(t.conversation.lastEditedFile).toBeNull();
+    t.conversation.send('one');
+    t.call('c1', 'edit_file', { path: 'other.tex' });
+    t.runs[0]!.done({ ok: true, text: 'Done.', edit: { file: 'other.tex', fromLine: 1, toLine: 1 } });
+    await settle();
+    expect(t.conversation.lastEditedFile).toBe('other.tex');
+    // neither a refused edit nor a reading is one
+    t.call('c2', 'edit_file', { path: 'main.tex' });
+    t.call('c3', 'read_file', { path: 'main.tex' });
+    t.runs[1]!.done({ ok: false, text: 'No.' });
+    t.runs[2]!.done({ ok: true, text: '…' });
+    await settle();
+    expect(t.conversation.lastEditedFile).toBe('other.tex');
+    t.end();
+    t.conversation.send('two');
+    expect(t.conversation.lastEditedFile).toBe('other.tex');
+    t.call('c4', 'insert_at_cursor');
+    t.runs[3]!.done(edit(2));
+    await settle();
+    expect(t.conversation.lastEditedFile).toBe('main.tex');
+    t.conversation.reset();
+    expect(t.conversation.lastEditedFile).toBeNull();
+  });
 });
 
 describe('the line of a tool call', () => {
@@ -467,29 +517,51 @@ describe('the model in use', () => {
     const claude = { backend: 'claude-code', model: '', label: 'Claude Code’s choice' } as const;
     expect(hasModel(claude)).toBe(true);
     expect(modelButton(claude).text).toBe('Claude Code’s choice');
-    expect(modelButton({ ...claude, label: '' }).text).toBe('Claude Code');
+    expect(modelButton({ ...claude, label: '' }).text).toBe('Claude Code’s choice');
     expect(emptyText(true)).toBe('Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.');
     expect(emptyText(false)).toBe('Choose a model in the menu above, or set up a server in Settings.');
   });
 });
 
 describe('keys', () => {
-  const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, keyCode: 0, isComposing: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...more });
-  const idle = { input: true, running: false };
-  const running = { input: true, running: true };
+  const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, code: '', keyCode: 0, isComposing: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...more });
+  const idle = { input: true, running: false, empty: true, mac: true };
+  const running = { ...idle, running: true };
+
+  it('passes ⌘Z and ⇧⌘Z (Ctrl elsewhere) to the editor while nothing is typed in the bar', () => {
+    for (const at of [idle, running, { ...idle, input: false }]) {
+      expect(keyAction(press('z', { metaKey: true }), at)).toBe('undo');
+      expect(keyAction(press('z', { metaKey: true, shiftKey: true }), at)).toBe('redo');
+      expect(keyAction(press('Z', { metaKey: true, shiftKey: true }), at)).toBe('redo');
+    }
+    // a keyboard that types no Latin letters (Korean): the key in the place of Z
+    expect(keyAction(press('ㅋ', { code: 'KeyZ', metaKey: true }), idle)).toBe('undo');
+    // another layout: by the letter, wherever it is
+    expect(keyAction(press('y', { code: 'KeyZ', metaKey: true }), idle)).toBeNull();
+    expect(keyAction(press('z', { code: 'KeyW', metaKey: true }), idle)).toBe('undo');
+    const elsewhere = { ...idle, mac: false };
+    expect(keyAction(press('z', { ctrlKey: true }), elsewhere)).toBe('undo');
+    expect(keyAction(press('z', { ctrlKey: true, shiftKey: true }), elsewhere)).toBe('redo');
+    expect(keyAction(press('z', { metaKey: true }), elsewhere)).toBeNull();
+    for (const other of [{}, { ctrlKey: true }, { metaKey: true, ctrlKey: true }, { metaKey: true, altKey: true }]) expect(keyAction(press('z', other), idle)).toBeNull();
+    // typed words, or an input method composing: the key is the input’s own
+    expect(keyAction(press('z', { metaKey: true }), { ...idle, empty: false })).toBeNull();
+    expect(keyAction(press('z', { metaKey: true, isComposing: true }), idle)).toBeNull();
+    expect(keyAction(press('z', { metaKey: true, keyCode: 229 }), idle)).toBeNull();
+  });
 
   it('sends with Return, and leaves Shift-Return to the input', () => {
     expect(keyAction(press('Enter'), idle)).toBe('send');
     expect(keyAction(press('Enter'), running)).toBe('send'); // and send() says busy: no new line
     expect(keyAction(press('Enter', { shiftKey: true }), idle)).toBeNull();
-    expect(keyAction(press('Enter'), { input: false, running: false })).toBeNull(); // a button's own
+    expect(keyAction(press('Enter'), { ...idle, input: false })).toBeNull(); // a button's own
     expect(keyAction(press('a'), idle)).toBeNull();
   });
 
   it('stops with Escape, or goes back to the editor', () => {
     expect(keyAction(press('Escape'), running)).toBe('stop');
     expect(keyAction(press('Escape'), idle)).toBe('editor');
-    expect(keyAction(press('Escape'), { input: false, running: true })).toBe('stop');
+    expect(keyAction(press('Escape'), { ...running, input: false })).toBe('stop');
   });
 
   it('leaves Return and Escape to an input method that is composing', () => {
@@ -573,12 +645,12 @@ describe('the model menu', () => {
   });
 
   it('shows Looking… until there is an answer', () => {
-    expect(menuGroup('openai', null, { backend: 'openai', model: 'a' })).toEqual({ title: 'Server', where: null, note: 'Looking…', command: null, models: [], checkAgain: false });
+    expect(menuGroup('openai', null, { backend: 'openai', model: 'a' })).toEqual({ title: 'Model server', where: null, note: 'Looking…', command: null, models: [], checkAgain: false });
   });
 
   it('lists the models, the loaded and the one in use marked', () => {
     expect(menuGroup('openai', ready, { backend: 'openai', model: 'b' })).toEqual({
-      title: 'Server',
+      title: 'Model server',
       where: 'On this Mac',
       note: null,
       command: null,
@@ -588,14 +660,14 @@ describe('the model menu', () => {
       ],
       checkAgain: false,
     });
-    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: '' })).toMatchObject({ title: 'Claude Code', where: null, models: [{ id: '', current: true, loaded: false }] });
+    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: '' })).toMatchObject({ title: 'Runs the Claude Code program', where: null, models: [{ id: '', current: true, loaded: false }] });
     // the same ID on the other side is not in use
     expect(menuGroup('claude-code', claude, { backend: 'openai', model: '' }).models[0]!.current).toBe(false);
   });
 
   it('says why a group is not ready, with its command and Check Again', () => {
     expect(menuGroup('claude-code', { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.', command: 'claude auth login' }, { backend: 'openai', model: 'a' })).toEqual({
-      title: 'Claude Code',
+      title: 'Runs the Claude Code program',
       where: null,
       note: 'Claude Code is signed out.',
       command: 'claude auth login',

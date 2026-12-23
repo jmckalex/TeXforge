@@ -4,8 +4,9 @@
  * without the DOM, so that unit tests load it; main writes the words round it (main/ai/prompt.ts).
  */
 
-import type { FileId } from '@texforge/protocol';
+import type { FileId, Structure } from '@texforge/protocol';
 import { AI_LIMITS, type AiContext } from '../../shared/ai-api.ts';
+import { headingText } from '../outline.ts';
 
 export interface ContextSource {
   /** The file on screen; null if none is. */
@@ -29,6 +30,17 @@ const SELECTION_CHARS = AI_LIMITS.selection;
 
 /** A line as the model sees it, with its number (from 1): `   201| …`. */
 export const numberedLine = (n: number, text: string): string => `${String(n).padStart(6)}| ${text}`;
+
+/**
+ * The section the model is told: the title of the last heading of `file` at or before line `line`,
+ * or null. A heading of another file is never named, so that a bibliography or a table's file,
+ * which come after every heading of the document, are not told its last one.
+ */
+export function sectionAbove(outline: Structure['outline'], file: FileId, line: number): string | null {
+  let best: Structure['outline'][number] | null = null;
+  for (const o of outline) if (o.file === file && o.line !== undefined && o.line <= line && (best === null || o.line >= best.line!)) best = o;
+  return best && headingText(best.title).full;
+}
 
 const highSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const lowSurrogate = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
