@@ -9,6 +9,7 @@ import type { BuildSettings, Diagnostic, DocumentEngine, FileId, PdfObject, Sess
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Session, type SessionOptions } from '../../src/session/session.ts';
 import { PaperSession } from '../../src/session/paper-folder.ts';
+import { DvipsConverter } from '../../src/dvips/index.ts';
 import type { PdfObjectsOutput } from '../../src/objects/index.ts';
 import { bundleDoc, NOW, pageText } from './session-driver.ts';
 
@@ -148,6 +149,20 @@ Cites \\cite{shared2020,beside2021}.
 \\end{document}
 `,
   'shared/code.py': 'print("from the shared code")\n',
+  // pictures (put in place by their tests): graphicx asks for one ending at a time along the whole search path
+  'papers/eleven/main.tex': `\\documentclass{article}
+\\usepackage{graphicx}
+\\begin{document}
+\\includegraphics[width=2cm]{chart}
+\\includegraphics[width=2cm]{map}
+\\end{document}
+`,
+  'papers/twelve/main.tex': `\\documentclass{article}
+\\usepackage{graphicx}
+\\begin{document}
+\\includegraphics[width=2cm]{seal}
+\\end{document}
+`,
 };
 
 let n = 0;
@@ -165,6 +180,17 @@ function folder(): string {
 
 const sessions: Array<PaperSession<Session>> = [];
 afterAll(() => void sessions.map((s) => s.dispose()));
+
+/** The words of every page the client was sent, also of those a later pass replaced. */
+function everShown(messages: readonly SessionMessage[]): string {
+  const shared = new Map<number, PdfObject>();
+  let words = '';
+  for (const m of messages) {
+    if (m.type === 'resources') for (const x of m.objects) shared.set(x.num, x);
+    else if (m.type === 'page') words += pageText(bundleDoc(m.output as PdfObjectsOutput, shared), 0);
+  }
+  return words.replace(/\s+/g, ' ');
+}
 
 async function open(top: string, main: FileId, settings: Partial<BuildSettings> = {}, engine: DocumentEngine = 'pdflatex', options: SessionOptions = {}) {
   const messages: SessionMessage[] = [];
@@ -343,4 +369,56 @@ describe('a paper in a subfolder', () => {
     expect(o.problems()).toEqual([]);
     expect(o.structure().inputs).toEqual(expect.arrayContaining(['papers/seven/part.tex', 'papers/seven/beside.eps', 'shared/square.eps', 'shared/refs.bib']));
   }, 300_000);
+
+  /** Copies a picture of the corpus into `top`. */
+  const picture = (top: string, from: 'field.png' | 'tide.pdf', to: string) => fs.copyFileSync(path.resolve(import.meta.dirname, '../../../../corpus/graphics/figures', from), path.join(top, to));
+  const pictures = (inputs: readonly FileId[]) => inputs.filter((f) => !f.endsWith('.tex')).sort();
+
+  it('takes the paper’s own picture before one of the same name at the top, whichever ending graphicx tries first', async () => {
+    const own = folder();
+    picture(own, 'tide.pdf', 'chart.pdf');
+    picture(own, 'field.png', 'papers/eleven/chart.png');
+    picture(own, 'field.png', 'map.png');
+    picture(own, 'tide.pdf', 'papers/eleven/map.pdf');
+    const o = await open(own, 'papers/eleven/main.tex');
+    expect(o.problems()).toEqual([]);
+    expect(pictures(o.structure().inputs)).toEqual(['papers/eleven/chart.png', 'papers/eleven/map.pdf']);
+  }, 120_000);
+
+  it('still finds a picture that lies only at the top', async () => {
+    const own = folder();
+    picture(own, 'field.png', 'seal.png');
+    const o = await open(own, 'papers/twelve/main.tex');
+    expect(o.problems()).toEqual([]);
+    expect(pictures(o.structure().inputs)).toEqual(['seal.png']);
+  }, 120_000);
+
+  it('still finds an EPS at the top on the latex route, where the paper’s own of that name is a PDF', async () => {
+    const own = folder();
+    fs.writeFileSync(path.join(own, 'seal.eps'), EPS);
+    picture(own, 'tide.pdf', 'papers/twelve/seal.pdf');
+    // a converter of its own: the one sessions share keeps the search paths of the session that started it (dvips-route.ts)
+    const o = await open(own, 'papers/twelve/main.tex', {}, 'latex', { dvips: ({ resources, tree, prefer }) => new DvipsConverter({ resources, tree, prefer }) });
+    expect(o.problems()).toEqual([]);
+    expect(pictures(o.structure().inputs)).toEqual(['seal.eps']);
+  }, 300_000);
+
+  it('does not read the bibliography another document left at the top, with the .bib named right or wrong', async () => {
+    const bbl = (words: string) => `\\begin{thebibliography}{9}\\bibitem{shared2020} ${words}\\end{thebibliography}\n`;
+    const own = folder();
+    fs.writeFileSync(path.join(own, 'main.bbl'), bbl('From another document.'));
+    const right = await open(own, 'papers/two/main.tex');
+    expect(right.problems()).toEqual([]);
+    expect(right.text()).toContain('A shared entry');
+    // not on the pages of the first pass either, before BibTeX has run
+    expect(everShown(right.messages)).not.toContain('From another document');
+    const main = path.join(own, 'papers/two/main.tex');
+    fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('shared/refs}', 'shared/refz}'));
+    const wrong = await open(own, 'papers/two/main.tex');
+    expect(wrong.errors().map((d) => d.message).join('\n')).toContain('refz.bib');
+    expect(everShown(wrong.messages)).not.toContain('From another document');
+    // one the paper has beside it is its own
+    fs.writeFileSync(path.join(own, 'papers/two/main.bbl'), bbl('Shipped with the paper.'));
+    expect((await open(own, 'papers/two/main.tex')).text()).toContain('Shipped with the paper');
+  }, 120_000);
 });

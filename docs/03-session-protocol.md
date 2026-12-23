@@ -293,8 +293,11 @@ of the opened folder is outside the project (`shared/refs.bib` is
 saved, and an `inverse` reply for it has `version: -1`. The opened folder is
 also the second place searched (`TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`,
 `INDEXSTYLE`, and the tools' own lookups), so a document that names its
-files from there (`\input{papers/one/part}`) still finds them. What another
-run left under a job's name at the top of the opened folder is not read,
+files from there (`\input{papers/one/part}`) still finds them. While the
+paper has a picture of the same name with an ending graphicx tries later
+(`fig.png` beside the paper, `fig.pdf` there), the one there is not found, not
+even when the document names it with its ending or by a climbing path. What
+another run left under a job's name at the top of the opened folder is not read,
 and the bibliography's files (`resource` -6) keep the names the job gives
 them. A main file at the top of `root` passes through unchanged.
 
