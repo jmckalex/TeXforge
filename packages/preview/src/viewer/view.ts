@@ -24,7 +24,7 @@ export interface ViewEvents {
   link(index: number, link: PageLink, modifier: boolean): void;
 }
 
-type MarkKind = 'cursor' | 'find' | 'find-current';
+type MarkKind = 'cursor' | 'find' | 'find-current' | 'select';
 
 interface PageEl {
   root: HTMLDivElement;
@@ -302,6 +302,12 @@ export class ViewerView implements Surface {
 
   pageElement(index: number): HTMLDivElement | null {
     return this.#pages.get(index)?.root ?? null;
+  }
+
+  /** The link whose area `target` lies in, on page `index`, or null. */
+  linkAt(target: Element, index: number): PageLink | null {
+    const a = target.closest('.tfv-link') as HTMLElement | null;
+    return (a && this.#pages.get(index)?.linkData[Number(a.dataset.link)]) || null;
   }
 
   /** The page under a point of the viewport (client coordinates), with the point in display points. */

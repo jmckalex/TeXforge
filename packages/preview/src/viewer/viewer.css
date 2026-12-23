@@ -208,6 +208,12 @@
   outline: 1px solid var(--page-find-current-outline, rgb(220 110 0 / 0.8));
 }
 
+/* what a drag with the modifier highlighted (viewer/drag-select.ts): as selected text */
+.tfv-mark-select {
+  background: var(--page-selection, rgb(47 111 222 / 0.3));
+  border-radius: 0;
+}
+
 .tfv-mark.fading {
   opacity: 0;
 }

@@ -34,6 +34,7 @@
     "e2e:eps": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/eps.e2e.ts",
     "e2e:tex-files": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/tex-files.e2e.ts",
     "e2e:hover": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/hover.e2e.ts",
+    "e2e:select": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/select-from-page.e2e.ts",
     "e2e:report": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/report.e2e.ts",
     "e2e:updates": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/updates.e2e.ts",
     "e2e:settings": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/settings.e2e.ts",

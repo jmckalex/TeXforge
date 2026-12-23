@@ -714,6 +714,62 @@ depth down; a forward hit's rectangle is `[left, top, right, bottom]`.
   drawing commands' records coincide, so a click there cannot tell two
   `\shade` lines apart.
 
+**From a drag on the pages (2026-12-23).** With the platform's modifier held
+when the button goes down, a drag of more than 4 px highlights the pages' text
+from the character where it began to the one under the pointer, and at the
+release the editor selects the same words; the highlight stays until the next
+press on a page or until its pages are drawn anew. A click with the modifier is
+inverse search as before; a drag without it is the browser's own selection.
+
+- *Preview* (`preview/src/viewer/drag-select.ts`; the pure parts in
+  `page-select.ts`). Hit test and highlight use the structured text's
+  quadrilaterals, not the browser's selection, whose text layer is set in
+  another font; the highlight is drawn with the marks. A point outside a line
+  takes its nearest character. The pages scroll while the pointer is past the
+  pane's upper or lower edge. Escape ends the drag, and so does a page of the
+  highlight drawn anew during it (the keyboard goes back to where it was).
+  Nothing happens in the editor before the release. Then the highlighted text,
+  with some around it, goes to the shell with the file and line of each word
+  (the smallest sync record its middle lies in; line 0 for a running head) and
+  the versions the page was typeset from.
+- *Shell* (`shell.ts`, `#selectFromPage`). The file where the drag began is
+  opened, and the preview is not made to follow the cursor. Where the text the
+  drag began on has no place in the project's files (line 0, a file a run
+  makes such as `.bbl`, a source line that only makes a list or takes a
+  picture), the pane does what a click there does.
+- *Editor* (`editor/src/from-page.ts`; the source read by
+  `from-page-source.ts`). The source is read as its pages print it: one atom
+  for each letter or sign, with its place, and atoms that may print anything
+  for citations, references, formulas, numbers and unknown commands. Each end
+  is found by a local alignment of the page's words on both sides of it
+  against the source around SyncTeX's line, through that end; footnotes and
+  floats may be passed over. A place counts only if most of the highlighted
+  characters next to the end follow it there (what is left of the end's page
+  line when the alignment gives up counts as not found). An atom that may print
+  anything also needs words beside it, takes only characters whose lines
+  SyncTeX gives close together, and yields to a character found as it is. Of
+  the places that fit, the one with the most words in common, nearest the line.
+  One more than a line after SyncTeX's is looked at only if nothing else fits
+  (TeX reads on before it typesets, so the line is the printed word's or a
+  later one), and so is a range that would print far more than was highlighted.
+  An end on an atom that may print anything takes all of it, and the ends then
+  go out over commands that print nothing until the braces balance.
+- *Two orders.* A footnote at the page's foot, a float or a title printed again
+  stands elsewhere in the source than on the page. When both ends are found
+  clearly and the other way round, the highlight is shortened a page line at a
+  time from its far end until the two agree: the part where the drag began, and
+  the status bar says so. An end that is not found: whole lines, from the first
+  SyncTeX gives to the last, said too. Nothing is read before a release; the
+  source once read is kept for the next drag over the same text.
+- *Measured.* `editor/test/from-page-random.test.ts` (made-up paragraphs whose
+  page text and source are both known): 2,000 drags over paragraphs, headings
+  and lists, 1,998 exactly; 600 with footnotes, `\enquote`, formulas, macros
+  and tables, 578, the others off at an end or whole lines; none reaching
+  another paragraph. `app/test/measure/select-paper.ts` drags over a whole
+  project in the application: on a paper of 45 pages, 39 of 40 as highlighted
+  (the other took only its first part, and said so), 30 ms from release to
+  selection (median).
+
 ## 7. Exactness
 
 The preview must show the pages a clean build shows. The checks

@@ -14,6 +14,7 @@
 
 import type { Definition, Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
+import type { PageText } from '@texforge/editor';
 import type { EditorMenuTarget, FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
@@ -160,6 +161,13 @@ export interface EditorPane {
    */
   reveal(file: FileId, line: number, column?: number, version?: Version): void;
   focus(): void;
+  /**
+   * Select in an open file the source of what a drag over the pages highlighted (editor
+   * from-page.ts): the words, the part of them the source holds in the pages' order, or whole
+   * lines when they were not found. Null: the drag began on text that has no place of its own in
+   * this file, and nothing is selected.
+   */
+  selectFromPage?(file: FileId, page: PageText): 'words' | 'part' | 'lines' | null;
   dispose(): void;
 
   /**
@@ -252,6 +260,11 @@ export interface PreviewHost {
   send(message: View | Request): void;
   /** Put the editor at a source position (done when the file is open and the cursor there). */
   reveal(file: FileId, line: number, column?: number): void | Promise<void>;
+  /**
+   * Select in the editor the source of what a drag over the pages highlighted (preview
+   * drag-select.ts). False: the text where it began has no place of its own in the project's files.
+   */
+  select?(page: PageText): Promise<boolean>;
   /** Open a link in the system browser; main asks the user first (http, https, mailto only). */
   openExternal?(url: string): void;
   /** Carry a source line between file versions (scroll anchoring on stale pages). */

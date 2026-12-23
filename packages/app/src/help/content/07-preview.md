@@ -28,10 +28,24 @@ LaTeX learns what a reference says from the `.aux` file, so on the command line 
 ## Page to source, and back {#page-to-source}
 
 - **From a page to the source:** ⌘-click anywhere on a page, and the editor opens the file, in a tab of its own if need be, at the line that made what you clicked. Edits made since the page was typeset are taken into account.
+- **From words on a page to the same words in the source:** hold ⌘, press on the page and drag over the words ([below](#drag-to-select)).
 - **From a link to its target’s source:** ⌘-click a link inside the document, such as a cross-reference or an entry of the table of contents, and the editor goes to the source of what it points to.
 - **From the source to the page:** [[Typeset → Show Cursor in Preview]] scrolls the preview to the cursor’s place and marks it briefly. With [[Typeset → Follow Cursor]] on (or **Follow** on the preview’s toolbar), the preview does this by itself as you type and as the cursor moves, so the page you are changing stays in view.
 
-These use SyncTeX, which the engine writes as TeXforge typesets. The source is matched by line, not by position in the line: a source line that runs across a page break, as a paragraph typed on one long line may, is shown on the first of its pages. Hard wrap avoids this.
+These use SyncTeX, which the engine writes as TeXforge typesets. It knows the source’s line, not the place in the line: a source line that runs across a page break, as a paragraph typed on one long line may, is shown on the first of its pages. Hard wrap avoids this.
+
+### Selecting by dragging on the page {#drag-to-select}
+
+Hold ⌘ and drag over words on a page. They are highlighted as you go, and when you let go of the button the editor has the same words selected, in the file that holds them (opened if need be), with the keyboard. The cursor is at the end where you let go, so ⇧ and the arrow keys carry on from there. The page does not move by itself; drag past its top or bottom edge to scroll it, and press Esc to call the drag off. The highlight stays on the page until your next press there, or until the page is typeset anew; a page typeset anew while you are still dragging ends the drag, and nothing changes. A drag without ⌘ selects the page’s own text, to copy, as before.
+
+- What stands in your file as it is, is selected letter by letter, also half a word.
+- What is written another way there is taken whole: `\%`, `\&`, `--`, `---`, quotation marks, `~`, accents and `\ldots`.
+- A command that makes text that is not in your file is taken whole too: a citation, a number from `\ref`, a list’s bullet or number, a heading’s number, a footnote’s mark, a symbol. A drag that ends in a formula takes the whole formula.
+- The selection then takes in a command or brace around it if that makes its braces pair up, as with `\textit{Journal of X} published`. Where that would take in printed words or marks you did not highlight, it stays as you highlighted it.
+- The words are looked for in the text as it is now, so edits made since the page was typeset do not matter much. When they are not found there, as with text a macro makes, the whole lines are selected, and the status bar says so.
+- Where the page shows text in another order than your file holds it, as from a paragraph into its footnote at the foot of the page, only the part where you began is selected, and the status bar says so.
+- If you drag from one file’s text into another’s, the selection is made in the file you began in, and the status bar names the other.
+- A drag that begins on text with no place of its own in your files (a running head, a page number, an entry of the reference list or of the table of contents, a picture’s own text) does what ⌘-click does there, and selects nothing.
 
 ## The preview’s toolbar {#the-preview-toolbar}
 
