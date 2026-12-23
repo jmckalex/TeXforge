@@ -1,14 +1,16 @@
 /**
  * The AI side bar and colour themes in the packaged app: the built TeXforge.app, whose files lie in
- * app.asar, whose fuses are set, and whose relay for Claude Code is the packaged program itself
- * (docs/24-ai-side-bar.md). A small server stands in for the model server and the stand-in
- * (test/fixtures/fake-claude.mjs) for Claude Code: nothing leaves this Mac, and the real program is
- * never started. The app runs headless, with HOME, user data and temporary files of its own.
+ * app.asar, whose fuses are set, and which on other systems than a Mac is itself the relay for
+ * Claude Code (docs/24-ai-side-bar.md). A small server stands in for the model server and the
+ * stand-in (test/fixtures/fake-claude.mjs) for Claude Code: nothing leaves this Mac, and the real
+ * program is never started. The app runs headless, with HOME, user data and temporary files of its
+ * own.
  *
  *   window   in a copy that differs from the release build in the inspect fuse only, so that
  *            Playwright can drive it (as packaged.e2e.ts): a theme installed from its file; a
- *            message, an edit and ⌘Z; the same through the stand-in and the relay; the help page
- *            and the part of Settings; quitting and starting again
+ *            message, an edit and ⌘Z; the same through the stand-in and nc, which LaunchServices
+ *            does not take for an application; the help page and the part of Settings; quitting and
+ *            starting again
  *   release  the release build, no debugger: `TEXFORGE_MCP=1 <app> --connect <socket>` passes
  *            lines both ways and ends when either side closes; what LaunchServices sees of it
  *
@@ -25,7 +27,7 @@ import http, { type ServerResponse } from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { EditorProbe } from '@texforge/editor';
@@ -80,6 +82,9 @@ function appType(pid: number): string | null {
 /** The application a notice of `lsappinfo listen` is about. */
 const AFFECTED = /affectedASN=(?:"[^"]*" )?(ASN:0x0-0x[1-9a-f][0-9a-f]*)/g;
 
+/** A notice of a new application named TeXforge (its helpers have other names): the app as a relay is one. */
+const newTeXforge = (n: Notice): boolean => /^Application(Creation|Birth)$/.test(n.code) && /"CFBundleDisplayName"="TeXforge"|"org\.jmckalex\.texforge"/i.test(n.line);
+
 /** One of `lsappinfo listen`'s notices: what happened, to which process, and when (seconds since it listened). */
 interface Notice {
   at: number;
@@ -101,6 +106,20 @@ function notices(heard: string): Notice[] {
     out.push({ at, code, type: /"ApplicationType"="(\w+)"/.exec(line)?.[1] ?? null, pid: pid ? Number(pid) : null, line });
   }
   return out;
+}
+
+/** Hears LaunchServices' notices from now on; the returned function stops and gives them. */
+async function listening(t: TestContext): Promise<() => Promise<Notice[]>> {
+  const listen = spawn('lsappinfo', ['listen', '+all', 'forever'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => void listen.kill()); // a check that fails first must not leave it running
+  let heard = '';
+  listen.stdout.on('data', (d: Buffer) => void (heard += d.toString()));
+  await sleep(1000);
+  return async () => {
+    await sleep(1000);
+    listen.kill();
+    return notices(heard);
+  };
 }
 
 // ---------------------------------------------------------------- the stand-in for the model server
@@ -332,7 +351,7 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
     await savedAs(app, main, MAIN);
   });
 
-  test('through the stand-in for Claude Code: it starts the relay of the app, and an edit comes back', async () => {
+  test('through the stand-in for Claude Code: it starts nc and no second TeXforge, and an edit comes back', async (t) => {
     const app = a!;
     await app.page.getByTestId('ai-model').click();
     await app.page.getByTestId('ai-menu-model').filter({ hasText: 'Claude Code’s choice' }).click();
@@ -340,15 +359,21 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
 
     const edited = MAIN.replace('teh', 'the');
     const { epoch } = await phase(app);
+    const heard = await listening(t);
     await say(app, 'Mend the typo !edit');
     await answered(app, 'Done:');
     assert.equal(await text(app), edited);
     await savedAs(app, main, edited);
     await settledAfter(app, epoch);
 
-    const relay = (await noted()).find((note) => note['relay'])!['relay'] as number;
-    const command = spawnSync('ps', ['-o', 'command=', '-p', String(relay)], { encoding: 'utf8' }).stdout;
-    assert.ok(command.startsWith(`${program(bundle)} --connect /`), `the relay is the packaged program: ${command}`);
+    const noted_ = await noted();
+    const { command, args, env } = noted_.find((note) => note['server'])!['server'] as { command: string; args: string[]; env: Record<string, string> };
+    assert.deepEqual({ command, option: args[0], socket: args[1]!.endsWith('/mcp.sock'), count: args.length, env }, { command: '/usr/bin/nc', option: '-U', socket: true, count: 2, env: {} });
+    const link = noted_.find((note) => note['relay'])!['relay'] as number;
+    assert.equal(spawnSync('ps', ['-o', 'command=', '-p', String(link)], { encoding: 'utf8' }).stdout.trim(), `/usr/bin/nc -U ${args[1]}`);
+    assert.equal(appType(link), null, 'LaunchServices does not know it');
+    const all = await heard();
+    assert.deepEqual(all.filter((n) => newTeXforge(n) || n.pid === link).map((n) => `${n.code} ${n.type}`), [], 'no notice of a second TeXforge');
   });
 
   test('the help page of the side bar and the part AI Side Bar of Settings open', async () => {
@@ -518,10 +543,7 @@ describe('the relay in the release build, without a debugger', { concurrency: fa
   });
 
   test('takes no focus, and is in the Dock for no more than the moment before its main script runs', async (t) => {
-    const listen = spawn('lsappinfo', ['listen', '+all', 'forever'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let heard = '';
-    listen.stdout.on('data', (d: Buffer) => void (heard += d.toString()));
-    await sleep(1000);
+    const heard = await listening(t);
     const r = await startRelay();
     const seen = new Set<string | null>();
     for (let i = 0; i < 10; i++) {
@@ -530,12 +552,11 @@ describe('the relay in the release build, without a debugger', { concurrency: fa
     }
     r.socket.end();
     await within(r.ended, 30_000, 'the relay ends');
-    await sleep(1000);
-    listen.kill();
 
-    const all = notices(heard);
+    const all = await heard();
     const born = all.filter((n) => n.pid === r.child.pid);
     assert.ok(born.length > 0, 'LaunchServices said something of the relay, or this check shows nothing');
+    assert.ok(born.some(newTeXforge), 'as the relay, it is a new TeXforge to LaunchServices');
     // later notices name the application by its ASN only
     const asns = new Set(born.flatMap((n) => [...n.line.matchAll(AFFECTED)].map((m) => m[1]!)));
     const mine = all.filter((n) => n.pid === r.child.pid || [...n.line.matchAll(AFFECTED)].some((m) => asns.has(m[1]!)));

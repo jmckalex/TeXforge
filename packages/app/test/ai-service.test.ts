@@ -741,9 +741,20 @@ describe('the model server', () => {
 });
 
 describe('Claude Code', () => {
-  it('reaches the tools through this app itself, and runs in a folder of its own in the temporary folder', () => {
+  it('reaches the tools through nc on a Mac, else through this app itself, and runs in a folder of its own in the temporary folder', () => {
     register();
-    expect(claude().options.relay).toEqual({ command: process.execPath, args: ['/the/app'], env: {} });
+    const reach = (): unknown => (claude().options.link as (socket: string) => unknown)('/t/mcp.sock');
+    const itself = { command: process.execPath, args: ['/the/app', '--connect', '/t/mcp.sock'], env: { TEXFORGE_MCP: '1' } };
+    expect(reach()).toEqual(process.platform === 'darwin' ? { command: '/usr/bin/nc', args: ['-U', '/t/mcp.sock'], env: {} } : itself);
+    // on another system: this app, started as the link
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      register();
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+    expect(reach()).toEqual(itself);
     expect(claude().options.workDir).toBe(path.join(mocks.temp, 'texforge-claude'));
     expect(claude().options.config()).toEqual({ path: '/bin/claude', model: 'opus' });
     expect(claude().options.version).toBe('9.9.9');

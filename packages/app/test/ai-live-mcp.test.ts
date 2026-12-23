@@ -1,11 +1,14 @@
-// The link between Claude Code and an open window (docs/24-ai-side-bar.md): TeXforge started with
-// --connect only passes lines on (main/mcp-mode.ts) to a private socket that serves TeXforge's
-// five tools (main/ai/live-mcp.ts). Electron is stood in for: the relay runs in the test.
+// The link between Claude Code and an open window (docs/24-ai-side-bar.md): a private socket that
+// serves TeXforge's five tools (main/ai/live-mcp.ts), and what passes lines to it: on a Mac the
+// real /usr/bin/nc (these tests run on Macs only), elsewhere TeXforge started with --connect
+// (main/mcp-mode.ts). Electron is stood in for: the relay runs in the test.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
@@ -22,8 +25,10 @@ const electron = vi.hoisted(() => ({
 vi.mock('electron', () => electron);
 
 const { relayTarget, startMcpMode, startRelay } = await import('../src/main/mcp-mode.ts');
-const { openLiveMcp } = await import('../src/main/ai/live-mcp.ts');
+const { linkToWindow, openLiveMcp } = await import('../src/main/ai/live-mcp.ts');
 const { AI_TOOLS } = await import('../src/shared/ai-tools.ts');
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+const HOLDER = fileURLToPath(new URL('./fixtures/hold-tools.mjs', import.meta.url));
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -277,6 +282,215 @@ describe.runIf(onUnix)('openLiveMcp', () => {
     expect(await client.call('problems', {})).toEqual({ content: [{ type: 'text', text: 'ran problems' }] });
     live.close();
     await vi.waitFor(() => expect(end.mock.calls).toEqual([[0]]));
+  });
+});
+
+// ---------------------------------------------------------------- nc, the link on a Mac
+
+/** The tests with the real /usr/bin/nc run on Macs only. */
+const onMac = process.platform === 'darwin' && fs.existsSync('/usr/bin/nc');
+
+/** A new folder, removed after the test. */
+function folder(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-nc-'));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const unstarted = { command: '/Applications/TeXforge.app/Contents/MacOS/TeXforge', args: ['/the/app'] };
+
+describe('what Claude Code starts to reach the window', () => {
+  const socket = '/tmp/texforge-ai-x/mcp.sock';
+  const itself = { command: unstarted.command, args: ['/the/app', '--connect', socket], env: { TEXFORGE_MCP: '1' } };
+
+  /** A file of the mode `mode`, to stand for nc. */
+  function file(mode: number): string {
+    const f = path.join(folder(), 'nc');
+    fs.writeFileSync(f, '#!/bin/sh\n', { mode });
+    return f;
+  }
+
+  test.runIf(onUnix)('on a Mac, nc with -U and the socket, and no variables of ours', () => {
+    const nc = file(0o755);
+    expect(linkToWindow({ platform: 'darwin', app: unstarted, nc })(socket)).toEqual({ command: nc, args: ['-U', socket], env: {} });
+  });
+
+  test.runIf(onMac)('which is /usr/bin/nc', () => {
+    expect(linkToWindow({ platform: 'darwin', app: unstarted })(socket)).toEqual({ command: '/usr/bin/nc', args: ['-U', socket], env: {} });
+  });
+
+  test.runIf(onUnix)('on a Mac where nc is missing or cannot be run, TeXforge itself', () => {
+    const plain = file(0o644);
+    for (const nc of [`${plain}-not-there`, plain, path.dirname(plain)]) {
+      expect(linkToWindow({ platform: 'darwin', app: unstarted, nc })(socket), nc).toEqual(itself);
+    }
+  });
+
+  test('on Linux and on Windows, TeXforge itself', () => {
+    for (const platform of ['linux', 'win32'] as const) {
+      expect(linkToWindow({ platform, app: unstarted, nc: process.execPath })(socket), platform).toEqual(itself);
+    }
+  });
+});
+
+describe.runIf(onMac)('nc between Claude Code and the window', () => {
+  const run = vi.fn(async (name: string, _args: Record<string, unknown>) => ({ ok: true, text: `ran ${name}` }));
+  const open = async (answer: Parameters<typeof openLiveMcp>[0]['run'] = run) => {
+    const live = await openLiveMcp({ version: '1.2.3', run: answer, log: () => undefined });
+    cleanups.push(() => live.close());
+    return live;
+  };
+  const linkOfAMac = linkToWindow({ platform: 'darwin', app: unstarted });
+
+  /** nc, started as Claude Code starts it from the link of a Mac. */
+  function startNc(socket: string) {
+    const { command, args, env } = linkOfAMac(socket);
+    expect(command).toBe('/usr/bin/nc');
+    const child = spawn(command, args, { env: { PATH: '/usr/bin:/bin', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    cleanups.push(() => void child.kill('SIGKILL'));
+    child.stdout.setEncoding('utf8');
+    child.stdin.on('error', () => undefined);
+    let errors = '';
+    child.stderr.on('data', (d: Buffer) => (errors += d.toString()));
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => child.once('close', (code, signal) => done({ code, signal })));
+    return { child, ended, errors: () => errors, client: mcpClient(child.stdout, child.stdin) };
+  }
+
+  /** How it ended, which it does within a second of `what`. */
+  async function endsAfter(nc: ReturnType<typeof startNc>, what: () => void) {
+    const t0 = performance.now();
+    what();
+    const end = await nc.ended;
+    expect(performance.now() - t0).toBeLessThan(1000);
+    return end;
+  }
+
+  const alive = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  test('a whole start: the first line is waiting when nc starts; then the tools, a call and its answer', async () => {
+    const live = await open();
+    const nc = startNc(live.socket);
+    const initialized = nc.client.initialize(); // written before nc can have connected
+    expect(live.connected).toBe(false);
+    expect((await initialized).result.serverInfo).toEqual({ name: 'texforge', title: 'TeXforge', version: '1.2.3' });
+    expect((await nc.client.request('tools/list')).result.tools.map((t: any) => t.name)).toEqual(AI_TOOLS.map((t) => t.name));
+    run.mockClear();
+    expect(await nc.client.call('read_file', { path: 'main.tex' })).toEqual({ content: [{ type: 'text', text: 'ran read_file' }] });
+    expect(run.mock.calls).toEqual([['read_file', { path: 'main.tex' }]]);
+    expect(nc.errors()).toBe('');
+  });
+
+  /** About 500 KB of letters of two, three and four bytes, no two pieces alike; 199 490 UTF-16 units. */
+  const long = (tag: string): string => Array.from({ length: 5_900 }, (_, i) => `${tag}${i} ${'한글'.repeat(12)}é𝔄`).join('');
+
+  test('a line of 1 MB with letters outside ASCII, each way and both at once: nothing lost, doubled or stuck', { timeout: 30_000 }, async () => {
+    // the answer is made of what arrived, so that it shows both ways
+    const live = await open(async (_name, a) => ({ ok: true, text: `${String(a['new_text'])}${String(a['old_text'])}` }));
+    const nc = startNc(live.socket);
+    await nc.client.initialize();
+    const calls = Array.from({ length: 4 }, (_, n) => ({ path: 'main.tex', old_text: long(`${n}a`), new_text: long(`${n}b`) }));
+    expect(Buffer.byteLength(JSON.stringify(calls[0]))).toBeGreaterThan(1_000_000);
+    let lines = 0;
+    let unsent = -1; // what of the calls had not left for nc when the first of an answer came back
+    nc.child.stdout.on('data', (d: string) => {
+      if (unsent < 0) unsent = nc.child.stdin.writableLength;
+      lines += d.split('\n').length - 1;
+    });
+    const answers = await Promise.all(calls.map((c) => nc.client.call('edit_file', c)));
+    for (const [n, c] of calls.entries()) expect(answers[n].content[0].text === c.new_text + c.old_text, `the answer to call ${n}`).toBe(true);
+    expect(lines).toBe(calls.length);
+    expect(unsent).toBeGreaterThan(0); // both ways were under way together
+  });
+
+  test('ends within a second, with 0, when the window closes its side', async () => {
+    const live = await open();
+    const nc = startNc(live.socket);
+    await nc.client.initialize();
+    expect(await endsAfter(nc, () => live.close())).toEqual({ code: 0, signal: null });
+  });
+
+  test.each([false, true])('ends within a second, with 0, when its input closes (a call unanswered: %s), and the window sees the end', async (busy) => {
+    const never = vi.fn(() => new Promise<never>(() => undefined));
+    const live = await open(never);
+    const nc = startNc(live.socket);
+    await nc.client.initialize();
+    await vi.waitFor(() => expect(live.connected).toBe(true));
+    if (busy) {
+      void nc.client.call('problems', {});
+      await vi.waitFor(() => expect(never).toHaveBeenCalled());
+    }
+    expect(await endsAfter(nc, () => nc.child.stdin.end())).toEqual({ code: 0, signal: null });
+    await vi.waitFor(() => expect(live.connected).toBe(false), { timeout: 1000 });
+  });
+
+  test('none is left after SIGKILL of the stand-in for Claude Code', async () => {
+    const live = await open();
+    const dir = folder();
+    const log = path.join(dir, 'log.jsonl');
+    // the stand-in starts the server of --mcp-config and speaks MCP with it, as Claude Code does
+    const config = JSON.stringify({ mcpServers: { texforge: linkOfAMac(live.socket) } });
+    const claude = spawn(process.execPath, [FAKE, '-p', '--mcp-config', config], { env: { PATH: '/usr/bin:/bin', HOME: dir, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_MCP: 'spawn' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    cleanups.push(() => void claude.kill('SIGKILL'));
+    const notes = (): Array<Record<string, any>> => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>) : []);
+    await vi.waitFor(() => expect(notes().some((n) => n['tools'])).toBe(true), { timeout: 10_000 });
+    const nc = notes().find((n) => n['relay'])!['relay'] as number;
+    cleanups.push(() => void (alive(nc) && process.kill(nc, 'SIGKILL')));
+    expect(alive(nc)).toBe(true);
+    claude.kill('SIGKILL');
+    await vi.waitFor(() => expect(alive(nc)).toBe(false), { timeout: 1000, interval: 20 });
+    await vi.waitFor(() => expect(live.connected).toBe(false), { timeout: 1000 });
+  });
+
+  test('none is left after SIGKILL of the process that holds the window’s side', async () => {
+    const holder = spawn(process.execPath, [HOLDER], { stdio: ['ignore', 'pipe', 'inherit'] });
+    cleanups.push(() => void holder.kill('SIGKILL'));
+    const socket = await new Promise<string>((done) => {
+      let out = '';
+      holder.stdout.on('data', (d: Buffer) => {
+        out += d.toString();
+        if (out.includes('\n')) done(out.slice(0, out.indexOf('\n')));
+      });
+    });
+    cleanups.push(() => fs.rmSync(path.dirname(socket), { recursive: true, force: true }));
+    const nc = startNc(socket);
+    await nc.client.initialize();
+    expect(await nc.client.call('problems', {})).toEqual({ content: [{ type: 'text', text: 'ran' }] });
+    expect((await endsAfter(nc, () => holder.kill('SIGKILL'))).signal).toBeNull();
+    expect(fs.existsSync(path.dirname(socket))).toBe(false);
+  });
+
+  test('a socket that is not there: it ends at once with 1, and makes no file', async () => {
+    const dir = folder();
+    const t0 = performance.now();
+    const nc = startNc(path.join(dir, 'mcp.sock'));
+    void nc.client.initialize();
+    expect(await nc.ended).toEqual({ code: 1, signal: null }); // it says nothing: its exit code is the error
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  test('the first line is at the window soon after nc starts', async () => {
+    const times: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      let t0 = 0;
+      let arrived = (_ms: number): void => undefined;
+      const first = new Promise<number>((done) => (arrived = done));
+      const socket = await listen((s) => s.once('data', () => arrived(performance.now() - t0)));
+      t0 = performance.now();
+      const nc = startNc(socket);
+      void nc.client.initialize();
+      times.push(await first);
+      nc.child.stdin.end();
+      await nc.ended;
+    }
+    console.log(`nc: the first line at the window ${times.map((ms) => ms.toFixed(1)).join(', ')} ms after its start`);
+    expect(Math.max(...times)).toBeLessThan(1000);
   });
 });
 

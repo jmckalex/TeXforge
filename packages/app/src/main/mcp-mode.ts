@@ -9,6 +9,8 @@
  * With `--connect <socket>` the process is instead the link between Claude Code and an open window
  * (docs/24-ai-side-bar.md): it loads nothing of the server, reads none of TeXforge's folders, and
  * only passes lines between its standard streams and that window's socket (main/ai/live-mcp.ts).
+ * On a Mac /usr/bin/nc is the link instead (linkToWindow there), and this process only where nc is
+ * missing: started on a Mac, it has an icon in the Dock for the moment before this script runs.
  */
 import fs from 'node:fs';
 import net from 'node:net';

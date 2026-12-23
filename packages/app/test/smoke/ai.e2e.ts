@@ -1,14 +1,15 @@
 /**
  * The AI side bar in the real app, headless (docs/24-ai-side-bar.md), with a small
  * OpenAI-compatible server and the stand-in for Claude Code (fixtures/fake-claude.mjs), which
- * starts TeXforge itself as the real program does (the --connect relay). Nothing leaves this Mac,
- * the real program is never started, and HOME is a folder of the run's own.
+ * starts what TeXforge names for its tools as the real program does (nc on a Mac, else TeXforge
+ * with --connect). Nothing leaves this Mac, the real program is never started, and HOME is a folder
+ * of the run's own.
  *
  *   before a message or the model menu no request goes out and no program runs; the menu command
  *   opens the bar; a message carries the editor's state, the system prompt and the five tools, and
  *   the APA 7th block only with the switch on; an edit changes the source, is typeset and undone in
  *   one step; insert_at_cursor goes where the cursor was; Stop closes the connection and nothing
- *   is edited after it; the same edit through the stand-in program and the relay; closing the
+ *   is edited after it; the same edit through the stand-in program and the link; closing the
  *   window leaves no process, socket or folder; the width, the bar and the switch are kept.
  *
  *   npm run e2e:ai -w @texforge/app          (builds first)
@@ -880,7 +881,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     assert.equal(await send(app).textContent(), 'Send');
   });
 
-  test('the same edit through the stand-in program and the real relay', async () => {
+  test('the same edit through the stand-in program and the real link', async () => {
     const app = a!;
     await app.page.getByTestId('ai-model').click();
     const opus = app.page.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model').filter({ hasText: 'Opus' });
@@ -904,14 +905,23 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     assert.equal((run['args'] as string[])[(run['args'] as string[]).indexOf('--model') + 1], 'opus');
     assert.match(run['cwd'] as string, /texforge-claude$/);
     const { server: config } = log.find((e) => e['server'])!;
-    assert.match(config.command, /Electron|TeXforge/);
-    assert.ok(config.args.includes('--connect'));
-    assert.equal(config.env.TEXFORGE_MCP, '1');
+    if (process.platform === 'darwin') {
+      // on a Mac nc passes the lines on: no second TeXforge is started
+      assert.equal(config.command, '/usr/bin/nc');
+      assert.equal(config.args[0], '-U');
+      assert.match(config.args[1], /\/mcp\.sock$/);
+      assert.equal(config.args.length, 2);
+      assert.deepEqual(config.env, {});
+    } else {
+      assert.match(config.command, /Electron|TeXforge/);
+      assert.ok(config.args.includes('--connect'));
+      assert.equal(config.env.TEXFORGE_MCP, '1');
+    }
     const relay = log.find((e) => e['relay'])!['relay'] as number;
-    assert.ok(alive(relay), 'the relay runs while the conversation is open');
+    assert.ok(alive(relay), 'the link runs while the conversation is open');
     assert.deepEqual(log.find((e) => e['tools'])!['tools'], TOOL_NAMES);
     assert.ok(!log.find((e) => e['tool'])!['answer'].isError);
-    assert.deepEqual(log.filter((e) => e['stray'] !== undefined || e['relayFailed']), [], 'nothing but MCP on the relay’s output');
+    assert.deepEqual(log.filter((e) => e['stray'] !== undefined || e['relayFailed']), [], 'nothing but MCP on the link’s output');
 
     await undo(app);
     await waitUntil('undone', async () => (await text(app)) === MAIN);

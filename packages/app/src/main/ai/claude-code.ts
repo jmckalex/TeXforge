@@ -4,7 +4,8 @@
  * an empty folder of TeXforge's own, so that no project file can configure it, and without the
  * user's own instruction files. One JSON line goes in for each message and the answer comes out
  * as lines (claude-stream.ts); a new process is first given the conversation so far, which main
- * keeps. TeXforge's five tools, on a private socket (live-mcp.ts), are the only tools it has.
+ * keeps. TeXforge's five tools, on a private socket (live-mcp.ts, which also says what the program
+ * starts to reach it), are the only tools it has.
  * Signing in happens in Terminal, through Claude Code's own sign-in: nothing here reads, stores or
  * passes on a Claude token.
  */
@@ -19,7 +20,7 @@ import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { isWithin } from '../paths.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
 import { callsServer, deltaLength, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
-import { openLiveMcp, type LiveMcp } from './live-mcp.ts';
+import { openLiveMcp, type LiveMcp, type McpLink } from './live-mcp.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 
 /** Claude Code's own choice, and its names for the newest models. */
@@ -355,8 +356,8 @@ interface Conversation {
 }
 
 export function createClaudeBackend(o: {
-  /** What starts TeXforge as the MCP server that passes lines to a socket: `--connect <socket>` is added. */
-  relay: { command: string; args: string[]; env: Record<string, string> };
+  /** What the program starts so that its lines reach the socket of its tools (live-mcp.ts, linkToWindow). */
+  link: (socket: string) => McpLink;
   /**
    * An empty folder of TeXforge's own, in which the program runs. Main passes one in the user's
    * temporary folder, so that none of the user's instruction files lies above it.
@@ -468,12 +469,7 @@ export function createClaudeBackend(o: {
     });
     try {
       if (stop.aborted) throw stopped();
-      const server = {
-        command: o.relay.command,
-        args: [...o.relay.args, '--connect', live.socket],
-        env: { ...o.relay.env, TEXFORGE_MCP: '1' },
-        alwaysLoad: true, // the first turn waits until the tools are there
-      };
+      const server = { ...o.link(live.socket), alwaysLoad: true }; // the first turn waits until the tools are there
       const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, model });
       session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...childEnv, ...WITHOUT_INSTRUCTIONS } })), live, model);
       return session;

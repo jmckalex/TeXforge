@@ -215,14 +215,21 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   without a result, and SIGKILL 5 seconds after that.
 - **The tools:** `live-mcp.ts` listens on a Unix socket in a new folder that only the user can
   read, takes one connection, and serves `shared/ai-tools.ts` with `mcp/server.ts`. It removes the
-  folder as soon as that connection has come, so that none is left behind however the relay, Claude
-  Code or TeXforge ends. The MCP configuration names TeXforge's own binary with `TEXFORGE_MCP=1`
-  and `--connect <socket>`, which only passes lines between its standard streams and the socket
-  (docs/23 §1). The relay quits a moment (200 ms) after Chromium is ready: quit at once, Chromium
-  writes its "Local State" back into the folder of its own that the relay has just removed. On a
-  Mac the relay is, for under a tenth of a second at its start, an application with an icon in the
-  Dock, until its main script has run. Results may be up to 500,000 characters, so that Claude Code
-  does not put a long one into a file it cannot read.
+  folder as soon as that connection has come, so that none is left behind however the link, Claude
+  Code or TeXforge ends. Results may be up to 500,000 characters, so that Claude Code does not put a
+  long one into a file it cannot read.
+- **The link** is what the MCP configuration names, a program that passes lines between its standard
+  streams and the socket and sends nothing of its own (`linkToWindow` in `live-mcp.ts`). On a Mac it
+  is `/usr/bin/nc -U <socket>`, with no variables of TeXforge's: it starts in a few milliseconds,
+  makes no folder, and macOS does not take it for an application, so no icon shows in the Dock.
+  `test/ai-live-mcp.test.ts` runs the real one. It ends, with 0, when either side closes, and with
+  1, saying nothing, when the socket is not there; Claude Code then reports that the server failed,
+  and the user reads "Claude Code could not start TeXforge's tools."
+- **Elsewhere,** and on a Mac where `/usr/bin/nc` is missing or cannot be run, the link is
+  TeXforge's own binary with `TEXFORGE_MCP=1` and `--connect <socket>` (docs/23 §1). It quits a
+  moment (200 ms) after Chromium is ready: quit at once, Chromium writes its "Local State" back into
+  the folder of its own that the link has just removed. On a Mac it is, for under a tenth of a second
+  at its start, an application with an icon in the Dock, until its main script has run.
 
 ## 6. What the model is told
 
@@ -297,9 +304,9 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
   `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and
   `settings-form`; `packages/editor/test/ai-edit.test.ts`.
 - `npm run e2e:ai -w @texforge/app`: the app headless with a small server and the stand-in
-  program, which starts the real `--connect` relay. Nothing leaves the Mac and the real `claude`
-  is never started. It covers among other things ⌘Z pressed in the bar, an edit that comes while a
-  Korean syllable is being composed, words typed over the selection while the model works, a
+  program, which starts the link the app names (nc on a Mac). Nothing leaves the Mac and the real
+  `claude` is never started. It covers among other things ⌘Z pressed in the bar, an edit that comes
+  while a Korean syllable is being composed, words typed over the selection while the model works, a
   server's redirect, and text still being typed in Settings when its window closes or TeXforge
   quits. With `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and with
   `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too;
@@ -307,9 +314,9 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
   them, and lists what the computed colours say cannot be read well.
 - `npm run smoke:packaged-ai -w @texforge/app`, after `npm run package`: the same ground in the
   packaged app (`packaging/test/packaged-ai.e2e.ts`): a theme from its file
-  (`TEXFORGE_PACKAGED_THEME=<.vsix>`), an edit and ⌘Z, the stand-in program and the relay, the help
-  page and the Settings part, quitting, and the relay of the release build as LaunchServices sees
-  it.
+  (`TEXFORGE_PACKAGED_THEME=<.vsix>`), an edit and ⌘Z, the stand-in program and nc as LaunchServices
+  sees it, the help page and the Settings part, quitting, and the app of the release build as the
+  link, as LaunchServices sees it.
 
 ## 10. What only a real model shows
 
