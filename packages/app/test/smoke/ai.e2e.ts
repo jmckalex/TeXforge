@@ -638,6 +638,52 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     assert.deepEqual(await readFile(main), bytes);
   });
 
+  test('what is selected, or where the cursor is, stays on its own words when others like them are taken away', async () => {
+    const app = a!;
+    const content = (): Promise<string> => probe(app.page, (ed) => ed.text());
+    const selected = (): Promise<string> =>
+      probe(app.page, (ed) => {
+        const { anchor, head } = ed.selection();
+        return ed.text().slice(Math.min(anchor, head), Math.max(anchor, head));
+      });
+    /** A paragraph of its own at the end of the method, typed as the user would: line 10. */
+    const paragraph = async (words: string): Promise<string> => {
+      await probe(app.page, (ed) => ed.select(ed.pos(8, 10_000)));
+      await app.page.getByTestId('editor-text').focus();
+      await app.page.keyboard.insertText(`\n\n${words}`);
+      return MAIN.replace('by hand.', `by hand.\n\n${words}`);
+    };
+
+    // the second of two citations is selected, and the first one goes
+    const cited = 'Earlier work agrees \\cite{one} \\cite{two} on this point.';
+    const two = await paragraph(cited);
+    await app.page.getByTestId('ai-new').click();
+    await select(app, 10, '\\cite{two}');
+    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: cited, new_text: cited.replace('\\cite{one} ', '') }), says('Removed.'));
+    await say(app, 'Take the first citation away.');
+    await answered(app, 'Removed.');
+    assert.equal(await content(), two.replace('\\cite{one} ', ''));
+    assert.equal(await selected(), '\\cite{two}');
+    await undo(app);
+    await waitUntil('the citation back', async () => (await content()) === two);
+    await undoAll(app);
+
+    // the cursor is in the second of two sentences that begin alike, and the first one goes
+    const first = 'The answers were counted by one person.';
+    const second = 'The answers were then checked by another.';
+    const three = await paragraph(`${first} ${second}`);
+    await app.page.getByTestId('ai-new').click();
+    await probe(app.page, (ed) => ed.select(ed.text().indexOf('re then checked')));
+    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: `${first} ${second}`, new_text: second }), says('Taken out.'));
+    await say(app, 'Take the first sentence away.');
+    await answered(app, 'Taken out.');
+    assert.equal(await content(), three.replace(`${first} `, ''));
+    await app.page.getByTestId('editor-text').focus();
+    await app.page.keyboard.type('X');
+    assert.equal(await content(), three.replace(`${first} ${second}`, 'The answers weXre then checked by another.'));
+    await undoAll(app);
+  });
+
   test('Show goes to the changed line after typing above it, and a Copy button is named as it reads', async () => {
     const app = a!;
     await app.page.getByTestId('ai-new').click();

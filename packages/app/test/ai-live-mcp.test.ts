@@ -19,6 +19,7 @@ const electron = vi.hoisted(() => ({
     disableHardwareAcceleration: vi.fn(),
     setActivationPolicy: vi.fn(),
     exit: vi.fn(),
+    on: vi.fn((_event: string, _listener: (e: { preventDefault(): void }) => void) => undefined),
     whenReady: vi.fn((): Promise<void> => Promise.resolve()),
   },
 }));
@@ -386,6 +387,27 @@ describe.runIf(onMac)('nc between Claude Code and the window', () => {
     expect(nc.errors()).toBe('');
   });
 
+  // the real program (2.1.308 and later) opens so, and says initialize only if no answer comes in 3 s
+  test('a whole start as of protocol 2026-07-28: server/discover, the tools and a call, without initialize', async () => {
+    const live = await open();
+    const nc = startNc(live.socket);
+    const _meta = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientInfo': { name: 'claude-code', version: '2.1.308' },
+      'io.modelcontextprotocol/clientCapabilities': { roots: {} },
+    };
+    const found = await nc.client.request('server/discover', { _meta });
+    expect(found.result.supportedVersions).toContain('2026-07-28');
+    const { tools } = (await nc.client.request('tools/list', { _meta })).result;
+    expect(tools.map((t: any) => t.name)).toEqual(AI_TOOLS.map((t) => t.name));
+    for (const t of tools) expect(t._meta).toEqual({ 'anthropic/maxResultSizeChars': 500_000 });
+    run.mockClear();
+    const called = await nc.client.request('tools/call', { _meta, name: 'read_file', arguments: { path: 'main.tex' } });
+    expect(called.result.content).toEqual([{ type: 'text', text: 'ran read_file' }]);
+    expect(run.mock.calls).toEqual([['read_file', { path: 'main.tex' }]]);
+    expect(nc.errors()).toBe('');
+  });
+
   /** About 500 KB of letters of two, three and four bytes, no two pieces alike; 199 490 UTF-16 units. */
   const long = (tag: string): string => Array.from({ length: 5_900 }, (_, i) => `${tag}${i} ${'한글'.repeat(12)}é𝔄`).join('');
 
@@ -527,6 +549,32 @@ describe('TeXforge started with TEXFORGE_MCP=1', () => {
     expect(process.env.TEXFORGE_DATA_DIR).toBe(data);
   });
 
+  // Claude Code in print mode ends a server of its own with SIGINT, SIGTERM 100 ms later and SIGKILL
+  // 400 ms after that; Electron takes each of the first two for a wish to quit
+  test.runIf(onUnix)('with --connect: a quit that a signal asks for is held back, and it ends by its own way, once', async () => {
+    let connected: net.Socket | null = null;
+    const socket = await listen((s) => (connected = s));
+    startWith(['--connect', socket]);
+    const folder = own();
+    await vi.waitFor(() => expect(connected).not.toBeNull());
+    const listeners = electron.app.on.mock.calls.filter((c) => c[0] === 'before-quit');
+    expect(listeners).toHaveLength(1);
+    const quit = (): { preventDefault: ReturnType<typeof vi.fn> } => {
+      const e = { preventDefault: vi.fn() };
+      listeners[0]![1](e);
+      return e;
+    };
+    const asked = Date.now();
+    expect(quit().preventDefault).toHaveBeenCalled(); // SIGINT
+    expect(quit().preventDefault).toHaveBeenCalled(); // SIGTERM
+    connected!.end(); // and the window closes at the same moment
+    await vi.waitFor(() => expect(electron.app.exit).toHaveBeenCalledWith(0));
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(150);
+    expect(fs.existsSync(folder)).toBe(false);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(electron.app.exit).toHaveBeenCalledTimes(1);
+  });
+
   test("without it, the server: TeXforge's settings folder is taken before Chromium gets its own", () => {
     const data = process.env.TEXFORGE_DATA_DIR;
     electron.app.whenReady.mockImplementationOnce(() => new Promise<void>(() => undefined));
@@ -535,6 +583,7 @@ describe('TeXforge started with TEXFORGE_MCP=1', () => {
       cleanups.push(() => fs.rmSync(own(), { recursive: true, force: true }));
       expect(electron.app.getPath).toHaveBeenCalledWith('userData');
       expect(electron.app.getPath.mock.invocationCallOrder[0]!).toBeLessThan(electron.app.setPath.mock.invocationCallOrder[0]!);
+      expect(electron.app.on).not.toHaveBeenCalled(); // a quit of the server is left as it was
     } finally {
       process.env.TEXFORGE_DATA_DIR = data;
     }

@@ -245,6 +245,19 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   every option used ("too old": `claude update`), and `claude auth status` must say signed in
   (`claude auth login`). Signing in happens in Terminal: TeXforge offers no login and reads and
   keeps no token.
+- **Only the plan, never an API key:** it uses the plan the user signs in with. TeXforge passes no
+  key on, and refuses a sign-in that is billed as API use. Claude Code would take a key or another
+  provider before the plan, with `-p` without asking, so no start of the program (`--help`, `auth
+  status`, a conversation) gets a variable of TeXforge's environment whose name begins with
+  `ANTHROPIC_` or `CLAUDE_CODE_USE_`; `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR` pass.
+  `auth status` must name a plan: it is billed if `authMethod` is `api_key` (also a sign-in with the
+  Console), `api_key_helper` or `third_party`, if `apiKeySource` is there and not `none`, or if
+  `apiProvider` is there and not `firstParty` (`claude.ai` is a plan, `oauth_token` a token of
+  `claude setup-token`; a field that is missing speaks against nothing). It is asked before each new
+  process, so that nothing is sent first. The first line of an answer names `apiKeySource` too: at
+  `ANTHROPIC_API_KEY`, `apiKeyHelper` or `/login managed key` the process is ended. Either way the
+  user reads "Claude Code is signed in for API use, which is billed separately. The side bar works
+  only with a Claude plan, so sign in with that.", with `claude auth login`.
 - **Its `PATH`:** every start gets first the folder the program was found in, then the folders of
   `PATH` that are absolute and lie in no open project. Installed with npm, `claude` begins with
   `#!/usr/bin/env node`, and opened from the Finder, TeXforge has only the system's folders in
@@ -283,8 +296,11 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
 - **Elsewhere,** and on a Mac where `/usr/bin/nc` is missing or cannot be run, the link is
   TeXforge's own binary with `TEXFORGE_MCP=1` and `--connect <socket>` (docs/23 §1). It quits a
   moment (200 ms) after Chromium is ready: quit at once, Chromium writes its "Local State" back into
-  the folder of its own that the link has just removed. On a Mac it is, for under a tenth of a second
-  at its start, an application with an icon in the Dock, until its main script has run.
+  the folder of its own that the link has just removed. Claude Code in print mode ends a server of
+  its own with SIGINT, SIGTERM 100 ms later and SIGKILL 400 ms after that; Electron takes each of
+  the first two for a wish to quit, which would leave the folder behind, so the link holds the quit
+  back (`before-quit`) and leaves by the same way. On a Mac it is, for under a tenth of a second at
+  its start, an application with an icon in the Dock, until its main script has run.
 
 ## 6. What the model is told
 
@@ -379,7 +395,7 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
   packaged app (`packaging/test/packaged-ai.e2e.ts`): a theme from its file
   (`TEXFORGE_PACKAGED_THEME=<.vsix>`), an edit and ⌘Z, the stand-in program and nc as LaunchServices
   sees it, the help page and the Settings part, quitting, and the app of the release build as the
-  link, as LaunchServices sees it.
+  link: ending on a closed stream and on SIGINT with SIGTERM, and as LaunchServices sees it.
 
 ## 10. What only a real model shows
 

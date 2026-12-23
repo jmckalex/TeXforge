@@ -130,6 +130,8 @@ interface Note {
   late?: unknown;
   /** The process ID of the server it started from --mcp-config. */
   relay?: number;
+  /** How it opened the tools' server. */
+  opened?: string;
   /** The server it started ended before it had answered. */
   serverGone?: unknown;
 }
@@ -158,8 +160,11 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
   const log = path.join(dir, 'log.jsonl');
   const env: NodeJS.ProcessEnv = { PATH: [path.dirname(claude), path.join(dir, 'node')].join(path.delimiter), HOME: dir, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_MARKER: 'handed on', ...extra };
   const started: Array<{ command: string; args: string[]; options: SpawnOptions; child: ChildProcess }> = [];
+  /** Run before each start, for a test that changes something just then. */
+  const hooks = { start: (_args: string[]): void => undefined };
   const spawn = ((command: string, args: string[], options: SpawnOptions) => {
     if (!command.startsWith(dir + path.sep)) throw new Error(`the test would have started ${command}`);
+    hooks.start(args);
     const child = nodeSpawn(command, args, options);
     started.push({ command, args, options, child });
     return child;
@@ -183,6 +188,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
     settings,
     workDir,
     backend,
+    hooks,
     started,
     sockets,
     notes,
@@ -353,7 +359,7 @@ unix('finding and checking Claude Code', () => {
     t.env.PATH = ['bin', '.', '', path.join(paper, 'bin'), paper, path.join(link, 'bin'), node].join(path.delimiter);
     expect(await t.backend.state()).toMatchObject({ ready: true });
     await t.backend.run(turn('Hi'));
-    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p']);
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', 'auth', '-p']);
     expect(t.started.map((s) => s.options.env!.PATH)).toEqual(t.started.map(() => [path.dirname(t.claude), node].join(path.delimiter)));
   });
 
@@ -406,6 +412,8 @@ unix('finding and checking Claude Code', () => {
     const out = { message: 'Claude Code is signed out.', command: 'claude auth login' };
     expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, ...out });
     await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject(out);
+    expect(t.sessions()).toEqual([]); // at once, before any conversation is started
+    expect(t.sockets()).toEqual([]);
   });
 
   test('a passed --help check is remembered for the same file, until it changes', async () => {
@@ -469,7 +477,17 @@ unix('an answer', () => {
     expect(notes.find((n) => n.server)!.server).toEqual({ ...link(socketOf(session!.args)), alwaysLoad: true });
     expect(path.basename(path.dirname(socketOf(session!.args)))).toMatch(/^texforge-ai-/);
     expect(notes.find((n) => n.tools)!.tools).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
+    expect(notes.flatMap((n) => n.opened ?? [])).toEqual(['server/discover']); // as the real program opens
     expect(notes.find((n) => n.message)!.message).toEqual({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message('Hello?') }] }, parent_tool_use_id: null });
+  });
+
+  test('a program that opens with initialize, as before protocol 2026-07-28, gets the tools and calls them', async () => {
+    const t = setup({ FAKE_CLAUDE_OPEN: 'initialize' });
+    const one = turn('Mend it !edit');
+    expect(await t.backend.run(one)).toBe('done');
+    expect(t.notes().flatMap((n) => n.opened ?? [])).toEqual(['initialize']);
+    expect(t.notes().find((n) => n.tools)!.tools).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
+    expect(one.got.calls).toEqual([['edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' }]]);
   });
 
   test("the user's instruction files, auto memory and @-mentions are off; the rest of the environment arrives as it is", async () => {
@@ -588,6 +606,84 @@ unix('an answer', () => {
     const one = turn(words);
     await expect(t.backend.run(one)).rejects.toMatchObject({ message: "Claude Code could not start TeXforge's tools." });
     expect(one.got.calls).toEqual([]);
+    const [session] = t.sessions();
+    await ended(session!.child);
+    expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
+  });
+});
+
+/** What the user reads where a use of Claude Code would be billed as API use. */
+const BILLED = 'Claude Code is signed in for API use, which is billed separately. The side bar works only with a Claude plan, so sign in with that.';
+
+unix('only the plan, never an API key', () => {
+  const refused = { message: BILLED, command: 'claude auth login' };
+
+  test('no start gets a key, a token or an address of the API, or another provider of it', async () => {
+    const billed = { ANTHROPIC_API_KEY: 'stand-in', ANTHROPIC_AUTH_TOKEN: 'stand-in', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_USE_BEDROCK: '1' };
+    const kept = { CLAUDE_CODE_OAUTH_TOKEN: 'stand-in', CLAUDE_CONFIG_DIR: '/nowhere/claude' };
+    const t = setup({ ...billed, ...kept });
+    await t.backend.run(turn('Hi'));
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p']);
+    for (const { options } of t.started) {
+      expect(Object.keys(options.env!).filter((name) => name in billed)).toEqual([]);
+      expect(options.env).toMatchObject(kept);
+    }
+    expect(t.env).toMatchObject(billed); // TeXforge's own environment stays
+  });
+
+  test.each([
+    ['a key', { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' }],
+    ['the Console', { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' }],
+    ['a key helper', { loggedIn: true, authMethod: 'api_key_helper' }],
+    ['another provider', { loggedIn: true, authMethod: 'third_party', apiProvider: 'bedrock' }],
+    ['a key beside a plan', { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', apiKeySource: '/login managed key' }],
+    ['another provider beside a token', { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'vertex' }],
+  ])('signed in for API use (%s): not ready, and no conversation is started', async (_what, status) => {
+    const t = setup({ FAKE_CLAUDE_AUTH: JSON.stringify(status) });
+    expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, ...refused });
+    await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject(refused);
+    expect(t.sessions()).toEqual([]); // nothing was sent
+    expect(t.sockets()).toEqual([]);
+  });
+
+  test.each([
+    ['a plan', { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', apiKeySource: 'none', subscriptionType: 'max' }],
+    ['a token of claude setup-token', { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' }],
+    ['nothing more said', { loggedIn: true }],
+  ])('signed in with %s: ready, and answered', async (_what, status) => {
+    const t = setup({ FAKE_CLAUDE_AUTH: JSON.stringify(status) });
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    expect(await t.backend.run(turn('Hi'))).toBe('done');
+  });
+
+  test('auth status is asked once for each process, not for each message', async () => {
+    const t = setup();
+    await t.backend.run(turn('One'));
+    await t.backend.run(turn('Two'));
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p']);
+    await t.backend.run(turn('Three', { model: 'opus' })); // another process
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p', 'auth', '-p']);
+  });
+
+  test('stopped while it asks how the program is signed in: no conversation is started', async () => {
+    const t = setup();
+    const one = turn('Hi');
+    const run = t.backend.run(one);
+    run.catch(() => undefined);
+    await until(() => t.started.length === 2);
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    await ended(t.started[1]!.child);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(t.sessions()).toEqual([]);
+    expect(t.sockets()).toEqual([]);
+  });
+
+  test.each(['ANTHROPIC_API_KEY', 'apiKeyHelper', '/login managed key'])('the first line names a key (%s): the process is ended, with the same sentence', async (source) => {
+    const t = setup({ FAKE_CLAUDE_KEY_SOURCE: source });
+    const one = turn('Hi');
+    await expect(t.backend.run(one)).rejects.toMatchObject(refused);
+    expect(one.got.text).toBe('');
     const [session] = t.sessions();
     await ended(session!.child);
     expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
@@ -770,9 +866,13 @@ unix('when the process ends', () => {
     fs.utimesSync(program, then, then);
     t.settings.path = program;
     expect(await t.backend.state()).toMatchObject({ ready: true });
-    // the same path and time, so --help is not asked again; now without its interpreter
-    fs.writeFileSync(program, '#!/nonexistent/interpreter\n');
-    fs.utimesSync(program, then, then);
+    // the same path and time, so --help is not asked again; without its interpreter from the
+    // start of the conversation on
+    t.hooks.start = (args) => {
+      if (!args.includes('-p')) return;
+      fs.writeFileSync(program, '#!/nonexistent/interpreter\n');
+      fs.utimesSync(program, then, then);
+    };
     await expect(t.backend.run(turn('Hi'))).rejects.toThrow(/Claude Code could not be started/);
     expect(t.sockets()).toHaveLength(1);
     expect(fs.existsSync(t.sockets()[0]!)).toBe(false);

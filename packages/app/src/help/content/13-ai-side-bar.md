@@ -28,7 +28,7 @@ A server that speaks OpenAI’s API can be on your computer, on your network or 
 
 TeXforge can use the Claude Code program installed on your computer in place of a server.
 
-1. Install Claude Code, and sign in in Terminal with `claude auth login`.
+1. Install Claude Code, and sign in in Terminal with `claude auth login`. It uses the plan you sign in with, never an API key: TeXforge passes none on, and refuses a sign-in that is billed as API use.
 2. In [[TeXforge → Settings…]], under **AI Side Bar**, choose **Claude Code on this computer** for **Who answers**, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
 3. Choose its model if you like: Claude Code’s own choice, Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
 

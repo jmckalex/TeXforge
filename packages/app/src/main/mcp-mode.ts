@@ -85,8 +85,20 @@ export function startMcpMode(given: string | null, io: RelayStreams = process): 
   const socket = relayTarget(process.argv);
   if (socket !== null) {
     const end = stayHidden();
+    let leaving = false;
     // the lines pass at once; quitting waits until Chromium has finished starting, and a moment more
-    startRelay(socket, (code) => void app.whenReady().then(() => setTimeout(() => end(code), SETTLE_MS)), io);
+    const leave = (code: number): void => {
+      if (leaving) return;
+      leaving = true;
+      void app.whenReady().then(() => setTimeout(() => end(code), SETTLE_MS));
+    };
+    // SIGINT and SIGTERM are a wish to quit to Electron, and a quit would pass `end` by and leave the
+    // folder behind; Claude Code in print mode ends its server with both, and SIGKILL 400 ms later
+    app.on('before-quit', (e) => {
+      e.preventDefault();
+      leave(0);
+    });
+    startRelay(socket, leave, io);
     return;
   }
   // TeXforge's settings folder, as the app would use it; then Chromium is given one of its own

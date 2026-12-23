@@ -12,7 +12,8 @@
  *            does not take for an application; the help page and the part of Settings; quitting and
  *            starting again
  *   release  the release build, no debugger: `TEXFORGE_MCP=1 <app> --connect <socket>` passes
- *            lines both ways and ends when either side closes; what LaunchServices sees of it
+ *            lines both ways and ends when either side closes, or on SIGINT and SIGTERM, with
+ *            nothing left; what LaunchServices sees of it
  *
  *   npm run smoke:packaged-ai -w @texforge/app        (after npm run package[:dmg] -w @texforge/app)
  *   TEXFORGE_PACKAGED_APP=/path/to/TeXforge.app       to test another build
@@ -540,6 +541,34 @@ describe('the relay in the release build, without a debugger', { concurrency: fa
       assert.equal(await within(r.ended, 30_000, 'the relay ends'), 0);
       await nothingLeft();
     }
+  });
+
+  test('ends and leaves nothing on SIGINT with SIGTERM 100 ms later, as Claude Code in print mode ends its server', async (t) => {
+    const r = await startRelay();
+    // long after Electron has started: a signal before it has its own handlers ends the process at once
+    await sleep(1500);
+    const own = async (): Promise<string[]> => (await temporary(os.tmpdir())).filter((dir) => !before_.includes(dir));
+    assert.equal((await own()).length, 1, 'the folder of the relay');
+
+    let code = null as number | string | null;
+    void r.ended.then((c) => (code = c));
+    const t0 = performance.now();
+    r.child.kill('SIGINT');
+    await sleep(100);
+    r.child.kill('SIGTERM');
+    // SIGKILL would follow 400 ms later: by then neither the process nor its folder may be there
+    while (performance.now() - t0 < 500 && (code === null || (await own()).length > 0)) await sleep(10);
+    const ms = Math.round(performance.now() - t0);
+    const left = await own();
+    try {
+      assert.deepEqual({ code, left }, { code: 0, left: [] }, `${ms} ms after SIGINT`);
+    } finally {
+      for (const dir of left) await rm(dir, { recursive: true, force: true }); // not the next test's fault
+      if (code === null) r.child.kill('SIGKILL');
+      r.socket.destroy();
+    }
+    t.diagnostic(`gone ${ms} ms after SIGINT`);
+    await nothingLeft();
   });
 
   test('takes no focus, and is in the Dock for no more than the moment before its main script runs', async (t) => {

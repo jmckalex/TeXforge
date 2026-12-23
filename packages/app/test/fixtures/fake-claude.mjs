@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts, ai-live-mcp.test.ts,
-// smoke/ai.e2e.ts). It answers --help, `auth status` and -p as 2.1.308 does, reads --mcp-config and
+// smoke/ai.e2e.ts). It answers --help, --version, `auth status` and -p as 2.1.308 does, reads --mcp-config and
 // speaks MCP itself to the socket named there, so that the unit tests need no Electron, or (as the
 // real program does) starts the server named there. It sends nothing anywhere.
 //
@@ -9,17 +9,20 @@
 //   FAKE_CLAUDE_WITHOUT  an option that --help does not list (an older Claude Code)
 //   FAKE_CLAUDE_HELP     a file whose text --help prints instead
 //   FAKE_CLAUDE_BROKEN   what it writes to its error output before it ends with 127
-//   FAKE_CLAUDE_AUTH     'out': signed out
+//   FAKE_CLAUDE_AUTH     'out': signed out; an object as JSON: what `auth status` says
+//   FAKE_CLAUDE_KEY_SOURCE  the key that the first line of an answer names (else 'none')
 //   FAKE_CLAUDE_MCP      'failed': says the server could not be started; 'never': does not connect;
 //                        'spawn': starts the server of --mcp-config and talks to it on its streams
+//   FAKE_CLAUDE_OPEN     'initialize': opens the tools' server as before protocol 2026-07-28
+//                        (else with server/discover, as the real program does)
 //   FAKE_CLAUDE_IGNORE   signals it ignores, such as 'SIGINT,SIGTERM'
 //   FAKE_CLAUDE_SIGINT   'exit': it ends after an answer that was interrupted
 //   FAKE_CLAUDE_HANG     'help' or 'auth': that command never answers
 //   FAKE_CLAUDE_FLOOD    'help' or 'auth': that command writes without end
-// and a word at the end of a message what that one answer does: !edit, !read, !slow, !crash,
-// !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without deltas),
-// !flood, !ponder, !scrawl (text, thinking, a tool's input without end), !noend (a line without
-// end), !long (3.9 million characters, which is within the limit).
+// and a word at the end of a message what that one answer does: !edit, !read, !insert, !slow,
+// !crash, !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without
+// deltas), !flood, !ponder, !scrawl (text, thinking, a tool's input without end), !noend (a line
+// without end), !long (3.9 million characters, which is within the limit).
 // Started with --relay instead, it stands in for TeXforge started with --connect (main/mcp-mode.ts).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -99,10 +102,18 @@ function help() {
 
 // ---------------------------------------------------------------------------- the tools' server
 
-/** An MCP client on a pair of streams: enough to initialize, list and call. */
+/** What every request of protocol 2026-07-28 names (there is no initialize in it). */
+const META = {
+  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+  'io.modelcontextprotocol/clientInfo': { name: 'claude-code', version: '2.1.308' },
+  'io.modelcontextprotocol/clientCapabilities': { roots: {} },
+};
+
+/** An MCP client on a pair of streams: enough to open, list and call. */
 function client(input, output, end) {
   const waiting = new Map();
   let id = 0;
+  let meta = null;
   readline.createInterface({ input }).on('line', (line) => {
     let m;
     try {
@@ -115,10 +126,12 @@ function client(input, output, end) {
     waiting.delete(m.id);
   });
   return {
+    /** From now on every request names its protocol version. */
+    modern: () => (meta = META),
     request: (method, params) =>
       new Promise((done) => {
         waiting.set(++id, done);
-        output.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+        output.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params: meta ? { ...params, _meta: meta } : params })}\n`);
       }),
     notify: (method) => output.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`),
     end,
@@ -176,13 +189,16 @@ async function say(text) {
   process.stdout.write(line.slice(25));
 }
 
+/** What the model gets of a result: its content, and whether it is an error. */
+const plain = ({ content, isError }) => ({ content, ...(isError ? { isError } : {}) });
+
 async function callTool(name, input) {
   const id = `toolu_${++calls}`;
   const full = `mcp__texforge__${name}`;
   emit(stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id, name: full, input: {} } }));
   emit(stream({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }));
   emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: full, input }] }, session_id, parent_tool_use_id: null });
-  const answer = mcp ? (await mcp.request('tools/call', { name, arguments: input })).result : { isError: true, content: [{ type: 'text', text: 'No such tool' }] };
+  const answer = mcp ? plain((await mcp.request('tools/call', { name, arguments: input })).result) : { isError: true, content: [{ type: 'text', text: 'No such tool' }] };
   note({ tool: name, answer });
   emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: answer.content }] }, session_id, parent_tool_use_id: null });
   await say(`${answer.isError ? 'Refused' : 'Done'}: ${answer.content[0].text}`);
@@ -201,7 +217,7 @@ async function answer(text) {
     note({ deaf: true }); // only the first time
     process.exit(1);
   }
-  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: [], mcp_servers: [{ name: 'texforge', status: unstarted || env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }] });
+  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: [], mcp_servers: [{ name: 'texforge', status: unstarted || env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }], apiKeySource: env.FAKE_CLAUDE_KEY_SOURCE ?? 'none' });
   emit({ type: 'system', subtype: 'status', status: 'requesting', session_id });
   if (env.FAKE_CLAUDE_AUTH === 'out' || does === 'signout') return signedOut();
   emit(stream({ type: 'message_start', message: { role: 'assistant' } }));
@@ -252,13 +268,35 @@ async function answer(text) {
     case 'read':
       await callTool('read_file', { path: 'main.tex' });
       break;
+    case 'insert':
+      await callTool('insert_at_cursor', { text: 'STANDIN ' });
+      break;
     default:
       await say('Hello ');
       await say('wörld.');
   }
   emit(result(false, 'done'));
   // a call that comes after its answer
-  if (does === 'late') setTimeout(async () => note({ late: (await mcp.request('tools/call', { name: 'list_files', arguments: {} })).result }), 30);
+  if (does === 'late') setTimeout(async () => note({ late: plain((await mcp.request('tools/call', { name: 'list_files', arguments: {} })).result) }), 30);
+}
+
+/**
+ * Opens as 2.1.308 does: with server/discover, and only if no result has come after 3 s with
+ * initialize, as the older revisions do (FAKE_CLAUDE_OPEN='initialize': at once). Gives the
+ * answer, or how the server ended before it answered.
+ */
+async function open() {
+  const gone = mcp.gone ? [mcp.gone] : [];
+  if (env.FAKE_CLAUDE_OPEN !== 'initialize') {
+    note({ opened: 'server/discover' });
+    const found = await Promise.race([mcp.request('server/discover', { _meta: META }), ...gone, new Promise((done) => setTimeout(done, 3000, {}).unref())]);
+    if (found.result) mcp.modern();
+    if (found.result || 'code' in found) return found;
+  }
+  note({ opened: 'initialize' });
+  const hello = await Promise.race([mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.308' } }), ...gone]);
+  if (hello.result) mcp.notify('notifications/initialized');
+  return hello;
 }
 
 async function print() {
@@ -274,10 +312,8 @@ async function print() {
   note({ server: config });
   if (env.FAKE_CLAUDE_MCP !== 'failed' && env.FAKE_CLAUDE_MCP !== 'never') {
     mcp = env.FAKE_CLAUDE_MCP === 'spawn' ? startServer(config) : await connectTo(config.args.at(-1));
-    const hello = mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.308' } });
-    const answered = await Promise.race([hello, ...(mcp.gone ? [mcp.gone] : [])]);
+    const answered = await open();
     if (answered.result) {
-      mcp.notify('notifications/initialized');
       note({ tools: (await mcp.request('tools/list', {})).result.tools.map((t) => t.name) });
     } else {
       // a server that ended before it answered: the first line of an answer says it failed
@@ -302,6 +338,8 @@ if (env.FAKE_CLAUDE_BROKEN) {
   process.exitCode = 127;
 } else if (args[0] === '--relay') {
   relay();
+} else if (args[0] === '--version') {
+  process.stdout.write('2.1.308 (stand-in)\n');
 } else if (args.includes('--help')) {
   if (env.FAKE_CLAUDE_HANG === 'help') never();
   else if (env.FAKE_CLAUDE_FLOOD === 'help') void flood('  --more  Help without end\n'.repeat(1000), 150);
@@ -311,7 +349,8 @@ if (env.FAKE_CLAUDE_BROKEN) {
   if (env.FAKE_CLAUDE_HANG === 'auth') never();
   else if (env.FAKE_CLAUDE_FLOOD === 'auth') void flood('{"loggedIn": true}\n'.repeat(1000), 200);
   else {
-    process.stdout.write(`${JSON.stringify({ loggedIn: !out, authMethod: out ? 'none' : 'claude.ai', apiProvider: 'firstParty', ...(out ? {} : { subscriptionType: 'max' }) }, null, 2)}\n`);
+    const usual = { loggedIn: !out, authMethod: out ? 'none' : 'claude.ai', apiProvider: 'firstParty', ...(out ? {} : { subscriptionType: 'max' }) };
+    process.stdout.write(`${env.FAKE_CLAUDE_AUTH?.startsWith('{') ? env.FAKE_CLAUDE_AUTH : JSON.stringify(usual, null, 2)}\n`);
     process.exitCode = out ? 1 : 0;
   }
 } else {

@@ -7,7 +7,9 @@
  * keeps. TeXforge's five tools, on a private socket (live-mcp.ts, which also says what the program
  * starts to reach it), are the only tools it has.
  * Signing in happens in Terminal, through Claude Code's own sign-in: nothing here reads, stores or
- * passes on a Claude token.
+ * passes on a Claude token. Only the user's Claude plan pays: no start gets a key or another
+ * provider from TeXforge's environment (startEnv), and a sign-in that is billed as API use is
+ * refused (signIn, and the first line of an answer).
  */
 import { spawn as nodeSpawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,7 +21,7 @@ import type { AiModel, AiState, AiToolName, AiToolResult } from '../../shared/ai
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { isWithin } from '../paths.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
-import { callsServer, deltaLength, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
+import { callsServer, deltaLength, paidByKey, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
 import { openLiveMcp, type LiveMcp, type McpLink } from './live-mcp.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 
@@ -62,6 +64,7 @@ const NOT_ANSWERING: AiToolResult = { ok: false, text: 'No answer is running, so
 
 const stopped = (): AiError => new AiError('Stopped.');
 const signedOut = (): AiError => new AiError('Claude Code is signed out.', 'claude auth login');
+const billed = (): AiError => new AiError('Claude Code is signed in for API use, which is billed separately. The side bar works only with a Claude plan, so sign in with that.', 'claude auth login');
 const asAiError = (e: unknown): AiError => (e instanceof AiError ? e : new AiError(`Claude Code could not be run: ${(e as Error).message}`));
 
 /** The process ended before it said anything about a message. */
@@ -125,14 +128,23 @@ function findClaude(set: string, env: NodeJS.ProcessEnv, folders: readonly strin
 }
 
 /**
- * The environment the program is started with. PATH begins with the folder the program was found
- * in: installed with npm it starts with `#!/usr/bin/env node`, and opened from the Finder,
- * TeXforge has only the system's folders in PATH, which hold no node. The folders of `searched`
- * follow.
+ * Variables that no start of the program gets: Claude Code takes a key or a token of Anthropic's,
+ * or another provider, before the user's plan, and with -p without asking, so that a key set for
+ * some other tool would be billed without a word (docs/24 §5). On Windows the case of a name does
+ * not count.
+ */
+const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_)/i;
+
+/**
+ * The environment the program is started with: TeXforge's own, without the variables of BILLED.
+ * PATH begins with the folder the program was found in: installed with npm it starts with
+ * `#!/usr/bin/env node`, and opened from the Finder, TeXforge has only the system's folders in PATH,
+ * which hold no node. The folders of `searched` follow.
  */
 function startEnv(env: NodeJS.ProcessEnv, program: string, folders: readonly string[]): NodeJS.ProcessEnv {
   const own = path.dirname(program);
-  return { ...env, PATH: [own, ...folders.filter((d) => d !== own)].join(path.delimiter) };
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !BILLED.test(name)));
+  return { ...kept, PATH: [own, ...folders.filter((d) => d !== own)].join(path.delimiter) };
 }
 
 /** The options `--help` lists: the names at the start of its lines, not those a description mentions. */
@@ -140,12 +152,24 @@ function listedOptions(help: string): Set<string> {
   return new Set(help.split('\n').flatMap((line) => /^ {0,8}(-.*?)(?: {2}|$)/.exec(line)?.[1]?.match(/(?<![\w-])--?[A-Za-z][\w-]*/g) ?? []));
 }
 
-function signedIn(status: string): boolean {
+/**
+ * How `auth status` says the program is signed in: not at all, for a use billed as API use, or with
+ * a Claude plan ('claude.ai', or 'oauth_token' for a token of `claude setup-token`). A field that
+ * is missing speaks against nothing.
+ */
+function signIn(status: string): 'out' | 'billed' | 'plan' {
+  let s: { loggedIn?: unknown; authMethod?: unknown; apiKeySource?: unknown; apiProvider?: unknown } | null;
   try {
-    return (JSON.parse(status) as { loggedIn?: unknown } | null)?.loggedIn === true;
+    s = JSON.parse(status);
   } catch {
-    return false;
+    return 'out';
   }
+  if (s?.loggedIn !== true) return 'out';
+  const paid =
+    ['api_key', 'api_key_helper', 'third_party'].includes(s.authMethod as string) ||
+    (s.apiKeySource !== undefined && s.apiKeySource !== 'none') ||
+    (s.apiProvider !== undefined && s.apiProvider !== 'firstParty');
+  return paid ? 'billed' : 'plan';
 }
 
 // ---------------------------------------------------------------------------- a process
@@ -319,6 +343,8 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
             settle();
             resolve('done');
           } else if (read.kind === 'failed') fail(read.signedOut ? signedOut() : new AiError(read.message), read.signedOut);
+          // the first line names a key that would pay, though auth status named a plan
+          else if (paidByKey(line)) fail(billed(), true);
           // the first line says whether the tools' server could be started, and a call of a tool needs it
           else if (serverFailed(line, 'texforge') || (callsServer(line, 'texforge') && !session.connected)) fail(new AiError("Claude Code could not start TeXforge's tools."), true);
         } catch (e) {
@@ -443,11 +469,17 @@ export function createClaudeBackend(o: {
     return { program, childEnv };
   }
 
+  /** Throws unless the program is signed in with a Claude plan; nothing has been sent to it yet. */
+  async function checkSignIn(program: string, childEnv: NodeJS.ProcessEnv): Promise<void> {
+    const how = signIn((await ask(program, ['auth', 'status'], childEnv)).out);
+    if (how === 'out') throw signedOut();
+    if (how === 'billed') throw billed();
+  }
+
   async function state(): Promise<AiState> {
     try {
       const { program, childEnv } = await prepare();
-      const status = await ask(program, ['auth', 'status'], childEnv);
-      if (!signedIn(status.out)) throw signedOut();
+      await checkSignIn(program, childEnv);
       return { backend: 'claude-code', ready: true, models: MODELS.map((m) => ({ ...m })), where: 'Anthropic, through Claude Code' };
     } catch (e) {
       const { message, command } = asAiError(e);
@@ -458,6 +490,8 @@ export function createClaudeBackend(o: {
   /** A new process with the socket of its tools; if `stop` comes meanwhile, nothing is left of either. */
   async function open(model: string, stop: AbortSignal): Promise<Session> {
     const { program, childEnv } = await prepare();
+    if (stop.aborted) throw stopped();
+    await checkSignIn(program, childEnv); // once for each process, not for each message
     if (stop.aborted) throw stopped();
     let session: Session | null = null;
     const live = await openLiveMcp({

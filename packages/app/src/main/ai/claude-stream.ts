@@ -76,6 +76,15 @@ export function resultText(line: string): string {
   return m?.type === 'result' && m.is_error !== true && typeof m.result === 'string' ? m.result : '';
 }
 
+/** What the first line names as the source of a key, where use is billed as API use. */
+const KEY_SOURCES = ['ANTHROPIC_API_KEY', 'apiKeyHelper', '/login managed key'];
+
+/** Whether this is the `system/init` line and it says that a key pays: the API, not the user's plan. */
+export function paidByKey(line: string): boolean {
+  const m = parse(line);
+  return m?.type === 'system' && m.subtype === 'init' && KEY_SOURCES.includes(m.apiKeySource as string);
+}
+
 /** Whether this is the `system/init` line and it says that the MCP server `server` could not be started. */
 export function serverFailed(line: string, server: string): boolean {
   const m = parse(line);
