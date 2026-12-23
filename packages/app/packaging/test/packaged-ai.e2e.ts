@@ -427,6 +427,91 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
     await quit(app);
     a = null;
   });
+
+  test('Option-Z, Fit Editor and Scale Text move the rows and the ruler; the help page and Settings name them', async (t) => {
+    const dir = path.join(tmp, 'article');
+    await mkdir(dir);
+    const prose = 'The two studies show that trust can be repaired when an organization admits what went wrong, explains how it happened, and says what it will do next. '.repeat(4).trim();
+    await writeFile(path.join(dir, 'main.tex'), `\\documentclass{article}\n\\begin{document}\n\n${prose}\n\\end{document}\n`);
+    const app = (a = await launch({ editor: { autosave: 'off', spellcheck: false, wrapChoice: 'soft', wrap: { mode: 'soft', column: 80 } }, ui: { theme: 'light', sidebar: false, aiBar: false } }));
+    const width = (w: number): Promise<void> => app.app.evaluate(({ BrowserWindow }, x) => BrowserWindow.getAllWindows()[0]!.setContentSize(x, 900), w);
+    await width(1600);
+    await openProject(app, dir);
+    const editor = app.page.getByTestId('editor-text');
+    const set = (): { wrapToWindow?: boolean; scaleText?: boolean } => JSON.parse(readFileSync(path.join(userData, 'settings.json'), 'utf8')).editor;
+    /** The paragraph's rows, the size of the text, and the letters between the ruler and the editor's edge (null: no ruler). */
+    const shape = async (): Promise<{ rows: number; size: number; behind: number | null }> => {
+      await sleep(400);
+      return editor.evaluate((el) => {
+        const scroller = el.closest<HTMLElement>('.cm-scroller')!;
+        const long = [...el.querySelectorAll<HTMLElement>('.cm-line')].find((l) => l.textContent!.startsWith('The two studies'))!;
+        const ruler = scroller.querySelector('.cm-tf-ruler')?.getBoundingClientRect().left;
+        const left = long.getBoundingClientRect().left + parseFloat(getComputedStyle(long).paddingLeft);
+        return {
+          rows: Math.round(long.getBoundingClientRect().height / long.previousElementSibling!.getBoundingClientRect().height),
+          size: parseFloat(getComputedStyle(el).fontSize),
+          behind: ruler === undefined ? null : (scroller.getBoundingClientRect().left + scroller.clientWidth - ruler) / ((ruler - left) / 80),
+        };
+      });
+    };
+    const atEdge = (s: { behind: number | null }): boolean => s.behind !== null && s.behind > 0 && s.behind < 3;
+    const checked = async (id: string): Promise<boolean | undefined> => (await app.menuItem(`cmd:view.${id}`))?.checked;
+    const keys = await app.page.context().newCDPSession(app.page);
+    /** ⌥Z as macOS sends it to the page: Ω is typed unless the page takes the key. */
+    const optionZ = async (): Promise<void> => {
+      await editor.focus();
+      const key = { modifiers: 1, key: 'Ω', code: 'KeyZ', windowsVirtualKeyCode: 90 };
+      await keys.send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: 'Ω', unmodifiedText: 'z' });
+      await keys.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+    };
+
+    const before = await shape();
+    const source = await text(app);
+    assert.ok(before.rows >= 7 && before.behind! > 3, `column 80, with room behind the ruler (${JSON.stringify(before)})`);
+    assert.deepEqual([await checked('wrap-to-window'), (await app.menuItem('cmd:view.wrap-to-window'))?.accelerator], [false, 'Alt+Z']);
+    await optionZ();
+    await waitUntil('Wrap to Window Width on', () => set().wrapToWindow === true, 5000);
+    const wide = await shape();
+    assert.ok(wide.rows < before.rows && wide.behind === null, `the rows run to the edge, no ruler (${JSON.stringify(wide)})`);
+    assert.deepEqual([await checked('wrap-to-window'), await text(app)], [true, source], 'checked, and nothing typed');
+    await optionZ();
+    await waitUntil('Wrap to Window Width off', () => set().wrapToWindow === false, 5000);
+    assert.deepEqual(await shape(), before, 'as before');
+
+    await app.clickMenu('cmd:view.fit-editor');
+    await waitUntil('the column at the editor’s edge', async () => atEdge(await shape()), 10_000);
+    const fitted = await shape();
+    assert.equal(fitted.size, before.size, 'Fit Editor keeps the size of the text');
+
+    await app.clickMenu('cmd:view.scale-text');
+    await waitUntil('Scale Text on', () => set().scaleText === true, 5000);
+    await width(1400);
+    await waitUntil('smaller text in a narrower window, the column still at the edge', async () => {
+      const now = await shape();
+      return now.size < fitted.size && atEdge(now);
+    }, 10_000);
+    const scaled = await shape();
+    assert.equal(await checked('scale-text'), true);
+    await app.clickMenu('cmd:view.scale-text');
+    await waitUntil('the user’s size again', async () => (await shape()).size === before.size, 5000);
+    t.diagnostic(`rows ${before.rows} → ${wide.rows}; fitted ${fitted.behind!.toFixed(1)} letters behind the column; scaled to ${scaled.size.toFixed(1)} px from ${before.size}`);
+
+    const help = await openWindow(app, 'cmd:help.open', 'help.html');
+    await help.locator('[data-testid="help-contents"] li[data-section="hard-wrap"] a.topic-link').click();
+    const shown = help.locator('section.topic:not([hidden])');
+    await waitUntil('the help page on wrapping', async () => (await shown.getAttribute('id')) === 'hard-wrap');
+    const page = await shown.innerText();
+    for (const name of ['Wrap to Window Width', '⌥Z', 'Fit Editor to Fill Column', 'Scale Text to Editor Width']) assert.ok(page.includes(name), `the help page names ${name}`);
+    await closeWindow(app, 'help.html');
+    const s = await openWindow(app, 'open-settings', 'settings.html');
+    await s.getByTestId('section-tab-wrap').click();
+    await s.getByTestId('setting-editor.wrapToWindow').waitFor({ state: 'visible' });
+    await s.getByTestId('setting-editor.scaleText').waitFor({ state: 'visible' });
+    await closeWindow(app, 'settings.html');
+
+    await quit(app);
+    a = null;
+  });
 });
 
 // ---------------------------------------------------------------- the relay, in the release build
