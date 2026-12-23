@@ -83,7 +83,7 @@ describe('Option-Z in the window', () => {
     vi.stubGlobal('navigator', { platform });
     vi.stubGlobal('window', { addEventListener: (_type: string, fn: (e: unknown) => void) => listeners.push(fn) });
     const ran: string[] = [];
-    const runner = new CommandRunner({ editor: null, hasProject: () => false, insert: () => {}, window: () => false, main: async (id) => (ran.push(id), true) });
+    const runner = new CommandRunner({ editor: null, hasProject: () => true, insert: () => {}, window: (c) => (ran.push(c.id), true), main: async (id) => (ran.push(id), true) });
     const press = (over: Record<string, unknown> = {}): boolean => {
       let taken = false;
       const e = { code: 'KeyZ', key: 'Ω', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, preventDefault: () => (taken = true), ...over };
@@ -110,5 +110,23 @@ describe('Option-Z in the window', () => {
     const w = window('Win32');
     expect(w.press({ key: 'z' })).toBe(true);
     expect(w.ran).toEqual(['view.wrap-to-window']);
+  });
+
+  it('switches once for a key that is held, and types nothing with its repeats', () => {
+    const w = window('MacIntel');
+    expect(w.press()).toBe(true);
+    for (let i = 0; i < 5; i++) expect(w.press({ repeat: true })).toBe(true);
+    expect(w.ran).toEqual(['view.wrap-to-window']);
+    // the next press switches again
+    w.press();
+    expect(w.ran).toEqual(['view.wrap-to-window', 'view.wrap-to-window']);
+  });
+
+  it('leaves the repeats to a command without a check mark', () => {
+    const w = window('MacIntel');
+    const next = { code: 'BracketRight', key: '}', altKey: false, metaKey: true, shiftKey: true };
+    expect(w.press(next)).toBe(true);
+    expect(w.press({ ...next, repeat: true })).toBe(true);
+    expect(w.ran).toEqual(['view.next-tab', 'view.next-tab']);
   });
 });

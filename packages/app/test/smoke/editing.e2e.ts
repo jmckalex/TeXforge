@@ -661,8 +661,8 @@ type Editing = { editor: { wrapToWindow?: boolean; scaleText?: boolean; fontSize
 const editorSettings = async (app: App): Promise<Editing['editor']> => (JSON.parse(await readFile(path.join(app.userData, 'settings.json'), 'utf8')) as Editing).editor;
 const setSettings = (app: App, patch: unknown): Promise<unknown> =>
   app.page.evaluate((x) => (window as unknown as { texforge: { settings: { set(x: unknown): Promise<unknown> } } }).texforge.settings.set(x), patch);
-const setWidth = (app: App, width: number): Promise<void> =>
-  app.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 900), width);
+const setWidth = (app: App, width: number, height = 900): Promise<void> =>
+  app.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), [width, height]);
 
 /** An app of its own (again: with the settings it left) on a paper whose text is `body`, in a window `width` wide with no sidebar. */
 async function sized(name: string, body: string, editor: Record<string, unknown> | null, width = 1600): Promise<App> {
@@ -862,6 +862,223 @@ test('Fit Editor to Fill Column and Scale Text to Editor Width, with the usual f
     app = await sized('fit', FILLED, null);
     assert.equal((await editorSettings(app)).scaleText, true, 'still on');
     await assertFitted(app, 'after a restart');
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------- the place in a long paper
+
+const STORY = 'the results of the two studies show that trust can be repaired when an organization admits what went wrong and explains how it happened'.split(' ');
+/** A paper of `count` paragraphs of `least` to `least + more` characters, each on one line, its number first, a section every hundred. */
+const longPaper = (count: number, least: number, more: number, each = (p: string): string => p): string =>
+  Array.from({ length: count }, (_, i) => {
+    let p = `P${String(i + 1).padStart(4, '0')}`;
+    const length = least + ((i * 7919) % (more + 1));
+    for (let w = i; p.length < length; w++) p += ` ${STORY[w % STORY.length]}`;
+    return `${i % 100 === 0 ? `\\section{Part ${i / 100 + 1}}\n\n` : ''}${each(`${p}.`)}`;
+  }).join('\n\n');
+
+/** CodeMirror's view, for the places the probes do not give. */
+type View = {
+  scrollDOM: HTMLElement;
+  contentDOM: HTMLElement;
+  state: { selection: { main: { head: number } } };
+  coordsAtPos(pos: number, side?: number): { top: number } | null;
+  posAtCoords(at: { x: number; y: number }, precise: false): number;
+};
+const inView = <T>(app: App, fn: (view: View, x: never) => T, x?: unknown): Promise<T> =>
+  app.page.getByTestId('editor-text').evaluate(compose(`return (${fn.toString()})(el.cmTile.root.view, x);`) as (el: Element, x: unknown) => T, x) as Promise<T>;
+/** How far below the pane's top edge the row of `pos` begins. */
+const rowTop = (app: App, pos: number): Promise<number> =>
+  inView(app, (v, x: number) => Math.round((v.coordsAtPos(x, 1)?.top ?? NaN) - v.scrollDOM.getBoundingClientRect().top), pos);
+/** `rowTop` once nothing moves any more. */
+const restingTop = async (app: App, pos: number): Promise<number> => {
+  let last = NaN;
+  for (let i = 0; i < 20; i++) {
+    await sleep(300);
+    const now = await rowTop(app, pos);
+    if (now === last) break;
+    last = now;
+  }
+  return last;
+};
+/** The position at the pane's top left corner: on the first row in view. */
+const firstPos = (app: App): Promise<number> =>
+  inView(app, (v) => v.posAtCoords({ x: v.contentDOM.getBoundingClientRect().left + 8, y: v.scrollDOM.getBoundingClientRect().top + 1 }, false));
+/** Scroll down a screen at a time, as a reader does, until paragraph `n` is in view. */
+const scrollDownTo = async (app: App, n: number): Promise<void> => {
+  await app.page.getByTestId('editor-text').evaluate(async (el, name) => {
+    const s = el.closest<HTMLElement>('.cm-scroller')!;
+    const frame = (): Promise<unknown> => new Promise((r) => requestAnimationFrame(r));
+    for (let i = 0; i < 3000 && ![...el.querySelectorAll('.cm-line')].some((l) => (l.textContent ?? '') >= name && /^P\d/.test(l.textContent ?? '')); i++) {
+      s.scrollTop += s.clientHeight * 0.8;
+      await frame();
+      await frame();
+    }
+  }, `P${String(n).padStart(4, '0')}`);
+  await sleep(500);
+};
+/** The cursor a third down the pane. */
+const cursorInView = async (app: App): Promise<number> => {
+  const at = await inView(app, (v) => {
+    const box = v.scrollDOM.getBoundingClientRect();
+    return v.posAtCoords({ x: box.left + 300, y: box.top + box.height / 3 }, false);
+  });
+  await ed(app.page, (e, x: number) => e.select(x), at);
+  await app.page.getByTestId('editor-text').focus();
+  await sleep(500);
+  return at;
+};
+/** Jump to paragraph `n` as a search does, and put the cursor in it. */
+const jumpTo = async (app: App, n: number): Promise<number> => {
+  const at = (await ed(app.page, (e) => e.text())).indexOf(`P${String(n).padStart(4, '0')} `) + 90;
+  await app.page.getByTestId('editor-text').evaluate((el, x) => (el as HTMLElement & { texforgeAssist: { show(pos: number): void } }).texforgeAssist.show(x), at);
+  await sleep(600);
+  await ed(app.page, (e, x: number) => e.select(x), at);
+  await app.page.getByTestId('editor-text').focus();
+  await sleep(500);
+  return at;
+};
+/** The heights of a row, each against what it was: told apart from the 2 px that count as the same. */
+const places = (label: string, misses: string[]) => (was: number, ...now: number[]): void => {
+  console.log(`PLACE ${label}: ${[was, ...now].join(', ')}`);
+  if (now.some((n) => !(Math.abs(n - was) <= 2))) misses.push(`${label}: ${[was, ...now].join(', ')}`);
+};
+
+test('the place in a long paper across Wrap to Window Width: the cursor’s row, else the first row in view', async () => {
+  const app = await sized('long', longPaper(1000, 500, 600), { wrap: { mode: 'soft', column: 80 } });
+  try {
+    const keys = await app.page.context().newCDPSession(app.page);
+    const optionZ = async (): Promise<void> => {
+      const was = (await editorSettings(app)).wrapToWindow === true;
+      await option('Ω', 'KeyZ', 90, 'z', keys);
+      await waitUntil('switched', async () => ((await editorSettings(app)).wrapToWindow === true) !== was, 5000);
+    };
+    const misses: string[] = [];
+    /** Option-Z and Option-Z again: the row of `at` after each. */
+    const twice = async (label: string, at: number): Promise<void> => {
+      const was = await restingTop(app, at);
+      await optionZ();
+      const on = await restingTop(app, at);
+      await optionZ();
+      places(label, misses)(was, on, await restingTop(app, at));
+    };
+
+    await scrollDownTo(app, 400);
+    await twice('c scrolled there', await cursorInView(app));
+    await twice('e after a jump', await jumpTo(app, 800));
+
+    await setSettings(app, { editor: { typewriter: true } });
+    await jumpTo(app, 500);
+    await app.page.keyboard.press('ArrowRight');
+    await sleep(500);
+    await twice('d Typewriter Mode', await ed(app.page, (e) => e.cursor()));
+    await setSettings(app, { editor: { typewriter: false } });
+
+    // the cursor far away, the rows above the pane never drawn
+    await ed(app.page, (e) => e.select(0));
+    await inView(app, (v) => (v.scrollDOM.scrollTop = 0));
+    await sleep(300);
+    await scrollDownTo(app, 600);
+    await twice('f the cursor out of view', await firstPos(app));
+
+    // with sections folded above
+    for (const part of [1, 2]) {
+      const at = (await ed(app.page, (e) => e.text())).indexOf(`\\section{Part ${part}}`);
+      await ed(app.page, (e, x: number) => e.select(x), at);
+      await app.page.getByTestId('editor-text').focus();
+      await sleep(400);
+      await app.page.keyboard.press('Meta+Alt+BracketLeft');
+      await sleep(400);
+    }
+    assert.ok((await app.page.locator('.cm-foldPlaceholder').count()) > 0, 'folded');
+    await jumpTo(app, 400);
+    await twice('f folded above', await cursorInView(app));
+    await ed(app.page, (e) => e.select(0));
+    await scrollDownTo(app, 500);
+    await twice('f folded, out of view', await firstPos(app));
+    assert.deepEqual(misses, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the place in a long paper while Scale Text follows the divider and the window', async () => {
+  const filled = (p: string): string => applyChanges(p, formatParagraph(p, 0, { mode: 'fill', column: 80, keepMarkedBreaks: true }));
+  const app = await sized('long-filled', longPaper(260, 400, 400, filled), { wrap: { mode: 'fill', column: 80 }, scaleText: true });
+  try {
+    const misses: string[] = [];
+    const size = (): Promise<number> => app.page.getByTestId('editor-text').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    const splitter = app.page.getByTestId('splitter');
+    const window1400 = async (label: string, at: number): Promise<void> => {
+      const was = await restingTop(app, at);
+      const before = await size();
+      await setWidth(app, 1400);
+      const narrow = await restingTop(app, at);
+      assert.ok((await size()) < before, `${label}: smaller in a narrower window`);
+      await setWidth(app, 1600);
+      places(label, misses)(was, narrow, await restingTop(app, at));
+    };
+    /** The divider 20 steps to the left and 20 back, as fast as they come. */
+    const drag = async (label: string, at: number): Promise<void> => {
+      const was = await restingTop(app, at);
+      const box = (await splitter.boundingBox())!;
+      const y = box.y + 300;
+      await app.page.mouse.move(box.x + 2, y);
+      await app.page.mouse.down();
+      for (let i = 1; i <= 20; i++) await app.page.mouse.move(box.x + 2 - 8 * i, y);
+      const there = await restingTop(app, at);
+      for (let i = 19; i >= 0; i--) await app.page.mouse.move(box.x + 2 - 8 * i, y);
+      await app.page.mouse.up();
+      places(label, misses)(was, there, await restingTop(app, at));
+    };
+
+    let at = await jumpTo(app, 130);
+    await window1400('a the window', at);
+    const was = await restingTop(app, at);
+    await splitter.focus();
+    await app.page.keyboard.press('ArrowLeft');
+    const left = await restingTop(app, at);
+    await app.page.keyboard.press('ArrowRight');
+    places('b the divider by one key', misses)(was, left, await restingTop(app, at));
+    await app.page.getByTestId('editor-text').focus();
+    await drag('20 steps and back', at);
+
+    // the cursor far away: the first row in view
+    await ed(app.page, (e) => e.select(0));
+    await inView(app, (v) => (v.scrollDOM.scrollTop = 0));
+    await sleep(300);
+    await scrollDownTo(app, 170);
+    at = await firstPos(app);
+    await window1400('the window, the cursor out of view', at);
+    await drag('the divider, the cursor out of view', at);
+    assert.deepEqual(misses, []);
+
+    // a shorter view has left the cursor's row below its edge: the first row in view stays
+    const low = await inView(app, (v) => {
+      const box = v.scrollDOM.getBoundingClientRect();
+      return v.posAtCoords({ x: box.left + 300, y: box.top + box.height * 0.9 }, false);
+    });
+    await ed(app.page, (e, x: number) => e.select(x), low);
+    await sleep(500);
+    await setWidth(app, 1600, 600);
+    await sleep(500);
+    at = await firstPos(app);
+    const before = await restingTop(app, at);
+    await setWidth(app, 1400, 600);
+    places('the cursor left below a shorter view', misses)(before, await restingTop(app, at));
+    await setWidth(app, 1600);
+    assert.deepEqual(misses, []);
+
+    // a search hit that comes with a new width: the view goes to the hit, not back where it was
+    const hit = (await ed(app.page, (e) => e.text())).indexOf('P0040 ') + 90;
+    await app.page.getByTestId('editor-text').evaluate((el, x) => {
+      (el as HTMLElement & { texforgeAssist: { show(pos: number): void } }).texforgeAssist.show(x);
+      document.querySelector<HTMLElement>('[data-testid="editor-pane"]')!.style.flexBasis = '40%';
+    }, hit);
+    const middle = await restingTop(app, hit);
+    assert.ok(middle > 300 && middle < 500, `the search hit is in the middle of the pane (${middle})`);
   } finally {
     await app.close();
   }
