@@ -270,6 +270,10 @@ export interface RendererSettings {
     spellcheck?: boolean;
     /** View → Typewriter Mode: the cursor's line stays in the middle while typing. */
     typewriter?: boolean;
+    /** View → Wrap to Window Width (⌥Z): soft-wrapped rows break at the editor's edge, not at the fill column, and no ruler is drawn. */
+    wrapToWindow?: boolean;
+    /** View → Scale Text to Editor Width: the size of the text follows the editor's width, so that the fill column stands at its edge; `fontSize` is not changed. */
+    scaleText?: boolean;
   };
   ui: {
     sidebar: boolean;
@@ -682,6 +686,10 @@ export interface TexforgeApi {
     close(): void;
     /** Open the help at a section (its anchor, such as `wrapping`). */
     openHelp(anchor: string): void;
+    /** The size Scale Text shows now, or null: Larger and Smaller go on from it. */
+    shownTextSize(px: number | null): void;
+    /** Make the window `dx` px wider (narrower below 0), as far as the screen allows (in full screen: not at all). */
+    changeWidth(dx: number): Promise<void>;
     /** The editor's context menu (native, shown by main) on a package name, a label or a citation key: what was chosen, or null. */
     editorMenu(target: EditorMenuTarget): Promise<EditorMenuChoice | null>;
   };
@@ -736,6 +744,7 @@ export const INVOKE = {
   projectListing: 'project:listing',
   projectFileMenu: 'project:file-menu',
   editorMenu: 'editor:menu',
+  windowChangeWidth: 'window:change-width',
   projectRename: 'project:rename',
   projectTrash: 'project:trash',
   projectNewFolder: 'project:new-folder',
@@ -770,6 +779,7 @@ export const SEND = {
   windowCloseAfterSave: 'window:close-after-save',
   windowClose: 'window:close',
   windowOpenHelp: 'window:open-help',
+  windowTextSize: 'window:text-size',
 } as const;
 
 /** main → renderer. */

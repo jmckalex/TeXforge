@@ -11,6 +11,7 @@
  */
 
 import { SETTINGS_DOC, type SettingDoc } from '../help/settings-doc.ts';
+import { switchView } from './assist/commands.ts';
 import { AI_PART_FIELDS, type AiPartField, type Choice, type FormControl, type FormField, type FormModel, type FormSection, type HelpPiece, type SetResult } from '../shared/settings-window-api.ts';
 import { checkAddress } from './ai/address.ts';
 import { keyPatternMessage, keyPatternNote } from './bib-key-settings.ts';
@@ -35,8 +36,11 @@ const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: '', id: 'general', title: 'General' },
 ];
 
+/** A setting that is not kept beside the one it is listed with: it stands directly below that one, in its section. */
+const BELOW: Readonly<Record<string, string>> = { 'editor.wrapToWindow': 'editor.wrap.column', 'editor.scaleText': 'editor.wrapToWindow' };
+
 const sectionOf = (path: string): string =>
-  SECTIONS.filter((s) => path.startsWith(s.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0]!.id;
+  BELOW[path] !== undefined ? sectionOf(BELOW[path]) : SECTIONS.filter((s) => path.startsWith(s.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0]!.id;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -67,6 +71,11 @@ function settingPaths(): string[] {
     }
   };
   walk(defaultUserSettings() as unknown as Obj, '');
+  // (in the order of BELOW, so that a chain of them keeps its order)
+  for (const [path, anchor] of Object.entries(BELOW)) {
+    out.splice(out.indexOf(path), 1);
+    out.splice(out.indexOf(anchor) + 1, 0, path);
+  }
   return out;
 }
 
@@ -286,6 +295,8 @@ export function applySetting(s: UserSettings, id: string, value: unknown): void 
   o[parts.at(-1)!] = value;
   // as View → Appearance does: choosing light, dark or the system's ends a colour theme
   if (id === 'ui.theme') s.ui.colorTheme = '';
+  // as the View menu does: Wrap to Window Width and Scale Text switch each other off
+  if (value === true && (id === 'editor.wrapToWindow' || id === 'editor.scaleText')) switchView(s.editor, id === 'editor.scaleText' ? 'scaleText' : 'wrapToWindow', true);
 }
 
 export type { SetResult };

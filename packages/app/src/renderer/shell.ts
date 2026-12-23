@@ -459,6 +459,7 @@ export class Shell {
       closeTab: () => void this.#closeTabCommand(),
       cycleTab: (step) => this.#editor.cycle(step),
       openTexFile: () => this.#texFilePicker?.show(),
+      fitEditor: () => this.#fitEditor(),
     });
     this.#texFilePicker = new TexFilePicker({
       complete: (prefix) => this.#api.texFiles.complete(prefix),
@@ -552,6 +553,11 @@ export class Shell {
     this.#editor.setUserWrap(s.editor.wrap, s.editor.wrapChoice);
     this.#editor.setReferencePreviews(s.editor.referencePreviews !== false);
     this.#editor.setTabReindents(s.editor.tabReindents !== false);
+    this.#editor.setWrapToWindow?.(s.editor.wrapToWindow === true);
+    this.#editor.setScaleText?.(s.editor.scaleText === true);
+    // switched on over a file that hard wrap breaks: say why nothing moves there
+    const hard = s.editor.wrapToWindow && !before.editor.wrapToWindow ? this.#editor.hardWrapShown?.() : null;
+    if (hard) this.#status.flash(`Hard wrap breaks the lines in the file ${hard.mode === 'sentence' ? 'after each sentence' : `at column ${hard.column}`}. Choose soft wrap in the editor’s header to let the text follow the window.`);
     this.#editor.setBibChecks?.(s.bib?.checks !== false, s.bib?.hints !== false);
     this.#editor.setLint?.(s.lint?.chktex !== false, s.lint?.warnings ?? '');
     if (before.editor.autosave !== s.editor.autosave || before.editor.autosaveDelayMs !== s.editor.autosaveDelayMs) {
@@ -569,6 +575,40 @@ export class Shell {
       'data-autosave': s.editor.autosave,
       'data-theme': s.ui.theme,
     });
+  }
+
+  /**
+   * View → Fit Editor to Fill Column: the divider moves so that the column stands at the editor's
+   * right edge, and the PDF gets the rest. The window grows where the PDF would have less than
+   * it can have by hand (15% of the panes); with no PDF beside the editor, the window takes the width.
+   */
+  async #fitEditor(): Promise<void> {
+    const first = this.#editor.fit?.();
+    if (!first) return;
+    const e = this.#settings.editor;
+    // the two switches that would undo it (Wrap to Window Width only where there is soft wrap)
+    const off = { ...(e.scaleText ? { scaleText: false } : {}), ...(e.wrapToWindow && first.soft ? { wrapToWindow: false } : {}) };
+    if (Object.keys(off).length > 0) {
+      await this.#api.settings.set({ editor: off });
+      await frames(3);
+    }
+    const found = this.#editor.fit?.();
+    if (!found) return;
+    const need = this.#editorEl.getBoundingClientRect().width + found.delta;
+    const panes = (): number => this.#panes.getBoundingClientRect().width;
+    const beside = this.#previewEl.offsetWidth > 0;
+    const change = beside ? Math.max(0, need / 0.85 - panes()) : need - panes();
+    if (change !== 0) {
+      await this.#api.window.changeWidth(change);
+      await frames(3);
+    }
+    if (beside) {
+      this.#settings.ui.split = Math.min(0.85, Math.max(0.15, need / panes()));
+      this.#applyLayout();
+      this.#saveSettings({ ui: this.#settings.ui });
+    }
+    await frames(2);
+    if ((this.#editor.fit?.()?.delta ?? 0) > 4) this.#status.flash(`The window is too narrow for ${found.column} columns at this text size.`);
   }
 
   #showWrap(): void {
@@ -2241,6 +2281,16 @@ export class Shell {
     }
   }
 }
+
+/** After this many painted frames (or 100 ms each, where none is painted): what was changed has been laid out. */
+const frames = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) {
+    await new Promise<void>((done) => {
+      requestAnimationFrame(() => done());
+      setTimeout(done, 100);
+    });
+  }
+};
 
 function basename(p: string): string {
   return p.split(/[\\/]/).pop() ?? p;

@@ -73,10 +73,10 @@ async function cursorAt(pos: number): Promise<void> {
 }
 
 /** A key with Option held, as macOS sends it: the character it types is the key and the text. */
-async function option(key: string, code: string, keyCode: number, unmodified: string): Promise<void> {
+async function option(key: string, code: string, keyCode: number, unmodified: string, session: CDPSession = cdp): Promise<void> {
   const base = { modifiers: 1, key, code, windowsVirtualKeyCode: keyCode };
-  await cdp.send('Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: key, unmodifiedText: unmodified });
-  await cdp.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
+  await session.send('Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: key, unmodifiedText: unmodified });
+  await session.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
 }
 
 /** A long, indented line: soft wrap shows it on several rows, each under its text. */
@@ -645,6 +645,223 @@ test('the first-wrap question: not asked in a project that sets its mode, nor on
     await typeUntilBroken(app, 'more words.', ' Then still more words, enough to need yet another line at the fill column.');
     await sleep(1000);
     assert.equal(await q.count(), 0, 'the user chose');
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------- the width of the text
+
+/** About 600 characters of made-up prose, on one line. */
+const PROSE = 'The two studies show that trust can be repaired when an organization admits what went wrong, explains how it happened, and says what it will do next. Participants read one of four messages about a recall; those who read a full account rated the company as more honest than those who read none, and they were more willing to buy from it again. Those who read an apology without an account did not differ from the control group on any measure, which suggests that an apology by itself repairs little. We discuss what this means for research on organizational accounts and for the people who write them.';
+/** The same, three times over, as hard wrap fills it to column 80. */
+const FILLED = [PROSE, PROSE, PROSE].map((p) => applyChanges(p, formatParagraph(p, 0, { mode: 'fill', column: 80, keepMarkedBreaks: true }))).join('\n\n');
+
+type Editing = { editor: { wrapToWindow?: boolean; scaleText?: boolean; fontSize: number } };
+const editorSettings = async (app: App): Promise<Editing['editor']> => (JSON.parse(await readFile(path.join(app.userData, 'settings.json'), 'utf8')) as Editing).editor;
+const setSettings = (app: App, patch: unknown): Promise<unknown> =>
+  app.page.evaluate((x) => (window as unknown as { texforge: { settings: { set(x: unknown): Promise<unknown> } } }).texforge.settings.set(x), patch);
+const setWidth = (app: App, width: number): Promise<void> =>
+  app.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 900), width);
+
+/** An app of its own (again: with the settings it left) on a paper whose text is `body`, in a window `width` wide with no sidebar. */
+async function sized(name: string, body: string, editor: Record<string, unknown> | null, width = 1600): Promise<App> {
+  const dir = path.join(tmp, name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'main.tex'), ['\\documentclass{article}', '\\begin{document}', body, '', '\\end{document}', ''].join('\n'));
+  const app = await App.launch({ userData: path.join(tmp, `user-data-${name}`), ...(editor ? { settings: { editor: { autosave: 'off', spellcheck: false, ...editor }, ui: { sidebar: false } } } : {}) });
+  await setWidth(app, width);
+  await app.path('open-folder', dir);
+  await app.clickMenu('open-folder');
+  await waitUntil('main.tex on screen', async () => (await ed(app.page, (e) => e.file()).catch(() => null)) === 'main.tex', 60_000);
+  await sleep(500);
+  return app;
+}
+
+/** The paragraph's rows (against a one-row line), the rulers drawn, and the header's words. */
+const shape = async (app: App): Promise<{ rows: number; rulers: number; header: string }> => {
+  await sleep(300);
+  const drawn = await app.page.getByTestId('editor-text').evaluate((el) => {
+    const lines = [...el.querySelectorAll('.cm-line')];
+    const long = lines.find((l) => (l.textContent ?? '').startsWith('The two studies'))!;
+    const one = long.previousElementSibling!;
+    return { rows: Math.round(long.getBoundingClientRect().height / one.getBoundingClientRect().height), rulers: el.closest('.cm-scroller')!.querySelectorAll('.cm-tf-ruler').length };
+  });
+  return { ...drawn, header: await app.page.getByTestId('editor-wrap-mode').evaluate((e) => (e as HTMLSelectElement).selectedOptions[0]?.textContent ?? '') };
+};
+
+test('Wrap to Window Width: Option-Z and the menu; the rows, the ruler and the header follow; the place is kept; hard wrap keeps its ruler; still on after a restart', async () => {
+  const filler = (from: number): string => Array.from({ length: 40 }, (_, i) => `Filler line ${from + i}.`).join('\n\n');
+  const body = [filler(1), PROSE, filler(101)].join('\n\n');
+  let app = await sized('to-window', body, { wrap: { mode: 'soft', column: 80 } });
+  /** Put the cursor at a word of the paragraph, in the middle of the pane. */
+  const goTo = async (): Promise<number> => {
+    const at = (await ed(app.page, (e) => e.text())).indexOf('Those who read an apology');
+    await ed(app.page, (e, x: number) => e.select(x), at);
+    await app.page.getByTestId('editor-text').evaluate((el, x) => (el as HTMLElement & { texforgeAssist: { show(pos: number): void } }).texforgeAssist.show(x), at);
+    await app.page.getByTestId('editor-text').focus();
+    await sleep(500);
+    return at;
+  };
+  /** How far down the pane the row of `at` is. */
+  const height = (at: number): Promise<number> =>
+    app.page.getByTestId('editor-text').evaluate((el, x) => (el as HTMLElement & { texforgeAssist: { coords(pos: number): { y: number } } }).texforgeAssist.coords(x).y - el.closest('.cm-scroller')!.getBoundingClientRect().top, at);
+  try {
+    const keys = await app.page.context().newCDPSession(app.page);
+    const start = await ed(app.page, (e) => e.text());
+    const at = await goTo();
+    const bounded = await shape(app);
+    assert.ok(bounded.rows >= 7, `rows end by column 80 (${bounded.rows} rows)`);
+    assert.deepEqual([bounded.rulers, bounded.header], [1, 'Soft wrap at 80']);
+    const toggle = 'cmd:view.wrap-to-window';
+    assert.deepEqual([(await app.menuItem(toggle))?.checked, (await app.menuItem(toggle))?.accelerator], [false, 'Alt+Z']);
+    const was = await height(at);
+
+    // the key, as macOS sends it (Ω typed unless the page takes it): once, and nothing typed
+    await option('Ω', 'KeyZ', 90, 'z', keys);
+    await waitUntil('switched on', async () => (await editorSettings(app)).wrapToWindow === true, 5000);
+    const wide = await shape(app);
+    assert.ok(wide.rows < bounded.rows, `fewer rows at the window’s width (${wide.rows}, ${bounded.rows} before)`);
+    assert.deepEqual([wide.rulers, wide.header, (await app.menuItem(toggle))?.checked], [0, 'Soft wrap at window width', true]);
+    assert.ok(Math.abs((await height(at)) - was) < 2, `the cursor’s row stays where it was (${await height(at)}, ${was} before)`);
+    assert.equal((await editorSettings(app)).wrapToWindow, true, 'switched once, not twice');
+    assert.equal(await ed(app.page, (e) => e.text()), start, 'nothing typed');
+
+    await setWidth(app, 900);
+    const narrow = await shape(app);
+    assert.ok(narrow.rows > wide.rows, `a narrower window, more rows (${narrow.rows} against ${wide.rows})`);
+    await setWidth(app, 1600);
+
+    // with the cursor out of view, the first line in view stays the first
+    const first = (): Promise<string> =>
+      app.page.getByTestId('editor-text').evaluate((el) => {
+        const top = el.closest('.cm-scroller')!.getBoundingClientRect().top;
+        return [...el.querySelectorAll('.cm-line')].find((l) => l.getBoundingClientRect().bottom > top + 2)!.textContent ?? '';
+      });
+    await ed(app.page, (e) => e.select(0));
+    await sleep(200);
+    await app.page.getByTestId('editor-text').evaluate((el) => {
+      const s = el.closest('.cm-scroller')!;
+      const line = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent === 'Filler line 12.')!;
+      s.scrollTop += line.getBoundingClientRect().top - s.getBoundingClientRect().top;
+    });
+    await sleep(300);
+    assert.equal(await first(), 'Filler line 12.');
+    await app.clickMenu(toggle);
+    await waitUntil('switched off', async () => (await editorSettings(app)).wrapToWindow === false, 5000);
+    await sleep(300);
+    assert.equal(await first(), 'Filler line 12.', 'the first line in view stays first');
+
+    // and back at the paragraph, as before
+    await goTo();
+    assert.deepEqual(await shape(app), bounded, 'as before');
+
+    // hard wrap keeps its ruler; switched on over it, the status bar says why nothing moves
+    await app.page.getByTestId('editor-wrap-mode').selectOption('fill');
+    await app.clickMenu(toggle);
+    await waitUntil('the note about hard wrap', async () => (await app.page.getByTestId('status-message').innerText()).includes('Hard wrap breaks the lines in the file at column 80.'), 5000);
+    assert.equal((await shape(app)).rulers, 1, 'hard wrap keeps its ruler');
+    await app.page.getByTestId('editor-wrap-mode').selectOption('project');
+
+    await app.close();
+    app = await sized('to-window', body, null);
+    assert.equal((await editorSettings(app)).wrapToWindow, true);
+    await goTo();
+    const kept = await shape(app);
+    assert.deepEqual([kept.rows, kept.rulers, (await app.menuItem(toggle))?.checked], [wide.rows, 0, true], 'still on');
+  } finally {
+    await app.close();
+  }
+});
+
+/** The filled lines on more than one row, the room right of the ruler in letters of the column, and the size. */
+const fitted = async (app: App): Promise<{ wrapped: number; spare: number; size: number }> => {
+  await sleep(150);
+  return app.page.getByTestId('editor-text').evaluate((el) => {
+    const scroller = el.closest<HTMLElement>('.cm-scroller')!;
+    const lines = [...el.querySelectorAll<HTMLElement>('.cm-line')];
+    const one = lines.find((l) => l.textContent === '\\begin{document}')!.getBoundingClientRect().height;
+    const long = lines.filter((l) => (l.textContent ?? '').length >= 40);
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    const wrapped = long.filter((l) => l.getBoundingClientRect().height > 1.5 * one).length;
+    // no ruler: the column is past the editor's edge
+    const ruler = scroller.querySelector('.cm-tf-ruler')?.getBoundingClientRect().left;
+    if (ruler === undefined) return { wrapped, spare: -1, size };
+    const textLeft = long[0]!.getBoundingClientRect().left + parseFloat(getComputedStyle(long[0]!).paddingLeft);
+    return { wrapped, spare: (scroller.getBoundingClientRect().left + scroller.clientWidth - ruler) / ((ruler - textLeft) / 80), size };
+  });
+};
+
+/** Once the editor has settled: every filled line on one row, the column at the edge. */
+const assertFitted = async (app: App, what: string): Promise<{ size: number; spare: number }> => {
+  let f = await fitted(app);
+  for (let i = 0; i < 25 && !(f.wrapped === 0 && f.spare > 0 && f.spare < 3); i++) f = await fitted(app);
+  assert.equal(f.wrapped, 0, `${what}: every filled line takes one row (${JSON.stringify(f)})`);
+  assert.ok(f.spare > 0 && f.spare < 3, `${what}: less than three letters behind the column (${JSON.stringify(f)})`);
+  return f;
+};
+
+test('Fit Editor to Fill Column and Scale Text to Editor Width, with the usual font and with Arial', async () => {
+  let app = await sized('fit', FILLED, { wrap: { mode: 'fill', column: 80 } });
+  try {
+    for (const fontFamily of ['', 'Arial']) {
+      const font = fontFamily || 'the usual font';
+      await setSettings(app, { editor: { fontFamily } });
+      await setWidth(app, 1600);
+      await sleep(400);
+      await app.clickMenu('cmd:view.fit-editor');
+      await assertFitted(app, `${font}, after Fit Editor`);
+
+      await app.clickMenu('cmd:view.scale-text');
+      await waitUntil('scaling', async () => (await editorSettings(app)).scaleText === true, 5000);
+      const before = await assertFitted(app, `${font}, scaled`);
+      // the divider, to the left: smaller text
+      const splitter = (await app.page.getByTestId('splitter').boundingBox())!;
+      await app.page.mouse.move(splitter.x + 2, splitter.y + 300);
+      await app.page.mouse.down();
+      await app.page.mouse.move(splitter.x - 100, splitter.y + 300, { steps: 8 });
+      await app.page.mouse.up();
+      const dragged = await assertFitted(app, `${font}, the divider dragged`);
+      assert.ok(dragged.size < before.size, `${font}: smaller (${dragged.size} px, ${before.size} before)`);
+      const settled: number[] = [];
+      for (let i = 0; i < 6; i++) settled.push((await fitted(app)).size);
+      assert.deepEqual(new Set(settled).size, 1, `${font}: the size stays (${settled.join(' ')})`);
+      await setWidth(app, 1400);
+      const narrow = await assertFitted(app, `${font}, a narrower window`);
+      assert.ok(narrow.size < dragged.size, `${font}: smaller again (${narrow.size} px)`);
+
+      // Larger switches it off and goes on from the size shown
+      await app.clickMenu('font-bigger');
+      await waitUntil('scaling off', async () => (await editorSettings(app)).scaleText === false, 5000);
+      assert.ok(Math.abs((await editorSettings(app)).fontSize - (narrow.size + 1)) < 0.01, 'from the size shown');
+      assert.equal((await app.menuItem('cmd:view.scale-text'))?.checked, false);
+      await waitUntil('that size', async () => Math.abs((await fitted(app)).size - (narrow.size + 1)) < 0.01, 5000);
+      await setSettings(app, { editor: { fontSize: 13 } });
+    }
+
+    // Fit Editor switches Scale Text off, and Wrap to Window Width only where there is soft wrap
+    await setSettings(app, { editor: { fontFamily: '', scaleText: true } });
+    await setSettings(app, { editor: { wrapToWindow: false } });
+    await app.clickMenu('cmd:view.fit-editor');
+    await waitUntil('scaling off', async () => (await editorSettings(app)).scaleText === false, 5000);
+    await setSettings(app, { editor: { wrapToWindow: true } });
+    await app.clickMenu('cmd:view.fit-editor');
+    await sleep(800);
+    assert.equal((await editorSettings(app)).wrapToWindow, true, 'hard wrap: kept');
+    await setSettings(app, { editor: { wrap: { mode: 'soft' } } });
+    await app.clickMenu('cmd:view.fit-editor');
+    await waitUntil('wrap to window off', async () => (await editorSettings(app)).wrapToWindow === false, 5000);
+    await setSettings(app, { editor: { wrap: { mode: 'fill', column: 400 } } });
+    await app.clickMenu('cmd:view.fit-editor');
+    await waitUntil('too narrow', async () => (await app.page.getByTestId('status-message').innerText()).includes('The window is too narrow for 400 columns at this text size.'), 5000);
+
+    await setSettings(app, { editor: { wrap: { column: 80 } } });
+    await app.clickMenu('cmd:view.scale-text');
+    await waitUntil('scaling', async () => (await editorSettings(app)).scaleText === true, 5000);
+    await app.close();
+    app = await sized('fit', FILLED, null);
+    assert.equal((await editorSettings(app)).scaleText, true, 'still on');
+    await assertFitted(app, 'after a restart');
   } finally {
     await app.close();
   }

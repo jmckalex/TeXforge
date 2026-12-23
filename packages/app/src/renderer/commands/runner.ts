@@ -169,6 +169,8 @@ export class CommandRunner {
     if (e.defaultPrevented || this.#recording) return;
     const chord = chordFromEvent(e);
     if (!chord || !(chord.meta || chord.ctrl || chord.alt || /^F\d/.test(chord.key))) return;
+    // Option with a letter types on a Mac: while a syllable is composed the key is the input method's
+    if (e.isComposing && chord.alt && !chord.ctrl && !chord.meta) return;
     const ch = chordId(chord);
     // Also the menu's key of View → Actual Size, Fit Width, Fit Page (⌘0, ⌘9, ⌘8): it acts here,
     // wherever the focus is, as the menu says (MENU_KEYS_IN_WINDOW; handover/project-tools.md).

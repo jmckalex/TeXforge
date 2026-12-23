@@ -26,7 +26,8 @@ import { metapost } from './metapost/index.ts';
 import { postscript } from './postscript/index.ts';
 import { codeHighlighting } from './code.ts';
 import { pairs } from './pairs.ts';
-import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings } from './wrap.ts';
+import { hardWrap, reindentLines, rewrapSelection, wrapRuler, wrapSettings, wrapToWindow } from './wrap.ts';
+import { columnWidth, scaleText, textFit } from './column-width.ts';
 import { screenWrap } from './soft-wrap.ts';
 import { goToLine, goToLineSupport } from './goto-line.ts';
 import { insertSupport } from './insert.ts';
@@ -46,6 +47,9 @@ export interface EditorOptions {
   fontFamily?: string;
   completion: CompletionData;
   ruler?: boolean;
+  /** Wrap to Window Width, and Scale Text to Editor Width (the settings of the same names). */
+  wrapToWindow?: boolean;
+  scaleText?: boolean;
   /** CodeMirror keys the app's command registry takes on purpose: taken out of the base keymap (released-keys.ts). */
   released?: readonly string[];
   /** Editing assistance (assist/): the project's labels, bibliographies and environments; typewriter mode. */
@@ -96,6 +100,8 @@ function languageExtensions(language: EditorLanguage | undefined): Extension {
 }
 
 export const wrapCompartment = new Compartment();
+export const wrapToWindowCompartment = new Compartment();
+export const scaleTextCompartment = new Compartment();
 export const keymapCompartment = new Compartment();
 export const themeCompartment = new Compartment();
 export const baseKeymapCompartment = new Compartment();
@@ -219,9 +225,14 @@ export function editorExtensions(o: EditorOptions): Extension {
     // completion, the recentre key, typewriter mode (assist/; texCompletion's sources, opened only where they serve)
     assistExtensions(o.completion, o.assist),
     wrapCompartment.of(wrapExtension(o.wrap, o.ruler ?? true)),
+    wrapToWindowCompartment.of(wrapToWindow.of(o.wrapToWindow ?? false)),
     hardWrap(),
     // long lines on several rows in every mode, bounded by the fill column in soft mode (soft-wrap.ts)
     screenWrap(),
+    // the column's one width, and the text's size where it follows the editor's (column-width.ts)
+    columnWidth,
+    scaleTextCompartment.of(scaleText.of(o.scaleText ?? false)),
+    textFit,
     diagnosticsExtension(),
     // what a reference points to, typeset, and what a command means, when the pointer rests on it
     // (ref-preview.ts, assist/engine-names.ts)

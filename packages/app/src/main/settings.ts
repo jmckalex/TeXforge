@@ -121,7 +121,7 @@ export function defaultUserSettings(): UserSettings {
   return {
     version: 1,
     editor: {
-      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true, braceIndent: true, itemIndent: 'hanging' },
+      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true, braceIndent: true, itemIndent: 'hanging' }, wrapToWindow: false, scaleText: false,
       // spelling: the system's checker on a Mac; elsewhere off until turned on (it downloads dictionaries)
       spellcheck: process.platform === 'darwin', typewriter: false,
       // the pointer on a \ref or a \cite shows its target, cut from the preview's page (before
@@ -204,6 +204,8 @@ function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
     }
     if (e.spellcheck !== undefined) typeof e.spellcheck === 'boolean' ? (dst.editor.spellcheck = e.spellcheck) : problems.push('editor.spellcheck');
     if (e.typewriter !== undefined) typeof e.typewriter === 'boolean' ? (dst.editor.typewriter = e.typewriter) : problems.push('editor.typewriter');
+    if (e.wrapToWindow !== undefined) typeof e.wrapToWindow === 'boolean' ? (dst.editor.wrapToWindow = e.wrapToWindow) : problems.push('editor.wrapToWindow');
+    if (e.scaleText !== undefined) typeof e.scaleText === 'boolean' ? (dst.editor.scaleText = e.scaleText) : problems.push('editor.scaleText');
     // editor.softWrap, a switch before 0.7.2 (wrapping is now one choice, editor.wrap.mode): ignored
     if (e.wrapChoice !== undefined) oneOf(e.wrapChoice, ['hard', 'soft', 'set'] as const) ? (dst.editor.wrapChoice = e.wrapChoice) : problems.push('editor.wrapChoice');
     if (e.referencePreviews !== undefined) typeof e.referencePreviews === 'boolean' ? (dst.editor.referencePreviews = e.referencePreviews) : problems.push('editor.referencePreviews');

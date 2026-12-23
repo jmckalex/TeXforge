@@ -21,7 +21,7 @@ import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'elect
 import type { AutosaveMode, MenuCommand, ThemeChoice, WrapMode } from '../shared/api.ts';
 import { THEMES_SECTION } from '../shared/settings-window-api.ts';
 import type { CoreHost } from './core-host.ts';
-import { onRegistryMenuChanged, registryMenu, type RegistryMenu } from './registry-menu.ts';
+import { onRegistryMenuChanged, registryMenu, shownTextSize, type RegistryMenu } from './registry-menu.ts';
 import { onScriptMenuChanged, scriptMenuState } from './snippets.ts';
 import type { UserSettingsStore } from './settings.ts';
 import { openSettingsFile } from './settings-window.ts';
@@ -126,10 +126,14 @@ export function buildMenu(ctx: MenuContext): Menu {
     const r = recordOf(win);
     if (r?.project) void ctx.windows.setWrapMode(r, mode);
   };
-  const fontBy = (step: number) =>
+  // (with Scale Text on: from the size shown, and it goes off)
+  const fontBy = (step: number, win: Electron.BaseWindow | undefined) => {
+    const shown = shownTextSize(recordOf(win));
     void settings?.update((x) => {
-      x.editor.fontSize = Math.min(32, Math.max(8, x.editor.fontSize + step));
+      x.editor.fontSize = Math.min(32, Math.max(8, (x.editor.scaleText && shown !== undefined ? shown : x.editor.fontSize) + step));
+      x.editor.scaleText = false;
     });
+  };
 
   const openSettings = (store: UserSettingsStore): void => (ctx.openSettings ? ctx.openSettings() : void openSettingsFile(store));
   const recent = s?.recentProjects ?? [];
@@ -302,8 +306,8 @@ export function buildMenu(ctx: MenuContext): Menu {
         { ...command('go-back', 'Go Back', 'CmdOrCtrl+[', hasProject), registerAccelerator: false },
         { ...command('go-forward', 'Go Forward', 'CmdOrCtrl+]', hasProject), registerAccelerator: false },
         { type: 'separator' },
-        { id: 'font-bigger', label: 'Bigger Source Text', accelerator: 'CmdOrCtrl+Alt+=', click: () => fontBy(1) },
-        { id: 'font-smaller', label: 'Smaller Source Text', accelerator: 'CmdOrCtrl+Alt+-', click: () => fontBy(-1) },
+        { id: 'font-bigger', label: 'Bigger Source Text', accelerator: 'CmdOrCtrl+Alt+=', click: (_i, win) => fontBy(1, win) },
+        { id: 'font-smaller', label: 'Smaller Source Text', accelerator: 'CmdOrCtrl+Alt+-', click: (_i, win) => fontBy(-1, win) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...reg.items('View'),

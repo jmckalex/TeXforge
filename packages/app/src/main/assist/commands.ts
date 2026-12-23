@@ -11,7 +11,19 @@ export function spellcheckSetting(s: { editor: { spellcheck?: boolean } }): bool
   return s.editor.spellcheck ?? process.platform === 'darwin';
 }
 
+/** Switch Wrap to Window Width or Scale Text: the two contradict each other, so the one switched on switches the other off. */
+export function switchView(editor: { wrapToWindow?: boolean; scaleText?: boolean }, name: 'wrapToWindow' | 'scaleText', on: boolean): void {
+  editor[name] = on;
+  if (on) editor[name === 'scaleText' ? 'wrapToWindow' : 'scaleText'] = false;
+}
+
 export const ASSIST_MAIN_COMMANDS: Record<string, MainCommandFn> = {
+  'view.wrap-to-window': async (ctx) => {
+    await ctx.settings.update((x) => switchView(x.editor, 'wrapToWindow', !(x.editor.wrapToWindow ?? false)));
+  },
+  'view.scale-text': async (ctx) => {
+    await ctx.settings.update((x) => switchView(x.editor, 'scaleText', !(x.editor.scaleText ?? false)));
+  },
   'view.typewriter': async (ctx) => {
     await ctx.settings.update((x) => {
       x.editor.typewriter = !(x.editor.typewriter ?? false);

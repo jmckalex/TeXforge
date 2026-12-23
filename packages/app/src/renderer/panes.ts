@@ -203,6 +203,11 @@ export interface EditorPane {
   setReferencePreviews(on: boolean): void;
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit. */
   setTabReindents(on: boolean): void;
+  /** Wrap to Window Width and Scale Text to Editor Width; where hard wrap breaks the file on screen; and how far the editor is from the fill column (pane.ts). */
+  setWrapToWindow?(on: boolean): void;
+  setScaleText?(on: boolean): void;
+  hardWrapShown?(): { mode: WrapMode; column: number } | null;
+  fit?(): { delta: number; column: number; soft: boolean } | null;
   /** The checks of `.bib` files (`bib.checks`) and their hints (`bib.hints`). */
   setBibChecks?(on: boolean, hints: boolean): void;
   /** The lint (`lint.chktex`), and what else decides its warnings (`lint.warnings`: a change checks again). */

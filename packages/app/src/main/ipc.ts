@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 
-import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { clipboard, ipcMain, screen, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import { INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
@@ -22,6 +22,7 @@ import { PROJECT_FILE } from './project-settings.ts';
 import { runFileOf, runSwitchOf } from './run-engines.ts';
 import { ask, pickSave } from './prompt.ts';
 import { applyRendererPatch, rendererView, type UserSettingsStore } from './settings.ts';
+import { setShownTextSize } from './registry-menu.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface IpcContext {
@@ -48,6 +49,15 @@ function isStamp(v: unknown): v is FileStamp {
   if (typeof v !== 'object' || v === null) return false;
   const s = v as Record<string, unknown>;
   return typeof s.mtimeMs === 'number' && typeof s.size === 'number';
+}
+
+/** View → Fit Editor: `dx` px wider (narrower below 0), moved left where the screen ends on the right; not in full screen. */
+function changeWidth(win: BrowserWindow, dx: number): void {
+  if (dx === 0 || win.isDestroyed() || win.isFullScreen()) return;
+  const b = win.getBounds();
+  const area = screen.getDisplayMatching(b).workArea;
+  const width = Math.min(b.width + Math.ceil(dx), Math.max(area.width, b.width));
+  win.setBounds({ ...b, width, x: Math.max(area.x, Math.min(b.x, area.x + area.width - width)) });
 }
 
 export function registerIpc(ctx: IpcContext): void {
@@ -256,6 +266,10 @@ export function registerIpc(ctx: IpcContext): void {
     const slot = slotOf(raw);
     if (slot !== null) core.show(r.id, slot);
   });
+  // View → Scale Text: the size shown, which Larger and Smaller go on from
+  on(SEND.windowTextSize, (r, _event, px) => setShownTextSize(r, typeof px === 'number' && px >= 8 && px <= 32 ? px : null));
+  // View → Fit Editor: a wider or narrower window, as far as the screen allows (not in full screen)
+  handle(INVOKE.windowChangeWidth, (r, dx) => changeWidth(r.win, typeof dx === 'number' && Number.isFinite(dx) ? Math.max(-10_000, Math.min(dx, 10_000)) : 0));
   // a notice's "About Wrapping": the help at one of its sections (an anchor, nothing else)
   on(SEND.windowOpenHelp, (_r, _event, anchor) => {
     if (typeof anchor === 'string' && /^[a-z0-9-]{1,80}$/.test(anchor)) ctx.openHelp?.(anchor);

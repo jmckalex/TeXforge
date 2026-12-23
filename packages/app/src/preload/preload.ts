@@ -98,6 +98,8 @@ const api: TexforgeApi = {
     closeAfterSave: () => ipcRenderer.send(SEND.windowCloseAfterSave),
     close: () => ipcRenderer.send(SEND.windowClose),
     openHelp: (anchor) => ipcRenderer.send(SEND.windowOpenHelp, anchor),
+    shownTextSize: (px) => ipcRenderer.send(SEND.windowTextSize, px),
+    changeWidth: (dx) => ipcRenderer.invoke(INVOKE.windowChangeWidth, dx),
     editorMenu: (target) => ipcRenderer.invoke(INVOKE.editorMenu, target),
   },
   commands: {

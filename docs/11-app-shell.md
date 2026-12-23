@@ -1145,6 +1145,9 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Tidy Table | Edit | ⌥⌘A |
 | Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
+| Wrap to Window Width | View | ⌥Z |
+| Fit Editor to Fill Column | View |  |
+| Scale Text to Editor Width | View |  |
 | Typewriter Mode | View |  |
 | Check Spelling While Typing | Edit → Spelling |  |
 | Fold All Entries | View |  |

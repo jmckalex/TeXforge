@@ -23,14 +23,15 @@ import { DiagnosticStore, lintSpec, type DiagnosticAction } from './diagnostics.
 import { FieldHolds } from './field-hold.ts';
 import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
-  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, languageCompartment, languageOfFile, readOnlyExtensions, texLanguage, themeCompartment, wrapCompartment, wrapExtension,
+  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, languageCompartment, languageOfFile, readOnlyExtensions, texLanguage, themeCompartment, wrapCompartment, wrapExtension, wrapToWindowCompartment, scaleTextCompartment,
   type EditorLanguage, type KeymapName,
 } from './setup.ts';
 import {
   hardWrapBroke, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, setWrapMark, unwrapAt, unwrapDocument, unwrapReport, wrapMarkField,
-  wrapSettings as wrapSettingsFacet, wrapStatus,
+  wrapSettings as wrapSettingsFacet, wrapStatus, wrapToWindow,
 } from './wrap.ts';
 import { headerChoices, headerTitle, questionText, softSwitchText, unwrapOutcome, WRAP_HELP_ANCHOR, type WrapSource } from './wrap-choice.ts';
+import { fitDelta, keepingPlace, scaleText, textScaled, unscale } from './column-width.ts';
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
 import { editorContextMenu, type ContextTarget } from './context-menu.ts';
@@ -256,8 +257,8 @@ export interface PaneApi {
     /** Change the user's settings (the first-wrap question's answer, Switch to Soft Wrap). */
     set?(patch: { editor: { wrap?: { mode: WrapSettings['mode'] }; wrapChoice?: WrapChoice } }): Promise<unknown>;
   };
-  /** Open the help at a section (a notice's About Wrapping). */
-  window?: { openHelp?(anchor: string): void };
+  /** Open the help at a section (a notice's About Wrapping); say what size Scale Text shows (Larger and Smaller go on from it). */
+  window?: { openHelp?(anchor: string): void; shownTextSize?(px: number | null): void };
   on?(event: 'project', listener: (payload: ProjectLike) => void): () => void;
   /** A project file's text (a label's source, for a reference's preview, when its file is not open). */
   fs?: { read(path: string): Promise<{ text: string }> };
@@ -387,6 +388,10 @@ export class TexEditorPane {
   /** The language of the project's TeX files: LaTeX's, or ConTeXt's when the document is typeset with ConTeXt. */
   #texLanguage: 'latex' | 'context' = 'latex';
   #tabReindents = true;
+  #wrapToWindow = false;
+  #scaleText = false;
+  /** The size Scale Text shows, as the app was told it (Larger and Smaller go on from it). */
+  #textSize: number | null = null;
   #viewTimer: ReturnType<typeof setTimeout> | null = null;
   #inverse: { file: FileId; line: number; version: number } | null = null;
   #unsubscribe: Array<() => void> = [];
@@ -1366,6 +1371,49 @@ export class TexEditorPane {
     this.#reconfigure(referencePreviewCompartment.reconfigure([referencePreviews(on), commandHovers(on)]));
   }
 
+  /** Soft-wrapped rows at the editor's edge, not at the fill column (`editor.wrapToWindow`), in every open file and every file opened later. */
+  setWrapToWindow(on: boolean): void {
+    if (on === this.#wrapToWindow) return;
+    this.#wrapToWindow = on;
+    this.#rebreak(() => this.#reconfigure(wrapToWindowCompartment.reconfigure(wrapToWindow.of(on))));
+    this.#fillWrapSelect();
+  }
+
+  /** The text's size follows the editor's width (`editor.scaleText`; column-width.ts `textFit`), or is the settings' again. */
+  setScaleText(on: boolean): void {
+    if (on === this.#scaleText) return;
+    this.#scaleText = on;
+    this.#rebreak(() => {
+      this.#reconfigure(scaleTextCompartment.reconfigure(scaleText.of(on)));
+      if (!on && this.#view) unscale(this.#view);
+    });
+    if (!on) this.#api?.window?.shownTextSize?.((this.#textSize = null));
+  }
+
+  /** Change where the rows break: the place on screen is kept, and a tab behind keeps its first line. */
+  #rebreak(change: () => void): void {
+    for (const e of this.#entries.values()) {
+      const at = (e.scroll?.value as { range?: { head: number } } | undefined)?.range?.head;
+      if (at !== undefined) e.scroll = EditorView.scrollIntoView(at, { y: 'start' });
+    }
+    if (this.#view && this.#view.state !== this.#empty) keepingPlace(this.#view, change);
+    else change();
+  }
+
+  /** Where hard wrap breaks the lines of the file on screen: its mode and column; else null. */
+  hardWrapShown(): { mode: WrapSettings['mode']; column: number } | null {
+    if (!this.#view || this.#view.state === this.#empty || this.#roShown !== null) return null;
+    const s = wrapStatus(this.#view.state);
+    return s.mode !== 'soft' && s.active ? { mode: s.mode, column: s.column } : null;
+  }
+
+  /** For Fit Editor: how many px the editor lacks (below 0: has to spare) with the fill column at its edge; null with no file on screen. */
+  fit(): { delta: number; column: number; soft: boolean } | null {
+    if (!this.#view || this.#view.state === this.#empty || this.#roShown !== null) return null;
+    const s = this.#view.state.facet(wrapSettingsFacet);
+    return { delta: fitDelta(this.#view), column: s.column, soft: s.mode === 'soft' };
+  }
+
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit; in every open file and every file opened later. */
   setTabReindents(on: boolean): void {
     if (on === this.#tabReindents) return;
@@ -1475,7 +1523,7 @@ export class TexEditorPane {
     const column = this.#wrapSettings().column ?? 80;
     const setMode = this.#projectWrap.mode ?? 'fill';
     const groups = new Map<string, HTMLOptGroupElement>();
-    for (const c of headerChoices(setMode, column, this.#projectTable.mode !== undefined)) {
+    for (const c of headerChoices(setMode, column, this.#projectTable.mode !== undefined, this.#wrapToWindow)) {
       let g = groups.get(c.group);
       if (!g) groups.set(c.group, (g = doc.createElement('optgroup'))).get(c.group)!.label = c.group;
       const o = doc.createElement('option');
@@ -1485,7 +1533,7 @@ export class TexEditorPane {
     }
     select.replaceChildren(...groups.values());
     select.value = this.#override;
-    select.title = headerTitle(this.#mode, column, this.#wrapSource());
+    select.title = headerTitle(this.#mode, column, this.#wrapSource(), this.#wrapToWindow);
   }
 
   /** Open the help at its section on wrapping. */
@@ -1592,6 +1640,11 @@ export class TexEditorPane {
         language: this.#languageOf(file),
         referencePreviews: this.#referencePreviews,
         assist: { data: this.#assist.data(), typewriter: this.#assist.typewriterOn() },
+        wrapToWindow: this.#wrapToWindow,
+        scaleText: this.#scaleText,
+      }),
+      textScaled.of((px) => {
+        if (px !== this.#textSize) this.#api?.window?.shownTextSize?.((this.#textSize = px));
       }),
       this.#assist.extensions(),
       referencePreviewSource.of((ref) => this.#referencePreview(ref)),
