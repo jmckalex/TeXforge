@@ -17,6 +17,7 @@ import type { BibToolsApi } from './bib-tools-api.ts';
 import type { RenameApi } from './rename-api.ts';
 import type { BibFetchApi } from './bib-fetch-api.ts';
 import type { AiApi, AiBackendId, AiEvent, AiModel } from './ai-api.ts';
+import type { FrontPlace, PanelId, Place } from './panels.ts';
 
 // ---------------------------------------------------------------- projects and files
 
@@ -276,16 +277,29 @@ export interface RendererSettings {
     scaleText?: boolean;
   };
   ui: {
+    /** Whether the left side bar may be shown (View → Toggle Left Side Bar). */
     sidebar: boolean;
+    /** The panel in front in the left side bar's top place (shared/panels.ts). */
     sidebarTab: SidebarTab;
     /** Fraction of the split given to the editor, 0.15–0.85. */
     split: number;
-    /** The side bar's width in pixels, 150–600 (dragged by its right edge). Absent: 230. */
+    /** The left side bar's width in pixels, 150–600 (dragged by its right edge). Absent: 230. */
     sidebarWidth?: number;
-    /** Whether the AI side bar, on the right of the window, is open (docs/24). */
+    /** Whether the AI panel is on (docs/24). */
     aiBar: boolean;
-    /** Its width in pixels, within `AI_BAR_WIDTH` (dragged by its left edge). */
+    /** The right side bar's width in pixels, within `AI_BAR_WIDTH` (dragged by its left edge). */
     aiBarWidth: number;
+    /** Whether the right side bar may be shown (View → Toggle Right Side Bar). */
+    rightSidebar: boolean;
+    /** The place of each panel (docs/11 §5 "Panels"). */
+    panelPlaces: Record<PanelId, Place>;
+    /** The panel in front in each place, but the left side bar's top one (`sidebarTab`); absent: its first. */
+    frontPanels: Partial<Record<FrontPlace, SidebarTab>>;
+    /** The AI panel covers the other panels of its place. */
+    aiInFront: boolean;
+    /** The top place's share of the left (and the right) side bar's height, 0.05–0.95, while both places have panels. */
+    sidebarSplit: number;
+    rightSidebarSplit: number;
     /** Preview on the left. */
     swapped: boolean;
     previewTheme: 'paper' | 'night';
@@ -397,6 +411,15 @@ export interface SnippetSettings {
 
 export type SidebarTab = 'files' | 'outline' | 'problems' | 'search' | 'notes';
 
+/** The tab a menu was asked for, and the place it is in (main/panel-menu.ts). */
+export interface PanelMenuTarget {
+  panel: PanelId;
+  place: Place;
+}
+
+/** What was chosen in a tab's menu: a place for the panel, or Put All Panels Back. */
+export type PanelMenuChoice = Place | 'back';
+
 /**
  * Rights a project can be given, each only by the user in a native dialog shown by main.
  * `programs`: run programs outside the sandbox (biber, `full` shell escape; docs/03 "Programs
@@ -446,6 +469,11 @@ export type MenuCommand =
   | 'export-pdf'
   | 'typeset-from-scratch'
   | 'toggle-sidebar'
+  /** View → Toggle Right Side Bar. */
+  | 'toggle-right-sidebar'
+  /** View → Move Panel (docs/11 §5 "Panels"): one panel to one place, or all back. */
+  | `move-panel:${PanelId}:${Place}`
+  | 'panels-back'
   /** View → AI Side Bar (docs/24). */
   | 'toggle-ai-bar'
   | 'swap-panes'
@@ -704,6 +732,8 @@ export interface TexforgeApi {
     changeWidth(dx: number): Promise<void>;
     /** The editor's context menu (native, shown by main) on a package name, a label or a citation key: what was chosen, or null. */
     editorMenu(target: EditorMenuTarget): Promise<EditorMenuChoice | null>;
+    /** The menu of a panel's tab (native, shown by main: panel-menu.ts): where to move it, or all back; or null. */
+    panelMenu(target: PanelMenuTarget): Promise<PanelMenuChoice | null>;
   };
   /** The command registry's side of main (shared/commands-api.ts). */
   commands: CommandsApi;
@@ -756,6 +786,7 @@ export const INVOKE = {
   projectListing: 'project:listing',
   projectFileMenu: 'project:file-menu',
   editorMenu: 'editor:menu',
+  panelMenu: 'window:panel-menu',
   windowChangeWidth: 'window:change-width',
   projectRename: 'project:rename',
   projectReveal: 'project:reveal',

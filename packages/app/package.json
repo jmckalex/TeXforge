@@ -47,6 +47,7 @@
     "e2e:restore": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/restore.e2e.ts",
     "e2e:preview-restore": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/preview-restore.e2e.ts",
     "e2e:notes": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/notes.e2e.ts",
+    "e2e:panels": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/panels.e2e.ts",
     "e2e:bib-tools": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-tools.e2e.ts",
     "e2e:bib-edit": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-edit.e2e.ts",
     "e2e:bib-doi": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/bib-doi.e2e.ts",

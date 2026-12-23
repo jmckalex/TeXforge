@@ -1,22 +1,39 @@
 # The window
 
-A project’s window has a side bar on the left, the editor with its toolbar, the preview, and a status bar along the bottom. The Log panel opens under the editor and the preview when you ask for it.
+A project’s window has a side bar on the left, the editor with its toolbar, the preview, and a status bar along the bottom, and a second side bar on the right for the AI panel when that is on. The Log panel opens under the editor and the preview when you ask for it.
 
 ![A project’s window: the side bar with the project’s files, the editor and its toolbar, the preview, and the status bar.](window)
 
-## The side bar {#the-side-bar}
+## The side bars {#the-side-bar}
 
-The side bar has five tabs:
+The side bars hold six panels, each with a tab:
 
 - **Files**: the project’s folders and files ([The file explorer](#the-file-explorer)). [[View → Files]] shows it.
 - **Outline**: the document’s headings; a click goes to the heading, and the current section follows the cursor ([The outline](#the-outline)). While a `.bib` file is shown, its entries ([The entries in the Outline](#bib-outline)). While a MetaPost or PostScript file is shown, its figures or pages ([MetaPost and PostScript files](#graphics-files)). [[View → Outline]] shows it.
 - **Problems**: TeX’s errors and warnings, and the mistakes found in `.bib` files, each linked to its line, with their number on the tab ([Problems](#problems)). [[View → Problems]] shows it.
 - **Search**: Find in Project, which searches and replaces across the project’s files ([Find in Project](#find-in-project)). [[Edit → Find in Project]] shows it.
 - **Notes**: the `TODO:` comments and `\todo{…}` notes in the document’s files ([Notes](#notes)). [[View → Notes]] shows it.
+- **AI**: a conversation with a model about the document, which can also change its text ([The AI side bar](#ai-side-bar)). [[View → AI Side Bar]] switches it on and off.
 
 In the Files tab, a right click on a file or a folder, or on the space below the list for the project’s own folder, offers **Reveal in Finder** (on Windows **Show in Explorer**, on Linux **Show in Folder**): it shows that file or folder in the Finder. For a link it shows the link itself, not what it points to. The menu’s other items are under [Renaming, the Trash, new files and folders](#managing-files).
 
-[[View → Toggle Side Bar]] hides and shows it. To make it wider or narrower, drag its right edge. While the edge has the keyboard focus, the arrow keys move it by 10 pixels; a double click gives back the usual width. The side bar never takes more than half the window, and TeXforge remembers its width.
+At first the first five are in the side bar on the left, and AI in the one on the right. Each can be moved to either side, top or bottom ([Moving panels](#moving-panels)). A command that shows a panel, such as [[View → Files]], opens the side bar where the panel now is and brings it to the front there.
+
+[[View → Toggle Left Side Bar]] and [[View → Toggle Right Side Bar]] hide and show a side bar; each is greyed while its side bar has no panel. To make a side bar wider or narrower, drag its edge next to the editor or the preview. While the edge has the keyboard focus, the arrow keys move it by 10 pixels; a double click gives back the usual width. The left side bar can be 150 to 600 pixels wide, the right one 240 to 700, and neither takes more than half the window; with the AI panel in it, a side bar is at least 240 pixels wide. TeXforge remembers both widths.
+
+## Moving panels {#moving-panels}
+
+Each side bar has a top and a bottom place, so there are four places for the six panels. A place shows its panels as tabs, in the order of the list above, with one of them in front. A side bar with panels in both of its places shows them one above the other, with a divider between them; a place without a panel takes no room, and a side bar without any panel is not shown. Moving a panel loses nothing: what is open in it, what is typed and where it is scrolled stay as they were.
+
+There are three ways to move a panel:
+
+- **Right-click its tab** and choose *Move to Left Side Bar, Top*, *Move to Left Side Bar, Bottom*, *Move to Right Side Bar, Top* or *Move to Right Side Bar, Bottom*; the place where the panel is now is greyed.
+- **Drag its tab.** The four places are shown as targets, and the one under the pointer is marked. Release the button there to move the panel. Escape, or releasing anywhere else, leaves it where it is.
+- Choose [[View → Move Panel]], the panel, then the place. This is the way with the keyboard, and with VoiceOver, which also says each move.
+
+The panel moved comes to the front of its new place, and that side bar opens. Moving the AI panel while it is off switches it on. *Put All Panels Back*, at the end of both menus, puts all six where they were at first.
+
+The divider between a side bar’s two places can be dragged; a double click on it gives each half of the height, and while it has the keyboard focus the arrow keys move it. Each place keeps at least 100 pixels, one with the AI panel in front at least 210. The arrangement is saved, the same in every window and after a restart.
 
 ## The editor and its toolbar {#the-editor-pane}
 

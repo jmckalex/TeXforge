@@ -66,7 +66,7 @@ export const APP_COMMANDS: Command[] = [
     title: 'Toolbar',
     run: 'main',
     key: 'Mod-Alt-t',
-    menu: { menu: 'View', after: 'toggle-sidebar' },
+    menu: { menu: 'View', after: 'toggle-right-sidebar' },
     checked: 'ui.toolbar',
     toggleTitles: ['Hide Toolbar', 'Show Toolbar'],
     project: false,

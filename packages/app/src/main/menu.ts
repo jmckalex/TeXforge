@@ -12,13 +12,14 @@
  *   Find in Source ⌘F · Find in Preview ⌥⌘F · Rewrap Paragraph ⌥Q · Rewrap File ⇧⌥Q
  *   Show Cursor in Preview ⇧⌘J · Follow Cursor ⇧⌘Y · Typeset from Scratch ⇧⌘R
  *   Preview zoom ⌘= ⌘- ⌘0 (actual size) ⌘9 (fit width) ⌘8 (fit page) · Editor text ⌥⌘= ⌥⌘-
- *   Side bar ⌥⌘B · Files ⇧⌘E · Outline ⇧⌘L · Problems ⇧⌘M · Focus editor ⌘1, preview ⌘2
+ *   Side bars ⌥⌘B (left) ⌥⇧⌘B (right) · Files ⇧⌘E · Outline ⇧⌘L · Problems ⇧⌘M · Focus editor ⌘1, preview ⌘2
  *   Settings ⌘, (the Settings window, settings-window.ts)
  */
 
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 
 import type { AutosaveMode, MenuCommand, ThemeChoice, WrapMode } from '../shared/api.ts';
+import { hasPanels, PANEL_TITLES, PANELS, panelSeen, PLACE_TITLES, PLACES } from '../shared/panels.ts';
 import { THEMES_SECTION } from '../shared/settings-window-api.ts';
 import type { CoreHost } from './core-host.ts';
 import { onRegistryMenuChanged, registryMenu, shownTextSize, type RegistryMenu } from './registry-menu.ts';
@@ -93,6 +94,20 @@ export function buildMenu(ctx: MenuContext): Menu {
     },
   });
   const hasProject = focused?.project != null;
+  // View → Move Panel (docs/11 §5 "Panels"): each panel's place, chosen in the window's own way
+  const movePanel: MenuItemConstructorOptions = {
+    id: 'move-panel',
+    label: 'Move Panel',
+    submenu: [
+      ...PANELS.map((panel) => ({
+        id: `move-panel:${panel}`,
+        label: PANEL_TITLES[panel],
+        submenu: PLACES.map((place) => ({ ...command(`move-panel:${panel}:${place}`, PLACE_TITLES[place], undefined, hasProject), type: 'radio' as const, checked: s?.ui.panelPlaces[panel] === place })),
+      })),
+      { type: 'separator' },
+      command('panels-back', 'Put All Panels Back', undefined, hasProject),
+    ],
+  };
   // the command registry's items (registry-menu.ts): the Insert menu, and the end of the others
   const reg = registryMenu(ctx);
 
@@ -280,16 +295,19 @@ export function buildMenu(ctx: MenuContext): Menu {
           click: () => void settings?.update((x) => (x.ui.previewTheme = x.ui.previewTheme === 'night' ? 'paper' : 'night')),
         },
         { type: 'separator' },
-        command('toggle-sidebar', 'Toggle Side Bar', 'CmdOrCtrl+Alt+B'),
+        // the side bars (docs/11 §5 "Panels"): each greyed while it has no panel
+        command('toggle-sidebar', 'Toggle Left Side Bar', 'CmdOrCtrl+Alt+B', !s || hasPanels(s.ui, 'left')),
+        command('toggle-right-sidebar', 'Toggle Right Side Bar', mac ? 'Alt+Cmd+Shift+B' : undefined, !s || hasPanels(s.ui, 'right')),
         // the AI side bar (docs/24): ⌃⌘I is Insert → \item, so ⇧ with it
         {
           ...command('toggle-ai-bar', 'AI Side Bar', mac ? 'Ctrl+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', hasProject),
           type: 'checkbox',
-          checked: hasProject && (s?.ui.aiBar ?? false),
+          checked: hasProject && s !== undefined && panelSeen(s.ui, 'ai'),
         },
         command('show-files', 'Files', 'CmdOrCtrl+Shift+E'),
         command('show-outline', 'Outline', 'CmdOrCtrl+Shift+L'),
         command('show-problems', 'Problems', 'CmdOrCtrl+Shift+M'),
+        movePanel,
         { type: 'separator' },
         command('focus-editor', 'Focus Editor', 'CmdOrCtrl+1'),
         command('focus-preview', 'Focus Preview', 'CmdOrCtrl+2'),

@@ -18,6 +18,7 @@ import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type De
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import type { ThemeKind } from '../shared/color-theme.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
+import { DEFAULT_PLACES, FRONT_PLACES, PANELS, PLACES, ROWS_SHARE } from '../shared/panels.ts';
 import { checkAddress, placeOf } from './ai/address.ts';
 import { knownRows } from './ai/claude-models.ts';
 import { readOmlx } from './ai/omlx.ts';
@@ -137,7 +138,12 @@ export function defaultUserSettings(): UserSettings {
     },
     // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
     // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
-    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, aiBar: false, aiBarWidth: AI_BAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', colorTheme: '', toolbar: true, gitMarks: true },
+    // panelPlaces and what follows it: where the side bars' panels are (shared/panels.ts).
+    ui: {
+      sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, aiBar: false, aiBarWidth: AI_BAR_WIDTH.default,
+      rightSidebar: true, panelPlaces: { ...DEFAULT_PLACES }, frontPanels: {}, aiInFront: true, sidebarSplit: ROWS_SHARE.default, rightSidebarSplit: ROWS_SHARE.default,
+      swapped: false, previewTheme: 'paper', theme: 'system', colorTheme: '', toolbar: true, gitMarks: true,
+    },
     keys: {},
     // snippets.enabled: off until the user turns it on (Settings → Snippets and Scripts): text that
     // changes as it is typed surprises someone who does not know snippets
@@ -177,6 +183,38 @@ const AI_BACKENDS: readonly AiBackendId[] = ['openai', 'claude-code'];
 
 /** The windows' part as the settings hold it: `ai` without what rendererView() works out. */
 type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<AiSettings, 'backend' | 'model' | 'claudeModel'> };
+
+/**
+ * Where the side bars' panels are (shared/panels.ts). `panelPlaces` and `frontPanels` are read
+ * entry by entry, so that a patch may change one place and a wrong one is named; an object in
+ * `dst` is replaced, not changed, as it may be a window's view of the settings.
+ */
+function mergePanels(dst: Held, u: Obj, problems: string[]): void {
+  if (u.rightSidebar !== undefined) typeof u.rightSidebar === 'boolean' ? (dst.ui.rightSidebar = u.rightSidebar) : problems.push('ui.rightSidebar');
+  const places = u.panelPlaces;
+  if (places !== undefined && !isObj(places)) problems.push('ui.panelPlaces');
+  if (isObj(places)) {
+    for (const panel of PANELS) {
+      const v = places[panel];
+      if (v === undefined) continue;
+      oneOf(v, PLACES) ? (dst.ui.panelPlaces = { ...dst.ui.panelPlaces, [panel]: v }) : problems.push(`ui.panelPlaces.${panel}`);
+    }
+  }
+  const front = u.frontPanels;
+  if (front !== undefined && !isObj(front)) problems.push('ui.frontPanels');
+  if (isObj(front)) {
+    for (const place of FRONT_PLACES) {
+      const v = front[place];
+      if (v === undefined) continue;
+      oneOf(v, SIDEBAR_TABS) ? (dst.ui.frontPanels = { ...dst.ui.frontPanels, [place]: v }) : problems.push(`ui.frontPanels.${place}`);
+    }
+  }
+  if (u.aiInFront !== undefined) typeof u.aiInFront === 'boolean' ? (dst.ui.aiInFront = u.aiInFront) : problems.push('ui.aiInFront');
+  for (const key of ['sidebarSplit', 'rightSidebarSplit'] as const) {
+    const v = u[key];
+    if (v !== undefined) num(v, ROWS_SHARE.min, ROWS_SHARE.max) ? (dst.ui[key] = v) : problems.push(`ui.${key}`);
+  }
+}
 
 /** Copy the valid fields of `src` onto `dst` (renderer-visible part). */
 function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
@@ -222,6 +260,7 @@ function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
     if (u.sidebarWidth !== undefined) num(u.sidebarWidth, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max) ? (dst.ui.sidebarWidth = Math.round(u.sidebarWidth)) : problems.push('ui.sidebarWidth');
     if (u.aiBar !== undefined) typeof u.aiBar === 'boolean' ? (dst.ui.aiBar = u.aiBar) : problems.push('ui.aiBar');
     if (u.aiBarWidth !== undefined) num(u.aiBarWidth, AI_BAR_WIDTH.min, AI_BAR_WIDTH.max) ? (dst.ui.aiBarWidth = Math.round(u.aiBarWidth)) : problems.push('ui.aiBarWidth');
+    mergePanels(dst, u, problems);
     if (u.swapped !== undefined) typeof u.swapped === 'boolean' ? (dst.ui.swapped = u.swapped) : problems.push('ui.swapped');
     if (u.previewTheme !== undefined) oneOf(u.previewTheme, ['paper', 'night'] as const) ? (dst.ui.previewTheme = u.previewTheme) : problems.push('ui.previewTheme');
     if (u.theme !== undefined) oneOf(u.theme, ['system', 'light', 'dark'] as const) ? (dst.ui.theme = u.theme) : problems.push('ui.theme');
@@ -488,7 +527,7 @@ export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint', 'ai']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'ui.panelPlaces', 'ui.frontPanels', 'tree', 'notes', 'bib', 'lint', 'ai']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does
@@ -660,14 +699,17 @@ export class UserSettingsStore {
 
   /** Read the file again; true if the settings changed. */
   async reload(): Promise<boolean> {
-    await this.#writing.catch(() => undefined);
+    const writing = this.#writing;
+    await writing.catch(() => undefined);
     let text: string;
     try {
       text = await readFile(this.file, 'utf8');
     } catch {
       return false;
     }
-    if (text === this.#written) return false;
+    // changed again meanwhile: what was read is older than what the store holds, and the write that
+    // is under way is followed by the watcher's next call
+    if (this.#writing !== writing || text === this.#written) return false;
     let raw: unknown;
     try {
       raw = JSON.parse(text);

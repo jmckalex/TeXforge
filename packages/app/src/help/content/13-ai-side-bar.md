@@ -1,12 +1,12 @@
 # The AI side bar
 
-A side bar on the right of the window, in which you ask about your document and say what to change. It knows the file on screen, where the cursor is and what is selected; it answers in words and edits the files itself. It works with a model server that speaks OpenAI’s API, such as oMLX on your Mac, or with the Claude Code program installed on your computer. Nothing of your documents is sent until you send a message. A server is asked, and a program started, only when you send a message, open its model menu or press **Check** in Settings, with one exception: while Claude Code is the one that answers, showing the side bar or its part of Settings starts it once, to name its models with their versions ([What is sent, and where](#ai-bar-privacy)).
+A panel in a side bar, on the right of the window unless you move it, in which you ask about your document and say what to change. It knows the file on screen, where the cursor is and what is selected; it answers in words and edits the files itself. It works with a model server that speaks OpenAI’s API, such as oMLX on your Mac, or with the Claude Code program installed on your computer. Nothing of your documents is sent until you send a message. A server is asked, and a program started, only when you send a message, open its model menu or press **Check** in Settings, with one exception: while Claude Code is the one that answers, showing the panel or its part of Settings starts it once, to name its models with their versions ([What is sent, and where](#ai-bar-privacy)).
 
 An AI program outside TeXforge can also typeset your project and look at the result: [Using TeXforge with an AI assistant (MCP)](#ai-assistant).
 
 ## Opening it {#ai-bar-open}
 
-[[View → AI Side Bar]] opens it, with the keyboard in its input, and closes it. Drag its left edge to change its width. Whether it is open, and its width, are remembered. The button at its top chooses the model, and the line under it says where your text goes.
+[[View → AI Side Bar]] opens it, with the keyboard in its input; chosen again while it is in front, it closes it. Its tab, **AI**, is moved like any other: to the left side bar, or below the other panels ([Moving panels](#moving-panels)). Drag the edge of its side bar to change the width. Whether it is open, where it is, and the widths are remembered. The button at its top chooses the model, and the line under it says where your text goes.
 
 ## oMLX on this Mac {#ai-bar-omlx}
 
@@ -44,7 +44,7 @@ Above the input, the side bar says what your message will be about: the file and
 
 The answer says what the model read and changed, with **Show** beside each edit to go to it. An edit goes into the editor as if you had typed it, and the pages follow: one [[Edit → Undo]] takes back one edit. While the input is empty, the keys of [[Edit → Undo]] and [[Edit → Redo]] work from the side bar too; if the last edit was made in a file that is not on screen, the first press only shows that file. It is saved when you save the file, or by autosave if you use it.
 
-**Stop**, or Escape, ends an answer, and nothing more is changed. Escape otherwise takes you back to the editor. Closing the side bar does not stop an answer that is running. Stop ends it. **New Conversation** starts afresh. Conversations are not kept: they are gone when you close the window or open another project.
+**Stop**, or Escape, ends an answer, and nothing more is changed. Escape otherwise takes you back to the editor. Closing the side bar, or moving the panel, does not stop an answer that is running. Stop ends it. **New Conversation** starts afresh. Conversations are not kept: they are gone when you close the window or open another project.
 
 ## What it cannot do {#ai-bar-limits}
 

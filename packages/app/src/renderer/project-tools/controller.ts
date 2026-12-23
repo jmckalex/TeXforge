@@ -17,6 +17,7 @@ import { viewStateOf } from '@texforge/preview/pane';
 import type { FileChange } from '@texforge/protocol';
 
 import type { ProjectInfo, RendererSettings, TexforgeApi } from '../../shared/api.ts';
+import { panelSeen, showPanel } from '../../shared/panels.ts';
 import type { Match } from '../../shared/project-search.ts';
 import type { PreviewPlace, PreviewZoom, ProjectViewState } from '../../shared/project-tools-api.ts';
 import type { PreviewHost } from '../panes.ts';
@@ -186,23 +187,24 @@ export class ProjectTools {
       const sel = this.#selectionText;
       if (sel && !sel.includes('\n')) initial = sel;
     }
-    if (this.#settings?.ui.sidebar !== true || this.#settings.ui.sidebarTab !== 'search') {
-      const s = await this.api.settings.set({ ui: { sidebar: true, sidebarTab: 'search' } });
-      this.#settingsChanged(s);
-    }
+    await this.#showPanel('search');
     // the shell shows the panel when its settings arrive
     requestAnimationFrame(() => this.find.focus(initial));
   }
 
-  /** View → Notes: show the side bar's Notes panel, the keyboard on its first note. */
+  /** View → Notes: show the Notes panel, the keyboard on its first note. */
   async openNotes(): Promise<void> {
     this.#mount();
-    if (this.#settings?.ui.sidebar !== true || this.#settings.ui.sidebarTab !== 'notes') {
-      const s = await this.api.settings.set({ ui: { sidebar: true, sidebarTab: 'notes' } });
-      this.#settingsChanged(s);
-    }
+    await this.#showPanel('notes');
     // the shell shows the panel when its settings arrive
     requestAnimationFrame(() => this.notes.focus());
+  }
+
+  /** A panel in front in its side bar, wherever it is, the side bar open (shared/panels.ts). */
+  async #showPanel(panel: 'search' | 'notes'): Promise<void> {
+    const s = this.#settings ?? (await this.api.settings.get());
+    if (panelSeen(s.ui, panel)) return;
+    this.#settingsChanged(await this.api.settings.set({ ui: showPanel(s.ui, panel) }));
   }
 
   async toggleGitMarks(): Promise<void> {

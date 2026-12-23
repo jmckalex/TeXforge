@@ -19,9 +19,10 @@ import { AI_ADDRESS_MAX, AI_MODEL_MAX, defaultUserSettings, sanitizeUserSettings
 
 /**
  * Settings the form leaves out: changed elsewhere (the colour theme in the Themes part, the AI
- * side bar's model in the AI Side Bar part), or read by nothing yet.
+ * side bar's model in the AI Side Bar part, the panels' places by moving the panels), or read by
+ * nothing yet.
  */
-export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme', ...AI_PART_FIELDS.map((f) => `ai.${f}`)]);
+export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme', 'ui.panelPlaces', ...AI_PART_FIELDS.map((f) => `ai.${f}`)]);
 
 /** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
 const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [

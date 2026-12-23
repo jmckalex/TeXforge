@@ -1,6 +1,7 @@
 # 24 — The AI side bar
 
-A side bar on the right of the window. It knows the file on screen, the cursor and the selection,
+A panel of a side bar, on the right of the window unless it is moved (docs/11 §5 "Panels"). It
+knows the file on screen, the cursor and the selection,
 answers questions about the project, and edits its files. Two kinds of model answer: a server that
 speaks OpenAI's API (first oMLX on this Mac), or the Claude Code program installed on this
 computer. A switch makes the model follow APA Style, 7th edition. The user's page is the help's
@@ -446,10 +447,15 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
 ## 7. In the window
 
 - **View → AI Side Bar** (⌃⇧⌘I on a Mac, since ⌃⌘I is Insert → `\item`; Ctrl+Alt+Shift+I
-  elsewhere), checked while open, off without a project. Opening it puts the cursor in its input.
-- The bar stands right of the column, made at its first opening. Its left edge is dragged (arrow
-  keys move it by 10; a double click gives 340 back); it is 240 to 700 px and never more than half
-  the window. `ui.aiBar` and `ui.aiBarWidth` in `settings.json`.
+  elsewhere), checked while the bar is seen, off without a project. It switches the bar on and
+  brings it to the front with the cursor in its input, or, when it is in front, switches it off.
+- The bar is the AI panel of a side bar, made at its first showing: on the right at first, with
+  its own tab, and moved like any panel (docs/11 §5 "Panels"); moving it keeps the conversation,
+  a running answer, the input's text and the place in the conversation, and closes an open model
+  menu. Its side bar's edge is dragged (arrow keys move it by 10; a double click gives the usual
+  width back); the right side bar is 240 to 700 px (`ui.aiBarWidth`), a left one with the AI
+  panel at least 240 px, never more than half the window. `ui.aiBar` in `settings.json` says
+  whether it is on.
 - The model menu lists the server's models (loaded ones first) under "Model server" and Claude
   Code's under "Runs the Claude Code program", its own choice as "Claude Code’s choice", each with
   its version once the program has listed them (§5); the rows there are filled anew, so that

@@ -102,6 +102,7 @@ const api: TexforgeApi = {
     shownTextSize: (px) => ipcRenderer.send(SEND.windowTextSize, px),
     changeWidth: (dx) => ipcRenderer.invoke(INVOKE.windowChangeWidth, dx),
     editorMenu: (target) => ipcRenderer.invoke(INVOKE.editorMenu, target),
+    panelMenu: (target) => ipcRenderer.invoke(INVOKE.panelMenu, target),
   },
   commands: {
     run: (id) => ipcRenderer.invoke(COMMANDS_INVOKE.run, id),

@@ -732,7 +732,7 @@ function propertiesInUse(): Set<string> {
 }
 
 /** Properties that hold no colour, and the typeset pages' own (`--page-…`), which a theme leaves alone. */
-const NOT_THEMED = /^--(?:ui|mono|math|tf-mono|tf-column|tf-column-width|tf-hang|tree-pad|tree-indent|tree-depth|page-[a-z-]+)$/;
+const NOT_THEMED = /^--(?:ui|mono|math|ai-height|tf-mono|tf-column|tf-column-width|tf-hang|tree-pad|tree-indent|tree-depth|page-[a-z-]+)$/;
 
 /** A colour written out. */
 const LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\((?!\s*from\b)|(?<![\w-])(?:white|black|silver|gray|grey|red|orange|yellow|green|cyan|blue|purple|magenta)(?![\w-])/i;
