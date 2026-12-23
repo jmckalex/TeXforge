@@ -1,0 +1,482 @@
+/**
+ * The AI side bar's part of the editor (ai-place.ts; pane.ts `applyEdit`, `holdPlace`,
+ * `heldPlace`), on the real pane. Node has no document, so the view is stood in for: it holds the
+ * state and hands transactions to the pane as CodeMirror's does, which is where the pane does its
+ * work. What the session is sent is checked as the gates check it (gates.test.ts): each change,
+ * at the next version, applied to the bytes it has gives the bytes of the editor's text.
+ */
+
+import { redo, undo } from '@codemirror/commands';
+import type { StateCommand } from '@codemirror/state';
+import type { FilesChanged, View } from '@texforge/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { applyByteEdits } from '../src/adapter.ts';
+import { AI_PLACES, AI_TINT_MS, aiTintedLines } from '../src/ai-place.ts';
+import { encodeText, type TextFormat } from '../src/bytes.ts';
+import { TexEditorPane, type FileRead } from '../src/pane.ts';
+
+vi.mock('@codemirror/view', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@codemirror/view')>();
+  type State = import('@codemirror/state').EditorState;
+  type Tr = import('@codemirror/state').Transaction;
+  type Spec = import('@codemirror/state').TransactionSpec;
+  function FakeView(config: { state: State; dispatchTransactions(trs: readonly Tr[], view: unknown): void }) {
+    const part = () => ({ dataset: {}, setAttribute() {} });
+    const view = {
+      state: config.state,
+      contentDOM: part(),
+      dom: part(),
+      scrollDOM: { getBoundingClientRect: () => ({ top: 0 }) },
+      documentTop: 0,
+      root: { activeElement: null },
+      update(trs: readonly Tr[]) {
+        view.state = trs.at(-1)?.state ?? view.state;
+      },
+      setState(state: State) {
+        view.state = state;
+      },
+      dispatch(...specs: Array<Tr | Spec>) {
+        const made = specs.length === 1 && 'startState' in specs[0]! ? [specs[0] as Tr] : [view.state.update(...(specs as Spec[]))];
+        config.dispatchTransactions(made, view);
+      },
+      lineBlockAtHeight: () => ({ from: 0, top: 0 }),
+      scrollSnapshot: () => actual.EditorView.scrollIntoView(0),
+      focus() {},
+      destroy() {},
+    };
+    return view;
+  }
+  // the facets and effects that are EditorView's own (theme, decorations, scrollIntoView …)
+  Object.setPrototypeOf(FakeView, actual.EditorView);
+  return { ...actual, EditorView: FakeView };
+});
+
+/** An element with as much of the DOM as the pane's header and tabs use. */
+function element(): HTMLElement {
+  const doc = { createElement: () => element(), activeElement: null, defaultView: null };
+  return {
+    ownerDocument: doc, className: '', textContent: '', title: '', hidden: false, value: '', tabIndex: 0, id: '', label: '', dataset: {},
+    offsetLeft: 0, offsetWidth: 0, scrollLeft: 0, scrollWidth: 0, clientWidth: 0,
+    append() {}, replaceChildren() {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, contains: () => false, focus() {}, remove() {},
+    attachShadow: () => element(),
+  } as unknown as HTMLElement;
+}
+
+const UTF8: TextFormat = { encoding: 'utf-8', bom: false, eol: '\n', mixedEol: false };
+const read = (path: string, text: string): FileRead => ({ path, text, format: UTF8, stamp: { mtimeMs: 1, size: text.length }, roundTrips: true });
+
+/** A pane as the window has it, and the session it sends to. */
+class Window {
+  readonly pane: TexEditorPane;
+  /** The bytes the session has of each file, and their version. */
+  readonly files = new Map<string, { bytes: Uint8Array; version: number }>();
+  sent = 0;
+  changed = 0;
+
+  constructor(files: Record<string, string>, mounted = true) {
+    this.pane = new TexEditorPane({ send: (m) => this.#receive(m), changed: () => this.changed++ });
+    if (mounted) this.pane.mount(element());
+    for (const [path, text] of Object.entries(files)) {
+      this.files.set(path, { bytes: encodeText(text, UTF8), version: 0 });
+      this.pane.open(read(path, text), mounted);
+    }
+  }
+
+  #receive(m: FilesChanged | View): void {
+    if (m.type !== 'files') return;
+    for (const c of m.changes) {
+      this.sent++;
+      const had = this.files.get(c.file);
+      if (c.deleted) this.files.delete(c.file);
+      else if (c.text !== undefined) this.files.set(c.file, { bytes: c.text as Uint8Array, version: c.version });
+      else {
+        expect(c.version).toBe(had!.version + 1);
+        this.files.set(c.file, { bytes: applyByteEdits(had!.bytes, c.edits!), version: c.version });
+      }
+    }
+  }
+
+  text(file = 'main.tex'): string | null {
+    return this.pane.textOf(file);
+  }
+
+  /** The session has exactly the editor's text. */
+  inStep(file = 'main.tex'): void {
+    expect(new TextDecoder().decode(this.files.get(file)!.bytes)).toBe(this.text(file));
+  }
+
+  /** Replace `old` (which stands once) by `insert`, as the side bar does. */
+  replace(old: string, insert: string, file = 'main.tex') {
+    const from = this.text(file)!.indexOf(old);
+    return this.pane.applyEdit(file, { from, to: from + old.length, insert, expect: old });
+  }
+
+  insertAt(at: number, insert: string, file = 'main.tex') {
+    return this.pane.applyEdit(file, { from: at, to: at, insert, expect: '' });
+  }
+
+  select(anchor: number, head = anchor): void {
+    this.pane.view!.dispatch({ selection: { anchor, head }, userEvent: 'select' });
+  }
+
+  /** The user types over [from, to) of the file on screen. */
+  type(from: number, text: string, to = from): void {
+    this.pane.view!.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, userEvent: 'input.type' });
+  }
+
+  run(command: StateCommand): boolean {
+    const view = this.pane.view!;
+    return command({ state: view.state, dispatch: (tr) => view.dispatch(tr) });
+  }
+
+  /** The held place's text, with the file it is in. */
+  held(name: string): [string, string] | null {
+    const at = this.pane.heldPlace(name);
+    return at && [at.file, this.text(at.file)!.slice(at.from, at.to)];
+  }
+
+  tinted(): number[] {
+    return aiTintedLines(this.pane.view!.state);
+  }
+}
+
+const TEXT = 'one\ntwo\nthree\n';
+let windows: Window[] = [];
+const open = (files: Record<string, string> = { 'main.tex': TEXT }, mounted = true): Window => {
+  const w = new Window(files, mounted);
+  windows.push(w);
+  return w;
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  for (const w of windows) w.pane.dispose();
+  windows = [];
+  vi.useRealTimers();
+});
+
+describe('applyEdit', () => {
+  it('changes the text, sends it to the session as any change, and one undo gives back the exact text', () => {
+    const w = open();
+    const before = w.changed;
+    expect(w.replace('two', '2 and 2b')).toEqual({ fromLine: 2, toLine: 2 });
+    expect(w.text()).toBe('one\n2 and 2b\nthree\n');
+    expect(w.sent).toBe(1);
+    w.inStep();
+    expect(w.changed).toBeGreaterThan(before);
+    expect(w.pane.buffers()[0]).toMatchObject({ file: 'main.tex', dirty: true, version: 1 });
+
+    expect(w.run(undo)).toBe(true);
+    expect(w.text()).toBe(TEXT);
+    w.inStep();
+    expect(w.pane.buffers()[0]!.dirty).toBe(false);
+    expect(w.run(undo)).toBe(false);
+    w.run(redo);
+    expect(w.text()).toBe('one\n2 and 2b\nthree\n');
+    w.inStep();
+  });
+
+  it('makes each edit an undo step of its own, however close and quick they are', () => {
+    const w = open();
+    w.insertAt(3, 'A');
+    w.insertAt(4, 'B');
+    expect(w.text()).toBe('oneAB\ntwo\nthree\n');
+    w.run(undo);
+    expect(w.text()).toBe('oneA\ntwo\nthree\n');
+    w.run(undo);
+    expect(w.text()).toBe(TEXT);
+    w.inStep();
+  });
+
+  it('keeps what is typed between two edits, right beside them, a step of its own', () => {
+    // (a blank line, so that the hard wrap has nothing to join when something is typed)
+    const w = open({ 'main.tex': 'one\n\ntwo\n' });
+    w.insertAt(3, ' AI1');
+    w.type(7, 'x');
+    w.insertAt(8, ' AI2');
+    expect(w.text()).toBe('one AI1x AI2\n\ntwo\n');
+    w.run(undo);
+    expect(w.text()).toBe('one AI1x\n\ntwo\n');
+    w.run(undo);
+    expect(w.text()).toBe('one AI1\n\ntwo\n');
+    w.run(undo);
+    expect(w.text()).toBe('one\n\ntwo\n');
+    w.inStep();
+  });
+
+  it('changes a tab that is not on screen, whose undo is there when it is shown', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    expect(w.pane.active).toBe('other.tex');
+    expect(w.replace('three', '3')).toEqual({ fromLine: 3, toLine: 3 });
+    expect(w.pane.active).toBe('other.tex');
+    expect(w.text()).toBe('one\ntwo\n3\n');
+    w.inStep();
+    expect(w.text('other.tex')).toBe('other\n');
+    w.pane.show('main.tex');
+    w.run(undo);
+    expect(w.text()).toBe(TEXT);
+    w.inStep();
+  });
+
+  it('needs no view: a tab opened without being shown is changed and sent', () => {
+    const w = open({ 'main.tex': TEXT }, false);
+    expect(w.replace('one', '1')).toEqual({ fromLine: 1, toLine: 1 });
+    expect(w.text()).toBe('1\ntwo\nthree\n');
+    w.inStep();
+  });
+
+  it('answers null, and changes and sends nothing, for a text that no longer fits', () => {
+    const w = open();
+    w.type(0, 'typed ');
+    const sent = w.sent;
+    const now = w.text();
+    // what stood at 4..7 when the model looked has moved on
+    expect(w.pane.applyEdit('main.tex', { from: 4, to: 7, insert: '2', expect: 'two' })).toBeNull();
+    expect(w.pane.applyEdit('main.tex', { from: -1, to: 2, insert: 'x', expect: 'ty' })).toBeNull();
+    expect(w.pane.applyEdit('main.tex', { from: 3, to: 2, insert: 'x', expect: '' })).toBeNull();
+    expect(w.pane.applyEdit('main.tex', { from: 0, to: 999, insert: 'x', expect: now! })).toBeNull();
+    expect(w.pane.applyEdit('nowhere.tex', { from: 0, to: 0, insert: 'x', expect: '' })).toBeNull();
+    expect(w.text()).toBe(now);
+    expect(w.sent).toBe(sent);
+    expect(w.tinted()).toEqual([]);
+  });
+
+  it('is not typing: the hard wrap refills nothing', () => {
+    const long = 'a word that goes on and on well past the column of the wrap';
+    const w = open({ 'main.tex': 'short\n', 'twin.tex': 'short\n' });
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    // (typed, the same words are wrapped)
+    w.type(5, ` ${long}`);
+    expect(w.text('twin.tex')!.split('\n').length).toBeGreaterThan(3);
+    w.pane.show('main.tex');
+    w.insertAt(5, ` ${long}`);
+    expect(w.text()).toBe(`short ${long}\n`);
+    w.inStep();
+  });
+
+  it('gives back the lines the new text takes, with line ends as the editor has them', () => {
+    const w = open({ 'main.tex': 'a\nb\nc\n' });
+    expect(w.replace('b', 'x\ny\nz')).toEqual({ fromLine: 2, toLine: 4 });
+    expect(w.replace('y\n', '')).toEqual({ fromLine: 3, toLine: 3 });
+    // a new text that ends with a line break does not take the line after it
+    expect(w.replace('x\n', 'p\nq\n')).toEqual({ fromLine: 2, toLine: 3 });
+    expect(w.replace('q', 'r\r\ns\rt')).toEqual({ fromLine: 3, toLine: 5 });
+    expect(w.text()).toBe('a\np\nr\ns\nt\nz\nc\n');
+    w.inStep();
+  });
+
+  it('fills an empty file', () => {
+    const w = open({ 'main.tex': '' });
+    expect(w.insertAt(0, 'first\n')).toEqual({ fromLine: 1, toLine: 1 });
+    expect(w.text()).toBe('first\n');
+    w.inStep();
+  });
+});
+
+describe('held places', () => {
+  it('are the selection of the file on screen, and null with none', () => {
+    const w = open();
+    w.select(7, 4);
+    expect(w.pane.holdPlace('a')).toEqual({ file: 'main.tex', from: 4, to: 7 });
+    expect(w.held('a')).toEqual(['main.tex', 'two']);
+    expect(w.pane.heldPlace('never held')).toBeNull();
+
+    // no file, a file of the TeX installation on screen, no view
+    expect(open({}).pane.holdPlace('b')).toBeNull();
+    w.pane.openReadOnly({ key: '/texmf/article.cls', name: 'article.cls', shown: 'article.cls', text: 'x' });
+    expect(w.pane.holdPlace('c')).toBeNull();
+    expect(w.held('a')).toEqual(['main.tex', 'two']);
+    expect(open({ 'main.tex': TEXT }, false).pane.holdPlace('d')).toBeNull();
+  });
+
+  it('move with what is typed before them, behind them and over them', () => {
+    const w = open();
+    // (the typed text stays as typed: the refill has a test of its own below)
+    w.pane.setWrapMode('soft');
+    w.select(4, 7);
+    w.pane.holdPlace('two');
+    w.select(8);
+    w.pane.holdPlace('cursor');
+
+    w.type(0, 'zero\n');
+    expect(w.held('two')).toEqual(['main.tex', 'two']);
+    expect(w.pane.heldPlace('cursor')).toEqual({ file: 'main.tex', from: 13, to: 13 });
+    // at the ends of the selection: not taken into it
+    w.type(9, '<');
+    w.type(13, '>');
+    expect(w.held('two')).toEqual(['main.tex', 'two']);
+    // behind both
+    w.type(w.text()!.length, 'four\n');
+    expect(w.held('two')).toEqual(['main.tex', 'two']);
+    // the user goes on typing at the held cursor: it stays where it was
+    const at = w.pane.heldPlace('cursor')!.from;
+    w.type(at, 'more ');
+    expect(w.pane.heldPlace('cursor')).toEqual({ file: 'main.tex', from: at, to: at });
+    // over the selection: the place takes what stands there now
+    const two = w.pane.heldPlace('two')!;
+    w.type(two.from, 'TWO!', two.to);
+    expect(w.held('two')).toEqual(['main.tex', 'TWO!']);
+    // over more than the selection: an empty place behind it, not one that would replace it all
+    w.type(0, 'all new ', w.text()!.indexOf('!') + 3);
+    expect(w.pane.heldPlace('two')).toEqual({ file: 'main.tex', from: 8, to: 8 });
+    expect(w.pane.heldPlace('cursor')!.from).toBeGreaterThanOrEqual(8);
+    w.inStep();
+  });
+
+  it('keep to their text while the hard wrap refills the paragraph', () => {
+    const w = open({ 'main.tex': 'alpha beta gamma\ndelta epsilon\n' });
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    w.select(11, 16);
+    w.pane.holdPlace('turn');
+    w.type(5, ' and then some more words');
+    // (refilled: no line is longer than the column, and the word has moved down)
+    expect(Math.max(...w.text()!.split('\n').map((l) => l.length))).toBeLessThanOrEqual(20);
+    expect(w.held('turn')).toEqual(['main.tex', 'gamma']);
+    w.inStep();
+  });
+
+  it('after an insertion stand behind the new text, so that a second one follows the first', () => {
+    const w = open();
+    w.select(3);
+    w.pane.holdPlace('turn');
+    for (const text of [' first', ' second']) {
+      const at = w.pane.heldPlace('turn')!;
+      w.insertAt(at.from, text);
+    }
+    expect(w.text()).toBe('one first second\ntwo\nthree\n');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 16, to: 16 });
+  });
+
+  it('that were a selection stand behind what replaced it', () => {
+    const w = open();
+    w.select(4, 7);
+    w.pane.holdPlace('turn');
+    w.replace('two', 'deux');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8 });
+    w.insertAt(8, ' and more');
+    expect(w.text()).toBe('one\ndeux and more\nthree\n');
+    // one undo step each, and the place follows
+    w.run(undo);
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8 });
+  });
+
+  it('keep to their text through an edit of the side bar elsewhere, or inside them', () => {
+    const w = open();
+    w.select(4, 13);
+    w.pane.holdPlace('turn');
+    w.replace('one', 'first of all');
+    expect(w.held('turn')).toEqual(['main.tex', 'two\nthree']);
+    w.replace('two', '2');
+    expect(w.held('turn')).toEqual(['main.tex', '2\nthree']);
+  });
+
+  it('are carried along while another file is on screen, and kept by a renamed one', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    w.pane.show('main.tex');
+    w.select(4, 7);
+    w.pane.holdPlace('turn');
+    w.pane.show('other.tex');
+    w.insertAt(0, 'before\n');
+    w.type(0, 'typed in the other file ');
+    expect(w.held('turn')).toEqual(['main.tex', 'two']);
+    expect(w.pane.rename('main.tex', 'chapters/one.tex')).toBe(true);
+    expect(w.held('turn')).toEqual(['chapters/one.tex', 'two']);
+    w.replace('two', '2', 'chapters/one.tex');
+    expect(w.text('chapters/one.tex')).toBe('before\none\n2\nthree\n');
+    w.inStep('chapters/one.tex');
+  });
+
+  it('follow a file that changed on disk', () => {
+    const w = open();
+    w.select(8, 13);
+    w.pane.holdPlace('turn');
+    w.pane.reload(read('main.tex', 'zero\none\ntwo\nthree\n'));
+    expect(w.held('turn')).toEqual(['main.tex', 'three']);
+  });
+
+  it('are gone with a closed file, also when it is opened again', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    w.pane.show('main.tex');
+    w.pane.holdPlace('turn');
+    w.pane.close('main.tex');
+    expect(w.pane.heldPlace('turn')).toBeNull();
+    w.pane.open(read('main.tex', TEXT));
+    expect(w.pane.heldPlace('turn')).toBeNull();
+  });
+
+  it('are the eight newest, one to a name', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    for (let i = 0; i < AI_PLACES; i++) w.pane.holdPlace(`p${i}`);
+    expect(w.pane.heldPlace('p0')).not.toBeNull();
+    // the same name again, in another file: it moves, and pushes none out
+    w.pane.show('main.tex');
+    w.select(4, 7);
+    w.pane.holdPlace('p3');
+    expect(w.held('p3')).toEqual(['main.tex', 'two']);
+    expect(w.pane.heldPlace('p0')).not.toBeNull();
+    w.pane.holdPlace('new');
+    expect(w.pane.heldPlace('p0')).toBeNull();
+    for (const name of ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'new']) expect(w.pane.heldPlace(name), name).not.toBeNull();
+    w.pane.holdPlace('newer');
+    expect(w.pane.heldPlace('p1')).toBeNull();
+    expect(w.pane.heldPlace('p3')).not.toBeNull();
+    expect(w.pane.view!.state.doc.toString()).toBe(TEXT);
+  });
+});
+
+describe('the tint', () => {
+  it('marks the lines an edit changed, and goes after four seconds', () => {
+    const w = open({ 'main.tex': 'a\nb\nc\nd\n' });
+    w.replace('b\nc', 'B\nC\nC2');
+    expect(w.tinted()).toEqual([2, 3, 4]);
+    vi.advanceTimersByTime(AI_TINT_MS - 1);
+    expect(w.tinted()).toEqual([2, 3, 4]);
+    const sent = w.sent;
+    vi.advanceTimersByTime(1);
+    expect(w.tinted()).toEqual([]);
+    expect(w.sent).toBe(sent);
+    expect(AI_TINT_MS).toBe(4000);
+    // taking it away is no undo step: the next undo is the edit's
+    w.run(undo);
+    expect(w.text()).toBe('a\nb\nc\nd\n');
+  });
+
+  it('moves with the text, and each edit\'s goes in its own time', () => {
+    const w = open({ 'main.tex': 'a\nb\nc\n' });
+    w.replace('b', 'B');
+    vi.advanceTimersByTime(3000);
+    w.replace('c', 'C');
+    expect(w.tinted()).toEqual([2, 3]);
+    w.type(0, 'new\n');
+    expect(w.tinted()).toEqual([3, 4]);
+    vi.advanceTimersByTime(1000);
+    expect(w.tinted()).toEqual([4]);
+    vi.advanceTimersByTime(3000);
+    expect(w.tinted()).toEqual([]);
+  });
+
+  it('is on a tab that is not on screen too, and leaves a renamed one', () => {
+    const w = open({ 'main.tex': TEXT, 'other.tex': 'other\n' });
+    w.replace('two', '2');
+    expect(w.tinted()).toEqual([]);
+    w.pane.show('main.tex');
+    expect(w.tinted()).toEqual([2]);
+    w.pane.show('other.tex');
+    w.pane.rename('main.tex', 'renamed.tex');
+    vi.advanceTimersByTime(AI_TINT_MS);
+    w.pane.show('renamed.tex');
+    expect(w.tinted()).toEqual([]);
+  });
+
+  it('is nothing to take away from a closed file', () => {
+    const w = open();
+    w.replace('two', '2');
+    w.pane.close('main.tex');
+    w.pane.open(read('main.tex', TEXT));
+    expect(w.tinted()).toEqual([]);
+    expect(() => vi.advanceTimersByTime(AI_TINT_MS)).not.toThrow();
+  });
+});

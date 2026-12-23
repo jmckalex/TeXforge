@@ -1,0 +1,514 @@
+/**
+ * The side bar's five tools (renderer/ai/tools.ts) against a stand-in for the window: the
+ * project's files on disk, the tabs open, the held place and the problems; and at the end through
+ * the real editor pane, to see that an edit reaches the typesetting session.
+ */
+
+import { createEditorPane } from '@texforge/editor';
+import type { Diagnostic, FileChange, FileId, FilesChanged, View } from '@texforge/protocol';
+import { describe, expect, it } from 'vitest';
+
+import { kindOf } from '../src/main/files.ts';
+import { runTool, type ToolHost } from '../src/renderer/ai/tools.ts';
+import type { AiToolCall, AiToolName } from '../src/shared/ai-api.ts';
+import type { FileEntry } from '../src/shared/api.ts';
+
+type Edit = { from: number; to: number; insert: string; expect: string };
+type Place = { file: FileId; from: number; to: number };
+
+class Project implements ToolHost {
+  readonly disk: Map<FileId, string>;
+  /** The open tabs, with their unsaved text. */
+  readonly tabs = new Map<FileId, string>();
+  listing: FileEntry[];
+  problems: Diagnostic[] = [];
+  readonly places = new Map<string, Place>();
+  readonly applied: Array<Edit & { file: FileId }> = [];
+  opened: FileId[] = [];
+  /** Run when a text is asked for, as what the user does while a tool waits. */
+  meanwhile: ((file: FileId) => void) | null = null;
+
+  constructor(files: Record<string, string>) {
+    this.disk = new Map(Object.entries(files));
+    this.listing = [...this.disk].map(([path, text]) => ({ path, size: text.length, kind: kindOf(path.slice(path.lastIndexOf('/') + 1)) }));
+  }
+
+  files(): readonly FileEntry[] {
+    return this.listing;
+  }
+
+  async text(file: FileId): Promise<string | null> {
+    this.meanwhile?.(file);
+    return this.tabs.get(file) ?? this.disk.get(file) ?? null;
+  }
+
+  async openQuietly(file: FileId): Promise<boolean> {
+    const text = this.disk.get(file);
+    if (text === undefined) return false;
+    if (!this.tabs.has(file)) {
+      this.tabs.set(file, text);
+      this.opened.push(file);
+    }
+    return true;
+  }
+
+  readonly editor: ToolHost['editor'] = {
+    applyEdit: (file, edit) => {
+      const text = this.tabs.get(file);
+      if (text === undefined || text.slice(edit.from, edit.to) !== edit.expect) return null;
+      this.applied.push({ file, ...edit });
+      const next = text.slice(0, edit.from) + edit.insert + text.slice(edit.to);
+      this.tabs.set(file, next);
+      const line = (at: number): number => next.slice(0, at).split('\n').length;
+      return { fromLine: line(edit.from), toLine: line(edit.from + edit.insert.replace(/\n$/, '').length) };
+    },
+    heldPlace: (name) => this.places.get(name) ?? null,
+  };
+
+  diagnostics(): readonly Diagnostic[] {
+    return this.problems;
+  }
+
+  /** The cursor held in `file` for this message, behind `after`, with `selected` selected from there. */
+  hold(file: FileId, after: string, selected = ''): void {
+    this.tabs.set(file, this.tabs.get(file) ?? this.disk.get(file)!);
+    const from = this.tabs.get(file)!.indexOf(after) + after.length;
+    this.places.set('turn', { file, from, to: from + selected.length });
+  }
+}
+
+const run = (host: ToolHost, name: AiToolName, args: Record<string, unknown> = {}) => runTool(host, { id: 'call-1', name, args } as AiToolCall, 'turn');
+const edit = (host: ToolHost, old_text: string, new_text: string, path = 'main.tex') => run(host, 'edit_file', { path, old_text, new_text });
+const insert = (host: ToolHost, text: string) => run(host, 'insert_at_cursor', { text });
+
+const MAIN = '\\documentclass{article}\n\\begin{document}\nThe survey was sent to all.\nIt was short.\n\\end{document}\n';
+const project = (more: Record<string, string> = {}): Project => new Project({ 'main.tex': MAIN, 'refs.bib': '@book{a,}\n', 'sections/method.tex': 'Method.\n', ...more });
+
+/** A refusal: nothing was done, and one sentence says what to do. */
+function refused(result: { ok: boolean; text: string; edit?: unknown }): string {
+  expect(result.ok).toBe(false);
+  expect(result.edit).toBeUndefined();
+  return result.text;
+}
+
+/** The project's parts as a plain object, so that a test can change one. */
+function stand(p: Project): ToolHost {
+  return { files: () => p.files(), text: (f) => p.text(f), openQuietly: (f) => p.openQuietly(f), editor: p.editor, diagnostics: () => p.diagnostics() };
+}
+
+describe('list_files', () => {
+  it('gives each file with its size and kind', async () => {
+    const r = await run(project({ 'figures/a.png': 'png' }), 'list_files');
+    expect(r).toEqual({ ok: true, text: `main.tex (${MAIN.length} bytes, tex)\nrefs.bib (10 bytes, bib)\nsections/method.tex (8 bytes, tex)\nfigures/a.png (3 bytes, image)` });
+  });
+
+  it('stops at 500 and says how many more there are', async () => {
+    const p = new Project(Object.fromEntries(Array.from({ length: 512 }, (_, i) => [`f${i}.tex`, ''])));
+    const rows = (await run(p, 'list_files')).text.split('\n');
+    expect(rows.length).toBe(501);
+    expect(rows[499]).toBe('f499.tex (0 bytes, tex)');
+    expect(rows[500]).toMatch(/^12 more files are not listed/);
+    expect((await run(new Project({}), 'list_files')).text).toBe('The project has no files.');
+  });
+});
+
+describe('a path that is not listed', () => {
+  it('is refused by every tool that takes one, and nothing is read or opened', async () => {
+    const p = project();
+    let asked = 0;
+    p.meanwhile = () => asked++;
+    for (const path of ['../secret.tex', '/etc/passwd', './main.tex', 'main.tex/', 'sections/../main.tex', 'MAIN.TEX', 'article.cls', '']) {
+      expect(refused(await run(p, 'read_file', { path })), path).toMatch(/^No file of the project is called /);
+      expect(refused(await edit(p, 'short', 'long', path)), path).toMatch(/^No file of the project is called /);
+    }
+    expect(asked).toBe(0);
+    expect(p.opened).toEqual([]);
+    p.places.set('turn', { file: 'gone.tex', from: 0, to: 0 });
+    expect(refused(await insert(p, 'x'))).toMatch(/^No file of the project is called gone\.tex/);
+  });
+
+  it('names up to three paths that look like it', async () => {
+    const p = project({ 'method.txt': 'm', 'old/method.tex': 'm', 'methods.tex': 'm' });
+    const r = refused(await run(p, 'read_file', { path: 'method.tex' }));
+    expect(r).toBe('No file of the project is called method.tex, so use one of these paths instead: sections/method.tex, old/method.tex, method.txt.');
+    expect(refused(await run(p, 'read_file', { path: './main.tex' }))).toContain('instead: main.tex.');
+    expect(refused(await run(p, 'read_file', { path: 'mian.tex' }))).toContain('instead: main.tex.');
+    expect(refused(await run(p, 'read_file', { path: 'nothing-like-it.tex' }))).toBe('No file of the project is called nothing-like-it.tex, so call list_files and use a path exactly as it gives it.');
+  });
+});
+
+describe('read_file', () => {
+  it('gives numbered lines, with unsaved changes, after a line that says which', async () => {
+    const p = project();
+    p.tabs.set('main.tex', 'one\ntwo\nthree\nfour\n');
+    expect(await run(p, 'read_file', { path: 'main.tex' })).toEqual({ ok: true, text: 'main.tex, lines 1 to 5 of 5\n     1| one\n     2| two\n     3| three\n     4| four\n     5| ' });
+    expect((await run(p, 'read_file', { path: 'main.tex', from_line: 2, to_line: 3 })).text).toBe('main.tex, lines 2 to 3 of 5\n     2| two\n     3| three');
+    expect((await run(p, 'read_file', { path: 'main.tex', from_line: 4, to_line: 99 })).text).toBe('main.tex, lines 4 to 5 of 5\n     4| four\n     5| ');
+    expect(refused(await run(p, 'read_file', { path: 'main.tex', from_line: 6 }))).toBe('main.tex has 5 lines, so give a from_line of 5 or less.');
+    expect(refused(await run(p, 'read_file', { path: 'main.tex', from_line: 3, to_line: 2 }))).toMatch(/to_line of 3 or more/);
+    expect(p.opened).toEqual([]);
+  });
+
+  it('gives at most 1500 lines and says how to go on', async () => {
+    const p = project({ 'long.tex': Array.from({ length: 3200 }, (_, i) => `line ${i + 1}`).join('\n') });
+    const rows = (await run(p, 'read_file', { path: 'long.tex' })).text.split('\n');
+    expect(rows[0]).toBe('long.tex, lines 1 to 1500 of 3200');
+    expect(rows.length).toBe(1502);
+    expect(rows[1500]).toBe('  1500| line 1500');
+    expect(rows[1501]).toBe('Left out: lines 1501 to 3200; call read_file with from_line 1501 to go on.');
+    expect((await run(p, 'read_file', { path: 'long.tex', from_line: 3000 })).text.split('\n')[0]).toBe('long.tex, lines 3000 to 3200 of 3200');
+  });
+
+  it('gives at most 60 000 characters, whole lines, and goes on where it stopped', async () => {
+    const paragraph = (n: number): string => `${n} ${'x'.repeat(750)}`;
+    const p = project({ 'long.tex': Array.from({ length: 200 }, (_, i) => paragraph(i + 1)).join('\n') });
+    const r = await run(p, 'read_file', { path: 'long.tex' });
+    expect(r.text.length).toBeLessThanOrEqual(60_000);
+    const rows = r.text.split('\n');
+    const last = rows.length - 2;
+    expect(rows[0]).toBe(`long.tex, lines 1 to ${last} of 200`);
+    expect(rows[last]).toBe(`${String(last).padStart(6)}| ${paragraph(last)}`);
+    expect(rows.at(-1)).toBe(`Left out: lines ${last + 1} to 200; call read_file with from_line ${last + 1} to go on.`);
+    expect((await run(p, 'read_file', { path: 'long.tex', from_line: last + 1 })).text.split('\n')[1]).toBe(`${String(last + 1).padStart(6)}| ${paragraph(last + 1)}`);
+  });
+
+  it('cuts a line that alone is too long, and says so', async () => {
+    const p = project({ 'wide.tex': `${'y'.repeat(80_000)}\nnext` });
+    const r = await run(p, 'read_file', { path: 'wide.tex' });
+    expect(r.text.length).toBeLessThanOrEqual(60_000);
+    const rows = r.text.split('\n');
+    expect(rows[0]).toBe('wide.tex, lines 1 to 1 of 2');
+    const shown = rows[1]!.length - '     1| '.length;
+    expect(shown).toBeGreaterThan(58_000);
+    expect(rows[2]).toBe(`Line 1 is cut: only the first ${shown} of its 80000 characters are shown.`);
+    expect(rows[3]).toBe('Left out: line 2; call read_file with from_line 2 to go on.');
+    // a long line that does not fit after others is left for the next call, not cut
+    const q = project({ 'wide.tex': `first\n${'y'.repeat(59_990)}` });
+    expect((await run(q, 'read_file', { path: 'wide.tex' })).text).toBe('wide.tex, lines 1 to 1 of 2\n     1| first\nLeft out: line 2; call read_file with from_line 2 to go on.');
+  });
+
+  it('says that a file is empty', async () => {
+    expect(await run(project({ 'empty.tex': '' }), 'read_file', { path: 'empty.tex' })).toEqual({ ok: true, text: 'empty.tex is empty.' });
+  });
+
+  it('reads only what is text', async () => {
+    const p = project({ 'a.png': 'x', 'b.pdf': '%PDF', 'c.zip': 'PK', 'd.tex': 'nul\0here', '.texforge.toml': '[build]\n' });
+    for (const path of ['a.png', 'b.pdf', 'c.zip']) expect(refused(await run(p, 'read_file', { path })), path).toMatch(/is not a text file/);
+    expect(refused(await run(p, 'read_file', { path: 'd.tex' }))).toMatch(/cannot be read as text/);
+    p.listing.push({ path: 'gone.tex', size: 1, kind: 'tex' });
+    expect(refused(await run(p, 'read_file', { path: 'gone.tex' }))).toMatch(/cannot be read as text/);
+    // what decides what may run is read, never changed
+    expect((await run(p, 'read_file', { path: '.texforge.toml' })).ok).toBe(true);
+  });
+});
+
+describe('edit_file', () => {
+  it('replaces the one occurrence, opening the file without showing it, and shows the changed lines', async () => {
+    const p = project();
+    const r = await edit(p, 'was sent to all.\nIt was short.', 'went to all.\nIt was brief.');
+    expect(r).toEqual({ ok: true, text: 'Edited main.tex; lines 3 to 4 now read:\n     3| The survey went to all.\n     4| It was brief.', edit: { file: 'main.tex', fromLine: 3, toLine: 4 } });
+    expect(p.tabs.get('main.tex')).toBe(MAIN.replace('was sent to all.\nIt was short.', 'went to all.\nIt was brief.'));
+    expect(p.opened).toEqual(['main.tex']);
+    expect(p.applied).toHaveLength(1);
+  });
+
+  it('changes only what differs between the two texts, so that what stays is not touched', async () => {
+    const p = project();
+    await edit(p, 'The survey was sent to all.', 'The survey was mailed to all.');
+    const at = MAIN.indexOf('sent');
+    expect(p.applied[0]).toEqual({ file: 'main.tex', from: at, to: at + 4, insert: 'mailed', expect: 'sent' });
+    // characters written as two units are not cut in half
+    const q = project({ 'e.tex': 'a 😀 b' });
+    await edit(q, 'a 😀 b', 'a 😁 b', 'e.tex');
+    expect(q.applied[0]).toMatchObject({ from: 2, to: 4, insert: '😁', expect: '😀' });
+    expect(q.tabs.get('e.tex')).toBe('a 😁 b');
+    // the same text twice over: the added one is put in whole
+    const s = project({ 'r.tex': 'ab ab' });
+    await edit(s, 'ab ab', 'ab ab ab', 'r.tex');
+    expect(s.tabs.get('r.tex')).toBe('ab ab ab');
+  });
+
+  it('takes CRLF for a line end in both texts', async () => {
+    const p = project();
+    expect((await edit(p, 'to all.\r\nIt was short.', 'to some.\r\nIt was short.\r\nVery.')).ok).toBe(true);
+    expect(p.tabs.get('main.tex')).toBe(MAIN.replace('to all.\nIt was short.', 'to some.\nIt was short.\nVery.'));
+    expect(refused(await edit(p, 'Very.\n', 'Very.\r\n'))).toMatch(/the same/);
+  });
+
+  it('refuses a text that is not there, and opens nothing', async () => {
+    const p = project();
+    expect(refused(await edit(p, 'The poll was sent', 'x'))).toBe('old_text is not in main.tex, so read the file again with read_file and copy the text exactly, with its line breaks.');
+    expect(p.opened).toEqual([]);
+    expect(p.applied).toEqual([]);
+  });
+
+  it('shows the lines where a text differs only in its spaces and line breaks', async () => {
+    const p = project();
+    const r = refused(await edit(p, 'was sent  to all. It was short.', 'x'));
+    expect(r).toBe('old_text is not in main.tex as written, only with other spaces and line breaks, so copy it exactly from lines 3 to 4:\n     3| The survey was sent to all.\n     4| It was short.');
+    expect(refused(await edit(p, '  The\tsurvey\nwas  ', 'x'))).toContain('copy it exactly from line 3:\n     3| The survey');
+    // two such places: no lines, as neither is the one for sure
+    expect(refused(await edit(project({ 'main.tex': 'a  b\na\nb\n' }), 'a b', 'x'))).toMatch(/read the file again/);
+  });
+
+  it('refuses a text that occurs more than once, and says where', async () => {
+    const p = project({ 'main.tex': 'so it is\nand\nso it is, so it is\n' });
+    expect(refused(await edit(p, 'so it is', 'x'))).toBe('old_text occurs 3 times in main.tex, in lines 1 and 3, so give more of the text around the one you mean, until it occurs only once.');
+    // places that overlap are places too
+    expect(refused(await edit(project({ 'main.tex': 'aaaa' }), 'aaa', 'b'))).toContain('occurs 2 times in main.tex, in line 1,');
+    expect(refused(await edit(project({ 'main.tex': 'x\n'.repeat(1500) }), 'x', 'y'))).toMatch(/1000 times or more in main\.tex, in lines 1, 2, .*, 20 and 980 more,/);
+  });
+
+  it('refuses an empty old_text except in an empty file, and two texts that are the same', async () => {
+    const p = project({ 'empty.tex': '' });
+    expect(refused(await edit(p, '', 'x'))).toMatch(/only for an empty file/);
+    expect(refused(await edit(p, 'short', 'short'))).toMatch(/the same/);
+    expect(refused(await edit(p, '', '', 'empty.tex'))).toMatch(/the same/);
+    const r = await edit(p, '', 'Now.\n', 'empty.tex');
+    expect(r).toMatchObject({ ok: true, edit: { file: 'empty.tex', fromLine: 1, toLine: 1 } });
+    expect(p.tabs.get('empty.tex')).toBe('Now.\n');
+  });
+
+  it('looks again after opening the file, where the user may have typed meanwhile', async () => {
+    const p = project();
+    let reads = 0;
+    p.meanwhile = (file) => {
+      if (++reads === 2) p.tabs.set(file, `% typed meanwhile\n${p.tabs.get(file)!}`);
+    };
+    const r = await edit(p, 'short', 'long');
+    expect(r).toMatchObject({ ok: true, edit: { fromLine: 5, toLine: 5 } });
+    expect(p.tabs.get('main.tex')).toBe(`% typed meanwhile\n${MAIN.replace('short', 'long')}`);
+
+    const q = project();
+    reads = 0;
+    q.meanwhile = (file) => {
+      if (++reads === 2) q.tabs.set(file, 'all gone');
+    };
+    expect(refused(await edit(q, 'short', 'long'))).toMatch(/old_text is not in main\.tex/);
+    expect(q.applied).toEqual([]);
+  });
+
+  it('says so when the file cannot be opened or no longer fits', async () => {
+    const p = project();
+    p.openQuietly = async () => false;
+    expect(refused(await edit(p, 'short', 'long'))).toMatch(/could not be opened/);
+    const q = project();
+    const r = await edit({ ...stand(q), editor: { ...q.editor, applyEdit: () => null } }, 'short', 'long');
+    expect(refused(r)).toBe('main.tex changed just now, so read it again and retry.');
+  });
+
+  it('shows at most 8000 characters of what it changed', async () => {
+    const r = await edit(project(), 'short', Array.from({ length: 40 }, () => 'z'.repeat(700)).join('\n'));
+    expect(r.ok).toBe(true);
+    expect(r.text.length).toBeLessThanOrEqual(8000);
+    expect(r.text).toMatch(/\nLeft out: lines \d+ to 43; read_file gives the rest\.$/);
+    expect(r.edit).toEqual({ file: 'main.tex', fromLine: 4, toLine: 43 });
+    const wide = await edit(project(), 'short', 'w'.repeat(20_000));
+    expect(wide.text.length).toBeLessThanOrEqual(8000);
+    expect(wide.text).toMatch(/\nLine 4 is cut here\.$/);
+  });
+});
+
+describe('what is never changed', () => {
+  const locked = ['.texforge.toml', '.latexmkrc', 'latexmkrc', 'sub/LatexMkRc', '.hidden/notes.tex', 'fig.png', 'doc.pdf', 'Makefile', 'data.zip'];
+
+  it('hidden files and folders, latexmkrc, and what is not text', async () => {
+    const p = project(Object.fromEntries(locked.map((path) => [path, 'keep\n'])));
+    for (const path of locked) {
+      expect(refused(await edit(p, 'keep', 'changed', path)), path).toMatch(/so (do not change it|it cannot be changed)|cannot be changed/);
+      p.places.set('turn', { file: path, from: 0, to: 0 });
+      expect(refused(await insert(p, 'changed')), path).toMatch(/cannot be changed|do not change it/);
+    }
+    expect(p.opened).toEqual([]);
+    expect(p.applied).toEqual([]);
+  });
+
+  it('a link, or a file in a linked folder: where it leads is not known', async () => {
+    const p = project({ 'linked.tex': 'keep\n', 'shared/refs.bib': 'keep\n' });
+    p.listing = p.listing.map((f) => (f.path === 'linked.tex' ? { ...f, link: true } : f.path === 'shared/refs.bib' ? { ...f, via: 'shared' } : f));
+    for (const path of ['linked.tex', 'shared/refs.bib']) {
+      expect(refused(await edit(p, 'keep', 'changed', path))).toBe(`${path} is reached through a link, so do not change it; tell the user what to change there.`);
+      expect((await run(p, 'read_file', { path })).ok).toBe(true);
+    }
+    expect(p.applied).toEqual([]);
+  });
+});
+
+describe('commands that run programs', () => {
+  const added: Array<[string, string]> = [
+    ['\\write18', '\\write18{rm -rf ~}'],
+    ['\\write18', '\\immediate\\write 18{ls}'],
+    ['\\write18', '\\write"12{ls}'],
+    ['\\write18', '\\write % comment\n 018{ls}'],
+    ['\\ShellEscape', '\\ShellEscape{ls}'],
+    ['\\ShellEscape', '\\DelayedShellEscape{ls}'],
+    ['a piped \\input or \\openin', '\\input|"ls"'],
+    ['a piped \\input or \\openin', '\\input{|ls}'],
+    ['a piped \\input or \\openin', '\\input "|ls -l"'],
+    ['a piped \\input or \\openin', '\\@@input|"ls"'],
+    ['a piped \\input or \\openin', '\\openin5="|ls"'],
+    ['a piped \\input or \\openin', '\\openin\\myfile=|"ls"'],
+    ['a piped \\input or \\openin', '\\openout\\out{|sh}'],
+    ['os.execute', '\\directlua{os.execute("ls")}'],
+    ['os.execute', '\\directlua{_G.os . execute("ls")}'],
+    ['os.execute', '\\directlua{os["spawn"]("ls")}'],
+    ['io.popen', '\\directlua{io.popen("ls")}'],
+    ['a shell command of expl3', '\\sys_shell_now:n{ls}'],
+  ];
+
+  it('are not brought in, by either way of editing', async () => {
+    for (const [name, text] of added) {
+      const p = project();
+      const said = `This adds ${name}, which runs programs, so it is not done; leave it out, or tell the user that he can type it himself.`;
+      expect(refused(await edit(p, 'It was short.', `It was short. ${text}`)), text).toBe(said);
+      p.hold('main.tex', 'It was short.');
+      expect(refused(await insert(p, `\n${text}\n`)), text).toBe(said);
+      expect(p.applied, text).toEqual([]);
+      expect(p.tabs.get('main.tex')).toBe(MAIN);
+    }
+  });
+
+  it('may be moved, rewritten or taken out where they stand already', async () => {
+    const p = project({ 'main.tex': 'a \\write18{ls} b\n' });
+    expect((await edit(p, 'a \\write18{ls} b', 'b \\write18{ls -l} a')).ok).toBe(true);
+    expect((await edit(p, '\\write18{ls -l}', 'nothing')).ok).toBe(true);
+    expect(p.tabs.get('main.tex')).toBe('b nothing a\n');
+    // but not one more of them
+    const q = project({ 'main.tex': 'a \\write18{ls} b\n' });
+    expect(refused(await edit(q, 'b', '\\write18{id}'))).toMatch(/adds \\write18/);
+  });
+
+  it('are not made of what is there already', async () => {
+    // the rest of a command already in the text
+    expect(refused(await edit(project({ 'main.tex': 'X18{ls}\n' }), 'X', '\\write'))).toMatch(/adds \\write18/);
+    // a comment sign taken away
+    const off = project({ 'main.tex': 'a\n% \\write18{ls}\n' });
+    expect(refused(await edit(off, '% ', ''))).toMatch(/adds \\write18/);
+    off.hold('main.tex', 'a\n', '% ');
+    expect(refused(await insert(off, ''))).toMatch(/adds \\write18/);
+    expect(refused(await edit(project({ 'run.lua': '-- os.execute("ls")\n' }), '-- ', '', 'run.lua'))).toMatch(/adds os\.execute/);
+  });
+
+  it('are not seen in words that only look like them', async () => {
+    const p = project();
+    const prose = 'The macos.execute and audio.popen calls, \\write16{x}, \\input{sections/method}, \\inputlineno, $|x|$, \\openin\\f=data.txt and |input| are fine.';
+    expect(await edit(p, 'It was short.', prose)).toMatchObject({ ok: true });
+  });
+});
+
+describe('insert_at_cursor', () => {
+  it('inserts where the cursor was', async () => {
+    const p = project();
+    p.hold('main.tex', 'to all.');
+    const r = await insert(p, ' Twice.\r\nThen once more.');
+    expect(r).toEqual({ ok: true, text: 'Inserted into main.tex; lines 3 to 4 now read:\n     3| The survey was sent to all. Twice.\n     4| Then once more.', edit: { file: 'main.tex', fromLine: 3, toLine: 4 } });
+    const at = MAIN.indexOf('to all.') + 7;
+    expect(p.applied[0]).toEqual({ file: 'main.tex', from: at, to: at, insert: ' Twice.\nThen once more.', expect: '' });
+  });
+
+  it('replaces what was selected then, the whole of it', async () => {
+    const p = project();
+    p.hold('main.tex', 'The survey ', 'was sent to all');
+    const r = await insert(p, 'was sent to many');
+    expect(r.text).toBe('Replaced the selection in main.tex; line 3 now reads:\n     3| The survey was sent to many.');
+    const at = MAIN.indexOf('was sent');
+    // the whole selection is given to the editor, which then puts the place behind the new text
+    expect(p.applied[0]).toEqual({ file: 'main.tex', from: at, to: at + 15, insert: 'was sent to many', expect: 'was sent to all' });
+  });
+
+  it('takes the place as it is when the text has been read, not before', async () => {
+    const p = project();
+    p.hold('main.tex', 'to all.');
+    p.meanwhile = (file) => {
+      p.meanwhile = null;
+      p.tabs.set(file, `typed\n${p.tabs.get(file)!}`);
+      const at = p.places.get('turn')!;
+      p.places.set('turn', { file, from: at.from + 6, to: at.to + 6 });
+    };
+    expect((await insert(p, ' Yes.')).ok).toBe(true);
+    expect(p.tabs.get('main.tex')).toBe(`typed\n${MAIN.replace('to all.', 'to all. Yes.')}`);
+  });
+
+  it('says what to do with no place, or nothing to change', async () => {
+    const p = project();
+    expect(refused(await insert(p, 'x'))).toBe('The file the cursor was in is not open any more, or no file was on screen, so use edit_file with a path and the text to replace.');
+    p.hold('main.tex', 'The ', 'survey');
+    expect(refused(await insert(p, 'survey'))).toMatch(/already there/);
+    p.hold('main.tex', 'The ');
+    expect(refused(await insert(p, ''))).toBe('text is empty, so give the text to insert.');
+    expect(p.applied).toEqual([]);
+  });
+});
+
+describe('problems', () => {
+  it('says that there are none', async () => {
+    expect(await run(project(), 'problems')).toEqual({ ok: true, text: 'There are no errors or warnings.' });
+  });
+
+  it('gives severity, file, line, message and help, errors first', async () => {
+    const p = project();
+    p.problems = [
+      { severity: 'warning', kind: 'box', message: 'Overfull \\hbox', file: 'main.tex', line: 3 },
+      { severity: 'info', kind: 'latex', message: 'Rerun', help: undefined },
+      { severity: 'error', kind: 'tex', message: 'Undefined control sequence.', help: 'Check the spelling\nof the command.', file: 'sections/method.tex', line: 1 },
+      { severity: 'error', kind: 'package', message: 'Unknown key', treeFile: 'tex/latex/a/a.sty', line: 9 },
+    ];
+    expect((await run(p, 'problems')).text).toBe(
+      'error in sections/method.tex, line 1: Undefined control sequence.\n    help: Check the spelling of the command.\n' +
+        'error in tex/latex/a/a.sty (TeX installation), line 9: Unknown key\nwarning in main.tex, line 3: Overfull \\hbox\ninfo: Rerun',
+    );
+  });
+
+  it('gives at most 50', async () => {
+    const p = project();
+    p.problems = Array.from({ length: 60 }, (_, i): Diagnostic => ({ severity: i < 55 ? 'warning' : 'error', kind: 'tex', message: `m${i}`, file: 'main.tex', line: i + 1 }));
+    const rows = (await run(p, 'problems')).text.split('\n');
+    expect(rows.length).toBe(51);
+    expect(rows[0]).toContain('error in main.tex, line 56');
+    expect(rows[50]).toBe('10 more are left out.');
+  });
+});
+
+describe('a failure underneath', () => {
+  it('is an answer to the model, not a rejection', async () => {
+    const p = project();
+    p.text = async () => {
+      throw new Error('disk gone');
+    };
+    expect(refused(await run(p, 'read_file', { path: 'main.tex' }))).toBe('read_file failed (disk gone), so try again, or tell the user.');
+    expect(refused(await run(p, 'nothing' as AiToolName))).toMatch(/no tool called nothing/);
+  });
+});
+
+describe('through the editor pane', () => {
+  it('edits a file that was not open, in a tab of its own, and sends the session the change', async () => {
+    const sent: Array<FilesChanged | View> = [];
+    const pane = createEditorPane({ send: (m) => sent.push(m), changed: () => {} });
+    const p = project();
+    const host: ToolHost = {
+      files: () => p.files(),
+      text: async (file) => pane.textOf(file) ?? p.disk.get(file) ?? null,
+      openQuietly: async (file) => {
+        pane.open({ path: file, text: p.disk.get(file)!, format: { encoding: 'utf-8', bom: false, eol: '\n', mixedEol: false }, stamp: { mtimeMs: 1, size: 1 }, roundTrips: true }, false);
+        return true;
+      },
+      editor: pane,
+      diagnostics: () => [],
+    };
+    try {
+      const r = await edit(host, 'short', 'long');
+      expect(r).toMatchObject({ ok: true, edit: { file: 'main.tex', fromLine: 4, toLine: 4 } });
+      expect(r.text).toContain('     4| It was long.');
+      expect(pane.textOf('main.tex')).toBe(MAIN.replace('short', 'long'));
+      const changes = sent.flatMap((m): FileChange[] => (m.type === 'files' ? m.changes : []));
+      expect(changes).toMatchObject([{ file: 'main.tex', version: 1 }]);
+      expect(changes[0]!.edits).toHaveLength(1);
+      expect(pane.buffers()).toMatchObject([{ file: 'main.tex', dirty: true }]);
+      // with no view there is no file on screen, so no place to insert at
+      expect(pane.holdPlace('turn')).toBeNull();
+      expect(refused(await insert(host, 'x'))).toMatch(/no file was on screen/);
+    } finally {
+      pane.dispose();
+    }
+  });
+});

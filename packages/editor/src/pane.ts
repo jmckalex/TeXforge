@@ -48,6 +48,7 @@ import { BIB_FILE } from './key-sites.ts';
 import { citationsOf, citedMarks } from './bib/marks.ts';
 import { BibWatch } from './bib/watch.ts';
 import { LINTED_FILE, LintWatch } from './lint/watch.ts';
+import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiLines, aiPlaceIn, aiSupport, dropAiPlace, holdAiPlace, tintAiLines, untintAiLines } from './ai-place.ts';
 import type { LintWarning } from './lint/chktex.ts';
 import type { BibProblem } from './bib/check.ts';
 import type { QuickFix } from './fixes/plan.ts';
@@ -404,6 +405,11 @@ export class TexEditorPane {
   #order: string[] = [];
   #roEl: HTMLElement | null = null;
   #wrapBox: HTMLElement | null = null;
+  /** The names of the places held for the AI side bar, oldest first (ai-place.ts). */
+  #aiPlaces: string[] = [];
+  /** Numbers the tints of the side bar's edits, and the timers that take them away. */
+  #aiTints = 0;
+  readonly #aiTimers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(host: EditorHost, api?: PaneApi) {
     this.#host = host;
@@ -1146,6 +1152,74 @@ export class TexEditorPane {
     return true;
   }
 
+  // ---------------------------------------------------------------- the AI side bar (docs/24-ai-side-bar.md, ai-place.ts)
+
+  /**
+   * The side bar's change of an open file, on screen or not: one undo step of that file, sent to
+   * the session like any edit, with a user event that is not typing (the hard wrap refills
+   * nothing). `expect` is the text at from..to now. The lines the new text takes, which are
+   * tinted for a while; null if the file is not open or its text there is not `expect`.
+   */
+  applyEdit(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e) return null;
+    const { from, to, expect } = edit;
+    if (from < 0 || from > to || to > e.state.doc.length || e.state.doc.sliceString(from, to) !== expect) return null;
+    // the editor's line ends, so that the new text is as long as it says
+    const insert = edit.insert.replace(/\r\n?/g, '\n');
+    const tint = ++this.#aiTints;
+    this.#apply(file, e, {
+      changes: { from, to, insert },
+      effects: tintAiLines.of({ id: tint, from, to: from + insert.length }),
+      annotations: [Transaction.userEvent.of(AI_EVENT), isolateHistory.of('full')],
+    });
+    const doc = e.state.doc;
+    // (clamped: another extension of the state may add its own changes to a transaction)
+    const lines = aiLines(doc, Math.min(from, doc.length), Math.min(from + insert.length, doc.length));
+    const timer = setTimeout(() => {
+      this.#aiTimers.delete(timer);
+      // the tab the file is in now (it may have been renamed; a closed one is gone)
+      for (const [now, entry] of this.#entries) if (entry === e) this.dispatchTo(now, { effects: untintAiLines.of(tint) });
+    }, AI_TINT_MS);
+    this.#aiTimers.add(timer);
+    this.#render();
+    this.#host.changed();
+    return lines;
+  }
+
+  /**
+   * Remember the selection of the file on screen under `name`; edits of that file carry it along,
+   * while another is on screen too. The newest places are kept (`AI_PLACES`). Null with no
+   * project file on screen.
+   */
+  holdPlace(name: string): { file: FileId; from: number; to: number } | null {
+    this.#stash();
+    const file = this.#active;
+    const e = file === null ? undefined : this.#entries.get(file);
+    if (file === null || !e) return null;
+    const { from, to } = e.state.selection.main;
+    this.#aiPlaces = [...this.#aiPlaces.filter((n) => n !== name), name];
+    const old = this.#aiPlaces.splice(0, Math.max(0, this.#aiPlaces.length - AI_PLACES));
+    // the oldest go, and a name is held in one file only
+    for (const [other, entry] of this.#entries) {
+      const gone = (entry === e ? old : [...old, name]).filter((n) => aiPlaceIn(entry.state, n) !== null);
+      if (gone.length > 0) this.dispatchTo(other, { effects: gone.map((n) => dropAiPlace.of(n)) });
+    }
+    this.dispatchTo(file, { effects: holdAiPlace.of({ name, from, to }) });
+    return { file, from, to };
+  }
+
+  /** Where a held place is now; null if its file was closed (or newer places have taken its turn). */
+  heldPlace(name: string): { file: FileId; from: number; to: number } | null {
+    this.#stash();
+    for (const [file, e] of this.#entries) {
+      const at = aiPlaceIn(e.state, name);
+      if (at) return { file, from: at.from, to: at.to };
+    }
+    return null;
+  }
+
   /**
    * The session has version `version` of a file that is not open (the app sent it a new text):
    * when the file is opened, its buffer continues from there, so the next edit is newer.
@@ -1161,6 +1235,8 @@ export class TexEditorPane {
 
   dispose(): void {
     if (this.#viewTimer) clearTimeout(this.#viewTimer);
+    for (const t of this.#aiTimers) clearTimeout(t);
+    this.#aiTimers.clear();
     for (const u of this.#unsubscribe) u();
     this.#assist.dispose();
     this.#bib.dispose();
@@ -1461,6 +1537,8 @@ export class TexEditorPane {
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
       snippetsCompartment.of(snippetConfig.of(this.#snippets)),
+      // the AI side bar's held places and the tint of its edits
+      aiSupport(),
       BIB_FILE.test(file) ? citedMarks((f, line) => this.#host.openAt?.(f, line)) : [],
       this.#host.contextMenu ? editorContextMenu(() => this.#active, (target, place) => this.#host.contextMenu?.(target, place)) : [],
     ];

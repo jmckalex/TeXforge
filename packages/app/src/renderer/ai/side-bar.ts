@@ -1,0 +1,512 @@
+/**
+ * The AI side bar, on the right of the window (docs/24-ai-side-bar.md): the model's button and its
+ * menu, New Conversation, the conversation, the APA 7th switch and the input. What it shows and
+ * what a key does are decided in conversation.ts; here it is drawn, and clicks and keys are passed
+ * on. What a model writes is untrusted: it goes into text nodes only (markdown.ts reads it, and
+ * makes no HTML and no links).
+ */
+
+import type { AiApi, AiBackendId, AiContext, AiEvent, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import { append, clear, h } from '../dom.ts';
+import { Popover } from '../popover.ts';
+import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, lineRange, menuGroup, modelButton, ModelMenu, placeText, toolLine, type Exchange, type ToolPart } from './conversation.ts';
+import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
+import './ai.css';
+
+export interface AiSideBarDeps {
+  ai: AiApi;
+  onEvent(fn: (e: AiEvent) => void): () => void;
+  /** Where the cursor is, for the line above the input. Cheap. */
+  place(): { file: string | null; line: number; selection: { fromLine: number; toLine: number; words: number } | null };
+  /** Everything the model is told, read at the moment a message is sent. */
+  context(): AiContext;
+  /** Remember the cursor's place for this turn: insert_at_cursor goes there. Called just before a message is sent. */
+  hold(turn: string): void;
+  run(call: AiToolCall, turn: string): Promise<AiToolResult>;
+  reveal(file: string, fromLine: number, toLine: number): void;
+  /** The model in use, its name for the user, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
+  choice(): { backend: AiBackendId; model: string; label: string; where: string };
+  choose(c: { backend: AiBackendId; model: string }): void;
+  apa7(): boolean;
+  setApa7(on: boolean): void;
+  copy(text: string): void;
+  openSettings(): void;
+  focusEditor(): void;
+}
+
+/** How long a Copy button says Copied. */
+const COPIED_MS = 1500;
+
+/** An exchange on screen. */
+interface Drawn {
+  pieces: Piece[];
+  parts: HTMLElement;
+  thinking: HTMLElement;
+  end: HTMLElement;
+  endKey: string;
+}
+
+/** A piece of an answer on screen, and what it was drawn from. */
+interface Piece {
+  element: HTMLElement;
+  /** The answer's text, or the tool call's line. */
+  key: string;
+  blocks: Block[];
+}
+
+/** A button that, as on the toolbar, takes the focus from nothing when it is pressed. */
+function button(attrs: Parameters<typeof h>[1], ...children: Array<Node | string>): HTMLButtonElement {
+  const el = h('button', { type: 'button', ...attrs }, ...children);
+  el.addEventListener('pointerdown', (e) => e.preventDefault());
+  return el;
+}
+
+/** A row of the model menu: as the toolbar's (popover.ts), but choosing it need not close the menu. */
+function menuRow(testid: string, run: () => void, ...children: Array<Node | string | null>): HTMLElement {
+  const row = h('div', { class: 'tb-menu-row ai-menu-row', role: 'menuitem', tabindex: -1, 'data-testid': testid, onclick: run }, ...children);
+  row.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    run();
+  });
+  return row;
+}
+
+const inlineNodes = (nodes: Inline[]): Array<Node | string> =>
+  nodes.map((n) => {
+    if (n.kind === 'text') return n.text;
+    if (n.kind === 'code') return h('code', { class: 'ai-code-span' }, n.text);
+    return h(n.kind, {}, ...inlineNodes(n.children));
+  });
+
+/** A code block's language and code, also while they are still arriving: its button stays. */
+function fillCode(element: Element, { language, text }: { language: string; text: string }): void {
+  element.querySelector('.ai-code-language')!.textContent = language;
+  element.querySelector('code')!.textContent = text;
+}
+
+export class AiSideBar {
+  readonly element: HTMLElement;
+  readonly #deps: AiSideBarDeps;
+  readonly #conversation: Conversation;
+  readonly #models: ModelMenu;
+  readonly #popover = new Popover();
+  readonly #modelName = h('span', { class: 'ai-model-name' });
+  readonly #modelButton: HTMLButtonElement;
+  readonly #where = h('span');
+  readonly #whereLine: HTMLElement;
+  readonly #transcript: HTMLElement;
+  readonly #empty: HTMLElement;
+  readonly #emptyText = h('p');
+  readonly #emptySettings: HTMLButtonElement;
+  readonly #list = h('div');
+  readonly #place = h('span', { class: 'ai-place', 'data-testid': 'ai-place' });
+  readonly #apa7: HTMLButtonElement;
+  readonly #input: HTMLTextAreaElement;
+  readonly #send: HTMLButtonElement;
+  readonly #announcer = h('div', { class: 'ai-hidden', 'aria-live': 'polite', 'data-testid': 'ai-announcer' });
+  readonly #drawn = new Map<Exchange, Drawn>();
+  /** The exchanges to be drawn again at the next frame. */
+  readonly #changed = new Set<Exchange>();
+  readonly #resized: ResizeObserver;
+  readonly #unsubscribe: () => void;
+  #frame = 0;
+  /** The conversation is at its end, and stays there as it grows. */
+  #follow = true;
+  /** The model menu, while it is open. */
+  #menu: { element: HTMLElement; groups: Map<AiBackendId, HTMLElement> } | null = null;
+
+  constructor(deps: AiSideBarDeps) {
+    this.#deps = deps;
+    this.#conversation = new Conversation(deps, {
+      changed: (exchange) => this.#redraw(exchange),
+      cleared: () => this.#cleared(),
+      finished: (words) => this.#announce(words),
+    });
+    this.#models = new ModelMenu(deps.ai, (backend) => this.#drawGroup(backend));
+
+    this.#modelButton = button(
+      { class: 'ai-button ai-model', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-testid': 'ai-model', onclick: (e) => this.#openMenu((e as MouseEvent).detail === 0) },
+      this.#modelName,
+      h('span', { 'aria-hidden': 'true' }, '▾'),
+    );
+    const fresh = button({ class: 'ai-button', 'data-testid': 'ai-new', onclick: () => this.#newConversation() }, 'New Conversation');
+    this.#whereLine = h('div', { class: 'ai-where', 'data-testid': 'ai-where' }, h('span', { class: 'ai-hidden' }, 'Where your text goes: '), this.#where);
+    const head = h('div', { class: 'ai-head' }, h('div', { class: 'ai-head-row' }, this.#modelButton, fresh), this.#whereLine);
+
+    this.#emptySettings = button({ class: 'ai-button', 'data-testid': 'ai-empty-settings', onclick: () => deps.openSettings() }, 'Settings…');
+    this.#empty = h('div', { class: 'ai-empty', 'data-testid': 'ai-empty' }, this.#emptyText, this.#emptySettings);
+    this.#transcript = h('div', { class: 'ai-transcript', role: 'region', 'aria-label': 'Conversation', tabindex: 0, 'data-testid': 'ai-transcript' }, this.#empty, this.#list);
+    this.#transcript.addEventListener('scroll', () => (this.#follow = atEnd(this.#transcript)));
+
+    this.#apa7 = button(
+      { class: 'ai-switch', role: 'switch', title: 'Follow APA Style, 7th edition', 'data-testid': 'ai-apa7', onclick: () => this.#toggleApa7() },
+      h('span', { class: 'ai-switch-track', 'aria-hidden': 'true' }),
+      'APA 7th',
+    );
+    this.#input = h('textarea', { class: 'ai-input', rows: 1, 'aria-label': 'Message', placeholder: 'Ask or say what to change', 'data-testid': 'ai-input', oninput: () => this.#drawSend() });
+    this.#send = button({ class: 'ai-button ai-send', 'data-testid': 'ai-send', onclick: (e) => this.#sendOrStop(e as MouseEvent) });
+    const foot = h('div', { class: 'ai-foot' }, h('div', { class: 'ai-foot-row' }, this.#place, this.#apa7), h('div', { class: 'ai-compose' }, this.#input, this.#send));
+
+    this.element = h('aside', { class: 'ai-side-bar', 'aria-label': 'AI side bar', 'data-testid': 'ai-side-bar' }, head, this.#transcript, foot, this.#announcer, this.#popover.element);
+    this.element.addEventListener('keydown', (e) => this.#key(e));
+    this.#unsubscribe = deps.onEvent((event) => this.#conversation.receive(event));
+    // the input grows, or the window shrinks: the end stays in view
+    this.#resized = new ResizeObserver(() => this.#keepAtEnd());
+    this.#resized.observe(this.#transcript);
+    this.settingsChanged();
+    this.placeChanged();
+    this.#drawSend();
+  }
+
+  /** The cursor or the selection moved, or another file is on screen. */
+  placeChanged(): void {
+    const text = placeText(this.#deps.place());
+    if (this.#place.textContent === text) return;
+    this.#place.textContent = text;
+    this.#place.title = text;
+  }
+
+  /** The choice of model or the APA 7th switch changed elsewhere. */
+  settingsChanged(): void {
+    const choice = this.#deps.choice();
+    const { text, name } = modelButton(choice);
+    this.#modelName.textContent = text;
+    this.#modelButton.title = name;
+    this.#modelButton.setAttribute('aria-label', name);
+    this.#where.textContent = choice.where;
+    this.#whereLine.hidden = !choice.where;
+    this.#apa7.setAttribute('aria-checked', String(this.#deps.apa7()));
+    this.#emptyText.textContent = emptyText(hasModel(choice));
+    this.#emptySettings.hidden = hasModel(choice);
+    for (const backend of BACKENDS) this.#drawGroup(backend);
+  }
+
+  /** Another project is open: a running answer stops and a new conversation begins. */
+  projectChanged(): void {
+    this.#popover.close(false);
+    this.#conversation.reset();
+  }
+
+  focusInput(): void {
+    this.#input.focus();
+  }
+
+  dispose(): void {
+    this.#unsubscribe();
+    this.#popover.close(false);
+    this.#conversation.dispose();
+    cancelAnimationFrame(this.#frame);
+    this.#resized.disconnect();
+    this.element.remove();
+  }
+
+  // -------------------------------------------------------------- clicks and keys
+
+  #key(e: KeyboardEvent): void {
+    // a row of the menu has taken it
+    if (e.defaultPrevented) return;
+    const action = keyAction(e, { input: e.target === this.#input, running: this.#conversation.running });
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (action === 'send') this.#submit(true);
+    // (opened with the mouse, the menu leaves the keyboard outside it)
+    else if (this.#popover.isOpen) this.#popover.close(true);
+    else if (action === 'stop') this.#conversation.stop();
+    else this.#deps.focusEditor();
+  }
+
+  #sendOrStop(e: MouseEvent): void {
+    // the second click of a double click must not stop what the first one sent
+    if (e.detail > 1) return;
+    if (this.#conversation.running) this.#conversation.stop();
+    else this.#submit(e.detail === 0);
+  }
+
+  #submit(keyboard: boolean): void {
+    const sent = this.#conversation.send(this.#input.value);
+    if (sent === 'sent') {
+      this.#input.value = '';
+      this.#follow = true;
+      this.#popover.close(false);
+      this.#drawSend();
+    } else if (sent === 'no-model' && !this.#popover.isOpen) {
+      // the menu is where one is chosen
+      this.#openMenu(keyboard);
+    }
+  }
+
+  #retry(keyboard: boolean): void {
+    const sent = this.#conversation.retry();
+    if (sent === 'no-model') return this.#openMenu(keyboard);
+    this.#follow = true;
+    // the button goes
+    if (keyboard) this.#input.focus();
+  }
+
+  #newConversation(): void {
+    this.#conversation.reset();
+    this.#input.focus();
+  }
+
+  #toggleApa7(): void {
+    this.#deps.setApa7(!this.#deps.apa7());
+    this.settingsChanged();
+  }
+
+  #copy(label: HTMLElement, text: string): void {
+    this.#deps.copy(text);
+    const was = label.textContent;
+    if (was === 'Copied') return;
+    label.textContent = 'Copied';
+    setTimeout(() => (label.textContent = was), COPIED_MS);
+  }
+
+  // -------------------------------------------------------------- the model menu
+
+  #openMenu(keyboard: boolean): void {
+    if (this.#popover.anchor === this.#modelButton) return this.#popover.close(true);
+    const groups = new Map(BACKENDS.map((backend) => [backend, h('div', { class: 'ai-menu-group', role: 'group', 'data-testid': `ai-menu-${backend}` })]));
+    const settings = menuRow('ai-menu-settings', () => {
+      this.#popover.close(false);
+      this.#deps.openSettings();
+    }, 'Settings…');
+    const element = h('div', { class: 'ai-menu', role: 'menu', 'aria-label': 'Models', tabindex: -1, 'data-testid': 'ai-menu' }, ...groups.values(), settings);
+    // Tab leaves the menu, from the button that opened it
+    element.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') this.#popover.close(true);
+    });
+    this.#popover.open(this.#modelButton, element, {
+      label: 'Models',
+      keyboard,
+      onClose: () => {
+        this.#menu = null;
+        this.#models.close();
+      },
+    });
+    this.#menu = { element, groups };
+    // the menu holds the keyboard until there is a model to stand on
+    if (keyboard) element.focus();
+    this.#models.open();
+  }
+
+  #drawGroup(backend: AiBackendId): void {
+    const group = this.#menu?.groups.get(backend);
+    if (!this.#menu || !group) return;
+    const menu = this.#menu.element;
+    // the row with the keyboard may go: the menu holds it meanwhile
+    if (group.contains(document.activeElement)) menu.focus();
+    const choice = this.#deps.choice();
+    const view = menuGroup(backend, this.#models.state(backend), choice);
+    const rows = view.models.map((m) => {
+      const row = menuRow(
+        'ai-menu-model',
+        () => this.#choose(backend, m.id),
+        h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }, m.current ? '✓' : ''),
+        h('span', { class: 'ai-menu-label' }, m.label),
+        m.loaded ? h('span', { class: 'ai-menu-loaded' }, 'loaded') : null,
+      );
+      if (m.current) row.setAttribute('aria-current', 'true');
+      return row;
+    });
+    const note = view.note ? h('div', { class: 'ai-menu-note', id: `ai-menu-note-${backend}` }, view.note) : null;
+    const actions: HTMLElement[] = [];
+    const { command } = view;
+    if (command) {
+      const label = h('span', {}, 'Copy Command');
+      actions.push(menuRow('ai-menu-copy', () => this.#copy(label, command), label));
+    }
+    if (view.checkAgain) actions.push(menuRow('ai-menu-check', () => this.#models.check(backend), 'Check Again'));
+    // VoiceOver reads why with the row that does something about it
+    if (note) for (const row of actions) row.setAttribute('aria-describedby', note.id);
+    group.setAttribute('aria-label', view.where ? `${view.title}, ${view.where}` : view.title);
+    clear(group);
+    append(
+      group,
+      h('div', { class: 'ai-menu-title', 'aria-hidden': 'true' }, h('span', {}, view.title), view.where ? h('span', {}, view.where) : null),
+      note,
+      command ? h('code', { class: 'ai-command' }, command) : null,
+      ...actions,
+      ...rows,
+    );
+    // the keyboard goes to the model in use or, with none chosen, to the server's first
+    if (document.activeElement !== menu) return;
+    const current = rows.find((row) => row.hasAttribute('aria-current'));
+    (current ?? (backend === 'openai' && !hasModel(choice) ? rows[0] : undefined))?.focus();
+  }
+
+  #choose(backend: AiBackendId, model: string): void {
+    this.#popover.close(true);
+    this.#deps.choose({ backend, model });
+    this.settingsChanged();
+  }
+
+  // -------------------------------------------------------------- the conversation
+
+  /** Text arrives in many small pieces: it is drawn once a frame. */
+  #redraw(exchange: Exchange): void {
+    this.#changed.add(exchange);
+    this.#frame ||= requestAnimationFrame(() => {
+      this.#frame = 0;
+      for (const changed of this.#changed) this.#draw(changed);
+      this.#changed.clear();
+      this.#keepAtEnd();
+    });
+    this.#drawSend();
+  }
+
+  #cleared(): void {
+    this.#changed.clear();
+    this.#drawn.clear();
+    clear(this.#list);
+    clear(this.#announcer);
+    this.#empty.hidden = false;
+    this.#follow = true;
+    this.#drawSend();
+  }
+
+  #announce(words: string): void {
+    // a new element each time, so that the same words are heard again
+    clear(this.#announcer);
+    append(this.#announcer, h('p', {}, words));
+  }
+
+  #keepAtEnd(): void {
+    if (this.#follow) this.#transcript.scrollTop = this.#transcript.scrollHeight;
+  }
+
+  #drawSend(): void {
+    const running = this.#conversation.running;
+    const label = running ? 'Stop' : 'Send';
+    if (this.#send.textContent !== label) this.#send.textContent = label;
+    this.#send.title = running ? 'Stop the answer (Escape)' : 'Send (Return)';
+    // styles.css's look of a default button
+    this.#send.classList.toggle('primary', !running);
+    // not `disabled`, which would drop the focus
+    this.#send.setAttribute('aria-disabled', String(!running && !this.#input.value.trim()));
+  }
+
+  #add(exchange: Exchange): Drawn {
+    // Try Again is under the last answer only
+    for (const [earlier, shown] of this.#drawn) this.#drawEnd(shown, earlier);
+    const drawn: Drawn = {
+      pieces: [],
+      parts: h('div'),
+      thinking: h('div', { class: 'ai-thinking', 'data-testid': 'ai-thinking' }, 'Thinking…'),
+      end: h('div', { 'data-testid': 'ai-end' }),
+      endKey: '',
+    };
+    this.#list.append(
+      h(
+        'div',
+        { class: 'ai-exchange' },
+        h('div', { class: 'ai-user', 'data-testid': 'ai-user' }, h('span', { class: 'ai-hidden' }, 'You: '), exchange.words),
+        h('div', { 'data-testid': 'ai-answer' }, h('span', { class: 'ai-hidden' }, 'Answer: '), drawn.parts, drawn.thinking, drawn.end),
+      ),
+    );
+    this.#empty.hidden = true;
+    this.#drawn.set(exchange, drawn);
+    return drawn;
+  }
+
+  #draw(exchange: Exchange): void {
+    const drawn = this.#drawn.get(exchange) ?? this.#add(exchange);
+    exchange.parts.forEach((part, i) => {
+      let piece = drawn.pieces[i];
+      if (!piece) {
+        const element = h('div', part.kind === 'text' ? { class: 'ai-text' } : { class: 'ai-tool', 'data-testid': 'ai-tool' });
+        piece = { element, key: '', blocks: [] };
+        drawn.pieces.push(piece);
+        drawn.parts.append(element);
+      }
+      if (part.kind === 'text') this.#drawText(piece, part.text);
+      else this.#drawTool(piece, part);
+    });
+    drawn.thinking.hidden = !exchange.thinking;
+    this.#drawEnd(drawn, exchange);
+  }
+
+  /** Only what changed is drawn again: the rest keeps its place, its buttons and a selection in it. */
+  #drawText(piece: Piece, text: string): void {
+    if (piece.key === text) return;
+    piece.key = text;
+    const blocks = parseMarkdown(text);
+    this.#drawBlocks(piece.element, blocks, piece.blocks);
+    piece.blocks = blocks;
+  }
+
+  /** Draws `blocks` into `element`, whose children show `was`: one element for each block. */
+  #drawBlocks(element: Element, blocks: Block[], was: Block[]): void {
+    blocks.forEach((block, i) => {
+      const shown = element.children[i];
+      const before = was[i];
+      if (!shown || !before) element.append(this.#block(block));
+      else if (JSON.stringify(block) === JSON.stringify(before)) return;
+      else if (block.kind === 'code' && before.kind === 'code') fillCode(shown, block);
+      else if (block.kind === 'list' && before.kind === 'list' && block.ordered === before.ordered) this.#drawItems(shown, block.items, before.items);
+      else shown.replaceWith(this.#block(block));
+    });
+    while (element.childElementCount > blocks.length) element.lastElementChild!.remove();
+  }
+
+  #drawItems(list: Element, items: ListItem[], was: ListItem[]): void {
+    items.forEach((item, i) => {
+      const shown = list.children[i];
+      const before = was[i];
+      if (shown && before && item.number === before.number) this.#drawBlocks(shown, item.blocks, before.blocks);
+      else if (shown) shown.replaceWith(this.#item(item));
+      else list.append(this.#item(item));
+    });
+    while (list.childElementCount > items.length) list.lastElementChild!.remove();
+  }
+
+  #item(item: ListItem): HTMLElement {
+    return h('li', { value: item.number }, ...item.blocks.map((block) => this.#block(block)));
+  }
+
+  #block(block: Block): HTMLElement {
+    if (block.kind === 'paragraph') return h('p', {}, ...inlineNodes(block.children));
+    if (block.kind === 'heading') return h('p', { class: 'ai-heading', role: 'heading', 'aria-level': 3 }, ...inlineNodes(block.children));
+    if (block.kind === 'list') return h(block.ordered ? 'ol' : 'ul', {}, ...block.items.map((item) => this.#item(item)));
+    const copy = button({ class: 'ai-button ai-small', 'aria-label': 'Copy code', 'data-testid': 'ai-copy-code' }, 'Copy');
+    const code = h('code');
+    const element = h('div', { class: 'ai-code', 'data-testid': 'ai-code' }, h('div', { class: 'ai-code-bar' }, h('span', { class: 'ai-code-language' }), copy), h('pre', {}, code));
+    fillCode(element, block);
+    copy.addEventListener('click', () => this.#copy(copy, code.textContent ?? ''));
+    return element;
+  }
+
+  #drawTool(piece: Piece, part: ToolPart): void {
+    const line = toolLine(part.call, part.result);
+    const key = JSON.stringify(line);
+    if (piece.key === key) return;
+    piece.key = key;
+    clear(piece.element);
+    const reason = line.title === null ? null : h('span', { class: 'ai-hidden' }, `: ${line.title}`);
+    append(piece.element, h('span', { class: 'ai-tool-text', title: line.title }, line.text, reason));
+    const { show } = line;
+    if (!show) return;
+    const name = `Show ${show.file}, ${lineRange(show.fromLine, show.toLine)}`;
+    append(piece.element, button({ class: 'ai-button ai-small', 'aria-label': name, title: name, 'data-testid': 'ai-show', onclick: () => this.#deps.reveal(show.file, show.fromLine, show.toLine) }, 'Show'));
+  }
+
+  #drawEnd(drawn: Drawn, exchange: Exchange): void {
+    const { outcome } = exchange;
+    const retry = this.#conversation.canRetry(exchange);
+    const key = JSON.stringify([outcome, retry]);
+    if (drawn.endKey === key) return;
+    drawn.endKey = key;
+    clear(drawn.end);
+    const note = outcome && endNote(outcome);
+    if (!note) return;
+    append(drawn.end, h('p', { class: outcome.how === 'error' ? 'ai-error' : 'ai-note' }, note));
+    if (outcome.how === 'error' && outcome.command) {
+      const { command } = outcome;
+      const copy = button({ class: 'ai-button ai-small', 'data-testid': 'ai-copy-command' }, 'Copy Command');
+      copy.addEventListener('click', () => this.#copy(copy, command));
+      append(drawn.end, h('code', { class: 'ai-command', 'data-testid': 'ai-command' }, command), copy);
+    }
+    if (retry) append(drawn.end, button({ class: 'ai-button ai-small', 'data-testid': 'ai-retry', onclick: (e) => this.#retry((e as MouseEvent).detail === 0) }, 'Try Again'));
+  }
+}

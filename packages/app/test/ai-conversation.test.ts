@@ -1,0 +1,590 @@
+/**
+ * The AI side bar's conversation (src/renderer/ai/conversation.ts): the events of a turn, tool
+ * calls and their lines, stopping, errors and Try Again, new conversations, the model menu, and
+ * what the side bar decides about keys, the place line and scrolling.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+
+import { atEnd, Conversation, emptyText, hasModel, keyAction, menuGroup, modelButton, ModelMenu, placeText, toolLine, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
+import type { AiBackendId, AiContext, AiMessage, AiState, AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+
+const CONTEXT: AiContext = { file: 'main.tex', line: 3, column: 1, selection: null, around: '', section: null, openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'pdflatex', errors: 0 };
+
+/** Lets the promises that are resolved be heard. */
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+interface Run {
+  call: AiToolCall;
+  turn: string;
+  done(result: AiToolResult): void;
+  fail(error: Error): void;
+}
+
+function setup() {
+  const log: string[] = [];
+  const sent: AiMessage[] = [];
+  const results: Array<[string, string, AiToolResult]> = [];
+  const runs: Run[] = [];
+  const announced: string[] = [];
+  const choice = { backend: 'openai' as AiBackendId, model: 'qwen', label: 'qwen', where: 'On this Mac' };
+  const style = { apa7: false };
+  let ids = 0;
+  const ai = {
+    state: vi.fn<(backend: AiBackendId) => Promise<AiState>>(),
+    send: vi.fn((message: AiMessage) => {
+      log.push(`send ${message.turn}`);
+      sent.push(message);
+      return Promise.resolve();
+    }),
+    toolResult: vi.fn((turn: string, callId: string, result: AiToolResult) => void results.push([turn, callId, result])),
+    stop: vi.fn((turn: string) => void log.push(`stop ${turn}`)),
+    forget: vi.fn((conversation: string) => void log.push(`forget ${conversation}`)),
+  };
+  const deps = {
+    ai,
+    context: vi.fn(() => CONTEXT),
+    hold: vi.fn((turn: string) => void log.push(`hold ${turn}`)),
+    run: vi.fn((call: AiToolCall, turn: string) => new Promise<AiToolResult>((done, fail) => runs.push({ call, turn, done, fail }))),
+    choice: () => choice,
+    apa7: () => style.apa7,
+    newId: () => `id-${++ids}`,
+  } satisfies ConversationDeps;
+  const view = { changed: vi.fn(), cleared: vi.fn(), finished: (words: string) => void announced.push(words) };
+  const conversation = new Conversation(deps, view);
+  const turn = (): string => sent.at(-1)!.turn;
+  return {
+    conversation,
+    deps,
+    ai,
+    view,
+    log,
+    sent,
+    results,
+    runs,
+    announced,
+    choice,
+    style,
+    turn,
+    last: (): Exchange => conversation.exchanges.at(-1)!,
+    say: (text: string, of = turn()) => conversation.receive({ type: 'text', turn: of, text }),
+    think: (of = turn()) => conversation.receive({ type: 'thinking', turn: of }),
+    call: (id: string, name: AiToolName, args: Record<string, unknown> = {}, of = turn()) => conversation.receive({ type: 'tool', turn: of, call: { id, name, args } }),
+    end: (how: 'done' | 'stopped' | 'limit' = 'done', of = turn()) => conversation.receive({ type: 'end', turn: of, how }),
+    error: (message: string, command?: string, of = turn()) => conversation.receive({ type: 'error', turn: of, message, ...(command ? { command } : {}) }),
+  };
+}
+
+/** An answer: its text, and in their places its tool calls as their lines. */
+const shape = (x: Exchange): string[] => x.parts.map((p) => (p.kind === 'text' ? p.text : `[${toolLine(p.call, p.result).text}]`));
+
+const edit = (fromLine: number, toLine = fromLine): AiToolResult => ({ ok: true, text: 'Done.', edit: { file: 'main.tex', fromLine, toLine } });
+const STOPPED = { ok: false, text: 'Stopped by the user.' };
+
+describe('sending a message', () => {
+  it('holds the cursor’s place and sends the words with the context and the style', () => {
+    const t = setup();
+    t.style.apa7 = true;
+    expect(t.conversation.send('Fix the citation.')).toBe('sent');
+    expect(t.log).toEqual(['hold id-2', 'send id-2']);
+    expect(t.sent[0]).toEqual({ turn: 'id-2', conversation: 'id-1', text: 'Fix the citation.', context: CONTEXT, style: 'apa7' });
+    expect(t.last()).toMatchObject({ words: 'Fix the citation.', parts: [], thinking: true, outcome: null });
+    expect(t.conversation.running).toBe(true);
+    expect(t.view.changed).toHaveBeenCalledWith(t.last());
+    t.end();
+    t.style.apa7 = false;
+    t.conversation.send('And this.');
+    expect(t.sent[1]).toMatchObject({ turn: 'id-3', conversation: 'id-1', style: null });
+  });
+
+  it('keeps the indentation of the words and drops the blank lines around them', () => {
+    const t = setup();
+    t.conversation.send('\n\n  \\item one\n\n');
+    expect(t.sent[0]!.text).toBe('  \\item one');
+  });
+
+  it('sends nothing that is empty, and nothing while an answer runs', () => {
+    const t = setup();
+    expect(t.conversation.send('  \n ')).toBe('empty');
+    expect(t.conversation.send('one')).toBe('sent');
+    expect(t.conversation.send('two')).toBe('busy');
+    expect(t.sent).toHaveLength(1);
+    expect(t.conversation.exchanges).toHaveLength(1);
+  });
+
+  it('sends nothing without a chosen model; Claude Code needs none', () => {
+    const t = setup();
+    t.choice.model = '';
+    expect(t.conversation.send('one')).toBe('no-model');
+    expect(t.log).toEqual([]);
+    expect(t.conversation.exchanges).toHaveLength(0);
+    t.choice.backend = 'claude-code';
+    expect(t.conversation.send('one')).toBe('sent');
+  });
+
+  it('makes IDs with crypto.randomUUID()', () => {
+    const t = setup();
+    const conversation = new Conversation({ ...t.deps, newId: undefined }, t.view);
+    conversation.send('one');
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(t.sent[0]!.turn).toMatch(uuid);
+    expect(t.sent[0]!.conversation).toMatch(uuid);
+    expect(t.sent[0]!.conversation).not.toBe(t.sent[0]!.turn);
+  });
+});
+
+describe('an answer', () => {
+  it('grows as it is written; it thinks until its first word and whenever the model thinks again', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.say('\n');
+    expect(t.last().thinking).toBe(true);
+    t.say('Hel');
+    t.say('lo.');
+    expect(t.last().thinking).toBe(false);
+    expect(shape(t.last())).toEqual(['\nHello.']);
+    t.think();
+    expect(t.last().thinking).toBe(true);
+    t.say(' More.');
+    expect(t.last().thinking).toBe(false);
+    expect(shape(t.last())).toEqual(['\nHello. More.']);
+  });
+
+  it('is announced once, when it is complete, without the marks', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.say('A **bold** ');
+    t.say('claim.');
+    expect(t.announced).toEqual([]);
+    t.end();
+    t.end();
+    expect(t.last().outcome).toEqual({ how: 'done' });
+    expect(t.last().thinking).toBe(false);
+    expect(t.conversation.running).toBe(false);
+    expect(t.announced).toEqual(['A bold claim.']);
+  });
+
+  it('says so when nothing at all came', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.end();
+    expect(t.announced).toEqual(['The answer is complete.']);
+  });
+
+  it('ends at the limit, or stopped by main', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.say('Long');
+    t.end('limit');
+    t.conversation.send('two');
+    t.end('stopped');
+    expect(t.conversation.exchanges.map((x) => x.outcome)).toEqual([{ how: 'limit' }, { how: 'stopped' }]);
+    expect(t.announced).toEqual(['Long\nThe answer was cut off at its limit.', 'Stopped.']);
+  });
+});
+
+describe('tool calls', () => {
+  it('runs a call, gives main the result, and keeps the text around it apart', async () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.say('I look.');
+    t.call('c1', 'read_file', { path: 'main.tex' });
+    expect(t.runs).toHaveLength(1);
+    expect(t.runs[0]).toMatchObject({ call: { id: 'c1', name: 'read_file', args: { path: 'main.tex' } }, turn: 'id-2' });
+    expect(t.last().thinking).toBe(true);
+    expect(shape(t.last())).toEqual(['I look.', '[Reading main.tex…]']);
+    t.runs[0]!.done({ ok: true, text: '1  x' });
+    await settle();
+    expect(t.results).toEqual([['id-2', 'c1', { ok: true, text: '1  x' }]]);
+    t.say('Found it.');
+    expect(shape(t.last())).toEqual(['I look.', '[Read main.tex]', 'Found it.']);
+  });
+
+  it('shows two edits of one answer, each in its place', async () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.call('c1', 'edit_file', { path: 'main.tex', old_text: 'a', new_text: 'b' });
+    t.runs[0]!.done(edit(241, 243));
+    await settle();
+    t.say('And the next.');
+    t.call('c2', 'insert_at_cursor', { text: 'c' });
+    t.runs[1]!.done(edit(250));
+    await settle();
+    t.end();
+    expect(shape(t.last())).toEqual(['[Edited main.tex, lines 241 to 243]', 'And the next.', '[Edited main.tex, line 250]']);
+    expect(t.results.map(([, id, r]) => [id, r.ok])).toEqual([['c1', true], ['c2', true]]);
+    expect(t.announced).toEqual(['Edited main.tex, lines 241 to 243.\nAnd the next.\nEdited main.tex, line 250.']);
+  });
+
+  it('gives a tool that fails its message as the result', async () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.call('c1', 'edit_file', { path: 'a.sty' });
+    t.runs[0]!.fail(new Error('a.sty is read-only.'));
+    t.deps.run.mockImplementationOnce(() => {
+      throw new Error('No editor.');
+    });
+    t.call('c2', 'list_files');
+    await settle();
+    expect(t.results).toEqual([
+      ['id-2', 'c1', { ok: false, text: 'a.sty is read-only.' }],
+      ['id-2', 'c2', { ok: false, text: 'No editor.' }],
+    ]);
+    expect(shape(t.last())).toEqual(['[An edit was refused]', '[Could not look at the project’s files]']);
+  });
+});
+
+describe('stopping', () => {
+  it('tells main and takes no more from the turn', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.say('Half');
+    t.conversation.stop();
+    expect(t.log).toContain('stop id-2');
+    expect(t.last().outcome).toEqual({ how: 'stopped' });
+    expect(t.last().thinking).toBe(false);
+    expect(t.conversation.running).toBe(false);
+    t.say(' and more');
+    t.think();
+    t.end('done');
+    t.error('late');
+    expect(shape(t.last())).toEqual(['Half']);
+    expect(t.last().outcome).toEqual({ how: 'stopped' });
+    expect(t.announced).toEqual(['Half\nStopped.']);
+    t.conversation.stop();
+    expect(t.ai.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a call that comes after it without carrying it out', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.conversation.stop();
+    t.call('c1', 'edit_file', { path: 'main.tex' });
+    expect(t.deps.run).not.toHaveBeenCalled();
+    expect(t.results).toEqual([['id-2', 'c1', STOPPED]]);
+    expect(t.last().parts).toEqual([]);
+  });
+
+  it('still records a call that was running', async () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.call('c1', 'edit_file', { path: 'main.tex' });
+    t.conversation.stop();
+    t.view.changed.mockClear();
+    t.runs[0]!.done(edit(3));
+    await settle();
+    expect(shape(t.last())).toEqual(['[Edited main.tex, line 3]']);
+    expect(t.view.changed).toHaveBeenCalledWith(t.last());
+    expect(t.results).toEqual([['id-2', 'c1', edit(3)]]);
+    expect(t.announced).toHaveLength(1);
+  });
+
+  it('changes nothing with the events of an old turn, and answers its calls', () => {
+    const t = setup();
+    t.conversation.send('one');
+    const first = t.turn();
+    t.end();
+    t.conversation.send('two');
+    t.say('x', first);
+    t.think(first);
+    t.call('c9', 'read_file', { path: 'main.tex' }, first);
+    t.end('done', first);
+    t.error('late', undefined, first);
+    expect(t.conversation.exchanges[0]!.parts).toEqual([]);
+    expect(t.last().parts).toEqual([]);
+    expect(t.conversation.running).toBe(true);
+    expect(t.deps.run).not.toHaveBeenCalled();
+    expect(t.results).toEqual([[first, 'c9', STOPPED]]);
+  });
+});
+
+describe('an error', () => {
+  it('has its message and command, and Try Again sends the words again', () => {
+    const t = setup();
+    t.conversation.send('Do it.');
+    const first = t.last();
+    t.say('Ha');
+    t.error('Claude Code is signed out.', 'claude auth login');
+    expect(first.outcome).toEqual({ how: 'error', message: 'Claude Code is signed out.', command: 'claude auth login' });
+    expect(t.conversation.running).toBe(false);
+    expect(t.conversation.canRetry(first)).toBe(true);
+    expect(t.announced).toEqual(['Ha\nClaude Code is signed out.\nCommand: claude auth login']);
+    t.style.apa7 = true;
+    expect(t.conversation.retry()).toBe('sent');
+    expect(t.sent[1]).toMatchObject({ turn: 'id-3', conversation: 'id-1', text: 'Do it.', style: 'apa7' });
+    expect(t.deps.hold).toHaveBeenLastCalledWith('id-3');
+    expect(t.conversation.canRetry(first)).toBe(false);
+    expect(t.conversation.canRetry(t.last())).toBe(false);
+    expect(t.conversation.retry()).toBe('busy');
+  });
+
+  it('is the only end after which there is Try Again', () => {
+    const t = setup();
+    expect(t.conversation.retry()).toBe('empty');
+    t.conversation.send('one');
+    t.end();
+    expect(t.conversation.canRetry(t.last())).toBe(false);
+    expect(t.conversation.retry()).toBe('empty');
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('is what a message that could not be sent ends with', async () => {
+    const t = setup();
+    t.ai.send.mockImplementationOnce(() => Promise.reject(new Error('The window has no AI.')));
+    t.conversation.send('one');
+    await settle();
+    expect(t.last().outcome).toEqual({ how: 'error', message: 'The window has no AI.' });
+    t.deps.context.mockImplementationOnce(() => {
+      throw new Error('No editor.');
+    });
+    expect(t.conversation.send('two')).toBe('sent');
+    expect(t.last().outcome).toEqual({ how: 'error', message: 'No editor.' });
+    expect(t.conversation.running).toBe(false);
+  });
+
+  it('is never without words', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.error('');
+    expect(t.announced).toEqual(['The answer failed.']);
+    expect(t.conversation.canRetry(t.last())).toBe(true);
+  });
+});
+
+describe('a new conversation', () => {
+  it('stops the running answer, forgets the old one and starts with a new ID', async () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.call('c1', 'edit_file', { path: 'main.tex' });
+    t.conversation.reset();
+    expect(t.log.slice(-2)).toEqual(['stop id-2', 'forget id-1']);
+    expect(t.conversation.exchanges).toEqual([]);
+    expect(t.conversation.running).toBe(false);
+    expect(t.view.cleared).toHaveBeenCalledTimes(1);
+    expect(t.announced).toEqual([]);
+    // the old turn: nothing more of it, but main does not wait for its calls
+    t.say('late', 'id-2');
+    t.call('c2', 'edit_file', {}, 'id-2');
+    t.view.changed.mockClear();
+    t.runs[0]!.done(edit(3));
+    await settle();
+    expect(t.view.changed).not.toHaveBeenCalled();
+    expect(t.results).toEqual([
+      ['id-2', 'c2', STOPPED],
+      ['id-2', 'c1', edit(3)],
+    ]);
+    t.conversation.send('two');
+    expect(t.sent[1]).toMatchObject({ conversation: 'id-3', turn: 'id-4' });
+    expect(t.conversation.exchanges).toHaveLength(1);
+  });
+
+  it('forgets the one before, running or not', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.end();
+    t.conversation.reset();
+    expect(t.ai.stop).not.toHaveBeenCalled();
+    expect(t.log.at(-1)).toBe('forget id-1');
+  });
+
+  it('is forgotten, and its answer stopped, when the side bar goes', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.conversation.dispose();
+    expect(t.log.slice(-2)).toEqual(['stop id-2', 'forget id-1']);
+    expect(t.view.cleared).not.toHaveBeenCalled();
+  });
+});
+
+describe('the line of a tool call', () => {
+  const line = (name: AiToolName, args: Record<string, unknown>, result: AiToolResult | null) => toolLine({ id: 'c', name, args }, result);
+  const ok: AiToolResult = { ok: true, text: '…' };
+  const no: AiToolResult = { ok: false, text: 'There is no such file.' };
+
+  it.each([
+    ['read_file', { path: 'main.tex' }, ['Reading main.tex…', 'Read main.tex', 'Could not read main.tex']],
+    ['read_file', {}, ['Reading a file…', 'Read a file', 'Could not read a file']],
+    ['list_files', {}, ['Looking at the project’s files…', 'Looked at the project’s files', 'Could not look at the project’s files']],
+    ['problems', {}, ['Looking at the problems…', 'Looked at the problems', 'Could not look at the problems']],
+    ['edit_file', { path: 'main.tex' }, ['Editing main.tex…', 'Edited main.tex', 'An edit was refused']],
+    ['insert_at_cursor', { text: 'x' }, ['Editing…', 'Edited the file', 'An edit was refused']],
+  ] as const)('%s', (name, args, [running, done, failed]) => {
+    expect(line(name, args, null)).toEqual({ text: running, title: null, show: null });
+    expect(line(name, args, ok)).toEqual({ text: done, title: null, show: null });
+    expect(line(name, args, no)).toEqual({ text: failed, title: 'There is no such file.', show: null });
+  });
+
+  it('names the lines an edit changed, and offers to show them', () => {
+    expect(line('edit_file', { path: 'main.tex' }, edit(241, 243))).toEqual({ text: 'Edited main.tex, lines 241 to 243', title: null, show: { file: 'main.tex', fromLine: 241, toLine: 243 } });
+    expect(line('insert_at_cursor', {}, edit(241))).toEqual({ text: 'Edited main.tex, line 241', title: null, show: { file: 'main.tex', fromLine: 241, toLine: 241 } });
+  });
+
+  it('takes no path that is no text', () => {
+    expect(line('read_file', { path: 7 }, ok).text).toBe('Read a file');
+    expect(line('read_file', { path: '' }, ok).text).toBe('Read a file');
+  });
+});
+
+describe('the line about the place', () => {
+  const at = (selection: { fromLine: number; toLine: number; words: number } | null, file: string | null = 'main.tex') => placeText({ file, line: 241, selection });
+
+  it('names the file and the line or the selection', () => {
+    expect(at(null)).toBe('main.tex, line 241');
+    expect(at({ fromLine: 241, toLine: 243, words: 30 })).toBe('main.tex, lines 241 to 243 selected');
+    expect(at({ fromLine: 241, toLine: 241, words: 12 })).toBe('main.tex, line 241, 12 words selected');
+    expect(at({ fromLine: 241, toLine: 241, words: 1 })).toBe('main.tex, line 241, 1 word selected');
+    expect(at({ fromLine: 241, toLine: 241, words: 0 })).toBe('main.tex, line 241, text selected');
+    expect(at(null, null)).toBe('No file open');
+  });
+});
+
+describe('the model in use', () => {
+  it('names the button, and says what to do while none is chosen', () => {
+    const openai = { backend: 'openai', model: 'qwen', label: 'Qwen 3' } as const;
+    expect(hasModel(openai)).toBe(true);
+    expect(modelButton(openai)).toEqual({ text: 'Qwen 3', name: 'Model: Qwen 3' });
+    expect(modelButton({ ...openai, label: '' }).text).toBe('qwen');
+    const none = { backend: 'openai', model: '', label: '' } as const;
+    expect(hasModel(none)).toBe(false);
+    expect(modelButton(none)).toEqual({ text: 'Choose a Model', name: 'Choose a Model' });
+    const claude = { backend: 'claude-code', model: '', label: 'Claude Code’s choice' } as const;
+    expect(hasModel(claude)).toBe(true);
+    expect(modelButton(claude).text).toBe('Claude Code’s choice');
+    expect(modelButton({ ...claude, label: '' }).text).toBe('Claude Code');
+    expect(emptyText(true)).toBe('Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.');
+    expect(emptyText(false)).toBe('Choose a model in the menu above, or set up a server in Settings.');
+  });
+});
+
+describe('keys', () => {
+  const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, keyCode: 0, isComposing: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...more });
+  const idle = { input: true, running: false };
+  const running = { input: true, running: true };
+
+  it('sends with Return, and leaves Shift-Return to the input', () => {
+    expect(keyAction(press('Enter'), idle)).toBe('send');
+    expect(keyAction(press('Enter'), running)).toBe('send'); // and send() says busy: no new line
+    expect(keyAction(press('Enter', { shiftKey: true }), idle)).toBeNull();
+    expect(keyAction(press('Enter'), { input: false, running: false })).toBeNull(); // a button's own
+    expect(keyAction(press('a'), idle)).toBeNull();
+  });
+
+  it('stops with Escape, or goes back to the editor', () => {
+    expect(keyAction(press('Escape'), running)).toBe('stop');
+    expect(keyAction(press('Escape'), idle)).toBe('editor');
+    expect(keyAction(press('Escape'), { input: false, running: true })).toBe('stop');
+  });
+
+  it('leaves Return and Escape to an input method that is composing', () => {
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      expect(keyAction(press('Enter', composing), idle)).toBeNull();
+      expect(keyAction(press('Escape', composing), idle)).toBeNull();
+      expect(keyAction(press('Escape', composing), running)).toBeNull();
+    }
+  });
+
+  it('leaves keys with other modifiers to the menus', () => {
+    for (const modifier of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      expect(keyAction(press('Enter', modifier), idle)).toBeNull();
+      expect(keyAction(press('Escape', modifier), idle)).toBeNull();
+    }
+  });
+});
+
+describe('scrolling', () => {
+  it('knows the end of the conversation, to a few pixels', () => {
+    expect(atEnd({ scrollTop: 600, clientHeight: 400, scrollHeight: 1000 })).toBe(true);
+    expect(atEnd({ scrollTop: 597.5, clientHeight: 400, scrollHeight: 1000 })).toBe(true);
+    expect(atEnd({ scrollTop: 560, clientHeight: 400, scrollHeight: 1000 })).toBe(false);
+    expect(atEnd({ scrollTop: 0, clientHeight: 400, scrollHeight: 200 })).toBe(true);
+  });
+});
+
+describe('the model menu', () => {
+  const ready: AiState = { backend: 'openai', ready: true, where: 'On this Mac', models: [{ id: 'a', label: 'A', loaded: true }, { id: 'b', label: 'B', loaded: false }] };
+  const claude: AiState = { backend: 'claude-code', ready: true, where: 'Anthropic, through Claude Code', models: [{ id: '', label: 'Claude Code’s choice' }] };
+
+  function menu() {
+    const asked: Array<{ backend: AiBackendId; answer(state: AiState): void; fail(e: Error): void }> = [];
+    const changed: AiBackendId[] = [];
+    const ai = { state: (backend: AiBackendId) => new Promise<AiState>((answer, fail) => asked.push({ backend, answer, fail })) };
+    return { asked, changed, models: new ModelMenu(ai, (backend) => changed.push(backend)) };
+  }
+
+  it('asks nothing until it opens, then both, each on its own', async () => {
+    const { asked, changed, models } = menu();
+    expect(asked).toHaveLength(0);
+    models.open();
+    expect(asked.map((a) => a.backend)).toEqual(['openai', 'claude-code']);
+    expect(models.state('openai')).toBeNull();
+    asked[1]!.answer(claude);
+    await settle();
+    expect(models.state('claude-code')).toBe(claude);
+    expect(models.state('openai')).toBeNull();
+    expect(changed).toEqual(['openai', 'claude-code', 'claude-code']);
+    asked[0]!.answer(ready);
+    await settle();
+    expect(models.state('openai')).toBe(ready);
+  });
+
+  it('asks again on Check Again, and drops answers to earlier questions', async () => {
+    const { asked, changed, models } = menu();
+    models.open();
+    models.close();
+    asked[0]!.answer(ready);
+    await settle();
+    expect(models.state('openai')).toBeNull();
+    models.open();
+    models.check('openai');
+    expect(asked).toHaveLength(5);
+    changed.length = 0;
+    asked[2]!.answer(ready);
+    await settle();
+    expect(changed).toEqual([]);
+    expect(models.state('openai')).toBeNull();
+    asked[4]!.answer(ready);
+    await settle();
+    expect(models.state('openai')).toBe(ready);
+  });
+
+  it('takes a question that fails for a backend that is not ready', async () => {
+    const { asked, models } = menu();
+    models.open();
+    asked[0]!.fail(new Error('No handler for ai-state.'));
+    await settle();
+    expect(models.state('openai')).toEqual({ backend: 'openai', ready: false, message: 'No handler for ai-state.' });
+  });
+
+  it('shows Looking… until there is an answer', () => {
+    expect(menuGroup('openai', null, { backend: 'openai', model: 'a' })).toEqual({ title: 'Server', where: null, note: 'Looking…', command: null, models: [], checkAgain: false });
+  });
+
+  it('lists the models, the loaded and the one in use marked', () => {
+    expect(menuGroup('openai', ready, { backend: 'openai', model: 'b' })).toEqual({
+      title: 'Server',
+      where: 'On this Mac',
+      note: null,
+      command: null,
+      models: [
+        { id: 'a', label: 'A', loaded: true, current: false },
+        { id: 'b', label: 'B', loaded: false, current: true },
+      ],
+      checkAgain: false,
+    });
+    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: '' })).toMatchObject({ title: 'Claude Code', where: null, models: [{ id: '', current: true, loaded: false }] });
+    // the same ID on the other side is not in use
+    expect(menuGroup('claude-code', claude, { backend: 'openai', model: '' }).models[0]!.current).toBe(false);
+  });
+
+  it('says why a group is not ready, with its command and Check Again', () => {
+    expect(menuGroup('claude-code', { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.', command: 'claude auth login' }, { backend: 'openai', model: 'a' })).toEqual({
+      title: 'Claude Code',
+      where: null,
+      note: 'Claude Code is signed out.',
+      command: 'claude auth login',
+      models: [],
+      checkAgain: true,
+    });
+    expect(menuGroup('openai', { backend: 'openai', ready: true, where: 'On this Mac', models: [] }, { backend: 'openai', model: '' })).toMatchObject({ note: 'No chat models.', checkAgain: true });
+  });
+});

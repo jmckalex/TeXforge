@@ -223,6 +223,12 @@ export interface EditorPane {
   readOnlyShown?(): { key: string; name: string; shown: string } | null;
   /** The read-only tabs' keys, in tab order (`close` closes one). */
   readOnlyTabs?(): string[];
+  /** Change an open file for the AI side bar, as one undo step. Null if the file is not open or its text there is not `expect`. */
+  applyEdit?(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null;
+  /** Remember the selection of the file on screen under `name`; later edits carry it along. */
+  holdPlace?(name: string): { file: FileId; from: number; to: number } | null;
+  /** Where a held place is now; null if its file was closed. */
+  heldPlace?(name: string): { file: FileId; from: number; to: number } | null;
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;
