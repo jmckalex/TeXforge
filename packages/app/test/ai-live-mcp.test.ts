@@ -283,6 +283,17 @@ describe.runIf(onUnix)('openLiveMcp', () => {
 describe('TeXforge started with TEXFORGE_MCP=1', () => {
   const own = (): string => electron.app.setPath.mock.calls.find((c) => c[0] === 'userData')![1];
 
+  test.runIf(onUnix)('with --connect: quits a moment after the window has closed, so that Chromium writes nothing back into the removed folder', async () => {
+    let connected: net.Socket | null = null;
+    const socket = await listen((s) => (connected = s));
+    startWith(['--connect', socket]);
+    await vi.waitFor(() => expect(connected).not.toBeNull());
+    const closed = Date.now();
+    connected!.end();
+    await vi.waitFor(() => expect(electron.app.exit).toHaveBeenCalledWith(0));
+    expect(Date.now() - closed).toBeGreaterThanOrEqual(150);
+  });
+
   test.runIf(onUnix)("with --connect: nothing is shown, TeXforge's folders are not read, and Chromium's is removed", async () => {
     let connected: net.Socket | null = null;
     const socket = await listen((s) => (connected = s));

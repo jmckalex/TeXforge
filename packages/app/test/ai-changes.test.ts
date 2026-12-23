@@ -192,9 +192,14 @@ describe('an edit’s changes', () => {
     const other = ['the', 'of', 'people', 'sorry', 'faith', 'one', 'paper', 'showed', 'which', 'firms', 'or', 'they'];
     for (const [size, limit] of [[8000, 50], [200_000, 200]] as const) {
       const [old, now] = [prose(size, first, 3), prose(size, other, 5)];
-      const from = performance.now();
-      const changes = changesOf(0, old, now);
-      const ms = performance.now() - from;
+      // the best of three: other tests running beside this one can triple a single time
+      let ms = Infinity;
+      let changes: Change[] = [];
+      for (let run = 0; run < 3; run++) {
+        const from = performance.now();
+        changes = changesOf(0, old, now);
+        ms = Math.min(ms, performance.now() - from);
+      }
       console.log(`changesOf, ${size} characters written anew: ${ms.toFixed(1)} ms, ${changes.length} changes`);
       expect(applied(old, changes)).toBe(now);
       expect(ms).toBeLessThan(limit);

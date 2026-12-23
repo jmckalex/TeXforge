@@ -218,8 +218,11 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   folder as soon as that connection has come, so that none is left behind however the relay, Claude
   Code or TeXforge ends. The MCP configuration names TeXforge's own binary with `TEXFORGE_MCP=1`
   and `--connect <socket>`, which only passes lines between its standard streams and the socket
-  (docs/23 §1). Results may be up to 500,000 characters, so that Claude Code does not put a long
-  one into a file it cannot read.
+  (docs/23 §1). The relay quits a moment (200 ms) after Chromium is ready: quit at once, Chromium
+  writes its "Local State" back into the folder of its own that the relay has just removed. On a
+  Mac the relay is, for under a tenth of a second at its start, an application with an icon in the
+  Dock, until its main script has run. Results may be up to 500,000 characters, so that Claude Code
+  does not put a long one into a file it cannot read.
 
 ## 6. What the model is told
 
@@ -302,6 +305,11 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
   `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too;
   `TEXFORGE_AI_PICTURES_THEMES=<theme files>` takes the same scenes without a theme and in each of
   them, and lists what the computed colours say cannot be read well.
+- `npm run smoke:packaged-ai -w @texforge/app`, after `npm run package`: the same ground in the
+  packaged app (`packaging/test/packaged-ai.e2e.ts`): a theme from its file
+  (`TEXFORGE_PACKAGED_THEME=<.vsix>`), an edit and ⌘Z, the stand-in program and the relay, the help
+  page and the Settings part, quitting, and the relay of the release build as LaunchServices sees
+  it.
 
 ## 10. What only a real model shows
 

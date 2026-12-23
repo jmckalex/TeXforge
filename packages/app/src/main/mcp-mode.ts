@@ -31,6 +31,12 @@ export function relayTarget(argv: readonly string[]): string | null {
   return p && path.isAbsolute(p) ? p : null;
 }
 
+/**
+ * How long after `ready` the relay quits. Quit at once, Chromium writes its "Local State" into the
+ * folder just removed, which then stays in the temporary folder.
+ */
+const SETTLE_MS = 200;
+
 export interface RelayStreams {
   stdin: NodeJS.ReadableStream;
   stdout: NodeJS.WritableStream;
@@ -77,8 +83,8 @@ export function startMcpMode(given: string | null, io: RelayStreams = process): 
   const socket = relayTarget(process.argv);
   if (socket !== null) {
     const end = stayHidden();
-    // the lines pass at once; quitting waits until Chromium has finished starting
-    startRelay(socket, (code) => void app.whenReady().then(() => end(code)), io);
+    // the lines pass at once; quitting waits until Chromium has finished starting, and a moment more
+    startRelay(socket, (code) => void app.whenReady().then(() => setTimeout(() => end(code), SETTLE_MS)), io);
     return;
   }
   // TeXforge's settings folder, as the app would use it; then Chromium is given one of its own
