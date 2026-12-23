@@ -30,7 +30,9 @@ TeXforge can use the Claude Code program installed on your computer in place of 
 
 1. Install Claude Code, and sign in in Terminal with `claude auth login`, choosing your Claude plan.
 2. In [[TeXforge → Settings…]], under **AI Side Bar**, choose **Claude Code on this computer** for **Who answers**, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
-3. Choose its model if you like: Claude Code’s own choice, Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
+3. Choose its model if you like: Claude Code’s own choice, or the newest Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
+
+Each model is named with its version once you have opened the side bar’s model menu, or pressed **Check**: TeXforge then asks the program which models it has. That sends nothing to a model and costs nothing. The program’s answer also names your account; TeXforge takes only the models from it. A model you chose before that is not the newest of its kind stays chosen, on a row of its own, until you choose another.
 
 TeXforge never offers a Claude login and never reads or stores a Claude token: you sign in with Claude Code’s own sign-in. It runs the program in an empty folder of its own, with TeXforge’s tools and no others, without your `CLAUDE.md` files, and the program saves no session. The side bar’s model menu lists the server’s models and these, so you can change between them at any time.
 
@@ -59,7 +61,7 @@ While the **APA 7th** switch above the input is on, the model is asked to follow
 
 Opening the side bar or Settings sends nothing and starts no program.
 
-- **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in. Nothing of your documents goes.
+- **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in and, the first time, which models it has. Nothing of your documents goes.
 - **Check** in Settings does the same for the one you chose.
 - **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and the line of the heading above it; the selection; up to 40 lines either side of the cursor, in whatever file is on screen; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files, the list of its files and the list of errors and warnings: what it asks for is sent too.
 

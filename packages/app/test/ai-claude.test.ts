@@ -11,10 +11,11 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
 import { claudeArgs, createClaudeBackend } from '../src/main/ai/claude-code.ts';
+import { keepModels, knownRows } from '../src/main/ai/claude-models.ts';
 import { callsServer, readClaudeLine, serverFailed } from '../src/main/ai/claude-stream.ts';
 import { linkToWindow } from '../src/main/ai/live-mcp.ts';
 import { SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
-import type { AiContext, AiLimit, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+import type { AiContext, AiLimit, AiState, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 /** The tests with the real /usr/bin/nc run on Macs only. */
@@ -151,6 +152,8 @@ interface Note {
   opened?: string;
   /** The server it started ended before it had answered. */
   serverGone?: unknown;
+  /** A request that is no message: `initialize`. */
+  control?: unknown;
 }
 
 /** What the program is told to start to reach the tools' socket (service.ts has live-mcp.ts's). */
@@ -188,7 +191,8 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
   }) as typeof nodeSpawn;
   const settings = { path: claude, model: '', ...config };
   const workDir = path.join(dir, 'user-data', 'claude');
-  const backend = createClaudeBackend({ link: reach, workDir, version: '9.9.9', config: () => settings, projects, env, spawn });
+  let changed = 0;
+  const backend = createClaudeBackend({ link: reach, workDir, version: '9.9.9', config: () => settings, projects, env, spawn, modelsChanged: () => void changed++ });
   /** The folders of the sockets that were opened. */
   const sockets = (): string[] => made.mock.results.map((r) => String(r.value)).filter((d) => path.basename(d).startsWith('texforge-ai-'));
   const notes = (): Note[] => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Note) : []);
@@ -196,6 +200,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
     backend.dispose();
     for (const s of started) if (!gone(s.child)) s.child.kill('SIGKILL');
     await Promise.all(started.map((s) => ended(s.child)));
+    keepModels(null);
     fs.rmSync(dir, { recursive: true, force: true });
   });
   return {
@@ -210,7 +215,11 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
     sockets,
     notes,
     /** The processes of conversations. */
-    sessions: () => started.filter((s) => s.args.includes('-p')),
+    sessions: () => started.filter((s) => s.args.includes('--system-prompt')),
+    /** Those that only ask the program which models it has. */
+    asked: () => started.filter((s) => s.args.includes('-p') && !s.args.includes('--system-prompt')),
+    /** How often the names of the models have changed. */
+    changes: () => changed,
     /** What the stand-in was sent, message by message. */
     messages: (): string[] => notes().flatMap((n) => (n.message ? [n.message.message.content[0]!.text] : [])),
   };
@@ -291,6 +300,116 @@ async function begun(t: ReturnType<typeof setup>, over: Partial<AiTurn> = {}) {
 /** The stand-in starts by its first line and the tools are on a Unix socket: neither on Windows. */
 const unix = describe.skipIf(process.platform === 'win32');
 
+/** The arguments of the run that asks the program for its models: the options that keep it closed. */
+const ASKS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--restricted', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '', '--disable-slash-commands', '--no-session-persistence'];
+
+unix('the versions of its models', () => {
+  const NAMES = ['Claude Code’s choice', 'Fable', 'Opus', 'Sonnet'];
+  const VERSIONS = ['Claude Code’s choice (Opus 5.5)', 'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5'];
+  const labels = (): string[] => knownRows('').map((r) => r.label);
+  const offered = (state: AiState): string[] => (state.ready ? state.models.map((m) => m.label) : []);
+
+  test('asked with one line when the menu checks, which does not wait for it; the names say the versions then', async () => {
+    const t = setup({ FAKE_CLAUDE_MODELS: 'slow:700' });
+    expect(offered(await t.backend.state())).toEqual(NAMES);
+    expect(t.changes()).toBe(0);
+    await vi.waitFor(() => expect(t.changes()).toBe(1), { timeout: 10_000 });
+    expect(labels()).toEqual(VERSIONS);
+    expect(t.asked().map((s) => s.args)).toEqual([ASKS]);
+    expect(t.notes().flatMap((n) => (n.control ? [n.control] : []))).toEqual([{ type: 'control_request', request_id: '1', request: { subtype: 'initialize' } }]);
+    expect(t.messages()).toEqual([]);
+    // started as the check is: in the same folder, with the same environment
+    const checked = t.started.find((s) => s.args[0] === 'auth')!;
+    expect(t.asked()[0]!.options.cwd).toBe(t.workDir);
+    expect(t.asked()[0]!.options.env).toEqual(checked.options.env);
+    await ended(t.asked()[0]!.child);
+    expect(t.asked()[0]!.child.exitCode).toBe(0);
+    expect(offered(await t.backend.state())).toEqual(VERSIONS);
+    expect(t.asked()).toHaveLength(1);
+  });
+
+  test('once for each program: again when its file has changed, or another is named', async () => {
+    const t = setup();
+    // a program of its own, so that its time can be changed
+    const program = path.join(t.dir, 'program.mjs');
+    fs.copyFileSync(FAKE, program);
+    fs.chmodSync(program, 0o755);
+    t.settings.path = program;
+    await t.backend.state();
+    await t.backend.state();
+    expect(t.asked()).toHaveLength(1);
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(program, later, later);
+    await t.backend.state();
+    expect(t.asked()).toHaveLength(2);
+    fs.appendFileSync(program, '\n// a longer file at the same time\n');
+    fs.utimesSync(program, later, later);
+    await t.backend.state();
+    expect(t.asked()).toHaveLength(3);
+    t.settings.path = t.claude;
+    await t.backend.state();
+    expect(t.asked()).toHaveLength(4);
+    await t.backend.state();
+    expect(t.asked()).toHaveLength(4);
+  });
+
+  test('neither a message nor a sign-in that is no plan asks', async () => {
+    const t = setup();
+    await t.backend.run(turn('Hi'));
+    for (const status of ['out', JSON.stringify({ loggedIn: true, authMethod: 'api_key' })]) {
+      t.env.FAKE_CLAUDE_AUTH = status;
+      expect(await t.backend.state()).toMatchObject({ ready: false });
+    }
+    expect(t.asked()).toEqual([]);
+    expect(labels()).toEqual(NAMES);
+  });
+
+  test.each(['error', 'empty', 'none'])('an answer of "%s": the names as before, no message, and not asked again', async (how) => {
+    const t = setup({ FAKE_CLAUDE_MODELS: how });
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    await ended(t.asked()[0]!.child);
+    expect(offered(await t.backend.state())).toEqual(NAMES);
+    expect(t.changes()).toBe(0);
+    expect(t.asked()).toHaveLength(1);
+  });
+
+  test('a program that does not answer within five seconds is ended, and the names stay', async () => {
+    const t = setup({ FAKE_CLAUDE_MODELS: 'never' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    expect(await t.backend.state()).toMatchObject({ ready: true });
+    const [asked] = t.asked();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(gone(asked!.child)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await ended(asked!.child);
+    expect(asked!.child.signalCode).toBe('SIGKILL');
+    expect(labels()).toEqual(NAMES);
+  });
+
+  test('dispose ends the asking too', async () => {
+    const t = setup({ FAKE_CLAUDE_MODELS: 'never' });
+    await t.backend.state();
+    expect(t.backend.busy()).toBe(true);
+    t.backend.dispose();
+    await t.backend.ended();
+    expect(t.asked()[0]!.child.signalCode).toBe('SIGKILL');
+  });
+
+  test.each(['', 'error'])('nothing of the account comes out of it (FAKE_CLAUDE_MODELS=%s)', async (how) => {
+    const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((level) => vi.spyOn(console, level));
+    const t = setup({ FAKE_CLAUDE_MODELS: how });
+    const first = await t.backend.state();
+    await ended(t.asked()[0]!.child);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await t.backend.state();
+    const rows = ['', 'fable', 'claude-opus-4-8', 'claude-opus-4-1'].map(knownRows);
+    expect(labels()).toEqual(how === '' ? VERSIONS : NAMES);
+    expect(JSON.stringify([first, second, rows, spies.flatMap((s) => s.mock.calls.map(String))])).not.toContain('account-marker');
+    expect(fs.readdirSync(t.workDir)).toEqual([]);
+  });
+});
+
 unix('finding and checking Claude Code', () => {
   test('ready: the models and where the text goes, checked in an empty folder of its own', async () => {
     const t = setup();
@@ -307,7 +426,7 @@ unix('finding and checking Claude Code', () => {
         { id: 'sonnet', label: expect.any(String) },
       ],
     });
-    expect(t.started.map((s) => s.args)).toEqual([['--help'], ['auth', 'status']]);
+    expect(t.started.map((s) => s.args)).toEqual([['--help'], ['auth', 'status'], ASKS]); // the last: which models there are
     for (const s of t.started) {
       expect(s.options.cwd).toBe(t.workDir);
       // the environment as it is, here: the program's folder already comes first in PATH
@@ -377,7 +496,7 @@ unix('finding and checking Claude Code', () => {
     t.env.PATH = ['bin', '.', '', path.join(paper, 'bin'), paper, path.join(link, 'bin'), node].join(path.delimiter);
     expect(await t.backend.state()).toMatchObject({ ready: true });
     await t.backend.run(turn('Hi'));
-    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', 'auth', '-p']);
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p', 'auth', '-p']); // the first -p asks for the models
     expect(t.started.map((s) => s.options.env!.PATH)).toEqual(t.started.map(() => [path.dirname(t.claude), node].join(path.delimiter)));
   });
 
@@ -516,7 +635,7 @@ unix('an answer', () => {
     expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' });
     expect(t.notes().find((n) => n.args?.includes('-p'))!.memoryOff).toEqual(['1', '1']);
     // a check is no conversation and gets no such flags, and TeXforge's own environment stays
-    for (const s of t.started) if (!s.args.includes('-p')) expect(s.options.env).toEqual(before);
+    for (const s of t.started) if (!s.args.includes('--system-prompt')) expect(s.options.env).toEqual(before);
     expect(t.env).toEqual(before);
   });
 
@@ -1154,6 +1273,7 @@ unix('what quitting waits for (service.ts)', () => {
     const t = setup();
     expect(t.backend.busy()).toBe(false);
     await t.backend.state();
+    await t.backend.ended(); // the asking for the models goes on behind the check
     expect(t.backend.busy()).toBe(false);
     await t.backend.run(turn('Hello'));
     expect(t.backend.busy()).toBe(true);

@@ -14,7 +14,7 @@ import { isUnder, movedPath } from '../shared/file-names.ts';
 import type { FileId } from '@texforge/protocol';
 import type { CoreHost } from './core-host.ts';
 import { headlessDialogs } from './launch.ts';
-import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, trashEntry } from './file-ops.ts';
+import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, shownEntry, trashEntry } from './file-ops.ts';
 import { atomicWrite, projectLinks, readHead, readWhole, stampOf } from './files.ts';
 import { engineScanner } from './engine-scan.ts';
 import { documentEngine } from './main-file.ts';
@@ -32,6 +32,11 @@ import { askToAllowOutside, OutsideGrants } from './outside.ts';
 import { RunEngineStore } from './run-engines.ts';
 import type { GrantStore } from '@texforge/texdist';
 import { windowIcon } from './linux-icon.ts';
+
+/** Headless (no Finder in tests): what Reveal in Finder was asked for, as a pasted image's is (assist/index.ts). */
+interface Seams {
+  texforgeRevealed?: string[];
+}
 
 export interface WindowRecord {
   id: number;
@@ -374,6 +379,23 @@ export class WindowManager {
     const { entry, to } = renamed;
     const note = to !== entry.rel ? await this.#followMove(record, entry.rel, to) : null;
     return { ok: true, path: to, ...(note ? { note } : {}) };
+  }
+
+  /**
+   * The file list's Reveal in Finder: the entry ('' the folder opened) is shown in the Finder, a
+   * link as the link it is (file-ops.ts checks that it is one of the project's, and still there).
+   */
+  async revealEntry(record: WindowRecord, rel: unknown): Promise<FileOpResult> {
+    const p = record.project;
+    if (!p) return { ok: false, message: 'This window has no project.' };
+    try {
+      const abs = await shownEntry(p.root, rel);
+      if (this.#o.headless) ((globalThis as Seams).texforgeRevealed ??= []).push(abs);
+      else shell.showItemInFolder(abs);
+      return { ok: true, path: String(rel) };
+    } catch (err) {
+      return { ok: false, message: refusal(err, rel === '' ? path.basename(p.root) : String(rel)) };
+    }
   }
 
   /**

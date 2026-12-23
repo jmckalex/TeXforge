@@ -469,7 +469,10 @@ describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
   it('tell the windows where the server’s text goes, and nothing of its address, its key or the program', () => {
     const omlx = vi.fn(() => ({ address: 'http://127.0.0.1:8002/v1', key: 'sk-made-up' }));
     const view = (ai: object, found: () => { address: string } | null = omlx) => rendererView(sanitizeUserSettings({ ai }).settings, found).ai;
-    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', where: '' });
+    // Claude Code's rows under their plain names: the program has told nothing here
+    const claudeModels = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
+    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', where: '', claudeModels });
+    expect(view({ claudeModel: 'claude-opus-4-1' }).claudeModels[2]).toEqual({ id: 'claude-opus-4-1', label: 'Opus 4.1' });
     expect(view({ address: 'http://127.0.0.1:8002/v1' }).where).toBe('On this Mac');
     expect(view({ address: 'http://localhost:1234' }).where).toBe('On this Mac');
     expect(view({ address: 'https://api.example.com/v1' }).where).toBe('api.example.com');

@@ -20,6 +20,7 @@ const HERE: AiPartState = {
   omlxAddress: null,
   keySaved: false,
   where: 'On this Mac',
+  claudeModels: [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }],
 };
 const KEY = 'sk-made-up-4f1c';
 const MODELS: AiState = { backend: 'openai', ready: true, where: 'On this Mac', models: [{ id: 'qwen3', label: 'Qwen 3', loaded: true }, { id: 'gemma', label: 'Gemma' }] };
@@ -85,11 +86,10 @@ describe('what is shown', () => {
     expect(model.view().found).toEqual({ text: 'Address found: http://127.0.0.1:8002/v1', warning: false });
   });
 
-  it('lists Claude Code’s own choice and models, and a name from the file', () => {
+  it('lists Claude Code’s models as main names them, and follows when their versions come', () => {
     expect(model.view().claudeModel).toEqual({ value: '', list: [{ value: '', label: 'Claude Code’s choice' }, { value: 'fable', label: 'Fable' }, { value: 'opus', label: 'Opus' }, { value: 'sonnet', label: 'Sonnet' }] });
-    set({ claudeModel: 'claude-opus-4-1' });
-    expect(model.view().claudeModel.value).toBe('claude-opus-4-1');
-    expect(model.view().claudeModel.list.at(-1)).toEqual({ value: 'claude-opus-4-1', label: 'claude-opus-4-1' });
+    set({ claudeModel: 'claude-opus-4-1', claudeModels: [{ id: '', label: 'Claude Code’s choice (Opus 5.5)' }, { id: 'claude-opus-4-1', label: 'Opus 4.1' }] });
+    expect(model.view().claudeModel).toEqual({ value: 'claude-opus-4-1', list: [{ value: '', label: 'Claude Code’s choice (Opus 5.5)' }, { value: 'claude-opus-4-1', label: 'Opus 4.1' }] });
   });
 
   it('puts the part after Themes, which is after Window', () => {

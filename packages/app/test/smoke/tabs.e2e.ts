@@ -21,7 +21,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -475,7 +475,7 @@ test('the file list: rename in place (an open file keeps its unsaved text), New 
   const startedAt = await a.app.evaluate(() => (globalThis as unknown as { __newFileAt?: string }).__newFileAt);
   assert.equal(path.dirname(startedAt ?? ''), path.join(proj, 'figures'));
   const menus = await a.app.evaluate(() => (globalThis as unknown as { __fileMenus: Array<{ path: string; items: string[] }> }).__fileMenus);
-  assert.deepEqual(menus.at(-1), { path: 'figures', folder: true, items: ['New File…', 'New Folder', 'Rename', 'Move to Trash'] });
+  assert.deepEqual(menus.at(-1), { path: 'figures', folder: true, items: ['New File…', 'New Folder', 'Reveal in Finder', 'Rename', 'Move to Trash'] });
 
   // Move to Trash, ⌘⌫ on a file not open: nothing asked; it goes to the run's own Trash, never the user's
   const asked = (await a.prompts()).length;
@@ -514,6 +514,45 @@ test('the file list: rename in place (an open file keeps its unsaved text), New 
   await waitUntil('figures trashed', async () => !(await exists('figures')) && !(await files()).includes('figures/plot.tex'), 10_000);
   assert.equal((await a.prompts()).length, n);
   await menuPicks(null);
+});
+
+test('the file list’s Reveal in Finder: the entry clicked, a link as itself, the folder opened for the list; one gone is said', async () => {
+  const p = a.page;
+  await writeFile(path.join(proj, 'photo.png'), 'not really a picture');
+  await symlink(path.join(proj, 'extra.tex'), path.join(proj, 'alias.tex'));
+  await a.clickMenu('show-files');
+  await entry('photo.png').waitFor({ timeout: 10_000 });
+  await entry('alias.tex').waitFor({ timeout: 10_000 });
+  // headless there is no Finder: main keeps what it would have shown (windows.ts)
+  const revealed = (): Promise<string[]> => a.app.evaluate(() => (globalThis as { texforgeRevealed?: string[] }).texforgeRevealed ?? []);
+  const items = async (): Promise<string[]> => (await a.app.evaluate(() => (globalThis as unknown as { __fileMenus: Array<{ items: string[] }> }).__fileMenus)).at(-1)!.items;
+  const shows = async (rel: string, rightClick: () => Promise<unknown>): Promise<void> => {
+    const n = (await revealed()).length;
+    await rightClick();
+    await waitUntil(`${rel || 'the folder opened'} shown`, async () => (await revealed()).length === n + 1, 5000);
+    assert.equal((await revealed()).at(-1), path.join(proj, rel));
+  };
+  await menuPicks('Reveal in Finder');
+  // one the editor does not open, too (its row is aria-disabled, which takes the right click all the same)
+  await shows('photo.png', () => entry('photo.png').click({ button: 'right', force: true }));
+  assert.deepEqual(await items(), ['Open', 'Reveal in Finder', 'Rename', 'Move to Trash']);
+  await shows('alias.tex', () => entry('alias.tex').click({ button: 'right' })); // the link, not extra.tex
+  await shows('notes', () => entry('notes').click({ button: 'right' }));
+  await shows('', () => p.getByTestId('sidebar-files').dispatchEvent('contextmenu'));
+  assert.deepEqual(await items(), ['New File…', 'New Folder', 'Reveal in Finder']);
+  // gone between the right click and the choice: the usual words, and no Finder
+  const n = (await revealed()).length;
+  await a.app.evaluate((_e, file) => {
+    (globalThis as { texforgeFileMenuSeam?: unknown }).texforgeFileMenuSeam = () => {
+      process.getBuiltinModule('node:fs').rmSync(file);
+      return 'Reveal in Finder';
+    };
+  }, path.join(proj, 'photo.png'));
+  await entry('photo.png').click({ button: 'right', force: true });
+  await waitUntil('said', async () => (await p.getByTestId('status-message').innerText()).includes('photo.png is not there any more.'), 5000);
+  assert.equal((await revealed()).length, n);
+  await menuPicks(null);
+  await rm(path.join(proj, 'alias.tex'));
 });
 
 test('renaming the document being typeset: it is typeset under its new name; .texforge.toml’s main and [engines] key follow', async () => {

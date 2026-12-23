@@ -11,7 +11,7 @@
  * beside the control.
  */
 
-import type { AiBackendId, AiState } from './ai-api.ts';
+import type { AiBackendId, AiModel, AiState } from './ai-api.ts';
 
 /** A piece of a setting's help text: words, `code`, a menu path, or a link into the help. */
 export type HelpPiece = { t: 'text'; text: string } | { t: 'code'; text: string } | { t: 'menu'; text: string } | { t: 'link'; text: string; anchor: string };
@@ -151,6 +151,8 @@ export interface AiPartState {
   keySaved: boolean;
   /** Where the text goes: 'On this Mac', a host name or 'Anthropic, through Claude Code'; '' while no server is set up. */
   where: string;
+  /** Claude Code's models as the side bar's menu has them, with their versions once it has told them. */
+  claudeModels: AiModel[];
 }
 
 /** A change made: what is set now; or why it was not. */

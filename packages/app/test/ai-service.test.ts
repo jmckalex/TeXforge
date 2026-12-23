@@ -120,11 +120,13 @@ interface FakeWindow {
 const events: Array<{ window: number; event: AiEvent }> = [];
 const records = new Map<EventEmitter, FakeWindow['record']>();
 const changed: Array<() => void> = [];
+const broadcasts: Array<[string, unknown]> = [];
 const windows = {
   fromSender: (contents: EventEmitter, url: string | undefined) => (url?.startsWith('texforge://app/') ? (records.get(contents) ?? null) : null),
   send: (record: { id: number }, name: string, payload: AiEvent) => {
     if (name === 'ai') events.push({ window: record.id, event: payload });
   },
+  broadcast: (name: string, payload: unknown) => void broadcasts.push([name, payload]),
   onChanged: (fn: () => void) => changed.push(fn),
   all: () => [...records.values()],
 };
@@ -292,6 +294,18 @@ describe('the Settings button', () => {
     expect(open).toHaveBeenCalledTimes(1);
     mocks.listeners.get(AI_SEND.openSettings)!({ sender: new EventEmitter(), senderFrame: { url: 'https://example.org/' } });
     expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Claude Code’s models listed', () => {
+  it('every window is given the rows for the model set, and the Settings window is told', () => {
+    const told = vi.fn();
+    broadcasts.length = 0;
+    registerAi({ windows: windows as never, settings: { get: () => settings } as never, keys, version: '9.9.9', modelsChanged: told });
+    expect(broadcasts).toEqual([]);
+    (claude().options as { modelsChanged(): void }).modelsChanged();
+    expect(broadcasts).toEqual([['claude-models', [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }]]]);
+    expect(told).toHaveBeenCalledTimes(1);
   });
 });
 

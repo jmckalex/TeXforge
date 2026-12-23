@@ -60,6 +60,7 @@ const api: TexforgeApi = {
     listing: () => ipcRenderer.invoke(INVOKE.projectListing),
     fileMenu: (target) => ipcRenderer.invoke(INVOKE.projectFileMenu, target),
     rename: (path, name) => ipcRenderer.invoke(INVOKE.projectRename, path, name),
+    reveal: (path) => ipcRenderer.invoke(INVOKE.projectReveal, path),
     trash: (path, unsaved) => ipcRenderer.invoke(INVOKE.projectTrash, path, unsaved),
     newFolder: (parent) => ipcRenderer.invoke(INVOKE.projectNewFolder, parent),
     newFile: (folder) => ipcRenderer.invoke(INVOKE.projectNewFile, folder),

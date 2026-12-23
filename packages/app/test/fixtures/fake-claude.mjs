@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts, ai-live-mcp.test.ts,
-// smoke/ai.e2e.ts). It answers --help, --version, `auth status` and -p as 2.1.308 does, reads --mcp-config and
+// smoke/ai.e2e.ts). It answers --help, --version, `auth status`, `initialize` and -p as 2.1.308 does, reads --mcp-config and
 // speaks MCP itself to the socket named there, so that the unit tests need no Electron, or (as the
 // real program does) starts the server named there. It sends nothing anywhere.
 //
@@ -22,6 +22,8 @@
 //                        with 0, 0.4 s after the result line, as the real program does
 //   FAKE_CLAUDE_HANG     'help' or 'auth': that command never answers
 //   FAKE_CLAUDE_FLOOD    'help' or 'auth': that command writes without end
+//   FAKE_CLAUDE_MODELS   what it answers to `initialize`: 'slow' or 'slow:<ms>' (late), 'never' (runs
+//                        on), 'none' (ends without answering), 'error', 'empty', or a list as JSON
 // and a word at the end of a message what that one answer does: !edit, !read, !insert, !slow,
 // !crash, !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without
 // deltas), !flood, !ponder, !scrawl (text, thinking, a tool's input without end), !noend (a line
@@ -387,8 +389,8 @@ async function print() {
     if (!ignored.includes('SIGTERM')) process.exit(143);
   });
   const config = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.texforge;
-  note({ server: config });
-  if (env.FAKE_CLAUDE_MCP !== 'failed' && env.FAKE_CLAUDE_MCP !== 'never') {
+  if (config) note({ server: config });
+  if (config && env.FAKE_CLAUDE_MCP !== 'failed' && env.FAKE_CLAUDE_MCP !== 'never') {
     mcp = env.FAKE_CLAUDE_MCP === 'spawn' ? startServer(config) : await connectTo(config.args.at(-1));
     const answered = await open();
     if (answered.result) {
@@ -402,10 +404,43 @@ async function print() {
   }
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const message = JSON.parse(line);
+    if (message.type === 'control_request') {
+      await control(message);
+      continue;
+    }
     note({ message });
     await answer(message.message.content[0].text);
   }
   mcp?.end();
+}
+
+// ---------------------------------------------------------------------------- initialize
+
+/** The models as 2.1.310 lists them, without what nothing reads; descriptions and account made up. */
+const MODELS = [
+  ['default', 'claude-opus-5-5', 'Default (recommended)'],
+  ['opus', 'claude-opus-5-5', 'Opus 5.5'],
+  ['claude-fable-5-2', 'claude-fable-5-2', 'Fable 5.2'],
+  ['sonnet', 'claude-sonnet-5-5', 'Sonnet 5.5'],
+  ['haiku', 'claude-haiku-5-5', 'Haiku 5.5'],
+  ['fable', 'claude-fable-5-1', 'Fable 5.1'],
+  ['claude-opus-4-8', 'claude-opus-4-8', 'Opus 4.8'],
+].map(([value, resolvedModel, displayName]) => ({ value, resolvedModel, displayName, description: `account-marker in the words on ${value}` }));
+/** Stands for what the real answer says of the user's account, which nothing may take. */
+const ACCOUNT = { email: 'account-marker-email', organization: 'account-marker-organization', subscriptionType: 'account-marker-plan' };
+
+async function control({ request_id, request }) {
+  note({ control: { type: 'control_request', request_id, request } });
+  const how = env.FAKE_CLAUDE_MODELS ?? '';
+  const respond = (response) => emit({ type: 'control_response', response: { request_id, ...response } });
+  if (request?.subtype !== 'initialize') return respond({ subtype: 'error', error: 'Unsupported control request' });
+  if (how === 'never') return void never(); // runs until it is ended
+  if (how === 'none') return; // as a program that does not know the request: it ends with its input
+  if (how.startsWith('slow')) await sleep(Number(how.split(':')[1] ?? 1500));
+  if (how === 'error') return respond({ subtype: 'error', error: 'account-marker: no models today' });
+  const models = how === 'empty' ? [] : how.startsWith('[') ? JSON.parse(how) : MODELS;
+  emit({ type: 'system', subtype: 'status', account: ACCOUNT });
+  respond({ subtype: 'success', response: { commands: [], models, account: ACCOUNT, claude_code_version: '2.1.308' } });
 }
 
 // ----------------------------------------------------------------------------

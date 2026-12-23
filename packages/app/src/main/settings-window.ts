@@ -52,6 +52,7 @@ import {
   type ThemesState,
 } from '../shared/settings-window-api.ts';
 import { placeOf } from './ai/address.ts';
+import { knownRows } from './ai/claude-models.ts';
 import type { HelpWindow } from './help.ts';
 import { pickOpen } from './prompt.ts';
 import { applySetting, checkAiSetting, checkSetting, settingsForm } from './settings-form.ts';
@@ -376,7 +377,12 @@ export class SettingsWindow {
     const omlxAddress = this.#o.ai?.omlx()?.address ?? null;
     const keySaved = address !== '' && (this.#o.ai?.hasKey(address) ?? false);
     const where = backend === 'claude-code' ? 'Anthropic, through Claude Code' : placeOf(omlx ? (omlxAddress ?? '') : address);
-    return { backend, omlx, address, model, claudeModel, claudePath, omlxAddress, keySaved, where };
+    return { backend, omlx, address, model, claudeModel, claudePath, omlxAddress, keySaved, where, claudeModels: knownRows(claudeModel) };
+  }
+
+  /** The AI side bar's part may show something else than before (Claude Code has listed its models). */
+  aiChanged(): void {
+    this.#sendAi();
   }
 
   #sendAi(): void {

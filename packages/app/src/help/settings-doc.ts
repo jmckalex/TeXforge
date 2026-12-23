@@ -398,8 +398,8 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
   {
     path: 'ai.claudeModel',
     label: 'Model',
-    values: '`""`, `"fable"`, `"opus"`, `"sonnet"` or another model’s name, at most 200 characters',
-    what: 'The model Claude Code is asked for; empty: Claude Code’s own choice. The side bar’s model menu and the Settings window set it.',
+    values: 'a model’s name as Claude Code takes it, such as `"opus"` or `"claude-fable-5-2"`, or `""`; at most 200 characters',
+    what: 'The model Claude Code is asked for; empty: Claude Code’s own choice. The side bar’s model menu and the Settings window set it. A short name such as `"opus"` means what your Claude Code takes it for, so it can move to a newer version with the program; a full name stays at its version.',
     check: { text: true, maxLength: 200, refuses: '\n\t' },
   },
   {

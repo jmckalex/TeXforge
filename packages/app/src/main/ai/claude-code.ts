@@ -17,21 +17,23 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { LineReader } from '../../mcp/jsonrpc.ts';
-import type { AiLimit, AiModel, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiLimit, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { isWithin } from '../paths.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
+import { keepModels, knownRows, readModelList, type ClaudeModel } from './claude-models.ts';
 import { callsServer, deltaLength, paidByKey, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
 import { openLiveMcp, type LiveMcp, type McpLink } from './live-mcp.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 
-/** Claude Code's own choice, and its names for the newest models. */
-const MODELS: readonly AiModel[] = [
-  { id: '', label: 'Claude Code’s choice' },
-  { id: 'fable', label: 'Fable' },
-  { id: 'opus', label: 'Opus' },
-  { id: 'sonnet', label: 'Sonnet' },
-];
+/**
+ * What makes the program list its models, without a message to a model (state): the options, all
+ * of which keep it closed and are ones a conversation uses too (claudeArgs), and the one line.
+ */
+const MODEL_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--restricted', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '', '--disable-slash-commands', '--no-session-persistence'];
+const INITIALIZE = '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}\n';
+/** The longest it may take to list them; it takes 0.8 s. */
+const MODELS_MS = 5000;
 
 /**
  * Added to the environment of a conversation's process. The user's CLAUDE.md files and Claude
@@ -418,13 +420,19 @@ export function createClaudeBackend(o: {
   projects: () => readonly string[];
   env?: NodeJS.ProcessEnv;
   spawn?: typeof import('node:child_process').spawn;
+  /** The program has listed its models, and their names are other than before (claude-models.ts). */
+  modelsChanged?: () => void;
 }): ClaudeBackend {
   const env = o.env ?? process.env;
   const start = o.spawn ?? nodeSpawn;
   const conversations = new Map<string, Conversation>();
-  /** The checks now running, and the programs (path and change time) whose --help listed every option. */
+  /** The checks now running, and the programs (path, size and change time) whose --help listed every option. */
   const checks = new Set<ChildProcess>();
   const passed = new Set<string>();
+  /** What each program has listed, by the same: asked once while the app runs. */
+  const listed = new Map<string, Promise<ClaudeModel[] | null>>();
+  /** The program whose models are named. */
+  let named = '';
   /** Every process started and not yet ended. */
   const processes = new Set<ChildProcess>();
   let disposed = false;
@@ -472,24 +480,25 @@ export function createClaudeBackend(o: {
 
   /**
    * The program, found and able to take the options of claudeArgs(), and the environment to start
-   * it with; the folder it runs in is made.
+   * it with; the folder it runs in is made. `stamp`: what tells one program from another.
    */
-  async function prepare(): Promise<{ program: string; childEnv: NodeJS.ProcessEnv }> {
+  async function prepare(): Promise<{ program: string; childEnv: NodeJS.ProcessEnv; stamp: string }> {
     const folders = searched(env, o.projects());
     const program = findClaude(o.config().path.trim(), env, folders);
     if (!program) throw new AiError('Claude Code was not found. Install it, or give its path in Settings.');
     fs.mkdirSync(o.workDir, { recursive: true });
     const childEnv = startEnv(env, program, folders);
-    const version = `${program}\0${fs.statSync(program).mtimeMs}`;
-    if (!passed.has(version)) {
+    const { size, mtimeMs } = fs.statSync(program);
+    const stamp = `${program}\0${size}\0${mtimeMs}`;
+    if (!passed.has(stamp)) {
       const help = await ask(program, ['--help'], childEnv);
       if (help.code !== 0) throw new AiError(`Claude Code could not be run: claude --help ended with exit code ${help.code}.${said(help.errors)}`);
       const listed = listedOptions(help.out);
       const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any' }).filter((a) => a.startsWith('-'));
       if (!needed.every((a) => listed.has(a))) throw new AiError('This Claude Code is too old.', 'claude update');
-      passed.add(version);
+      passed.add(stamp);
     }
-    return { program, childEnv };
+    return { program, childEnv, stamp };
   }
 
   /** Throws unless the program is signed in with a Claude plan; nothing is sent before that. */
@@ -501,11 +510,60 @@ export function createClaudeBackend(o: {
     if (how === null) throw new AiError(`Claude Code could not be run: claude auth status ended with exit code ${code}.${said(errors)}`);
   }
 
+  /**
+   * The models the program lists, asked for with one line that sends nothing to a model; null if
+   * it lists none within MODELS_MS. Its answer also names the account: only the models are read
+   * from it (claude-models.ts), nothing of it is logged, and its error output is not read at all.
+   */
+  function askModels(program: string, childEnv: NodeJS.ProcessEnv): Promise<ClaudeModel[] | null> {
+    return new Promise((resolve) => {
+      if (disposed) return resolve(null);
+      const child = tracked(start(program, [...MODEL_ARGS], { cwd: o.workDir, env: childEnv, stdio: ['pipe', 'pipe', 'ignore'] }));
+      checks.add(child);
+      /** Ends a program that does not answer, or says too much; nothing more of it is read. */
+      const end = (): void => {
+        child.kill('SIGKILL');
+        child.stdout!.destroy();
+        resolve(null);
+      };
+      const timer = setTimeout(end, MODELS_MS);
+      const lines = new LineReader(
+        (line) => {
+          const models = readModelList(line);
+          if (models !== undefined) resolve(models);
+        },
+        end,
+        MAX_CHECK_BYTES,
+      );
+      let read = 0;
+      child.stdout!.on('data', (chunk: Buffer) => void ((read += chunk.length) > MAX_CHECK_BYTES ? end() : lines.push(chunk)));
+      child.on('error', () => resolve(null));
+      child.on('close', () => {
+        clearTimeout(timer);
+        checks.delete(child);
+        resolve(null); // an answer that came has been given already
+      });
+      child.stdin!.on('error', () => undefined); // it may have ended
+      child.stdin!.end(INITIALIZE);
+    });
+  }
+
+  /** Has the names say the versions of this program's models, asking it once. */
+  function learnModels({ program, childEnv, stamp }: { program: string; childEnv: NodeJS.ProcessEnv; stamp: string }): void {
+    named = stamp;
+    let models = listed.get(stamp);
+    if (!models) listed.set(stamp, (models = askModels(program, childEnv).catch(() => null)));
+    void models.then((list) => {
+      if (named === stamp && keepModels(list)) o.modelsChanged?.();
+    });
+  }
+
   async function state(): Promise<AiState> {
     try {
-      const { program, childEnv } = await prepare();
-      await checkSignIn(program, childEnv);
-      return { backend: 'claude-code', ready: true, models: MODELS.map((m) => ({ ...m })), where: 'Anthropic, through Claude Code' };
+      const ready = await prepare();
+      await checkSignIn(ready.program, ready.childEnv);
+      learnModels(ready); // not waited for: the menu shows the names at once
+      return { backend: 'claude-code', ready: true, models: knownRows(o.config().model), where: 'Anthropic, through Claude Code' };
     } catch (e) {
       const { message, command } = asAiError(e);
       return { backend: 'claude-code', ready: false, message, ...(command ? { command } : {}) };

@@ -18,13 +18,6 @@ export const WHO_ANSWERS: readonly Choice[] = [
   { value: 'openai', label: 'A model server' },
   { value: 'claude-code', label: 'Claude Code on this computer' },
 ];
-/** Claude Code's models, as the side bar's menu has them (main/ai/claude-code.ts). */
-const CLAUDE_MODELS: readonly Choice[] = [
-  { value: '', label: 'Claude Code’s choice' },
-  { value: 'fable', label: 'Fable' },
-  { value: 'opus', label: 'Opus' },
-  { value: 'sonnet', label: 'Sonnet' },
-];
 /** How long Copy Command says Copied. */
 const COPIED_MS = 1500;
 
@@ -209,7 +202,8 @@ export class AiPartModel {
       found: s?.omlxAddress ? { text: `Address found: ${s.omlxAddress}`, warning: false } : { text: 'oMLX is not set up on this Mac.', warning: s?.omlx === true },
       address: typed('address'),
       model: { ...typed('model'), list: server.answer?.ready ? server.answer.models.map((m) => ({ value: m.id, label: m.loaded ? `${m.label} (loaded)` : m.label })) : [] },
-      claudeModel: { value: claudeModel, list: CLAUDE_MODELS.some((m) => m.value === claudeModel) ? [...CLAUDE_MODELS] : [...CLAUDE_MODELS, { value: claudeModel, label: claudeModel }] },
+      // as the side bar's menu has them (main works them out, with the one set among them)
+      claudeModel: { value: claudeModel, list: (s?.claudeModels ?? []).map((m) => ({ value: m.id, label: m.label })) },
       claudePath: typed('claudePath'),
       key: {
         // (a refused address is no server to save a key for: Save would save nothing)

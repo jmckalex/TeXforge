@@ -196,7 +196,7 @@ if (isMcpLaunch(process.env)) {
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
     // the AI side bar (docs/24-ai-side-bar.md): the models' side; server keys, encrypted, beside settings.json
     const keys = createKeyStore({ file: path.join(path.dirname(settings.file), 'ai-keys.json'), headless: launch.headless, safeStorage });
-    const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), openSettings: () => settingsWindow.open(AI_SECTION) });
+    const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), openSettings: () => settingsWindow.open(AI_SECTION), modelsChanged: () => settingsWindow.aiChanged() });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
     const assist = registerAssist({
       windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir,

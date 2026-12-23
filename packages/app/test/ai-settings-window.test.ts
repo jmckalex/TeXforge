@@ -123,12 +123,14 @@ describe('the AI Side Bar part’s calls', () => {
   it('show what is set, and what main reads beside it, asking no server and starting nothing', async () => {
     opened();
     await call(SETTINGS_INVOKE.state);
-    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '', omlxAddress: null, keySaved: false, where: '' });
+    // Claude Code's rows under their plain names: the program has told nothing here
+    const claudeModels = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
+    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '', omlxAddress: null, keySaved: false, where: '', claudeModels });
     expect(ai.hasKey).not.toHaveBeenCalled(); // no server, no key to look for
     ai.omlx.mockReturnValue({ address: OMLX });
     ai.keys.set(HERE, KEY);
     await settings.update((s) => Object.assign(s.ai, { address: HERE, model: 'qwen3', claudeModel: 'opus', claudePath: '/usr/local/bin/claude' }));
-    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: HERE, model: 'qwen3', claudeModel: 'opus', claudePath: '/usr/local/bin/claude', omlxAddress: OMLX, keySaved: true, where: 'On this Mac' });
+    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: HERE, model: 'qwen3', claudeModel: 'opus', claudePath: '/usr/local/bin/claude', omlxAddress: OMLX, keySaved: true, where: 'On this Mac', claudeModels });
     await settings.update((s) => (s.ai.address = 'https://api.example.com/v1'));
     expect(await part()).toMatchObject({ keySaved: false, where: 'api.example.com' });
     await settings.update((s) => (s.ai.omlx = true));

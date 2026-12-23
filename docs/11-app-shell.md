@@ -852,6 +852,13 @@ tells its watcher the events are its own; the window follows (`shell.ts`
 text and undo history, the document typeset is typeset under its new name
 from a new session, and the session is told the old paths are gone and is
 given the files under the new ones, since it keeps what it has read.
+The same menu has **Reveal in Finder** (**Show in Explorer** on Windows, **Show
+in Folder** elsewhere) for every entry of the list, also one the editor does not
+open, and for the opened folder itself. Main checks the path (`file-ops.ts`
+`shownEntry`) and shows the entry with `shell.showItemInFolder`, a link as the
+link it is; as nothing is changed, a file in a linked folder that leads out of
+the project can be shown too. Headless it keeps the path in `texforgeRevealed`
+instead, so that no test opens the Finder.
 `.texforge.toml` follows a rename (2026-12-18, the owner's decision): its
 `[project] main` and its `[engines]` keys that name the entry, or a document
 inside a renamed folder, are changed where they stand by the TOML editor

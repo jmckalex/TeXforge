@@ -19,6 +19,7 @@ import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import type { ThemeKind } from '../shared/color-theme.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
 import { checkAddress, placeOf } from './ai/address.ts';
+import { knownRows } from './ai/claude-models.ts';
 import { readOmlx } from './ai/omlx.ts';
 import { atomicWrite } from './files.ts';
 
@@ -174,7 +175,7 @@ const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'n
 const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search', 'notes'];
 const AI_BACKENDS: readonly AiBackendId[] = ['openai', 'claude-code'];
 
-/** The windows' part as the settings hold it: `ai` without `where`, which rendererView() works out. */
+/** The windows' part as the settings hold it: `ai` without what rendererView() works out. */
 type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<AiSettings, 'backend' | 'model' | 'claudeModel'> };
 
 /** Copy the valid fields of `src` onto `dst` (renderer-visible part). */
@@ -472,7 +473,7 @@ export function rendererView(s: UserSettings, omlx: () => { address: string } | 
  * its host's name, or '' while none is set up (a window says itself where Claude Code sends).
  */
 function aiView({ backend, omlx: useOmlx, address, model, claudeModel }: UserSettings['ai'], omlx: () => { address: string } | null): AiSettings {
-  return { backend, model, claudeModel, where: placeOf(useOmlx ? (omlx()?.address ?? '') : address) };
+  return { backend, model, claudeModel, where: placeOf(useOmlx ? (omlx()?.address ?? '') : address), claudeModels: knownRows(claudeModel) };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */

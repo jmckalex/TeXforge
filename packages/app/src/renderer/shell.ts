@@ -308,6 +308,11 @@ export class Shell {
     this.#api.on('core-state', (s) => this.#coreState(s));
     this.#api.on('release-session', (slot) => this.#sessions.release(slot));
     this.#api.on('settings', (s) => this.#applySettings(s));
+    // Claude Code has listed its models: their names with the versions; nothing else changes
+    this.#api.on('claude-models', (claudeModels) => {
+      this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, claudeModels } };
+      this.#ai?.settingsChanged();
+    });
     this.#api.on('files-changed', (c) => void this.#filesChanged(c.paths, c.listing));
     this.#api.on('open-file', (file) => void this.#projectReady.then(() => this.#openFile(file)));
     this.#api.on('reveal-file', ({ file, line }) => void this.#projectReady.then(() => this.#reveal(file, line)));
@@ -1819,7 +1824,10 @@ export class Shell {
     const action = await this.#api.project.fileMenu(t).catch(() => null);
     this.#sidebar.menuClosed();
     if (action === 'open' && t.path !== '') await this.#openFile(t.path);
-    else if (action === 'rename' && t.path !== '') this.#sidebar.startRename(t.path);
+    else if (action === 'reveal') {
+      const shown = await this.#api.project.reveal(t.path).catch((err: unknown) => ({ ok: false as const, message: errorText(err) }));
+      if (!shown.ok && shown.message) this.#status.set('message', shown.message);
+    } else if (action === 'rename' && t.path !== '') this.#sidebar.startRename(t.path);
     else if (action === 'trash' && t.path !== '') await this.#trashEntry(t.path);
     else if (action === 'new-folder' && t.folder) await this.#newFolder(t.path);
     else if (action === 'new-file' && t.folder) {

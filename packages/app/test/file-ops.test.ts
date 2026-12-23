@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ Menu: { buildFromTemplate: () => ({ popup: () => undefined }) } }));
 
 import { checkName, isUnder, movedPath, stemLength, untitledFolder } from '../src/shared/file-names.ts';
-import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, trashEntry } from '../src/main/file-ops.ts';
+import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, shownEntry, trashEntry } from '../src/main/file-ops.ts';
 import { moveProjectPaths, parseProjectToml } from '../src/main/project-settings.ts';
 import { TomlEditRefused } from '../src/main/toml-edit.ts';
 import { fileMenuItems, fileTarget } from '../src/main/file-menu.ts';
@@ -267,13 +267,23 @@ describe('trashEntry and makeFolder', () => {
 });
 
 describe('the context menu', () => {
-  it('a file: Open (if the editor opens it), Rename, Move to Trash; a folder adds New File… and New Folder; the list has only those', () => {
-    const labels = (items: ReturnType<typeof fileMenuItems>): string[] => items.map((i) => (i === null ? '-' : `${i.label}${i.enabled ? '' : ' (off)'}`));
-    expect(labels(fileMenuItems({ path: 'a.tex', folder: false, editable: true }))).toEqual(['Open', '-', 'Rename', 'Move to Trash']);
-    expect(labels(fileMenuItems({ path: 'fig.png', folder: false, editable: false }))).toEqual(['Open (off)', '-', 'Rename', 'Move to Trash']);
-    expect(labels(fileMenuItems({ path: 'ch', folder: true, editable: false }))).toEqual(['New File…', 'New Folder', '-', 'Rename', 'Move to Trash']);
-    expect(labels(fileMenuItems({ path: '', folder: true, editable: false }))).toEqual(['New File…', 'New Folder']);
-    expect(fileMenuItems({ path: 'a.tex', folder: false, editable: true }, 'darwin')[3]).toMatchObject({ accelerator: 'Command+Backspace' });
+  const labels = (items: ReturnType<typeof fileMenuItems>): string[] => items.map((i) => (i === null ? '-' : `${i.label}${i.enabled ? '' : ' (off)'}`));
+
+  it('a file: Open (if the editor opens it) and Reveal in Finder, Rename, Move to Trash', () => {
+    expect(labels(fileMenuItems({ path: 'a.tex', folder: false, editable: true }, 'darwin'))).toEqual(['Open', 'Reveal in Finder', '-', 'Rename', 'Move to Trash']);
+    // one the editor does not open can still be shown
+    expect(labels(fileMenuItems({ path: 'fig.png', folder: false, editable: false }, 'darwin'))).toEqual(['Open (off)', 'Reveal in Finder', '-', 'Rename', 'Move to Trash']);
+    expect(fileMenuItems({ path: 'a.tex', folder: false, editable: true }, 'darwin')[4]).toMatchObject({ label: 'Move to Trash', accelerator: 'Command+Backspace' });
+  });
+
+  it('a folder and the list: New File… and New Folder, then Reveal in Finder in a group of its own', () => {
+    expect(labels(fileMenuItems({ path: 'ch', folder: true, editable: false }, 'darwin'))).toEqual(['New File…', 'New Folder', '-', 'Reveal in Finder', '-', 'Rename', 'Move to Trash']);
+    expect(labels(fileMenuItems({ path: '', folder: true, editable: false }, 'darwin'))).toEqual(['New File…', 'New Folder', '-', 'Reveal in Finder']);
+  });
+
+  it('the item is named as the system names its file manager', () => {
+    const reveal = (platform: string): string | undefined => fileMenuItems({ path: 'a.tex', folder: false, editable: true }, platform).find((i) => i?.action === 'reveal')?.label;
+    expect([reveal('darwin'), reveal('win32'), reveal('linux')]).toEqual(['Reveal in Finder', 'Show in Explorer', 'Show in Folder']);
   });
 
   it('what the window sends is checked for its shape', () => {
@@ -281,6 +291,36 @@ describe('the context menu', () => {
     expect(fileTarget({ path: 3 })).toBeNull();
     expect(fileTarget({ path: '', folder: false })).toEqual({ path: '', folder: true, editable: false });
     expect(fileTarget({ path: 'a.tex', folder: 'yes', editable: true })).toEqual({ path: 'a.tex', folder: false, editable: true });
+  });
+});
+
+describe('where Reveal in Finder points', () => {
+  it('a file, a folder, and the folder opened itself', async () => {
+    expect(await shownEntry(root, 'main.tex')).toBe(path.join(root, 'main.tex'));
+    expect(await shownEntry(root, 'chapters')).toBe(path.join(root, 'chapters'));
+    expect(await shownEntry(root, 'chapters/one.tex')).toBe(path.join(root, 'chapters', 'one.tex'));
+    expect(await shownEntry(root, '')).toBe(root);
+  });
+
+  it('a link is shown itself, not what it points to; in a linked folder that the list enters, the file in it', async () => {
+    await symlink(path.join(outside, 'shared.tex'), path.join(root, 'shared.tex'));
+    await symlink(outside, path.join(root, 'linked'));
+    expect(await shownEntry(root, 'shared.tex')).toBe(path.join(root, 'shared.tex'));
+    expect(await shownEntry(root, 'linked')).toBe(path.join(root, 'linked'));
+    expect((await listProject(root)).files.map((f) => f.path)).toContain('linked/shared.tex');
+    expect(await shownEntry(root, 'linked/shared.tex')).toBe(path.join(outside, 'shared.tex'));
+    // where links must stay inside the project, the list does not enter it, and nothing in it is shown
+    setLinkPolicy('confine');
+    await expect(shownEntry(root, 'linked/shared.tex')).rejects.toMatchObject({ reason: 'symlink' });
+  });
+
+  it('refused: a path that is none of the project’s, and an entry that is gone', async () => {
+    for (const rel of ['../elsewhere/shared.tex', 'chapters/../../elsewhere', path.join(outside, 'shared.tex'), 'a\\b', 7, null]) {
+      await expect(shownEntry(root, rel), String(rel)).rejects.toBeInstanceOf(PathRefused);
+    }
+    for (const rel of ['gone.tex', 'gone/one.tex', 'main.tex/one.tex']) {
+      await expect(shownEntry(root, rel), rel).rejects.toMatchObject({ reason: 'missing' });
+    }
   });
 });
 

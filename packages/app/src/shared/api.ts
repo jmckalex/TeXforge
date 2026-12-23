@@ -16,7 +16,7 @@ import type { AssistApi, SpellingApi } from './assist-api.ts';
 import type { BibToolsApi } from './bib-tools-api.ts';
 import type { RenameApi } from './rename-api.ts';
 import type { BibFetchApi } from './bib-fetch-api.ts';
-import type { AiApi, AiBackendId, AiEvent } from './ai-api.ts';
+import type { AiApi, AiBackendId, AiEvent, AiModel } from './ai-api.ts';
 
 // ---------------------------------------------------------------- projects and files
 
@@ -137,7 +137,7 @@ export interface FileTarget {
 }
 
 /** What was chosen in the file list's context menu. */
-export type FileAction = 'open' | 'rename' | 'trash' | 'new-file' | 'new-folder';
+export type FileAction = 'open' | 'reveal' | 'rename' | 'trash' | 'new-file' | 'new-folder';
 
 /**
  * What a right click in the editor was on, for its context menu (editor/src/context-menu.ts): a
@@ -323,6 +323,11 @@ export interface AiSettings {
   claudeModel: string;
   /** Where the text goes with the backend 'openai': 'On this Mac', a host name, or '' while no server is set up. Main works it out; what a window sends for it is ignored. */
   where: string;
+  /**
+   * The rows for Claude Code's models, with the versions once the program has told them; one of
+   * them stands for `claudeModel`. Main works them out; what a window sends for them is ignored.
+   */
+  claudeModels: AiModel[];
 }
 
 /**
@@ -534,6 +539,8 @@ export interface AppEvents {
   'snippets-changed': null;
   /** What the model says and asks, for the AI side bar (shared/ai-api.ts; main/ai/service.ts). */
   ai: AiEvent;
+  /** Claude Code has listed its models: `ai.claudeModels` of the settings are these now. */
+  'claude-models': AiModel[];
 }
 
 /** Posted with `window.postMessage` from the preload script to hand over a port to the core. */
@@ -576,6 +583,11 @@ export interface TexforgeApi {
     listing(): Promise<ProjectListing>;
     /** The file list's context menu (native, shown by main) on an entry or the list: what was chosen, or null. */
     fileMenu(target: FileTarget): Promise<FileAction | null>;
+    /**
+     * Show an entry of the file list in the Finder ('' the folder opened); a link as the link it
+     * is. Refused for a path that is none of the project's, or that is gone.
+     */
+    reveal(path: FileId | ''): Promise<FileOpResult>;
     /**
      * Rename a file or folder of the project (`name`: its new name, in the same folder). Refused
      * for a name that is not valid or is taken, and for an entry in a linked folder outside the
@@ -746,6 +758,7 @@ export const INVOKE = {
   editorMenu: 'editor:menu',
   windowChangeWidth: 'window:change-width',
   projectRename: 'project:rename',
+  projectReveal: 'project:reveal',
   projectTrash: 'project:trash',
   projectNewFolder: 'project:new-folder',
   projectNewFile: 'project:new-file',

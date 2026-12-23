@@ -29,6 +29,7 @@ What holds it together:
 | `app/src/main/ai/backend.ts` | `AiBackend`, what both kinds of model are to the service |
 | `app/src/main/ai/openai.ts`, `sse.ts` | OpenAI-compatible servers |
 | `app/src/main/ai/claude-code.ts`, `claude-stream.ts`, `live-mcp.ts` | Claude Code, its output, and its tools' socket |
+| `app/src/main/ai/claude-models.ts` | The versions of Claude Code's models: what is read from the program's list, and the rows made of it |
 | `app/src/main/ai/prompt.ts` | What the model is told, and the words of a conversation for a model that has not heard it (`Transcript`) |
 | `app/src/main/ai/address.ts`, `key-store.ts`, `omlx.ts` | The server's address, its key, and oMLX's own settings |
 | `app/src/renderer/ai/dock.ts` | The bar's place in the window and what it asks of it; made at the first opening |
@@ -342,6 +343,30 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   `PATH` that are absolute and lie in no open project. Installed with npm, `claude` begins with
   `#!/usr/bin/env node`, and opened from the Finder, TeXforge has only the system's folders in
   `PATH`; a project's folder there could offer a `node` of its own.
+- **The models and their versions** (`claude-models.ts`): the program lists its models in its
+  answer to one line on its standard input, `{"type":"control_request","request_id":"1",
+  "request":{"subtype":"initialize"}}`, with no message to a model and so at no cost. It is started
+  for that alone with the options that keep a conversation closed (`MODEL_ARGS`: `--restricted`,
+  `--strict-mcp-config` with no servers, `--tools ''`, no session kept) and the environment of
+  `auth status`, after a check has found a plan sign-in: that is, when the model menu is opened or
+  Settings' **Check** pressed, never at TeXforge's start and not for a message. The check does not
+  wait for it. A program (path, size and change time of the file) is asked once while the app runs.
+  One that answers with an error or without models, or not within 5 s, leaves the plain names,
+  without a message, and is ended.
+- **That answer also names the account**, with its e-mail address and organization. Of each model
+  `readModelList` takes the value `--model` takes, the model it stands for and its name, each
+  checked for its form and length; nothing else of the answer is kept, logged or sent to a window,
+  and the program's error output is not read. The tests' stand-in puts a marker in the account and
+  the descriptions, which must appear nowhere.
+- **The rows** (`claudeRows`): Claude Code's choice, with the version of what it stands for, then the
+  newest Fable, Opus and Sonnet of the list (by the version in the full name, so that 5.10 is after
+  5.9), each under the value the list gives for it: `opus` and `sonnet` are short names that move
+  with the program, while Fable 5.2 is `claude-fable-5-2` (the short name `fable` is 5.1 there).
+  Haiku and older models are not offered. The model in the settings is never changed: it takes the
+  row of the same model or gets a row of its own, at the end, and no two rows name one model. Before
+  the list is there the rows have their family's name alone. No version is written down in the code.
+  Main works the rows out (`knownRows`) for the windows' settings (`ai.claudeModels`) and the
+  Settings window; when a list comes, the windows get the app event `claude-models`.
 - **A process per conversation**, and so one per window at most: `claude -p` with JSON lines in and
   out, in `texforge-claude` in the temporary folder. It is empty, and it lies outside the home
   folder, so that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
@@ -418,10 +443,13 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   keys move it by 10; a double click gives 340 back); it is 240 to 700 px and never more than half
   the window. `ui.aiBar` and `ui.aiBarWidth` in `settings.json`.
 - The model menu lists the server's models (loaded ones first) under "Model server" and Claude
-  Code's under "Runs the Claude Code program", its own choice as "Claude Code’s choice"; a kind that
+  Code's under "Runs the Claude Code program", its own choice as "Claude Code’s choice", each with
+  its version once the program has listed them (§5); the rows there are filled anew, so that
+  nothing jumps and the keyboard stays on the model it was on. A kind that
   is not ready says why, with its command, **Copy Command** and **Check Again**. Under the button
   stands where the text goes: "On this Mac", the server's host, or "Anthropic, through Claude
-  Code". A long model name is cut on the button, whose title has it whole.
+  Code". A long model name is cut on the button, whose title has it whole; one of Claude Code's,
+  which ends in the version, takes the line, with New Conversation below it.
 - Return sends, Shift-Return starts a line, Escape closes the menu, else stops a running answer,
   else goes to the editor. A menu opened with the mouse, as the toolbar's, leaves the keyboard
   where it was: Escape closes it while that is in the bar.
@@ -459,7 +487,8 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
 ## 9. Tests
 
 - Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-sse`, `ai-claude` (with the stand-in
-  program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-live-mcp`, `ai-tools`,
+  program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-claude-models`,
+  `ai-live-mcp`, `ai-tools`,
   `ai-changes`, `ai-places`, `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
   `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and
   `settings-form`; `packages/editor/test/ai-edit.test.ts`.
@@ -482,4 +511,5 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
 
 Whether a model keeps to the system prompt and the APA 7th rules, how well a local model quotes
 `old_text`, how oMLX and Claude Code behave beyond what the stand-ins copy (2.1.308 for Claude
-Code), and whether `--restricted` works with a plan sign-in.
+Code; the list of models as 2.1.308 and 2.1.310 give it), and whether `--restricted` works with a
+plan sign-in.

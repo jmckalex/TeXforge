@@ -24,6 +24,7 @@ import type { WindowManager, WindowRecord } from '../windows.ts';
 import { checkAddress } from './address.ts';
 import { AiError, type AiBackend } from './backend.ts';
 import { createClaudeBackend } from './claude-code.ts';
+import { knownRows } from './claude-models.ts';
 import type { KeyStore } from './key-store.ts';
 import { linkToWindow } from './live-mcp.ts';
 import { readOmlx } from './omlx.ts';
@@ -193,6 +194,8 @@ export function registerAi(o: {
   version: string;
   /** The Settings window, at its AI Side Bar part (main.ts). */
   openSettings?: () => void;
+  /** Claude Code's models have other names now: for the Settings window, if it is open. */
+  modelsChanged?: () => void;
 }): AiService {
   const { windows, settings, keys } = o;
   const running = new Map<number, Turn>();
@@ -268,6 +271,11 @@ export function registerAi(o: {
     version: o.version,
     config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel }),
     projects: () => windows.all().flatMap((r) => (r.project ? [r.project.root] : [])),
+    // the program has listed its models: every window names them with their versions now
+    modelsChanged: () => {
+      windows.broadcast('claude-models', knownRows(settings.get().ai.claudeModel));
+      o.modelsChanged?.();
+    },
   });
   const backendOf = (id: AiBackendId): AiBackend => (id === 'claude-code' ? claude : openai);
 

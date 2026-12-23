@@ -6,10 +6,10 @@
  * makes no HTML and no links).
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiContext, AiEvent, AiModel, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
-import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Exchange, type ToolPart } from './conversation.ts';
+import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Exchange, type MenuGroup, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
@@ -27,6 +27,8 @@ export interface AiSideBarDeps {
   reveal(file: string, fromLine: number, toLine: number, version?: number): void;
   /** The model in use, its name for the user, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
   choice(): { backend: AiBackendId; model: string; label: string; where: string };
+  /** Claude Code's rows as they are named now (main works them out): the menu shows these. */
+  claudeModels(): readonly AiModel[];
   choose(c: { backend: AiBackendId; model: string }): void;
   apa7(): boolean;
   setApa7(on: boolean): void;
@@ -81,6 +83,18 @@ function menuRow(testid: string, run: () => void, ...children: Array<Node | stri
     run();
   });
   return row;
+}
+
+/** What a model's row shows, and which model choosing it takes (`data-model`). */
+function fillModelRow(row: HTMLElement, m: MenuGroup['models'][number]): void {
+  row.dataset['model'] = m.id;
+  const [check, label] = row.children;
+  check!.textContent = m.current ? '✓' : '';
+  if (label!.textContent !== m.label) label!.textContent = m.label;
+  row.querySelector('.ai-menu-loaded')?.remove();
+  if (m.loaded) row.append(h('span', { class: 'ai-menu-loaded' }, 'loaded'));
+  if (m.current) row.setAttribute('aria-current', 'true');
+  else row.removeAttribute('aria-current');
 }
 
 const inlineNodes = (nodes: Inline[]): Array<Node | string> =>
@@ -222,6 +236,7 @@ export class AiSideBar {
     const choice = this.#deps.choice();
     const { text, name } = modelButton(choice);
     this.#modelName.textContent = text;
+    this.#modelButton.dataset['backend'] = choice.backend;
     this.#modelButton.title = name;
     this.#modelButton.setAttribute('aria-label', name);
     this.#where.textContent = choice.where;
@@ -365,19 +380,19 @@ export class AiSideBar {
     const group = this.#menu?.groups.get(backend);
     if (!this.#menu || !group) return;
     const menu = this.#menu.element;
+    const choice = this.#deps.choice();
+    const view = menuGroup(backend, this.#models.state(backend), choice, this.#deps.claudeModels());
+    // the same group with other names, as when Claude Code's versions come in: its rows stay and
+    // are filled anew, so that nothing jumps and the keyboard stays on its row
+    const shape = JSON.stringify([view.title, view.where, view.note, view.command, view.checkAgain]);
+    const shown = [...group.querySelectorAll<HTMLElement>('[data-testid="ai-menu-model"]')];
+    if (group.dataset['shape'] === shape && shown.length && view.models.length) return this.#refill(group, backend, shown, view.models);
+    group.dataset['shape'] = shape;
     // the row with the keyboard may go: the menu holds it meanwhile
     if (group.contains(document.activeElement)) menu.focus();
-    const choice = this.#deps.choice();
-    const view = menuGroup(backend, this.#models.state(backend), choice);
     const rows = view.models.map((m) => {
-      const row = menuRow(
-        'ai-menu-model',
-        () => this.#choose(backend, m.id),
-        h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }, m.current ? '✓' : ''),
-        h('span', { class: 'ai-menu-label' }, m.label),
-        m.loaded ? h('span', { class: 'ai-menu-loaded' }, 'loaded') : null,
-      );
-      if (m.current) row.setAttribute('aria-current', 'true');
+      const row = this.#modelRow(backend);
+      fillModelRow(row, m);
       return row;
     });
     const note = view.note ? h('div', { class: 'ai-menu-note', id: `ai-menu-note-${backend}` }, view.note) : null;
@@ -404,6 +419,24 @@ export class AiSideBar {
     if (document.activeElement !== menu) return;
     const current = rows.find((row) => row.hasAttribute('aria-current'));
     (current ?? (backend === 'openai' && !hasModel(choice) ? rows[0] : undefined))?.focus();
+  }
+
+  #modelRow(backend: AiBackendId): HTMLElement {
+    const row: HTMLElement = menuRow('ai-menu-model', () => this.#choose(backend, row.dataset['model'] ?? ''), h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }), h('span', { class: 'ai-menu-label' }));
+    return row;
+  }
+
+  /** Fills the rows there with what they show now; rows come and go at the end only. */
+  #refill(group: HTMLElement, backend: AiBackendId, rows: HTMLElement[], models: MenuGroup['models']): void {
+    const held = rows.find((row) => row === document.activeElement);
+    const model = held?.dataset['model'];
+    const at = held ? rows.indexOf(held) : -1;
+    while (rows.length > models.length) rows.pop()!.remove();
+    while (rows.length < models.length) rows.push(group.appendChild(this.#modelRow(backend)));
+    rows.forEach((row, i) => fillModelRow(row, models[i]!));
+    // the keyboard stays on the model it was on (a saved older one has a row of its own, at the
+    // end, once the versions are known), else in its place
+    if (held) (rows.find((row) => row.dataset['model'] === model) ?? rows[Math.min(at, rows.length - 1)])!.focus();
   }
 
   #choose(backend: AiBackendId, model: string): void {

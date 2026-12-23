@@ -68,9 +68,6 @@ export interface AiWindow {
   setApa7(on: boolean): void;
 }
 
-/** Claude Code's model, as the button at the top of the side bar names it. */
-const CLAUDE_NAMES: Record<string, string> = { '': 'Claude Code’s choice', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet' };
-
 /** Copy text: the async clipboard where allowed, else through a hidden field. */
 async function copyText(text: string): Promise<void> {
   try {
@@ -201,10 +198,11 @@ export class AiDock {
       // by the version of the text the lines are of: what was typed above since moves them
       reveal: (file, fromLine, _toLine, version) => win.reveal(file, fromLine, version),
       choice: () => {
-        const { backend, model, claudeModel, where } = win.settings().ai;
-        if (backend === 'claude-code') return { backend, model: claudeModel, label: CLAUDE_NAMES[claudeModel] ?? claudeModel, where: 'Anthropic, through Claude Code' };
+        const { backend, model, claudeModel, claudeModels, where } = win.settings().ai;
+        if (backend === 'claude-code') return { backend, model: claudeModel, label: claudeModels.find((m) => m.id === claudeModel)?.label ?? claudeModel, where: 'Anthropic, through Claude Code' };
         return { backend, model, label: model, where };
       },
+      claudeModels: () => win.settings().ai.claudeModels,
       choose: ({ backend, model }: { backend: AiBackendId; model: string }) => win.setAi({ backend, ...(backend === 'claude-code' ? { claudeModel: model } : { model }) }),
       apa7: () => win.apa7(),
       setApa7: (on) => win.setApa7(on),

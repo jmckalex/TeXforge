@@ -39,12 +39,19 @@ function say(line: HTMLElement, report: AiReport | null): void {
   line.classList.toggle('error', report?.error === true);
 }
 
-/** The choices of a popup, made again only when they change, and the one chosen. */
+/** The choices of a popup, set only when they change, and the one chosen. */
 function fill(select: HTMLSelectElement, choices: readonly Choice[], value: string): void {
   const made = JSON.stringify(choices);
   if (select.dataset['made'] !== made) {
     select.dataset['made'] = made;
-    select.replaceChildren(...choices.map((c) => h('option', { value: c.value }, c.label)));
+    // the options there are stay and get their new words, so that an open popup does not jump
+    // when Claude Code's versions come in; they are added and taken away at the end
+    while (select.options.length > choices.length) select.remove(select.options.length - 1);
+    choices.forEach((c, i) => {
+      const option = select.options[i] ?? select.appendChild(h('option', {}));
+      option.value = c.value;
+      option.textContent = c.label;
+    });
   }
   select.value = value;
 }
@@ -146,7 +153,7 @@ export function aiPart(api: SettingsWindowApi): AiPart {
     h(
       'div',
       { class: 'group' },
-      row(null, 'Check the program', 'Looks for the program, and asks it whether you are signed in.', [claudeReport], checkClaude, toRun),
+      row(null, 'Check the program', 'Looks for the program, and asks it whether you are signed in and which models it has.', [claudeReport], checkClaude, toRun),
       row('ai-claude-model', 'Model', 'The model Claude Code is asked for.', [], claudeModel),
       row('ai-claude-path', 'Program’s path', 'Only if TeXforge does not find the program: its full path.', [programError], program),
     ),

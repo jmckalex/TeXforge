@@ -5,7 +5,7 @@
  * menu, its keys, the line above the input and scrolling. side-bar.ts draws it.
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiModel, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { parseMarkdown, plainText } from './markdown.ts';
 
 export interface ToolPart {
@@ -402,13 +402,18 @@ export interface MenuGroup {
   checkAgain: boolean;
 }
 
-export function menuGroup(backend: AiBackendId, state: AiState | null, choice: { backend: AiBackendId; model: string }): MenuGroup {
+/**
+ * `claudeModels`: Claude Code's rows as main names them now, with their versions once the program
+ * has told them; they stand for those of the check, which may have come before.
+ */
+export function menuGroup(backend: AiBackendId, state: AiState | null, choice: { backend: AiBackendId; model: string }, claudeModels: readonly AiModel[] = []): MenuGroup {
   const group: MenuGroup = { title: backend === 'openai' ? 'Model server' : 'Runs the Claude Code program', where: null, note: null, command: null, models: [], checkAgain: false };
   if (!state) return { ...group, note: 'Looking…' };
   if (!state.ready) return { ...group, note: state.message, command: state.command ?? null, checkAgain: true };
   if (backend === 'openai') group.where = state.where;
-  if (!state.models.length) return { ...group, note: 'No chat models.', checkAgain: true };
-  const models = state.models.map((m) => ({ id: m.id, label: m.label, loaded: m.loaded === true, current: choice.backend === backend && choice.model === m.id }));
+  const listed = backend === 'claude-code' && claudeModels.length ? claudeModels : state.models;
+  if (!listed.length) return { ...group, note: 'No chat models.', checkAgain: true };
+  const models = listed.map((m) => ({ id: m.id, label: m.label, loaded: m.loaded === true, current: choice.backend === backend && choice.model === m.id }));
   return { ...group, models };
 }
 

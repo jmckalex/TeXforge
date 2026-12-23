@@ -665,6 +665,19 @@ describe('the model menu', () => {
     expect(menuGroup('claude-code', claude, { backend: 'openai', model: '' }).models[0]!.current).toBe(false);
   });
 
+  it('Claude Code’s rows are those main names now, with their versions, once it is ready', () => {
+    const named = [{ id: '', label: 'Claude Code’s choice (Opus 5.5)' }, { id: 'claude-fable-5-2', label: 'Fable 5.2' }];
+    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: 'claude-fable-5-2' }, named).models).toEqual([
+      { id: '', label: 'Claude Code’s choice (Opus 5.5)', loaded: false, current: false },
+      { id: 'claude-fable-5-2', label: 'Fable 5.2', loaded: false, current: true },
+    ]);
+    // without them, those of the check; the server’s group takes none
+    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: '' }, []).models.map((m) => m.label)).toEqual(['Claude Code’s choice']);
+    expect(menuGroup('openai', ready, { backend: 'openai', model: 'a' }, named).models.map((m) => m.id)).toEqual(['a', 'b']);
+    expect(menuGroup('claude-code', null, { backend: 'claude-code', model: '' }, named).models).toEqual([]);
+    expect(menuGroup('claude-code', { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.' }, { backend: 'claude-code', model: '' }, named).models).toEqual([]);
+  });
+
   it('says why a group is not ready, with its command and Check Again', () => {
     expect(menuGroup('claude-code', { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.', command: 'claude auth login' }, { backend: 'openai', model: 'a' })).toEqual({
       title: 'Runs the Claude Code program',

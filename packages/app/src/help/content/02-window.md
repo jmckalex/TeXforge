@@ -14,6 +14,8 @@ The side bar has five tabs:
 - **Search**: Find in Project, which searches and replaces across the project’s files ([Find in Project](#find-in-project)). [[Edit → Find in Project]] shows it.
 - **Notes**: the `TODO:` comments and `\todo{…}` notes in the document’s files ([Notes](#notes)). [[View → Notes]] shows it.
 
+In the Files tab, a right click on a file or a folder, or on the space below the list for the project’s own folder, offers **Reveal in Finder** (on Windows **Show in Explorer**, on Linux **Show in Folder**): it shows that file or folder in the Finder. For a link it shows the link itself, not what it points to. The menu’s other items are under [Renaming, the Trash, new files and folders](#managing-files).
+
 [[View → Toggle Side Bar]] hides and shows it. To make it wider or narrower, drag its right edge. While the edge has the keyboard focus, the arrow keys move it by 10 pixels; a double click gives back the usual width. The side bar never takes more than half the window, and TeXforge remembers its width.
 
 ## The editor and its toolbar {#the-editor-pane}

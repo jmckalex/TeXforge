@@ -74,6 +74,7 @@
 
 .ai-head-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -84,6 +85,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+/* Claude Code's names end in a version, which is to be read: a long one takes the line, and New
+   Conversation goes below it. (:where: the narrow bar's rule below still wins.) */
+.ai-model:where([data-backend='claude-code']) {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.ai-head-row .ai-new {
+  margin-left: auto;
 }
 
 .ai-model-name {

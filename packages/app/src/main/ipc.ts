@@ -107,6 +107,7 @@ export function registerIpc(ctx: IpcContext): void {
   // The editor's menu (editor-menu.ts): a package name, a label or a key comes in, a choice goes back
   handle(INVOKE.editorMenu, (r, target) => editorMenu(r.win, windows.headless, target));
   handle(INVOKE.projectRename, (r, rel, name) => windows.renameEntry(r, rel, name));
+  handle(INVOKE.projectReveal, (r, rel) => windows.revealEntry(r, rel));
   handle(INVOKE.projectTrash, (r, rel, unsaved) => windows.trashEntry(r, rel, unsaved));
   handle(INVOKE.projectNewFolder, (r, parent) => windows.newFolder(r, parent));
   handle(INVOKE.projectNewFile, (r, folder) => windows.newFileIn(r, folder));
