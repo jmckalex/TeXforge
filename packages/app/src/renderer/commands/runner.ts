@@ -183,6 +183,9 @@ export class CommandRunner {
     const c = this.command(id);
     if (!c || scopeOf(c) !== 'window') return;
     e.preventDefault();
+    // a command with a check mark switches once for each press: a held key's repeats are taken,
+    // so that nothing is typed, and do nothing (where it would end up is else chance)
+    if (e.repeat && (c.checked !== undefined || c.checkedView !== undefined)) return;
     this.#lastKey = { id, at: performance.now() };
     void this.run(id, 'key');
   }

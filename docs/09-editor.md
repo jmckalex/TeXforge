@@ -552,8 +552,9 @@ blanks breakable) the two re-fills are identical.
   moves). The key is the registry's `Alt-z`, matched by the key code in the
   window's listener, which takes it (nothing typed, and the menu item does
   not act as well); while a syllable is composed it is left to the input
-  method. After the switch the cursor's row stands where it stood, if it was
-  in view, else the first row in view stays first (`keepingPlace`).
+  method. A held key switches once: a command with a check mark acts once for
+  each press, and its repeats are taken and do nothing (runner.ts). The place
+  is kept across the switch (below).
 - **Fit Editor to Fill Column** (`view.fit-editor`, a window command, once):
   the divider (`ui.split`) is set so that gutters, column, line paddings and
   scroll bar fill the editor; where the PDF would get less than 15 % of the
@@ -564,11 +565,31 @@ blanks breakable) the two re-fills are identical.
   view plugin `textFit` sets `font-size` on the scroller (text and gutters)
   to the largest size, in tenths of a px from 8 to 32, at which gutters and
   column fit (`fittingSize`, from widths in em, so that the size cannot swing
-  with the gutters it changes); at most one change a frame, the place kept.
-  `editor.fontSize` is not changed. Larger and Smaller switch it off and go
-  on from the size shown (the window tells main: `window.shownTextSize`).
-  Read-only tabs have no column: they are shown at the size the file beside
-  them had. Wrap to Window Width and Scale Text switch each other off.
+  with the gutters it changes); at most one change a frame, the place kept
+  (below). `editor.fontSize` is not changed. Larger and Smaller switch it off
+  and go on from the size shown (the window tells main:
+  `window.shownTextSize`). Read-only tabs have no column: they are shown at the
+  size the file beside them had. Wrap to Window Width and Scale Text switch
+  each other off.
+- **The place, where one of these breaks the rows anew** (`placeOnScreen`,
+  `putBack`): the cursor's row stays at its height in the pane if it was in
+  view, else the first row in view stays first, at its height (below 0 where it
+  begins above the edge). It is put back with a scroll target of CodeMirror's
+  (`EditorView.scrollIntoView`, `y: 'start'`, the height as `yMargin`), which
+  is applied in the pass that lays the new rows out. Do not write `scrollTop`
+  for this: CodeMirror corrects it for the heights that have changed above the
+  view, and the change counts twice. Scale Text sets the size in the
+  measuring's write phase, where nothing may be dispatched, and puts the place
+  back in a microtask, before a frame is painted. At a resize the rows have
+  broken before it can look, so it uses the place as last seen at rest (on
+  scroll, after a change of the selection, the text or the view's height) or as
+  last put back; where a put-back left the view it does not look again, or the
+  place would creep. While somebody else's scroll target is on its way (a search hit, a
+  click in Problems, the way back from the PDF) it puts no place back, and
+  where the rows break anew meanwhile it asks for that target again, or the
+  view would end somewhere else. Its `ResizeObserver` catches a width that
+  CodeMirror lets pass just after a redraw, as when the divider is dragged
+  fast.
 - CodeMirror's history makes the selection of a redo by mapping the
   selection before the event through its changes, and maps a range by moving
   its start forward and its end back. When the user typed over a selection

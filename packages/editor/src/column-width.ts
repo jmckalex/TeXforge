@@ -8,7 +8,7 @@
  * before it.
  */
 
-import { Facet, StateEffect } from '@codemirror/state';
+import { Annotation, EditorSelection, Facet, StateEffect, type StateEffectType, type Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { wrapSettings } from './wrap.ts';
 
@@ -120,7 +120,7 @@ export const columnWidth = ViewPlugin.fromClass(class {
   }
 });
 
-/** The place in the text on screen: a position, the side of its row, and how far down the window that row is. */
+/** The place in the text on screen: a position, the side of its row, and how far down the pane that row begins (below 0: above the edge). */
 export interface Place {
   pos: number;
   side: -1 | 1;
@@ -146,30 +146,49 @@ export function placeOnScreen(view: EditorView): Place | null {
   return at ? { pos, side, height: at.top - box.top } : null;
 }
 
-/** Once the new rows are laid out: scroll so that the place is at its height again. */
-export function putBack(view: EditorView, { pos, side, height }: Place): void {
-  let tries = 2;
-  const settle = (): void => view.requestMeasure({
-    read: () => {
-      const now = view.coordsAtPos(pos, side);
-      return { now, near: now ? 0 : view.lineBlockAt(pos).top + view.documentPadding.top };
-    },
-    write: ({ now, near }) => {
-      const scroller = view.scrollDOM;
-      if (now) scroller.scrollTop += now.top - scroller.getBoundingClientRect().top - height;
-      else if (tries-- > 0) {
-        // not drawn any more: near it by its line first, then exactly
-        scroller.scrollTop = near - height;
-        settle();
-      }
-    },
-  });
-  settle();
+/** On the transaction of a put-back: the place it restores. */
+const restores = Annotation.define<Place>();
+/** Where a put-back left a view's scroller: being there says nothing new about the place. */
+const restoredAt = new WeakMap<EditorView, number>();
+/** A view's last put-back. */
+const lastPut = new WeakMap<EditorView, Place>();
+
+/**
+ * The place to keep now: the one on screen. With the cursor out of view, the first row is taken
+ * by the position of the last put-back while that still stands where it was put, so that
+ * switching and switching back ends where it began (read off the wider rows, it would not).
+ */
+function placeToKeep(view: EditorView): Place | null {
+  const now = placeOnScreen(view);
+  const last = lastPut.get(view);
+  if (now && last && now.pos !== view.state.selection.main.head && last.pos <= view.state.doc.length) {
+    const at = view.coordsAtPos(last.pos, last.side);
+    if (at && Math.abs(at.top - view.scrollDOM.getBoundingClientRect().top - last.height) <= 1) return last;
+  }
+  return now;
+}
+
+/**
+ * Put the place back once the rows have broken anew, with a scroll target of CodeMirror's: it
+ * lays out and scrolls in one pass. (A scrollTop written here was added to CodeMirror's own
+ * correction for the heights that had changed above the view.) Not during an update or a measuring.
+ */
+export function putBack(view: EditorView, place: Place): void {
+  const { pos, side, height } = place;
+  for (let i = 0; i < 3; i++) {
+    view.dispatch({ effects: EditorView.scrollIntoView(EditorSelection.cursor(pos, side), { y: 'start', yMargin: height }), annotations: restores.of(place) });
+    // a read of the layout has it done now, so that no frame is painted in between; far from where
+    // the view was, the way there is over estimated heights, and it is asked for again
+    const at = view.coordsAtPos(pos, side);
+    if (at && Math.abs(at.top - view.scrollDOM.getBoundingClientRect().top - height) <= 1) break;
+  }
+  restoredAt.set(view, view.scrollDOM.scrollTop);
+  lastPut.set(view, place);
 }
 
 /** Run `change`, which breaks the rows anew, and keep the place in the text. */
 export function keepingPlace(view: EditorView, change: () => void): void {
-  const place = placeOnScreen(view);
+  const place = placeToKeep(view);
   change();
   if (place) putBack(view, place);
 }
@@ -238,6 +257,19 @@ export const scaleText = Facet.define<boolean, boolean>({ combine: (v) => v.some
 /** Told the size Scale Text shows. */
 export const textScaled = Facet.define<(px: number) => void>();
 
+/** The type of CodeMirror's scroll targets: by it somebody else's is known. */
+const SCROLL_TARGET = (EditorView.scrollIntoView(0) as unknown as { type: StateEffectType<unknown> }).type;
+
+/** The scroll these transactions ask for, the last one as CodeMirror takes it, or null. */
+function scrollAsked(transactions: readonly Transaction[]): StateEffect<unknown> | null {
+  let asked: StateEffect<unknown> | null = null;
+  for (const t of transactions) {
+    if (t.scrollIntoView) asked = EditorView.scrollIntoView(t.newSelection.main);
+    for (const e of t.effects) if (e.is(SCROLL_TARGET)) asked = e;
+  }
+  return asked;
+}
+
 /**
  * While Scale Text is on, the size of the source text and its line numbers (on the scroller, so
  * that nothing else in the editor changes) is the one at which the fill column stands at the
@@ -245,21 +277,85 @@ export const textScaled = Facet.define<(px: number) => void>();
  */
 export const textFit = ViewPlugin.fromClass(class {
   readonly view: EditorView;
-  /** A size was set in this frame (or the plugin is gone): no other one before the next. */
+  /**
+   * The place as last seen with the rows settled. When the editor has got narrower or wider, the
+   * rows have broken anew before anything here runs, so the place is not to be read then.
+   */
+  kept: Place | null = null;
+  /** The editor's width and height at the last fit. */
+  width = 0;
+  high = 0;
+  /** Somebody else's scroll (a search hit, a click in Problems) while it is on its way: what was asked for. */
+  theirs: StateEffect<unknown> | null = null;
+  jumps = 0;
+  /** A size was set in this frame: no other one before the next. */
   waiting = false;
   gone = false;
+  /**
+   * The scroller's own size: CodeMirror lets a change of it pass when it has just redrawn, as
+   * after a put-back, and the divider dragged fast would then end at the size before last.
+   */
+  observer: ResizeObserver | null = null;
 
   constructor(view: EditorView) {
     this.view = view;
+    view.scrollDOM.addEventListener('scroll', this.look);
+    const Observer = view.dom.ownerDocument.defaultView?.ResizeObserver;
+    if (Observer) (this.observer = new Observer(() => this.fit())).observe(view.scrollDOM);
     this.fit();
   }
 
+  /** See where the place is, with the next measuring; not at a width no fit has seen yet. */
+  look = (): void => {
+    if (this.gone || !this.view.state.facet(scaleText)) return;
+    this.view.requestMeasure({
+      key: this.look,
+      read: (view) => {
+        const s = view.scrollDOM;
+        if (this.theirs || s.clientWidth !== this.width) return;
+        // (where a put-back left the view it is as kept: read again and again, the place would creep)
+        const left = restoredAt.get(view);
+        if (left !== undefined && Math.abs(s.scrollTop - left) < 1) return;
+        restoredAt.delete(view);
+        this.kept = placeOnScreen(view);
+      },
+    });
+  };
+
   update(u: ViewUpdate): void {
+    const back = u.transactions.find((t) => t.annotation(restores));
+    const asked = back ? null : scrollAsked(u.transactions);
+    // off: nothing is kept, so that nothing old is put back when it is switched on again
+    if (!u.state.facet(scaleText)) this.kept = null;
+    else if (back) this.kept = back.annotation(restores)!;
+    else if (asked) this.jump(asked);
+    else if (u.selectionSet || u.docChanged) {
+      this.kept = null;
+      this.theirs = this.theirs?.map(u.changes) ?? null;
+      restoredAt.delete(u.view);
+      this.look();
+    }
     if (u.geometryChanged || u.docChanged || u.startState.facet(scaleText) !== u.state.facet(scaleText) ||
       u.startState.facet(wrapSettings) !== u.state.facet(wrapSettings) || u.transactions.some((t) => t.reconfigured || t.effects.some((e) => e.is(columnMeasured)))) this.fit();
   }
 
+  jump(theirs: StateEffect<unknown>): void {
+    this.kept = null;
+    this.theirs = theirs;
+    restoredAt.delete(this.view);
+    const jump = ++this.jumps;
+    const win = this.view.dom.ownerDocument.defaultView;
+    // two frames: it has arrived with the measuring of the first
+    win?.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+      if (jump !== this.jumps) return;
+      this.theirs = null;
+      this.look();
+    }));
+  }
+
   fit(): void {
+    // off: what was seen is of no use when it is switched on again
+    if (!this.view.state.facet(scaleText)) this.width = 0;
     if (this.waiting || this.gone || !this.view.state.facet(scaleText)) return;
     // the scroll bar's room is kept whether there is one or not, so that the width stays as it is
     this.view.scrollDOM.style.scrollbarGutter = 'stable';
@@ -274,27 +370,46 @@ export const textFit = ViewPlugin.fromClass(class {
         const column = columnEm(view.state.facet(wrapSettings).column, letter);
         const digits = String(view.state.doc.lines).length;
         const next = `${fittingSize({ width, fixed: LINE_PX, columnEm: column, digits, digitEm: letter.digit, otherEm: gutters(view).others / size })}px`;
-        // (the place is read here: the write phase may not read the layout)
-        return { next, place: next === s.style.fontSize ? null : placeOnScreen(view) };
+        // the rows break anew by a new size, and have done by a new width
+        const anew = next !== s.style.fontSize || s.clientWidth !== this.width;
+        // a view of another height shows other rows, though none has broken anew: look again
+        if (!anew && !this.theirs && s.clientHeight !== this.high) this.kept = placeOnScreen(view);
+        return { next, across: s.clientWidth, high: s.clientHeight, anew, place: !anew || this.theirs ? null : (this.kept ?? placeOnScreen(view)) };
       },
       write: (found, view) => {
         if (!found) return;
         view.state.facet(textScaled).forEach((tell) => tell(parseFloat(found.next)));
-        if (found.next === view.scrollDOM.style.fontSize) return;
-        this.waiting = true;
-        view.scrollDOM.style.fontSize = found.next;
-        view.requestMeasure();
-        if (found.place) putBack(view, found.place);
-        view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => {
-          this.waiting = false;
-          this.fit();
-        });
+        const resize = found.next !== view.scrollDOM.style.fontSize;
+        const first = this.width === 0;
+        this.width = found.across;
+        this.high = found.high;
+        if (resize) {
+          this.waiting = true;
+          view.scrollDOM.style.fontSize = found.next;
+          view.requestMeasure();
+          view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => {
+            this.waiting = false;
+            this.fit();
+          });
+        }
+        const place = found.place;
+        // (this phase may not dispatch: right after it, before the frame is painted)
+        if (resize || (found.anew && !first)) {
+          queueMicrotask(() => {
+            if (this.gone || !view.dom.isConnected) return;
+            // somebody else's scroll came with the new size: asked for again, now that the rows are as they will be
+            if (this.theirs) view.dispatch({ effects: this.theirs });
+            else if (place) putBack(view, place);
+          });
+        }
       },
     });
   }
 
   destroy(): void {
     this.gone = true;
+    this.observer?.disconnect();
+    this.view.scrollDOM.removeEventListener('scroll', this.look);
   }
 });
 
