@@ -146,6 +146,7 @@ const api: TexforgeApi = {
     stop: (turn) => ipcRenderer.send(AI_SEND.stop, turn),
     forget: (conversation) => ipcRenderer.send(AI_SEND.forget, conversation),
     openSettings: () => ipcRenderer.send(AI_SEND.openSettings),
+    look: () => ipcRenderer.send(AI_SEND.look),
   },
   scripts: {
     load: () => ipcRenderer.invoke(SCRIPTS_INVOKE.load),

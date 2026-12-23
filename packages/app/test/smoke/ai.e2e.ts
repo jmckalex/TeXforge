@@ -1158,8 +1158,119 @@ async function withProject(name: string, ai: Record<string, unknown>, env: Recor
   return { a, userData };
 }
 
+/** The stand-in's starts since the note `from`, each by its first argument. */
+const startsSince = async (from: number): Promise<string[]> => (await noted()).slice(from).flatMap((e) => (e['args'] ? [(e['args'] as string[])[0]!] : []));
+/** What a look starts: the check's two runs, and the one that asks for the models. */
+const LOOK = ['--help', 'auth', '-p'];
+/** The side bar's button says `label`. */
+const labelled = (a: App, label: string): Promise<void> => waitUntil(`the button says ${label}`, async () => (await a.page.getByTestId('ai-model').textContent()) === `${label}▾`, 15_000);
+
 describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, () => {
-  test('the menu names them at once and fills the versions in where they stand, the keyboard staying on the model in use', async () => {
+  test('the side bar shown with Claude Code names the version on its button, without the menu, asking once', async () => {
+    const from = (await noted()).length;
+    const { a, userData } = await withProject('versions-bar', { claudeModel: '' });
+    try {
+      assert.deepEqual(await startsSince(from), [], 'the project open and the bar closed: nothing runs');
+      await a.clickMenu('toggle-ai-bar');
+      await labelled(a, VERSIONS[0]!);
+      assert.deepEqual(await startsSince(from), LOOK);
+      // all of it is read on the button, at the usual width of the bar
+      assert.ok(await a.page.locator('.ai-model-name').evaluate((el) => el.scrollWidth <= el.clientWidth), 'the version is cut off');
+      await a.clickMenu('toggle-ai-bar');
+      await a.clickMenu('toggle-ai-bar');
+      await sleep(500);
+      assert.deepEqual(await startsSince(from), LOOK, 'shown again: nothing more runs');
+      const s = await openSettings(a);
+      await waitUntil('the versions in Settings, without Check', async () => (await s.getByTestId('setting-ai.claudeModel').locator('option').allTextContents()).join() === VERSIONS.join());
+      await sleep(300);
+      assert.deepEqual(await startsSince(from), LOOK);
+      assert.deepEqual((await noted()).slice(from).filter((e) => e['message']), [], 'nothing was sent to a model');
+      assert.equal(await savedClaudeModel(userData), '');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('open when the project is, the bar asks only once the typesetting has been asked for', async () => {
+    const from = (await noted()).length;
+    const project = path.join(tmp, 'versions-start', 'paper');
+    await mkdir(project, { recursive: true });
+    await writeFile(path.join(project, 'main.tex'), MAIN);
+    const a = await launch(path.join(tmp, 'versions-start', 'user-data'), settings({ ai: { backend: 'claude-code' }, ui: { aiBar: true } }));
+    try {
+      // the window is given its view late, so that all that comes after it waits, the typesetting too
+      await a.app.evaluate(({ ipcMain }) => {
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...x: unknown[]) => unknown> })._invokeHandlers;
+        const view = handlers.get('project-tools:session-view')!;
+        handlers.set('project-tools:session-view', async (...args) => {
+          await new Promise((r) => setTimeout(r, 1500));
+          return view(...args);
+        });
+        const g = globalThis as unknown as { looks: number[] };
+        g.looks = [];
+        ipcMain.on('ai:look', () => g.looks.push(Date.now()));
+      });
+      await openProject(a, project);
+      await labelled(a, VERSIONS[0]!);
+      const looks = await a.app.evaluate(() => (globalThis as unknown as { looks: number[] }).looks);
+      const typeset = await a.page.evaluate(() => (window as unknown as { __tf: { log: Array<{ dir: string; type: string; at: number }> } }).__tf.log.find((e) => e.dir === 'out' && e.type === 'open')!.at);
+      assert.equal(looks.length, 1);
+      assert.ok(looks[0]! > typeset - 100, `the look came ${Math.round(typeset - looks[0]!)} ms before the typesetting was asked for`);
+      assert.deepEqual(await startsSince(from), LOOK);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('a model server chosen: nothing is started until Claude Code is chosen in Settings', async () => {
+    const from = (await noted()).length;
+    const { a } = await withProject('versions-server', { backend: 'openai' });
+    try {
+      await a.clickMenu('toggle-ai-bar');
+      const s = await openSettings(a);
+      await sleep(1000);
+      assert.deepEqual(await startsSince(from), [], 'a model server: nothing runs');
+      await s.getByTestId('setting-ai.backend').selectOption('claude-code');
+      await labelled(a, VERSIONS[0]!);
+      await sleep(300);
+      assert.deepEqual(await startsSince(from), LOOK, 'asked once, though the bar and the part both show it');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('the bar closed: Settings starts nothing until its AI Side Bar part is shown, and then names the versions', async () => {
+    const from = (await noted()).length;
+    const { a, userData } = await withProject('versions-settings', { claudeModel: '' }, { FAKE_CLAUDE_MODELS: 'slow:1500' });
+    try {
+      await a.clickMenu('open-settings');
+      const settingsPage = (): Page | undefined => a.app.windows().find((w) => !w.isClosed() && w.url().endsWith('/settings.html'));
+      await waitUntil('Settings', () => settingsPage() !== undefined, 15_000);
+      const s = settingsPage()!;
+      await s.getByTestId('section-tab-ai').waitFor();
+      await sleep(1000);
+      assert.deepEqual(await startsSince(from), [], 'another part shown: nothing runs');
+      const select = s.getByTestId('setting-ai.claudeModel');
+      const options = (): Promise<string[]> => select.locator('option').allTextContents();
+      await s.getByTestId('section-tab-ai').click();
+      await waitUntil('the names', async () => (await options()).join() === NAMES.join());
+      await select.locator('option').evaluateAll((els) => els.forEach((e, i) => ((e as HTMLElement & { was?: number }).was = i)));
+      await waitUntil('the versions, without Check', async () => (await options()).join() === VERSIONS.join(), 15_000);
+      assert.deepEqual(await select.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLElement & { was?: number }).was)), [0, 1, 2, 3], 'the choices there stayed');
+      assert.equal(await select.inputValue(), '');
+      assert.deepEqual(await startsSince(from), LOOK);
+      // and the button of the side bar, without its menu
+      await a.clickMenu('toggle-ai-bar');
+      await labelled(a, VERSIONS[0]!);
+      await sleep(300);
+      assert.deepEqual(await startsSince(from), LOOK);
+      assert.equal(await savedClaudeModel(userData), '');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('the menu opened before the versions are in: the rows fill in where they stand, the keyboard staying on the model in use', async () => {
     const before = await asked();
     // the program takes two seconds to list its models; the model set is the short name of an older one
     const { a, userData } = await withProject('versions', { claudeModel: 'fable' }, { FAKE_CLAUDE_MODELS: 'slow:2000' });
@@ -1167,7 +1278,6 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       await a.clickMenu('toggle-ai-bar');
       const button = a.page.getByTestId('ai-model');
       assert.equal(await button.textContent(), 'Fable▾');
-      assert.equal(await asked(), before, 'nothing asked before the menu');
       await button.focus();
       await a.page.keyboard.press('Enter');
       const rows = a.page.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model');
@@ -1213,32 +1323,6 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     }
   });
 
-  test('Settings: the names until Check, then the versions in the same choices', async () => {
-    const before = await asked();
-    const { a, userData } = await withProject('versions-settings', { claudeModel: '' });
-    try {
-      const s = await openSettings(a);
-      const select = s.getByTestId('setting-ai.claudeModel');
-      const options = (): Promise<string[]> => select.locator('option').allTextContents();
-      await waitUntil('the names', async () => (await options()).join() === NAMES.join());
-      assert.equal(await asked(), before, 'opening Settings starts nothing');
-      await select.locator('option').evaluateAll((els) => els.forEach((e, i) => ((e as HTMLElement & { was?: number }).was = i)));
-      await s.getByTestId('ai-check-claude').click();
-      await waitUntil('the versions', async () => (await options()).join() === VERSIONS.join(), 15_000);
-      assert.deepEqual(await select.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLElement & { was?: number }).was)), [0, 1, 2, 3]);
-      assert.equal(await select.inputValue(), '');
-      assert.equal(await asked(), before + 1);
-      // and the button of the side bar, without its menu
-      await a.clickMenu('toggle-ai-bar');
-      await waitUntil('the button', async () => (await a.page.getByTestId('ai-model').textContent()) === 'Claude Code’s choice (Opus 5.5)▾');
-      // all of it is read on the button, at the usual width of the bar
-      assert.ok(await a.page.locator('.ai-model-name').evaluate((el) => el.scrollWidth <= el.clientWidth), 'the version is cut off');
-      assert.equal(await savedClaudeModel(userData), '');
-    } finally {
-      await a.close().catch(() => undefined);
-    }
-  });
-
   test('a program that lists no models: the names, no message, and it is not asked again', async () => {
     const before = await asked();
     const { a } = await withProject('versions-none', {}, { FAKE_CLAUDE_MODELS: 'error' });
@@ -1250,10 +1334,29 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
         await waitUntil('the menu', async () => (await rows.count()) === 4);
         await sleep(again ? 100 : 1500);
         assert.deepEqual(await rows.locator('.ai-menu-label').allTextContents(), NAMES);
-        assert.equal(await a.page.locator('.ai-menu-claude-code .ai-menu-note').count(), 0);
+        assert.equal(await a.page.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').count(), 0);
         await input(a).press('Escape');
       }
       assert.equal(await asked(), before + 1);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('signed out: the plain names and not a word of it, until the menu, which says why', async () => {
+    const from = (await noted()).length;
+    const { a } = await withProject('versions-out', {}, { FAKE_CLAUDE_AUTH: 'out' });
+    try {
+      await a.clickMenu('toggle-ai-bar');
+      await waitUntil('the look', async () => (await startsSince(from)).length >= 2, 15_000);
+      await sleep(1000);
+      assert.deepEqual(await startsSince(from), ['--help', 'auth'], 'signed out: no models are asked for');
+      assert.equal(await a.page.getByTestId('ai-model').textContent(), 'Claude Code’s choice▾');
+      assert.doesNotMatch((await a.page.getByTestId('ai-side-bar').textContent())!, /Looking|signed out|auth login/);
+      // and the menu, asked, says it
+      await a.page.getByTestId('ai-model').click();
+      const note = a.page.getByTestId('ai-menu-claude-code').locator('.ai-menu-note');
+      await waitUntil('the menu says why', async () => (await note.count()) === 1 && /signed out/.test((await note.textContent())!), 15_000);
     } finally {
       await a.close().catch(() => undefined);
     }

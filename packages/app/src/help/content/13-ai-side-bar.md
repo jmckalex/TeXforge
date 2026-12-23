@@ -1,6 +1,6 @@
 # The AI side bar
 
-A side bar on the right of the window, in which you ask about your document and say what to change. It knows the file on screen, where the cursor is and what is selected; it answers in words and edits the files itself. It works with a model server that speaks OpenAI’s API, such as oMLX on your Mac, or with the Claude Code program installed on your computer. Nothing is sent, and no program is started, until you send a message, open its model menu or press **Check** in Settings ([What is sent, and where](#ai-bar-privacy)).
+A side bar on the right of the window, in which you ask about your document and say what to change. It knows the file on screen, where the cursor is and what is selected; it answers in words and edits the files itself. It works with a model server that speaks OpenAI’s API, such as oMLX on your Mac, or with the Claude Code program installed on your computer. Nothing of your documents is sent until you send a message. A server is asked, and a program started, only when you send a message, open its model menu or press **Check** in Settings, with one exception: while Claude Code is the one that answers, showing the side bar or its part of Settings starts it once, to name its models with their versions ([What is sent, and where](#ai-bar-privacy)).
 
 An AI program outside TeXforge can also typeset your project and look at the result: [Using TeXforge with an AI assistant (MCP)](#ai-assistant).
 
@@ -32,7 +32,7 @@ TeXforge can use the Claude Code program installed on your computer in place of 
 2. In [[TeXforge → Settings…]], under **AI Side Bar**, choose **Claude Code on this computer** for **Who answers**, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
 3. Choose its model if you like: Claude Code’s own choice, or the newest Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
 
-Each model is named with its version once you have opened the side bar’s model menu, or pressed **Check**: TeXforge then asks the program which models it has. That sends nothing to a model and costs nothing. The program’s answer also names your account; TeXforge takes only the models from it. A model you chose before that is not the newest of its kind stays chosen, on a row of its own, until you choose another.
+Each model is named with its version, on the button, in the menu and in Settings. While Claude Code is the one that answers, TeXforge asks the program which models it has when the side bar or its part of Settings is shown, once while TeXforge runs, so you do not have to open the menu; the menu and **Check** ask it too. That sends nothing to a model and costs nothing. The program’s answer also names your account; TeXforge takes only the models from it. If the program is missing, too old or signed out, the models keep their plain names, and the menu and **Check** say why. If it does not give its list within five seconds, the names stay plain until TeXforge is started again. A model you chose before that is not the newest of its kind stays chosen, on a row of its own, until you choose another.
 
 TeXforge never offers a Claude login and never reads or stores a Claude token: you sign in with Claude Code’s own sign-in. It runs the program in an empty folder of its own, with TeXforge’s tools and no others, without your `CLAUDE.md` files, and the program saves no session. The side bar’s model menu lists the server’s models and these, so you can change between them at any time.
 
@@ -59,9 +59,10 @@ While the **APA 7th** switch above the input is on, the model is asked to follow
 
 ## What is sent, and where {#ai-bar-privacy}
 
-Opening the side bar or Settings sends nothing and starts no program.
+Opening the side bar or Settings sends nothing of your documents. With a model server chosen, it asks no server and starts no program.
 
-- **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in and, the first time, which models it has. Nothing of your documents goes.
+- **Showing the side bar, or its part of Settings, while Claude Code answers** starts Claude Code, if it is installed, to see whether it is signed in and which models it has, once while TeXforge runs and with no message to a model. A side bar that is open as a project opens waits until the typesetting has begun.
+- **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in and, if it has not said yet, which models it has. Nothing of your documents goes.
 - **Check** in Settings does the same for the one you chose.
 - **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and the line of the heading above it; the selection; up to 40 lines either side of the cursor, in whatever file is on screen; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files, the list of its files and the list of errors and warnings: what it asks for is sent too.
 

@@ -12,8 +12,10 @@ What holds it together:
 
 - The window has the text, the cursor and the editor, so the window carries out the tools; main
   talks to the model. Every edit is one undo step.
-- Nothing is sent and no program is started until the user sends a message or opens the model menu
-  (or presses Check in Settings).
+- Nothing of a document is sent until the user sends a message. No server is asked and no program
+  is started until the user sends a message, opens the model menu or presses Check in Settings, with
+  one exception (§5): while Claude Code answers, the side bar or its part of Settings shown starts it
+  once, to name its models.
 - The document and the model's words are untrusted. Main checks every argument that comes from a
   window and from a model, and an answer is shown in text nodes only.
 - One answer runs at a time in each window. After Stop nothing is edited any more, not even by a
@@ -348,9 +350,15 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   "request":{"subtype":"initialize"}}`, with no message to a model and so at no cost. It is started
   for that alone with the options that keep a conversation closed (`MODEL_ARGS`: `--restricted`,
   `--strict-mcp-config` with no servers, `--tools ''`, no session kept) and the environment of
-  `auth status`, after a check has found a plan sign-in: that is, when the model menu is opened or
-  Settings' **Check** pressed, never at TeXforge's start and not for a message. The check does not
-  wait for it. A program (path, size and change time of the file) is asked once while the app runs.
+  `auth status`, only after a check has found a plan sign-in, and never for a message. The check
+  is the model menu's, Settings' **Check** or the **quiet look**: the side bar asks for it
+  (`ai:look`, `AiDock`) when it is shown and Claude Code answers, and main does the same while the
+  Settings window shows its AI Side Bar part (`settings-window.ts`: the part shown, or a setting
+  changed while it is). Main looks only while `ai.backend` is Claude Code (`service.ts` `look`),
+  once for each program while the app runs, also if it finds no plan sign-in, and says nothing; the
+  menu and Check say why. A side bar open as a project opens asks only after the window has asked
+  for its first typesetting, so that the start is not slower. The check does not wait for the list.
+  A program (path, size and change time of the file) is asked once while the app runs.
   One that answers with an error or without models, or not within 5 s, leaves the plain names,
   without a message, and is ended.
 - **That answer also names the account**, with its e-mail address and organization. Of each model

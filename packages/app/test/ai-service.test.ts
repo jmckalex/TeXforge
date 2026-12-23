@@ -30,6 +30,8 @@ interface Fake {
   dispose: ReturnType<typeof vi.fn>;
   busy: ReturnType<typeof vi.fn>;
   ended: ReturnType<typeof vi.fn>;
+  /** Claude Code's alone: the quiet look for its models. */
+  look: ReturnType<typeof vi.fn>;
 }
 
 const mocks = vi.hoisted(() => ({
@@ -86,6 +88,7 @@ const fake = (id: AiBackendId, options: unknown): Fake => {
     dispose: vi.fn(),
     busy: vi.fn(() => false),
     ended: vi.fn(async () => undefined),
+    look: vi.fn(async () => undefined),
   };
   mocks.backends[id] = backend;
   return backend;
@@ -294,6 +297,26 @@ describe('the Settings button', () => {
     expect(open).toHaveBeenCalledTimes(1);
     mocks.listeners.get(AI_SEND.openSettings)!({ sender: new EventEmitter(), senderFrame: { url: 'https://example.org/' } });
     expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the quiet look for Claude Code’s models', () => {
+  it('is taken for a TeXforge window’s side bar or the Settings window, and only while Claude Code answers', () => {
+    const service = register();
+    const w = makeWindow();
+    const stranger = { sender: new EventEmitter(), senderFrame: { url: 'https://example.org/' } };
+    send(w, AI_SEND.look);
+    service.look();
+    expect(claude().look).not.toHaveBeenCalled(); // a model server is chosen
+    settings.ai.backend = 'claude-code';
+    mocks.listeners.get(AI_SEND.look)!(stranger);
+    expect(claude().look).not.toHaveBeenCalled();
+    send(w, AI_SEND.look);
+    service.look();
+    expect(claude().look).toHaveBeenCalledTimes(2);
+    expect(claude().state).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    settings.ai.backend = 'openai';
   });
 });
 

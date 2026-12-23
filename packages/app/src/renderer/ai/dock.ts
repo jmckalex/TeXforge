@@ -88,6 +88,10 @@ export class AiDock {
   readonly #win: AiWindow;
   #bar: AiSideBar | null = null;
   #edge: HTMLElement | null = null;
+  /** Whether the window is up and its first typesetting has been asked for. */
+  #ready = false;
+  /** Whether the bar was last seen shown with Claude Code answering. */
+  #claude = false;
 
   constructor(win: AiWindow) {
     this.#win = win;
@@ -102,6 +106,13 @@ export class AiDock {
     this.#bar.element.hidden = !open;
     this.#edge.hidden = !open;
     this.#bar.element.style.flexBasis = `${ui.aiBarWidth ?? AI_BAR_WIDTH.default}px`;
+    this.#lookForModels();
+  }
+
+  /** The window is up, its first typesetting asked for: from now on the bar may start a program. */
+  ready(): void {
+    this.#ready = true;
+    this.#lookForModels();
   }
 
   /** The cursor in the input, as when the bar is opened. */
@@ -122,6 +133,17 @@ export class AiDock {
   /** The model, where the text goes, or the APA 7th switch changed. */
   settingsChanged(): void {
     this.#bar?.settingsChanged();
+    this.#lookForModels();
+  }
+
+  /**
+   * Each time the bar comes to be shown with Claude Code, its button is to name the model with its
+   * version, without the menu: main asks the program for its models, once while the app runs.
+   */
+  #lookForModels(): void {
+    const claude = this.#ready && this.#bar !== null && !this.#bar.element.hidden && this.#win.settings().ai.backend === 'claude-code';
+    if (claude && !this.#claude) this.#win.api.ai.look();
+    this.#claude = claude;
   }
 
   /** Another project is open in the window. */

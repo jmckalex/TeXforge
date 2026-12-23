@@ -84,6 +84,11 @@ export interface AiApi {
   forget(conversation: string): void;
   /** The Settings window, at its AI Side Bar part. */
   openSettings(): void;
+  /**
+   * The side bar is shown with Claude Code: main has the program name its models' versions, once
+   * for each program and quietly (docs/24 §5). Nothing with a model server.
+   */
+  look(): void;
 }
 
 /** The most main takes from a window (main/ai/service.ts); renderer/ai/context.ts cuts to these. */
@@ -104,4 +109,4 @@ export const AI_LIMITS = {
 export const AI_INVOKE = { state: 'ai:state', send: 'ai:send' } as const;
 
 /** `ipcRenderer.send` channels (no reply). */
-export const AI_SEND = { toolResult: 'ai:tool-result', stop: 'ai:stop', forget: 'ai:forget', openSettings: 'ai:open-settings' } as const;
+export const AI_SEND = { toolResult: 'ai:tool-result', stop: 'ai:stop', forget: 'ai:forget', openSettings: 'ai:open-settings', look: 'ai:look' } as const;

@@ -174,7 +174,7 @@ export function aiPart(api: SettingsWindowApi): AiPart {
     h(
       'p',
       { class: 'intro' },
-      'The AI side bar (View → AI Side Bar) answers questions about the open file and edits it. Nothing is sent and no program is started until you send a message, open its model menu or press Check. ',
+      'The AI side bar (View → AI Side Bar) answers questions about the open file and edits it. Nothing of your documents is sent until you send a message. With Claude Code, showing the side bar or this part starts the program, to name its models with their versions. ',
       h(
         'a',
         {

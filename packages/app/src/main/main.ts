@@ -226,7 +226,7 @@ if (isMcpLaunch(process.env)) {
       help,
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
       themes: { store: themes, marketplace },
-      ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => keys.set(address, key), omlx: () => readOmlx() },
+      ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => keys.set(address, key), omlx: () => readOmlx(), look: ai.look },
     });
     const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
     setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, docs, projectSettings });

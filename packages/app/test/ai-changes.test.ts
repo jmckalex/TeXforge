@@ -253,7 +253,10 @@ describe('an edit’s changes', () => {
     expect(performance.now() - from).toBeLessThan(200);
   });
 
-  it('take little time: 50 ms for 8000 characters written anew, 200 ms for the most the tool accepts', () => {
+  // The limits are far above what a busy Mac needs (54.8 and 202 ms at a load of 13 and more, 372 ms
+  // for one run at a load of 26) and far below what the comparison takes without its limit on the
+  // differences (changes.ts): 38 s for 200 000 characters written anew.
+  it('take little time: under 0.5 s for 8000 characters written anew, under 3 s for the most the tool accepts', () => {
     /** Prose of `n` characters, the words drawn from a list. */
     const prose = (n: number, list: string[], seed: number): string => {
       let out = '';
@@ -262,7 +265,7 @@ describe('an edit’s changes', () => {
     };
     const first = ['the', 'of', 'readers', 'apology', 'trust', 'a', 'study', 'found', 'that', 'organizations', 'and', 'it'];
     const other = ['the', 'of', 'people', 'sorry', 'faith', 'one', 'paper', 'showed', 'which', 'firms', 'or', 'they'];
-    for (const [size, limit] of [[8000, 50], [200_000, 200]] as const) {
+    for (const [size, limit] of [[8000, 500], [200_000, 3000]] as const) {
       const [old, now] = [prose(size, first, 3), prose(size, other, 5)];
       // and the same prose with one word in 50 another, where most words match
       let n = 0;

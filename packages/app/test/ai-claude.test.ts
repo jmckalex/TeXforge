@@ -408,6 +408,87 @@ unix('the versions of its models', () => {
     expect(JSON.stringify([first, second, rows, spies.flatMap((s) => s.mock.calls.map(String))])).not.toContain('account-marker');
     expect(fs.readdirSync(t.workDir)).toEqual([]);
   });
+
+  // the side bar or the Settings part shows Claude Code: asked as the menu's check asks, unasked
+  test('a look checks and asks as the menu does, once for each program; a later look starts nothing', async () => {
+    const t = setup();
+    await t.backend.look();
+    await vi.waitFor(() => expect(t.changes()).toBe(1), { timeout: 10_000 });
+    expect(labels()).toEqual(VERSIONS);
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p']);
+    expect(t.asked().map((s) => s.args)).toEqual([ASKS]);
+    expect(t.messages()).toEqual([]);
+    await t.backend.look();
+    await t.backend.look();
+    expect(t.started).toHaveLength(3);
+    // the menu's check still asks whether it is signed in, and no more
+    expect(offered(await t.backend.state())).toEqual(VERSIONS);
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p', 'auth']);
+  });
+
+  test('a look after a check starts nothing, and names the models of the program now set', async () => {
+    const t = setup();
+    await t.backend.state();
+    await vi.waitFor(() => expect(t.changes()).toBe(1), { timeout: 10_000 });
+    const other = path.join(t.dir, 'program.mjs');
+    fs.copyFileSync(FAKE, other);
+    fs.chmodSync(other, 0o755);
+    t.settings.path = other;
+    t.env.FAKE_CLAUDE_MODELS = JSON.stringify([{ value: 'opus', resolvedModel: 'claude-opus-9', displayName: 'Opus 9' }]);
+    await t.backend.look();
+    await vi.waitFor(() => expect(t.changes()).toBe(2), { timeout: 10_000 });
+    expect(labels()).toContain('Opus 9');
+    const before = t.started.length;
+    t.settings.path = t.claude;
+    await t.backend.look();
+    await vi.waitFor(() => expect(labels()).toEqual(VERSIONS));
+    expect(t.started).toHaveLength(before);
+  });
+
+  test.each<[string, Record<string, string>]>([
+    ['signed out', { FAKE_CLAUDE_AUTH: 'out' }],
+    ['signed in with a key', { FAKE_CLAUDE_AUTH: JSON.stringify({ loggedIn: true, authMethod: 'api_key' }) }],
+    ['too old', { FAKE_CLAUDE_WITHOUT: '--restricted' }],
+    ['broken', { FAKE_CLAUDE_BROKEN: 'boom' }],
+  ])('a look at a program that is %s says nothing, asks for no models and is not taken again', async (_how, env) => {
+    const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((level) => vi.spyOn(console, level));
+    const t = setup(env);
+    await expect(t.backend.look()).resolves.toBeUndefined();
+    const started = t.started.length;
+    await t.backend.look();
+    expect(t.started).toHaveLength(started);
+    expect(t.asked()).toEqual([]);
+    expect(labels()).toEqual(NAMES);
+    expect(spies.flatMap((s) => s.mock.calls)).toEqual([]);
+    // the menu still says why
+    expect(await t.backend.state()).toMatchObject({ ready: false, message: expect.any(String) });
+  });
+
+  test('a look with no program to be found starts nothing and says nothing', async () => {
+    const t = setup({}, { path: path.join(os.tmpdir(), 'no-such-claude') });
+    await expect(t.backend.look()).resolves.toBeUndefined();
+    expect(t.started).toEqual([]);
+    expect(fs.existsSync(t.workDir)).toBe(false);
+  });
+
+  test('a look at a program that does not answer ends quietly after ten seconds; dispose ends one that runs', async () => {
+    const t = setup({ FAKE_CLAUDE_HANG: 'auth' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const look = t.backend.look();
+    await until(() => t.started.length === 2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    vi.useRealTimers();
+    await expect(look).resolves.toBeUndefined();
+    expect(t.asked()).toEqual([]);
+    const other = setup({ FAKE_CLAUDE_HANG: 'help' });
+    const running = other.backend.look();
+    await until(() => other.started.length === 1);
+    expect(other.backend.busy()).toBe(true);
+    other.backend.dispose();
+    await expect(running).resolves.toBeUndefined();
+    await other.backend.ended();
+    expect(other.backend.busy()).toBe(false);
+  });
 });
 
 unix('finding and checking Claude Code', () => {

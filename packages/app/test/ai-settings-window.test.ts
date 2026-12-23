@@ -1,8 +1,9 @@
 // The AI Side Bar part of the Settings window (main/settings-window.ts,
 // preload/settings-preload.ts): its calls are answered only for the window's own page and every
-// argument is checked in main; opening the window asks no server and starts no program; a key is
-// kept only for the server the settings name and no answer carries one; Check asks main's side bar,
-// and only the command it gave can be copied; the page is told of changes.
+// argument is checked in main; opening the window asks no server and starts no program, and only
+// the part shown has Claude Code's models looked for; a key is kept only for the server the
+// settings name and no answer carries one; Check asks main's side bar, and only the command it
+// gave can be copied; the page is told of changes.
 
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -15,6 +16,8 @@ const electron = vi.hoisted(() => ({
   api: null as unknown,
   invoked: [] as unknown[][],
   events: new Map<string, (event: unknown, ...args: unknown[]) => void>(),
+  /** What the window's page sends without asking for an answer. */
+  listeners: new Map<string, (event: unknown, ...args: unknown[]) => void>(),
   copied: [] as string[],
 }));
 
@@ -33,7 +36,7 @@ vi.mock('electron', () => ({
   },
   ipcMain: {
     handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => electron.handlers.set(channel, fn),
-    on: () => undefined,
+    on: (channel: string, fn: (event: unknown, ...args: unknown[]) => void) => electron.listeners.set(channel, fn),
   },
   clipboard: { writeText: (text: string) => void electron.copied.push(text) },
   // the preload's side
@@ -50,7 +53,7 @@ vi.mock('electron', () => ({
 
 const { SettingsWindow } = await import('../src/main/settings-window.ts');
 const { UserSettingsStore } = await import('../src/main/settings.ts');
-const { AI_KEY_MAX, AI_SECTION, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE } = await import('../src/shared/settings-window-api.ts');
+const { AI_KEY_MAX, AI_SECTION, SETTINGS_EVENT, SETTINGS_INVOKE, SETTINGS_PAGE, SETTINGS_SEND } = await import('../src/shared/settings-window-api.ts');
 type Settings = Awaited<ReturnType<typeof UserSettingsStore.load>>;
 type Ai = NonNullable<ConstructorParameters<typeof SettingsWindow>[0]['ai']>;
 type AiState = import('../src/shared/ai-api.ts').AiState;
@@ -70,6 +73,7 @@ function aiParts() {
     hasKey: vi.fn((address: string) => keys.has(address)),
     setKey: vi.fn((address: string, key: string): void => void (key ? keys.set(address, key) : keys.delete(address))),
     omlx: vi.fn((): { address: string } | null => null),
+    look: vi.fn((): void => undefined),
   };
 }
 
@@ -233,6 +237,33 @@ describe('the AI Side Bar part’s calls', () => {
     expect(await part()).toMatchObject({ address: HERE, omlxAddress: null, keySaved: false });
     expect(await call(SETTINGS_INVOKE.setAiKey, HERE, KEY)).toEqual({ ok: false, message: 'TeXforge cannot keep a key here.' });
     expect(await call(SETTINGS_INVOKE.checkAi, 'openai')).toEqual({ backend: 'openai', ready: false, message: 'TeXforge cannot check that here.' });
+  });
+
+  // the versions of Claude Code's models in the part's list, without a press of Check (service.ts
+  // starts the program only if it is the one that answers)
+  it('have Claude Code’s models looked for while the part is shown, and at no other time', async () => {
+    opened();
+    const section = (id: string): void => electron.listeners.get(SETTINGS_SEND.section)!(page(), id);
+    await settings.update((s) => (s.ai.backend = 'claude-code')); // the window not yet at any section
+    section('editor');
+    await settings.update((s) => (s.ai.claudeModel = 'opus'));
+    expect(ai.look).not.toHaveBeenCalled();
+    section(AI_SECTION);
+    expect(ai.look).toHaveBeenCalledTimes(1);
+    await settings.update((s) => (s.ai.claudePath = '/usr/local/bin/claude'));
+    expect(ai.look).toHaveBeenCalledTimes(2);
+    section('editor');
+    await settings.update((s) => (s.ai.claudeModel = 'sonnet'));
+    expect(ai.look).toHaveBeenCalledTimes(2);
+    section(AI_SECTION);
+    expect(ai.look).toHaveBeenCalledTimes(3);
+    // closed, the section is remembered for the next time, and nothing is looked for
+    (win as unknown as { isDestroyed(): boolean }).isDestroyed = () => true;
+    await settings.update((s) => (s.ai.claudeModel = ''));
+    expect(ai.look).toHaveBeenCalledTimes(3);
+    // a page's word for another window's section is nothing
+    expect(() => electron.listeners.get(SETTINGS_SEND.section)!({ sender: {}, senderFrame: null }, AI_SECTION)).not.toThrow();
+    expect(ai.look).toHaveBeenCalledTimes(3);
   });
 
   it('are not needed to open the window at the part', async () => {

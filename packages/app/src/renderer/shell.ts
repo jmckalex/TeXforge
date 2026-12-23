@@ -1051,6 +1051,8 @@ export class Shell {
     const preloaded = pages.then((p) => this.#preloadLastPages(root, p));
     await Promise.race([preloaded, new Promise((r) => setTimeout(r, LAST_PAGES_WAIT_MS))]);
     this.#typeset();
+    // only now may the AI side bar start Claude Code for its models' names: the start is not slower
+    this.#ai?.ready();
   }
 
   /** What the window needs to open the kept tabs again (session-view.ts `restoreView`). */

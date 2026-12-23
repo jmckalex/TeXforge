@@ -41,6 +41,7 @@ function setup() {
     stop: vi.fn((turn: string) => void log.push(`stop ${turn}`)),
     forget: vi.fn((conversation: string) => void log.push(`forget ${conversation}`)),
     openSettings: vi.fn(),
+    look: vi.fn(),
   };
   const deps = {
     ai,

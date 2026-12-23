@@ -8,8 +8,10 @@
  * message, a reload, closing the window and another project end it; the last three also drop the
  * window's conversation, of which it has one: a message with a new ID drops the one before. Main
  * keeps its words, so that another kind of model, a server at another address or a new process of
- * Claude Code can be told what was said. Nothing is sent and no program is started before a message
- * is sent or the model menu is opened. Quitting waits until Claude Code's processes have ended.
+ * Claude Code can be told what was said. Nothing of a document is sent before a message. No server
+ * is asked and no program started before a message, the model menu or Check, but for one quiet look:
+ * while Claude Code answers, the side bar or its part of Settings shown has it name its models'
+ * versions (look). Quitting waits until Claude Code's processes have ended.
  */
 
 import { rmdirSync } from 'node:fs';
@@ -34,6 +36,11 @@ import { FAILED, STOPPED_BY_USER, Transcript, withContext } from './prompt.ts';
 export interface AiService {
   /** What the model menu, and Settings' Check, show: asks the server, or starts Claude Code. */
   state(backend: AiBackendId): Promise<AiState>;
+  /**
+   * The side bar or the Settings part is shown: with Claude Code chosen, has its models named with
+   * their versions, once for each program and quietly; nothing with a model server.
+   */
+  look(): void;
   /** Stop every answer and end every process of the models. */
   dispose(): void;
 }
@@ -442,6 +449,10 @@ export function registerAi(o: {
   };
 
   const state = (backend: AiBackendId): Promise<AiState> => backendOf(backend).state();
+  /** Claude Code is started for its models' names only while it is the one that answers. */
+  const look = (): void => {
+    if (settings.get().ai.backend === 'claude-code') void claude.look();
+  };
 
   handle(AI_INVOKE.state, (_record, backend) => {
     if (backend !== 'openai' && backend !== 'claude-code') throw new Error('refused: unknown kind of model');
@@ -470,6 +481,7 @@ export function registerAi(o: {
     if (isId(conversation)) forget(record.id, conversation);
   });
   on(AI_SEND.openSettings, () => o.openSettings?.());
+  on(AI_SEND.look, () => look());
 
   // ------------------------------------------------ quitting
 
@@ -490,5 +502,5 @@ export function registerAi(o: {
     }
   });
 
-  return { state, dispose };
+  return { state, look, dispose };
 }

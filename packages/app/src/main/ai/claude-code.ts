@@ -391,8 +391,10 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
 
 // ---------------------------------------------------------------------------- the backend
 
-/** The Claude Code backend, and what quitting waits for (service.ts). */
+/** The Claude Code backend: the quiet look for its models' names, and what quitting waits for (service.ts). */
 export interface ClaudeBackend extends AiBackend {
+  /** Has the names say the versions of the program's models, once for each program; says nothing. */
+  look(): Promise<void>;
   /** Whether any process it started is still running. */
   busy(): boolean;
   /** Resolves when every process running now has ended. */
@@ -431,6 +433,8 @@ export function createClaudeBackend(o: {
   const passed = new Set<string>();
   /** What each program has listed, by the same: asked once while the app runs. */
   const listed = new Map<string, Promise<ClaudeModel[] | null>>();
+  /** The programs looked at without a check being asked for, also those that said nothing (look). */
+  const looked = new Set<string>();
   /** The program whose models are named. */
   let named = '';
   /** Every process started and not yet ended. */
@@ -479,17 +483,26 @@ export function createClaudeBackend(o: {
   }
 
   /**
-   * The program, found and able to take the options of claudeArgs(), and the environment to start
-   * it with; the folder it runs in is made. `stamp`: what tells one program from another.
+   * The program as it is now, found without starting anything, and the environment to start it
+   * with. `stamp`: what tells one program from another.
    */
-  async function prepare(): Promise<{ program: string; childEnv: NodeJS.ProcessEnv; stamp: string }> {
+  function locate(): { program: string; childEnv: NodeJS.ProcessEnv; stamp: string } {
     const folders = searched(env, o.projects());
     const program = findClaude(o.config().path.trim(), env, folders);
     if (!program) throw new AiError('Claude Code was not found. Install it, or give its path in Settings.');
-    fs.mkdirSync(o.workDir, { recursive: true });
     const childEnv = startEnv(env, program, folders);
     const { size, mtimeMs } = fs.statSync(program);
-    const stamp = `${program}\0${size}\0${mtimeMs}`;
+    return { program, childEnv, stamp: `${program}\0${size}\0${mtimeMs}` };
+  }
+
+  /**
+   * The program, found and able to take the options of claudeArgs(), and the environment to start
+   * it with; the folder it runs in is made.
+   */
+  async function prepare(): Promise<{ program: string; childEnv: NodeJS.ProcessEnv; stamp: string }> {
+    const found = locate();
+    const { program, childEnv, stamp } = found;
+    fs.mkdirSync(o.workDir, { recursive: true });
     if (!passed.has(stamp)) {
       const help = await ask(program, ['--help'], childEnv);
       if (help.code !== 0) throw new AiError(`Claude Code could not be run: claude --help ended with exit code ${help.code}.${said(help.errors)}`);
@@ -498,7 +511,7 @@ export function createClaudeBackend(o: {
       if (!needed.every((a) => listed.has(a))) throw new AiError('This Claude Code is too old.', 'claude update');
       passed.add(stamp);
     }
-    return { program, childEnv, stamp };
+    return found;
   }
 
   /** Throws unless the program is signed in with a Claude plan; nothing is sent before that. */
@@ -556,6 +569,27 @@ export function createClaudeBackend(o: {
     void models.then((list) => {
       if (named === stamp && keepModels(list)) o.modelsChanged?.();
     });
+  }
+
+  /**
+   * The side bar or the Settings part shows Claude Code: the program is checked and asked for its
+   * models as the menu's check does it, once for each program while the app runs, and quietly. A
+   * program that is missing, too old, signed out or slow leaves the names as they are. Why it is not
+   * ready, the menu and Check say; a list that does not come in time is not asked for again.
+   */
+  async function look(): Promise<void> {
+    try {
+      const found = locate();
+      // asked already, by a check or an earlier look: its names again, and nothing is started
+      if (listed.has(found.stamp)) return learnModels(found);
+      if (looked.has(found.stamp)) return;
+      looked.add(found.stamp);
+      const ready = await prepare();
+      await checkSignIn(ready.program, ready.childEnv);
+      learnModels(ready);
+    } catch {
+      // nothing is said
+    }
   }
 
   async function state(): Promise<AiState> {
@@ -683,6 +717,7 @@ export function createClaudeBackend(o: {
   return {
     id: 'claude-code',
     state,
+    look,
     run,
     forget,
     dispose() {

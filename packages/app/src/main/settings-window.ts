@@ -34,6 +34,7 @@ import type { AiBackendId, AiState } from '../shared/ai-api.ts';
 import { APP_ORIGIN } from '../shared/api.ts';
 import {
   AI_KEY_MAX,
+  AI_SECTION,
   isSectionId,
   SETTING_VALUE_MAX,
   SETTINGS_EVENT,
@@ -79,6 +80,8 @@ export interface SettingsWindowAi {
   setKey(address: string, key: string): void;
   /** Where oMLX answers on this Mac; null if it is not set up. */
   omlx(): { address: string } | null;
+  /** The part is shown, or a setting changed while it is: Claude Code's models, if it answers. */
+  look(): void;
 }
 
 export interface SettingsWindowOptions {
@@ -161,6 +164,7 @@ export class SettingsWindow {
     });
     on(SETTINGS_SEND.section, (id) => {
       if (isSectionId(id)) this.#section = id;
+      this.#lookForModels();
     });
     on(SETTINGS_SEND.close, () => this.#win?.close());
     // the Themes part
@@ -181,6 +185,7 @@ export class SettingsWindow {
       void this.#sendModel();
       this.#sendThemes();
       this.#sendAi();
+      this.#lookForModels();
     });
     // a theme installed or removed: the part's list, and what Appearance says of the one in use
     options.themes?.store?.onChange(() => {
@@ -388,6 +393,11 @@ export class SettingsWindow {
   #sendAi(): void {
     const w = this.window();
     if (w) w.webContents.send(SETTINGS_EVENT.ai, this.#aiState());
+  }
+
+  /** The AI side bar's part is shown: its list names Claude Code's models with their versions. */
+  #lookForModels(): void {
+    if (this.window() && this.#section === AI_SECTION) this.#o.ai?.look();
   }
 
   async #setAi(field: unknown, value: unknown): Promise<AiSetResult> {
