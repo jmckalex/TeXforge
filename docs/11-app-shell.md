@@ -787,9 +787,14 @@ As built (M6):
   sessions also go when all windows' sessions together pass a memory budget
   (§2, "Memory").
   It tells main (`project.showDocument`), which makes it the record's main
-  file (Export's name, the folder for pasted images and bibliographies) and
-  remembers it. The panes and project tools see the project through
-  `renderer/document-api.ts`, with that document as its main file.
+  file (Export's name and proposed folder, the folder for pasted images and
+  bibliographies) and remembers it. The panes and project tools see the
+  project through `renderer/document-api.ts`, with that document as its main
+  file.
+- **A document in a subfolder** of the folder is typeset from its own folder
+  (docs/03 "A document in a subfolder"): the window keeps the folder that was
+  opened and every path it sees is relative to it, while TeX and its tools
+  look names up beside the document first.
 - **Encodings recognised:** UTF-8 with or without a BOM; UTF-16 LE or BE with
   a BOM; anything else is read as ISO-8859-1, which maps every byte to one
   character and back, so a file of unknown 8-bit encoding is saved byte for

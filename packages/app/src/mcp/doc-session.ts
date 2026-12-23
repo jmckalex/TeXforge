@@ -6,7 +6,7 @@
  * (`Session.diskChanged`), so that an answer is about the files as they are now.
  */
 
-import { createSession, sync as syncSearch, type Session, type SessionResources } from '@texforge/core';
+import { createSession, PaperSession, sync as syncSearch, type Session, type SessionResources } from '@texforge/core';
 import { assemblePage, MissingObjectError, ResourceStore, type PdfObjectsOutput } from '@texforge/preview';
 import type { BuildSettings, Diagnostic, DocumentEngine, FileId, Page, PdfObject, SessionMessage, Status, Structure } from '@texforge/protocol';
 
@@ -36,7 +36,8 @@ export const REST_GRACE_MS = 250;
 
 export class DocSession {
   readonly options: DocOptions;
-  readonly session: Session;
+  /** The session; for a document in a subfolder of the project, rooted there (core session/paper-folder.ts). */
+  readonly session: PaperSession<Session>;
   readonly pages = new Map<number, Page>();
   readonly syncs = new Map<number, SyncPage>();
   readonly #objects = new ResourceStore();
@@ -54,10 +55,10 @@ export class DocSession {
 
   constructor(o: DocOptions) {
     this.options = o;
-    this.session = createSession(
+    this.session = new PaperSession<Session>(
       { emit: (m) => this.#receive(m), cacheDir: o.cacheDir },
       // TikZ's figures are made before the run goes on, as `tf` does: a settled page has its pictures.
-      { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 } },
+      (context, paper) => createSession(context, { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 }, ...(paper ? { paper } : {}) }),
     );
     this.session.receive({ type: 'open', root: o.root, main: o.main, engine: o.engine, settings: o.build });
   }

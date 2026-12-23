@@ -438,6 +438,8 @@ export class TexEditorPane {
       citations: () => this.#structure?.citations ?? [],
       files: () => this.#projectFiles(),
       current: () => this.#active,
+      // file names are written from the folder of the document typeset
+      folder: () => this.#main?.slice(0, Math.max(0, this.#main.lastIndexOf('/'))) ?? '',
     };
     this.#assist = new EditorAssist(api as AssistApi | undefined, {
       buffers: () => [...this.#entries].map(([file, e]) => ({ file, doc: file === this.#active && this.#view ? this.#view.state.doc : e.state.doc })),
@@ -1419,6 +1421,11 @@ export class TexEditorPane {
     if (on === this.#tabReindents) return;
     this.#tabReindents = on;
     this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released, on)));
+  }
+
+  /** The document the window typesets (the shell, at a change of tab: the project's event does not tell it). */
+  setDocument(main: FileId | null): void {
+    this.#main = main;
   }
 
   /**

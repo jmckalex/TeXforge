@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SessionMessage } from '@texforge/protocol';
-import { Session } from '@texforge/core';
+import { PaperSession, Session } from '@texforge/core';
 import { OUTSIDE_USAGE, outsideOf, parseArgs, projectEngine, projectIndexStyle, resourcesOf } from './args.ts';
 import { Printer } from './print.ts';
 
@@ -30,7 +30,8 @@ export async function watch(argv: string[]): Promise<number> {
   let done: ((code: number) => void) | null = null;
   const finished = new Promise<number>((r) => (done = r));
   const once = a.has('once');
-  const session = new Session(
+  // (a main file in a subfolder of --root is typeset from its folder, as in the application)
+  const session = new PaperSession<Session>(
     {
       emit: (m: SessionMessage) => {
         printer.receive(m);
@@ -39,7 +40,7 @@ export async function watch(argv: string[]): Promise<number> {
       cacheDir: path.join(root, '.texforge'),
     },
     // TikZ's figures are made before the run goes on (docs/19 §4.4): no page is told with a picture in place of its figure.
-    { resources: resourcesOf(a), figureMode: 'wait' },
+    (context, paper) => new Session(context, { resources: resourcesOf(a), figureMode: 'wait', ...(paper ? { paper } : {}) }),
   );
   const engine = projectEngine(a, root, file);
   const bibliography = a.str('bibliography', 'auto') as 'auto' | 'bibtex' | 'biber' | 'none';

@@ -983,6 +983,7 @@ export class Shell {
     const graphics = graphicsFileKind(info.main);
     if (graphics) this.#status.set('engine', GRAPHICS_DRAWN_BY[graphics], `${info.main}: drawn by ${GRAPHICS_DRAWN_BY[graphics]} (docs: Help → Graphics files)`, { 'data-engine': graphics, 'data-document': info.main ?? '' });
     else this.#status.set('engine', ENGINE_NAMES[info.engine], `${info.main ?? 'No document'}: ${ENGINE_NAMES[info.engine]} (from ${engineFrom}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine, 'data-document': info.main ?? '' });
+    this.#editor.setDocument?.(info.main);
     this.#editor.setTexLanguage?.(info.engine === 'context' ? 'context' : 'latex');
     void this.#tellEngine(info);
     this.#showWrap();

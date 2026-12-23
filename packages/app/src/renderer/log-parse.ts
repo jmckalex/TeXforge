@@ -17,8 +17,11 @@ export interface LogLine {
   link?: { file: string; line: number };
 }
 
-/** A path as TeX printed it, as a project file (relative to the root), or null when outside. */
-export function projectFile(name: string, root: string | undefined): string | null {
+/**
+ * A path as TeX printed it, as a project file (relative to the root), or null when outside.
+ * `folder`: that of a document typeset from a subfolder (docs/03), which TeX's names are from.
+ */
+export function projectFile(name: string, root: string | undefined, folder = ''): string | null {
   let n = name.replace(/^"|"$/g, '');
   if (n.startsWith('./')) n = n.slice(2);
   if (n.startsWith('/')) {
@@ -26,6 +29,13 @@ export function projectFile(name: string, root: string | undefined): string | nu
     const r = root.endsWith('/') ? root : `${root}/`;
     if (!n.startsWith(r)) return null;
     n = n.slice(r.length);
+  } else if (folder && n) {
+    const parts = folder.split('/');
+    for (const s of n.split('/')) {
+      if (s !== '..') parts.push(s);
+      else if (parts.pop() === undefined) return null;
+    }
+    n = parts.join('/');
   }
   if (!n || n.split('/').includes('..')) return null;
   return n;
@@ -64,7 +74,7 @@ function filesByLine(lines: readonly string[]): Array<string | null> {
   return out;
 }
 
-export function parseLog(text: string, root?: string): LogLine[] {
+export function parseLog(text: string, root?: string, folder = ''): LogLine[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   const files = filesByLine(lines);
@@ -80,7 +90,7 @@ export function parseLog(text: string, root?: string): LogLine[] {
     else if (fl) {
       kind = 'error';
       block = 'error';
-      const f = projectFile(fl[1]!, root);
+      const f = projectFile(fl[1]!, root, folder);
       if (f) link = { file: f, line: Number(fl[2]) };
     } else if (t.startsWith('! ') || /^!\s*(pdfTeX|LuaTeX|XeTeX) error/.test(t) || /^(LaTeX|Package \S+|Class \S+) Error/.test(t)) {
       kind = 'error';
@@ -107,7 +117,7 @@ export function parseLog(text: string, root?: string): LogLine[] {
       const atLines = /at lines? (\d+)(?:--\d+)?/.exec(t);
       const n = l ? Number(l[1]) : onLine ? Number(onLine[1]) : atLines ? Number(atLines[1]) : 0;
       if (n > 0 && here) {
-        const f = projectFile(here, root);
+        const f = projectFile(here, root, folder);
         if (f) link = { file: f, line: n };
       }
     }

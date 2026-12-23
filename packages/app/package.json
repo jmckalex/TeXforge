@@ -18,6 +18,7 @@
     "e2e:ai": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/ai.e2e.ts",
     "e2e:beta": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/beta.e2e.ts",
     "e2e:outside": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/outside.e2e.ts",
+    "e2e:paper": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/paper.e2e.ts",
     "e2e:project": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/project.e2e.ts",
     "e2e:rename": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/rename.e2e.ts",
     "e2e:assist": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/assist.e2e.ts",

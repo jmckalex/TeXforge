@@ -25,8 +25,8 @@
 
 import path from 'node:path';
 
-import { createGraphicsSession, createSession, defaultDataDirOf, graphicsKind, developmentResources, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
-import type { Session, SessionResources, WarmUp } from '@texforge/core';
+import { createGraphicsSession, createSession, defaultDataDirOf, graphicsKind, developmentResources, PaperSession, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
+import type { PaperFolder, Session, SessionResources, WarmUp } from '@texforge/core';
 import type { ClientMessage, SessionFactory, SessionHost, SessionMemory } from '@texforge/protocol';
 import { preparation } from './prepare-fonts.ts';
 
@@ -138,9 +138,10 @@ class ChosenSession implements SessionHost {
   }
 }
 
-export const sessionFactory: SessionFactory = (context) => new ChosenSession((graphics) => (graphics ? createGraphicsSession(context, { resources: (resources ??= coreResources()) }) : texSession(context)));
+// (a TeX document in a subfolder of the project is typeset from its folder: core's PaperSession)
+export const sessionFactory: SessionFactory = (context) => new ChosenSession((graphics) => (graphics ? createGraphicsSession(context, { resources: (resources ??= coreResources()) }) : new PaperSession(context, texSession)));
 
-function texSession(context: Parameters<SessionFactory>[0]): Session {
+function texSession(context: Parameters<SessionFactory>[0], paper: PaperFolder | null): Session {
   opened = true;
   warming?.cancel();
   warming = null;
@@ -148,6 +149,7 @@ function texSession(context: Parameters<SessionFactory>[0]): Session {
   for (const x of live) if (x.disposed) live.delete(x);
   const session = createSession(context, {
     resources,
+    ...(paper ? { paper } : {}),
     // the names the document defines, for the editor's completion and hover (core names/)
     definedNames: true,
     ...(saved.enabled ? { saved: { dir: savedTypesettingDir(), capBytes: saved.capBytes, projectCapBytes: projectCap(saved.capBytes) } } : {}),
