@@ -36,12 +36,20 @@ export class StatusBar {
     this.attrs(field, attrs);
   }
 
+  /** The end of the last message of `flash`. */
+  #flashed: ReturnType<typeof setTimeout> | undefined;
+
   /** A message for a moment: gone after `ms`, unless another has taken its place. */
   flash(text: string, ms = 8000): void {
     this.set('message', text, text);
-    setTimeout(() => {
-      if (this.#fields.get('message')!.textContent === text) this.set('message', '');
-    }, ms);
+    // (the same words said again stay their whole time)
+    clearTimeout(this.#flashed);
+    this.#flashed = setTimeout(() => this.unflash(text), ms);
+  }
+
+  /** Takes a message of `flash` back, if it is still the one shown. */
+  unflash(text: string): void {
+    if (this.#fields.get('message')!.textContent === text) this.set('message', '');
   }
 
   /** Set attributes only: nothing visible changes. `'bar'` is the status bar itself. */

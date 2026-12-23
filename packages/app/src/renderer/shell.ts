@@ -47,6 +47,7 @@ import { keptPages, LastPagesKeeper, LastSessionMark, sameDocument } from './las
 import { Notices } from './notices.ts';
 import { currentSection, effectiveWrap, headingText, type CursorHit } from './outline.ts';
 import type { PeekRequest } from '@texforge/preview/pane';
+import { fileOfPageText, type PageText } from '@texforge/editor';
 import type { EditorPane, EditorPaneFactory, PreviewPane, PreviewPaneFactory, ReferencePreviewAnswer, ReferencePreviewRequest } from './panes.ts';
 import type { SessionLink } from './session-link.ts';
 import { restoreView, SessionViewKeeper, type RestoreHost } from './session-view.ts';
@@ -183,6 +184,8 @@ export class Shell {
   #followAt: string | null = null;
   /** When the editor last revealed a place the preview pointed at (inverse search). */
   #revealedAt = -Infinity;
+  /** What the status bar was last told of a drag over the pages. */
+  #dragSaid = '';
   /** The top of each outline heading on its page, found by its text (measured for the cursor's page when the cursor rests). */
   #headingTops: Array<number | null> = [];
   #topsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -455,6 +458,7 @@ export class Shell {
         } else this.#send(m);
       },
       reveal: (file, line, column) => this.#revealFromPreview(file, line, column),
+      select: (page) => this.#selectFromPage(page),
       openExternal: (url) => void this.#openExternal(url),
       mapLine: (file, line, from, to) => this.#editor.mapLine(file, line, from, to),
       pagesShown: (state) => this.#progress.pages(state),
@@ -1944,6 +1948,30 @@ export class Shell {
     this.#revealedAt = performance.now();
     await this.#reveal(file, line, column);
     this.#revealedAt = performance.now();
+  }
+
+  /**
+   * A drag over the pages with the modifier (docs/08 §6): the same words selected in the editor,
+   * in the file where it began, the preview left where it is. False: the text there has no place of
+   * its own in the project's files (the preview then does what a click there does).
+   */
+  async #selectFromPage(page: PageText): Promise<boolean> {
+    // (what was said of the drag before is not about this one)
+    this.#status.unflash(this.#dragSaid);
+    const at = fileOfPageText(page);
+    if (!at) return false;
+    this.#revealedAt = performance.now();
+    if (!(await this.#openFile(at.file))) return true; // the status bar says why not
+    const found = this.#editor.selectFromPage?.(at.file, page) ?? null;
+    this.#revealedAt = performance.now();
+    if (!found) return false;
+    const lines = found === 'lines';
+    let said = '';
+    if (at.other) said = `${lines ? 'Whole lines' : 'Selected'} in ${at.file} only: the highlight goes on into ${at.other}.${lines ? ' The words were not found in the source.' : ''}`;
+    else if (lines) said = 'Whole lines selected: the words were not found in the source.';
+    else if (found === 'part') said = 'Part of the highlight selected: the rest is elsewhere in the source.';
+    if (said) this.#status.flash((this.#dragSaid = said));
+    return true;
   }
 
   #editorChanged(): void {

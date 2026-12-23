@@ -11,6 +11,7 @@ Keys marked *yes* can be changed on the [[Help → Keyboard Shortcuts]] page, an
 | Key | Where | What it does |
 | --- | --- | --- |
 | ⌘-click | on a page | Go to the source line that made it ([Page to source](#page-to-source)). |
+| ⌘-drag | on a page | Select the same words in the source ([Dragging on the page](#drag-to-select)). |
 | ⌘[, ⌘] | in the preview | Back and Forward through the links you followed. |
 | ⌃ and scroll, or a pinch | in the preview | Zoom around the pointer. |
 | Tab, ⇧Tab | in an insertion | Next and previous field; Esc leaves them. Return does what Tab does; ⇧Return makes a new line in the field. |
