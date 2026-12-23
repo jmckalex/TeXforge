@@ -246,17 +246,41 @@ function contrast(a: Color, b: Color): number {
 /** Whether black reads better on `color` than white does. */
 const isLight = (color: Color): boolean => contrast(color, BLACK) > contrast(color, WHITE);
 
-/** `color` if it reads on every one of `on`, else the first step from it toward white or black that does. */
+/**
+ * `color` if it reads on every one of `on`, else the first step from it toward white or black that
+ * does. Surfaces too far apart for any one colour to read on all of them (a light theme with a dark
+ * side bar, or the reverse) get the shade of it, toward either, that reads best where it reads
+ * worst: a warning stays amber there, it does not turn black.
+ */
 function legible(color: Color, on: readonly Color[], min = 4.5): Color {
   const reads = (c: Color): boolean => on.every((background) => contrast(over(c, background), background) >= min);
   if (reads(color)) return color;
   const from = over(color, on[0]!);
   const pole = isLight(on[0]!) ? BLACK : WHITE;
-  for (let step = 1; step < 20; step++) {
+  for (let step = 1; step <= 20; step++) {
     const stepped = mix(from, pole, step / 20);
     if (reads(stepped)) return stepped;
   }
-  return pole;
+  const worst = (c: Color): number => Math.min(...on.map((background) => contrast(c, background)));
+  // every shade but white and black themselves, which have no hue left
+  return [BLACK, WHITE]
+    .flatMap((toward) => Array.from({ length: 40 }, (_, i) => mix(from, toward, i / 40)))
+    .reduce((best, shade) => (worst(shade) > worst(best) ? shade : best));
+}
+
+/**
+ * What is drawn behind the editor's text, which keeps its own colours (CodeMirror paints its
+ * selection behind the text): `color`, made more see-through when `text` would not read on it, laid
+ * on `under`. It is never lowered until it can no longer be seen (1.2 : 1 against `under`): a text
+ * too faint for 4.5 : 1 beside any visible selection keeps one.
+ */
+function behindWords(color: Color, text: Color, under: Color): Color {
+  const laid = (a: number): Color => mix(under, color, a);
+  const reads = (a: number): boolean => contrast(over(text, laid(a)), laid(a)) >= 4.5;
+  let a = color.a;
+  // a step of hex's alpha at a time
+  for (let byte = Math.ceil(color.a * 255) - 1; byte >= 0 && !reads(a) && contrast(laid(byte / 255), under) >= 1.2; byte--) a = byte / 255;
+  return a === color.a ? color : rgb(color.r, color.g, color.b, a);
 }
 
 /** The text on a surface: the editor's background, white or black, the first of them that reads there. */
@@ -466,12 +490,14 @@ export function convertVsCodeTheme(
   const muted = stated('descriptionForeground') ?? dim(fg, pane, surfaces);
   const line = edge('contrastBorder', 'sideBar.border', 'editorGroupHeader.tabsBorder', 'tab.border', 'widget.border', 'input.border', 'panel.border', 'editorGroup.border') ?? mix(pane, fg, 0.14);
 
-  // the accent: the first of the theme's that stands out from the editor; else one made readable as text, as links are
+  // the accent: the first of the theme's that reads as text on the editor, as links are written in it
+  // (4.5 : 1), else the first that stands out from it (3 : 1), else the first made readable
   const accents = ACCENTS.flatMap(([key, textKey]) => {
     const color = stated(key);
-    return color ? [{ color: over(color, pane), textKey }] : [];
+    // a wholly clear one draws nothing, so it is no accent (VS Code's Dark High Contrast states one)
+    return color && color.a > 0 ? [{ color: over(color, pane), textKey }] : [];
   });
-  const found = accents.find((a) => contrast(a.color, pane) >= 3);
+  const found = accents.find((a) => contrast(a.color, pane) >= 4.5) ?? accents.find((a) => contrast(a.color, pane) >= 3);
   const accent = found?.color ?? legible(accents[0]?.color ?? stated('terminal.ansiBlue') ?? byKind('#6ea0ff', '#2f6fde'), [pane]);
   const accentFg = (found?.textKey ? stated(found.textKey) : null) ?? ink(accent, pane);
   const button = stated('button.background');
@@ -487,7 +513,7 @@ export function convertVsCodeTheme(
   const shadow = stated('widget.shadow') ?? faded(BLACK, dark ? 0.36 : 0.16);
 
   // the editor's parts
-  const selection = stated('editor.selectionBackground') ?? faded(accent, 0.3);
+  const selection = behindWords(stated('editor.selectionBackground') ?? faded(accent, 0.3), fg, pane);
   const cursor = stated('editorCursor.foreground') ?? fg;
   const highlight = stated('editor.lineHighlightBackground');
   const highlightBorder = stated('editor.lineHighlightBorder');
@@ -499,7 +525,12 @@ export function convertVsCodeTheme(
   const tooltipBorder = stated('editorHoverWidget.border', 'editorWidget.border', 'widget.border') ?? line;
   const completion = over(stated('editorSuggestWidget.background') ?? tooltip, pane);
   const completionFg = stated('editorSuggestWidget.foreground') ?? legible(tooltipFg, [completion]);
-  const listSelection = over(stated('editorSuggestWidget.selectedBackground', 'list.activeSelectionBackground') ?? accent, completion);
+  // the chosen row, as VS Code resolves it: the suggest widget's own colours, else its quick pick's,
+  // else its lists'
+  let listSelection = over(stated('editorSuggestWidget.selectedBackground', 'quickInputList.focusBackground', 'list.activeSelectionBackground') ?? accent, completion);
+  let listSelectionFg = stated('editorSuggestWidget.selectedForeground', 'quickInputList.focusForeground', 'list.activeSelectionForeground') ?? legible(completionFg, [listSelection]);
+  // a row hardly unlike the others would not be seen as chosen
+  if (contrast(listSelection, completion) < 1.2) [listSelection, listSelectionFg] = [accentButton, accentButtonFg];
   const panel = over(stated('editorWidget.background') ?? bg, pane);
   const input = over(stated('input.background') ?? pane, panel);
   const secondary = over(stated('button.secondaryBackground') ?? pane, panel);
@@ -508,7 +539,9 @@ export function convertVsCodeTheme(
   const tabStopBorder = stated('editor.snippetTabstopHighlightBorder');
   const findMatch = stated('editor.findMatchBackground');
   const findOthers = stated('editor.findMatchHighlightBackground');
+  const mark = over(findOthers ?? findMatch ?? faded(warning, 0.35), pane);
   const codeBlock = stated('textCodeBlock.background', 'textPreformat.background');
+  const knob = dark ? fg : pane;
 
   const properties: Record<string, Color> = {
     // the windows (app renderer/styles.css and the other windows' style sheets)
@@ -533,7 +566,9 @@ export function convertVsCodeTheme(
     '--lint': stated('editorInfo.foreground', 'editorHint.foreground') ?? info,
     '--added': added,
     '--cited': legible(over(stated('terminal.ansiGreen', 'gitDecoration.untrackedResourceForeground') ?? added, pane), [pane, side]),
-    '--mark': over(findOthers ?? findMatch ?? faded(warning, 0.35), pane),
+    '--mark': mark,
+    // a mark is a surface of its own: a search hit in a side bar is written to read on it
+    '--mark-fg': legible(fg, [mark]),
     '--code-bg': over(codeBlock ?? mix(pane, fg, 0.06), pane),
     '--shadow': shadow,
     '--backdrop': faded(BLACK, dark ? 0.32 : 0.12),
@@ -545,19 +580,28 @@ export function convertVsCodeTheme(
     '--tf-git-added': added,
     '--tf-git-changed': changed,
     '--tf-git-deleted': deleted,
+    // ticked checkboxes (the windows' style sheets); without a theme, the system's colour
+    '--check-accent': accent,
     // the Settings windows (src/settings/settings.css)
     '--group': pane,
     '--field': behindText(stated('input.background'), pane) ?? bg,
     '--field-line': edge('input.border', 'dropdown.border', 'checkbox.border') ?? mix(pane, fg, 0.25),
     '--switch-off': mix(pane, fg, dark ? 0.3 : 0.2),
+    // a switch's knob light and its shadow dark, in a light theme and in a dark one; while the switch
+    // is on, an accent too pale for that knob gets a dark one
+    '--switch-knob': knob,
+    '--switch-knob-on': contrast(knob, accent) >= 2 ? knob : ink(accent, pane),
+    '--switch-shadow': dark ? faded(bg, 0.6) : faded(fg, 0.3),
     '--sidebar': behindText(side, pane) ?? mix(pane, fg, 0.04),
     '--selection': over(stated('list.activeSelectionBackground', 'list.inactiveSelectionBackground') ?? accent, side),
     // the source editor (packages/editor)
     '--ed-cursor': cursor,
     '--ed-block-cursor': faded(cursor, 0.5),
     '--ed-selection': selection,
-    '--ed-selection-inactive': stated('editor.inactiveSelectionBackground') ?? faded(selection, 0.5),
-    '--ed-selection-match': stated('editor.selectionHighlightBackground', 'editor.wordHighlightBackground') ?? faded(selection, 0.6),
+    '--ed-selection-inactive': behindWords(stated('editor.inactiveSelectionBackground') ?? faded(selection, 0.5), fg, pane),
+    '--ed-selection-match': behindWords(stated('editor.selectionHighlightBackground', 'editor.wordHighlightBackground') ?? faded(selection, 0.6), fg, pane),
+    // the ring of the editor's fields (the search panel's)
+    '--ed-focus-ring': edge('focusBorder') ?? accent,
     '--ed-active-line': activeLine,
     '--ed-active-line-border': highlightBorder ?? CLEAR,
     '--ed-gutter': over(stated('editorGutter.background') ?? pane, pane),
@@ -579,7 +623,7 @@ export function convertVsCodeTheme(
     '--ed-completion-fg': completionFg,
     '--ed-completion-border': stated('editorSuggestWidget.border') ?? tooltipBorder,
     '--ed-list-selection': listSelection,
-    '--ed-list-selection-fg': stated('editorSuggestWidget.selectedForeground', 'list.activeSelectionForeground') ?? legible(completionFg, [listSelection]),
+    '--ed-list-selection-fg': listSelectionFg,
     '--ed-panel': panel,
     '--ed-panel-fg': stated('editorWidget.foreground') ?? legible(fg, [panel]),
     '--ed-input': input,

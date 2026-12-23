@@ -306,6 +306,10 @@ async function takePictures(t: TestContext): Promise<void> {
   await a.page.keyboard.press('Enter');
   await sleep(1200);
   await shoot('search');
+  const matchCase = a.page.locator('.cm-search input[name="case"]');
+  await matchCase.check();
+  await shoot('search-ticked');
+  await matchCase.uncheck();
   await a.page.keyboard.press('Escape');
 
   // nothing selected, or Find in Project takes it for its words
@@ -313,12 +317,19 @@ async function takePictures(t: TestContext): Promise<void> {
   await a.clickMenu('cmd:find.in-project');
   await sleep(500);
   await a.page.getByTestId('find-query').fill('compositor');
-  await waitUntil('the places found', async () => /searched in/.test((await a.page.getByTestId('find-summary').textContent()) ?? ''), 15_000);
-  await sleep(800);
-  await a.page.getByTestId('find-summary').evaluate((e) => {
-    e.textContent = (e.textContent ?? '').replace(/in \d+ ms/, 'in 1 ms');
-  });
+  const found = async (): Promise<void> => {
+    await sleep(800);
+    await waitUntil('the places found', async () => /searched in/.test((await a.page.getByTestId('find-summary').textContent()) ?? ''), 15_000);
+    await a.page.getByTestId('find-summary').evaluate((e) => {
+      e.textContent = (e.textContent ?? '').replace(/in \d+ ms/, 'in 1 ms');
+    });
+  };
+  await found();
   await shoot('find-in-project');
+  await a.page.getByTestId('find-case').check();
+  await found();
+  await shoot('find-ticked');
+  await a.page.getByTestId('find-case').uncheck();
   await a.clickMenu('show-files');
 
   await select(at('d = (l + b)^2'));
@@ -363,6 +374,9 @@ async function takePictures(t: TestContext): Promise<void> {
   await a.page.locator('.cm-tooltip-lint').waitFor({ state: 'visible', timeout: 10_000 });
   await shoot('tooltip');
   await a.page.mouse.move(2, 2);
+  // a word of the text selected, its other places marked with it
+  await select(at('and the lines seem', 'and the '.length), at('and the lines seem', 'and the line'.length));
+  await shoot('matches');
   await select(0);
   await undo();
 
@@ -434,6 +448,10 @@ async function takePictures(t: TestContext): Promise<void> {
   const report = await open('cmd:help.report-problem', 'report.html');
   await blur(report);
   await shoot('report', report);
+  await report.getByTestId('report-names').check();
+  await blur(report);
+  await shoot('report-ticked', report);
+  await report.getByTestId('report-names').uncheck();
   await closeWindow(a, 'report.html');
 
   const help = await open('cmd:help.open', 'help.html');
@@ -442,6 +460,11 @@ async function takePictures(t: TestContext): Promise<void> {
   // the table of every setting: tables, code, links
   await help.evaluate(() => (location.hash = '#every-setting'));
   await shoot('help-settings', help);
+  // what a search finds, in the side bar
+  await help.getByTestId('help-search').fill('preview');
+  await help.getByTestId('help-result').first().waitFor({ state: 'visible', timeout: 5000 });
+  await blur(help);
+  await shoot('help-search', help);
   await closeWindow(a, 'help.html');
 
   const docs = await open('cmd:help.package-docs', 'docs.html');
@@ -453,6 +476,18 @@ async function takePictures(t: TestContext): Promise<void> {
   await sleep(800);
   await shoot('docs', docs);
   await closeWindow(a, 'docs.html');
+
+  // the bibliography file, one of its entries cited (in the document last, so that nothing else changes)
+  await select(at('\\tableofcontents'));
+  await a.page.keyboard.insertText('\\cite{nash1950} ');
+  await settled();
+  await a.page.locator('[data-testid="file-entry"][data-path="refs.bib"]').click();
+  await waitUntil('refs.bib in the editor', async () => (await probe(a.page, (ed) => ed.file())) === 'refs.bib', 30_000);
+  await a.clickMenu('show-outline');
+  await a.page.getByTestId('bib-outline-cited').first().waitFor({ state: 'visible', timeout: 15_000 });
+  await blur(a.page);
+  await sleep(800);
+  await shoot('bib-file');
 
   t.diagnostic(`${taken.length} pictures in ${out}: ${taken.join(' ')}`);
   const base = process.env.TEXFORGE_THEME_PICTURES_BASE;

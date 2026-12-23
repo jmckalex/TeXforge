@@ -17,8 +17,21 @@ import { colorThemeCss, type ColorTheme } from '../../shared/color-theme.ts';
 import { setColorThemeKinds, type UserSettings, type UserSettingsStore } from '../settings.ts';
 import type { ThemeStore } from './store.ts';
 
-/** The background TeXforge's windows have without a colour theme (windows.ts and the other windows' own). */
-const BACKGROUND = { dark: '#1e1f22', light: '#f5f5f4' } as const;
+/** A window's background without a colour theme, in light and in dark. */
+export interface Backgrounds {
+  readonly dark: string;
+  readonly light: string;
+}
+
+/** The background TeXforge's windows have without a colour theme (windows.ts and most other windows). */
+const BACKGROUND: Backgrounds = { dark: '#1e1f22', light: '#f5f5f4' };
+/** The windows whose own is another. */
+const owns = new WeakMap<BrowserWindow, Backgrounds>();
+
+/** A window made with a background of its own (Help, Report a Problem): it has it again when a theme goes. */
+export function ownBackground(win: BrowserWindow, backgrounds: Backgrounds): void {
+  owns.set(win, backgrounds);
+}
 
 /** The theme in use: the one `ui.colorTheme` names, if it is installed. */
 export function themeInUse(themes: Pick<ThemeStore, 'get'> | null | undefined, s: Readonly<UserSettings>): ColorTheme | null {
@@ -46,7 +59,7 @@ export function applyColorThemes({ settings, themes }: { settings: UserSettingsS
   let css = '';
   let background: string | null = null;
   const pages = new Map<WebContents, Page>();
-  /** Windows that have a theme's background, to be given the usual one when the theme goes. */
+  /** Windows that have a theme's background, to be given their own again when the theme goes. */
   const painted = new WeakSet<BrowserWindow>();
 
   const read = (): void => {
@@ -81,7 +94,10 @@ export function applyColorThemes({ settings, themes }: { settings: UserSettingsS
     if (background !== null) {
       win.setBackgroundColor(background);
       painted.add(win);
-    } else if (painted.delete(win)) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light);
+    } else if (painted.delete(win)) {
+      const own = owns.get(win) ?? BACKGROUND;
+      win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? own.dark : own.light);
+    }
   };
 
   app.on('web-contents-created', (_event, contents) => {
@@ -94,7 +110,9 @@ export function applyColorThemes({ settings, themes }: { settings: UserSettingsS
     });
     contents.once('destroyed', () => pages.delete(contents));
   });
-  app.on('browser-window-created', (_event, win) => paint(win));
+  // in a microtask: the event comes from inside the constructor, which sets the background the
+  // window was made with after it, over one set during the event
+  app.on('browser-window-created', (_event, win) => queueMicrotask(() => paint(win)));
 
   const update = (): void => {
     const before = background;

@@ -142,6 +142,11 @@ mark {
   color: inherit;
   border-radius: 2px;
 }
+/* the side bar's text may be unlike the page's (a colour theme's dark side bar by a light page):
+   on a mark, which is light or dark as the page is, a theme's own text for it */
+.results mark {
+  color: var(--mark-fg, inherit);
+}
 
 /* ------------------------------------------------------------------ the text */
 

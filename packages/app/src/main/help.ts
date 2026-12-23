@@ -12,8 +12,12 @@ import { BrowserWindow, nativeTheme, shell } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
 import { windowIcon } from './linux-icon.ts';
+import { ownBackground } from './themes/apply.ts';
 
 export const HELP_PAGE = 'help.html';
+
+/** Behind the page before it is drawn: help.css's background. */
+const BACKGROUND = { dark: '#26272b', light: '#ffffff' } as const;
 
 export interface HelpOptions {
   headless: boolean;
@@ -56,7 +60,7 @@ export class HelpWindow {
       minHeight: 400,
       show: false,
       title: 'TeXforge Help',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#26272b' : '#ffffff',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
       webPreferences: {
         contextIsolation: true,
         sandbox: true,
@@ -74,6 +78,7 @@ export class HelpWindow {
       },
     });
     this.#win = win;
+    ownBackground(win, BACKGROUND);
     // main.ts denies every window and navigation for every page; here a web link goes to the browser
     win.webContents.setWindowOpenHandler(({ url }) => {
       openInBrowser(url);

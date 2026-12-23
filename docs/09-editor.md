@@ -659,6 +659,11 @@ are pictures with their colours inside: while a theme is in use
 plain shapes instead. The typeset pages keep Paper and Night. A new colour in
 a window or in the editor takes a property and a value for it in the
 conversion: `app/test/color-theme.test.ts` fails without them.
+The conversion does not follow a theme that would hide text: a selection, and
+the selected word's other places, are made more see-through until the editor's
+text reads 4.5 : 1 on them, but never so far that they cannot be seen (1.2 : 1
+against the background), and a chosen completion that would hardly show takes
+the accent button's colours.
 
 **Long lines on screen** (2026-12-19; `editor/src/soft-wrap.ts`; one wrap
 mode for 0.7.2). In every mode a line longer than the pane is shown on several

@@ -919,7 +919,8 @@ Night.
   origin) at each `dom-ready`, and is replaced when the theme changes (the
   setting, settings.json edited by hand included, or the store). Pages and
   preloads have no code for applying a theme. Every window takes the theme's
-  background.
+  background, and has its own again when the theme goes (`ownBackground`: Help
+  and Report a Problem have another than the rest).
 - **View → Appearance** has Follow the System, Light and Dark, each of which
   clears `ui.colorTheme`, then a radio item for each installed theme and
   *Install VS Code Theme…*, which opens the Settings window at its Themes

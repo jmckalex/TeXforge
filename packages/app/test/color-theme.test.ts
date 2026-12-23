@@ -30,6 +30,22 @@ function contrast(a: string, b: string): number {
   return (high! + 0.05) / (low! + 0.05);
 }
 
+/** `color` (`#rrggbb` or `#rrggbbaa`) laid on the opaque `under`. */
+function laid(color: string, under: string): string {
+  const [r, g, b, a] = channels(color) as [number, number, number, number];
+  const base = channels(under);
+  return `#${[r, g, b].map((c, i) => Math.round(base[i]! + (c - base[i]!) * a).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The hue of a colour in degrees (0 red, 60 yellow, 120 green); -1 for a grey, black or white. */
+function hue(hex: string): number {
+  const [r, g, b] = channels(hex) as [number, number, number];
+  const [most, least] = [Math.max(r, g, b), Math.min(r, g, b)];
+  if (most - least < 16) return -1;
+  const sixth = most === r ? (g - b) / (most - least) : most === g ? 2 + (b - r) / (most - least) : 4 + (r - g) / (most - least);
+  return Math.round((sixth * 60 + 360) % 360);
+}
+
 /** A part of Dracula Theme's own file (dracula-theme.theme-dracula 2.25.1, MIT). */
 const DRACULA: VsCodeTheme = {
   name: 'Dracula',
@@ -244,12 +260,94 @@ describe('VS Code colour themes', () => {
         'sideBar.foreground': '#d0d0e0',
         'titleBar.activeBackground': '#101020',
         'input.background': '#101020',
+        'terminal.ansiGreen': '#2e7d32',
       },
     });
     expect(vars).toMatchObject({ '--bg-side': '#101020', '--fg-side': '#d0d0e0', '--bg': '#ffffff' });
     for (const surface of ['--sidebar', '--bg-field', '--bg-cell', '--field']) expect(contrast(vars['--fg']!, vars[surface]!), surface).toBeGreaterThanOrEqual(4.5);
     // no one quiet grey reads 4.5 : 1 on both white and near black: the best there is for both
     for (const surface of ['--bg-pane', '--bg-side']) expect(contrast(vars['--muted']!, vars[surface]!), surface).toBeGreaterThanOrEqual(3);
+    // nor does any one error, warning or "cited": each keeps its hue, at the shade that reads best on both
+    for (const [property, own] of [['--error', '#c62828'], ['--warning', '#bf8803'], ['--cited', '#2e7d32']] as const) {
+      for (const surface of ['--bg-pane', '--bg-side']) expect(contrast(vars[property]!, vars[surface]!), `${property} on ${surface}`).toBeGreaterThanOrEqual(4);
+      expect(Math.abs(hue(vars[property]!) - hue(own)), `${property} ${vars[property]}`).toBeLessThanOrEqual(3);
+    }
+    // and the reverse, a dark theme with a light side bar
+    const { vars: night } = convert({
+      type: 'dark',
+      colors: { 'editor.background': '#181818', 'editor.foreground': '#d4d4d4', 'sideBar.background': '#ffffff', 'sideBar.foreground': '#333333' },
+    });
+    for (const [property, own] of [['--error', '#f85149'], ['--warning', '#cca700'], ['--cited', '#4cc263']] as const) {
+      for (const surface of ['--bg-pane', '--bg-side']) expect(contrast(night[property]!, night[surface]!), `${property} on ${surface}`).toBeGreaterThanOrEqual(4);
+      expect(Math.abs(hue(night[property]!) - hue(own)), `${property} ${night[property]}`).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('makes a selection that would hide the text more see-through, and the other places of the word with it', () => {
+    // VS Code's Dark High Contrast (hc_black.json, MIT): a white selection under white text
+    const { vars } = convert({ colors: { 'editor.background': '#000000', 'editor.foreground': '#FFFFFF', 'editor.selectionBackground': '#FFFFFF' } }, 'hc-black');
+    for (const property of ['--ed-selection', '--ed-selection-inactive', '--ed-selection-match'])
+      expect(contrast(vars['--fg']!, laid(vars[property]!, vars['--bg-pane']!)), property).toBeGreaterThanOrEqual(4.5);
+    // the theme's white, no more see-through than the text needs; the other places quieter than the selection
+    expect(vars['--ed-selection']).toMatch(/^#ffffff[0-9a-f]{2}$/i);
+    expect(contrast(laid(vars['--ed-selection']!, '#000000'), '#000000')).toBeGreaterThan(4);
+    expect(channels(vars['--ed-selection-match']!)[3]).toBeLessThan(channels(vars['--ed-selection']!)[3]!);
+  });
+
+  it('leaves a selection the text reads on exactly as the theme states it', () => {
+    // VS Code's Dark+ and Dark Modern
+    const stated = { 'editor.selectionBackground': '#264F78', 'editor.inactiveSelectionBackground': '#3A3D41', 'editor.selectionHighlightBackground': '#ADD6FF26' };
+    const { vars } = convert({ colors: { 'editor.background': '#1F1F1F', 'editor.foreground': '#CCCCCC', ...stated } });
+    expect(vars).toMatchObject({ '--ed-selection': '#264F78', '--ed-selection-inactive': '#3A3D41', '--ed-selection-match': '#ADD6FF26' });
+  });
+
+  it('keeps a selection that can be seen where the text is too faint to read 4.5 : 1 beside one', () => {
+    // VS Code's Solarized Dark: its text reads 4.75 : 1 on its own background, so only a selection
+    // nobody could see would leave 4.5 : 1
+    const { vars } = convert({ colors: { 'editor.background': '#002B36', 'editor.foreground': '#839496', 'editor.selectionBackground': '#274642' } });
+    const [stated, shown] = ['#274642', laid(vars['--ed-selection']!, '#002B36')];
+    expect(contrast(shown, '#002B36')).toBeGreaterThanOrEqual(1.2);
+    expect(contrast(shown, '#002B36')).toBeLessThan(1.25);
+    expect(contrast('#839496', shown)).toBeGreaterThan(contrast('#839496', stated) + 0.5);
+    // Solarized Light: the text reads 4.1 : 1 without any selection, and this one is faint already
+    expect(convert({ colors: { 'editor.background': '#FDF6E3', 'editor.foreground': '#657B83', 'editor.selectionBackground': '#EEE8D5' } }).vars['--ed-selection']).toBe('#EEE8D5');
+  });
+
+  it('takes the first accent that reads as text on the editor, else the first that stands out from it', () => {
+    // Dark Modern's button blue reaches 3.6 : 1, its link blue 6.6 : 1
+    const { vars } = convert({ colors: { 'editor.background': '#1f1f1f', 'button.background': '#0078d4', 'button.foreground': '#ffffff', 'textLink.foreground': '#4daafc' } });
+    expect(vars).toMatchObject({ '--accent': '#4daafc', '--accent-button': '#0078d4', '--accent-button-fg': '#ffffff' });
+    expect(contrast(vars['--accent-fg']!, '#4daafc')).toBeGreaterThanOrEqual(4.5);
+    // none reaches 4.5 : 1: the first that reaches 3 : 1
+    expect(convert({ colors: { 'editor.background': '#1f1f1f', 'button.background': '#0078d4', 'textLink.foreground': '#3b82c4' } }).vars['--accent']).toBe('#0078d4');
+  });
+
+  it('takes no wholly clear colour for an accent: it draws nothing', () => {
+    // VS Code's Dark High Contrast states no accent, only a clear status bar item
+    const { vars } = convert({ colors: { 'editor.background': '#000000', 'editor.foreground': '#FFFFFF', 'statusBarItem.remoteBackground': '#00000000' } }, 'hc-black');
+    expect(vars['--accent']).toBe('#6ea0ff');
+  });
+
+  it('colours the chosen completion as VS Code’s suggest widget, else as its quick pick, else as its lists', () => {
+    const colours = (colors: Record<string, string>): string[] => {
+      const { vars } = convert({ colors: { 'editor.background': '#ffffff', 'editorSuggestWidget.background': '#f8f8f8', ...colors } });
+      return [vars['--ed-list-selection']!, vars['--ed-list-selection-fg']!];
+    };
+    // Light Modern states no colours for the suggest widget's row, and a pale grey for its lists'
+    const modern = {
+      'quickInputList.focusBackground': '#005fb8',
+      'quickInputList.focusForeground': '#ffffff',
+      'list.activeSelectionBackground': '#e8e8e8',
+      'list.activeSelectionForeground': '#000000',
+    };
+    expect(colours(modern)).toEqual(['#005fb8', '#ffffff']);
+    expect(colours({ ...modern, 'editorSuggestWidget.selectedBackground': '#04395e', 'editorSuggestWidget.selectedForeground': '#eeeeee' })).toEqual(['#04395e', '#eeeeee']);
+    expect(colours({ 'list.activeSelectionBackground': '#c4d9f5', 'list.activeSelectionForeground': '#000000' })).toEqual(['#c4d9f5', '#000000']);
+  });
+
+  it('colours the chosen completion as the accent button where the theme’s row would hardly show', () => {
+    const { vars } = convert({ colors: { 'editor.background': '#ffffff', 'button.background': '#005fb8', 'button.foreground': '#ffffff', 'list.activeSelectionBackground': '#f0f0f0', 'list.activeSelectionForeground': '#000000' } });
+    expect(vars).toMatchObject({ '--ed-list-selection': '#005fb8', '--ed-list-selection-fg': '#ffffff' });
   });
 });
 
@@ -504,6 +602,41 @@ describe('every colour of the windows and the editor', () => {
         for (const [, name] of body!.matchAll(/(?<![\w-])(--[a-z0-9-]+)\s*:/g)) if (name! in themed) lower.push(`${path.basename(file)}: ${selector!.trim()} { ${name} }`);
       }
     expect(lower).toEqual([]);
+  });
+
+  it('writes a help search hit in a colour that reads on its mark, whatever the side bar is', () => {
+    // the side bar is dark, the mark is laid on the white page: the side bar's text would be lost on it
+    const { vars } = convert({ type: 'light', colors: { 'editor.background': '#ffffff', 'editor.foreground': '#222222', 'sideBar.background': '#101020', 'sideBar.foreground': '#d0d0e0' } });
+    expect(declared('help.css', '.results mark', 'color')).toBe('var(--mark-fg, inherit)');
+    expect(contrast(vars['--mark-fg']!, vars['--mark']!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('draws the Settings switch as before without a theme, and in the theme’s colours with one', () => {
+    expect(declared('settings.css', 'input.switch::after', 'background')).toBe('var(--switch-knob, #ffffff)');
+    expect(declared('settings.css', 'input.switch::after', 'box-shadow')).toBe('0 1px 2px var(--switch-shadow, rgb(0 0 0 / 0.3))');
+    // a light knob and a dark shadow, light or dark
+    const dark = convert(DRACULA).vars;
+    expect([dark['--switch-knob'], dark['--switch-shadow']]).toEqual(['#F8F8F2', '#21222c99']);
+    const light = convert({ colors: { 'editor.background': '#ffffff', 'editor.foreground': '#333333' } }).vars;
+    expect([light['--switch-knob'], light['--switch-shadow']]).toEqual(['#ffffff', '#3333334d']);
+  });
+
+  it('keeps the knob of a switch that is on visible on a pale accent', () => {
+    expect(declared('settings.css', 'input.switch:checked::after', 'background')).toBe('var(--switch-knob-on, var(--switch-knob, #ffffff))');
+    // VS Code's Dark Modern: the accent is its pale link blue, on which the light knob would be lost
+    const { vars } = convert({ colors: { 'editor.background': '#1f1f1f', 'editor.foreground': '#cccccc', 'button.background': '#0078d4', 'textLink.foreground': '#4daafc' } });
+    expect(contrast(vars['--switch-knob-on']!, vars['--accent']!)).toBeGreaterThanOrEqual(4.5);
+    // where the knob stands out from the accent it is the same on and off
+    const dracula = convert(DRACULA).vars;
+    expect(dracula['--switch-knob-on']).toBe(dracula['--switch-knob']);
+  });
+
+  it('rings the editor’s fields and ticks checkboxes in the theme’s colours, in the system’s without one', () => {
+    const { vars } = convert({ colors: { 'editor.background': '#ffffff', focusBorder: '#8250df' } });
+    expect(vars['--ed-focus-ring']).toBe('#8250df');
+    expect(vars['--check-accent']).toBe(vars['--accent']);
+    expect(editorRules().join('\n')).toMatch(/\.cm-textfield:focus-visible \{outline-color: var\(--ed-focus-ring, -webkit-focus-ring-color\)/);
+    for (const sheet of ['styles.css', 'report.css']) expect(declared(sheet, ':root', 'accent-color'), sheet).toBe('var(--check-accent, auto)');
   });
 
   it('is written in a style sheet only as a property’s value or fallback, but for the typeset pages', () => {

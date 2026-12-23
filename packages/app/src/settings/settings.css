@@ -301,15 +301,17 @@ input.switch::after {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  /* a light knob and a dark shadow, light or dark */
-  background: light-dark(var(--group), var(--fg));
-  box-shadow: 0 1px 2px light-dark(color-mix(in srgb, var(--fg) 30%, transparent), color-mix(in srgb, var(--bg) 60%, transparent));
+  /* a light knob and a dark shadow, light or dark; a colour theme gives its own */
+  background: var(--switch-knob, #ffffff);
+  box-shadow: 0 1px 2px var(--switch-shadow, rgb(0 0 0 / 0.3));
   transition: transform 0.12s;
 }
 input.switch:checked {
   background: var(--accent);
 }
 input.switch:checked::after {
+  /* the same knob, or a dark one where a colour theme's accent is too pale for a light one */
+  background: var(--switch-knob-on, var(--switch-knob, #ffffff));
   transform: translateX(14px);
 }
 
