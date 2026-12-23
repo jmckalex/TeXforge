@@ -36,6 +36,7 @@
     "e2e:report": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/report.e2e.ts",
     "e2e:updates": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/updates.e2e.ts",
     "e2e:settings": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/settings.e2e.ts",
+    "e2e:themes": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/themes.e2e.ts",
     "e2e:scripts": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/scripts.e2e.ts",
     "e2e:progress": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/progress.e2e.ts",
     "e2e:watch": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/watch.e2e.ts",

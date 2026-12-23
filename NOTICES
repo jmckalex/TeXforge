@@ -17,6 +17,7 @@ Contents
   3. MuPDF (the preview renderer) and the libraries inside it
   4. npm packages bundled into the application
   5. File icons (Material Icon Theme) and their lookup table
+  5a. Code adapted from Hermes Agent (the colour themes)
   6. Program code highlighting (Pygments, latexminted)
   7. The TeX programs (the typesetting engines and tools)
   8. Licence texts
@@ -422,6 +423,48 @@ The capital Sigma in the application's icon is the outline of that glyph in
 Latin Modern Roman 10 Bold (GUST e-foundry, B. Jackowski and J. M. Nowacki),
 used under the GUST Font License, which is the LaTeX Project Public License,
 version 1.3c or later.
+
+==============================================================================
+5a. Code adapted from Hermes Agent (the colour themes)
+==============================================================================
+
+The conversion of VS Code colour themes, the reading of .vsix packages, the
+Marketplace search and the Themes part of the Settings window, all inside the
+JavaScript bundles, are adapted from the desktop app of Hermes Agent
+(https://github.com/NousResearch/Hermes-Agent). MIT:
+
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Third-Party Credentials and Fork Notice
+
+Open-source forks and redistributions of Hermes Agent need their own Google
+Cloud OAuth client and must not reuse Nous Research's Google Cloud OAuth Client
+ID. A fork's or redistribution's own OAuth client will not get Connect with
+Gemini access unless it is approved by Google. The MIT License above applies to
+the software source code and does not grant permission to reuse Nous Research's
+registered client credentials.
 
 ==============================================================================
 6. Program code highlighting (Pygments, latexminted)
