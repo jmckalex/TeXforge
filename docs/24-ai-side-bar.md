@@ -97,7 +97,7 @@ the real path begins with a dot, as in `.git/config` or `.env`), is marked (`Fil
 `files.ts`) and not read, open in a tab or not, unless it leads out to a `.bib` file, since a
 bibliography kept in one place for all papers is common; `list_files` says so beside it. The lines
 around the cursor are sent as before when the file on screen is such a link (§6). `old_text` may
-be empty only for an empty file. Refused for editing: a file or folder whose name begins with a
+be empty only for an empty file (the refusal says how to add text). Refused for editing: a file or folder whose name begins with a
 dot (`.texforge.toml` decides what may run), a `latexmkrc`, a file that is not `.tex`, `.bib` or
 text, a file reached through a link (where it leads is not known in the window), and a change that
 adds something that runs programs (`\write18`, `\ShellEscape`, a piped `\input` or `\openin`,
@@ -116,7 +116,11 @@ refuses. A project the user has allowed to run programs runs them with the user'
 its document can write any file, one of the project included.
 
 `old_text` is searched for by Knuth, Morris and Pratt: `indexOf` took most of a minute for a line
-of 2 MB and a long text that is not in it.
+of 2 MB and a long text that is not in it. Mac programs keep Korean and accented letters in pieces
+(NFD) and a model writes them whole, so a text that is not there as written is looked for with
+both sides composed (NFC), in units of a letter with its marks or jamo. The place is then known in
+the file's own text, one such place is required as for the exact text, and only the letters that
+change are written anew.
 
 An edit goes through `TexEditorPane.applyEdit`, which takes a list of changes, each with the text
 expected at its place: all are checked before any is made, they are one transaction and one undo
@@ -133,7 +137,9 @@ compared first (a run of letters and digits, or one Chinese or Japanese characte
 LaTeX command is not one), a word that each text has just once counting three times, since it says
 best which of several sentences that begin alike stayed. So white space, marks and command names
 never outweigh a word. Then, between two words that both have, the names of commands are compared,
-and then all the rest (`diffLines` of `shared/line-diff.ts`). Where a text is only put in or only
+then the marks that end a sentence and the blank lines that end a paragraph (not the stop of an
+abbreviation or a number, no mark between brackets), and then all the rest (`diffLines` of
+`shared/line-diff.ts`). Where a text is only put in or only
 taken away, the same result often comes from several places ('a} \cite{' or '\cite{a} ' taken out
 of '\cite{a} \cite{b}'), so the difference is moved to where it begins and ends best: at a
 paragraph, else at a line that ends a sentence, at a sentence, at a line broken inside one, at a
@@ -141,24 +147,55 @@ word, beside a command. A sentence or command that is added or removed then stay
 such differences of which one can be moved up to the other are one, where that is cut better. Of
 two equal words either the earlier or the later one can be taken as the one that stayed. Both
 comparisons are made (not for a long text mostly written anew, which takes time), and where they
-differ, the one with fewer changes that run from one sentence into the next is taken, else the one
-that takes away and puts in less, else the one cut at better places. Only inside one difference
-with text on both sides is what its two texts share at their ends left out ('recruted' to
-'recruited' is the insertion of one letter), and two differences with nothing but white space
-between them are one. Past 2,000 differences in the words it compares lines, and past as many lines
+differ, the one with fewer changes that run from one sentence into the next, or from inside braces
+to outside them, is taken, else the one that takes away and puts in less, else the one cut at
+better places. Only inside one difference with text on both sides is what its two texts share at
+their ends left out ('recruted' to 'recruited' is the insertion of one letter), and two differences
+with nothing but white space between them are one.
+
+What comes out is then refined:
+
+- A footnote put in with more behind it, where the white space behind the footnote is the old
+  text's too, is a change of its own (`footnoteApart`): it belongs to the word before it.
+- Where a part replaces words of which some are changed and others new ('effect' into 'trust
+  effects', another Korean particle), each word found again is a change of its own and each stretch
+  between them another (`byWord`), so that places stay beside their word; not where fewer than half
+  of the words of the shorter side are found again.
+- A text put in, taken away or put in another's place right before the end of a sentence, a table
+  row or a BibTeX field, which holds such an end itself, is cut there in two (`keptEnd`), so that
+  the old end stays with its sentence ('trust.' into 'trust and loyalty. It was high.').
+
+Past 2,000 differences in the words it compares lines, and past as many lines
 it gives one block; a single part that is only added or taken away is exact however long. So the
 user's cursor, his selection and the held places in words, commands and sentences
 that stay the same stay with them. Where the texts cannot say which of two equal words stayed (a
 word doubled, two words swapped), one of them is taken, and a place in text that is moved
-elsewhere does not go with it. A cursor in front of a word, where a change only inserts, goes
-behind the new text and stays with the word. So does a cursor behind a blank or at the start of a
-line, whatever follows it, when the new text ends with a blank or a line break (a paragraph put in
-front of one that begins with a quote, `$`, `(` or `%`). If the new text is the word's new
-beginning ('trust' to 'distrust'), cursor and held place stay in front of the whole word.
+elsewhere does not go with it.
 
-A file that is not open is opened in a tab behind the one on screen. `holdPlace` keeps the
-selection of the file on screen in its state (`ai-place.ts`); it moves with every change, and a
-second insertion follows the first.
+**A cursor where text is only put in** follows one rule, the user's cursors and the held place
+alike, with `edit_file` and with `insert_at_cursor`: it goes behind the new text if the change is
+marked `ahead`, and otherwise stays in front of it. A change is marked where the cursor stood in
+front of what follows (in front of a word, no word ending just before it, that the new text does
+not run into; or behind a blank or at the start of a line, when the new text ends with a blank or a
+line break: a paragraph put in front of one that begins with a quote, `$`, `(` or `%`), and where
+the new text is one `\footnote{…}` and nothing else, since what is typed next does not belong
+between a word and its footnote. Before a word's new beginning ('trust' to 'distrust') the cursor
+stays in front of the whole word. `insert_at_cursor` has two exceptions (below).
+
+A file that is not open is opened in a tab behind the one on screen.
+
+**The held place.** `holdPlace` keeps the selection of the file on screen in its state
+(`ai-place.ts`), and it moves with every change. `insert_at_cursor` names it to `applyEdit` as the
+place its changes fill. That place alone is left empty behind the new text, so that a second
+insertion follows the first, and a cursor of the user's that stands at the empty place goes behind
+the text too, as if he had typed it. An `edit_file` that adds text at a held cursor leaves it in
+front (the rule above). A held selection that an edit replaces, or changes inside, is then what
+came in its stead, which `insert_at_cursor` replaces; what an edit only adds at its ends stays
+outside, so that the user's selection is replaced and not what was just added. `insert_at_cursor`
+changes only what differs between the selected text and its own, as `edit_file` does, so a cursor
+or a selection of the user's in what stays is left there; a selection of his that is the replaced
+one, or takes it in, covers all of the new text afterwards, what was added at its ends too, in the
+direction it had.
 
 An edit is also refused, or made to wait, in these cases, each with its sentence for the model:
 
@@ -178,23 +215,54 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   its words; if a change of the side bar's own takes away text on both sides of it, its place in the
   new text would be a guess, and the refusal is "Your own edit has changed the text at the cursor
   since, so read those lines again and use edit_file."
-- A replacement of the selection keeps at least its white space at each end: where the model's text
-  has fewer line breaks there than the selection had (a triple click takes the line break, and a
-  model ends no text with one), or no white space where the selection had some, the selection's own
-  stands there. Nothing is put in front of a text that belongs to the word before it, one that
-  begins with a closing mark, bracket or quote, a tie, a thin space or a footnote (`, however,`,
-  `~\ref{…}`, `\,kg`), a straight quote only if no letter, digit, backslash, `$` or opening
-  bracket follows it, unless the selection began with a blank line, or with a line break behind a
-  comment. An empty text stays empty. A text with less white space at its ends than the selection,
-  and otherwise the same, would change nothing and is refused: "Only the white space at the ends of
-  the selection differs, and insert_at_cursor keeps that, so use edit_file to change it." One with
-  more white space there is put in. `edit_file` does not guess: if `old_text` begins or ends with a
-  line break and `new_text`, not empty, does not, it is refused, since two lines would join.
+- A held cursor whose words somebody else has taken away is refused as well: "The text there has
+  been changed since, so leave those lines as they are and write your text in the answer instead."
+  That is after a change not the side bar's that takes away text on both sides of it (a file changed
+  on disk in two places, a paragraph pasted over; what the hard wrap alone did does not count), and
+  after an undo that changes what `insert_at_cursor` has put there, or puts text back at it (more
+  than white space without a blank line); a redo does not lift that.
+- At the ends of a replaced selection two things are made good and nothing else: where the model's
+  text has fewer line breaks there than the selection had (a triple click takes the line break, and
+  a model ends no text with one), or no white space where the selection had some, the selection's
+  own stands there. Any other difference goes in as the model gives it (two spaces that become one,
+  a line break without the indentation that followed it). Nothing is put in front of a text that
+  belongs to the word before it, one that begins with a closing mark, bracket or quote, a tie, a
+  thin space or a footnote (`, however,`, `~\ref{…}`, `\,kg`), a straight quote only if no letter,
+  digit, backslash, `$` or opening bracket follows it, unless the selection began with a blank line,
+  or with a line break behind a comment. An empty text stays empty. A text that is then what the
+  selection holds would change nothing and is refused: "That text is already there, so go on without
+  inserting it.", or, where it differed only in white space that was made good, "Only the white
+  space at the ends of the selection differs, and insert_at_cursor keeps that, so use edit_file to
+  change it."
+- `edit_file` does not guess: if `old_text` begins or ends with a line break and `new_text`, not
+  empty, does not, it is refused, since two lines would join, and so is an empty `new_text` for an
+  `old_text` that begins and ends with one: "old_text begins and ends with a line break, so deleting
+  it would join two lines. Leave one of the two line breaks out of old_text."
 - What replaces a selection must not bring again the 40 characters directly before or after it, or
   stretches of 30 or more characters from elsewhere in its paragraph that add up to 100. What the
-  selection held itself does not count, and a run of white space counts as one space. The refusal:
-  "The new text repeats what stands around the selection, so give only what replaces the selected
-  text." An insertion at a cursor is not checked.
+  selection held itself does not count, a run of white space counts as one space, and letters are
+  compared composed. The refusal: "The new text repeats what stands around the selection, so give
+  only what replaces the selected text." An insertion at a cursor is not checked, unless
+  `insert_at_cursor` has put text there already: then it must not bring again that, or what stands
+  around, and is refused with "The new text repeats what you have already put there. To change
+  that, use edit_file; call insert_at_cursor again only for further text."
+- New text at a cursor is kept from running into its neighbours. Running text begins, white space
+  aside, with a letter, a digit, an opening quote or bracket, `$`, or a command for citing, for a
+  reference, `\emph`, `\enquote` or `\text…`; a sentence ends with `.`, `!`, `?` or `…`, closing
+  quotes and brackets behind it. Directly behind a sentence's end on its line, a text that begins
+  with a letter or such a command is refused: "Your text would follow the end of a sentence without
+  a space. Begin it with a space to go on in this paragraph, or with a blank line to begin a new
+  one." A text that ends a sentence is refused where a letter or a command other than `\footnote`
+  stands directly behind the cursor: "The words behind the cursor would follow your text without a
+  space. End it with a space, or with a blank line to begin a new paragraph there." Where what
+  stands before the cursor is what `insert_at_cursor` has put there, the first of the two says:
+  "Your text would follow what you have already put there without a space. To change that, use
+  edit_file. To go on from it, begin with a space, or with a blank line for a new paragraph." On an
+  empty line, or with nothing but white space and a line break selected, running text that ends a
+  sentence becomes a paragraph of its own: toward each line directly before or behind it that is
+  running text or a comment (TeX takes the line end with a comment, so it keeps no paragraphs
+  apart), what is missing of a blank line is added. Anything else (a table, an equation, an item)
+  goes in as it is.
 - While a macro, a snippet or a script holds a group of steps open, an edit would join its undo
   step, so `applyEdit` gives null: "The editor is carrying out another command, so try again."
 - While the user composes a character (Korean input) in a file, an edit of that file waits until the
@@ -363,7 +431,7 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
 
 - Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-sse`, `ai-claude` (with the stand-in
   program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-live-mcp`, `ai-tools`,
-  `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
+  `ai-changes`, `ai-places`, `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
   `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and
   `settings-form`; `packages/editor/test/ai-edit.test.ts`.
 - `npm run e2e:ai -w @texforge/app`: the app headless with a small server and the stand-in

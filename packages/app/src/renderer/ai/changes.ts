@@ -12,12 +12,12 @@ export interface Change {
   to: number;
   insert: string;
   expect: string;
-  // the two marks of a change that only inserts, where a cursor stood in front of what follows
-  // (pane.ts)
-  /** The cursor is to go behind what is inserted. */
+  /**
+   * The mark of a change that only inserts: a cursor where it is made goes behind the new text,
+   * because it stood in front of what follows there, or because the new text is a footnote of the
+   * word it stands behind. Without it the cursor stays in front (pane.ts).
+   */
   ahead?: true;
-  /** What is inserted becomes the word's beginning: a held place stays in front of it. */
-  joins?: true;
 }
 
 /**
@@ -43,6 +43,25 @@ const tokens = (text: string): string[] => text.match(TOKEN) ?? [];
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
 
 /**
+ * diffLines, but taking only the lists' common start for granted: the rest is compared with a
+ * different last part behind each, so that of equal parts the earlier one stays at the lists' end
+ * too ('We measured trust.' into 'We measured loyalty. It was high.' keeps the first full stop).
+ * Where only one list has anything between the common ends, that one hunk is exact however long.
+ */
+function diffEarly(a: readonly string[], b: readonly string[]): LineHunk[] {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const [n, m] = [a.length - start, b.length - start];
+  if (n === end || m === end) return diffLines(a, b, MAX_DIFFERENCES);
+  // (no part of a text is a line break with something behind it)
+  return diffLines([...a.slice(start), '\n\0a'], [...b.slice(start), '\n\0b'], MAX_DIFFERENCES + 2)
+    .map((h) => ({ aFrom: start + Math.min(h.aFrom, n), aTo: start + Math.min(h.aTo, n), bFrom: start + Math.min(h.bFrom, m), bTo: start + Math.min(h.bTo, m) }))
+    .filter((h) => h.aTo > h.aFrom || h.bTo > h.bFrom);
+}
+
+/**
  * diffLines from the other end, so that of equal parts the later one stays: the lists' common end
  * is left out, the rest compared backwards, a different last part behind each so that diffLines
  * cannot take their common start for granted.
@@ -64,7 +83,7 @@ function diffLate(a: readonly string[], b: readonly string[]): LineHunk[] {
  * the earlier one stays, with `late` the later one.
  */
 function compare(a: readonly string[], b: readonly string[], late: boolean): LineHunk[] | null {
-  const hunks = late ? diffLate(a, b) : diffLines(a, b, MAX_DIFFERENCES);
+  const hunks = late ? diffLate(a, b) : diffEarly(a, b);
   // past the limit diffLines gives one hunk, longer than the limit, with all between the common
   // ends; one with text on one side only is exact all the same
   const [h] = hunks;
@@ -91,18 +110,14 @@ function compareWords(a: readonly string[], b: readonly string[], late: boolean)
 /**
  * Where two texts differ, their words compared first, so that white space, marks and the names of
  * commands, of which there are many, never outweigh a word; then, between two words that both
- * texts have, the names of commands, so that marks never outweigh a '\item'; then the rest.
+ * texts have, the names of commands, so that marks never outweigh them; then the ends of sentences
+ * and paragraphs, so that blanks never outweigh a full stop; then the rest.
  * Null past `MAX_DIFFERENCES` words.
  */
-function compareByWords(a: readonly string[], b: readonly string[], late: boolean, kinds: readonly RegExp[] = [BEGINS_WITH_LETTER, BEGINS_A_COMMAND]): LineHunk[] | null {
+function compareByWords(a: readonly string[], b: readonly string[], late: boolean, kinds: readonly Kind[] = KINDS): LineHunk[] | null {
   const [kind, ...rest] = kinds;
   if (!kind) return compare(a, b, late);
-  const ofKind = (parts: readonly string[]): number[] => {
-    const found: number[] = [];
-    for (let i = 0; i < parts.length; i++) if (kind.test(parts[i]!)) found.push(i);
-    return found;
-  };
-  const [inA, inB] = [ofKind(a), ofKind(b)];
+  const [inA, inB] = [kind(a), kind(b)];
   const apart = compareWords(inA.map((i) => a[i]!), inB.map((i) => b[i]!), late);
   if (!apart) return null;
   const out: LineHunk[] = [];
@@ -110,7 +125,9 @@ function compareByWords(a: readonly string[], b: readonly string[], late: boolea
   /** Compare what lies from there to the next ones both have, at `aTo` and `bTo`. */
   const between = (aTo: number, bTo: number): void => {
     const [was, now] = [a.slice(x, aTo), b.slice(y, bTo)];
-    for (const h of compareByWords(was, now, late, rest) ?? [{ aFrom: 0, aTo: was.length, bFrom: 0, bTo: now.length }]) out.push({ aFrom: x + h.aFrom, aTo: x + h.aTo, bFrom: y + h.bFrom, bTo: y + h.bTo });
+    // (nothing to compare where one of the two has nothing there)
+    const hunks = was.length && now.length ? compareByWords(was, now, late, rest) : was.length || now.length ? [{ aFrom: 0, aTo: was.length, bFrom: 0, bTo: now.length }] : [];
+    for (const h of hunks ?? [{ aFrom: 0, aTo: was.length, bFrom: 0, bTo: now.length }]) out.push({ aFrom: x + h.aFrom, aTo: x + h.aTo, bFrom: y + h.bFrom, bTo: y + h.bTo });
     [x, y] = [aTo + 1, bTo + 1];
   };
   // those between two differences are the same, one for one
@@ -122,6 +139,43 @@ function compareByWords(a: readonly string[], b: readonly string[], late: boolea
   between(a.length, b.length);
   return out;
 }
+
+/** A kind of the parts of a text that are compared before the others: where those of it are. */
+type Kind = (parts: readonly string[]) => number[];
+
+const such =
+  (pattern: RegExp): Kind =>
+  (parts) => {
+    const found: number[] = [];
+    for (let i = 0; i < parts.length; i++) if (pattern.test(parts[i]!)) found.push(i);
+    return found;
+  };
+
+/**
+ * The marks that end a sentence, and the blank lines that end a paragraph: not the stop of an
+ * abbreviation or of a number, and no mark between brackets.
+ */
+const sentenceEnds: Kind = (parts) => {
+  const found: number[] = [];
+  let depth = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part === '(' || part === '[' || part === '{') depth++;
+    else if (part === ')' || part === ']' || part === '}') depth = Math.max(0, depth - 1);
+    else if (/\n[ \t]*\n/.test(part)) found.push(i);
+    else if (/^[。．？！]$/.test(part)) found.push(i);
+    else if (depth === 0 && /^[.!?…]$/.test(part) && !ABBREVIATION.test(parts[i - 1] ?? '')) {
+      // (white space or nothing behind it and its closing marks, or a footnote)
+      let next = i + 1;
+      while (/^[)\]}'"’”]$/.test(parts[next] ?? '')) next++;
+      if (/^$|^\s|^\\footnote$/.test(parts[next] ?? '')) found.push(i);
+    }
+  }
+  return found;
+};
+
+/** The kinds compared first, in this order: words, the names of commands, the ends of sentences. */
+const KINDS: readonly Kind[] = [such(BEGINS_WITH_LETTER), such(BEGINS_A_COMMAND), sentenceEnds];
 
 /** Where two texts differ: oldFrom..oldTo of the one became newFrom..newTo of the other. */
 interface Difference {
@@ -274,6 +328,139 @@ function together(a: Difference, b: Difference, edit: Edit): Difference | null {
   return null;
 }
 
+/** What ends a sentence, a table row or a field of a BibTeX entry, with white space or nothing behind it. */
+const END_MARK = /^(?:[.!?…][)\]}'"’”]*(?=\s|$)|[。．？！][)\]}'"’”」』）]*|(?:\\\\|\},)(?=\s|$))/;
+/** A sentence's beginning, behind the end of the one before: also a footnote, which belongs to it. */
+const BEGINS_A_SENTENCE = /^\s*(?=[\p{Lu}\p{sc=Hangul}\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}$“]|``|\\[A-Za-z])/u;
+/** Words, a Chinese or Japanese character being one. */
+const WORD = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]|[\p{L}\p{N}]+/gu;
+/** A word whose full stop ends no sentence: a letter alone (an initial, 'e.g.') or a usual abbreviation. */
+const ABBREVIATION = /(?<![\p{L}\p{N}])(?:[A-Za-z]|al|approx|cf|Ch|Co|Dr|Eqs?|Figs?|Inc|Jr|Ltd|Mr|Mrs|Ms|Mt|No|pp|Prof|resp|Sec|Sr|St|Tab|Univ|Vol|vs)$/u;
+/** A sentence's end, or a row's or a field's, somewhere in a text. */
+const HOLDS_AN_END = /[.!?…][)\]}'"’”]*(?!\S)|[。．？！]|\\\\|\},/;
+
+/** Whether every bracket and brace of `text` is closed in it, and none that it did not open. */
+function balanced(text: string): boolean {
+  let depth = 0;
+  for (const [m] of text.matchAll(/\\[\s\S]|[()[\]{}]/g)) {
+    if (m === '(' || m === '[' || m === '{') depth++;
+    else if (m.length === 1 && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * Text put in, or taken away, right before the end of a sentence, a row or a field that holds such
+ * an end itself runs from inside one into the next: 'trust.' into 'trust and loyalty. It was high.'
+ * is not ' and loyalty. It was high' put in before the old full stop, which would then end the
+ * added sentence; and in 'loyalty. It was high' for 'trust' it ends 'loyalty'. The difference as
+ * two, the old end kept where it first comes again; else `d`.
+ */
+function keptEnd(d: Difference, edit: Edit): Difference[] {
+  const c = trimmed(d.oldFrom, edit.was.slice(d.oldFrom, d.oldTo), edit.now.slice(d.newFrom, d.newTo));
+  const taken = c.insert === '';
+  const mark = END_MARK.exec(edit.was.slice(c.to))?.[0];
+  // (what is replaced must lie within one sentence)
+  if (mark === undefined || (!taken && HOLDS_AN_END.test(c.expect))) return [d];
+  // what is put in or taken away, and where the change is in the new text
+  const [part, at] = [taken ? c.expect : c.insert, d.newFrom + c.from - d.oldFrom];
+  for (let k = part.indexOf(mark); k >= 0; k = part.indexOf(mark, k + 1)) {
+    const [first, rest] = [part.slice(0, k), part.slice(k + mark.length)];
+    const sentence = /^[.!?…。．？！]/.test(mark);
+    if (sentence ? !BEGINS_A_SENTENCE.test(rest) || (rest.match(WORD)?.length ?? 0) < 2 || (/^[.!?…]/.test(mark) && !/^(?:\s|\\footnote)/.test(rest)) : !/^\s/.test(rest)) continue;
+    if (mark.startsWith('.') && ABBREVIATION.test(edit.was.slice(Math.max(0, c.from - 8), c.from) + first)) continue;
+    if (!balanced(first) || !balanced(rest + mark)) continue;
+    const size = mark.length;
+    const two: Difference[] = taken
+      ? [
+          { oldFrom: c.from, oldTo: c.from + k, newFrom: at, newTo: at },
+          { oldFrom: c.from + k + size, oldTo: c.to + size, newFrom: at + size, newTo: at + size },
+        ]
+      : [
+          { oldFrom: c.from, oldTo: c.to, newFrom: at, newTo: at + k },
+          { oldFrom: c.to + size, oldTo: c.to + size, newFrom: at + k + size, newTo: at + part.length + size },
+        ];
+    return two.filter((x) => x.oldTo > x.oldFrom || x.newTo > x.newFrom);
+  }
+  return [d];
+}
+
+/** How much alike two words are that are one word changed (its ending or particle, or letters within it): 0 if not, 2 if equal. */
+function alike(one: string, two: string): number {
+  if (one === two) return 2;
+  const [a, b] = [[...one], [...two]];
+  const most = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < most && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < most - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  // more than half of the longer one is at the beginning and the end of both
+  const share = (start + end) / Math.max(a.length, b.length);
+  return start + end >= 2 && share > 0.5 ? 1 + share : 0;
+}
+
+/** Past this many words on either side a difference is not looked into word by word. */
+const MAX_PAIRED = 200;
+
+/**
+ * A difference in which words of the old text stand changed among other words of the new one
+ * ('effect' into 'trust effects'), as one difference for each such word and one for each stretch
+ * between them: a place beside the word then stays beside it. Not in a text written anew, where
+ * fewer than half of the words of the shorter side are found again.
+ */
+function byWord(d: Difference, edit: Edit): Difference[] {
+  const words = (text: string, from: number, to: number): Array<{ from: number; to: number; word: string }> =>
+    [...text.slice(from, to).matchAll(TOKEN)].filter(([t]) => BEGINS_WITH_WORD.test(t)).map((m) => ({ from: from + m.index, to: from + m.index + m[0].length, word: m[0] }));
+  if (d.oldFrom === d.oldTo || d.newFrom === d.newTo) return [d];
+  const [a, b] = [words(edit.was, d.oldFrom, d.oldTo), words(edit.now, d.newFrom, d.newTo)];
+  if (a.length === 0 || b.length === 0 || a.length > MAX_PAIRED || b.length > MAX_PAIRED) return [d];
+  // what a pair is worth: more pairs first, then the more alike
+  const same = a.map((x) => b.map((y) => { const like = alike(x.word, y.word); return like ? 1000 + like : 0; }));
+  // most[i][j]: the best worth there is from a[i] and b[j] on
+  const most = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) most[i]![j] = Math.max(most[i + 1]![j]!, most[i]![j + 1]!, same[i]![j] ? most[i + 1]![j + 1]! + same[i]![j]! : 0);
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    if (same[i]![j] && most[i]![j] === most[i + 1]![j + 1]! + same[i]![j]!) pairs.push([i++, j++]);
+    else if (most[i + 1]![j]! >= most[i]![j + 1]!) i++;
+    else j++;
+  }
+  if (pairs.length === 0 || pairs.length * 2 < Math.min(a.length, b.length)) return [d];
+  const out: Difference[] = [];
+  let [x, y] = [d.oldFrom, d.newFrom];
+  const upTo = (oldTo: number, newTo: number): void => {
+    if (edit.was.slice(x, oldTo) !== edit.now.slice(y, newTo)) out.push({ oldFrom: x, oldTo, newFrom: y, newTo });
+    [x, y] = [oldTo, newTo];
+  };
+  for (const [i, j] of pairs) {
+    upTo(a[i]!.from, b[j]!.from);
+    upTo(a[i]!.to, b[j]!.to);
+  }
+  upTo(d.oldTo, d.newTo);
+  return out;
+}
+
+/** `found` with footnotes and the words that changed apart, and the ends of sentences where they were. */
+function refined(found: readonly Difference[], edit: Edit): Difference[] {
+  const split = found.flatMap((d) => footnoteApart(d, edit)).flatMap((d) => byWord(d, edit));
+  // (what byWord leaves as putting in only, or taking away only, is slid to where it is cut best)
+  const apart: Difference[] = [];
+  split.forEach((d, i) => apart.push(slid(d, apart[i - 1]?.oldTo ?? 0, split[i + 1]?.oldFrom ?? edit.was.length, edit)));
+  const out: Difference[] = [];
+  for (let i = 0; i < apart.length; i++) {
+    const [d, next] = [apart[i]!, apart[i + 1]];
+    const two = keptEnd(d, edit);
+    const last = two[two.length - 1]!;
+    if (two[0] === d || !next || last.oldTo < next.oldFrom) out.push(...two);
+    else if (last.oldTo === next.oldFrom) {
+      // (made one with the next, which begins where it ends)
+      out.push(...two.slice(0, -1));
+      apart[i + 1] = { ...next, oldFrom: last.oldFrom, newFrom: last.newFrom };
+    } else out.push(d);
+  }
+  return out;
+}
+
 /**
  * The differences found with `late` or without, each slid to where it is cut best; two that can
  * be slid together are one where that is cut better.
@@ -302,11 +489,22 @@ function placed(edit: Edit, late: boolean): Difference[] {
   return joined(moved, edit.was);
 }
 
+/** Whether every brace of `text` closes in it, and it closes none that it did not open. */
+function bracesBalanced(text: string): boolean {
+  let depth = 0;
+  for (const [m] of text.matchAll(/\\[\s\S]|[{}]/g)) {
+    if (m === '{') depth++;
+    else if (m === '}' && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
 /**
  * Whether `one` says better than `two` what an edit did to a stretch of the text, both keeping as
  * many words: fewer of its changes run from inside one sentence into another (the moved half of a
- * sentence is then taken for half of the next); else it takes away and puts in less, white space
- * aside; else it is cut better, the worst ends compared first.
+ * sentence is then taken for half of the next), or from inside braces to outside them; else it
+ * takes away and puts in less, white space aside; else it is cut better, the worst ends compared
+ * first.
  */
 function better(one: readonly Difference[], two: readonly Difference[], edit: Edit): boolean {
   const weighed = (list: readonly Difference[]): { size: number; across: number; cuts: number[] } => {
@@ -318,6 +516,7 @@ function better(one: readonly Difference[], two: readonly Difference[], edit: Ed
       const ends = [cutAt(text, from, edit), cutAt(text, from + part.length, edit)];
       cuts.push(...ends);
       if (Math.min(...ends) < 7 && HOLDS_A_BREAK.test(part.trimEnd())) across++;
+      if (!bracesBalanced(part)) across++;
     };
     for (const d of list) {
       const c = trimmed(0, edit.was.slice(d.oldFrom, d.oldTo), edit.now.slice(d.newFrom, d.newTo));
@@ -367,11 +566,45 @@ function chosen(one: readonly Difference[], two: readonly Difference[], edit: Ed
 function differencesOf(edit: Edit): Difference[] {
   const early = placed(edit, false);
   if (early.length === 0) return early;
-  if (edit.was.length > 4000 && early.reduce((n, d) => n + d.oldTo - d.oldFrom, 0) * 2 > edit.was.length) return early;
-  return chosen(early, placed(edit, true), edit);
+  if (edit.was.length > 4000 && early.reduce((n, d) => n + d.oldTo - d.oldFrom, 0) * 2 > edit.was.length) return refined(early, edit);
+  return refined(chosen(early, placed(edit, true), edit), edit);
 }
 
 // ----------------------------------------------------------------
+
+/** How long the footnote is that `text` begins with: `\footnote{…}`, also `\footnote[1]{…}`; 0 if it begins with none. */
+function footnoteAt(text: string): number {
+  const opening = /^\\footnote\s*(?:\[[^\]]*\]\s*)?\{/.exec(text)?.[0];
+  if (opening === undefined) return 0;
+  // to the brace that closes it, past escaped ones and comments
+  let depth = 0;
+  for (const m of text.slice(opening.length - 1).matchAll(/\\[\s\S]|%[^\n]*|[{}]/g)) {
+    if (m[0] === '{') depth++;
+    else if (m[0] === '}' && --depth === 0) return opening.length + m.index;
+  }
+  return 0;
+}
+
+/** Whether `text` is one footnote and nothing else. */
+const isFootnote = (text: string): boolean => text !== '' && footnoteAt(text) === text.length;
+
+/**
+ * A footnote put in with more behind it, where the white space behind the footnote is the old
+ * text's too: the footnote by itself, and the rest behind that white space. It belongs to the word
+ * before it, and a cursor there goes behind it.
+ */
+function footnoteApart(d: Difference, edit: Edit): Difference[] {
+  const note = footnoteAt(edit.now.slice(d.newFrom, d.newTo));
+  const space = note ? /^\s*/.exec(edit.now.slice(d.newFrom + note, d.newTo))![0] : '';
+  const [from, to] = [d.oldFrom + space.length, Math.max(d.oldTo, d.oldFrom + space.length)];
+  if (space === '' || d.newFrom + note + space.length === d.newTo || edit.was.slice(d.oldFrom, from) !== space || (d.oldTo > d.oldFrom && d.oldTo < from)) return [d];
+  // (where nothing was replaced, the rest is put in behind the old white space, its own at its end)
+  const behind = d.newFrom + note + space.length;
+  return [
+    { oldFrom: d.oldFrom, oldTo: d.oldFrom, newFrom: d.newFrom, newTo: d.newFrom + note },
+    { oldFrom: from, oldTo: to, newFrom: behind, newTo: d.oldTo > d.oldFrom ? d.newTo : d.newTo + space.length },
+  ];
+}
 
 /** `oldText` at `at` into `newText`; if both have text, without what the two share at their ends. */
 function trimmed(at: number, oldText: string, newText: string): Change {
@@ -390,25 +623,34 @@ function trimmed(at: number, oldText: string, newText: string): Change {
  * The changes that turn `oldText`, which stands at `at`, into `newText`: ascending, apart, and in
  * the places of the text as it is now; two with nothing but white space between them are one.
  * `before` and `after` are what stands around `oldText` in its file (a few characters of each),
- * for where the changes are cut and for the marks `ahead` and `joins`.
+ * for where the changes are cut and for the mark `ahead`.
  */
 export function changesOf(at: number, oldText: string, newText: string, before = '', after = ''): Change[] {
   const apart = differencesOf({ was: oldText, now: newText, before, after });
   const file = before + oldText + after;
-  return apart
-    .map((d): Change => {
-      const change = trimmed(at + d.oldFrom, oldText.slice(d.oldFrom, d.oldTo), newText.slice(d.newFrom, d.newTo));
+  const changes = apart.map((d) => trimmed(at + d.oldFrom, oldText.slice(d.oldFrom, d.oldTo), newText.slice(d.newFrom, d.newTo)));
+  return changes
+    .reduce<Change[]>((out, change) => {
+      // (two insertions at one place are one)
+      const last = out[out.length - 1];
+      if (last && last.expect === '' && change.expect === '' && last.from === change.from) last.insert += change.insert;
+      else out.push(change);
+      return out;
+    }, [])
+    .map((change): Change => {
       const here = before.length + change.from - at;
       const [behind, next] = [file.slice(Math.max(0, here - 2), here), file.slice(here, here + 3)];
       if (change.expect !== '') return change;
+      // what is typed next does not belong between a word and its footnote
+      if (isFootnote(change.insert)) return { ...change, ahead: true };
       // what is put in front, a blank or a line break at its end, leaves a cursor with what
       // follows, whatever that begins with; and lines put in front of an empty line too
       const spaced = behind === '' || /\s$/.test(behind);
       if (spaced && /\s$/.test(change.insert) && (/^\S/.test(next) || (change.insert.endsWith('\n') && (behind === '' || behind.endsWith('\n'))))) return { ...change, ahead: true };
       if (!BEGINS_WITH_WORD.test(next) || ENDS_WITH_WORD.test(behind)) return change;
-      // does the new text run into the word, as a beginning put before it does?
+      // what runs into the word is its beginning, and the cursor stays in front of the whole word
       const meet = `${[...change.insert.slice(-2)].at(-1) ?? ''}${[...next][0]}`;
-      return tokens(meet).length === 1 ? { ...change, joins: true } : { ...change, ahead: true };
+      return tokens(meet).length === 1 ? change : { ...change, ahead: true };
     })
     .filter((c) => c.expect !== c.insert);
 }

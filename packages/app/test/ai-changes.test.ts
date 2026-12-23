@@ -87,7 +87,7 @@ function open(text: string) {
     files: () => [{ path: 'main.tex', size: text.length, kind: 'tex' }],
     text: async (file) => pane.textOf(file),
     openQuietly: async () => true,
-    editor: { applyEdit: (file, changes) => pane.applyEdit(file, changes), heldPlace: (name) => pane.heldPlace(name), busyWith: (file) => pane.busyWith(file) },
+    editor: pane,
     diagnostics: () => [],
   };
   const view = () => pane.view!;
@@ -154,6 +154,60 @@ describe('an edit’s changes', () => {
     expect(split('😀 is here, 😀.', '😁 is here, 😀.')).toEqual([['😀', '😁']]);
     // Chinese has no spaces: each of its characters is a word of its own
     expect(split('我们招募了学生，结果很稳定。', '我们招募了学者，结果很稳固。')).toEqual([['生', '者'], ['定', '固']]);
+  });
+
+  it('cut a sentence added behind a changed last word from that word, the old full stop with its own', () => {
+    expect(split('We measured trust.', 'We measured loyalty. It was high.')).toEqual([['trust', 'loyalty'], ['', ' It was high.']]);
+    expect(split('우리는 신뢰를 측정하였다.', '우리는 신뢰를 확인하였다. 결과는 높게 나타났다.')).toEqual([['측정', '확인'], ['', ' 결과는 높게 나타났다.']]);
+    expect(split('A & 1 \\\\', 'A & 2 \\\\\nB & 3 \\\\')).toEqual([['1', '2'], ['', '\nB & 3 \\\\']]);
+  });
+
+  it('cut a sentence, a row or a field made longer from what is added behind it, and back', () => {
+    // (else what is put in would stand before the old full stop, which then ends the added one)
+    expect(split('We measured trust.', 'We measured trust and loyalty. It was very high.')).toEqual([['', ' and loyalty'], ['', ' It was very high.']]);
+    expect(split('We measured trust and loyalty. It was very high.', 'We measured trust.')).toEqual([[' and loyalty', ''], [' It was very high.', '']]);
+    expect(split('신뢰를 측정했다.', '신뢰를 측정했다가 멈췄다. 결과는 높게 나타났다.')).toEqual([['', '가 멈췄다'], ['', ' 결과는 높게 나타났다.']]);
+    expect(split('A & 1 \\\\', 'A & 1 & 2 \\\\\nB & 3 & 4 \\\\')).toEqual([['', '& 2 '], ['', '\nB & 3 & 4 \\\\']]);
+    // a full stop that ends no sentence stays in the middle of what is put in: behind an
+    // abbreviation or an initial, in brackets, or with nothing like a sentence behind it
+    for (const more of [', as Dr. Kim Lee did', ' in the U.S. Army Corps', ' (see Kim. Also Lee)', ' in Fig. 2 and after', ' at Univ. Press', ', e.g. The Scale']) {
+      expect(split('We measured trust.', `We measured trust${more}.`), more).toEqual([['', more]]);
+    }
+  });
+
+  it('keep a footnote whole: its full stop is not taken for the sentence’s', () => {
+    // (else the cursor behind the sentence, and a selection of it, would end inside the footnote)
+    for (const more of ['\\footnote{Based on the pilot.} It was high.', '\\footnote{Note.}\n\\end{quote}', '\\footnote{See Kim. Also Lee.}\n\nNew paragraph.']) {
+      expect(split('We measured trust.', `We measured trust.${more}`), more).toEqual([['', more]]);
+    }
+  });
+
+  it('keep a full stop with its sentence when a phrase goes before it and the next sentence goes', () => {
+    expect(split('We saw the breach.\n\nThe results in a model held. We trust it.', 'We saw the breach is strong.\n\nWe trust it.')).toEqual([['', ' is strong'], ['The results in a model held. ', '']]);
+  });
+
+  it('pair a word with its new ending or particle, with other words added or removed beside it', () => {
+    expect(split('We saw effect here.', 'We saw trust effects here.')).toEqual([['', 'trust '], ['', 's']]);
+    // of two that are alike, with the one that is more so
+    expect(split('We measured effect here.', 'We measured effective design effects here.')).toEqual([['', 'effective design '], ['', 's']]);
+    expect(split('또한 신뢰를 보았다.', '또한 새 신뢰는 보았다.')).toEqual([['', '새 '], ['를', '는']]);
+    // and what is added is cut as a sentence of its own again
+    expect(split('We measured trust model.', 'We measured donor effects. We measured trsut model.')).toEqual([['', 'We measured donor effects. '], ['us', 'su']]);
+    // (not with one alike in a sentence added behind: the old sentence keeps its end)
+    expect(split('We tested the models.', 'We tested the theory. It is a simple model.')).toEqual([['models', 'theory'], ['', ' It is a simple model.']]);
+  });
+
+  it('mark a footnote put in by itself ahead: what is typed next does not come before it', () => {
+    const marked = (was: string, now: string): Array<[string, boolean]> => changesOf(0, was, now).map((c) => [c.insert, c.ahead === true]);
+    expect(marked('We saw trust.', 'We saw trust\\footnote{See x.}.')).toEqual([['\\footnote{See x.}', true]]);
+    expect(marked('We saw it. Next.', 'We saw it.\\footnote[2]{See \\textbf{x}, \\{y\\}.} Next.')).toEqual([['\\footnote[2]{See \\textbf{x}, \\{y\\}.}', true]]);
+    // with more behind it, where the white space there is the old text's: the footnote by itself
+    expect(marked('We saw it. Next.', 'We saw it.\\footnote{A.} And more. Next.')).toEqual([['\\footnote{A.}', true], ['And more. ', true]]);
+    expect(marked('We saw it.\nWe end.', 'We saw it.\\footnote{A.}\n% old\nWe end.')).toEqual([['\\footnote{A.}', true], ['% old\n', true]]);
+    // not with anything else
+    for (const more of [' and\\footnote{A.}', '\\footnote{A.} and', '\\footnote{A.}\\footnote{B.}', '\\footnotemark{}', '\\emph{A.}', '\\footnote{A.}{}']) {
+      expect(marked('We saw trust.', `We saw trust${more}.`), more).toEqual([[more, false]]);
+    }
   });
 
   it('are one for a paragraph written anew as a whole', () => {
@@ -310,6 +364,53 @@ describe('edit_file in the editor', () => {
   });
 
   /**
+   * The last word changed and a sentence, a row or a field added behind it. Each as [old_text,
+   * new_text, what stands before the cursor in the old one, and in the new one].
+   */
+  const ADDED_BEHIND: ReadonlyArray<readonly [string, string, string, string]> = [
+    ['We measured trust.', 'We measured loyalty. It was high.', 'We measured trust.', 'We measured loyalty.'],
+    ['우리는 신뢰를 측정하였다.', '우리는 신뢰를 확인하였다. 결과는 높게 나타났다.', '우리는 신뢰를 측정하였다.', '우리는 신뢰를 확인하였다.'],
+    ['We ran a survey. We measured trust. Loyalty rose.', 'We ran a survey. We measured commitment. It was high. Loyalty rose.', 'We measured trust.', 'We measured commitment.'],
+    ['A & 1 \\\\', 'A & 2 \\\\\nB & 3 \\\\', 'A & 1 \\\\', 'A & 2 \\\\'],
+    ['year = {2001},', 'year = {2002},\n  volume = {3},', 'year = {2001},', 'year = {2002},'],
+    ['We measured trust.', 'We measured trust and loyalty. It was very high.', 'We measured trust.', 'We measured trust and loyalty.'],
+    ['and trust effect. We measured, too.', 'and trust effects. We\nmeasured the model. We measured, too.', 'and trust effect.', 'and trust effects.'],
+  ];
+
+  it('leaves a cursor and a selection with a sentence whose last word changes when one is added behind it', async () => {
+    for (const [was, now, before, then] of ADDED_BEHIND) {
+      const [at, to] = [was.indexOf(before) + before.length, now.indexOf(then) + then.length];
+      const cursor = open(`${was}\n`);
+      cursor.select(at);
+      expect((await cursor.edit(was, now)).ok).toBe(true);
+      expect(cursor.ranges(), was).toEqual([`${to}-${to}`]);
+      const selection = open(`${was}\n`);
+      selection.select(was.indexOf(before), at);
+      await selection.edit(was, now);
+      expect(selection.ranges(), was).toEqual([`${now.indexOf(then)}-${to}`]);
+    }
+  });
+
+  it('so insert_at_cursor, which rewrites that selected sentence then, leaves the added one', async () => {
+    const w = open('We measured trust. Loyalty rose.\n');
+    w.select(0, 'We measured trust.'.length);
+    w.pane.holdPlace('turn');
+    await w.edit('We measured trust. Loyalty rose.', 'We measured loyalty. It was high. Loyalty rose.');
+    expect((await w.insert('We measured commitment.')).ok).toBe(true);
+    expect(w.text()).toBe('We measured commitment. It was high. Loyalty rose.\n');
+  });
+
+  it('puts a cursor behind a footnote that is added where it stands', async () => {
+    for (const [now, before] of [['We saw trust\\footnote{See x.}. Next.', 'We saw trust'], ['We saw trust.\\footnote{See x.} Next.', 'We saw trust.']] as const) {
+      const w = open('We saw trust. Next.\n');
+      w.select(before.length);
+      expect((await w.edit('We saw trust. Next.', now)).ok).toBe(true);
+      const at = before.length + '\\footnote{See x.}'.length;
+      expect(w.ranges(), now).toEqual([`${at}-${at}`]);
+    }
+  });
+
+  /**
    * After the edit of `was` into `now`: what a cursor before `word`, a cursor behind it and a
    * selection of it hold, each as [before it, in it, behind it], 6 characters at most each side.
    */
@@ -428,12 +529,12 @@ describe('edit_file in the editor', () => {
   });
 
   it('and insert_at_cursor replaces what the user selected, not what the edit just added', async () => {
-    const sentence = open('We measured trust.\n');
+    const sentence = open('We measured trust. It was high.\n');
     sentence.select(0, 'We measured trust.'.length);
     sentence.pane.holdPlace('turn');
-    expect((await sentence.edit('We measured trust.', 'We recruited 120 students. We measured trust.')).ok).toBe(true);
+    expect((await sentence.edit('We measured trust. It was high.', 'We recruited 120 students. We measured trust. It was high.')).ok).toBe(true);
     expect((await sentence.insert('We then measured their trust.')).ok).toBe(true);
-    expect(sentence.text()).toBe('We recruited 120 students. We then measured their trust.\n');
+    expect(sentence.text()).toBe('We recruited 120 students. We then measured their trust. It was high.\n');
     const cited = open('As shown \\cite{b}.\n');
     cited.select(cited.at('\\cite{b}'), cited.at('\\cite{b}') + '\\cite{b}'.length);
     cited.pane.holdPlace('turn');
@@ -712,7 +813,7 @@ const UNDECIDABLE = {
   // 'We measured a. They saw b.' → 'They saw b. We measured a.': something has to move (one of
   // the two sentences; both, if what stands between them is longer), and a change cannot take a
   // place along with what it moves. Which moved, the texts do not say
-  exchanged: 862,
+  exchanged: 950,
   // 'The results results3, effect4.' → 'The results trust23 items24.\n\nThe results items19.': of
   // a sentence only its opening is left, and either new sentence may be the old one. And
   // 'We scale20 readers21. We, trust24.' → 'We study32 breach33.': of two sentences that begin
@@ -751,20 +852,20 @@ describe('the measure: samples changed by edit_file', () => {
       const misses: Miss[] = [];
       // the pieces of one layer do not overlap, so their selections stay apart
       for (const layer of ['word', 'command', 'sentence'] as const) {
-        const here = stay.filter((p) => p.layer === layer);
+        const here = stay.filter((p) => p.layer === layer).sort((x, y) => x.from - y.from);
         if (here.length === 0) continue;
         for (const check of Object.keys(PLACE) as Check[]) {
           w.selectAll(here.map((p) => PLACE[check](p.from, p.to)));
           const result = await w.edit(oldText, newText);
           expect(result.ok, result.text).toBe(true);
           expect(w.text()).toBe(now);
-          // (the mapping never changes the order of places, so the same set means each is right)
-          const got = new Set(w.ranges());
+          // (in their order: two places that changed with each other would else pass for right)
+          const got = w.ranges();
           places += here.length;
           const right = (p: Piece): string => PLACE[check](p.now, p.now + p.to - p.from).join('-');
           w.undo();
           expect(w.text()).toBe(was);
-          if (here.every((p) => got.has(right(p)))) continue;
+          if (got.length === here.length && here.every((p, i) => got[i] === right(p))) continue;
           for (const piece of here) {
             const alone = open(was);
             alone.select(...PLACE[check](piece.from, piece.to));

@@ -12,7 +12,7 @@
 import { openSearchPanel } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { isolateHistory, redo, undo } from '@codemirror/commands';
-import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type ChangeDesc, type Extension, type SelectionRange, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { Definition, Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
 import { settingsFromWrapTable, unwrap, type UnwrapResult, type WrapSettings } from '@texforge/wrap';
@@ -49,7 +49,7 @@ import { BIB_FILE } from './key-sites.ts';
 import { citationsOf, citedMarks } from './bib/marks.ts';
 import { BibWatch } from './bib/watch.ts';
 import { LINTED_FILE, LintWatch } from './lint/watch.ts';
-import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiEditStart, aiJoins, aiLines, aiPlaceIn, aiSupport, dropAiPlace, holdAiPlace, keepAiEdit, tintAiLines, untintAiLines } from './ai-place.ts';
+import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiAhead, aiEditStart, aiFills, aiLines, aiPlaceIn, aiSupport, dropAiPlace, holdAiPlace, keepAiEdit, tintAiLines, untintAiLines, type AiPlace } from './ai-place.ts';
 import type { LintWarning } from './lint/chktex.ts';
 import type { BibProblem } from './bib/check.ts';
 import type { QuickFix } from './fixes/plan.ts';
@@ -333,6 +333,19 @@ interface ReadOnlyEntry {
   name: string;
   shown: string;
   scroll?: StateEffect<unknown>;
+}
+
+/**
+ * A range of the user's selection through an edit of the side bar's (`applyEdit`). CodeMirror
+ * leaves a cursor in front of what is put in at it; behind goes one marked `ahead`, and one at
+ * the empty `place` being filled, as if the text had been typed there. A selection that takes in
+ * all of the range being filled takes in all of the new text, what is added at its ends too.
+ */
+function carried(r: SelectionRange, changes: ChangeDesc, ahead: ReadonlySet<number>, place: AiPlace | null): SelectionRange {
+  if (r.empty) return ahead.has(r.from) || (place && place.from === r.from && place.to === r.from) ? EditorSelection.cursor(changes.mapPos(r.from, 1)) : r.map(changes);
+  if (!place || place.from === place.to || r.from > place.from || r.to < place.to) return r.map(changes);
+  const [from, to] = [changes.mapPos(r.from, -1), changes.mapPos(r.to, 1)];
+  return r.anchor < r.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from);
 }
 
 export function createEditorPane(host: EditorHost, api?: PaneApi): TexEditorPane {
@@ -1164,14 +1177,16 @@ export class TexEditorPane {
    * The side bar's changes of an open file, on screen or not: one undo step of that file, sent to
    * the session like any edit, with a user event that is not typing (the hard wrap refills
    * nothing). `expect` is the text at each change's from..to now; the changes ascend and are
-   * apart. A cursor at an insertion marked `ahead` goes behind it: it stood before what
-   * follows there; a held place at one marked `joins` stays in front of it. The lines of each
+   * apart. A cursor at an insertion marked `ahead` goes behind it: it stood in front of what
+   * follows there. `fills` names the held place whose range the changes replace
+   * (insert_at_cursor): it is left empty behind the new text, a cursor of the user's at that
+   * empty place goes behind it, and a selection around it takes in all of it. The lines of each
    * new text are tinted for a while. The first and the last of them, and the version of the text
    * they are lines of (for `reveal`; none while the text cannot be sent); null if the file is not
    * open, a change's text is not there, or a group of steps is open in it (a macro's, a script's),
    * which the change would join.
    */
-  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null {
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null {
     this.#stash();
     const e = this.#entries.get(file);
     if (!e || inOneStep(e.state) || changes.length === 0) return null;
@@ -1192,16 +1207,13 @@ export class TexEditorPane {
     const tint = ++this.#aiTints;
     const ahead = new Set(changes.filter((c) => c.ahead).map((c) => c.from));
     const moved = e.state.changes(made);
+    const place = fills === undefined ? null : aiPlaceIn(e.state, fills);
     const { ranges, mainIndex } = e.state.selection;
     this.#apply(file, e, {
       changes: made,
-      // (CodeMirror leaves a cursor before what is inserted at it)
-      selection: EditorSelection.create(
-        ranges.map((r) => (r.empty && ahead.has(r.from) ? EditorSelection.cursor(moved.mapPos(r.from, 1)) : r.map(moved))),
-        mainIndex,
-      ),
+      selection: EditorSelection.create(ranges.map((r) => carried(r, moved, ahead, place)), mainIndex),
       effects: now.map((at) => tintAiLines.of({ id: tint, ...at })),
-      annotations: [Transaction.userEvent.of(AI_EVENT), aiJoins.of(new Set(changes.filter((c) => c.joins).map((c) => c.from))), isolateHistory.of('full')],
+      annotations: [Transaction.userEvent.of(AI_EVENT), aiAhead.of(ahead), ...(fills === undefined ? [] : [aiFills.of(fills)]), isolateHistory.of('full')],
     });
     const doc = e.state.doc;
     // (clamped: another extension of the state may add its own changes to a transaction)
@@ -1244,7 +1256,7 @@ export class TexEditorPane {
   }
 
   /** Where a held place is now, what was selected there ('' for a cursor) and who changed that since; null if its file was closed (or newer places have taken its turn). */
-  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' } | null {
+  heldPlace(name: string): ({ file: FileId } & AiPlace) | null {
     this.#stash();
     for (const [file, e] of this.#entries) {
       const at = aiPlaceIn(e.state, name);

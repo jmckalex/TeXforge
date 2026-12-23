@@ -26,9 +26,9 @@ export interface AiEditor {
   focus(): void;
   held(d: Diagnostic): boolean;
   lineNow(file: FileId, line: number, version: number | undefined): number;
-  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null;
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null;
   holdPlace(name: string): { file: FileId; from: number; to: number } | null;
-  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' } | null;
+  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user'; filled?: { from: number; to: number } } | null;
   busyWith(file: FileId): 'composing' | 'command' | null;
   undoOrRedo(step: 'undo' | 'redo'): boolean;
 }
@@ -264,7 +264,7 @@ export class AiDock {
         return true;
       },
       editor: {
-        applyEdit: (file, changes) => (stopped() ? null : editor.applyEdit(file, changes)),
+        applyEdit: (file, changes, fills) => (stopped() ? null : editor.applyEdit(file, changes, fills)),
         heldPlace: (name) => editor.heldPlace(name),
         busyWith: (file) => editor.busyWith(file),
       },

@@ -267,8 +267,9 @@ describe('edit_file', () => {
     expect(r).toEqual({ ok: true, text: 'Edited main.tex; lines 3 to 4 now read:\n     3| The survey went to all.\n     4| It was brief.', edit: { file: 'main.tex', fromLine: 3, toLine: 4 } });
     expect(p.tabs.get('main.tex')).toBe(MAIN.replace('was sent to all.\nIt was short.', 'went to all.\nIt was brief.'));
     expect(p.opened).toEqual(['main.tex']);
-    // two changes, one in each line: what stays between them is not touched
-    expect(p.applied.map((c) => [c.expect, c.insert])).toEqual([['as s', ''], ['short', 'brief']]);
+    // changes within the two lines: what stays between them is not touched
+    const [kept, until] = [MAIN.indexOf(' to all.\nIt was '), MAIN.indexOf('short.')];
+    expect(p.applied.filter((c) => c.to > kept && c.from < until)).toEqual([]);
   });
 
   it('changes only what differs between the two texts, so that what stays is not touched', async () => {
@@ -332,7 +333,7 @@ describe('edit_file', () => {
 
   it('refuses an empty old_text except in an empty file, and two texts that are the same', async () => {
     const p = project({ 'empty.tex': '' });
-    expect(refused(await edit(p, '', 'x'))).toMatch(/only for an empty file/);
+    expect(refused(await edit(p, '', 'x'))).toBe('old_text is empty, which is only for an empty file. To add text, give as old_text the words it is to follow, and as new_text the same words with your addition.');
     expect(refused(await edit(p, 'short', 'short'))).toMatch(/the same/);
     expect(refused(await edit(p, '', '', 'empty.tex'))).toMatch(/the same/);
     const r = await edit(p, '', 'Now.\n', 'empty.tex');
@@ -483,8 +484,8 @@ describe('insert_at_cursor', () => {
     const r = await insert(p, 'was sent to many');
     expect(r.text).toBe('Replaced the selection in main.tex; line 3 now reads:\n     3| The survey was sent to many.');
     const at = MAIN.indexOf('was sent');
-    // the whole selection is given to the editor, which then puts the place behind the new text
-    expect(p.applied[0]).toEqual({ file: 'main.tex', from: at, to: at + 15, insert: 'was sent to many', expect: 'was sent to all' });
+    // only what differs is changed, so that the user's cursor and selection in the rest stay
+    expect(p.applied).toEqual([{ file: 'main.tex', from: at + 12, to: at + 15, insert: 'many', expect: 'all' }]);
   });
 
   it('takes the place as it is when the text has been read, not before', async () => {
@@ -813,6 +814,368 @@ describe('a selection the user changes while the model works', () => {
     expect(refused(await w.insert('a mark\nAnd that'))).toBe(CHANGED);
   });
 });
+
+// ---------------------------------------------------------------- places, cursors and new text, on the real pane
+
+/** `start` without its marks, and where they stood: ¦ a cursor, «…» a selection. */
+function marks(start: string): { text: string; from: number; to: number } {
+  const at = start.indexOf('¦');
+  if (at >= 0) return { text: start.replace('¦', ''), from: at, to: at };
+  const from = start.indexOf('«');
+  return { text: start.replace('«', '').replace('»', ''), from, to: start.indexOf('»') - 1 };
+}
+
+const marked = (text: string, from: number, to: number): string => (from === to ? `${text.slice(0, from)}¦${text.slice(from)}` : `${text.slice(0, from)}«${text.slice(from, to)}»${text.slice(to)}`);
+
+const panes: TexEditorPane[] = [];
+afterEach(() => {
+  for (const pane of panes.splice(0)) pane.dispose();
+});
+
+/** main.tex on screen in a pane, the cursor or selection marked in it held for the message. */
+function screen(start: string) {
+  const at = marks(start);
+  const format = { encoding: 'utf-8', bom: false, eol: '\n', mixedEol: false } as const;
+  const pane = new TexEditorPane({ send: () => undefined, changed: () => undefined });
+  panes.push(pane);
+  pane.mount(element());
+  pane.open({ path: 'main.tex', text: at.text, format, stamp: { mtimeMs: 1, size: at.text.length }, roundTrips: true }, true);
+  const view = () => pane.view!;
+  const select = (anchor: number, head: number): void => view().dispatch({ selection: { anchor, head }, userEvent: 'select' });
+  select(at.from, at.to);
+  pane.holdPlace('turn');
+  const host: ToolHost = {
+    files: () => [{ path: 'main.tex', size: at.text.length, kind: 'tex' }],
+    text: async (file) => pane.textOf(file),
+    openQuietly: async () => true,
+    editor: pane,
+    diagnostics: () => [],
+  };
+  const history = () => ({ state: view().state, dispatch: (tr: Parameters<Parameters<typeof undo>[0]['dispatch']>[0]) => view().dispatch(tr) });
+  const text = (): string => pane.textOf('main.tex')!;
+  return {
+    text,
+    /** The user's cursor or selection, marked in the text. */
+    user: (): string => marked(text(), view().state.selection.main.from, view().state.selection.main.to),
+    backwards: (): boolean => view().state.selection.main.anchor > view().state.selection.main.head,
+    /** The user clicks or selects where `now` (the text as it is) is marked; backwards if so told. */
+    select: (now: string, backwards = false): void => {
+      const to = marks(now);
+      expect(to.text).toBe(text());
+      select(backwards ? to.to : to.from, backwards ? to.from : to.to);
+    },
+    type: (from: number, words: string, to = from): void => view().dispatch({ changes: { from, to, insert: words }, selection: { anchor: from + words.length }, userEvent: 'input.type' }),
+    reload: (next: string): void => pane.reload({ path: 'main.tex', text: next, format, stamp: { mtimeMs: 2, size: next.length }, roundTrips: true }),
+    undo: () => undo(history()),
+    redo: () => redo(history()),
+    insert: (words: string) => insert(host, words),
+    edit: (old_text: string, new_text: string) => edit(host, old_text, new_text),
+  };
+}
+
+const done = (r: AiToolResult): void => expect(r.ok, r.text).toBe(true);
+
+describe('the held place when edit_file adds behind it', () => {
+  // [name, the file with the cursor, old_text, new_text, what is then inserted, the text then]
+  it.each([
+    ['a paragraph added after it', 'The survey.¦\n\nResults were clear.\n', 'The survey.', 'The survey.\n\nWhat comes next.', ' It was short.', 'The survey. It was short.\n\nWhat comes next.\n\nResults were clear.\n'],
+    ['the sentence made longer', 'We show the results¦.\n', 'the results.', 'the results of the study.', ' \\citep{smith}', 'We show the results \\citep{smith} of the study.\n'],
+    ['an item added after it', '\\item Trust¦\n\\item Loyalty\n', '\\item Trust', '\\item Trust\n\\item Credibility', ' in the sender', '\\item Trust in the sender\n\\item Credibility\n\\item Loyalty\n'],
+    ['a BibTeX entry added after it', '@book{a,\n  year = {2001},\n}¦\n', '{2001},\n}', '{2001},\n}\n\n@book{b,\n}', '\n% checked', '@book{a,\n  year = {2001},\n}\n% checked\n\n@book{b,\n}\n'],
+    ['a sentence added at the end of the file', 'We measured trust.¦', 'We measured trust.', 'We measured trust. It was high.', ' It fell later.', 'We measured trust. It fell later. It was high.'],
+    ['the sentence wrapped in an environment', 'We quote them.¦\n', 'We quote them.', '\\begin{quote}\nWe quote them.\n\\end{quote}', ' And again.', '\\begin{quote}\nWe quote them. And again.\n\\end{quote}\n'],
+  ])('%s', async (_name, file, oldText, newText, words, expected) => {
+    const w = screen(file);
+    done(await w.edit(oldText, newText));
+    done(await w.insert(words));
+    expect(w.text()).toBe(expected);
+  });
+
+  it('a held selection that edit_file rewrites is what insert_at_cursor then replaces', async () => {
+    for (const rewritten of ['that our findings held up', 'that the findings held up']) {
+      const w = screen('We found that «the results were stable».\n');
+      done(await w.edit('that the results were stable', rewritten));
+      done(await w.insert('our data were consistent'));
+      expect(w.text(), rewritten).toBe('We found that our data were consistent.\n');
+    }
+  });
+});
+
+describe('the user’s cursor and selection through insert_at_cursor', () => {
+  const FILE = 'Intro. «The resuls were stable across both samples and all waves.» Next.\n';
+  const FIXED = 'The results were stable across both samples and all waves.';
+
+  it('a cursor put into the selected sentence stays where it was, whatever is fixed beside it', async () => {
+    const w = screen(FILE);
+    w.select('Intro. The resuls were stable across both samples¦ and all waves. Next.\n');
+    done(await w.insert(FIXED));
+    expect(w.user()).toBe('Intro. The results were stable across both samples¦ and all waves. Next.\n');
+  });
+
+  it('a selection made inside the selected sentence keeps its words', async () => {
+    const w = screen(FILE);
+    w.select('Intro. The resuls were stable across «both samples» and all waves. Next.\n');
+    done(await w.insert(FIXED));
+    expect(w.user()).toBe('Intro. The results were stable across «both samples» and all waves. Next.\n');
+  });
+
+  it('a selection of the replaced text takes in all of the new one, its ends too, in its direction', async () => {
+    const start = 'We say «trust was high» here.\n';
+    for (const backwards of [false, true]) {
+      const w = screen(start);
+      w.select(start, backwards);
+      done(await w.insert('institutional trust was high indeed'));
+      expect(w.user()).toBe('We say «institutional trust was high indeed» here.\n');
+      expect(w.backwards()).toBe(backwards);
+      // one undo step: the text exactly as it was
+      w.undo();
+      expect(w.text()).toBe(marks(start).text);
+    }
+  });
+
+  it('a selection around the replaced text takes in all of the new one as well', async () => {
+    const w = screen('We say «trust was high» here.\n');
+    w.select('«We say trust was high» here.\n');
+    done(await w.insert('institutional trust was high indeed'));
+    expect(w.user()).toBe('«We say institutional trust was high indeed» here.\n');
+    // and one that begins with it
+    const v = screen('«trust was high» here.\n');
+    v.select('«trust was high here.»\n');
+    done(await v.insert('institutional trust was high indeed'));
+    expect(v.user()).toBe('«institutional trust was high indeed here.»\n');
+  });
+
+  it.each([
+    ['in front of a paragraph, at which a paragraph is put in', '¦Results were clear.\n', 'We ran two studies.\n\n', 'We ran two studies.\n\n¦Results were clear.\n'],
+    ['behind a sentence, at which another is put in', 'We ran two studies.¦\n', ' Both were preregistered.', 'We ran two studies. Both were preregistered.¦\n'],
+    ['in an empty file', '¦', 'Text.', 'Text.¦'],
+  ])('a cursor at the place being filled goes behind the new text: %s', async (_name, file, words, after) => {
+    const w = screen(file);
+    done(await w.insert(words));
+    expect(w.user()).toBe(after);
+  });
+});
+
+describe('a held place whose text somebody else has replaced', () => {
+  const CHANGED = 'The text there has been changed since, so leave those lines as they are and write your text in the answer instead.';
+
+  it('is refused after a change on disk around it, or a paragraph pasted over it', async () => {
+    const w = screen('Alpha one.\n\nThe cursor is here.¦\n\nOmega last.\n');
+    w.reload('Alpha ONE.\n\nThe cursor is here.\n\nOmega LAST.\n');
+    expect(refused(await w.insert(' And so on.'))).toBe(CHANGED);
+    const p = screen('One.\n\nTwo words¦ here.\n');
+    p.type(6, 'Something else entirely.', 21);
+    expect(refused(await p.insert(' And so on.'))).toBe(CHANGED);
+    expect(p.text()).toBe('One.\n\nSomething else entirely.\n');
+  });
+
+  it('is refused after an undo has taken back what was put there, redone or not', async () => {
+    const w = screen('One.¦\n');
+    done(await w.insert(' Two.'));
+    w.undo();
+    w.redo();
+    expect(w.text()).toBe('One. Two.\n');
+    expect(refused(await w.insert(' Three.'))).toBe(CHANGED);
+    expect(w.text()).toBe('One. Two.\n');
+    // a replacement taken back: the new one does not come to stand beside the old words
+    const r = screen('«We measured trust.»\n');
+    done(await r.insert('We then measured trust.'));
+    r.undo();
+    expect(refused(await r.insert('We also measured trust.'))).toBe(CHANGED);
+    expect(r.text()).toBe('We measured trust.\n');
+  });
+
+  it('is not, when the undo takes back something else', async () => {
+    const w = screen('One.¦\n');
+    done(await w.insert(' Two.'));
+    w.type('One. Two.'.length, ' more');
+    w.undo();
+    done(await w.insert(' Three.'));
+    expect(w.text()).toBe('One. Two. Three.\n');
+  });
+});
+
+describe('a second insert_at_cursor in one answer', () => {
+  const AGAIN = 'The new text repeats what you have already put there. To change that, use edit_file; call insert_at_cursor again only for further text.';
+  const LONG = 'Participants who read the transparent statement judged that it explained more about the cause.';
+
+  it('is told of in the description of the tool', () => {
+    expect(AI_TOOLS.find((t) => t.name === 'insert_at_cursor')!.description.endsWith(' Called again in the same answer, it puts its text behind what it put there before; to change that, use edit_file.')).toBe(true);
+  });
+
+  it('is refused for what was put there given again, and goes through for further text', async () => {
+    const w = screen('Intro.\n\n¦\n');
+    done(await w.insert(LONG));
+    expect(refused(await w.insert(LONG.replace('judged', 'thought')))).toBe(AGAIN);
+    // (a short revision that shares less goes through, as before)
+    done(await w.insert(' It was short.'));
+    expect(w.text()).toBe(`Intro.\n\n${LONG} It was short.\n`);
+  });
+
+  it('is refused for a short revision that would stand straight behind the replacement', async () => {
+    const w = screen('«We measured trust.» Then more.\n');
+    done(await w.insert('We first measured trust.'));
+    expect(refused(await w.insert('We then measured trust.'))).toBe(
+      'Your text would follow what you have already put there without a space. To change that, use edit_file. To go on from it, begin with a space, or with a blank line for a new paragraph.',
+    );
+    expect(w.text()).toBe('We first measured trust. Then more.\n');
+    // (that is for what was put there; behind the user's own sentence the words are as before)
+    const v = screen('We measured trust.¦\n');
+    expect(refused(await v.insert('It fell later.'))).toMatch(/^Your text would follow the end of a sentence without a space\./);
+    done(await v.insert(' It fell later.'));
+    expect(refused(await v.insert('It rose again.'))).toMatch(/^Your text would follow what you have already put there without a space\./);
+  });
+
+  it('is refused also where what was put there ends a paragraph', async () => {
+    const w = screen('¦Results were clear.\n');
+    done(await w.insert(`${LONG}\n\n`));
+    expect(refused(await w.insert(`${LONG}\n\n`))).toBe(AGAIN);
+    expect(w.text()).toBe(`${LONG}\n\nResults were clear.\n`);
+  });
+});
+
+describe('new text beside other text', () => {
+  const BEHIND = 'Your text would follow the end of a sentence without a space. Begin it with a space to go on in this paragraph, or with a blank line to begin a new one.';
+  const BEFORE = 'The words behind the cursor would follow your text without a space. End it with a space, or with a blank line to begin a new paragraph there.';
+
+  it.each([
+    ['a sentence behind a sentence', 'We measured trust.¦\n', 'It fell later.', BEHIND],
+    ['the same in Korean', '우리는 신뢰를 측정했다.¦\n', '나중에 떨어졌다.', BEHIND],
+    ['a citation behind a closing quote', 'He said “no.”¦\n', '\\citet{smith} agrees.', BEHIND],
+    ['emphasis behind a question', 'Why?¦\n', '\\emph{Because}.', BEHIND],
+    ['a sentence in front of a sentence', '¦Results were clear.\n', 'We ran two studies.', BEFORE],
+    ['in front of a citation', 'We agree. ¦\\citet{smith} does not.\n', 'Some do.', BEFORE],
+    ['inside a word', 'tr¦ust\n', 'so.', BEFORE],
+    ['in Korean, in front of words', '¦결과는 분명했다.\n', '연구를 했다.', BEFORE],
+  ])('is refused where it would run into its neighbour: %s', async (_name, file, words, refusal) => {
+    const w = screen(file);
+    expect(refused(await w.insert(words))).toBe(refusal);
+    expect(w.text()).toBe(marks(file).text);
+  });
+
+  it.each([
+    ['an ending added to a word', 'trust¦\n', 's'],
+    ['a beginning put before one', '¦trust\n', 'dis'],
+    ['a footnote behind a sentence', 'trust.¦\n', '\\footnote{See x.}'],
+    ['a space first', 'trust.¦\n', ' It fell later.'],
+    ['a new line first', 'trust.¦\n', '\nIt fell later.'],
+    ['a space last', '¦Results were clear.\n', 'We ran two studies. '],
+    ['a blank line last', '¦Results were clear.\n', 'We ran two studies.\n\n'],
+    ['in front of a footnote', '¦\\footnote{x}\n', 'We agree.'],
+    ['in front of the end of a table row', 'a & ¦\\\\\n', 'b.'],
+    ['a number behind a full stop', 'Version 3.¦\n', '14'],
+    ['behind no sentence', 'as in ¦\n', '\\citet{smith} and others.'],
+  ])('goes in as it is: %s', async (_name, file, words) => {
+    const w = screen(file);
+    done(await w.insert(words));
+    const at = marks(file);
+    expect(w.text()).toBe(at.text.slice(0, at.from) + words + at.text.slice(at.from));
+  });
+
+  it.each([
+    ['between two paragraphs', 'Para one.\n¦\nPara two.\n', 'New paragraph.', 'Para one.\n\nNew paragraph.\n\nPara two.\n'],
+    ['the empty line selected', 'Para one.\n«\n»Para two.\n', 'New paragraph.', 'Para one.\n\nNew paragraph.\n\nPara two.\n'],
+    ['at the end of the file', 'Para one.\n¦', 'New paragraph.', 'Para one.\n\nNew paragraph.'],
+    ['at the start of the file', '¦\nPara two.\n', 'New paragraph.', 'New paragraph.\n\nPara two.\n'],
+    ['apart already', 'Para one.\n\n¦\n\nPara two.\n', 'New paragraph.', 'Para one.\n\nNew paragraph.\n\nPara two.\n'],
+    ['with the line break the text brings', 'Para one.\n¦\nPara two.\n', 'New paragraph.\n', 'Para one.\n\nNew paragraph.\n\nPara two.\n'],
+    ['in Korean', '앞 문단이다.\n¦\n뒤 문단이다.\n', '새 문단이다.', '앞 문단이다.\n\n새 문단이다.\n\n뒤 문단이다.\n'],
+    ['that begins with a citation', 'Para one.\n¦\n\\textcite{a} agrees.\n', '\\citet{b} does not.', 'Para one.\n\n\\citet{b} does not.\n\n\\textcite{a} agrees.\n'],
+    ['after a heading', '\\section{Method}\n¦\nWe asked them.\n', 'We planned it.', '\\section{Method}\nWe planned it.\n\nWe asked them.\n'],
+    // (TeX takes the line end with a comment, so the comment does not keep two paragraphs apart)
+    ['under a comment line', 'Para one.\n% note\n¦\nPara two.\n', 'New paragraph.', 'Para one.\n% note\n\nNew paragraph.\n\nPara two.\n'],
+    ['over a comment line', 'Para one.\n¦\n% note\nPara two.\n', 'New paragraph.', 'Para one.\n\nNew paragraph.\n\n% note\nPara two.\n'],
+  ])('is a paragraph of its own on an empty line: %s', async (_name, file, words, expected) => {
+    const w = screen(file);
+    done(await w.insert(words));
+    expect(w.text()).toBe(expected);
+  });
+
+  it.each([
+    ['an equation in a paragraph', 'we get\n¦\nwhere $x$\n', '\\begin{equation}\n  x = 1\n\\end{equation}', 'we get\n\\begin{equation}\n  x = 1\n\\end{equation}\nwhere $x$\n'],
+    ['a sentence between \\begin and \\end', '\\begin{abstract}\n¦\n\\end{abstract}\n', 'We study trust.', '\\begin{abstract}\nWe study trust.\n\\end{abstract}\n'],
+    ['an item', '\\begin{itemize}\n  \\item One.\n¦\nTwo.\n', '  \\item Three.', '\\begin{itemize}\n  \\item One.\n  \\item Three.\nTwo.\n'],
+    ['words without an end of a sentence', 'Para one.\n¦\nPara two.\n', 'and more', 'Para one.\nand more\nPara two.\n'],
+    ['display math', 'we get\n¦\nwhere x.\n', '\\[ x = 1. \\]', 'we get\n\\[ x = 1. \\]\nwhere x.\n'],
+  ])('goes in as it is on an empty line: %s', async (_name, file, words, expected) => {
+    const w = screen(file);
+    done(await w.insert(words));
+    expect(w.text()).toBe(expected);
+  });
+});
+
+describe('edit_file that only deletes', () => {
+  it('is refused where old_text begins and ends with a line break, which would join two lines', async () => {
+    const w = screen('Trust rose. % mean of 5\nAn aside.\nLoyalty fell.\n¦');
+    expect(refused(await w.edit('\nAn aside.\n', ''))).toBe('old_text begins and ends with a line break, so deleting it would join two lines. Leave one of the two line breaks out of old_text.');
+    expect(w.text()).toBe('Trust rose. % mean of 5\nAn aside.\nLoyalty fell.\n');
+    done(await w.edit('An aside.\n', ''));
+    expect(w.text()).toBe('Trust rose. % mean of 5\nLoyalty fell.\n');
+  });
+});
+
+describe('a file that keeps its letters in pieces', () => {
+  const nfd = (s: string): string => s.normalize('NFD');
+  const FILE = `${nfd('서론이다.\n우리는 신뢰를 측정했다.')}\nCaf${nfd('é')} ${nfd('é')}tude.\n`;
+
+  it('takes a composed old_text for the letters that stand there, and changes nothing else', async () => {
+    const w = screen(`¦${FILE}`);
+    done(await w.edit('신뢰를', '믿음을'));
+    expect(w.text()).toBe(FILE.replace(nfd('신뢰를'), '믿음을'));
+    w.undo();
+    expect(w.text()).toBe(FILE);
+    done(await w.edit('Café é', 'Bar é'));
+    expect(w.text()).toBe(FILE.replace(`Caf${nfd('é')}`, 'Bar'));
+    w.undo();
+    expect(w.text()).toBe(FILE);
+  });
+
+  it('leaves the words that stay, and the cursor in them, as they were', async () => {
+    const at = FILE.indexOf(nfd('측정'));
+    const w = screen(`${FILE.slice(0, at)}¦${FILE.slice(at)}`);
+    done(await w.edit('우리는 신뢰를 측정했다.', '우리는 믿음을 측정했다.'));
+    const now = FILE.replace(nfd('신뢰를'), '믿음을');
+    expect(w.user()).toBe(marked(now, now.indexOf(nfd('측정')), now.indexOf(nfd('측정'))));
+    // and so does insert_at_cursor in a selection
+    const s = screen(`«${FILE.slice(0, -1)}»\n`);
+    s.select(marked(FILE, at, at));
+    done(await s.insert(FILE.slice(0, -1).normalize('NFC').replace('신뢰를', '믿음을')));
+    expect(s.text()).toBe(now);
+    expect(s.user()).toBe(marked(now, now.indexOf(nfd('측정')), now.indexOf(nfd('측정'))));
+  });
+
+  it('does the same where the model copies the pieces and writes only its new word whole', async () => {
+    const at = FILE.indexOf(nfd('측정'));
+    const w = screen(`${FILE.slice(0, at)}¦${FILE.slice(at)}`);
+    const sentence = nfd('우리는 신뢰를 측정했다.');
+    done(await w.edit(sentence, sentence.replace(nfd('신뢰를'), '믿음을')));
+    const now = FILE.replace(nfd('신뢰를'), '믿음을');
+    expect(w.user()).toBe(marked(now, now.indexOf(nfd('측정')), now.indexOf(nfd('측정'))));
+  });
+
+  it('says that nothing differs when new_text is what the file holds in pieces', async () => {
+    const w = screen(`¦${FILE}`);
+    expect(refused(await w.edit('신뢰를', nfd('신뢰를')))).toBe('old_text and new_text are the same, so give a new_text that differs, or change nothing.');
+    expect(w.text()).toBe(FILE);
+  });
+
+  it('refuses a text that is there twice, with its lines, and takes no half of a letter', async () => {
+    const w = screen(`¦${nfd('값이다.\n값이다.\n')}`);
+    expect(refused(await w.edit('값이다', 'x'))).toBe('old_text occurs 2 times in main.tex, in lines 1 and 2, so give more of the text around the one you mean, until it occurs only once.');
+    // (가 is the start of 각 in pieces, and another letter)
+    const h = screen(`¦${nfd('각')}\n`);
+    expect(refused(await h.edit('가', 'x'))).toMatch(/^old_text is not in main\.tex/);
+  });
+
+  it('sees that a composed text repeats what stands around the selection', async () => {
+    const around = '우리는 조직의 사과가 신뢰를 회복시키는지 살펴보기 위하여 두 번의 실험을 수행하였다.';
+    const sentence = '결과는 안정적이었다.';
+    const w = screen(`${nfd(around)} «${nfd(sentence)}»\n`);
+    expect(refused(await w.insert(`${around} 결과는 두 실험 모두에서 안정적이었다.`))).toBe('The new text repeats what stands around the selection, so give only what replaces the selected text.');
+  });
+});
+
+// ---------------------------------------------------------------- links, and names in another form
 
 describe('a link the side bar does not follow', () => {
   it('is not read, open in a tab or not, unless it leads to a bibliography; list_files says so', async () => {

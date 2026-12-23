@@ -66,7 +66,7 @@ export const AI_TOOLS: readonly AiTool[] = [
     name: 'insert_at_cursor',
     title: 'Insert at the cursor',
     description:
-      'Insert text where the cursor was when the user sent the message, or replace what was selected then. Use it for new text "here" and to rewrite the selection; it needs no old_text, and the place is kept while the user goes on typing. To change text anywhere else, use edit_file.',
+      'Insert text where the cursor was when the user sent the message, or replace what was selected then. Use it for new text "here" and to rewrite the selection; it needs no old_text, and the place is kept while the user goes on typing. To change text anywhere else, use edit_file. Called again in the same answer, it puts its text behind what it put there before; to change that, use edit_file.',
     readOnly: false,
     schema: {
       type: 'object',
