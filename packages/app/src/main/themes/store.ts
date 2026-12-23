@@ -1,8 +1,9 @@
 /**
  * The installed colour themes: one JSON file each in the folder given to `load`, holding the ID,
- * the name, where it came from, VS Code's `uiTheme` and the VS Code theme with the files it
- * includes merged into it. The conversion to TeXforge's colours happens at loading, so that a
- * better conversion reaches themes installed before it. A file is written under a temporary name
+ * the name, its kind, where it came from, VS Code's `uiTheme` and the VS Code theme as far as
+ * TeXforge reads it, with the files it includes merged into it. The conversion to TeXforge's colours
+ * happens when a theme is asked for, so that a better conversion reaches themes installed before it,
+ * and a start reads one theme's colours, not all of them. A file is written under a temporary name
  * and renamed into place. One that cannot be read is skipped with a warning and left where it is,
  * and only a file the store read as its own, or wrote, is ever deleted.
  *
@@ -10,16 +11,17 @@
  * for a theme read from a file. No Electron: main gives the folder and the Marketplace.
  */
 
-import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { convertVsCodeTheme, type ColorTheme, type ThemeKind, type VsCodeTheme } from '../../shared/color-theme.ts';
+import { convertVsCodeTheme, vsCodeThemeKind, type ColorTheme, type ThemeKind, type VsCodeTheme } from '../../shared/color-theme.ts';
 import { atomicWrite } from '../files.ts';
 import { isWithin } from '../paths.ts';
 import { extensionIdValid, MARKETPLACE_DOWNLOAD_MAX_BYTES } from './marketplace-rules.ts';
 import type { Marketplace } from './marketplace.ts';
-import { MAX_THEME_FILE_BYTES, readThemeWithIncludes, readVsix, type ThemePackage } from './vsix.ts';
+import { MAX_THEME_FILE_BYTES, readThemeWithIncludes, readVsix, shown, type ThemePackage } from './vsix.ts';
 
 export interface InstalledTheme {
   id: string;
@@ -33,15 +35,20 @@ interface ThemeFile {
   texforgeTheme: 1;
   id: string;
   name: string;
+  kind: ThemeKind;
   /** The extension's ID and version, or the name of the theme file. */
   source: string;
+  /** The theme file's full path, for a theme read from a file. */
+  path?: string;
   uiTheme?: string;
   theme: VsCodeTheme;
 }
 
-interface Loaded {
+interface Stored {
   info: InstalledTheme;
-  colors: ColorTheme;
+  path?: string;
+  /** The theme converted, null if it could not be; undefined until it is asked for. */
+  colors?: ColorTheme | null;
 }
 
 const ID = /^(?:[a-z0-9_-]+\.[a-z0-9_-]+|file)\/[a-z0-9._-]+$/;
@@ -71,7 +78,7 @@ function firstFree(base: string, taken: (id: string) => boolean): string {
 
 /** A file's bytes, when it is a file of at most `max`; otherwise a sentence saying why not. */
 async function readLimited(file: string, max: number): Promise<Buffer> {
-  const name = path.basename(file);
+  const name = shown(path.basename(file));
   const unreadable = (err: unknown): never => {
     throw new Error(`TeXforge could not read ${name} (${codeOf(err)}).`);
   };
@@ -92,27 +99,27 @@ async function readBeside(root: string, file: string, chosen: string): Promise<s
 }
 
 /** Convert a theme. The converter's own refusals are sentences; anything else it throws is not. */
-function converted(file: ThemeFile): Loaded {
-  let colors: ColorTheme;
+function converted(file: ThemeFile): ColorTheme {
   try {
-    colors = convertVsCodeTheme(file.theme, { id: file.id, name: file.name, ...(file.uiTheme ? { uiTheme: file.uiTheme } : {}) });
+    return convertVsCodeTheme(file.theme, { id: file.id, name: file.name, ...(file.uiTheme ? { uiTheme: file.uiTheme } : {}) });
   } catch (err) {
     if (err instanceof Error && err.constructor === Error) throw err;
     throw new Error(`TeXforge could not convert the theme ${file.name}.`);
   }
-  return { colors, info: { id: file.id, name: file.name, kind: colors.kind, source: file.source } };
 }
 
-/** What `dir/name` holds, when it is a theme this store wrote. */
-async function readThemeFile(dir: string, name: string): Promise<ThemeFile> {
-  const value = JSON.parse((await readLimited(path.join(dir, name), MAX_STORED_BYTES)).toString('utf8')) as Partial<ThemeFile> | null;
+/** What a file called `name` holds, when it is a theme this store wrote. */
+function themeFile(name: string, content: Buffer): ThemeFile {
+  const value = JSON.parse(content.toString('utf8')) as Partial<ThemeFile> | null;
   const ours =
     value?.texforgeTheme === 1 &&
     typeof value.id === 'string' &&
     ID.test(value.id) &&
     fileName(value.id) === name &&
     typeof value.name === 'string' &&
+    (value.kind === 'light' || value.kind === 'dark') &&
     typeof value.source === 'string' &&
+    (value.path === undefined || typeof value.path === 'string') &&
     (value.uiTheme === undefined || typeof value.uiTheme === 'string') &&
     typeof value.theme === 'object' &&
     value.theme !== null;
@@ -120,10 +127,31 @@ async function readThemeFile(dir: string, name: string): Promise<ThemeFile> {
   return value as ThemeFile;
 }
 
+/** What the list and a later install need of a theme's file. */
+function stored({ id, name, kind, source, path: from }: ThemeFile): Stored {
+  return { info: { id, name, kind, source }, ...(from !== undefined ? { path: from } : {}) };
+}
+
+/**
+ * A theme's file, written under a temporary name and renamed into place, but not flushed to the
+ * disk: the hundreds of a large package would take seconds. One lost to a power cut is skipped at
+ * the next start, and installed again.
+ */
+async function writeUnflushed(target: string, content: Buffer): Promise<void> {
+  const temporary = path.join(path.dirname(target), `.${randomBytes(6).toString('hex')}.tf-save`);
+  try {
+    await writeFile(temporary, content, { flag: 'wx' });
+    await rename(temporary, target);
+  } catch (err) {
+    await rm(temporary, { force: true });
+    throw err;
+  }
+}
+
 export class ThemeStore {
   #dir: string;
   #marketplace: Marketplace;
-  #themes = new Map<string, Loaded>();
+  #themes = new Map<string, Stored>();
   #listeners = new Set<() => void>();
   /** The end of the queue of changes: they are made one at a time. */
   #last: Promise<unknown> = Promise.resolve();
@@ -144,7 +172,7 @@ export class ThemeStore {
     for (const name of names) {
       if (name.startsWith('.') || !name.endsWith('.json')) continue;
       try {
-        const theme = converted(await readThemeFile(dir, name));
+        const theme = stored(themeFile(name, await readLimited(path.join(dir, name), MAX_STORED_BYTES)));
         store.#themes.set(theme.info.id, theme);
       } catch (err) {
         console.warn(`themes: ${path.join(dir, name)} was skipped: ${(err as Error).message}`);
@@ -157,9 +185,23 @@ export class ThemeStore {
     return [...this.#themes.values()].map((t) => ({ ...t.info })).sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id.localeCompare(b.id, 'en'));
   }
 
+  /** The theme's colours, converted the first time it is asked for. */
   get(id: string): ColorTheme | null {
     const theme = this.#themes.get(id);
-    return theme ? { ...theme.colors, vars: { ...theme.colors.vars } } : null;
+    if (!theme) return null;
+    if (theme.colors === undefined) theme.colors = this.#convert(id);
+    return theme.colors && { ...theme.colors, vars: { ...theme.colors.vars } };
+  }
+
+  /** The colours of an installed theme, from its file; null, with a warning, if it cannot be done. */
+  #convert(id: string): ColorTheme | null {
+    const file = path.join(this.#dir, fileName(id));
+    try {
+      return converted(themeFile(fileName(id), readFileSync(file)));
+    } catch (err) {
+      console.warn(`themes: ${file} could not be used: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   async installExtension(extensionId: string): Promise<InstalledTheme[]> {
@@ -174,18 +216,18 @@ export class ThemeStore {
     if (type === '.vsix') {
       const pack = await readVsix(await readLimited(file, MARKETPLACE_DOWNLOAD_MAX_BYTES));
       const extension = `${pack.publisher}.${pack.name}`;
-      if (!extensionIdValid(extension)) throw new Error(`${name} does not say which extension it is, so TeXforge cannot install it.`);
+      if (!extensionIdValid(extension)) throw new Error(`${shown(name)} does not say which extension it is, so TeXforge cannot install it.`);
       return this.#installPackage(extension.toLowerCase(), pack.version, pack);
     }
     if (type !== '.json' && type !== '.jsonc') throw new Error('TeXforge reads colour themes from .vsix, .json and .jsonc files.');
-    const root = path.dirname(path.resolve(file));
-    const theme = await readThemeWithIncludes(name, (included) => readBeside(root, included, name));
-    const given = typeof theme.name === 'string' ? theme.name.trim() : '';
-    const label = (given || name.slice(0, -type.length).replace(/-color-theme$/i, '')).slice(0, 100);
+    const from = path.resolve(file);
+    const theme = await readThemeWithIncludes(name, (included) => readBeside(path.dirname(from), included, name));
+    const label = shown(theme.name ?? '') || shown(name.slice(0, -type.length).replace(/-color-theme$/i, ''));
     return this.#save(() => {
-      // the same file again replaces its theme; another file's theme of this name stays
-      const id = firstFree(`file/${slug(label)}`, (taken) => (this.#themes.get(taken)?.info.source ?? name) !== name);
-      return [{ texforgeTheme: 1, id, name: label, source: name, theme }];
+      // the same file again replaces its own theme; a file of the same name elsewhere stays
+      const own = [...this.#themes].find(([, t]) => t.path === from)?.[0];
+      const id = own ?? firstFree(`file/${slug(label)}`, (taken) => this.#themes.has(taken));
+      return [{ texforgeTheme: 1, id, name: label, kind: vsCodeThemeKind(theme), source: shown(name), path: from, theme }];
     }, null);
   }
 
@@ -214,38 +256,42 @@ export class ThemeStore {
     const files = pack.themes.map(({ label, uiTheme, theme }): ThemeFile => {
       const id = firstFree(`${extension}/${slug(label)}`, (taken) => used.has(taken));
       used.add(id);
-      return { texforgeTheme: 1, id, name: label, source: `${extension} ${version}`.trim(), ...(uiTheme ? { uiTheme } : {}), theme };
+      return { texforgeTheme: 1, id, name: label, kind: vsCodeThemeKind(theme, uiTheme), source: `${extension} ${version}`.trim(), ...(uiTheme ? { uiTheme } : {}), theme };
     });
     return this.#save(() => files, `${extension}/`);
   }
 
   /**
-   * Write themes, those that convert; when none does, nothing changes. `replaced` is the start of
-   * the IDs of an extension installed again: what it no longer has goes.
+   * Write themes: the first that converts, which is used at once, and those after it; when none
+   * converts, nothing changes. `replaced` is the start of the IDs of an extension installed again:
+   * what it no longer has goes.
    */
   #save(make: () => ThemeFile[], replaced: string | null): Promise<InstalledTheme[]> {
     return this.#inTurn(async () => {
-      const ready: Array<{ file: ThemeFile; theme: Loaded }> = [];
+      const files = make();
+      let first: ColorTheme | null = null;
       let failure: unknown = null;
-      for (const file of make()) {
+      while (files.length > 0 && !first) {
         try {
-          ready.push({ file, theme: converted(file) });
+          first = converted(files[0]!);
         } catch (err) {
           failure ??= err;
-          console.warn(`themes: ${file.id}: ${(err as Error).message}`);
+          console.warn(`themes: ${files.shift()!.id}: ${(err as Error).message}`);
         }
       }
-      if (ready.length === 0) throw failure;
+      if (!first) throw failure;
       let changed = false;
       try {
         await mkdir(this.#dir, { recursive: true });
-        for (const { file, theme } of ready) {
-          await atomicWrite(path.join(this.#dir, fileName(file.id)), Buffer.from(JSON.stringify(file)));
-          this.#themes.set(file.id, theme);
+        for (const [i, file] of files.entries()) {
+          const target = path.join(this.#dir, fileName(file.id));
+          const content = Buffer.from(JSON.stringify(file));
+          await (i === 0 ? atomicWrite(target, content) : writeUnflushed(target, content));
+          this.#themes.set(file.id, { ...stored(file), ...(i === 0 ? { colors: first } : {}) });
           changed = true;
         }
         if (replaced !== null) {
-          const kept = new Set(ready.map(({ file }) => file.id));
+          const kept = new Set(files.map((file) => file.id));
           for (const id of [...this.#themes.keys()]) {
             if (!id.startsWith(replaced) || kept.has(id)) continue;
             await this.#delete(id);
@@ -257,7 +303,7 @@ export class ThemeStore {
       } finally {
         if (changed) this.#tell();
       }
-      return ready.map(({ theme }) => ({ ...theme.info }));
+      return files.map((file) => stored(file).info);
     });
   }
 

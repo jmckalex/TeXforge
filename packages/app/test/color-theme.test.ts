@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { editorExtensions, readOnlyExtensions } from '../../editor/src/setup.ts';
 import { snippetFileEditing } from '../../editor/src/snippets/file-editor.ts';
 import { BIB_SEARCH_STYLES } from '../src/bib-panel/bib-search-styles.ts';
-import { colorThemeCss, convertVsCodeTheme, mergeThemes, parseThemeFile, type ColorTheme, type VsCodeTheme } from '../src/shared/color-theme.ts';
+import { colorThemeCss, convertVsCodeTheme, mergeThemes, parseThemeFile, type ColorTheme, type TokenColorRule, type VsCodeTheme } from '../src/shared/color-theme.ts';
 
 const convert = (theme: VsCodeTheme, uiTheme?: string): ColorTheme => convertVsCodeTheme(theme, { id: 'file/x', name: 'X', ...(uiTheme ? { uiTheme } : {}) });
 
@@ -179,7 +179,7 @@ describe('VS Code colour themes', () => {
       '--accent-button': '#44475A',
       '--accent-button-fg': '#F8F8F2',
       '--error': '#FF5555',
-      '--warning': '#FFB86C',
+      '--warning': '#8BE9FD',
       '--ed-line-number': '#6272A4',
       '--ed-selection': '#44475A',
       '--ed-search-match': '#FFFFFF40',
@@ -328,6 +328,19 @@ describe('VS Code colour themes', () => {
     expect(vars['--accent']).toBe('#6ea0ff');
   });
 
+  it('reads at most 5000 selectors of one scope text and 20 000 of one theme', () => {
+    const junk = (n: number): string => Array.from({ length: n }, (_, i) => `x${i}`).join(',');
+    const rule = (scope: string, foreground = '#111111'): TokenColorRule => ({ scope, settings: { foreground } });
+    const comment = (tokenColors: TokenColorRule[]): string => convert({ tokenColors }).vars['--syn-comment']!;
+    // the 5000th selector of a scope text counts, the 5001st does not
+    expect(comment([rule(`${junk(4999)},comment`, '#ff0000')])).toBe('#ff0000');
+    expect(comment([rule(`${junk(5000)},comment`, '#ff0000')])).not.toBe('#ff0000');
+    // and of a whole theme the first 20 000
+    const full = [rule(junk(5000)), rule(junk(5000)), rule(junk(5000)), rule(junk(4999))];
+    expect(comment([...full, rule('comment', '#ff0000')])).toBe('#ff0000');
+    expect(comment([...full, rule(junk(1)), rule('comment', '#ff0000')])).not.toBe('#ff0000');
+  });
+
   it('colours the chosen completion as VS Code’s suggest widget, else as its quick pick, else as its lists', () => {
     const colours = (colors: Record<string, string>): string[] => {
       const { vars } = convert({ colors: { 'editor.background': '#ffffff', 'editorSuggestWidget.background': '#f8f8f8', ...colors } });
@@ -351,9 +364,93 @@ describe('VS Code colour themes', () => {
   });
 });
 
+describe('what a theme states that would not show', () => {
+  const light = (colors: Record<string, string>): Record<string, string> =>
+    convert({ colors: { 'editor.background': '#ffffff', 'sideBar.background': '#f3f3f3', 'button.background': '#005fb8', ...colors } }).vars;
+
+  it('makes the editor’s, the side bar’s and the button’s text readable, and keeps what reads at 3 : 1', () => {
+    const faint = light({ 'editor.foreground': '#fefefe', 'sideBar.foreground': '#f0f0f0', 'button.foreground': '#0a60b8' });
+    for (const [text, on] of [['--fg', '--bg-pane'], ['--fg-side', '--bg-side'], ['--accent-button-fg', '--accent-button'], ['--ed-action-fg', '--ed-action']] as const) {
+      expect(contrast(faint[text]!, faint[on]!), text).toBeGreaterThanOrEqual(3);
+    }
+    expect(light({ 'editor.foreground': '#949494', 'sideBar.foreground': '#8b8b8b', 'button.foreground': '#9ecbff' })).toMatchObject({
+      '--fg': '#949494',
+      '--fg-side': '#8b8b8b',
+      '--accent-button-fg': '#9ecbff',
+    });
+  });
+
+  it('writes quiet text in the theme’s description colour only if it reads on every surface', () => {
+    // Tokyo Night's: 2.5 : 1 on its own background
+    const tokyo = { 'editor.background': '#1a1b26', 'editor.foreground': '#a9b1d6', 'sideBar.background': '#16161e', 'titleBar.activeBackground': '#16161e' };
+    const { vars } = convert({ colors: { ...tokyo, descriptionForeground: '#515670' } });
+    expect(vars['--muted']).not.toBe('#515670');
+    for (const on of ['--bg', '--bg-pane', '--bg-side']) expect(contrast(vars['--muted']!, vars[on]!), on).toBeGreaterThanOrEqual(4.5);
+    expect(convert({ colors: { ...tokyo, descriptionForeground: '#787c99' } }).vars['--muted']).toBe('#787c99');
+  });
+
+  it('takes errors and warnings from the editor’s own colours first', () => {
+    const colors = { 'editor.background': '#1a1b26', errorForeground: '#515670', 'list.errorForeground': '#bb616b', 'editorError.foreground': '#db4b4b', 'list.warningForeground': '#c49a5a', 'notificationsWarningIcon.foreground': '#c49a5b', 'editorWarning.foreground': '#e0af68' };
+    expect(convert({ colors }).vars).toMatchObject({ '--error': '#db4b4b', '--warning': '#e0af68' });
+    expect(convert({ colors: { 'editor.background': '#ffffff', errorForeground: '#b00000', 'list.errorForeground': '#aa0000' } }).vars['--error']).toBe('#b00000');
+  });
+
+  it('counts a text colour only together with the background it is stated for', () => {
+    // each of these, taken alone, would be white on white
+    const lone = {
+      'editorHoverWidget.foreground': '#ffffff',
+      'editorWidget.foreground': '#fefefe',
+      'editorSuggestWidget.foreground': '#ffffff',
+      'editorSuggestWidget.selectedForeground': '#ffffff',
+      'quickInputList.focusForeground': '#fefefe',
+      'input.foreground': '#ffffff',
+      'button.secondaryForeground': '#ffffff',
+    };
+    const vars = light({ ...lone, 'list.activeSelectionBackground': '#e8e8e8', 'list.activeSelectionForeground': '#123456' });
+    for (const part of ['--ed-tooltip', '--ed-completion', '--ed-panel', '--ed-input', '--ed-button']) expect(contrast(vars[`${part}-fg`]!, vars[part]!), part).toBeGreaterThanOrEqual(4.5);
+    // the chosen row's two colours come from one pair
+    expect(vars).toMatchObject({ '--ed-list-selection': '#e8e8e8', '--ed-list-selection-fg': '#123456' });
+    // with their backgrounds they count
+    const paired = light({ ...lone, 'editorHoverWidget.background': '#202020', 'editorSuggestWidget.background': '#303030', 'input.background': '#404040', 'button.secondaryBackground': '#505050' });
+    expect(paired).toMatchObject({ '--ed-tooltip-fg': '#ffffff', '--ed-completion-fg': '#ffffff', '--ed-input-fg': '#ffffff', '--ed-button-fg': '#ffffff' });
+    expect(light({ ...lone, 'editorWidget.background': '#101010' })).toMatchObject({ '--ed-tooltip-fg': '#fefefe', '--ed-panel-fg': '#fefefe' });
+  });
+
+  it('adjusts only an accent that stands out somewhat, and else takes the usual blue', () => {
+    // VS Code's Light High Contrast states a white status bar item, and no other accent
+    const hc = convert({ colors: { 'statusBarItem.remoteBackground': '#FFFFFF', 'editor.foreground': '#292929' } }, 'hc-light').vars;
+    expect(hc['--accent']).toBe('#2f6fde');
+    const pale = convert({ colors: { 'editor.background': '#ffffff', 'button.background': '#aad1ff' } }).vars;
+    expect(contrast(pale['--accent']!, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    expect(hue(pale['--accent']!)).toBeGreaterThan(200);
+    expect(hue(pale['--accent']!)).toBeLessThan(225);
+  });
+
+  it('writes accent-coloured text on a side bar in a colour that reads there', () => {
+    const { vars } = convert({ type: 'light', colors: { 'editor.background': '#ffffff', 'sideBar.background': '#1b1f27', 'button.background': '#0969da' } });
+    expect(contrast(vars['--accent']!, vars['--bg-side']!)).toBeLessThan(4.5);
+    expect(contrast(vars['--accent-side']!, vars['--bg-side']!)).toBeGreaterThanOrEqual(4.5);
+    expect(declared('extras.css', '.problem-fix, .problem-fix-more', 'color')).toBe('var(--accent-side, var(--accent))');
+    expect(declared('extras.css', '.problem-fix, .problem-fix-more', 'border')).toBe('1px solid var(--accent-side, var(--accent))');
+    expect(declared('help.css', '.contents li.current > a.topic-link', 'color')).toBe('var(--accent-side, var(--accent))');
+  });
+
+  it('rings the chosen row and draws the borders of a high contrast theme as VS Code does', () => {
+    const dark = convert({ colors: { 'editor.background': '#000000', 'editor.foreground': '#ffffff' } }, 'hc-black').vars;
+    expect(dark).toMatchObject({ '--row-ring': '#f38518', '--line': '#6fc3df' });
+    expect(convert({ type: 'hcLight', colors: { 'editor.background': '#ffffff' } }).vars).toMatchObject({ '--row-ring': '#006bbd', '--line': '#0f4a85' });
+    // the theme's own come first, and the default ring is the focus border, as in VS Code
+    expect(convert({ type: 'hc', colors: { contrastActiveBorder: '#ffff00', contrastBorder: '#00ff00' } }).vars).toMatchObject({ '--row-ring': '#ffff00', '--line': '#00ff00' });
+    expect(convert({ type: 'hc', colors: { focusBorder: '#ff00ff', 'sideBar.border': '#111111' } }).vars).toMatchObject({ '--row-ring': '#ff00ff', '--line': '#6fc3df' });
+    // no other theme has a ring
+    expect(convert({ colors: { 'editor.background': '#000000', contrastActiveBorder: '#ffff00' } }).vars['--row-ring']).toBe('#00000000');
+    expect(declared('extras.css', '.cp-row.active', 'outline')).toBe('1px solid var(--row-ring, transparent)');
+    expect(declared('extras.css', '.cp-row.active', 'outline-offset')).toBe('-1px');
+  });
+});
+
 /** A role's colour, style and weight. */
 const look = (theme: ColorTheme, role: string): string[] => ['', '-style', '-weight'].map((part) => theme.vars[`--syn-${role}${part}`]!);
-
 /** Rules of Dracula Theme's own file, in its order. */
 const DRACULA_TOKENS: VsCodeTheme['tokenColors'] = [
   { scope: ['markup.heading'], settings: { foreground: '#BD93F9', fontStyle: 'bold' } },
@@ -373,7 +470,7 @@ const DRACULA_TOKENS: VsCodeTheme['tokenColors'] = [
 ];
 
 describe('syntax colours, by VS Code’s rules', () => {
-  it('colours each role as VS Code colours the same text of a LaTeX or BibTeX file', () => {
+  it('colours each role by Dracula’s rules; titles and verbatim, which VS Code leaves plain, by its heading and raw-text rules', () => {
     const theme = convert({ ...DRACULA, tokenColors: DRACULA_TOKENS });
 
     expect(Object.fromEntries(['comment', 'keyword', 'command', 'env', 'heading', 'math', 'math-delim', 'math-command', 'verbatim', 'escape', 'operator', 'punctuation', 'string', 'number', 'label', 'property', 'variable', 'code'].map((role) => [role, look(theme, role)]))).toEqual({
@@ -426,6 +523,34 @@ describe('syntax colours, by VS Code’s rules', () => {
     });
     expect(look(theme, 'command')[0]).toBe('#000001');
     expect(look(theme, 'comment')[0]).toBe('#000003');
+  });
+
+  it('colours symbols in mathematics as VS Code’s grammar names them first', () => {
+    const theme = convert({
+      tokenColors: [
+        { scope: 'constant.other.general.math.tex', settings: { foreground: '#000001' } },
+        { scope: 'constant.character.math.tex', settings: { foreground: '#000002' } },
+      ],
+    });
+    expect(look(theme, 'math-command')[0]).toBe('#000002');
+    expect(look(convert({ tokenColors: [{ scope: 'constant.other.general.math.tex', settings: { foreground: '#000001' } }] }), 'math-command')[0]).toBe('#000001');
+  });
+
+  it('keeps a heading bold when its colour comes from the second of its scopes', () => {
+    // Quiet Light's
+    const quiet = [
+      { scope: 'entity.name.section', settings: { fontStyle: 'bold' } },
+      { scope: 'markup.heading', settings: { foreground: '#aa3731' } },
+    ];
+    expect(look(convert({ type: 'light', tokenColors: quiet }), 'heading')).toEqual(['#aa3731', 'normal', 'bold']);
+  });
+
+  it('reads the settings list of an older theme file as its token colours', () => {
+    const old = '{ "name": "Old", "settings": [{ "settings": { "background": "#111111" } }, { "scope": "comment", "settings": { "foreground": "#777777" } }] }';
+    expect(look(convert(parseThemeFile(old)), 'comment')[0]).toBe('#777777');
+    // tokenColors come first
+    const both = '{ "tokenColors": [{ "scope": "comment", "settings": { "foreground": "#888888" } }], "settings": [{ "scope": "comment", "settings": { "foreground": "#777777" } }] }';
+    expect(look(convert(parseThemeFile(both)), 'comment')[0]).toBe('#888888');
   });
 
   it('takes italics and bold from fontStyle, with or without a colour', () => {

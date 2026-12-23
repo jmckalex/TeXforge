@@ -116,7 +116,7 @@ body {
   color: var(--muted);
 }
 .contents li.current > a.topic-link {
-  color: var(--accent);
+  color: var(--accent-side, var(--accent));
   font-weight: 600;
 }
 .results .count {

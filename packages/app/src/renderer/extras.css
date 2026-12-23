@@ -427,6 +427,9 @@
 
 .cp-row.active {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
+  /* a high contrast theme outlines the chosen row, as VS Code does */
+  outline: 1px solid var(--row-ring, transparent);
+  outline-offset: -1px;
 }
 
 .cp-row.disabled {
@@ -678,10 +681,10 @@
 .problem-fix,
 .problem-fix-more {
   padding: 0 6px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-side, var(--accent));
   border-radius: 4px;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-side, var(--accent));
   font-size: 11px;
   cursor: pointer;
   max-width: 100%;

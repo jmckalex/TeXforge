@@ -206,8 +206,14 @@ describe('the Themes part’s calls', () => {
     expect(asked[0]!.filters![0]!.extensions).toEqual(['vsix', 'json', 'jsonc']);
     expect(asked[0]!.properties).toEqual(['openFile']);
     expect(parts.store.installFile).not.toHaveBeenCalled();
+    expect(sent(SETTINGS_EVENT.themeFile)).toEqual([]);
     answer = '/tmp/themes/night-color-theme.json';
+    // the page is told that a file was chosen before the install begins
+    let toldFirst = 0;
+    const install = parts.store.installFile.getMockImplementation()!;
+    parts.store.installFile.mockImplementationOnce((file) => ((toldFirst = sent(SETTINGS_EVENT.themeFile).length), install(file)));
     expect(await call(SETTINGS_INVOKE.installThemeFile)).toEqual({ ok: true, message: 'Installed “Night”.' });
+    expect(toldFirst).toBe(1);
     expect(parts.store.installFile.mock.calls).toEqual([[answer]]);
     expect(inUse()).toBe('file/night');
   });
@@ -299,9 +305,13 @@ describe('the preload', () => {
     const told: ThemesState[] = [];
     api.onShow((s) => shown.push(s));
     api.onThemes((s) => told.push(s));
+    let chosen = 0;
+    api.onThemeFileChosen(() => chosen++);
     electron.events.get(SETTINGS_EVENT.show)!({}, THEMES_SECTION);
     electron.events.get(SETTINGS_EVENT.themes)!({}, { installed: [], inUse: '' });
+    electron.events.get(SETTINGS_EVENT.themeFile)!({});
     expect(shown).toEqual([THEMES_SECTION]);
     expect(told).toEqual([{ installed: [], inUse: '' }]);
+    expect(chosen).toBe(1);
   });
 });

@@ -3,42 +3,46 @@
 // The conversion to TeXforge's colours has its own tests (color-theme.test.ts); here a stand-in
 // takes its place, but for one test with the real one.
 
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sanitizeUserSettings } from '../src/main/settings.ts';
 import type { Marketplace } from '../src/main/themes/marketplace.ts';
 import { ThemeStore } from '../src/main/themes/store.ts';
+import { readThemeWithIncludes, readVsix } from '../src/main/themes/vsix.ts';
 import type * as ColorThemes from '../src/shared/color-theme.ts';
 
-const conversion = vi.hoisted(() => ({ real: false, mark: '' }));
+const conversion = vi.hoisted(() => ({ real: false, mark: '', calls: 0 }));
 
 vi.mock('../src/shared/color-theme.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof ColorThemes>();
   return {
     ...actual,
     convertVsCodeTheme: (theme: ColorThemes.VsCodeTheme, meta: { id: string; name: string; uiTheme?: string }): ColorThemes.ColorTheme => {
+      conversion.calls++;
       if (conversion.real) return actual.convertVsCodeTheme(theme, meta);
       const background = theme.colors!['editor.background']!;
-      if (background === 'refused') throw new Error('The theme’s background is not a colour.');
-      if (background === 'broken') throw new TypeError('Cannot read properties of undefined');
+      // colours that refuse or break the conversion, as the real one never does
+      if (background === '#bad000') throw new Error('The theme’s background is not a colour.');
+      if (background === '#bad001') throw new TypeError('Cannot read properties of undefined');
       const kind = meta.uiTheme === 'vs' || theme.type === 'light' ? 'light' : 'dark';
       return { id: meta.id, name: meta.name, kind, background, vars: { '--bg': background + conversion.mark } };
     },
   };
 });
 
-/** A .vsix holding these files under extension/. */
-function zip(files: Record<string, string>): Buffer {
+/** A .vsix holding these files under extension/, each packed by `pack`. */
+function zip(files: Record<string, string>, pack: (content: string) => Buffer = (content) => deflateRawSync(content)): Buffer {
   const locals: Buffer[] = [];
   const directory: Buffer[] = [];
   let offset = 0;
   for (const [file, content] of Object.entries(files)) {
     const name = Buffer.from(`extension/${file}`);
-    const packed = deflateRawSync(content);
+    const packed = pack(content);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(8, 8);
@@ -72,6 +76,10 @@ function extension(themes: Record<string, string>, id = { publisher: 'dracula-th
   });
 }
 
+/** Colours the stand-in conversion refuses, or breaks on. */
+const REFUSED = '#bad000';
+const BROKEN = '#bad001';
+
 const DRACULA = 'dracula-theme.theme-dracula';
 const dracula = (): Buffer => extension({ 'Dracula Theme': '#282a36', 'Dracula Theme Soft': '#343746' });
 
@@ -97,6 +105,7 @@ beforeEach(async () => {
   packages.set(DRACULA, { version: '2.25.1', vsix: dracula() });
   conversion.real = false;
   conversion.mark = '';
+  conversion.calls = 0;
   warnings.length = 0;
   vi.spyOn(console, 'warn').mockImplementation((message) => void warnings.push(String(message)));
 });
@@ -144,6 +153,7 @@ describe('installing from the Marketplace', () => {
       texforgeTheme: 1,
       id: `${DRACULA}/dracula-theme`,
       name: 'Dracula Theme',
+      kind: 'dark',
       source: `${DRACULA} 2.25.1`,
       uiTheme: 'vs-dark',
       theme: { colors: { 'editor.background': '#282a36' } },
@@ -152,7 +162,7 @@ describe('installing from the Marketplace', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('converts at loading, so that a better conversion reaches themes installed before it', async () => {
+  it('converts when a theme is asked for, so that a better conversion reaches themes installed before it', async () => {
     await (await load()).installExtension(DRACULA);
     conversion.mark = ' better';
     expect((await load()).get(`${DRACULA}/dracula-theme`)!.vars['--bg']).toBe('#282a36 better');
@@ -207,13 +217,13 @@ describe('installing from the Marketplace', () => {
 
   it('installs the themes that convert, and rejects with the reason when none does', async () => {
     const store = await load();
-    packages.set('mixed.pack', { version: '1.0.0', vsix: extension({ Refused: 'refused', Broken: 'broken', Good: '#000000' }) });
+    packages.set('mixed.pack', { version: '1.0.0', vsix: extension({ Refused: REFUSED, Broken: BROKEN, Good: '#000000' }) });
     expect((await store.installExtension('mixed.pack')).map((t) => t.name)).toEqual(['Good']);
     expect(await readdir(dir)).toEqual(['mixed.pack~good.json']);
     // installed again with none that converts: what was there stays
-    packages.set('mixed.pack', { version: '2.0.0', vsix: extension({ Refused: 'refused' }) });
+    packages.set('mixed.pack', { version: '2.0.0', vsix: extension({ Refused: REFUSED }) });
     await expect(store.installExtension('mixed.pack')).rejects.toThrow('The theme’s background is not a colour.');
-    packages.set('mixed.pack', { version: '2.0.0', vsix: extension({ Broken: 'broken' }) });
+    packages.set('mixed.pack', { version: '2.0.0', vsix: extension({ Broken: BROKEN }) });
     await expect(store.installExtension('mixed.pack')).rejects.toThrow('TeXforge could not convert the theme Broken.');
     expect(ids(store)).toEqual(['mixed.pack/good']);
   });
@@ -279,8 +289,8 @@ describe('removing and loading', () => {
       'mine.json': JSON.stringify({ colors: { 'editor.background': '#000000' } }),
       // a saved theme under another name
       'copy.json': good,
-      // one the conversion refuses
-      'file~refused.json': JSON.stringify({ texforgeTheme: 1, id: 'file/refused', name: 'R', source: 'r.json', theme: { colors: { 'editor.background': 'refused' } } }),
+      // one without its kind
+      'file~kindless.json': JSON.stringify({ texforgeTheme: 1, id: 'file/kindless', name: 'K', source: 'k.json', theme: { colors: {} } }),
     };
     for (const [name, content] of Object.entries(damaged)) await writeFile(path.join(dir, name), content);
     await mkdir(path.join(dir, 'file~folder.json'));
@@ -290,14 +300,175 @@ describe('removing and loading', () => {
     expect(ids(store)).toEqual([`${DRACULA}/dracula-theme`, `${DRACULA}/dracula-theme-soft`]);
     expect(warnings).toHaveLength(6);
     expect(warnings.every((w) => w.includes('was skipped'))).toBe(true);
-    for (const id of ['file/cut', 'file/null', 'file/refused']) await store.remove(id);
+    for (const id of ['file/cut', 'file/null', 'file/kindless']) await store.remove(id);
     for (const [name, content] of Object.entries(damaged)) expect(await readFile(path.join(dir, name), 'utf8'), name).toBe(content);
+  });
+
+  it('gives TeXforge’s own colours for a theme that cannot be converted when asked for', async () => {
+    await mkdir(dir, { recursive: true });
+    const refused = { texforgeTheme: 1, id: 'file/refused', name: 'R', kind: 'dark', source: 'r.json', path: '/r.json', theme: { colors: { 'editor.background': REFUSED } } };
+    await writeFile(path.join(dir, 'file~refused.json'), JSON.stringify(refused));
+    const store = await load();
+    expect(ids(store)).toEqual(['file/refused']);
+    expect(store.get('file/refused')).toBeNull();
+    expect(warnings.join()).toContain('file~refused.json');
+  });
+
+  it('converts nothing at a start but the theme asked for', async () => {
+    await (await load()).installExtension(DRACULA);
+    conversion.calls = 0;
+    const store = await load();
+    expect(store.list().map((t) => [t.name, t.kind])).toEqual([['Dracula Theme', 'dark'], ['Dracula Theme Soft', 'dark']]);
+    expect(conversion.calls).toBe(0);
+    expect(store.get(`${DRACULA}/dracula-theme-soft`)!.background).toBe('#343746');
+    store.get(`${DRACULA}/dracula-theme-soft`);
+    expect(conversion.calls).toBe(1);
   });
 
   it('starts empty, and makes no folder, when there is none', async () => {
     expect((await load()).list()).toEqual([]);
     await expect(readdir(dir)).rejects.toThrow(/ENOENT/);
     expect(warnings).toEqual([]);
+  });
+});
+
+describe('a package cannot take much room or time', () => {
+  const colours = { colors: { 'editor.background': '#000000' } };
+  /** A theme file of `json`, as large as `size` with blanks. */
+  const padded = (json: unknown, size: number): string => JSON.stringify(json).padEnd(size, ' ');
+  const storedBytes = async (): Promise<number> => {
+    let total = 0;
+    for (const name of await readdir(dir)) total += (await stat(path.join(dir, name))).size;
+    return total;
+  };
+  const stored = async (name: string): Promise<{ theme: Record<string, unknown> }> => JSON.parse(await readFile(path.join(dir, name), 'utf8')) as { theme: Record<string, unknown> };
+
+  it('limits every text it takes from a package', async () => {
+    const long = 'x'.repeat(100_000);
+    const vsix = zip({
+      'package.json': JSON.stringify({ publisher: 'long', name: 'pack', version: long, displayName: long, contributes: { themes: [1, 2, 3].map(() => ({ label: long, uiTheme: long, path: './t.json' })) } }),
+      't.json': JSON.stringify({ ...colours, name: long, type: long }),
+    });
+    const installed = await (await load()).installFile(await put('long.vsix', vsix));
+    expect(installed).toHaveLength(3);
+    for (const theme of installed) {
+      expect(theme.name.length).toBeLessThanOrEqual(100);
+      expect(theme.source.length).toBeLessThanOrEqual('long.pack '.length + 64);
+    }
+    expect(await storedBytes()).toBeLessThan(5_000);
+    // a theme file of its own: its name, or the file’s
+    const named = await (await load()).installFile(await put('mine.json', JSON.stringify({ ...colours, name: long })));
+    expect(named[0]!.name).toBe('x'.repeat(100));
+  });
+
+  it('reads no more than 16 MB of themes from one package, a file named twice counted twice', async () => {
+    const vsix = zip({
+      'package.json': JSON.stringify({ publisher: 'big', name: 'pack', contributes: { themes: Array.from({ length: 10 }, (_, i) => ({ label: `T${i + 1}`, path: './t.json' })) } }),
+      't.json': padded(colours, 1_900_000),
+    });
+    expect((await readVsix(vsix)).themes.map((t) => t.label)).toEqual(['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8']);
+  });
+
+  it('keeps of a theme only what the conversion reads', async () => {
+    const theme = {
+      name: 'T',
+      semanticTokenColors: { class: '#ffffff' },
+      colors: { 'editor.background': '#000000', unset: null, odd: 'red' },
+      tokenColors: [
+        {},
+        { settings: {} },
+        { scope: 'comment', settings: {} },
+        { name: 'Comments', scope: 'comment', settings: { foreground: '#111111', other: 1 } },
+        { scope: '', settings: { foreground: '#222222' } },
+        { settings: { background: '#333333' } },
+        { scope: 'a, b,', settings: { fontStyle: '' } },
+        { scope: ['c d'], settings: { foreground: 'red', fontStyle: 'bold' } },
+        { scope: [], settings: { foreground: '#444444' } },
+      ],
+    };
+    await (await load()).installFile(await put('t.json', JSON.stringify(theme)));
+    expect((await stored('file~t.json')).theme).toEqual({
+      name: 'T',
+      colors: { 'editor.background': '#000000', unset: '', odd: '' },
+      tokenColors: [
+        { settings: { foreground: '#222222', background: '#333333' } },
+        { scope: 'comment', settings: { foreground: '#111111' } },
+        { scope: 'a,b', settings: { fontStyle: '' } },
+        { scope: 'c d', settings: { fontStyle: 'bold' } },
+      ],
+    });
+  });
+
+  it('reads at most 5000 selectors of one scope text and 20 000 of one theme', async () => {
+    const scope = Array.from({ length: 6000 }, (_, i) => `s${i}`).join(',');
+    const rule = { scope, settings: { foreground: '#111111' } };
+    await (await load()).installFile(await put('many.json', JSON.stringify({ ...colours, tokenColors: [rule, rule, rule, rule, rule] })));
+    const rules = (await stored('file~many.json')).theme['tokenColors'] as Array<{ scope: string }>;
+    expect(rules.map((r) => r.scope.split(',').length)).toEqual([5000, 5000, 5000, 5000]);
+  });
+
+  it('keeps a limit on the colours of a theme', async () => {
+    const colors = Object.fromEntries(Array.from({ length: 10_500 }, (_, i) => [`k${i}`, '#000000']));
+    await (await load()).installFile(await put('colourful.json', JSON.stringify({ colors })));
+    expect(Object.keys((await stored('file~colourful.json')).theme['colors'] as object)).toHaveLength(10_000);
+  });
+
+  it('refuses an entry that is packed far larger than it unpacks', async () => {
+    // empty blocks of deflate before the content: a few MB to work through for a few bytes
+    const blocks = Buffer.alloc(5 * Math.ceil((4 * 1024 * 1024 + 64 * 1024) / 5));
+    for (let at = 0; at < blocks.length; at += 5) blocks.writeUInt32LE(0xffff0000, at + 1);
+    const vsix = zip(
+      { 'package.json': JSON.stringify({ publisher: 'slow', name: 'pack', contributes: { themes: [{ label: 'T', path: 't.json' }] } }), 't.json': JSON.stringify(colours) },
+      (content) => (content.includes('contributes') ? deflateRawSync(content) : Buffer.concat([blocks, deflateRawSync(content)])),
+    );
+    await expect(readVsix(vsix)).rejects.toThrow(/t\.json .* is larger than TeXforge reads/);
+  });
+
+  it('follows a chain of 40 files and no longer one', async () => {
+    const chain = (length: number) => (file: string): string => {
+      const n = Number(/\d+/.exec(file)![0]);
+      return JSON.stringify(n < length ? { include: `./${n + 1}.json` } : colours);
+    };
+    await expect(readThemeWithIncludes('1.json', chain(40))).resolves.toEqual({ colors: colours.colors });
+    await expect(readThemeWithIncludes('1.json', chain(41))).rejects.toThrow(/more files than TeXforge follows/);
+    await expect(readThemeWithIncludes('1.json', () => JSON.stringify({ include: `./${'a/'.repeat(600)}t.json` }))).rejects.toThrow(/too long/);
+  });
+
+  it('takes the first 500 themes of a package', async () => {
+    const many = Array.from({ length: 501 }, (_, i) => ({ label: `T${i}`, path: './t.json' }));
+    const vsix = zip({ 'package.json': JSON.stringify({ publisher: 'many', name: 'pack', contributes: { themes: many } }), 't.json': JSON.stringify(colours) });
+    const themes = (await readVsix(vsix)).themes;
+    expect(themes).toHaveLength(500);
+    expect(themes.at(-1)!.label).toBe('T499');
+  });
+
+  it('gives way to other work between two themes', async () => {
+    let ran = false;
+    setImmediate(() => (ran = true));
+    await readVsix(dracula());
+    expect(ran).toBe(true);
+  });
+
+  it('converts at an install only the first theme that converts', async () => {
+    packages.set('mixed.pack', { version: '1.0.0', vsix: extension({ Refused: REFUSED, Good: '#000000', Also: '#000001', Broken: BROKEN }) });
+    const installed = await (await load()).installExtension('mixed.pack');
+    expect(installed.map((t) => t.name)).toEqual(['Good', 'Also', 'Broken']);
+    expect(conversion.calls).toBe(2);
+  });
+
+  it('makes IDs that the settings take, the longest too', async () => {
+    const id = `${'p'.repeat(69)}.${'e'.repeat(70)}`;
+    packages.set(id, { version: '1.0.0', vsix: extension({ [`${'L'.repeat(99)}a`]: '#000000', [`${'L'.repeat(99)}b`]: '#000001' }, { publisher: 'p'.repeat(69), name: 'e'.repeat(70), version: '1.0.0' }) });
+    const store = await load();
+    const installed = await store.installExtension(id);
+    expect(installed).toHaveLength(2);
+    for (const theme of installed) {
+      expect(theme.id.length).toBeLessThanOrEqual(200);
+      expect(sanitizeUserSettings({ ui: { colorTheme: theme.id } }).problems).toEqual([]);
+    }
+    // one character more, and the extension is not installed at all
+    packages.set(`${id}e`, { version: '1.0.0', vsix: dracula() });
+    await expect(store.installExtension(`${id}e`)).rejects.toThrow(/not an extension ID/);
   });
 });
 
@@ -333,6 +504,31 @@ describe('installing from a file', () => {
       ['file/same', 'dark', 'first.json'],
       ['file/same-2', 'light', 'second.json'],
     ]);
+  });
+
+  it('keeps two files of one name in two folders, and replaces only a file’s own theme', async () => {
+    const store = await load();
+    const first = await put('a/theme.json', theme({ name: 'Same' }));
+    const second = await put('b/theme.json', theme({ name: 'Same' }));
+    await store.installFile(first);
+    await store.installFile(second);
+    expect(store.list().map((t) => [t.id, t.source])).toEqual([['file/same', 'theme.json'], ['file/same-2', 'theme.json']]);
+    await store.remove('file/same');
+    await writeFile(second, theme({ name: 'Same', type: 'light' }));
+    await store.installFile(second);
+    expect(store.list().map((t) => [t.id, t.kind])).toEqual([['file/same-2', 'light']]);
+    // after a restart too, and under a new name
+    await writeFile(second, theme({ name: 'Renamed' }));
+    await (await load()).installFile(second);
+    expect((await load()).list().map((t) => [t.id, t.name])).toEqual([['file/same-2', 'Renamed']]);
+  });
+
+  it('keeps apart two files of one theme name that are installed at once', async () => {
+    const store = await load();
+    const files = [await put('a/one.json', theme({ name: 'Same' })), await put('b/two.json', theme({ name: 'Same' }))];
+    await Promise.all(files.map((file) => store.installFile(file)));
+    expect(ids(store)).toEqual(['file/same', 'file/same-2']);
+    expect(ids(await load())).toEqual(['file/same', 'file/same-2']);
   });
 
   it('installs a .vsix file as the extension it says it is', async () => {

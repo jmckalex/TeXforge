@@ -14,6 +14,9 @@
  *   remove       removing the theme in use brings back TeXforge's own colours, in every window
  *   restart      the theme is still in use; a damaged file in the themes folder does not stop the
  *                start
+ *   the part     the keyboard after Use and Remove, Escape, the button of the theme in use, a long
+ *                name, and a redraw that neither says anything again nor scrolls
+ *   elsewhere    a .bib file and the Snippets page in a theme; a light theme with a dark side bar
  *
  *   npm run e2e:themes -w @texforge/app
  *
@@ -44,7 +47,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { crc32, deflateRawSync } from 'node:zlib';
 
 import type { EditorProbe } from '@texforge/editor';
-import type { Page } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 import { DOC_PACKAGE, makeDocTree } from './fake-docs.ts';
 import { App, REPO, sleep, waitUntil } from './harness.ts';
 
@@ -85,6 +88,11 @@ async function openProject(a: App, folder: string, file: string): Promise<void> 
   await a.clickMenu('open-folder');
   await waitUntil(`${file} in the editor`, async () => (await probe(a.page, (ed) => ed.file()).catch(() => null)) === file, 60_000);
 }
+
+const resizeWindow = (a: App, file: string, width: number, height: number): Promise<void> =>
+  a.app.evaluate(({ BrowserWindow }, [f, w, h]) => {
+    for (const win of BrowserWindow.getAllWindows()) if (new URL(win.webContents.getURL()).pathname === `/${f as string}`) win.setContentSize(w as number, h as number);
+  }, [file, width, height] as const);
 
 // ---------------------------------------------------------------- the pictures
 
@@ -228,10 +236,7 @@ async function takePictures(t: TestContext): Promise<void> {
     await settled();
   };
 
-  const resize = (file: string, width: number, height: number): Promise<void> =>
-    a.app.evaluate(({ BrowserWindow }, [f, w, h]) => {
-      for (const win of BrowserWindow.getAllWindows()) if (new URL(win.webContents.getURL()).pathname === `/${f as string}`) win.setContentSize(w as number, h as number);
-    }, [file, width, height] as const);
+  const resize = (file: string, width: number, height: number): Promise<void> => resizeWindow(a, file, width, height);
 
   await follow(a.page);
   await resize(pageName(a.page), 1280, 800);
@@ -489,6 +494,13 @@ async function takePictures(t: TestContext): Promise<void> {
   await sleep(800);
   await shoot('bib-file');
 
+  // the Snippets page, on the first of its files
+  await a.clickMenu('cmd:scripts.edit');
+  await a.page.getByTestId('snippets-box').waitFor();
+  await blur(a.page);
+  await shoot('snippets');
+  await a.page.getByTestId('snippets-close').click();
+
   t.diagnostic(`${taken.length} pictures in ${out}: ${taken.join(' ')}`);
   const base = process.env.TEXFORGE_THEME_PICTURES_BASE;
   if (base) for (const name of taken) await compare(a, path.resolve(base), name, t);
@@ -507,15 +519,23 @@ interface TestTheme {
   text: string;
   comment: string;
   command: string;
+  /** More of VS Code's colours than the editor's two. */
+  colors?: Record<string, string>;
 }
 
 // made-up themes, their colours unlike TeXforge's own
 const NIGHT: TestTheme = { label: 'Test Night', uiTheme: 'vs-dark', background: '#102030', text: '#e0e4f0', comment: '#8899aa', command: '#66ddff' };
 const DAY: TestTheme = { label: 'Test Day', uiTheme: 'vs', background: '#fdf6e3', text: '#334455', comment: '#887766', command: '#226688' };
 const PLUM: TestTheme = { label: 'Test Plum', uiTheme: 'vs-dark', background: '#2a1030', text: '#f0e0f4', comment: '#aa88bb', command: '#ffaa66' };
+// a light editor beside a dark side bar; its accent reads on the editor, and on the side bar only made lighter
+const SIDE: TestTheme = { label: 'Test Side', uiTheme: 'vs', background: '#ffffff', text: '#1f2328', comment: '#6e7781', command: '#0550ae', colors: { 'sideBar.background': '#1b1f27', 'button.background': '#0969da' } };
 const NIGHT_ID = 'texforge-test.pair/test-night';
 const DAY_ID = 'texforge-test.pair/test-day';
 const PLUM_ID = 'texforge-test.plum/test-plum';
+const SIDE_ID = 'texforge-test.side/test-side';
+// a name without a space to break it at, as long as a label may be
+const LONG = `Test${'Long'.repeat(24)}`;
+const LONG_ID = `file/${LONG.toLowerCase().slice(0, 48)}`;
 
 /** The .vsix (a ZIP file) of an extension `texforge-test.<name>` with these colour themes. */
 function vsix(name: string, themes: TestTheme[]): Buffer {
@@ -524,7 +544,7 @@ function vsix(name: string, themes: TestTheme[]): Buffer {
     ['extension/package.json', manifest],
     ...themes.map((t, i): [string, unknown] => [`extension/themes/${i}.json`, {
       name: t.label,
-      colors: { 'editor.background': t.background, 'editor.foreground': t.text },
+      colors: { 'editor.background': t.background, 'editor.foreground': t.text, ...t.colors },
       tokenColors: [{ scope: 'comment', settings: { foreground: t.comment } }, { scope: 'support.function', settings: { foreground: t.command } }],
     }]),
   ];
@@ -561,6 +581,23 @@ function vsix(name: string, themes: TestTheme[]): Buffer {
 }
 
 const rgb = (hex: string): string => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
+/** WCAG's contrast of two colours as computed styles write them. */
+function contrast(one: string, two: string): number {
+  const luminance = (colour: string): number => {
+    const [r, g, b] = colour.match(/[\d.]+/g)!.slice(0, 3).map((v) => (Number(v) / 255 <= 0.04045 ? Number(v) / 255 / 12.92 : ((Number(v) / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const [lighter, darker] = [luminance(one), luminance(two)].sort((x, y) => y - x);
+  return (lighter! + 0.05) / (darker! + 0.05);
+}
+
+/** An editor's background and text colours, and the colour of the span that holds `word`. */
+const editorColours = (content: Locator, word = ''): Promise<{ background: string; text: string; word: string }> =>
+  content.evaluate((el, w) => {
+    const span = [...el.querySelectorAll('span')].find((s) => s.textContent === w);
+    return { background: getComputedStyle(el.closest('.cm-editor')!).backgroundColor, text: getComputedStyle(el).color, word: w === '' ? '' : span ? getComputedStyle(span).color : `no ${w}` };
+  }, word);
 
 describe('VS Code colour themes', { skip: PICTURES !== '' && 'taking pictures' }, () => {
   let tmp = '';
@@ -647,6 +684,7 @@ describe('VS Code colour themes', { skip: PICTURES !== '' && 'taking pictures' }
     project = path.join(tmp, 'paper');
     await mkdir(project);
     await writeFile(path.join(project, 'paper.tex'), '\\documentclass{article}\n\\begin{document}\n% a comment\n\\tableofcontents\nA few words.\n\\end{document}\n');
+    await writeFile(path.join(project, 'refs.bib'), BIB);
     await writeFile(path.join(tmp, 'pair.vsix'), vsix('pair', [NIGHT, DAY]));
     await start({ editor: { spellcheck: false }, ui: { theme: 'light' } });
     await openProject(a, project, 'paper.tex');
@@ -779,7 +817,7 @@ describe('VS Code colour themes', { skip: PICTURES !== '' && 'taking pictures' }
     await row.getByRole('button', { name: 'Install Test Plum Themes' }).click();
     await chosen(PLUM_ID);
     await inTheme(PLUM);
-    await waitUntil('the row says Installed', async () => (await row.getByRole('button').innerText()) === 'Installed', 5000);
+    await waitUntil('the row says In use', async () => (await row.getByRole('button').innerText()) === 'In use', 5000);
     await checked(`color-theme:${PLUM_ID}`);
     const query = 'POST https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery';
     assert.deepEqual(await a.app.evaluate(() => (globalThis as unknown as { __requests: string[] }).__requests), [query, query, `GET ${source}`]);
@@ -801,6 +839,151 @@ describe('VS Code colour themes', { skip: PICTURES !== '' && 'taking pictures' }
     assert.equal((await settingsJson()).ui.colorTheme, '');
     const now = await windowBackgrounds();
     assert.deepEqual(Object.fromEntries([...own.keys()].map((page) => [page, now.get(page)])), Object.fromEntries([...own].map(([page, was]) => [page, was.window])));
+  });
+
+  /** A row of the installed themes. */
+  const row = (s: Page, id: string): Locator => s.locator(`[data-theme-id="${id}"]`);
+  /** What has the keyboard: the button's key in the Themes part, or the field's test ID. */
+  const focused = (p: Page): Promise<string | null> =>
+    p.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['key'] ?? document.activeElement?.getAttribute('data-testid') ?? null);
+
+  test('the keyboard stays on Use and goes to the search field after Remove; Escape empties the search; a long name wraps', async () => {
+    const s = await themesSection();
+    await resizeWindow(a, 'settings.html', 640, 520);
+    await writeFile(path.join(tmp, 'long.json'), JSON.stringify({ name: LONG, type: 'dark', colors: { 'editor.background': PLUM.background, 'editor.foreground': PLUM.text } }));
+    await s.evaluate(() => {
+      const w = window as unknown as { __said: string[] };
+      const report = document.querySelector('[data-testid="theme-report"]')!;
+      w.__said = [];
+      new MutationObserver(() => w.__said.push(report.textContent ?? '')).observe(report, { childList: true, characterData: true, subtree: true });
+    });
+    // the dialog cancelled: nothing was installed, and nothing was said to be
+    await a.path('open-file', null);
+    await s.getByTestId('theme-install-file').click();
+    await sleep(500);
+    await a.path('open-file', path.join(tmp, 'long.json'));
+    await s.getByTestId('theme-install-file').click();
+    await chosen(LONG_ID);
+    await becomes('what was said', () => s.evaluate(() => (window as unknown as { __said: string[] }).__said), ['', 'Installing from file…', `Installed “${LONG}”.`]);
+
+    // the name wraps, and ends where the buttons begin
+    await row(s, LONG_ID).waitFor();
+    const fit = await row(s, LONG_ID).evaluate((el) => {
+      const label = el.querySelector('.label')!;
+      return { lines: label.getClientRects().length, right: label.getBoundingClientRect().right, buttons: el.querySelector('.control')!.getBoundingClientRect().left };
+    });
+    assert.ok(fit.lines > 1 && fit.right <= fit.buttons, JSON.stringify(fit));
+
+    const use = row(s, DAY_ID).getByRole('button', { name: 'Use Test Day' });
+    await use.focus();
+    await s.keyboard.press('Enter');
+    await chosen(DAY_ID);
+    await waitUntil('in use', async () => /In use/.test(await row(s, DAY_ID).innerText()), 5000);
+    await becomes('the keyboard on the same button', () => focused(s), `use:${DAY_ID}`);
+    assert.equal(await use.getAttribute('aria-disabled'), 'true');
+
+    await row(s, LONG_ID).getByRole('button', { name: `Remove ${LONG}` }).focus();
+    await s.keyboard.press('Enter');
+    await waitUntil('said', async () => (await s.getByTestId('theme-report').innerText()) === `Removed “${LONG}”.`, 5000);
+    await becomes('the keyboard in the search field', () => focused(s), 'theme-search');
+
+    const search = s.getByTestId('theme-search');
+    const listed = (): Promise<number> => s.getByTestId('themes-installed').locator('[data-theme-id]').count();
+    await search.fill('night');
+    await becomes('TeXforge’s own and the one that matches', listed, 2);
+    await search.press('Escape');
+    await becomes('the field emptied', () => search.inputValue(), '');
+    await becomes('all listed', listed, 3);
+    await search.press('Escape');
+    assert.equal(pagesAt(a, 'settings.html').length, 1, 'the window stays');
+    assert.equal(await focused(s), 'theme-search');
+  });
+
+  test('the one in use offers nothing and says so; a redraw says nothing twice and scrolls nowhere', async () => {
+    const extension = (name: string, displayName: string): unknown => ({
+      extensionName: name,
+      displayName,
+      publisher: { publisherName: 'texforge-test', displayName: 'Test Publisher' },
+      tags: ['color-theme'],
+      versions: [{ version: '1.0.0' }],
+    });
+    const gallery = JSON.stringify({ results: [{ extensions: [extension('pair', 'Test Pair'), extension('plum', 'Test Plum Themes')] }] });
+    await a.app.evaluate((_e, answer) => {
+      const g = globalThis as unknown as Record<string, unknown> & { __requests: string[] };
+      g.__requests = [];
+      g.texforgeMarketplaceSeam = (url: string, _headers: unknown, body: string | null) => (g.__requests.push(`${body === null ? 'GET' : 'POST'} ${url}`), { status: 200, body: answer });
+    }, gallery);
+    const s = await themesSection();
+    await s.getByTestId('theme-search').fill('test');
+    await s.getByTestId('theme-search').press('Enter');
+    await becomes('how many', () => s.getByTestId('theme-search-status').innerText(), '2 themes found.');
+
+    // DAY, one of the pair's, is in use
+    const pair = s.locator('[data-testid="themes-found"] [data-extension="texforge-test.pair"]').getByRole('button');
+    const offer = async (): Promise<Array<string | null>> => [await pair.innerText(), await pair.getAttribute('aria-disabled')];
+    await becomes('the button of the one in use', offer, ['In use', 'true']);
+    await pair.click({ force: true });
+    await pair.focus();
+    await s.locator('main').evaluate((main) => (main.scrollTop = 0));
+    await s.evaluate(() => {
+      const w = window as unknown as { __written: number };
+      w.__written = 0;
+      for (const id of ['theme-report', 'theme-search-status']) {
+        new MutationObserver((changes) => (w.__written += changes.length)).observe(document.querySelector(`[data-testid="${id}"]`)!, { childList: true, characterData: true, subtree: true });
+      }
+    });
+    await a.clickMenu(`color-theme:${NIGHT_ID}`); // the list is drawn again, from outside the window
+    await waitUntil('NIGHT in use', async () => /In use/.test(await row(s, NIGHT_ID).innerText()), 5000);
+    await sleep(500);
+    assert.deepEqual(
+      await s.evaluate(() => ({ written: (window as unknown as { __written: number }).__written, scrolled: document.querySelector('main')!.scrollTop })),
+      { written: 0, scrolled: 0 },
+    );
+    assert.equal(await focused(s), 'install:texforge-test.pair');
+
+    await a.clickMenu('theme-light');
+    await becomes('offered again', offer, ['Installed', null]);
+    const query = 'POST https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery';
+    assert.deepEqual(await a.app.evaluate(() => (globalThis as unknown as { __requests: string[] }).__requests), [query], 'the button that was off asked for nothing');
+    await s.getByTestId('theme-search').fill('');
+  });
+
+  test('a .bib file and the Snippets page are in the theme', async () => {
+    await a.clickMenu(`color-theme:${NIGHT_ID}`);
+    await chosen(NIGHT_ID);
+    await inTheme(NIGHT);
+    const file = async (name: string): Promise<void> => {
+      await a.page.locator(`[data-testid="file-entry"][data-path="${name}"]`).click();
+      await waitUntil(`${name} in the editor`, async () => (await probe(a.page, (ed) => ed.file())) === name, 30_000);
+    };
+    const colours = { background: rgb(NIGHT.background), text: rgb(NIGHT.text) };
+    await file('refs.bib');
+    await becomes('refs.bib, a field’s name as the theme’s support.function', () => editorColours(a.page.getByTestId('editor-text'), 'author'), { ...colours, word: rgb(NIGHT.command) });
+
+    await a.clickMenu('cmd:scripts.edit');
+    const box = a.page.getByTestId('snippets-box');
+    await box.waitFor();
+    await becomes('the Snippets page', () => box.evaluate((el) => getComputedStyle(el).backgroundColor), rgb(NIGHT.background));
+    await becomes('its editor', () => editorColours(a.page.getByTestId('snippets-text')), { ...colours, word: '' });
+    await a.page.getByTestId('snippets-close').click();
+    await file('paper.tex');
+  });
+
+  test('a light theme with a dark side bar: what stands on the side bar reads there', async () => {
+    const s = await themesSection();
+    await writeFile(path.join(tmp, 'side.vsix'), vsix('side', [SIDE]));
+    await a.path('open-file', path.join(tmp, 'side.vsix'));
+    await s.getByTestId('theme-install-file').click();
+    await chosen(SIDE_ID);
+    await inTheme(SIDE);
+    const colours = (el: Element): { on: string; text: string } => ({ on: getComputedStyle(el.closest('.sidebar, .side')!).backgroundColor, text: getComputedStyle(el).color });
+    const sidebar = await a.page.getByTestId('sidebar').evaluate(colours);
+    // the help's current topic is written in the accent
+    const topic = await pagesAt(a, 'help.html')[0]!.locator('.contents li.current > a.topic-link').first().evaluate(colours);
+    for (const [what, seen] of [['the side bar’s text', sidebar], ['the current help topic', topic]] as const) {
+      assert.equal(seen.on, rgb(SIDE.colors!['sideBar.background']!), what);
+      assert.ok(contrast(seen.text, seen.on) >= 4.5, `${what}: ${seen.text} on ${seen.on}`);
+    }
   });
 
   test('after a restart the theme is still in use; a damaged file in the themes folder does not stop the start', async () => {

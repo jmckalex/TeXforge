@@ -7,6 +7,7 @@ import type { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMarketplace } from '../src/main/themes/marketplace.ts';
+import { NO_DICTIONARY_BASE } from '../src/main/assist/spelling.ts';
 import {
   MARKETPLACE_QUERY_URL,
   extensionIdValid,
@@ -26,6 +27,8 @@ const electron = vi.hoisted(() => ({
   partitions: [] as Array<{ name: string; options: unknown }>,
   requests: [] as unknown[],
   agents: [] as string[],
+  spelling: [] as unknown[],
+  filter: null as { urls: string[] } | null,
   lock: null as unknown,
   answer: null as ((request: never) => void) | null,
 }));
@@ -39,8 +42,15 @@ vi.mock('electron', async () => {
         return {
           setPermissionRequestHandler: () => undefined,
           setPermissionCheckHandler: () => undefined,
+          setSpellCheckerEnabled: (on: boolean) => electron.spelling.push(['on', on]),
+          setSpellCheckerDictionaryDownloadURL: (url: string) => electron.spelling.push(['dictionaries', url]),
           setUserAgent: (agent: string, languages: string) => electron.agents.push(`${agent} | ${languages}`),
-          webRequest: { onBeforeRequest: (_filter: unknown, lock: unknown) => (electron.lock = lock) },
+          webRequest: {
+            onBeforeRequest: (filter: { urls: string[] }, lock: unknown) => {
+              electron.filter = filter;
+              electron.lock = lock;
+            },
+          },
         };
       },
     },
@@ -80,6 +90,8 @@ afterEach(() => {
   electron.partitions.length = 0;
   electron.requests.length = 0;
   electron.agents.length = 0;
+  electron.spelling.length = 0;
+  electron.filter = null;
   electron.lock = null;
   electron.answer = null;
   vi.useRealTimers();
@@ -103,8 +115,8 @@ function gallery(extensions: Record<string, unknown>[]): string {
   return JSON.stringify({ results: [{ extensions }] });
 }
 
-const withPackage = (source = ASSET): string => gallery([galleryExtension({
-  versions: [{ version: '2.25.1', files: [{ assetType: 'Microsoft.VisualStudio.Services.VSIXPackage', source }] }],
+const withPackage = (source = ASSET, number = '2.25.1'): string => gallery([galleryExtension({
+  versions: [{ version: number, files: [{ assetType: 'Microsoft.VisualStudio.Services.VSIXPackage', source }] }],
 })]);
 
 type Query = { filters: Array<{ criteria: Array<{ filterType: number; value: string }>; sortBy: number }>; flags: number };
@@ -291,12 +303,53 @@ describe('headless Marketplace client', () => {
     await expect(headless().download('../etc')).rejects.toThrow(/not an extension ID/);
     expect(calls).toBe(0);
     await expect(headless().download('a.b')).rejects.toThrow(/has no extension called a\.b/);
-    answer(gallery([galleryExtension()]));
+    const ab = { publisher: { publisherName: 'a' }, extensionName: 'b' };
+    answer(gallery([galleryExtension(ab)]));
     await expect(headless().download('a.b')).rejects.toThrow(/offers no package/);
-    answer(withPackage('https://example.com/package.vsix'));
+    answer(gallery([galleryExtension({ ...ab, versions: [{ version: '1.0.0', files: [{ assetType: 'Microsoft.VisualStudio.Services.VSIXPackage', source: 'https://example.com/package.vsix' }] }] })]));
     calls = 0;
     await expect(headless().download('a.b')).rejects.toThrow(/does not contact \(example\.com\)/);
     expect(calls).toBe(1);
+  });
+
+  it('installs nothing when the answer is another extension than the one asked for', async () => {
+    let calls = 0;
+    hooks.texforgeMarketplaceSeam = () => {
+      calls++;
+      return { status: 200, body: withPackage() };
+    };
+    await expect(headless().download('a.b')).rejects.toThrow('The VS Code Marketplace answered with another extension (dracula-theme.theme-dracula) than a.b, so TeXforge installed nothing.');
+    expect(calls).toBe(1);
+    // case is not a difference
+    await expect(headless().download('Dracula-Theme.THEME-dracula')).resolves.toMatchObject({ version: '2.25.1' });
+  });
+
+  it('limits every text it takes from the gallery’s answer', async () => {
+    const long = 'x'.repeat(100_000);
+    hooks.texforgeMarketplaceSeam = () => ({
+      status: 200,
+      body: gallery([galleryExtension({ publisher: { publisherName: 'dracula-theme', displayName: long }, displayName: long, shortDescription: long, versions: [{ version: long, files: [] }] })]),
+    });
+    const [found] = await headless().search('dracula');
+    expect([found!.name.length, found!.publisher.length, found!.description.length, found!.version.length]).toEqual([100, 100, 300, 64]);
+    hooks.texforgeMarketplaceSeam = (url) => (url === MARKETPLACE_QUERY_URL ? { status: 200, body: withPackage(ASSET, long) } : { status: 200, body: 'PK' });
+    await expect(headless().download('dracula-theme.theme-dracula')).resolves.toMatchObject({ version: 'x'.repeat(64) });
+  });
+
+  it('takes the package for every platform over one for a single platform', async () => {
+    const version = (number: string, source: string, targetPlatform?: string): Record<string, unknown> => ({
+      version: number,
+      ...(targetPlatform ? { targetPlatform } : {}),
+      files: [{ assetType: 'Microsoft.VisualStudio.Services.VSIXPackage', source }],
+    });
+    const asked: string[] = [];
+    hooks.texforgeMarketplaceSeam = (url) => {
+      asked.push(url);
+      if (url !== MARKETPLACE_QUERY_URL) return { status: 200, body: 'PK' };
+      return { status: 200, body: gallery([galleryExtension({ versions: [version('3.0.0', `${ASSET}?linux`, 'linux-x64'), version('2.25.1', ASSET)] })]) };
+    };
+    await expect(headless().download('dracula-theme.theme-dracula')).resolves.toMatchObject({ version: '2.25.1' });
+    expect(asked.at(-1)).toBe(ASSET);
   });
 });
 
@@ -335,8 +388,10 @@ describe('Marketplace client over Electron’s net', () => {
     expect(request!.headers['User-Agent']).toBe('TeXforge/1.2.3');
     expect((JSON.parse(request!.body!) as Query).filters[0]!.criteria).toContainEqual({ filterType: 10, value: 'dracula' });
     const cancelled = (url: string, method: string): boolean => {
+      // Electron asks the lock about the addresses its filter covers, and lets the others pass
+      const covered = electron.filter!.urls.some((pattern) => pattern === '<all_urls>' || new RegExp(`^${pattern.split('*').map((part) => part.replace(/[\\^$.|?+()[\]{}]/g, '\\$&')).join('.*')}$`).test(url));
       let cancel = false;
-      (electron.lock as Lock)({ url, method }, (a) => (cancel = a.cancel));
+      if (covered) (electron.lock as Lock)({ url, method }, (a) => (cancel = a.cancel));
       return cancel;
     };
     expect(cancelled(MARKETPLACE_QUERY_URL, 'POST')).toBe(false);
@@ -375,6 +430,36 @@ describe('Marketplace client over Electron’s net', () => {
     answer((request) => respond(request, Buffer.alloc(4 * 1024 * 1024 + 1)));
     await expect(real().search('dracula')).rejects.toThrow(/more than the 4 MB/);
     expect(requests().every((r) => r.aborted)).toBe(true);
+  });
+
+  it('lets its session ask for no spelling dictionary', async () => {
+    answer((request) => respond(request, gallery([])));
+    await createMarketplace({ version: '1.2.3', headless: false, platform: 'linux' }).search('');
+    expect(electron.spelling).toEqual([['dictionaries', NO_DICTIONARY_BASE], ['on', false]]);
+    electron.spelling.length = 0;
+    // macOS checks spelling itself, without dictionaries of Chromium's
+    await createMarketplace({ version: '1.2.3', headless: false, platform: 'darwin' }).search('');
+    expect(electron.spelling).toEqual([['on', false]]);
+  });
+
+  it('cuts off a package over 40 MB while it arrives', async () => {
+    const piece = Buffer.alloc(8 * 1024 * 1024);
+    let arrived = 0;
+    answer((request, index) => {
+      if (index === 0) return respond(request, withPackage());
+      void import('node:events').then(({ EventEmitter }) => {
+        const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
+        request.emit('response', response);
+        while (!request.aborted && arrived < 10) {
+          arrived++;
+          response.emit('data', piece);
+        }
+        response.emit('end');
+      });
+    });
+    // (a word for the answer: a failure would otherwise print the package)
+    await expect(real().download('dracula-theme.theme-dracula').then(() => 'downloaded')).rejects.toThrow(/more than the 40 MB/);
+    expect(arrived).toBe(6);
   });
 
   it('reports no connection, and gives up after 20 seconds', async () => {

@@ -40,7 +40,7 @@ export interface FoundRow {
   extensionId: string;
   name: string;
   detail: string;
-  action: 'install' | 'installing' | 'installed';
+  action: 'install' | 'installing' | 'installed' | 'in-use';
 }
 
 export interface ThemesView {
@@ -56,7 +56,7 @@ export interface ThemesView {
   market: { message: string | null; error: boolean; found: FoundRow[] } | null;
   /** What came of the last thing done, in words. */
   report: { text: string; error: boolean } | null;
-  /** The install under way: 'file', or an extension's ID. */
+  /** The install under way: 'choosing' a file, 'file', or an extension's ID. */
   busy: string | null;
 }
 
@@ -130,8 +130,16 @@ export class ThemesModel {
     await this.#install(extensionId, `Installing “${name}”…`, () => this.#api.installTheme(extensionId));
   }
 
+  /** Main's dialog is open ('choosing') until it says that a file was chosen (`fileChosen`). */
   async installFile(): Promise<void> {
-    await this.#install('file', 'Installing from file…', () => this.#api.installThemeFile());
+    await this.#install('choosing', null, () => this.#api.installThemeFile());
+  }
+
+  fileChosen(): void {
+    if (this.#busy !== 'choosing') return;
+    this.#busy = 'file';
+    this.#report = { text: 'Installing from file…', error: false };
+    this.#changed();
   }
 
   async use(id: string): Promise<void> {
@@ -164,16 +172,25 @@ export class ThemesModel {
     if (!search) return null;
     if (search.status === 'loading') return { message: 'Searching the Marketplace…', error: false, found: [] };
     if (search.status === 'failed') return { message: search.message, error: true, found: [] };
+    const count = search.found.length;
     return {
-      message: search.found.length === 0 ? 'No matching themes.' : null,
+      message: count === 0 ? 'No matching themes.' : `${count} ${count === 1 ? 'theme' : 'themes'} found.`,
       error: false,
       found: search.found.map((f) => ({
         extensionId: f.extensionId,
         name: f.name,
         detail: [f.publisher, installsText(f.installs)].filter(Boolean).join(' · '),
-        action: this.#busy === f.extensionId ? 'installing' : this.#themesOf(f.extensionId).length > 0 ? 'installed' : 'install',
+        action: this.#action(f.extensionId),
       })),
     };
+  }
+
+  /** What an extension found offers: nothing is left to do for the one whose theme is in use. */
+  #action(extensionId: string): FoundRow['action'] {
+    if (this.#busy === extensionId) return 'installing';
+    const own = this.#themesOf(extensionId);
+    if (own.length === 0) return 'install';
+    return own.some((t) => t.id === this.#state.inUse) ? 'in-use' : 'installed';
   }
 
   /** The installed themes of a Marketplace extension: their IDs begin with its ID, in lower case. */
@@ -210,10 +227,10 @@ export class ThemesModel {
     this.#changed();
   }
 
-  async #install(what: string, progress: string, ask: () => Promise<ThemeResult>): Promise<void> {
+  async #install(what: string, progress: string | null, ask: () => Promise<ThemeResult>): Promise<void> {
     if (this.#busy !== null) return;
     this.#busy = what;
-    this.#report = { text: progress, error: false };
+    this.#report = progress === null ? null : { text: progress, error: false };
     this.#changed();
     const result = await this.#answer(ask, 'Could not install that theme.');
     this.#busy = null;

@@ -371,6 +371,13 @@ footer {
   font-weight: 600;
   color: var(--muted);
 }
+/* a long name without spaces wraps, and never runs over the buttons */
+.row.theme .label,
+.row.theme .help,
+.theme-status,
+.theme-report {
+  overflow-wrap: anywhere;
+}
 .row.theme .control {
   flex-direction: row;
   align-items: center;

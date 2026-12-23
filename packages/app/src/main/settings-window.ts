@@ -287,7 +287,9 @@ export class SettingsWindow {
         properties: ['openFile'],
         filters: [{ name: 'VS Code colour themes', extensions: ['vsix', 'json', 'jsonc'] }],
       });
-      return file === null ? [] : store.installFile(file);
+      if (file === null) return [];
+      this.window()?.webContents.send(SETTINGS_EVENT.themeFile); // only now is anything installed
+      return store.installFile(file);
     });
   }
 

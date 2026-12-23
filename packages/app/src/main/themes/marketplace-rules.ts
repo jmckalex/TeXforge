@@ -18,9 +18,12 @@ export const MARKETPLACE_SEARCH_MAX_BYTES = 4 * 1024 * 1024;
 export const MARKETPLACE_DOWNLOAD_MAX_BYTES = 40 * 1024 * 1024;
 export const MARKETPLACE_MAX_RESULTS = 20;
 
-/** Whether an extension id has the Marketplace's publisher.extension form. */
+/**
+ * Whether an extension id has the Marketplace's publisher.extension form, at most 140 characters
+ * long: a theme's ID (that, its label and a number) stays within the 200 settings.json takes.
+ */
 export function extensionIdValid(id: string): boolean {
-  return id.length <= 200 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(id);
+  return id.length <= 140 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(id);
 }
 
 /** Whether a URL is HTTPS, credential-free, on the default port, and on an allowed host. */

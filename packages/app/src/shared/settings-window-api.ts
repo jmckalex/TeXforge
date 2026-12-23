@@ -153,6 +153,8 @@ export interface SettingsWindowApi {
   removeTheme(id: string): Promise<ThemeResult>;
   /** The themes, or the one in use, changed. */
   onThemes(listener: (state: ThemesState) => void): void;
+  /** A file was chosen in the dialog of `installThemeFile`, and is being installed. */
+  onThemeFileChosen(listener: () => void): void;
 }
 
 export const SETTINGS_INVOKE = {
@@ -167,7 +169,7 @@ export const SETTINGS_INVOKE = {
   removeTheme: 'settings-window:remove-theme',
 } as const;
 export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', section: 'settings-window:section', close: 'settings-window:close' } as const;
-export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed' } as const;
+export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed', themeFile: 'settings-window:theme-file-chosen' } as const;
 export const SETTINGS_PAGE = 'settings.html';
 
 // ---------------------------------------------------------------- Project Settings…

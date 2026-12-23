@@ -663,7 +663,15 @@ The conversion does not follow a theme that would hide text: a selection, and
 the selected word's other places, are made more see-through until the editor's
 text reads 4.5 : 1 on them, but never so far that they cannot be seen (1.2 : 1
 against the background), and a chosen completion that would hardly show takes
-the accent button's colours.
+the accent button's colours. A text colour counts only together with the
+background the theme states it for; the editor's, the side bar's and the
+button's text keep the theme's colour from 3 : 1 up and are made readable below
+it, and `descriptionForeground` is used for quiet text only where it reaches
+that. A high contrast theme outlines the command palette's chosen row and draws
+borders in VS Code's contrast border. Section titles and verbatim text are
+coloured by the theme's general rules for headings and raw text, although VS
+Code leaves both plain in Dracula, so that titles and listings stand out in a
+long paper.
 
 **Long lines on screen** (2026-12-19; `editor/src/soft-wrap.ts`; one wrap
 mode for 0.7.2). In every mode a line longer than the pane is shown on several

@@ -40,6 +40,9 @@ const api: SettingsWindowApi = {
   onThemes: (listener) => {
     ipcRenderer.on(SETTINGS_EVENT.themes, (_e, state: ThemesState) => listener(state));
   },
+  onThemeFileChosen: (listener) => {
+    ipcRenderer.on(SETTINGS_EVENT.themeFile, () => listener());
+  },
 };
 
 contextBridge.exposeInMainWorld('settingsWindow', api);

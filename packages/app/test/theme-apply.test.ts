@@ -276,6 +276,18 @@ describe('the colour theme in the windows', () => {
     expect(p.inserted.map((s) => s.css)).toEqual([css(DRACULA), css(PAPER)]);
   });
 
+  it('forgets a page that is destroyed', async () => {
+    await settings.update((s) => (s.ui.colorTheme = DRACULA.id));
+    applyColorThemes({ settings, themes: themeStore(DRACULA, PAPER) });
+    const p = page();
+    await settled();
+    p.emit('destroyed');
+    // it still answers as a live one: a page that was remembered would be given the next theme
+    await use(PAPER.id);
+    expect(p.inserted).toHaveLength(1);
+    expect(p.removed).toEqual([]);
+  });
+
   it('does nothing without a theme store', async () => {
     await settings.update((s) => (s.ui.colorTheme = DRACULA.id));
     applyColorThemes({ settings, themes: null });

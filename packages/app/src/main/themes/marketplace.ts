@@ -9,9 +9,10 @@
  *
  * As the DOI lookup does (bib-fetch.ts), they go through a session of their own, in memory, which
  * no page uses (the windows' session keeps refusing the network, main.ts `lockDown`), with its own
- * lock. Redirects are followed by hand, each checked and asked for with a GET, at most four. An
- * answer is cut off at its size limit, and 20 s without its end is a timeout. The system's proxy
- * settings apply, as for every session.
+ * lock, and without a spelling checker, whose dictionaries Chromium would fetch from Google.
+ * Redirects are followed by hand, each checked and asked for with a GET, at most four. An answer is
+ * cut off at its size limit, and 20 s without its end is a timeout. The system's proxy settings
+ * apply, as for every session.
  *
  * Headless (the tests) nothing goes out: the request is answered by the test seam
  * `texforgeMarketplaceSeam` on main's global object, or else as if there were no connection.
@@ -33,6 +34,7 @@
 
 import { net, session, type Session } from 'electron';
 
+import { NO_DICTIONARY_BASE } from '../assist/spelling.ts';
 import {
   extensionIdValid,
   MARKETPLACE_DOWNLOAD_MAX_BYTES,
@@ -118,9 +120,12 @@ function refused(url: string): Error {
 
 // ---------------------------------------------------------------- the two ways a request is made
 
-/** The session with its lock. */
-function marketplaceSession(userAgent: string): Session {
+/** The session with its lock, and no spelling checker: nothing is typed in it, and it asks for no dictionary. */
+function marketplaceSession(userAgent: string, platform: NodeJS.Platform): Session {
   const ses = session.fromPartition(PARTITION, { cache: false });
+  // as main/assist/spelling.ts: macOS checks spelling itself, the others download dictionaries
+  if (platform !== 'darwin') ses.setSpellCheckerDictionaryDownloadURL(NO_DICTIONARY_BASE);
+  ses.setSpellCheckerEnabled(false);
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => callback({ cancel: !marketplaceAllowed(details.url, details.method) }));
@@ -210,7 +215,10 @@ async function fetchBytes(send: (hop: Hop) => Promise<Reply>, first: Omit<Hop, '
 // What the gallery sends is read as untrusted: each value is taken only as what it should be.
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** A text, at most `max` characters of it. */
+const text = (v: unknown, max = 1000): string => (typeof v === 'string' ? v.slice(0, max) : '');
+/** The ID the gallery gives an extension; longer than any valid one when a part is too long. */
+const idOf = (extension: unknown): string => `${text(record(record(extension)['publisher'])['publisherName'], 200)}.${text(record(extension)['extensionName'], 200)}`;
 
 /** The Themes category also holds icon themes: kept is what has colour themes, or does not say. */
 function mayHaveColours(extension: unknown): boolean {
@@ -221,23 +229,23 @@ function mayHaveColours(extension: unknown): boolean {
 function found(extension: unknown): MarketplaceTheme | null {
   const e = record(extension);
   const publisher = record(e['publisher']);
-  const extensionId = `${text(publisher['publisherName'])}.${text(e['extensionName'])}`;
+  const extensionId = idOf(extension);
   if (!extensionIdValid(extensionId)) return null;
   const installs = list(e['statistics']).map(record).find((s) => s['statisticName'] === 'install');
   return {
     extensionId,
-    name: text(e['displayName']) || text(e['extensionName']),
-    publisher: text(publisher['displayName']) || text(publisher['publisherName']),
-    description: text(e['shortDescription']),
+    name: text(e['displayName'], 100) || text(e['extensionName'], 100),
+    publisher: text(publisher['displayName'], 100) || text(publisher['publisherName'], 100),
+    description: text(e['shortDescription'], 300),
     installs: Math.round(Number(installs?.['value']) || 0),
-    version: text(record(list(e['versions'])[0])['version']),
+    version: text(record(list(e['versions'])[0])['version'], 64),
   };
 }
 
-export function createMarketplace(o: { version: string; headless: boolean }): Marketplace {
+export function createMarketplace(o: { version: string; headless: boolean; platform?: NodeJS.Platform }): Marketplace {
   const userAgent = `TeXforge/${o.version}`;
   let ses: Session | null = null;
-  const send = o.headless ? seamRequest : (hop: Hop): Promise<Reply> => sessionRequest((ses ??= marketplaceSession(userAgent)), hop);
+  const send = o.headless ? seamRequest : (hop: Hop): Promise<Reply> => sessionRequest((ses ??= marketplaceSession(userAgent, o.platform ?? process.platform)), hop);
 
   /** One ExtensionQuery: the extensions it gives. */
   const query = async (criteria: Array<{ filterType: number; value: string }>, pageSize: number, sortBy: number, flags: number): Promise<unknown[]> => {
@@ -280,12 +288,16 @@ export function createMarketplace(o: { version: string; headless: boolean }): Ma
       if (!extensionIdValid(extensionId)) throw new Error(`“${extensionId.slice(0, 80)}” is not an extension ID of the form publisher.extension.`);
       const [extension] = await query([{ filterType: NAME, value: extensionId }], 1, BY_RELEVANCE, INCLUDE_FILES | INCLUDE_LATEST_VERSION_ONLY);
       if (extension === undefined) throw new Error(`The VS Code Marketplace has no extension called ${extensionId}.`);
+      const answered = idOf(extension);
+      if (answered.toLowerCase() !== extensionId.toLowerCase()) {
+        throw new Error(`The VS Code Marketplace answered with another extension (${answered.slice(0, 80)}) than ${extensionId}, so TeXforge installed nothing.`);
+      }
       // an extension built per platform has one entry for each; a theme's is the same everywhere
       const versions = list(record(extension)['versions']).map(record);
       const latest = versions.find((v) => !v['targetPlatform']) ?? versions[0];
       const asset = list(latest?.['files']).map(record).find((f) => f['assetType'] === VSIX_ASSET);
-      const url = text(asset?.['source']);
-      const version = text(latest?.['version']);
+      const url = text(asset?.['source'], 4000);
+      const version = text(latest?.['version'], 64);
       if (!url || !version) throw new Error(`The VS Code Marketplace offers no package for ${extensionId}.`);
       const headers = { 'User-Agent': userAgent, Accept: 'application/octet-stream' };
       const vsix = await fetchBytes(send, { url, method: 'GET', headers, body: null, maxBytes: MARKETPLACE_DOWNLOAD_MAX_BYTES });
