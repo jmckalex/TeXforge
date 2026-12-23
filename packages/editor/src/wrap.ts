@@ -153,6 +153,9 @@ export function wrapChangesFor(tr: Transaction): { changes: Change[]; index: Wra
  */
 export const hardWrapBroke = Annotation.define<number>();
 
+/** The user's own changes of a transaction the hard wrap added changes to (`beforeHardWrap`). */
+const userChanges = Annotation.define<ChangeDesc>();
+
 /** Where the first line break among the wrap's changes ends, in the document after them; -1 for none. */
 function brokeAt(set: ChangeSet): number {
   let at = -1;
@@ -172,9 +175,17 @@ const wrapFilter = EditorState.transactionFilter.of((tr) => {
   const at = r.kind === 'type' ? brokeAt(set) : -1;
   return [tr, {
     changes: set, sequential: true, effects: setIndex.of({ index: r.index, pending: set.desc }),
-    ...(at >= 0 ? { annotations: hardWrapBroke.of(at) } : {}),
+    annotations: [userChanges.of(tr.changes.desc), ...(at >= 0 ? [hardWrapBroke.of(at)] : [])],
   }];
 });
+
+/**
+ * If the hard wrap made changes of its own in this transaction: what the user alone changed,
+ * without them; else null.
+ */
+export function beforeHardWrap(tr: Transaction): ChangeDesc | null {
+  return tr.annotation(userChanges) ?? null;
+}
 
 /**
  * A transaction that repairs a selection range whose start lies after its end, or null.

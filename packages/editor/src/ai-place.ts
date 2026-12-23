@@ -18,6 +18,8 @@
 import { Annotation, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Text, type Transaction } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 
+import { beforeHardWrap } from './wrap.ts';
+
 /** The user event of the side bar's edits: not typing, so the hard wrap refills nothing. */
 export const AI_EVENT = 'ai';
 /** The places of an edit of the side bar's where what is inserted becomes the beginning of the word behind it. */
@@ -54,11 +56,10 @@ function mapRange(r: AiRange, changes: ChangeDesc): AiRange {
 const mapped = <T extends AiRange>(v: T, changes: ChangeDesc): T => ({ ...v, ...mapRange(v, changes) });
 
 /**
- * Whether two texts differ in more than where their lines are broken: each run of white space
- * without a blank line counts as one space, so what the hard wrap does to a selection while the
- * user types earlier in its paragraph is no change of it.
+ * Whether two texts differ in more than their white space within paragraphs: each run of white
+ * space without a blank line counts as one space.
  */
-export function reworded(was: string, now: string): boolean {
+function reworded(was: string, now: string): boolean {
   const flat = (text: string): string => text.replace(/\s+/g, (run) => (run.split('\n').length > 2 ? run : ' '));
   return was !== now && flat(was) !== flat(now);
 }
@@ -97,6 +98,15 @@ function takesIn(pos: number, changes: ChangeDesc): boolean {
   return out;
 }
 
+/** Whether a change reaches into the range: one at either end of it does not. */
+function reachesInto(changes: ChangeDesc, r: AiRange): boolean {
+  let out = false;
+  changes.iterChangedRanges((from, to) => {
+    if (from < r.to && to > r.from) out = true;
+  }, true);
+  return out;
+}
+
 /** A place through an edit of the side bar's. */
 function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
   // a cursor before a word that is given a beginning stays before the word, not inside it
@@ -108,15 +118,28 @@ function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
   // a cursor whose words were replaced: noted, so that nothing is inserted at a guess
   if (r.selected === '' && takesIn(r.from, tr.changes)) return { ...at, changedBy: r.changedBy ?? 'own' };
   // the side bar's own change inside a selection that still was as the user had it: it stays theirs
-  const own = r.selected !== '' && at.to > at.from && !reworded(tr.startState.doc.sliceString(r.from, r.to), r.selected);
+  const own = r.selected !== '' && at.to > at.from && tr.startState.doc.sliceString(r.from, r.to) === r.selected;
   return own ? { ...at, selected: tr.state.doc.sliceString(at.from, at.to) } : at;
 }
 
-/** A place through any other change: typing, an undo, a change on disk. */
+/**
+ * A place through any other change: typing, an undo, a change on disk. A selected text that is
+ * changed is the user's from then on. But white space without a blank line counts for nothing
+ * where the hard wrap alone changed it (what the user did being elsewhere), and in an undo or a
+ * redo of a text the user has not changed, which take its breaks back or bring them again: a
+ * text still as the user had it is then what stands there now.
+ */
 function afterOtherChange(r: AiPlace, tr: Transaction): AiPlace {
   const at = mapped(r, tr.changes);
-  const changed = r.selected !== '' && reworded(tr.startState.doc.sliceString(r.from, r.to), tr.state.doc.sliceString(at.from, at.to));
-  return changed ? { ...at, changedBy: 'user' } : at;
+  if (r.selected === '') return at;
+  const was = tr.startState.doc.sliceString(r.from, r.to);
+  const now = tr.state.doc.sliceString(at.from, at.to);
+  if (was === now) return at;
+  const user = beforeHardWrap(tr);
+  // (a text the user has changed is not theirs again by an undo and a redo of that change)
+  const rebreaks = (user !== null && !reachesInto(user, r)) || (r.changedBy !== 'user' && (tr.isUserEvent('undo') || tr.isUserEvent('redo')));
+  if (rebreaks && !reworded(was, now)) return was === r.selected ? { ...at, selected: now } : at;
+  return { ...at, changedBy: 'user' };
 }
 
 const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
@@ -162,7 +185,8 @@ const editsField = StateField.define<ReadonlyArray<AiEditPlace>>({
 
 /** Where line `line` of version `version` starts now, if an edit that made that version began there; else null. */
 export function aiEditStart(state: EditorState, version: number, line: number): number | null {
-  return state.field(editsField, false)?.find((e) => e.version === version && e.line === line)?.at ?? null;
+  // the newest: a rename begins the versions anew
+  return state.field(editsField, false)?.findLast((e) => e.version === version && e.line === line)?.at ?? null;
 }
 
 /** The lines a range takes (from 1): one that ends with a line break does not take the line after it. */

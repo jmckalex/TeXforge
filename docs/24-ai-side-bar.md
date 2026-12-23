@@ -124,21 +124,37 @@ step (`isolateHistory`) with the user event `ai` (not typing, so hard wrap refil
 goes to the session like any edit, and the changed lines are tinted for 4 seconds. The side bar's
 **Show** goes to them by the version of the text after the edit; once the editor's log has
 forgotten that version (it keeps 512, and each key makes one), by the place kept with the edit,
-which moves with every change (the last 100 edits of a file).
+which moves with every change (the last 100 edits of a file). Closing the file's tab drops those
+places, and Show then goes to the old line number; after a rename in the meantime it cannot open
+the file.
 
 `changes.ts` makes the list from `old_text` and `new_text`. The words of the two whole texts are
-compared first (a LaTeX command, a run of letters and digits, each Chinese or Japanese character),
-so that white space and marks never outweigh a word; then what lies between two words that both
-have, by words, runs of white space and single marks (`diffLines` of `shared/line-diff.ts`). Only
-inside one difference with text on both sides is what its two texts share at their ends left out
-('recruted' to 'recruited' is the insertion of one letter), and two differences with nothing but
-white space between them are one. Past 2,000 differences in the words it compares lines, and past
-as many lines it gives one block; a single part that is only added or taken away is exact however
-long. So the user's cursor, his selection and the held places in words that stay the same stay
-with them. Where the texts cannot say which of two equal words stayed (a word doubled, two words
-swapped), one of them is taken. A cursor in front of a word, where a change only inserts, goes
-behind the new text and stays with the word; if the new text is the word's new beginning ('trust'
-to 'distrust'), cursor and held place stay in front of the whole word.
+compared first (a run of letters and digits, or one Chinese or Japanese character; the name of a
+LaTeX command is not one), a word that each text has just once counting three times, since it says
+best which of several sentences that begin alike stayed. So white space, marks and command names
+never outweigh a word. Then, between two words that both have, the names of commands are compared,
+and then all the rest (`diffLines` of `shared/line-diff.ts`). Where a text is only put in or only
+taken away, the same result often comes from several places ('a} \cite{' or '\cite{a} ' taken out
+of '\cite{a} \cite{b}'), so the difference is moved to where it begins and ends best: at a
+paragraph, else at a line that ends a sentence, at a sentence, at a line broken inside one, at a
+word, beside a command. A sentence or command that is added or removed then stays whole. Two
+such differences of which one can be moved up to the other are one, where that is cut better. Of
+two equal words either the earlier or the later one can be taken as the one that stayed. Both
+comparisons are made (not for a long text mostly written anew, which takes time), and where they
+differ, the one with fewer changes that run from one sentence into the next is taken, else the one
+that takes away and puts in less, else the one cut at better places. Only inside one difference
+with text on both sides is what its two texts share at their ends left out ('recruted' to
+'recruited' is the insertion of one letter), and two differences with nothing but white space
+between them are one. Past 2,000 differences in the words it compares lines, and past as many lines
+it gives one block; a single part that is only added or taken away is exact however long. So the
+user's cursor, his selection and the held places in words, commands and sentences
+that stay the same stay with them. Where the texts cannot say which of two equal words stayed (a
+word doubled, two words swapped), one of them is taken, and a place in text that is moved
+elsewhere does not go with it. A cursor in front of a word, where a change only inserts, goes
+behind the new text and stays with the word. So does a cursor behind a blank or at the start of a
+line, whatever follows it, when the new text ends with a blank or a line break (a paragraph put in
+front of one that begins with a quote, `$`, `(` or `%`). If the new text is the word's new
+beginning ('trust' to 'distrust'), cursor and held place stay in front of the whole word.
 
 A file that is not open is opened in a tab behind the one on screen. `holdPlace` keeps the
 selection of the file on screen in its state (`ai-place.ts`); it moves with every change, and a
@@ -146,12 +162,16 @@ second insertion follows the first.
 
 An edit is also refused, or made to wait, in these cases, each with its sentence for the model:
 
-- A held selection keeps the text that was selected, and is compared with what stands there with
-  each run of white space that holds no blank line as one space (`reworded`, `ai-place.ts`): where
-  the hard wrap broke its lines anew because the user typed earlier in the paragraph, nothing has
-  changed, and what stands there now is replaced. Once the user has typed over it or into it, or
-  deleted it, `insert_at_cursor` is refused: "The user has changed the selected text since, so leave
-  those lines as they are and write your text in the answer instead." (The model is not sent on to
+- A held selection keeps the text that was selected, and is compared exactly with what stands
+  there. What the hard wrap does by itself is no change: where it breaks the selected lines anew
+  because the user types elsewhere in the paragraph, or where an undo or a redo changes only
+  white space without a blank line in a text the user has not changed, the held text becomes what
+  stands there, if it still was as the user had it (`ai-place.ts`; `beforeHardWrap`, `wrap.ts`).
+  Once the user has typed over it or into it, deleted it, or changed its white space (code
+  indented, a table aligned, a line joined behind a `%`, even where the hard wrap breaks that line
+  again, or rewrapped by command), `insert_at_cursor` is refused: "The user has changed the
+  selected text since, so leave those lines as they are and write your text in the answer
+  instead." (The model is not sent on to
   `edit_file`, which could write over the new words.) If only the side bar's own `edit_file` changed
   it, across an end of the selection, the refusal is "Your own edit has changed the selected text
   since, so read those lines again and use edit_file." A held cursor without a selection moves with
@@ -161,13 +181,15 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
 - A replacement of the selection keeps at least its white space at each end: where the model's text
   has fewer line breaks there than the selection had (a triple click takes the line break, and a
   model ends no text with one), or no white space where the selection had some, the selection's own
-  stands there. Nothing is put in front of a text that begins with a mark, bracket or quote that
-  belongs to the word before it (`, however,`), unless the selection began with a blank line, or
-  with a line break behind a comment. An empty text stays empty. A text that differs from the
-  selection only in the white space at its ends is refused: "Only the white space at the ends of
-  the selection differs, and insert_at_cursor keeps that, so use edit_file to change it."
-  `edit_file` does not guess: if `old_text` begins or ends with a line break and `new_text`, not
-  empty, does not, it is refused, since two lines would join.
+  stands there. Nothing is put in front of a text that belongs to the word before it, one that
+  begins with a closing mark, bracket or quote, a tie, a thin space or a footnote (`, however,`,
+  `~\ref{…}`, `\,kg`), a straight quote only if no letter, digit, backslash, `$` or opening
+  bracket follows it, unless the selection began with a blank line, or with a line break behind a
+  comment. An empty text stays empty. A text with less white space at its ends than the selection,
+  and otherwise the same, would change nothing and is refused: "Only the white space at the ends of
+  the selection differs, and insert_at_cursor keeps that, so use edit_file to change it." One with
+  more white space there is put in. `edit_file` does not guess: if `old_text` begins or ends with a
+  line break and `new_text`, not empty, does not, it is refused, since two lines would join.
 - What replaces a selection must not bring again the 40 characters directly before or after it, or
   stretches of 30 or more characters from elsewhere in its paragraph that add up to 100. What the
   selection held itself does not count, and a run of white space counts as one space. The refusal:

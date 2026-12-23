@@ -9,7 +9,6 @@
  * can try again. Without the DOM, so that unit tests load it.
  */
 
-import { reworded } from '@texforge/editor';
 import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import type { FileEntry, FileKind } from '../../shared/api.ts';
@@ -396,10 +395,11 @@ function placeOfOld(path: string, text: string, oldText: string, newText: string
 }
 
 /**
- * How a text begins that belongs to the word before it: with a closing mark, bracket or quote,
- * and not with what only begins like one (`.5`, `'quoted'`, `!`` for ¡).
+ * How a text begins that belongs to the word before it: with a closing mark, bracket or quote, a
+ * tie, a thin space or a footnote, and not with what only begins like one (`.5`, `'quoted'`,
+ * `"$d$"`, `!`` for ¡).
  */
-const CLINGS = /^(?:[,;:!?)\]}’”、。，．；：！？）］｝」』】〉》](?!`)|\.(?![\p{L}\p{N}])|['"](?![\p{L}\p{N}])|\\\})/u;
+const CLINGS = /^(?:[,;:!?)\]}’”、。，．；：！？）］｝」』】〉》](?!`)|\.(?![\p{L}\p{N}])|['"](?![\p{L}\p{N}\\$\p{Ps}])|~|\\(?:[},;:!]|footnote(?![A-Za-z@])))/u;
 /** A comment on a line: a `%` that no backslash escapes. */
 const COMMENT = /(?<!\\)(?:\\\\)*%/;
 
@@ -470,7 +470,7 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   // what was selected is replaced only as it was. Broken up by an edit of the model's own, the
   // model reads and goes on; typed over, it is the user's now (and not sent on to edit_file,
   // which could write over the new words)
-  if (at.selected !== '' && reworded(at.selected, replaced))
+  if (at.selected !== '' && replaced !== at.selected)
     return refuse(at.changedBy === 'own' ? 'Your own edit has changed the selected text since, so read those lines again and use edit_file.' : 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
   // the cursor stood in words an edit of the model's replaced: its place in them is not known
   if (at.selected === '' && at.changedBy === 'own') return refuse('Your own edit has changed the text at the cursor since, so read those lines again and use edit_file.');

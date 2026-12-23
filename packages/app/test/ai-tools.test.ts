@@ -1,12 +1,15 @@
 /**
  * The side bar's five tools (renderer/ai/tools.ts) against a stand-in for the window: the
  * project's files on disk, the tabs open, the held place and the problems; and at the end through
- * the real editor pane, to see that an edit reaches the typesetting session.
+ * the real editor pane, to see that an edit reaches the typesetting session, and what the user
+ * does to a selection while the model works. Node has no document, so there the view is stood in
+ * for, as in the editor's ai-edit.test.ts.
  */
 
-import { createEditorPane } from '@texforge/editor';
+import { redo, undo } from '@codemirror/commands';
+import { createEditorPane, TexEditorPane } from '@texforge/editor';
 import type { Diagnostic, FileChange, FileId, FilesChanged, View } from '@texforge/protocol';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { kindOf } from '../src/main/files.ts';
 import { validate } from '../src/mcp/schema.ts';
@@ -14,6 +17,51 @@ import { runTool, type ToolHost } from '../src/renderer/ai/tools.ts';
 import type { AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 import { AI_TOOLS } from '../src/shared/ai-tools.ts';
 import type { FileEntry } from '../src/shared/api.ts';
+
+vi.mock('@codemirror/view', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@codemirror/view')>();
+  type State = import('@codemirror/state').EditorState;
+  type Tr = import('@codemirror/state').Transaction;
+  type Spec = import('@codemirror/state').TransactionSpec;
+  function FakeView(config: { state: State; dispatchTransactions(trs: readonly Tr[], view: unknown): void }) {
+    const part = () => ({ dataset: {}, setAttribute() {} });
+    const view = {
+      state: config.state,
+      contentDOM: part(),
+      dom: part(),
+      scrollDOM: { getBoundingClientRect: () => ({ top: 0 }) },
+      documentTop: 0,
+      root: { activeElement: null },
+      update(trs: readonly Tr[]) {
+        view.state = trs.at(-1)?.state ?? view.state;
+      },
+      setState(state: State) {
+        view.state = state;
+      },
+      dispatch(...specs: Array<Tr | Spec>) {
+        const made = specs.length === 1 && 'startState' in specs[0]! ? [specs[0] as Tr] : [view.state.update(...(specs as Spec[]))];
+        config.dispatchTransactions(made, view);
+      },
+      lineBlockAtHeight: () => ({ from: 0, top: 0 }),
+      scrollSnapshot: () => actual.EditorView.scrollIntoView(0),
+      focus() {},
+      destroy() {},
+    };
+    return view;
+  }
+  Object.setPrototypeOf(FakeView, actual.EditorView);
+  return { ...actual, EditorView: FakeView };
+});
+
+function element(): HTMLElement {
+  const doc = { createElement: () => element(), activeElement: null, defaultView: null };
+  return {
+    ownerDocument: doc, className: '', textContent: '', title: '', hidden: false, value: '', tabIndex: 0, id: '', label: '', dataset: {},
+    offsetLeft: 0, offsetWidth: 0, scrollLeft: 0, scrollWidth: 0, clientWidth: 0,
+    append() {}, replaceChildren() {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, contains: () => false, focus() {}, remove() {},
+    attachShadow: () => element(),
+  } as unknown as HTMLElement;
+}
 
 type Edit = { from: number; to: number; insert: string; expect: string };
 type Place = { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' };
@@ -603,6 +651,20 @@ describe('insert_at_cursor', () => {
     for (const words of ['.5', '"quoted"', "'quoted'", '!`Sí', '(aside)', "``quoted''", '--- too']) expect(await replacing(' x', words, 'a', 'a x b\n'), words).toBe(`a ${words} b\n`);
   });
 
+  it('puts none before a tie, a thin space or a footnote either', async () => {
+    expect(await replacing(' \\ref{tab:a}', '~\\ref{tab:a}', 'Table', 'Table \\ref{tab:a} shows.\n')).toBe('Table~\\ref{tab:a} shows.\n');
+    expect(await replacing(' kg', '\\,kg', '5', '5 kg of salt.\n')).toBe('5\\,kg of salt.\n');
+    // nor a line break, and not before the quote a tie may stand before
+    expect(await replacing('\n\\ref{x}', '~\\ref{x}', 'Table', 'Table\n\\ref{x} shows.\n')).toBe('Table~\\ref{x} shows.\n');
+    for (const mark of ['~', "~``x''", '\\,', '\\;', '\\:', '\\!', '\\footnote{n}']) expect(await replacing(' x', mark, 'a', 'a x b\n'), mark).toBe(`a${mark} b\n`);
+    expect(await replacing(' x', '\\footnotesize{n}', 'a', 'a x b\n')).toBe('a \\footnotesize{n} b\n');
+  });
+
+  it('keeps the blank before a straight quote that opens a formula, a command or a bracket', async () => {
+    expect(await replacing(' the effect', '"$d$ effect"', 'We call it', 'We call it the effect here.\n')).toBe('We call it "$d$ effect" here.\n');
+    for (const words of ['"$d$"', "'$d$'", '"\\emph{d}"', '"(d)"', '"[d]"', "'{d}'", '"（d）"', '"「d」"']) expect(await replacing(' x', words, 'a', 'a x b\n'), words).toBe(`a ${words} b\n`);
+  });
+
   it('keeps a paragraph’s end before such a mark, and a line break behind a comment', async () => {
     expect(await replacing('\n\nx', '.', 'a', 'a\n\nx b\n')).toBe('a\n\n. b\n');
     // on one line with the comment the new text would be a part of it
@@ -624,21 +686,131 @@ describe('insert_at_cursor', () => {
 
   // ---------------------------------------------------------------- line breaks the hard wrap moved
 
-  it('takes a selection for unchanged when only its line breaks are others, and replaces what stands there', async () => {
+  it('compares the selected text exactly: what the hard wrap does is the editor’s to take up', async () => {
     const changed = 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.';
-    // what stands where 'two three' was selected, and whether those are still its words
-    for (const [now, same] of [['two\n  three', true], ['two  three', true], ['two\n\nthree', false], ['two\n \t\nthree', false], ['twothree', false], ['two, three', false]] as const) {
+    // what stands where 'two three' was selected, the place still holding those words
+    for (const now of ['two\n  three', 'two  three', 'two\n\nthree', 'twothree', 'two, three']) {
       const p = project({ 'p.tex': 'One two three four.\n' });
       p.hold('p.tex', 'One ', 'two three');
       const at = p.places.get('turn')!;
       p.tabs.set('p.tex', `One ${now} four.\n`);
       p.places.set('turn', { ...at, to: at.from + now.length, changedBy: 'user' });
-      const result = await insert(p, '2 3');
-      if (same) {
-        expect(result.ok, now).toBe(true);
-        expect(p.tabs.get('p.tex'), now).toBe('One 2 3 four.\n');
-      } else expect(refused(result), now).toBe(changed);
+      expect(refused(await insert(p, '2 3')), now).toBe(changed);
     }
+  });
+});
+
+// ---------------------------------------------------------------- the user's changes, on the real pane
+
+describe('a selection the user changes while the model works', () => {
+  const panes: TexEditorPane[] = [];
+  afterEach(() => {
+    for (const pane of panes.splice(0)) pane.dispose();
+  });
+
+  /** main.tex on screen in a pane, with `selected` selected and held for the message. */
+  function working(text: string, selected: string, column?: number) {
+    const pane = new TexEditorPane({ send: () => undefined, changed: () => undefined });
+    panes.push(pane);
+    pane.mount(element());
+    pane.open({ path: 'main.tex', text, format: { encoding: 'utf-8', bom: false, eol: '\n', mixedEol: false }, stamp: { mtimeMs: 1, size: text.length }, roundTrips: true }, true);
+    if (column !== undefined) pane.setProjectWrap({ mode: 'fill', column });
+    const view = () => pane.view!;
+    view().dispatch({ selection: { anchor: text.indexOf(selected), head: text.indexOf(selected) + selected.length }, userEvent: 'select' });
+    pane.holdPlace('turn');
+    const host: ToolHost = {
+      files: () => [{ path: 'main.tex', size: text.length, kind: 'tex' }],
+      text: async (file) => pane.textOf(file),
+      openQuietly: async () => true,
+      editor: pane,
+      diagnostics: () => [],
+    };
+    const history = () => ({ state: view().state, dispatch: (tr: Parameters<Parameters<typeof undo>[0]['dispatch']>[0]) => view().dispatch(tr) });
+    return {
+      text: (): string => pane.textOf('main.tex')!,
+      /** The user puts `words` in place of [from, to): typed, or deleted with Backspace. */
+      type: (from: number, words: string, to = from): void => view().dispatch({ changes: { from, to, insert: words }, selection: { anchor: from + words.length }, userEvent: words === '' ? 'delete.backward' : 'input.type' }),
+      undo: () => undo(history()),
+      redo: () => redo(history()),
+      insert: (words: string) => insert(host, words),
+    };
+  }
+
+  const SENTENCE = 'We asked the students twice about it.\n';
+
+  it('is replaced when only the hard wrap has broken its lines anew, or that is undone', async () => {
+    // the user types earlier in the paragraph, and the selected words go onto two lines
+    let w = working(SENTENCE, 'the students twice', 30);
+    w.type(2, ' then');
+    expect(w.text()).toBe('We then asked the students\ntwice about it.\n');
+    expect((await w.insert('the pupils once')).ok).toBe(true);
+    expect(w.text()).toBe('We then asked the pupils once about it.\n');
+    // the same typing taken back
+    w = working(SENTENCE, 'the students twice', 30);
+    w.type(2, ' then');
+    w.undo();
+    expect(w.text()).toBe(SENTENCE);
+    expect((await w.insert('the pupils once')).ok).toBe(true);
+    expect(w.text()).toBe('We asked the pupils once about it.\n');
+    // and done again
+    w = working(SENTENCE, 'the students twice', 30);
+    w.type(2, ' then');
+    w.undo();
+    w.redo();
+    expect((await w.insert('the pupils once')).ok).toBe(true);
+    expect(w.text()).toBe('We then asked the pupils once about it.\n');
+  });
+
+  const CHANGED = 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.';
+
+  it('is left as the user made it: code indented', async () => {
+    const code = '\\begin{verbatim}\nif x:\ny = 1\n\\end{verbatim}\n';
+    const w = working(code, 'if x:\ny = 1');
+    w.type(code.indexOf('y = 1'), '    ');
+    expect(refused(await w.insert('pass'))).toBe(CHANGED);
+    expect(w.text()).toBe(code.replace('y = 1', '    y = 1'));
+  });
+
+  it('is left as the user made it: a table aligned', async () => {
+    const table = '\\begin{tabular}{ll}\na & b \\\\\nccc & d \\\\\n\\end{tabular}\n';
+    const w = working(table, 'a & b \\\\\nccc & d \\\\');
+    w.type(table.indexOf(' & b'), '  ');
+    expect(refused(await w.insert('x & y \\\\'))).toBe(CHANGED);
+    expect(w.text()).toBe(table.replace('a & b', 'a   & b'));
+  });
+
+  it('is left as the user made it: a line joined behind a %', async () => {
+    // Backspace at the start of the second line: it is part of the comment now
+    const noted = 'Keep this. % a note \nAnd this line too.\n';
+    const w = working(noted, 'a note \nAnd this line');
+    w.type(noted.indexOf('And') - 1, '', noted.indexOf('And'));
+    expect(refused(await w.insert('a mark\nAnd that one'))).toBe(CHANGED);
+    expect(w.text()).toBe('Keep this. % a note And this line too.\n');
+  });
+
+  it('is left as the user made it: indented, that undone and done again', async () => {
+    const code = '\\begin{verbatim}\nif x:\ny = 1\n\\end{verbatim}\n';
+    const indented = code.replace('y = 1', '    y = 1');
+    const w = working(code, 'if x:\ny = 1');
+    w.type(code.indexOf('y = 1'), '    ');
+    w.undo();
+    w.redo();
+    expect(w.text()).toBe(indented);
+    expect(refused(await w.insert('pass'))).toBe(CHANGED);
+    // taken back and left so, it is what was selected
+    const back = working(code, 'if x:\ny = 1');
+    back.type(code.indexOf('y = 1'), '    ');
+    back.undo();
+    expect((await back.insert('pass')).ok).toBe(true);
+  });
+
+  it('is left as the user made it: a long line joined behind a %, which the hard wrap breaks elsewhere', async () => {
+    const noted = `Keep this. ${'word '.repeat(10)}% a note \nAnd this ${'long '.repeat(8)}line too.\n`;
+    const w = working(noted, 'a note \nAnd this');
+    w.type(noted.indexOf('And') - 1, '', noted.indexOf('And'));
+    // the wrap broke the line in front of the comment, and what was joined to it stays a comment
+    expect(w.text()).toContain('\nword % a note And this long');
+    expect(refused(await w.insert('a mark\nAnd that'))).toBe(CHANGED);
   });
 });
 

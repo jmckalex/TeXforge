@@ -256,6 +256,22 @@ describe('applyEdit', () => {
     expect(state.selection.main.head).toBe(state.doc.lineAt(state.selection.main.head).from);
   });
 
+  it('takes the newer of two edits of the same version and line, as a rename begins the versions anew', () => {
+    const w = open({ 'main.tex': 'one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n' });
+    w.type(0, 'a');
+    const five = w.text()!.indexOf('five');
+    const older = w.pane.applyEdit('main.tex', [{ from: five, to: five + 4, insert: '5', expect: 'five' }])!;
+    w.pane.rename('main.tex', 'other.tex');
+    // put in front of the older one, which moves two lines down
+    const newer = w.pane.applyEdit('other.tex', [{ from: five, to: five, insert: 'new\n\n', expect: '' }])!;
+    expect([newer.version, newer.fromLine]).toEqual([older.version, older.fromLine]);
+    // (the version forgotten, so that the kept place counts)
+    for (let i = 0; i < 600; i++) w.type(w.text('other.tex')!.length, 'a');
+    w.pane.reveal('other.tex', newer.fromLine, 1, newer.version);
+    const state = w.pane.view!.state;
+    expect(state.doc.lineAt(state.selection.main.head).text).toBe('new');
+  });
+
   it('keeps the places of the last 100 edits of a file only', () => {
     const w = open({ 'main.tex': 'x\n'.repeat(3) });
     const edits = Array.from({ length: 101 }, (_, i) => w.pane.applyEdit('main.tex', [{ from: w.text()!.length, to: w.text()!.length, insert: `${i}\n`, expect: '' }])!);
@@ -438,18 +454,40 @@ describe('held places', () => {
     w.inStep();
   });
 
-  it('take new line breaks of the hard wrap for no change of their words', () => {
+  it('take what the hard wrap makes of a selection for the selected text now', () => {
     const w = open({ 'main.tex': 'alpha beta gamma delta\n' });
     w.pane.setProjectWrap({ mode: 'fill', column: 20 });
     w.select(11, 22);
     w.pane.holdPlace('turn');
     w.type(5, ' and');
     expect(w.held('turn')).toEqual(['main.tex', 'gamma\ndelta']);
-    expect(w.pane.heldPlace('turn')!.selected).toBe('gamma delta');
+    expect(w.pane.heldPlace('turn')!.selected).toBe('gamma\ndelta');
     expect(w.pane.heldPlace('turn')!.changedBy).toBeUndefined();
     // nor is it the user's when the side bar then changes a word of it
     w.replace('delta', 'Delta');
     expect(w.pane.heldPlace('turn')!.selected).toBe('gamma\nDelta');
+  });
+
+  it('keep the user’s white space in a selection the user’s, whatever changes it afterwards', () => {
+    const w = open({ 'main.tex': '\\begin{verbatim}\nif x:\ny = 1\n\\end{verbatim}\n\nalpha beta gamma delta\n' });
+    const at = w.text()!.indexOf('if x:');
+    w.select(at, at + 'if x:\ny = 1'.length);
+    w.pane.holdPlace('code');
+    // the user indents a line of it: white space, and theirs
+    w.type(w.text()!.indexOf('y = 1'), '    ');
+    expect(w.pane.heldPlace('code')).toMatchObject({ selected: 'if x:\ny = 1', changedBy: 'user' });
+    // an edit of the side bar's inside it does not make it the text the user selected
+    w.replace('y = 1', 'y = 2');
+    expect(w.pane.heldPlace('code')!.selected).toBe('if x:\ny = 1');
+    // nor does the hard wrap, where the user's own words are in it
+    const prose = w.text()!.indexOf('gamma');
+    w.select(prose, prose + 'gamma delta'.length);
+    w.pane.holdPlace('prose');
+    w.type(prose + 2, 'X');
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    w.type(w.text()!.indexOf(' beta'), 's');
+    expect(w.held('prose')![1]).toBe('gaXmma\ndelta');
+    expect(w.pane.heldPlace('prose')!.selected).toBe('gamma delta');
   });
 
   it('after an insertion stand behind the new text, so that a second one follows the first', () => {

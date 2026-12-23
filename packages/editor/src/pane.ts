@@ -1164,12 +1164,12 @@ export class TexEditorPane {
    * The side bar's changes of an open file, on screen or not: one undo step of that file, sent to
    * the session like any edit, with a user event that is not typing (the hard wrap refills
    * nothing). `expect` is the text at each change's from..to now; the changes ascend and are
-   * apart. A cursor at an insertion marked `ahead` goes behind it: it stood before the word
-   * there; a held place at one marked `joins` stays in front of it. The lines of each new text
-   * are tinted for a while. The first and the last of them, and the version of the text they are
-   * lines of (for `reveal`; none while the text cannot be sent); null if the file is not open, a
-   * change's text is not there, or a group of steps is open in it (a macro's, a script's), which
-   * the change would join.
+   * apart. A cursor at an insertion marked `ahead` goes behind it: it stood before what
+   * follows there; a held place at one marked `joins` stays in front of it. The lines of each
+   * new text are tinted for a while. The first and the last of them, and the version of the text
+   * they are lines of (for `reveal`; none while the text cannot be sent); null if the file is not
+   * open, a change's text is not there, or a group of steps is open in it (a macro's, a script's),
+   * which the change would join.
    */
   applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null {
     this.#stash();
