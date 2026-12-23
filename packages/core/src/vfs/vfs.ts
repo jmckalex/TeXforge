@@ -452,7 +452,9 @@ export class Vfs implements EngineFs, World {
         if (this.isGenerated(path, gen)) return genDir ? DIR : ABSENT;
         const k = this.project.kind(m.rel);
         if (k === 'file') return { layer: 'proj', key: 'proj:' + path };
-        return k === 'dir' || genDir ? DIR : ABSENT;
+        // (a paper's: a folder of the opened folder is there too, so that `\include{papers/one/chapter}`
+        // has a place for its .aux; session/paper-folder.ts)
+        return k === 'dir' || genDir || (this.#outside?.also.some((d) => this.#out!.kind(`${d}/${m.rel}`.slice(1)) === 'dir') ?? false) ? DIR : ABSENT;
       }
       case 't': {
         const k = this.trees[m.tree]?.kind(m.rel) ?? null;
@@ -470,6 +472,7 @@ export class Vfs implements EngineFs, World {
         // Confined: a directory outside is there, empty but for the names on the way to an allowed
         // path, so that a program walks down to the file it wants and that file is reported.
         if (!a.allowed(path)) return a.leadsTo(path) || this.#out!.kind(m.rel) === 'dir' ? DIR : ABSENT;
+        if (a.also.some((d) => this.#leftByAnotherRun(d, path))) return ABSENT;
         const k = this.#out!.kind(m.rel);
         return k === 'file' ? { layer: 'out', key: 'out:' + path } : k === 'dir' ? DIR : ABSENT;
       }
@@ -607,6 +610,7 @@ export class Vfs implements EngineFs, World {
         return r.layer === 'proj' || r.layer === 'out' || r.layer === 'tree' ? this.#failureOf(r.layer, p) : null;
       },
       ...(this.#outside ? { root: this.#outside.root } : {}),
+      ...(this.#outside?.also.length ? { also: this.#outside.also } : {}),
     };
   }
 
@@ -626,6 +630,11 @@ export class Vfs implements EngineFs, World {
   /** Files outside the project as this VFS has read them (CachedTree.asRead), or null without any. */
   outsideAsRead(): DiskSource | null {
     return this.#out ? this.#out.asRead() : null;
+  }
+
+  /** The content of a file outside the project (its engine path), as this VFS has read it, or null. */
+  outsideFile(path: string): Uint8Array | null {
+    return this.#out?.file(path.slice(1))?.bytes ?? null;
   }
 
   /** How many paths `watched` has drawn from: it changes when there is more to watch. */
@@ -679,6 +688,14 @@ export class Vfs implements EngineFs, World {
     const disk = this.project.disk;
     for (const file of files) {
       if (typeof file !== 'string') continue;
+      // (a paper's: a file elsewhere in the opened folder, session/paper-folder.ts, is outside the
+      // project; looked at again, like the project's, when it was looked at)
+      if (file.startsWith('../') && this.#outside.also.length > 0) {
+        const at = normalize(`${this.#outside.root}/${file}`);
+        if (this.#out!.looked(at.slice(1))) out.add(at);
+        else if (this.#out!.listed(parentPath(at).slice(1))) out.add(parentPath(at));
+        continue;
+      }
       const p = projectPath(file);
       const m = classify(p);
       if (m?.m !== 'p' || m.rel === '' || this.isGenerated(p) || this.project.overrides.get(m.rel) !== undefined) continue;
@@ -797,6 +814,15 @@ export class Vfs implements EngineFs, World {
     const res = this.#resolve(dir);
     this.journal.probe(dir, kindOf(res));
     return res.layer === 'dir';
+  }
+
+  /**
+   * Whether `path` is, by its name, an output of this run lying in `dir`, a folder searched besides
+   * the project's (a paper's opened folder): what some other run left there is not read.
+   */
+  #leftByAnotherRun(dir: string, path: string): boolean {
+    const name = path.startsWith(dir + '/') ? path.slice(dir.length + 1) : '/';
+    return !name.includes('/') && [this.jobname, ...this.#otherJobs].some((j) => name === `${j}.aux` || (name.startsWith(`${j}.`) && this.#generatedExt.has(name.slice(j.length + 1))));
   }
 
   #openWrite(p: string, m: Mount & { rel: string }, flags: OpenFlags, readable: boolean): number {

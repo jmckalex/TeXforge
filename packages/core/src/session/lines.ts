@@ -153,6 +153,11 @@ export class LineHistory {
     return x;
   }
 
+  /** A file that changed where no change of the client's says how (paper-folder.ts): read again when asked. */
+  forget(f: FileId): void {
+    this.#files.delete(f);
+  }
+
   apply(changes: readonly FileChange[]): void {
     for (const c of changes) this.#file(c.file).apply(c);
   }

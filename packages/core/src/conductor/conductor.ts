@@ -406,7 +406,7 @@ export function treeFileOf(enginePath: string | null | undefined): string | null
   return rel && !rel.split('/').some((s) => s === '' || s === '.' || s === '..') ? rel : null;
 }
 
-export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined, miktexPackage?: (name: string) => string | null): Diagnostic {
+export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined, miktexPackage?: (name: string) => string | null, outsideName?: (path: string) => string | null): Diagnostic {
   if (d.kind === 'outside') return { severity: 'warning', kind: 'file', message: d.message, needs: 'outside-file', path: d.path ?? '', page: d.page, order: d.order };
   if (d.kind === 'shell') return { severity: 'warning', kind: 'tool', message: d.message, ...(d.needs ? { needs: d.needs } : {}), page: d.page, order: d.order };
   const severity = d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog' || d.kind === 'crash' || d.kind === 'unreadable' ? 'error' : 'warning';
@@ -440,6 +440,11 @@ export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | u
   } else {
     const t = treeFileOf(d.path);
     if (t) out.treeFile = t;
+    else if (d.path) {
+      // a file of the opened folder outside a paper's (session/paper-folder.ts)
+      const name = outsideName?.(d.path);
+      if (name) out.file = name;
+    }
   }
   if (d.line > 0) out.line = d.line;
   if (d.lineTo !== undefined && d.lineTo > 0) out.lineTo = d.lineTo;
@@ -2809,7 +2814,7 @@ export class Conductor {
     const items: Diagnostic[] = [];
     const miktexPackage = this.host.options.tree.miktexPackage;
     for (const d of this.host.diagnostics) {
-      const x = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage));
+      const x = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage, this.host.options.outsideName));
       // A font being made from Metafont is not mentioned; one Metafont failed to make, in its words.
       let shown = d.font && this.#fonts ? this.#fonts.shown(x, d.font) : x;
       // TikZ's error for a figure being made is not shown; one whose job failed says why. Without

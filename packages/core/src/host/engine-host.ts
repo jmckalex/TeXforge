@@ -284,6 +284,8 @@ export interface EngineHostOptions {
    * a session without the setting did before).
    */
   outside?: OutsideAccess;
+  /** The name to give a file outside the project (engine path), or null for its path (session/paper-folder.ts). */
+  outsideName?: (path: string) => string | null;
   /** The main file, project-relative; or what the engine reads first (a TikZ figure job's `\input`). */
   main: string;
   jobname?: string;
@@ -1004,6 +1006,8 @@ export class EngineHost {
     const t = tail.length > 0 ? `Last lines of the terminal:\n${tail.join('\n')}` : 'The terminal shows nothing.';
     d.help = d.help ? `${d.help}\n\n${t}` : t;
     if (d.path?.startsWith('/p/') && !this.vfs.isGenerated(d.path) && d.line > 0) return;
+    // (a file outside the project that the session names is the document's too)
+    if (d.path && this.options.outsideName?.(d.path) && d.line > 0) return;
     const at = this.#readingAt();
     if (at) {
       d.path = at.path;

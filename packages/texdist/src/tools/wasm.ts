@@ -42,6 +42,12 @@ export interface ToolWorld {
    * climbing names (`/Users/me/refs.bib`, `../shared/refs`) resolve as natively.
    */
   root?: string;
+  /**
+   * Folders searched for a plain name that is not in the project, as host paths, before the trees:
+   * the opened folder, for a paper in a subfolder of it (core session/paper-folder.ts). The wasm
+   * programs get them in their environment instead (BIBINPUTS and the others).
+   */
+  also?: readonly string[];
 }
 
 /** `mf` and `gftopk` are Metafont and GFtoPK, for fonts made from Metafont sources (core font-maker.ts). */

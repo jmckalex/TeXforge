@@ -1,0 +1,346 @@
+// A document in a subfolder of the opened folder, typeset from its own folder (session/paper-folder.ts,
+// docs/03 "A document in a subfolder"): a folder of papers, each with its files beside it, and a
+// shared folder beside the papers. What the client gets names every file from the opened folder.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as mupdf from 'mupdf';
+import type { BuildSettings, Diagnostic, DocumentEngine, FileId, PdfObject, SessionMessage, Structure } from '@texforge/protocol';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Session, type SessionOptions } from '../../src/session/session.ts';
+import { PaperSession } from '../../src/session/paper-folder.ts';
+import type { PdfObjectsOutput } from '../../src/objects/index.ts';
+import { bundleDoc, NOW, pageText } from './session-driver.ts';
+
+mupdf.setLog({ warning: () => {}, error: () => {} });
+
+const enc = new TextEncoder();
+// (macOS's temporary folder is reached through the link /var → /private/var)
+const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tf-paper-')));
+process.env.TEXFORGE_DATA_DIR ??= path.join(scratch, 'data');
+afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+const BIB = (key: string, title: string) => `@article{${key},
+  author  = {Lee, Mina},
+  title   = {${title}},
+  journal = {Journal of Samples},
+  year    = {2021}
+}
+`;
+
+const EPS = `%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 80 40
+newpath 0 0 moveto 80 0 lineto 80 40 lineto 0 40 lineto closepath 0.5 setgray fill
+showpage
+%%EOF
+`;
+
+const TOP: Record<string, string> = {
+  'shared/macros.tex': '\\newcommand{\\sharedwords}{Words from the shared folder}\n',
+  'shared/refs.bib': BIB('shared2020', 'A shared entry'),
+  'shared/broken.tex': '\\section{Shared section}\\label{sec:shared}\nA \\nosuchcommand{} here.\n',
+  'papers/one/main.tex': `\\documentclass{article}
+\\usepackage{graphicx}
+\\usepackage[backend=biber,style=authoryear]{biblatex}
+\\addbibresource{references.bib}
+\\input{../../shared/macros}
+\\begin{document}
+\\tableofcontents
+\\section{First}
+\\input{part}
+\\sharedwords{} \\cite{one2021}.
+\\includegraphics[width=2cm]{picture.png}
+\\printbibliography
+\\end{document}
+`,
+  'papers/one/part.tex': '\\section{In a part}\nThe part says \\parencite{one2021}.\n',
+  'papers/one/references.bib': BIB('one2021', 'Beside the paper'),
+  'papers/two/main.tex': `\\documentclass{article}
+\\input{../../shared/macros}
+\\begin{document}
+\\sharedwords{} as \\cite{shared2020} says.
+\\bibliographystyle{plain}
+\\bibliography{../../shared/refs}
+\\end{document}
+`,
+  'papers/three/main.tex': `\\documentclass{article}
+\\begin{document}
+\\tableofcontents
+\\section{Own}
+Own text.
+\\input{../../shared/broken}
+\\end{document}
+`,
+  // the names of a document written for TeXforge as it was: from the opened folder
+  'topstyle.sty': '\\newcommand{\\topword}{Word from the top}\n',
+  'papers/four/main.tex': `\\documentclass{article}
+\\usepackage{graphicx}
+\\usepackage{topstyle}
+\\begin{document}
+\\input{papers/four/part}
+\\topword{} \\cite{four2021}.
+\\includegraphics[width=2cm]{papers/four/picture}
+\\include{papers/four/chapter}
+\\bibliographystyle{plain}
+\\bibliography{papers/four/refs}
+\\end{document}
+`,
+  'papers/four/part.tex': 'The part of the fourth paper.\n',
+  'papers/four/chapter.tex': '\\section{A chapter}\\label{sec:chapter}See section~\\ref{sec:chapter}.\n',
+  'papers/four/refs.bib': BIB('four2021', 'The fourth entry'),
+  'styles/house.ist': 'preamble "\\\\begin{theindex}\\n\\\\item HOUSEINDEX"\n',
+  'papers/five/main.tex': `\\documentclass{article}
+\\usepackage{makeidx}
+\\makeindex
+\\begin{document}
+Alpha\\index{alpha}.
+\\printindex
+\\end{document}
+`,
+  // left at the top by some other document's run: not this one's
+  'main.aux': '\\gdef\\fromanother{From another run.}\n',
+  'papers/six/main.tex': `\\documentclass{article}
+\\nofiles
+\\begin{document}
+\\ifdefined\\fromanother\\fromanother\\else Its own.\\fi
+\\end{document}
+`,
+  // the latex route (dvips) takes EPS pictures
+  'papers/seven/main.tex': `\\documentclass{article}
+\\usepackage{graphicx}
+\\begin{document}
+\\input{part}
+\\includegraphics[width=2cm]{beside}
+\\includegraphics[width=2cm]{../../shared/square}
+\\cite{shared2020}
+\\bibliographystyle{plain}
+\\bibliography{../../shared/refs}
+\\end{document}
+`,
+  'papers/seven/part.tex': 'The part of the seventh paper.\n',
+  'papers/seven/beside.eps': EPS,
+  'shared/square.eps': EPS,
+  // citation-style-language: the built-in citeproc reads the .bib files
+  'papers/nine/main.tex': `\\documentclass{article}
+\\usepackage{citation-style-language}
+\\cslsetup{style = apa}
+\\addbibresource{beside.bib}
+\\addbibresource{../../shared/refs.bib}
+\\begin{document}
+Cites \\cite{shared2020,beside2021}.
+\\printbibliography
+\\end{document}
+`,
+  'papers/nine/beside.bib': BIB('beside2021', 'An entry beside the paper'),
+  // EPS pictures for pdfLaTeX (the built-in repstopdf), and a source file minted reads
+  'papers/eight/main.tex': `\\documentclass{article}
+\\usepackage{graphicx}
+\\begin{document}
+\\includegraphics[width=2cm]{beside}
+\\includegraphics[width=2cm]{shared/square}
+\\end{document}
+`,
+  'papers/eight/beside.eps': EPS,
+  'papers/ten/main.tex': `\\documentclass{article}
+\\usepackage{minted}
+\\begin{document}
+\\inputminted{python}{shared/code.py}
+\\end{document}
+`,
+  'shared/code.py': 'print("from the shared code")\n',
+};
+
+let n = 0;
+/** A fresh folder of papers. */
+function folder(): string {
+  const top = path.join(scratch, `top${n++}`);
+  for (const [f, text] of Object.entries(TOP)) {
+    fs.mkdirSync(path.dirname(path.join(top, f)), { recursive: true });
+    fs.writeFileSync(path.join(top, f), text);
+  }
+  const png = path.resolve(import.meta.dirname, '../../../../corpus/graphics/figures/field.png');
+  for (const paper of ['one', 'four']) fs.copyFileSync(png, path.join(top, 'papers', paper, 'picture.png'));
+  return top;
+}
+
+const sessions: Array<PaperSession<Session>> = [];
+afterAll(() => void sessions.map((s) => s.dispose()));
+
+async function open(top: string, main: FileId, settings: Partial<BuildSettings> = {}, engine: DocumentEngine = 'pdflatex', options: SessionOptions = {}) {
+  const messages: SessionMessage[] = [];
+  const shared = new Map<number, PdfObject>();
+  const pages = new Map<number, PdfObjectsOutput>();
+  let total = 0;
+  let diagnostics: Diagnostic[] = [];
+  const emit = (m: SessionMessage) => {
+    messages.push(m);
+    if (m.type === 'resources') for (const x of m.objects) shared.set(x.num, x);
+    else if (m.type === 'page') pages.set(m.index, m.output as PdfObjectsOutput);
+    else if (m.type === 'diagnostics') diagnostics = [...diagnostics.filter((d) => m.from > 0 && (d.order ?? 0) < m.from), ...m.items];
+    else if (m.type === 'status' && m.phase === 'settled' && m.total !== undefined) total = m.total;
+  };
+  const session = new PaperSession<Session>({ emit, cacheDir: path.join(scratch, 'cache') }, (context, paper) => new Session(context, { autoRun: false, ...options, ...(paper ? { paper } : {}) }));
+  sessions.push(session);
+  const quiet = async () => {
+    for (let i = 0; ; i++) {
+      if (i % 100 === 99) await new Promise((res) => setImmediate(res));
+      const s = await session.session!.step();
+      if (s.busy) continue;
+      if (s.wakeAt !== undefined) {
+        await new Promise((res) => setTimeout(res, Math.max(0, s.wakeAt! - session.session!.clock.now())));
+        continue;
+      }
+      return;
+    }
+  };
+  session.receive({ type: 'open', root: top, main, engine, settings: { shellEscape: 'off', bibliography: 'auto', date: { fixed: NOW }, outside: 'any', ...settings } });
+  await quiet();
+  return {
+    session,
+    messages,
+    quiet,
+    status: () => messages.filter((m) => m.type === 'status').at(-1),
+    problems: () => diagnostics.filter((d) => d.severity !== 'info').map((d) => `${d.severity} ${d.file ?? '-'}:${d.line ?? '-'} ${d.message}`),
+    errors: () => diagnostics.filter((d) => d.severity === 'error'),
+    structure: () => messages.filter((m): m is Structure => m.type === 'structure').at(-1)!,
+    text: () => Array.from({ length: total }, (_, i) => pageText(bundleDoc(pages.get(i)!, shared), 0)).join('\n').replace(/\s+/g, ' '),
+    request: async <T extends SessionMessage['type']>(m: Parameters<Session['receive']>[0], type: T) => {
+      const from = messages.length;
+      session.receive(m);
+      await quiet();
+      return messages.slice(from).find((x) => x.type === type) as Extract<SessionMessage, { type: T }>;
+    },
+  };
+}
+
+describe('a paper in a subfolder', () => {
+  let top: string;
+  beforeAll(() => {
+    top = folder();
+  });
+
+  it('is typeset from its folder: \\input, a picture, biber with its .bib beside it, and a shared file', async () => {
+    const o = await open(top, 'papers/one/main.tex');
+    expect(o.status()).toMatchObject({ phase: 'settled' });
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('Words from the shared folder Lee 2021.');
+    expect(o.text()).toContain('The part says (Lee 2021)');
+    expect(o.text()).toContain('Beside the paper');
+    const s = o.structure();
+    expect(s.outline.map((e) => [e.title, e.file, e.line])).toEqual([
+      ['1 First', 'papers/one/main.tex', 8],
+      ['2 In a part', 'papers/one/part.tex', 1],
+    ]);
+    expect(s.inputs).toEqual(expect.arrayContaining(['papers/one/main.tex', 'papers/one/part.tex', 'papers/one/picture.png', 'papers/one/references.bib', 'shared/macros.tex']));
+    const files = o.messages.flatMap((m) => (m.type === 'sync' ? m.files : []));
+    expect(files).toContain('papers/one/part.tex');
+    expect(files.filter((f) => f.startsWith('..'))).toEqual([]);
+  }, 120_000);
+
+  it('runs BibTeX with a .bib named by climbing out of it, and follows that file', async () => {
+    const o = await open(top, 'papers/two/main.tex');
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('as [1] says');
+    expect(o.text()).toContain('A shared entry');
+    expect(o.structure().inputs).toEqual(expect.arrayContaining(['papers/two/main.tex', 'shared/macros.tex', 'shared/refs.bib']));
+    // saved in the editor: the client sends its change of the file, which is read as saved
+    fs.writeFileSync(path.join(top, 'shared/refs.bib'), BIB('shared2020', 'A rewritten entry'));
+    o.session.receive({ type: 'files', changes: [{ file: 'shared/refs.bib', version: 1, text: enc.encode(BIB('shared2020', 'A rewritten entry')) }] });
+    await new Promise((r) => setTimeout(r, 400));
+    await o.quiet();
+    expect(o.text()).toContain('A rewritten entry');
+    expect(o.problems()).toEqual([]);
+  }, 120_000);
+
+  it('names a shared file’s problems, headings and places by their names in the opened folder', async () => {
+    const o = await open(top, 'papers/three/main.tex');
+    expect(o.errors().map((d) => [d.message, d.file, d.line])).toEqual([['Undefined control sequence', 'shared/broken.tex', 2]]);
+    expect(o.structure().outline.map((e) => [e.title, e.file, e.line])).toEqual([
+      ['1 Own', 'papers/three/main.tex', 4],
+      ['2 Shared section', 'shared/broken.tex', 1],
+    ]);
+    const text = fs.readFileSync(path.join(top, 'shared/broken.tex'), 'utf8');
+    const forward = await o.request({ type: 'forward', file: 'shared/broken.tex', offset: text.indexOf('here'), id: 1 }, 'forward');
+    expect(forward.hits[0]?.page).toBe(0);
+    const [x, y, w, h] = forward.hits[0]!.rect;
+    const back = await o.request({ type: 'inverse', page: 0, x: x + w / 2, y: y + h / 2, id: 2 }, 'inverse');
+    expect(back).toMatchObject({ file: 'shared/broken.tex', line: 2, version: -1 });
+  }, 120_000);
+
+  it('may read the opened folder also where files outside a project are not allowed, and nothing above it', async () => {
+    fs.writeFileSync(path.join(scratch, 'above.tex'), 'Above.\n');
+    const o = await open(top, 'papers/two/main.tex', { outside: [] });
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('A rewritten entry');
+    fs.writeFileSync(path.join(top, 'papers/two/more.tex'), '\\documentclass{article}\\begin{document}\\input{../../../above}\\end{document}\n');
+    const above = await open(top, 'papers/two/more.tex', { outside: [] });
+    expect(above.errors().length).toBeGreaterThan(0);
+    expect(above.messages.flatMap((m) => (m.type === 'diagnostics' ? m.items : [])).filter((d) => d.needs === 'outside-file').map((d) => d.path)).toContain(path.join(scratch, 'above.tex'));
+  }, 120_000);
+
+  it('still finds what it names from the opened folder', async () => {
+    const o = await open(top, 'papers/four/main.tex');
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('The part of the fourth paper. Word from the top [1].');
+    expect(o.text()).toContain('The fourth entry');
+    expect(o.text()).toContain('See section 1.');
+    expect(o.structure().inputs).toEqual(expect.arrayContaining(['papers/four/part.tex', 'papers/four/chapter.tex', 'papers/four/picture.png', 'papers/four/refs.bib', 'topstyle.sty']));
+  }, 120_000);
+
+  it('does not read what another run left at the top of the opened folder', async () => {
+    const o = await open(top, 'papers/six/main.tex');
+    expect(o.text()).toContain('Its own.');
+  }, 120_000);
+
+  it('uses the project’s index style, a path in the opened folder', async () => {
+    const o = await open(top, 'papers/five/main.tex', { indexStyle: 'styles/house.ist' });
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('HOUSEINDEX');
+  }, 120_000);
+
+  it('takes up its saved typesetting again, with the names of the opened folder', async () => {
+    const saved = { dir: path.join(scratch, 'saved'), idleMs: 0 };
+    (await open(top, 'papers/three/main.tex', {}, 'pdflatex', { saved })).session.dispose();
+    const o = await open(top, 'papers/three/main.tex', {}, 'pdflatex', { saved });
+    expect(o.session.session!.adoption?.outcome, o.session.session!.adoption?.error ?? o.session.session!.adoption?.cause).toBe('adopted');
+    expect(o.errors().map((d) => [d.file, d.line])).toEqual([['shared/broken.tex', 2]]);
+    expect(o.structure().outline.map((e) => e.file)).toEqual(['papers/three/main.tex', 'shared/broken.tex']);
+    expect(o.messages.flatMap((m) => (m.type === 'sync' ? m.files : []))).toContain('shared/broken.tex');
+  }, 120_000);
+
+  it('runs citeproc with a .bib beside the paper and a shared one, and follows that one', async () => {
+    const own = folder();
+    const o = await open(own, 'papers/nine/main.tex');
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('An entry beside the paper');
+    expect(o.text()).toContain('A shared entry');
+    fs.writeFileSync(path.join(own, 'shared/refs.bib'), BIB('shared2020', 'Changed by another program'));
+    o.session.receive({ type: 'disk', files: ['shared/refs.bib'] });
+    await new Promise((r) => setTimeout(r, 400));
+    await o.quiet();
+    expect(o.text()).toContain('Changed by another program');
+    expect(o.problems()).toEqual([]);
+  }, 120_000);
+
+  it.each(['xelatex', 'lualatex'] as const)('is typeset from its folder by %s too, with biber', async (engine) => {
+    const o = await open(top, 'papers/one/main.tex', {}, engine);
+    expect(o.problems()).toEqual([]);
+    expect(o.structure().inputs).toEqual(expect.arrayContaining(['papers/one/part.tex', 'papers/one/picture.png', 'papers/one/references.bib', 'shared/macros.tex']));
+    expect(o.text()).toContain('The part says (Lee 2021)');
+  }, 300_000);
+
+  it('converts an EPS picture and reads a source file for minted, named from the opened folder', async () => {
+    const eps = await open(top, 'papers/eight/main.tex', { shellEscape: 'restricted' });
+    expect(eps.problems()).toEqual([]);
+    const minted = await open(top, 'papers/ten/main.tex', { shellEscape: 'restricted' });
+    expect(minted.problems()).toEqual([]);
+    expect(minted.text()).toContain('from the shared code');
+  }, 300_000);
+
+  it('is typeset from its folder on the latex route: EPS pictures beside it and in a shared folder', async () => {
+    const o = await open(top, 'papers/seven/main.tex', {}, 'latex');
+    expect(o.status()).toMatchObject({ phase: 'settled' });
+    expect(o.problems()).toEqual([]);
+    expect(o.structure().inputs).toEqual(expect.arrayContaining(['papers/seven/part.tex', 'papers/seven/beside.eps', 'shared/square.eps', 'shared/refs.bib']));
+  }, 300_000);
+});

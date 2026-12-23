@@ -11,7 +11,7 @@
  */
 import type { generation } from '@texforge/core';
 import { fingerprintOf } from '../hash.ts';
-import { projectRelative, text, toolPath } from './aux.ts';
+import { projectRelative, searchedPath, text } from './aux.ts';
 import { BiblifyFailure, departureDiagnostics } from './biblify.ts';
 import type { Biblify } from './biblify.ts';
 import type { ToolWorld } from './wasm.ts';
@@ -67,10 +67,10 @@ export function cslFingerprint(ctx: ToolContext, options: Pick<CslToolOptions, '
   if (!aux || aux.style === null) return null;
   const parts: Array<string | Uint8Array | null> = ['csl/1', (options.args ?? []).join(' '), aux.lines.join('\n')];
   for (const d of aux.data) {
-    const p = toolPath(d);
+    const p = searchedPath(ctx, d);
     parts.push(`data:${d}`, p ? ctx.read(p) : null);
   }
-  const style = toolPath(aux.style.endsWith('.csl') ? aux.style : `${aux.style}.csl`);
+  const style = searchedPath(ctx, aux.style.endsWith('.csl') ? aux.style : `${aux.style}.csl`);
   parts.push(`style:${aux.style}`, style ? ctx.read(style) : null);
   return fingerprintOf(...parts);
 }

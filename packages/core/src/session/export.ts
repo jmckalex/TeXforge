@@ -52,6 +52,8 @@ export interface ExportSpec {
   slice?: number;
   /** Files outside the project, as the live session reads them (vfs/outside.ts). */
   outside?: OutsideAccess;
+  /** The names of files outside the project, as the live session gives them (EngineHostOptions.outsideName). */
+  outsideName?: (path: string) => string | null;
   /** XeTeX: what makes the PDF from the run's XDV (`XdvToPdf`). Default: the module's xdvipdfmx (`convertXdv`). */
   xdvToPdf?: XdvToPdf;
   /**
@@ -161,7 +163,7 @@ export class ExportJob {
     const h = this.host;
     if (!h) return [];
     const v = (f: string) => h.vfs.versionOf(f);
-    return [...h.diagnostics.map((d) => this.#failedFont(diagnosticOf(d, v, h.options.tree.miktexPackage), d.font, h)), ...[...this.#reports.values()].flat()];
+    return [...h.diagnostics.map((d) => this.#failedFont(diagnosticOf(d, v, h.options.tree.miktexPackage, h.options.outsideName), d.font, h)), ...[...this.#reports.values()].flat()];
   }
 
   /** A diagnostic about a font Metafont failed to make, in Metafont's words (as the preview's, font-work.ts). */
@@ -206,6 +208,7 @@ export class ExportJob {
         clock: s.clock,
         ...(s.cache ? { cache: s.cache } : {}),
         ...(s.outside ? { outside: s.outside } : {}),
+        ...(s.outsideName ? { outsideName: s.outsideName } : {}),
         ...(s.figures ? { system: (command: string) => this.#figureSystem?.(command) ?? -1 } : {}),
       });
       this.host = h;

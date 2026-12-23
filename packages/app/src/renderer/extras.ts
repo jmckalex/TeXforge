@@ -134,6 +134,10 @@ export class ShellExtras {
     this.logPanel = new LogPanel({
       source: this.logs,
       projectRoot: () => host.project()?.root,
+      folder: () => {
+        const main = host.project()?.main ?? '';
+        return main.slice(0, Math.max(0, main.lastIndexOf('/')));
+      },
       reveal: (file, line) => host.reveal(file, line),
       saveLog: (name, text) => host.api.commands.saveLog(name, text),
       copy: (text) => copyText(text),

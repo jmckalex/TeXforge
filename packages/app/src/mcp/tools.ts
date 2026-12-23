@@ -650,8 +650,8 @@ function picture(pdf: Uint8Array, pageInFile: number, scale: number, region?: Re
 /** A file of the TeX trees by name, through the main document's session (its distribution). */
 async function texFile(ws: Workspace, name: string, ctx: ToolContext): Promise<{ path: string; bytes: Uint8Array } | null> {
   const { doc } = await ws.document();
-  for (let i = 0; i < 600 && !doc.session.distribution && !ctx.signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
-  const set = doc.session.distribution?.treeSet;
+  for (let i = 0; i < 600 && !doc.session.session?.distribution && !ctx.signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
+  const set = doc.session.session?.distribution?.treeSet;
   if (!set) throw new Error('the TeX installation is not open yet; try again in a moment');
   return set.findInBaseTrees(name, (d) => d.startsWith('tex/latex') || d.startsWith('tex/generic'));
 }

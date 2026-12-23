@@ -181,7 +181,8 @@ export function registerIpc(ctx: IpcContext): void {
     const options = {
       title: 'Export PDF',
       buttonLabel: 'Export',
-      defaultPath: path.join(root, `${stem}.pdf`),
+      // beside the document, also when that lies in a subfolder of the project
+      defaultPath: path.join(root, path.posix.dirname(shown.replace(/\\/g, '/')), `${stem}.pdf`),
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
       properties: ['createDirectory' as const, 'showOverwriteConfirmation' as const],
     };

@@ -330,6 +330,18 @@ describe('completion', () => {
     expect(labels(await complete(fileSource(data), '\\includegraphics[width=3cm]{f|'))).toEqual(['figs/plot.pdf', 'figs/photo.jpg']);
     expect(labels(await complete(fileSource(data), '\\bibliography{|'))).toEqual(['refs']);
   });
+
+  it('writes file names from the folder of the document that is typeset', async () => {
+    const paper: CompletionData = {
+      ...data,
+      files: () => ['papers/one/main.tex', 'papers/one/part.tex', 'papers/one/figs/a.png', 'shared/macros.tex', 'shared/refs.bib', 'papers/two/main.tex'],
+      current: () => 'papers/one/main.tex',
+      folder: () => 'papers/one',
+    };
+    expect(labels(await complete(fileSource(paper), '\\input{|'))).toEqual(['part', '../../shared/macros', '../two/main']);
+    expect(labels(await complete(fileSource(paper), '\\includegraphics{|'))).toEqual(['figs/a.png']);
+    expect(labels(await complete(fileSource(paper), '\\bibliography{|'))).toEqual(['../../shared/refs']);
+  });
 });
 
 describe('diagnostics', () => {

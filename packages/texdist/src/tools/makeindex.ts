@@ -28,7 +28,7 @@
 import type { generation } from '@texforge/core';
 import { fingerprintOf } from '../hash.ts';
 import { unsafePath } from '../shell/policy.ts';
-import { glossaryDecls, projectRelative, text, toolPath } from './aux.ts';
+import { glossaryDecls, projectRelative, searchedPath, text } from './aux.ts';
 import { deniedDiagnostics } from './bibtex.ts';
 import { formatMessage, parseMakeindexLog } from './logs.ts';
 import type { ToolWorld, WasmRunResult, WasmTools } from './wasm.ts';
@@ -189,12 +189,13 @@ export function styleNames(name: string): string[] {
 
 /**
  * The file a style name (`-s`) is, when it is not in a tree: in the project (or outside it, as the
- * world allows), with `.ist` added first to a name without it, as kpathsea tries it. Null when it
- * is not there: then makeindex looks for it in the trees.
+ * world allows), or in the other folders the world searches (`searchedPath`), with `.ist` added
+ * first to a name without it, as kpathsea tries it. Null when it is not there: then makeindex looks
+ * for it in the trees.
  */
 export function styleFile(world: ToolWorld, name: string): string | null {
   for (const n of styleNames(name)) {
-    const p = toolPath(n);
+    const p = searchedPath(world, n);
     if (p && world.kind(p) === 'file') return p;
   }
   return null;

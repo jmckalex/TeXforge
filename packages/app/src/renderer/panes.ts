@@ -212,6 +212,8 @@ export interface EditorPane {
   setBibChecks?(on: boolean, hints: boolean): void;
   /** The lint (`lint.chktex`), and what else decides its warnings (`lint.warnings`: a change checks again). */
   setLint?(on: boolean, key?: string): void;
+  /** The document the window typesets: file names are completed from its folder. */
+  setDocument?(main: FileId | null): void;
   /** The language of the TeX files: ConTeXt's for a document typeset with ConTeXt, else LaTeX's. */
   setTexLanguage?(language: 'latex' | 'context'): void;
   /** The fixes of a `.bib` file's problem listed in Problems, against the text now (editor bib/watch.ts); empty when it is gone. */

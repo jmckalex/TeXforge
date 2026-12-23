@@ -8,6 +8,7 @@ export * as conductor from './conductor/index.ts';
 export * as session from './session/index.ts';
 export * as actor from './actor/index.ts';
 export { createSession, Session, sessionFactory } from './session/session.ts';
+export { PaperSession, paperFolder, type PaperFolder } from './session/paper-folder.ts';
 export { warmUp } from './session/warmup.ts';
 export { errorText } from './session/error-text.ts';
 export { prepareXeTeXFonts } from './host/xetex-seed.ts';

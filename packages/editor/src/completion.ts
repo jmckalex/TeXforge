@@ -10,6 +10,7 @@ import {
 import type { EditorState, Extension } from '@codemirror/state';
 import { COMMANDS, ENVIRONMENTS } from './completions-data.ts';
 import { choiceCompletionSource } from './insert.ts';
+import { relative } from './fixes/plan.ts';
 
 export interface Label {
   key: string;
@@ -31,6 +32,8 @@ export interface CompletionData {
   files(): readonly string[] | Promise<readonly string[]>;
   /** The file being edited (project-relative), to offer paths relative to it as well. */
   current(): string | null;
+  /** The folder of the document typeset ('' or absent: the project's): file names are written from it. */
+  folder?(): string;
 }
 
 const REF_COMMANDS = /\\(?:ref|eqref|pageref|autoref|nameref|vref|vpageref|cref|Cref|cpageref|Cpageref|labelcref|crefrange|Crefrange|zcref|hyperref\[)\*?$/;
@@ -148,8 +151,11 @@ export function fileSource(data: CompletionData): CompletionSource {
     const comma = cmd === 'includeonly' || cmd === 'bibliography' ? before.lastIndexOf(',') : -1;
     const from = line.from + Math.max(open, comma) + 1;
     const files = await data.files();
+    // names as TeX reads them: from the folder of the document typeset
+    const folder = data.folder?.() ?? '';
     const options: Completion[] = [];
-    for (const f of files) {
+    for (const path of files) {
+      const f = folder === '' ? path : relative(folder, path);
       let label: string | null = null;
       if (cmd === 'includegraphics' || cmd === 'includesvg') label = IMAGE.test(f) ? f : null;
       else if (cmd === 'includepdf') label = /\.pdf$/i.test(f) ? f : null;
@@ -158,7 +164,7 @@ export function fileSource(data: CompletionData): CompletionSource {
       else if (cmd === 'include' || cmd === 'includeonly') label = /\.tex$/i.test(f) ? f.replace(/\.tex$/i, '') : null;
       else if (cmd === 'input' || cmd === 'subfile' || cmd === 'import' || cmd === 'subimport') label = /\.(tex|ltx|sty|cls|tikz|pgf)$/i.test(f) ? f.replace(/\.tex$/i, '') : null;
       else label = f;
-      if (label !== null && f !== data.current()) options.push({ label, type: 'text' });
+      if (label !== null && path !== data.current()) options.push({ label, type: 'text' });
     }
     return { from, options, validFor: /^[^,{}]*$/ };
   };

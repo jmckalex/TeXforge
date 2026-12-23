@@ -13,6 +13,8 @@ The status bar says what is running: *Running BibTeX…*, *Running Biber…*, *M
 
 Editing a `.bib` file in TeXforge counts as a change like any other. A `.bib` file has an editor of its own kind, with its entries in the Outline and its mistakes marked as you type ([Editing a .bib file](#bib-files)).
 
+A `.bib` file beside the document is found, also when the document lies in a subfolder, as in a folder of many papers ([A document in a subfolder](#subfolder-documents)).
+
 ## BibTeX {#bibtex}
 
 TeXforge runs BibTeX itself, with the standard styles, natbib, and any `.bst` file in the project or in TeX Live. Its `.bbl` is the same, byte for byte, as TeX Live’s `bibtex` writes, and so is its `.blg` but for the first line, which names the program that wrote it: “This is biblify, compatible with BibTeX 0.99d”. It runs inside TeXforge, like the engines, so it needs no permission, and it reads files where TeX Live’s `bibtex` would.
@@ -106,4 +108,4 @@ A makeindex style, a `.ist` file, changes how the index looks: a heading for eac
 - **From the document, with imakeidx:** `\makeindex[options=-s mystyle]`. TeXforge gives makeindex the options imakeidx asks for: `-s` with a file name, and the ordering options `-l`, `-c`, `-g` and `-r`. It does so whether shell escape is on, when imakeidx runs makeindex itself, or off.
 - **From the project:** `index-style` in the `[build]` table of `.texforge.toml`, or *Index style* in [[Project → Project Settings…]], such as `index-style = "house.ist"`. With makeidx, a document has no way to name a style (on the command line it is given to makeindex by hand, or by latexmk), so it needs this setting. When the document names a style too, the project’s is used, and the document’s other options are kept.
 
-The style is a file name, or a path inside the project’s folder written with `/`. makeindex looks for it in the project first, then in the TeX trees, and adds `.ist` to a name without it. If it is in neither place, the Problems tab says so, naming the file and the setting, and the index is made without it. When the style file changes, the index is made again, as it is when its entries change.
+The style is a file name, or a path inside the project’s folder written with `/`. makeindex looks for it in the project first (for a document in a subfolder, in its own folder before the project’s), then in the TeX trees, and adds `.ist` to a name without it. If it is in neither place, the Problems tab says so, naming the file and the setting, and the index is made without it. When the style file changes, the index is made again, as it is when its entries change.
