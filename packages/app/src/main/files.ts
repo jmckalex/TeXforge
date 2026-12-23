@@ -269,13 +269,15 @@ async function walkProject(rootReal: string, limit: number, maxDepth: number): P
         if (name.endsWith('.tf-save') || name === '.DS_Store') continue;
         // where the file really is: behind a link of its own, or in the folder's real place
         const at = target ?? path.join(real, name);
+        // a link to a hidden file of the project (.git/config, .env) counts as one out of it
+        const outside = !isWithin(rootReal, at) ? kindOf(path.basename(at)) : (link || via) && path.relative(rootReal, at).split(path.sep).some((p) => p.startsWith('.')) ? 'other' : null;
         out.push({
           path: toFileId(rootReal, abs),
           size: st.size,
           kind: kindOf(name),
           ...(link ? { link: true as const } : {}),
           ...(via ? { via } : {}),
-          ...(isWithin(rootReal, at) ? {} : { outside: kindOf(path.basename(at)) }),
+          ...(outside ? { outside } : {}),
         });
       }
     }

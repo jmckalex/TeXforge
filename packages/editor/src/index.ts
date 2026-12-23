@@ -3,6 +3,7 @@
 // completion, pairs, diagnostics, keymaps, and the shell's editor pane.
 
 export { createEditorPane, TexEditorPane } from './pane.ts';
+export { reworded } from './ai-place.ts';
 export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, ProjectLike, ReferencePreviewAnswer, ReferencePreviewRequest, UserWrap, WrapChoice, WrapOverride } from './pane.ts';
 export { labelBlock, labelOffset, referenceAt, referencePreviews, REFERENCE_HOVER_MS, type LabelBlock, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
 export { editorExtensions, keymapExtension, languageOfFile, type EditorLanguage, type EditorOptions, type KeymapName } from './setup.ts';

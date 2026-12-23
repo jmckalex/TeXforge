@@ -6,6 +6,7 @@
  */
 
 import { undo } from '@codemirror/commands';
+import { ChangeSet, EditorSelection } from '@codemirror/state';
 import type { FilesChanged, View } from '@texforge/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -104,6 +105,9 @@ function open(text: string) {
       return [all.slice(Math.max(0, from - 6), from), all.slice(from, to), all.slice(to, to + 6)];
     },
     select: (anchor: number, head = anchor) => view().dispatch({ selection: { anchor, head }, userEvent: 'select' }),
+    /** Several cursors or selections at once, each as [anchor, head]; `ranges` reads them as "from-to". */
+    selectAll: (ranges: number[][]) => view().dispatch({ selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a!, b!))), userEvent: 'select' }),
+    ranges: (): string[] => view().state.selection.ranges.map((r) => `${r.from}-${r.to}`),
     type: (words: string) => view().dispatch(view().state.replaceSelection(words), { userEvent: 'input.type' }),
     tinted: () => aiTintedLines(view().state),
     undo: () => undo({ state: view().state, dispatch: (tr) => view().dispatch(tr) }),
@@ -170,6 +174,14 @@ describe('an edit’s changes', () => {
     expect(split(`kept\n${many}\nkept`, `kept\n${many.replaceAll('x', 'y')}\nkept`)).toHaveLength(1);
   });
 
+  it('are exact where only one of the two texts has any, however much that is', () => {
+    const many = words('y', 3000);
+    for (const [old, now] of [['alpha beta', `alpha ${many} beta`], [`alpha ${many} beta`, 'alpha beta'], ['alpha\nbeta', `alpha ${many}\nbeta`]] as const) {
+      const changes = split(old, now);
+      expect(changes.map(([was, is]) => (was === '' ? 'added' : is === '' ? 'taken' : 'both'))).toEqual([old.length < now.length ? 'added' : 'taken']);
+    }
+  });
+
   it('give the new text for any two texts', () => {
     const parts = ['a', 'b', 'the', ' ', ' ', '\n', '.', '한', '글', '😀', '\\', '{', '中'];
     let seed = 7;
@@ -192,17 +204,22 @@ describe('an edit’s changes', () => {
     const other = ['the', 'of', 'people', 'sorry', 'faith', 'one', 'paper', 'showed', 'which', 'firms', 'or', 'they'];
     for (const [size, limit] of [[8000, 50], [200_000, 200]] as const) {
       const [old, now] = [prose(size, first, 3), prose(size, other, 5)];
-      // the best of three: other tests running beside this one can triple a single time
-      let ms = Infinity;
-      let changes: Change[] = [];
-      for (let run = 0; run < 3; run++) {
-        const from = performance.now();
-        changes = changesOf(0, old, now);
-        ms = Math.min(ms, performance.now() - from);
+      // and the same prose with one word in 50 another, where most words match
+      let n = 0;
+      const few = old.replace(/[a-z]+/g, (w) => (++n % 50 === 0 ? 'another' : w));
+      for (const [what, text] of [['written anew', now], ['one word in 50 changed', few]] as const) {
+        // the best of three: other tests running beside this one can triple a single time
+        let ms = Infinity;
+        let changes: Change[] = [];
+        for (let run = 0; run < 3; run++) {
+          const from = performance.now();
+          changes = changesOf(0, old, text);
+          ms = Math.min(ms, performance.now() - from);
+        }
+        console.log(`changesOf, ${size} characters ${what}: ${ms.toFixed(1)} ms, ${changes.length} changes`);
+        expect(applied(old, changes)).toBe(text);
+        expect(ms).toBeLessThan(limit);
       }
-      console.log(`changesOf, ${size} characters written anew: ${ms.toFixed(1)} ms, ${changes.length} changes`);
-      expect(applied(old, changes)).toBe(now);
-      expect(ms).toBeLessThan(limit);
     }
   });
 });
@@ -284,5 +301,283 @@ describe('edit_file in the editor', () => {
     // ascending and apart
     expect(w.pane.applyEdit('main.tex', [{ from: 3, to: 6, insert: 'x', expect: 'rec' }, { from: 5, to: 7, insert: 'y', expect: 'cr' }])).toBeNull();
     expect(w.text()).toBe(TEXT);
+  });
+
+  /**
+   * After the edit of `was` into `now`: what a cursor before `word`, a cursor behind it and a
+   * selection of it hold, each as [before it, in it, behind it], 6 characters at most each side.
+   */
+  async function after(was: string, now: string, word: string, at = was.indexOf(word)): Promise<Array<[string, string, string]>> {
+    const out: Array<[string, string, string]> = [];
+    for (const [anchor, head] of [[at, at], [at + word.length, at + word.length], [at, at + word.length]] as const) {
+      const w = open(was);
+      w.select(anchor, head);
+      expect((await w.edit(was, now)).ok).toBe(true);
+      expect(w.text()).toBe(now);
+      out.push(w.selection());
+    }
+    return out;
+  }
+  /** What `after` gives when all three keep to the word, which stands at `at` of `now`. */
+  const kept = (now: string, word: string, at = now.indexOf(word)): Array<[string, string, string]> => {
+    const around = (from: number, to: number): [string, string, string] => [now.slice(Math.max(0, from - 6), from), now.slice(from, to), now.slice(to, to + 6)];
+    return [around(at, at), around(at + word.length, at + word.length), around(at, at + word.length)];
+  };
+
+  it('keeps to a word that stays, though a word beside it begins or ends as it does', async () => {
+    expect(await after('We measured total trust.', 'We measured trust.', 'trust')).toEqual(kept('We measured trust.', 'trust'));
+    expect(await after('We see a lot of trust.', 'We see a lot of the trust.', 'trust')).toEqual(kept('We see a lot of the trust.', 'trust'));
+    expect(await after('우리는 신뢰를 본다.', '우리는 신뢰성은 신뢰를 본다.', '신뢰를')).toEqual(kept('우리는 신뢰성은 신뢰를 본다.', '신뢰를'));
+    expect(await after('그 신뢰', '그 신뢰성은 신뢰', '신뢰')).toEqual(kept('그 신뢰성은 신뢰', '신뢰', 7));
+    // one letter more is still the insertion of one letter
+    expect(split('We recruted them.', 'We recruited them.')).toEqual([['', 'i']]);
+  });
+
+  it('keeps words before white space: a phrase that stays is found in a sentence written anew', async () => {
+    const was = 'We then measured trust with the scale.';
+    const now = 'With the same scale, we then also measured trust.';
+    expect((await after(was, now, 'measured trust'))[2]).toEqual(kept(now, 'measured trust')[2]);
+  });
+
+  it('keeps a cursor before a word behind what comes in front of it, at the start of a line or of old_text too', async () => {
+    expect(await after('One.\ntrust grew.', 'One.\nThe trust grew.', 'trust')).toEqual(kept('One.\nThe trust grew.', 'trust'));
+    expect(await after('trust grew.', 'The trust grew.', 'trust')).toEqual(kept('The trust grew.', 'trust'));
+    expect(await after('See (trust) here.', 'See (the trust) here.', 'trust')).toEqual(kept('See (the trust) here.', 'trust'));
+    expect(await after('A \\textbf{x} here.', 'A \\emph{y} \\textbf{x} here.', '\\textbf')).toEqual(kept('A \\emph{y} \\textbf{x} here.', '\\textbf'));
+    // where old_text begins inside the file, what stands around it counts
+    const w = open('We like trust a lot.\n');
+    w.select('We like '.length);
+    await w.edit('trust a', 'the trust a');
+    expect(w.selection()).toEqual(['e the ', '', 'trust ']);
+  });
+
+  it('keeps the held place before a word that the edit gives a beginning', async () => {
+    const w = open('We like trust a lot.\n');
+    w.select('We like '.length);
+    w.pane.holdPlace('turn');
+    await w.edit('trust a', 'distrust a');
+    expect((await w.insert('the ')).ok).toBe(true);
+    expect(w.text()).toBe('We like the distrust a lot.\n');
+    // what insert_at_cursor itself puts there is still followed by its next text
+    const two = open('의 신뢰\n');
+    two.select('의 '.length);
+    two.pane.holdPlace('turn');
+    await two.insert('조직');
+    await two.insert('에 대한 ');
+    expect(two.text()).toBe('의 조직에 대한 신뢰\n');
+  });
+
+  it('keeps a cursor behind a word, not behind what is added there', async () => {
+    const w = open('We trust. They do.\n');
+    w.select('We trust'.length);
+    await w.edit('We trust. They do.', 'We trust them, you know. They do.');
+    expect(w.selection()).toEqual([' trust', '', ' them,']);
+  });
+
+  it('is compared word by word, however long what is only added or only taken away', () => {
+    const many = `of ${'very '.repeat(2500)}trust`;
+    expect(changesOf(0, 'of trust', many).map((c) => [c.from, c.to, c.insert.slice(0, 10)])).toEqual([[3, 3, 'very very ']]);
+    expect(changesOf(0, many, 'of trust').map((c) => [c.from, c.to, c.insert])).toEqual([[3, many.length - 5, '']]);
+  });
+});
+
+// ---------------------------------------------------------------- the reviewer's measure
+
+/** A fixed sequence of numbers below `n` (Park and Miller). */
+function numbers(seed: number): (n: number) => number {
+  let s = seed;
+  return (n) => (s = (s * 48271) % 2147483647) % n;
+}
+
+type Kind = 'English' | 'Korean' | 'LaTeX';
+const VOCABULARY: Record<Kind, string[]> = {
+  English: 'the the the of of and a to in that we it for was is are were this with as by on not trust apology study results readers organizations data breach participants measured reported showed found effect model analysis scale items total significant higher lower after before response rate sample firms customers however also then only'.split(' '),
+  Korean: '신뢰 신뢰를 신뢰성은 조직 조직의 사과 사과를 연구 결과 결과는 참여자 척도 측정 측정한 효과 효과가 유의한 나타났다 보였다 분석 데이터 유출 독자 우리는 그리고 또한 수 있다 높은 낮은 이 그 때 후 전 응답 표본 기업은 고객'.split(' '),
+  LaTeX: 'the the of a results trust study we measured participants effect scale in and was for not organizations apology breach model rate only p d M SD'.split(' '),
+};
+/** Letters, digits and their marks: what the measure calls a word. */
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
+const wordsOf = (text: string) => [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((m) => [m.index, m.index + m[0].length, m[0]] as const);
+
+/** Some 90 words in sentences, lines and paragraphs; LaTeX with its commands, braces, ties, comments and formulas. */
+function someText(kind: Kind, random: (n: number) => number): string {
+  const word = (): string => VOCABULARY[kind][random(VOCABULARY[kind].length)]!;
+  const capital = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1);
+  const marked = (w: string): string => {
+    if (kind !== 'LaTeX' || random(8) > 0) return w;
+    return [`\\textbf{${w}}`, `\\emph{${w}}`, `${w}~\\citep{smith2020}`, `${w} \\cite{lee2019}`, `$p < .05$ ${w}`, `${w} in Table~\\ref{tab:one}`, `\\item ${w}`, `${w} \\\\\n${w} & ${w}`][random(8)]!;
+  };
+  const sentence = (): string => {
+    const words = Array.from({ length: 4 + random(9) }, word);
+    if (kind !== 'Korean') words[0] = capital(words[0]!);
+    return `${words.map((w, i) => `${marked(w)}${i < words.length - 1 && random(9) === 0 ? ',' : ''}`).join(' ')}.`;
+  };
+  const paragraph = (): string => Array.from({ length: 2 + random(3) }, sentence).reduce((all, s) => `${all}${random(3) === 0 ? '\n' : ' '}${s}`);
+  const head = kind === 'LaTeX' ? `\\section{${capital(word())} ${word()}}\\label{sec:${word()}}\n% ${word()} ${word()}\n` : '';
+  return `${head}${Array.from({ length: 3 }, paragraph).join('\n\n')}\n`;
+}
+
+/**
+ * An edit of `text` that changes about one word in 30: another word for it, an ending or a
+ * beginning added, the word taken away, or a word added before or behind it. With old_text and
+ * new_text for edit_file, the whole text or a part around the changes, and the words that stay:
+ * where each stood and where it stands now.
+ */
+function someEdit(kind: Kind, text: string, random: (n: number) => number) {
+  const words = wordsOf(text);
+  const other = (): string => VOCABULARY[kind][random(VOCABULARY[kind].length)]!;
+  const endings = kind === 'Korean' ? ['성은', '를', '에서', '들'] : ['s', 'ed', 'ness', 'ing'];
+  const beginnings = kind === 'Korean' ? ['비', '재'] : ['un', 're', 'dis'];
+  const splices: Array<[number, number, string]> = [];
+  const gone = new Set<number>();
+  words.forEach(([from, to, was], i) => {
+    if (random(30) > 0) return;
+    // a command's name goes and comes with its backslash
+    const start = text[from - 1] === '\\' ? from - 1 : from;
+    const command = start < from;
+    const how = command ? random(5) : random(6);
+    const splice: [number, number, string] =
+      how === 0 ? [from, to, other()]
+      : how === 1 ? [from, to, was + endings[random(endings.length)]!]
+      : how === 2 ? [from, to, beginnings[random(beginnings.length)]! + was]
+      : how === 3 ? (text[to] === ' ' && !command ? [from, to + 1, ''] : text[start - 1] === ' ' ? [start - 1, to, ''] : [start, to, ''])
+      : how === 4 ? [start, start, `${other()} `]
+      : [to, to, ` ${other()}`];
+    if (splices.length > 0 && splice[0] < splices[splices.length - 1]![1]) return;
+    splices.push(splice);
+    if (how < 4) gone.add(i);
+  });
+  if (splices.length === 0) return null;
+  const now = [...splices].reverse().reduce((all, [from, to, insert]) => all.slice(0, from) + insert + all.slice(to), text);
+  // (a word put in place of itself changes nothing)
+  if (now === text) return null;
+  const moved = (at: number): number => splices.reduce((n, [from, to, insert]) => (to <= at ? n + insert.length - (to - from) : n), at);
+  const stay = words.flatMap(([from, to], i) => (gone.has(i) ? [] : [{ from, to, now: moved(from) }]));
+  // the part that old_text is: around the changes, with none of the file at one end now and then
+  let [a, b] = [0, text.length];
+  if (random(4) > 0) {
+    const [first, last] = [splices[0]![0], splices[splices.length - 1]![1]];
+    a = Math.max(0, first - (random(3) === 0 ? 0 : random(60)));
+    b = Math.min(text.length, last + (random(3) === 0 ? 0 : random(60)));
+    // no line break at an end, which edit_file may refuse, and no word cut in two
+    while (a > 0 && (text[a] === '\n' || (WORD_CHAR.test(text[a - 1]!) && WORD_CHAR.test(text[a] ?? '')))) a--;
+    while (b < text.length && (text[b - 1] === '\n' || (WORD_CHAR.test(text[b - 1] ?? '') && WORD_CHAR.test(text[b]!)))) b++;
+  }
+  let [oldText, newText] = [text.slice(a, b), now.slice(a, b + now.length - text.length)];
+  if (oldText === '' || text.indexOf(oldText) !== text.lastIndexOf(oldText)) [oldText, newText] = [text, now];
+  return { oldText, newText, now, stay };
+}
+
+/** A place at a word that stands at from..to, as [anchor, head]. */
+const PLACE = {
+  'the cursor before': (from: number): [number, number] => [from, from],
+  'the cursor behind': (_: number, to: number): [number, number] => [to, to],
+  'the selection of': (from: number, to: number): [number, number] => [from, to],
+  'the held place before': (from: number): [number, number] => [from, from],
+};
+type Check = keyof typeof PLACE;
+
+/** How many words two lists have in common, in order, at most. */
+function inCommon(a: readonly string[], b: readonly string[]): number {
+  let row = new Int32Array(b.length + 1);
+  for (const word of a) {
+    const next = new Int32Array(b.length + 1);
+    for (let j = 1; j <= b.length; j++) next[j] = word === b[j - 1] ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!);
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+describe('the reviewer’s measure: 600 random edits, about one word in 30 changed', () => {
+  it('gives the new text, one Undo the old one, and every word that stays keeps its cursors and its selection', async () => {
+    const random = numbers(20261223);
+    /** Places off their word although the texts say where it is, and edits that keep too few words. */
+    const wrong: string[] = [];
+    /** Places of words of which the texts cannot say that they stayed where the edit has them. */
+    const unsaid: { doubled: string[]; other: string[] } = { doubled: [], other: [] };
+    let edits = 0;
+    let places = 0;
+    while (edits < 600) {
+      const kind = (['English', 'Korean', 'LaTeX'] as const)[edits % 3]!;
+      const text = someText(kind, random);
+      const made = someEdit(kind, text, random);
+      if (!made) continue;
+      edits++;
+      const { oldText, newText, now, stay } = made;
+      const w = open(text);
+      /** The checks that have some place off; each of their places is then tried alone. */
+      const off: Array<{ check: Check; words: typeof stay }> = [];
+      for (const check of ['the cursor before', 'the cursor behind', 'the selection of'] as const) {
+        w.selectAll(stay.map((s) => PLACE[check](s.from, s.to)));
+        const result = await w.edit(oldText, newText);
+        expect(result.ok, result.text).toBe(true);
+        expect(w.text()).toBe(now);
+        // (the mapping never changes the order of places, so the same set means each is right)
+        const got = new Set(w.ranges());
+        places += stay.length;
+        if (!stay.every((s) => got.has(PLACE[check](s.now, s.now + s.to - s.from).join('-')))) off.push({ check, words: stay });
+        w.undo();
+        expect(w.text()).toBe(text);
+      }
+      expect(w.session()).toBe(text);
+      // and the held place before a word that stays
+      const some = stay[random(stay.length)]!;
+      w.select(some.from);
+      w.pane.holdPlace('turn');
+      await w.edit(oldText, newText);
+      expect(w.session()).toBe(now);
+      places++;
+      if (w.pane.heldPlace('turn')!.from !== some.now) off.push({ check: 'the held place before', words: [some] });
+      // which word of the new text the edit keeps each old one as, or -1
+      const [was, is] = [wordsOf(text), wordsOf(now)];
+      const set = ChangeSet.of(changesOf(text.indexOf(oldText), oldText, newText), text.length);
+      const kept = was.map(([from, to, word]) => is.findIndex((other) => other[0] === set.mapPos(from, 1) && other[1] === set.mapPos(to, -1) && other[2] === word));
+      const [listA, listB] = [was.map((x) => x[2]), is.map((x) => x[2])];
+      const most = inCommon(listA, listB);
+      if (kept.filter((k) => k >= 0).length !== most) wrong.push(`${kind} ${edits}: ${kept.filter((k) => k >= 0).length} words are kept of ${most}`);
+      for (const { check, words } of off) {
+        for (const s of words) {
+          const alone = open(text);
+          alone.select(...PLACE[check](s.from, s.to));
+          if (check === 'the held place before') alone.pane.holdPlace('turn');
+          await alone.edit(oldText, newText);
+          const held = check === 'the held place before' ? alone.pane.heldPlace('turn')! : null;
+          const got = held ? `${held.from}-${held.to}` : alone.ranges()[0]!;
+          if (got === PLACE[check](s.now, s.now + s.to - s.from).join('-')) continue;
+          const i = was.findIndex(([from]) => from === s.from);
+          const k = kept[i]!;
+          // kept as an equal word elsewhere, it must be there exactly; not kept, a comparison
+          // that keeps as many words must be able to do without it
+          const excused = k >= 0 ? got === PLACE[check](is[k]![0], is[k]![1]).join('-') : inCommon(listA.toSpliced(i, 1), listB) === most;
+          const said = `${kind} ${edits}: ${check} ${JSON.stringify(text.slice(s.from, s.to))}: ${JSON.stringify(text.slice(Math.max(0, s.from - 25), s.to + 25))} → ${JSON.stringify(now.slice(Math.max(0, s.now - 25), s.now + s.to - s.from + 25))}`;
+          const j = is.findIndex(([from]) => from === s.now);
+          const doubled = [was[i - 1], was[i + 1], is[j - 1], is[j + 1]].some((other) => other?.[2] === was[i]![2]);
+          if (!excused) wrong.push(said);
+          else unsaid[doubled ? 'doubled' : 'other'].push(said);
+        }
+      }
+      for (const pane of panes) pane.dispose();
+      panes = [];
+    }
+    console.log(`the measure: ${edits} edits, ${places} places of words that stay; misplaced: ${wrong.length}; where the texts cannot say: ${unsaid.doubled.length} at a doubled word, ${unsaid.other.length} elsewhere`);
+    expect(wrong.slice(0, 8)).toEqual([]);
+    expect(wrong).toHaveLength(0);
+  }, 300_000);
+});
+
+describe('insert_at_cursor after the hard wrap has broken the selected lines anew', () => {
+  it('replaces what stands there now', async () => {
+    const w = open('We asked the students twice about it.\n');
+    w.pane.setProjectWrap({ mode: 'fill', column: 30 });
+    const selected = 'the students twice';
+    w.select(w.at(selected), w.at(selected) + selected.length);
+    w.pane.holdPlace('turn');
+    // the user types earlier in the paragraph while the model works
+    w.select(2);
+    w.type(' then');
+    const held = w.pane.heldPlace('turn')!;
+    expect(w.text().slice(held.from, held.to)).toBe('the students\ntwice');
+    expect(await w.insert('the pupils once')).toMatchObject({ ok: true });
+    expect(w.text()).toBe('We then asked the pupils once about it.\n');
   });
 });

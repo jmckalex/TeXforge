@@ -244,6 +244,33 @@ describe('applyEdit', () => {
     expect(state.doc.lineAt(state.selection.main.head).text).toBe('5');
   });
 
+  it('keeps the place of each edit for Show, which still finds it when its version is forgotten', () => {
+    // (paragraphs of their own: hard wrap refills the one that is typed in)
+    const w = open({ 'main.tex': 'one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n' });
+    const edit = w.pane.applyEdit('main.tex', [{ from: w.text()!.indexOf('five'), to: w.text()!.indexOf('five') + 4, insert: '5', expect: 'five' }])!;
+    // 600 keys above it, each a version of the text (the log keeps 512), some of them Return
+    for (let i = 0; i < 600; i++) w.type(0, i % 100 === 0 ? '\n' : 'a');
+    w.pane.reveal('main.tex', edit.fromLine, 1, edit.version);
+    const state = w.pane.view!.state;
+    expect(state.doc.lineAt(state.selection.main.head).text).toBe('5');
+    expect(state.selection.main.head).toBe(state.doc.lineAt(state.selection.main.head).from);
+  });
+
+  it('keeps the places of the last 100 edits of a file only', () => {
+    const w = open({ 'main.tex': 'x\n'.repeat(3) });
+    const edits = Array.from({ length: 101 }, (_, i) => w.pane.applyEdit('main.tex', [{ from: w.text()!.length, to: w.text()!.length, insert: `${i}\n`, expect: '' }])!);
+    for (let i = 0; i < 600; i++) w.type(0, '\n');
+    const lineOf = (n: number): string => {
+      w.pane.reveal('main.tex', edits[n]!.fromLine, 1, edits[n]!.version);
+      const state = w.pane.view!.state;
+      return state.doc.lineAt(state.selection.main.head).text;
+    };
+    expect(lineOf(1)).toBe('1');
+    expect(lineOf(100)).toBe('100');
+    // the oldest is gone: its line number as it was, which is an empty line now
+    expect(lineOf(0)).toBe('');
+  });
+
   it('answers null, and changes and sends nothing, for a text that no longer fits', () => {
     const w = open();
     w.type(0, 'typed ');
@@ -409,6 +436,20 @@ describe('held places', () => {
     expect(Math.max(...w.text()!.split('\n').map((l) => l.length))).toBeLessThanOrEqual(20);
     expect(w.held('turn')).toEqual(['main.tex', 'gamma']);
     w.inStep();
+  });
+
+  it('take new line breaks of the hard wrap for no change of their words', () => {
+    const w = open({ 'main.tex': 'alpha beta gamma delta\n' });
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    w.select(11, 22);
+    w.pane.holdPlace('turn');
+    w.type(5, ' and');
+    expect(w.held('turn')).toEqual(['main.tex', 'gamma\ndelta']);
+    expect(w.pane.heldPlace('turn')!.selected).toBe('gamma delta');
+    expect(w.pane.heldPlace('turn')!.changedBy).toBeUndefined();
+    // nor is it the user's when the side bar then changes a word of it
+    w.replace('delta', 'Delta');
+    expect(w.pane.heldPlace('turn')!.selected).toBe('gamma\nDelta');
   });
 
   it('after an insertion stand behind the new text, so that a second one follows the first', () => {

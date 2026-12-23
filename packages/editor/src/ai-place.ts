@@ -11,18 +11,23 @@
  * text is a guess.
  *
  * A tint on the lines such an edit changed, in the colour of a search match, until the pane takes
- * it away (`AI_TINT_MS`).
+ * it away (`AI_TINT_MS`). And the line where each of the last `AI_KEPT_EDITS` edits began, for
+ * the side bar's Show.
  */
 
-import { StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Text, type Transaction } from '@codemirror/state';
+import { Annotation, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Text, type Transaction } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 
 /** The user event of the side bar's edits: not typing, so the hard wrap refills nothing. */
 export const AI_EVENT = 'ai';
+/** The places of an edit of the side bar's where what is inserted becomes the beginning of the word behind it. */
+export const aiJoins = Annotation.define<ReadonlySet<number>>();
 /** How long an edit's lines stay tinted (ms). */
 export const AI_TINT_MS = 4000;
 /** How many places are kept, the newest (pane.ts). */
 export const AI_PLACES = 8;
+/** How many edits keep their place for Show in each file, the newest. */
+export const AI_KEPT_EDITS = 100;
 
 export interface AiRange {
   from: number;
@@ -47,6 +52,16 @@ function mapRange(r: AiRange, changes: ChangeDesc): AiRange {
 }
 
 const mapped = <T extends AiRange>(v: T, changes: ChangeDesc): T => ({ ...v, ...mapRange(v, changes) });
+
+/**
+ * Whether two texts differ in more than where their lines are broken: each run of white space
+ * without a blank line counts as one space, so what the hard wrap does to a selection while the
+ * user types earlier in its paragraph is no change of it.
+ */
+export function reworded(was: string, now: string): boolean {
+  const flat = (text: string): string => text.replace(/\s+/g, (run) => (run.split('\n').length > 2 ? run : ' '));
+  return was !== now && flat(was) !== flat(now);
+}
 
 /** Hold a place under a name (in place of one of that name). */
 export const holdAiPlace = StateEffect.define<AiRange & { name: string }>({ map: mapped });
@@ -84,7 +99,8 @@ function takesIn(pos: number, changes: ChangeDesc): boolean {
 
 /** A place through an edit of the side bar's. */
 function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
-  const end = behind(r, tr);
+  // a cursor before a word that is given a beginning stays before the word, not inside it
+  const end = r.from === r.to && tr.annotation(aiJoins)?.has(r.from) ? null : behind(r, tr);
   if (end !== null) return { from: end, to: end, selected: '' };
   // across an end of the selection: what it became stays the place, with a note of who did that
   if (r.selected !== '' && crosses(r, tr.changes)) return { ...r, from: tr.changes.mapPos(r.from, -1), to: tr.changes.mapPos(r.to, 1), changedBy: r.changedBy ?? 'own' };
@@ -92,14 +108,14 @@ function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
   // a cursor whose words were replaced: noted, so that nothing is inserted at a guess
   if (r.selected === '' && takesIn(r.from, tr.changes)) return { ...at, changedBy: r.changedBy ?? 'own' };
   // the side bar's own change inside a selection that still was as the user had it: it stays theirs
-  const own = r.selected !== '' && at.to > at.from && tr.startState.doc.sliceString(r.from, r.to) === r.selected;
+  const own = r.selected !== '' && at.to > at.from && !reworded(tr.startState.doc.sliceString(r.from, r.to), r.selected);
   return own ? { ...at, selected: tr.state.doc.sliceString(at.from, at.to) } : at;
 }
 
 /** A place through any other change: typing, an undo, a change on disk. */
 function afterOtherChange(r: AiPlace, tr: Transaction): AiPlace {
   const at = mapped(r, tr.changes);
-  const changed = r.selected !== '' && tr.startState.doc.sliceString(r.from, r.to) !== tr.state.doc.sliceString(at.from, at.to);
+  const changed = r.selected !== '' && reworded(tr.startState.doc.sliceString(r.from, r.to), tr.state.doc.sliceString(at.from, at.to));
   return changed ? { ...at, changedBy: 'user' } : at;
 }
 
@@ -124,6 +140,30 @@ const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
     return out;
   },
 });
+
+/** Where the first line of an edit starts: line `line` of version `version` of the text, at `at` now. */
+export interface AiEditPlace {
+  version: number;
+  line: number;
+  at: number;
+}
+export const keepAiEdit = StateEffect.define<AiEditPlace>({ map: (e, changes) => ({ ...e, at: changes.mapPos(e.at, 1) }) });
+
+// moved along with every change, as the lines of a version are (adapter.ts), and never forgotten
+// but for the oldest
+const editsField = StateField.define<ReadonlyArray<AiEditPlace>>({
+  create: () => [],
+  update(edits, tr) {
+    let out = tr.docChanged && edits.length > 0 ? edits.map((e) => ({ ...e, at: tr.changes.mapPos(e.at, 1) })) : edits;
+    for (const e of tr.effects) if (e.is(keepAiEdit)) out = [...out.slice(1 - AI_KEPT_EDITS), e.value];
+    return out;
+  },
+});
+
+/** Where line `line` of version `version` starts now, if an edit that made that version began there; else null. */
+export function aiEditStart(state: EditorState, version: number, line: number): number | null {
+  return state.field(editsField, false)?.find((e) => e.version === version && e.line === line)?.at ?? null;
+}
 
 /** The lines a range takes (from 1): one that ends with a line break does not take the line after it. */
 export function aiLines(doc: Text, from: number, to: number): { fromLine: number; toLine: number } {
@@ -165,7 +205,7 @@ const tintTheme = EditorView.baseTheme({
 
 /** The extension every open file's state gets. */
 export function aiSupport(): Extension {
-  return [placesField, tintField, tintTheme];
+  return [placesField, tintField, editsField, tintTheme];
 }
 
 /** Where the place of a name is in this text, and what was selected there; null if it holds none. */

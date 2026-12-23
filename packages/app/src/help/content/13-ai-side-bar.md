@@ -44,10 +44,10 @@ The answer says what the model read and changed, with **Show** beside each edit 
 
 ## What it cannot do {#ai-bar-limits}
 
-- **Change a linked file**, one that is a symbolic link or lies in a linked folder. It can read it, unless the link leads out of the project: of what is out there it reads bibliographies (`.bib`) only.
+- **Change a linked file**, one that is a symbolic link or lies in a linked folder. It can read it, unless the link leads out of the project or to a hidden file of it: of what is out there it reads bibliographies (`.bib`) only.
 - **Change a file whose name, or whose folder’s name, begins with a dot**, such as `.texforge.toml` or `.latexmkrc`, or a `latexmkrc`: these can decide what a project may run.
 - **Add commands that run programs**, such as `\write18`, `\ShellEscape`, a piped `\input` or Lua’s `os.execute`. Type them yourself if you want them. It looks for the usual spellings; whether TeX may run a program at all is still a matter of the [project’s permission](#programs).
-- **Reach outside the project.** It names files by their paths in the project, and reads and changes text files only (`.tex`, `.bib` and the like). It cannot make, rename or delete files, run programs or change settings.
+- **Open files outside the project**, apart from a bibliography that a link in the project leads to. It names files by their paths in the project, and reads and changes text files only (`.tex`, `.bib` and the like). It cannot make, rename or delete files, run programs or change settings. A document can read files outside the project while it is typeset, though, and an error message can quote them, which the model reads in the list of errors. For a document from someone you do not trust, set **Files outside a project** to **Only those you allow** in [[TeXforge → Settings…]] ([Files outside the project](#files-outside-the-project)), and do not allow it to run programs: a document that runs programs can copy such a file into the project, where the model can read it ([Programs](#programs)).
 
 ## APA 7th {#ai-bar-apa}
 
@@ -59,6 +59,6 @@ Opening the side bar or Settings sends nothing and starts no program.
 
 - **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in. Nothing of your documents goes.
 - **Check** in Settings does the same for the one you chose.
-- **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and its section; the selection; up to 40 lines either side of the cursor; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files, the list of its files and the list of errors and warnings: what it asks for is sent too.
+- **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and the line of the heading above it; the selection; up to 40 lines either side of the cursor, in whatever file is on screen; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files, the list of its files and the list of errors and warnings: what it asks for is sent too.
 
 A message and what the model reads go to the server you set up, with its key if you saved one, or, by the Claude Code program, to Anthropic, under your own sign-in and Anthropic’s terms. With a server on your own computer, nothing leaves the computer. Use the side bar on a project whose contents you are content to send where it says.

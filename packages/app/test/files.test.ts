@@ -187,6 +187,33 @@ describe('listProjectFiles', () => {
     expect(files.find((f) => f.path === 'escape.tex')?.link).toBe(true);
   });
 
+  it('marks a link to a hidden file of the project as one of another kind, whatever its name', async () => {
+    const away = path.join(tmp, 'away');
+    await mkdir(away);
+    await mkdir(path.join(root, '.git'));
+    await writeFile(path.join(root, '.git', 'config'), '');
+    await writeFile(path.join(root, '.env'), '');
+    await writeFile(path.join(root, 'main.tex'), '');
+    await symlink('.git/config', path.join(root, 'remote.txt'));
+    await symlink('.env', path.join(root, 'env.tex'));
+    await symlink('env.tex', path.join(root, 'chain.bib')); // a chain, and a .bib's name
+    await symlink('main.tex', path.join(root, '.alias.tex')); // its own name is hidden, the file is not
+    // and from a folder linked in, back into a hidden folder
+    await symlink(away, path.join(root, 'shared'));
+    await symlink(path.join(root, '.git', 'config'), path.join(away, 'peek.tex'));
+    const files = await listProjectFiles(root);
+    expect(Object.fromEntries(files.map((f) => [f.path, f.outside ?? 'inside']))).toEqual({
+      '.alias.tex': 'inside',
+      // no link: listed as before
+      '.env': 'inside',
+      'chain.bib': 'other',
+      'env.tex': 'other',
+      'main.tex': 'inside',
+      'remote.txt': 'other',
+      'shared/peek.tex': 'other',
+    });
+  });
+
   it('marks what really lies outside the project with the kind of the file there, by its own name', async () => {
     const away = path.join(tmp, 'away');
     await mkdir(path.join(away, 'deeper'), { recursive: true });
