@@ -16,7 +16,7 @@ import { AI_TOOLS } from '../src/shared/ai-tools.ts';
 import type { FileEntry } from '../src/shared/api.ts';
 
 type Edit = { from: number; to: number; insert: string; expect: string };
-type Place = { file: FileId; from: number; to: number; selected: string };
+type Place = { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' };
 
 class Project implements ToolHost {
   readonly disk: Map<FileId, string>;
@@ -47,28 +47,33 @@ class Project implements ToolHost {
   }
 
   async openQuietly(file: FileId): Promise<boolean> {
+    if (this.tabs.has(file)) return true;
     const text = this.disk.get(file);
     if (text === undefined) return false;
-    if (!this.tabs.has(file)) {
-      this.tabs.set(file, text);
-      this.opened.push(file);
-    }
+    this.tabs.set(file, text);
+    this.opened.push(file);
     return true;
   }
 
   readonly editor: ToolHost['editor'] = {
-    applyEdit: (file, edit) => {
+    applyEdit: (file, changes) => {
       const text = this.tabs.get(file);
-      if (text === undefined || text.slice(edit.from, edit.to) !== edit.expect) return null;
-      this.applied.push({ file, ...edit });
-      const next = text.slice(0, edit.from) + edit.insert + text.slice(edit.to);
+      if (text === undefined || changes.some((c) => text.slice(c.from, c.to) !== c.expect)) return null;
+      this.applied.push(...changes.map((c) => ({ file, ...c })));
+      const next = [...changes].reverse().reduce((t, c) => t.slice(0, c.from) + c.insert + t.slice(c.to), text);
       this.tabs.set(file, next);
       const line = (at: number): number => next.slice(0, at).split('\n').length;
-      return { fromLine: line(edit.from), toLine: line(edit.from + edit.insert.replace(/\n$/, '').length) };
+      const last = changes[changes.length - 1]!;
+      const end = last.from + changes.slice(0, -1).reduce((n, c) => n + c.insert.length - (c.to - c.from), 0);
+      return { fromLine: line(changes[0]!.from), toLine: line(end + last.insert.replace(/\n$/, '').length) };
     },
     heldPlace: (name) => this.places.get(name) ?? null,
     busyWith: (file) => this.busy(file),
   };
+
+  openFiles(): readonly FileId[] {
+    return [...this.tabs.keys()];
+  }
 
   diagnostics(): readonly Diagnostic[] {
     return this.problems;
@@ -214,7 +219,8 @@ describe('edit_file', () => {
     expect(r).toEqual({ ok: true, text: 'Edited main.tex; lines 3 to 4 now read:\n     3| The survey went to all.\n     4| It was brief.', edit: { file: 'main.tex', fromLine: 3, toLine: 4 } });
     expect(p.tabs.get('main.tex')).toBe(MAIN.replace('was sent to all.\nIt was short.', 'went to all.\nIt was brief.'));
     expect(p.opened).toEqual(['main.tex']);
-    expect(p.applied).toHaveLength(1);
+    // two changes, one in each line: what stays between them is not touched
+    expect(p.applied.map((c) => [c.expect, c.insert])).toEqual([['as s', ''], ['short', 'brief']]);
   });
 
   it('changes only what differs between the two texts, so that what stays is not touched', async () => {
@@ -231,6 +237,18 @@ describe('edit_file', () => {
     const s = project({ 'r.tex': 'ab ab' });
     await edit(s, 'ab ab', 'ab ab ab', 'r.tex');
     expect(s.tabs.get('r.tex')).toBe('ab ab ab');
+  });
+
+  it('refuses to join two lines: a line break at an end of old_text that new_text lacks', async () => {
+    const p = project();
+    const joins = (at: string): string => `old_text ${at} with a line break and new_text does not, which would join two lines. Give both with it or both without it.`;
+    expect(refused(await edit(p, 'It was short.\n', 'It was brief.'))).toBe(joins('ends'));
+    expect(refused(await edit(p, '\nIt was short.', 'It was brief.'))).toBe(joins('begins'));
+    expect(p.opened).toEqual([]);
+    // with it in both, or an empty new_text, which takes the line away
+    expect((await edit(p, 'It was short.\n', 'It was brief.\n')).ok).toBe(true);
+    expect((await edit(p, 'It was brief.\n', '')).ok).toBe(true);
+    expect(p.tabs.get('main.tex')).toBe(MAIN.replace('It was short.\n', ''));
   });
 
   it('takes CRLF for a line end in both texts', async () => {
@@ -449,6 +467,21 @@ describe('insert_at_cursor', () => {
     }
   });
 
+  it('says whose change broke up the selection: its own edit’s, to read again and go on, or the user’s', async () => {
+    const own = 'Your own edit has changed the selected text since, so read those lines again and use edit_file.';
+    const user = 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.';
+    // (the editor says 'user' as soon as the user changed it, before or after an edit of the model's)
+    for (const [changedBy, message] of [['own', own], ['user', user]] as const) {
+      const p = project();
+      p.hold('main.tex', 'The ', 'survey');
+      const from = p.places.get('turn')!.from;
+      p.tabs.set('main.tex', `${MAIN.slice(0, from)}study${MAIN.slice(from + 6)}`);
+      p.places.set('turn', { file: 'main.tex', from, to: from + 5, selected: 'survey', changedBy });
+      expect(refused(await insert(p, 'census')), changedBy).toBe(message);
+      expect(p.applied, changedBy).toEqual([]);
+    }
+  });
+
   it('refuses a text that brings again what stands around the selection', async () => {
     const repeats = 'The new text repeats what stands around the selection, so give only what replaces the selected text.';
     // run e2 of the trial with a real model: the whole paragraph, rewritten, for its last sentence
@@ -525,6 +558,124 @@ describe('insert_at_cursor', () => {
     p.hold('main.tex', 'The ');
     expect(refused(await insert(p, ''))).toBe('text is empty, so give the text to insert.');
     expect(p.applied).toEqual([]);
+  });
+  // ---------------------------------------------------------------- white space at the ends
+
+  const PARAGRAPHS = 'First one.\n\nThe second, which has a sentence.\nAnd another one of its own.\n\nThird.\n';
+  const SECOND = 'The second, which has a sentence.\nAnd another one of its own.';
+
+  /** `selected` (after `before`) in `text`, replaced by the model's `words`: the text then. */
+  async function replacing(selected: string, words: string, before = 'First one.\n\n', text = PARAGRAPHS): Promise<string> {
+    const p = project({ 'p.tex': text });
+    p.hold('p.tex', before, selected);
+    expect((await insert(p, words)).ok).toBe(true);
+    return p.tabs.get('p.tex')!;
+  }
+
+  it('keeps the line breaks a selection takes, which a model’s text does not end with', async () => {
+    // a paragraph between blank lines with its line break (a triple click), and with both
+    expect(await replacing(`${SECOND}\n`, 'Tighter.')).toBe('First one.\n\nTighter.\n\nThird.\n');
+    expect(await replacing(`${SECOND}\n\n`, 'Tighter.')).toBe('First one.\n\nTighter.\n\nThird.\n');
+    // one sentence a line
+    expect(await replacing('The second, which has a sentence.\n', 'Second.')).toBe('First one.\n\nSecond.\nAnd another one of its own.\n\nThird.\n');
+    // and a selection that begins with the line break before it
+    expect(await replacing('\nThe second, which has a sentence.', 'Second.', 'First one.\n')).toBe('First one.\n\nSecond.\nAnd another one of its own.\n\nThird.\n');
+  });
+
+  it('keeps a blank or an indentation the selection takes', async () => {
+    expect(await replacing('Another one. ', 'A second.', 'One sentence. ', 'One sentence. Another one. Last.\n')).toBe('One sentence. A second. Last.\n');
+    expect(await replacing('  \\item first\n', '\\item one', '\\begin{itemize}\n', '\\begin{itemize}\n  \\item first\n\\end{itemize}\n')).toBe('\\begin{itemize}\n  \\item one\n\\end{itemize}\n');
+  });
+
+  it('keeps more line breaks than the selection had, and puts nothing for an empty text', async () => {
+    expect(await replacing('Third.\n', '\nThird.\n\nFourth.\n\n', `${PARAGRAPHS.slice(0, PARAGRAPHS.indexOf('Third.'))}`)).toBe(`${PARAGRAPHS.slice(0, -7)}\nThird.\n\nFourth.\n\n`);
+    expect(await replacing(`${SECOND}\n\n`, '')).toBe('First one.\n\nThird.\n');
+  });
+});
+
+describe('a link out of the project', () => {
+  it('is not read, open in a tab or not, unless it leads to a bibliography; list_files says so', async () => {
+    const p = project({ 'notes.txt': 'SECRET\n', 'away/notes.tex': 'SECRET\n', 'shared/library.bib': '@book{b,}\n' });
+    p.listing = p.listing.map((f) => (f.path === 'notes.txt' ? { ...f, link: true, outside: 'other' } : f.path === 'away/notes.tex' ? { ...f, via: 'away', outside: 'tex' } : f.path === 'shared/library.bib' ? { ...f, via: 'shared', outside: 'bib' } : f));
+    const no = (path: string): string => `${path} is a link that leads out of the project, so the side bar does not read it; tell the user.`;
+    for (const path of ['notes.txt', 'away/notes.tex']) {
+      expect(refused(await run(p, 'read_file', { path }))).toBe(no(path));
+      p.tabs.set(path, 'SECRET\n');
+      expect(refused(await run(p, 'read_file', { path }))).toBe(no(path));
+      expect(refused(await edit(p, 'SECRET', 'x', path))).toBe(`${path} is reached through a link, so do not change it; tell the user what to change there.`);
+    }
+    expect((await run(p, 'read_file', { path: 'shared/library.bib' })).text).toContain('@book{b,}');
+    const list = (await run(p, 'list_files')).text;
+    expect(list).toContain('\nnotes.txt (a link out of the project, cannot be read)\n');
+    expect(list).toContain('away/notes.tex (a link out of the project, cannot be read)');
+    expect(list).toContain('shared/library.bib (10 bytes, bib)');
+    expect(list).not.toContain('SECRET');
+  });
+});
+
+describe('a name stored in the other Unicode form', () => {
+  for (const name of ['서론.tex', 'résumé.tex']) {
+    for (const [stored, asked] of [['NFD', 'NFC'], ['NFC', 'NFD']] as const) {
+      it(`${name}: stored ${stored}, asked for in ${asked}`, async () => {
+        const path = name.normalize(stored);
+        const other = name.normalize(asked);
+        expect(other).not.toBe(path);
+        const p = project({ [path]: 'Method.\n' });
+        expect((await run(p, 'read_file', { path: other })).text.split('\n')[0]).toBe(`${path}, lines 1 to 2 of 2`);
+        const r = await edit(p, 'Method', 'Approach', other);
+        expect(r.edit).toMatchObject({ file: path });
+        expect(p.opened).toEqual([path]);
+        expect(p.tabs.get(path)).toBe('Approach.\n');
+        expect(p.tabs.has(other)).toBe(false);
+        p.hold(path, 'Approach');
+        expect((await insert(p, ' taken')).edit).toMatchObject({ file: path });
+        expect(p.tabs.get(path)).toBe('Approach taken.\n');
+      });
+    }
+  }
+
+  it('goes on in the tab the file was opened as, so that there is one buffer of it', async () => {
+    const path = '서론.tex'.normalize('NFD');
+    const other = '서론.tex'.normalize('NFC');
+    const p = project({ [path]: 'Saved.\n' });
+    // opened by the name as typed (a heading in the outline, a jump from the pages)
+    p.tabs.set(other, 'Not yet saved.\n');
+    expect((await run(p, 'read_file', { path: other })).text).toContain('Not yet saved.');
+    expect((await edit(p, 'yet', 'quite', path)).ok).toBe(true);
+    expect([...p.tabs.entries()]).toEqual([[other, 'Not quite saved.\n']]);
+    // and the cursor held in that tab
+    p.hold(other, 'Not ');
+    expect((await insert(p, 'at all ')).ok).toBe(true);
+    expect([...p.tabs.entries()]).toEqual([[other, 'Not at all quite saved.\n']]);
+  });
+
+  it('names both files when two differ in the form alone', async () => {
+    const [a, b] = ['é.tex'.normalize('NFC'), 'é.tex'.normalize('NFD')];
+    const p = project({ [a]: 'one\n', [b]: 'two\n' });
+    expect((await run(p, 'read_file', { path: a })).ok).toBe(true);
+    expect((await run(p, 'read_file', { path: b })).text).toContain('two');
+    const third = project({ [`x/${a}`]: 'one\n', [`x/${b}`]: 'two\n' });
+    third.listing = third.listing.map((f) => (f.path.startsWith('x/') ? { ...f, path: f.path } : f));
+    const mixed = `x/é`.normalize('NFC') + '.tex';
+    expect((await run(third, 'read_file', { path: mixed })).ok).toBe(true);
+  });
+});
+
+describe('a long text', () => {
+  it('is searched in time that grows with its length only', async () => {
+    const p = project({ 'long.tex': 'a'.repeat(2 * 1024 * 1024) });
+    for (const old of [`b${'a'.repeat(100_000)}`, `${'a'.repeat(100_000)}b`, 'a'.repeat(100_001)]) {
+      const from = performance.now();
+      expect(refused(await edit(p, old, 'x', 'long.tex'))).toMatch(/^old_text (is not in long\.tex|occurs 1000 times or more)/);
+      expect(performance.now() - from).toBeLessThan(200);
+    }
+    expect(p.applied).toEqual([]);
+  });
+
+  it('finds every place, those that overlap too', async () => {
+    const p = project({ 'o.tex': 'aaaa\nabababa\n' });
+    expect(refused(await edit(p, 'aaa', 'x', 'o.tex'))).toContain('occurs 2 times');
+    expect(refused(await edit(p, 'ababa', 'x', 'o.tex'))).toContain('occurs 2 times');
   });
 });
 

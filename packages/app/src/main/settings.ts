@@ -573,7 +573,7 @@ export class UserSettingsStore {
     const snapshot = JSON.stringify(whole, null, 2) + '\n';
     this.#written = snapshot;
     this.#raw = whole;
-    this.#writing = this.#writing.then(async () => {
+    this.#writing = this.writesEnded().then(async () => {
       await mkdir(path.dirname(this.file), { recursive: true });
       await atomicWrite(this.file, new TextEncoder().encode(snapshot));
     });
@@ -601,7 +601,7 @@ export class UserSettingsStore {
    * that cannot be read at all.
    */
   async complete(): Promise<boolean> {
-    await this.#writing;
+    await this.writesEnded();
     let raw: unknown;
     try {
       raw = JSON.parse(await readFile(this.file, 'utf8'));

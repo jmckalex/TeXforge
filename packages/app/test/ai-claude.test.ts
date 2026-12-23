@@ -125,6 +125,8 @@ interface Note {
   tools?: string[];
   answer?: unknown;
   late?: unknown;
+  /** The process ID of the server it started from --mcp-config. */
+  relay?: number;
 }
 
 const relay = { command: '/Applications/TeXforge.app/Contents/MacOS/TeXforge', args: ['--an-argument'], env: { TEXFORGE_USER_DATA: '/u' } };
@@ -133,7 +135,7 @@ const relay = { command: '/Applications/TeXforge.app/Contents/MacOS/TeXforge', a
 const socketOf = (args: string[]): string => (JSON.parse(args[args.indexOf('--mcp-config') + 1]!) as { mcpServers: { texforge: { args: string[] } } }).mcpServers.texforge.args.at(-1)!;
 
 /** A backend on the stand-in, in folders of the test's own. */
-function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}, projects: () => string[] = () => []) {
+function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}, projects: () => string[] = () => [], link: typeof relay = relay) {
   const made = vi.spyOn(fs, 'mkdtempSync');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-claude-'));
   const folder = (name: string): string => {
@@ -156,7 +158,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
   }) as typeof nodeSpawn;
   const settings = { path: claude, model: '', ...config };
   const workDir = path.join(dir, 'user-data', 'claude');
-  const backend = createClaudeBackend({ relay, workDir, version: '9.9.9', config: () => settings, projects, env, spawn });
+  const backend = createClaudeBackend({ relay: link, workDir, version: '9.9.9', config: () => settings, projects, env, spawn });
   /** The folders of the sockets that were opened. */
   const sockets = (): string[] => made.mock.results.map((r) => String(r.value)).filter((d) => path.basename(d).startsWith('texforge-ai-'));
   const notes = (): Note[] => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Note) : []);
@@ -462,11 +464,12 @@ unix('an answer', () => {
     expect(notes.find((n) => n.message)!.message).toEqual({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message('Hello?') }] }, parent_tool_use_id: null });
   });
 
-  test("the user's instruction files and auto memory are off; the rest of the environment arrives as it is", async () => {
+  test("the user's instruction files, auto memory and @-mentions are off; the rest of the environment arrives as it is", async () => {
     const t = setup({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }); // a user who has auto memory forced on
     const before = { ...t.env };
     await t.backend.run(turn('Hi'));
-    expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
+    // CLAUDE_CODE_DISABLE_FILE_MENTIONS: an @path in the document is no file to attach
+    expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' });
     expect(t.notes().find((n) => n.args?.includes('-p'))!.memoryOff).toEqual(['1', '1']);
     // a check is no conversation and gets no such flags, and TeXforge's own environment stays
     for (const s of t.started) if (!s.args.includes('-p')) expect(s.options.env).toEqual(before);
@@ -777,15 +780,75 @@ unix('the end of a process', () => {
     await t.backend.run(turn('Two'));
     await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
     const [session] = t.sessions();
-    const folder = path.dirname(socketOf(session!.args));
-    expect(fs.existsSync(folder)).toBe(true);
+    expect(session!.child.stdin!.writableEnded).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     vi.useRealTimers();
-    expect(fs.existsSync(folder)).toBe(false);
+    expect(session!.child.stdin!.writableEnded).toBe(true);
     await ended(session!.child);
+    expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
     await t.backend.run(turn('Three', { earlier: SO_FAR }));
     expect(t.sessions()).toHaveLength(2);
     expect(t.messages().at(-1)).toBe(`${SO_FAR}Three`);
+  });
+
+  test.each([
+    ['text', '!flood'],
+    ['thinking', '!ponder'],
+    ["a tool's input", '!scrawl'],
+    ['one line', '!noend'],
+  ])('%s without an end: the answer is ended, and the program with it', async (_what, word) => {
+    const t = setup();
+    const one = turn(`Go on ${word}`);
+    await expect(t.backend.run(one)).rejects.toThrow('The answer was too long, so TeXforge ended it.');
+    expect(one.got.text.length).toBeLessThanOrEqual(4_000_000);
+    await ended(t.sessions()[0]!.child);
+    expect(await t.backend.run(turn('Next'))).toBe('done');
+    expect(t.sessions()).toHaveLength(2);
+  });
+
+  test('3.9 million characters are within the limit', async () => {
+    const t = setup();
+    const one = turn('Go on !long');
+    expect(await t.backend.run(one)).toBe('done');
+    expect(one.got.text).toHaveLength(3_900_000);
+  });
+
+  test.each([
+    ['help', '--help'],
+    ['auth', 'auth status'],
+  ])('%s that writes without end is ended after 1 MB, and has failed', async (flooded, command) => {
+    const t = setup({ FAKE_CLAUDE_FLOOD: flooded });
+    expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, message: `Claude Code could not be run: claude ${command} wrote more than 1 MB.` });
+    await ended(t.started.at(-1)!.child);
+  });
+
+  test.each(['SIGTERM', 'SIGKILL'] as const)('a program ended by %s leaves no folder, between two answers or in one, connected or not', async (signal) => {
+    const unconnected: Record<string, string> = { FAKE_CLAUDE_MCP: 'never' };
+    for (const extra of [{}, unconnected]) {
+      const t = setup(extra);
+      await t.backend.run(turn('One'));
+      for (const step of ['between', 'in'] as const) {
+        const busy = step === 'in' ? await begun(t) : null;
+        const session = t.sessions().at(-1)!;
+        session.child.kill(signal);
+        if (busy) await expect(busy.run).rejects.toThrow(/ended unexpectedly/);
+        await ended(session.child);
+        await vi.waitFor(() => expect(fs.existsSync(path.dirname(socketOf(session.args)))).toBe(false));
+      }
+    }
+  });
+
+  test.each(['SIGTERM', 'SIGKILL'] as const)('a relay ended by %s leaves no folder, and the next message starts anew', async (signal) => {
+    // the stand-in starts the server of --mcp-config, which is the stand-in once more, as the relay
+    const t = setup({ FAKE_CLAUDE_MCP: 'spawn' }, {}, () => [], { command: process.execPath, args: [FAKE, '--relay'], env: { TEXFORGE_USER_DATA: '/u' } });
+    expect(await t.backend.run(turn('One !read'))).toBe('done');
+    const pid = t.notes().find((n) => n.relay)!.relay!;
+    process.kill(pid, signal);
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    expect(fs.existsSync(path.dirname(socketOf(t.sessions()[0]!.args)))).toBe(false);
+    await new Promise((r) => setTimeout(r, 200)); // the end of the connection arrives
+    expect(await t.backend.run(turn('Two'))).toBe('done');
+    expect(t.sessions()).toHaveLength(2);
   });
 
   test('forget() ends the process, removes its socket and forgets the conversation', async () => {

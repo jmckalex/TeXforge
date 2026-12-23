@@ -26,9 +26,9 @@ export interface AiEditor {
   focus(): void;
   held(d: Diagnostic): boolean;
   lineNow(file: FileId, line: number, version: number | undefined): number;
-  applyEdit(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null;
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string }>): { fromLine: number; toLine: number; version?: number } | null;
   holdPlace(name: string): { file: FileId; from: number; to: number } | null;
-  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string } | null;
+  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' } | null;
   busyWith(file: FileId): 'composing' | 'command' | null;
   undoOrRedo(step: 'undo' | 'redo'): boolean;
 }
@@ -60,7 +60,7 @@ export interface AiWindow {
   problems(): readonly Diagnostic[];
   /** A file opened in the background has a tab again. */
   opened(file: FileId): void;
-  reveal(file: FileId, line: number): void;
+  reveal(file: FileId, line: number, version?: number): void;
   /** Show a file, opening it if it has no tab; the keyboard stays where it is. */
   show(file: FileId): void;
   /** The project's APA 7th switch. */
@@ -198,7 +198,8 @@ export class AiDock {
       context: () => this.#context(),
       hold: (turn) => void editor.holdPlace(turn),
       run: (call, turn, stopped) => this.#run(call, turn, stopped),
-      reveal: (file, fromLine) => win.reveal(file, fromLine),
+      // by the version of the text the lines are of: what was typed above since moves them
+      reveal: (file, fromLine, _toLine, version) => win.reveal(file, fromLine, version),
       choice: () => {
         const { backend, model, claudeModel, where } = win.settings().ai;
         if (backend === 'claude-code') return { backend, model: claudeModel, label: CLAUDE_NAMES[claudeModel] ?? claudeModel, where: 'Anthropic, through Claude Code' };
@@ -211,10 +212,8 @@ export class AiDock {
       openSettings: () => api.ai.openSettings(),
       focusEditor: () => editor.focus(),
       showFile: (file) => {
-        // (renamed or deleted since it was edited: the key then goes to the editor as it is)
-        if (!editor.tabs().includes(file) && !win.files().some((f) => f.path === file)) return false;
-        win.show(file);
-        return true;
+        // (not if it was renamed or deleted since it was edited)
+        if (editor.tabs().includes(file) || win.files().some((f) => f.path === file)) win.show(file);
       },
       history: (step) => void editor.undoOrRedo(step),
     };
@@ -265,10 +264,11 @@ export class AiDock {
         return true;
       },
       editor: {
-        applyEdit: (file, edit) => (stopped() ? null : editor.applyEdit(file, edit)),
+        applyEdit: (file, changes) => (stopped() ? null : editor.applyEdit(file, changes)),
         heldPlace: (name) => editor.heldPlace(name),
         busyWith: (file) => editor.busyWith(file),
       },
+      openFiles: () => editor.tabs(),
       diagnostics: () =>
         win
           .problems()

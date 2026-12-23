@@ -3,10 +3,12 @@
  *
  * Named places: the cursor or the selection of the file on screen when a message was sent
  * (pane.ts `holdPlace`). They move with every change of their file, on screen or not. A place of
- * a selection keeps the text that was selected, so that an edit can tell whether it still stands
- * there (the side bar's `insert_at_cursor` replaces only that text). An edit of the side bar's
- * (`AI_EVENT`, pane.ts `applyEdit`) that replaces exactly a place leaves it empty behind the new
- * text, so that a second insertion follows the first.
+ * a selection keeps the text that was selected, and who has changed it since, so that an edit can
+ * tell whether it still stands there (the side bar's `insert_at_cursor` replaces only that
+ * text). An edit of the side bar's (`AI_EVENT`, pane.ts `applyEdit`) that replaces exactly a
+ * place leaves it empty behind the new text, so that a second insertion follows the first; one
+ * that takes away text on both sides of a held cursor is noted too, since its place in the new
+ * text is a guess.
  *
  * A tint on the lines such an edit changed, in the colour of a search match, until the pane takes
  * it away (`AI_TINT_MS`).
@@ -30,6 +32,8 @@ export interface AiRange {
 /** A held place, with the text that was selected there; '' for a cursor. */
 export interface AiPlace extends AiRange {
   selected: string;
+  /** Who has changed that text since: the side bar's own edit, or the user (which then counts). */
+  changedBy?: 'own' | 'user';
 }
 
 /** As CodeMirror carries a selection: a cursor stays before what is typed at it, a selection keeps to its own text. */
@@ -69,14 +73,34 @@ function crosses(r: AiRange, changes: ChangeDesc): boolean {
   return out;
 }
 
+/** Whether a change takes away text on both sides of `pos`, a cursor's place in it then lost. */
+function takesIn(pos: number, changes: ChangeDesc): boolean {
+  let out = false;
+  changes.iterChangedRanges((from, to) => {
+    if (from < pos && pos < to) out = true;
+  }, true);
+  return out;
+}
+
 /** A place through an edit of the side bar's. */
 function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
   const end = behind(r, tr);
   if (end !== null) return { from: end, to: end, selected: '' };
+  // across an end of the selection: what it became stays the place, with a note of who did that
+  if (r.selected !== '' && crosses(r, tr.changes)) return { ...r, from: tr.changes.mapPos(r.from, -1), to: tr.changes.mapPos(r.to, 1), changedBy: r.changedBy ?? 'own' };
   const at = mapped(r, tr.changes);
+  // a cursor whose words were replaced: noted, so that nothing is inserted at a guess
+  if (r.selected === '' && takesIn(r.from, tr.changes)) return { ...at, changedBy: r.changedBy ?? 'own' };
   // the side bar's own change inside a selection that still was as the user had it: it stays theirs
-  const own = r.selected !== '' && at.to > at.from && tr.startState.doc.sliceString(r.from, r.to) === r.selected && !crosses(r, tr.changes);
+  const own = r.selected !== '' && at.to > at.from && tr.startState.doc.sliceString(r.from, r.to) === r.selected;
   return own ? { ...at, selected: tr.state.doc.sliceString(at.from, at.to) } : at;
+}
+
+/** A place through any other change: typing, an undo, a change on disk. */
+function afterOtherChange(r: AiPlace, tr: Transaction): AiPlace {
+  const at = mapped(r, tr.changes);
+  const changed = r.selected !== '' && tr.startState.doc.sliceString(r.from, r.to) !== tr.state.doc.sliceString(at.from, at.to);
+  return changed ? { ...at, changedBy: 'user' } : at;
 }
 
 const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
@@ -84,8 +108,8 @@ const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
   update(places, tr) {
     let out = places;
     if (tr.docChanged && places.size > 0) {
-      const ai = tr.isUserEvent(AI_EVENT);
-      out = new Map([...places].map(([name, r]) => [name, ai ? afterAiEdit(r, tr) : mapped(r, tr.changes)]));
+      const through = tr.isUserEvent(AI_EVENT) ? afterAiEdit : afterOtherChange;
+      out = new Map([...places].map(([name, r]) => [name, through(r, tr)]));
     }
     for (const e of tr.effects) {
       if (e.is(holdAiPlace)) {

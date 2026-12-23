@@ -10,10 +10,14 @@ import { parseMarkdown, plainText, type Block, type Inline } from '../src/render
 /** The blocks written short; ‹…› marks what was read as formatting. */
 const inline = (n: Inline): string => (n.kind === 'text' ? n.text : n.kind === 'code' ? `‹code:${n.text}›` : `‹${n.kind}:${n.children.map(inline).join('')}›`);
 
+/** A table's cells are told apart by ¦, so that a bar in one is seen. */
+const tableRow = (cells: Inline[][]): string => cells.map((c) => c.map(inline).join('')).join(' ¦ ');
+
 function block(b: Block): string {
   if (b.kind === 'paragraph') return `p(${b.children.map(inline).join('')})`;
   if (b.kind === 'heading') return `h${b.level}(${b.children.map(inline).join('')})`;
   if (b.kind === 'code') return `pre[${b.language}](${b.text})`;
+  if (b.kind === 'table') return `table[${b.align.map((a) => a?.[0] ?? '-').join('')}]{${[b.header, ...b.rows].map(tableRow).join(' / ')}}`;
   return `${b.ordered ? 'ol' : 'ul'}(${b.items.map((i) => `${i.number ?? '-'}:${i.blocks.map(block).join(' ')}`).join(' | ')})`;
 }
 
@@ -216,6 +220,76 @@ describe('LaTeX comes out as it went in', () => {
   });
 });
 
+describe('tables', () => {
+  it('reads a line with bars, the line of dashes under it and the rows, the colons setting the columns’ sides', () => {
+    expect(read('| Group | Mean | SD | n |\n|:---|:---:|---:|---|\n| A | 1.20 | 0.31 | 10 |\n| B | 2.00 | 0.40 | 12 |')).toBe('table[lcr-]{Group ¦ Mean ¦ SD ¦ n / A ¦ 1.20 ¦ 0.31 ¦ 10 / B ¦ 2.00 ¦ 0.40 ¦ 12}');
+    expect(read('a | b\n--- | ---\n1 | 2')).toBe('table[--]{a ¦ b / 1 ¦ 2}');
+    expect(read('  | one |\n  |-----|\n  | 1 |  ')).toBe('table[-]{one / 1}');
+    expect(read('|a|b|\n|-|-|')).toBe('table[--]{a ¦ b}');
+  });
+
+  it('gives its cells the marks of other text, and leaves their LaTeX as it is', () => {
+    expect(read('| **x** | `a_b` |\n|--|--|\n| $|t| > 2$ | \\(P(A|B)\\) |\n| $x_1$ & \\textbf{a} | *y* \\\\ |')).toBe(
+      'table[--]{‹strong:x› ¦ ‹code:a_b› / $|t| > 2$ ¦ \\(P(A|B)\\) / $x_1$ & \\textbf{a} ¦ ‹em:y› \\\\}',
+    );
+    expect(read('|a|\n|-|\n|\\verb|x||')).toBe('table[-]{a / \\verb|x|}');
+  });
+
+  it('has \\| as a bar in a cell, and as LaTeX’s own in math', () => {
+    expect(read('| a \\| b | `c\\|d` | $\\|x\\|$ |\n|-|-|-|')).toBe('table[---]{a | b ¦ ‹code:c|d› ¦ $\\|x\\|$}');
+    // a line whose bars are all escaped, or in math or code, has none: no table
+    for (const text of ['a \\| b\n|-|', '$|x|$\n|-|', '`a|b`\n|-|']) expect(read(text), text).toBe(`p(${text.replace('`a|b`', '‹code:a|b›')})`);
+  });
+
+  it('keeps every word: the last cell takes what is over, and the missing ones are empty', () => {
+    expect(read('| a | b |\n|-|-|\n| 1 | 2 | 3 | 4 |\n| 5 |\n| |\n6 | 7 | 8')).toBe('table[--]{a ¦ b / 1 ¦ 2 | 3 | 4 / 5 ¦  /  ¦  / 6 ¦ 7 | 8}');
+  });
+
+  it('ends at a blank line, and at a line without a bar', () => {
+    expect(read('| a |\n|-|\n| 1 |\n\n| 2 |')).toBe('table[-]{a / 1} p(| 2 |)');
+    expect(read('| a |\n|-|\n| 1 |\nThen $|x|$ is small.')).toBe('table[-]{a / 1} p(Then $|x|$ is small.)');
+    expect(read('| a |\n|-|\n## B')).toBe('table[-]{a} h2(B)');
+  });
+
+  it('takes for no table what lacks a line of dashes with as many columns', () => {
+    for (const text of ['| a | b |\n|---|', '| a |\n|---|---|', '| a |\n| : |', 'a | b\n---', 'abc\n|---|', '| a |\n| -x |', '| a |\n| --- - |', '| a | b |']) expect(read(text), JSON.stringify(text)).toBe(`p(${text})`);
+  });
+
+  it('may follow a line of text or of a list with no blank line, and stands in a list item it is indented in', () => {
+    expect(read('Here:\n| a |\n|-|\n| 1 |')).toBe('p(Here:) table[-]{a / 1}');
+    expect(read('1. Here:\n| a |\n|-|\n| 1 |\n2. There.')).toBe('ol(1:p(Here:)) table[-]{a / 1} ol(2:p(There.))');
+    expect(read('- x\n\n  | a |\n  |-|\n  | 1 |\n- y')).toBe('ul(-:p(x) table[-]{a / 1} | -:p(y))');
+  });
+
+  it('is none in code, display math or an environment', () => {
+    expect(read('```\n|a|\n|-|\n```')).toBe('pre[](|a|\n|-|)');
+    for (const text of ['$$\n|a|\n|-|\n$$', '\\begin{array}{c|c}\n|a|\n|-|\n\\end{array}']) expect(parseMarkdown(text), text).toEqual(asWritten(text));
+  });
+
+  it('is text until its line of dashes has as many columns, then grows row by row', () => {
+    const source = '| Group | Mean |\n|---|---:|\n| A | 1.2 |\n| B | 3.4 |\n| C | 5.6 |\n';
+    const whole = parseMarkdown(source)[0] as Extract<Block, { kind: 'table' }>;
+    const begins = source.indexOf('|---|') + '|---|-'.length;
+    let rows = 0;
+    for (let n = 1; n <= source.length; n++) {
+      const blocks = parseMarkdown(source.slice(0, n));
+      const so = JSON.stringify(source.slice(0, n));
+      if (n < begins) {
+        expect(blocks.map((b) => b.kind), so).toEqual(['paragraph']);
+        continue;
+      }
+      expect(blocks.map((b) => b.kind), so).toEqual(['table']);
+      const table = blocks[0] as typeof whole;
+      expect(table.header, so).toEqual(whole.header);
+      // one row more at most, and those above the last as they will stay
+      expect(table.rows.length - rows, so).toBeOneOf([0, 1]);
+      rows = table.rows.length;
+      expect(table.rows.slice(0, -1), so).toEqual(whole.rows.slice(0, Math.max(0, rows - 1)));
+    }
+    expect(rows).toBe(3);
+  });
+});
+
 describe('HTML and links', () => {
   it('are text', () => {
     const text = '<b>bold</b> <img src=x onerror=alert(1)> [TeXforge](https://example.com) &amp; <https://x.y>';
@@ -285,5 +359,52 @@ describe('plain text, for VoiceOver', () => {
   it('has the words without their marks', () => {
     expect(plainText(parseMarkdown('# A\n\n**b** `c`\n\n1. d\n2. *e*\n\n- f\n\n```\ng_h\n```'))).toBe('A\nb c\n1. d\n2. e\nf\ng_h');
     expect(plainText(parseMarkdown(''))).toBe('');
+    expect(plainText(parseMarkdown('| a | **b** |\n|-|-|\n| 1 | 2 |'))).toBe('a, b\n1, 2');
+  });
+});
+
+describe('a text a model that repeats itself writes', () => {
+  /** The shortest of three readings, in ms. */
+  const time = (text: string): number => {
+    const times = [0, 1, 2].map(() => {
+      const from = performance.now();
+      parseMarkdown(text);
+      return performance.now() - from;
+    });
+    return Math.min(...times);
+  };
+
+  it('is read in time that grows with its length: 100 000 characters in 50 ms', () => {
+    const samples: Record<string, string> = {
+      marks: 'x*y*'.repeat(25_000),
+      math: '\\( x '.repeat(20_000),
+      display: '\\[ x '.repeat(20_000),
+      environments: '\\begin{a} '.repeat(10_000),
+      bars: '|'.repeat(100_000),
+      'lines of bars': '|\n'.repeat(50_000),
+      'a table of bars': '|-|\n'.repeat(25_000),
+      'a wide header over short lines': `${'|a'.repeat(10_000)}|\n${'|-'.repeat(10_000)}|\n${'|\n'.repeat(30_000)}`,
+      'short lines under a header': `${'|a'.repeat(100)}|\n${'|-'.repeat(100)}|\n${'|\n'.repeat(49_000)}`,
+    };
+    const times = Object.fromEntries(Object.entries(samples).map(([name, text]) => [name, Math.round(time(text) * 10) / 10]));
+    console.log('parseMarkdown, ms:', JSON.stringify(times));
+    for (const [name, ms] of Object.entries(times)) expect(ms, name).toBeLessThan(50);
+  });
+
+  it('has its marks paired as ever', () => {
+    expect(read('x*y*'.repeat(3))).toBe('p(x‹em:y›x‹em:y›x‹em:y›)');
+    expect(read('*a **b** c* d **e *f* g** _h_')).toBe('p(‹em:a ‹strong:b› c› d ‹strong:e ‹em:f› g› ‹em:h›)');
+    expect(read('a * b _ c *d_ e*')).toBe('p(a * b _ c ‹em:d_ e›)');
+    expect(read('***a** b* *c **d***')).toBe('p(‹em:‹strong:a› b› ‹em:c ‹strong:d››)');
+  });
+
+  it('has a table of at most 100 columns and 20 000 cells, the rest as written', () => {
+    const wide = (columns: number): string => `${'|a'.repeat(columns)}|\n${'|-'.repeat(columns)}|\n`;
+    expect(parseMarkdown(wide(100))[0]!.kind).toBe('table');
+    expect(parseMarkdown(wide(101))[0]!.kind).toBe('paragraph');
+    const [table, rest] = parseMarkdown(`${wide(4)}${'|1|2|3|4|\n'.repeat(6000)}`);
+    expect(table).toMatchObject({ kind: 'table' });
+    expect((table as Extract<Block, { kind: 'table' }>).rows).toHaveLength(4999);
+    expect(rest!.kind).toBe('paragraph');
   });
 });

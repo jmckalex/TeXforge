@@ -186,4 +186,37 @@ describe('listProjectFiles', () => {
     expect(files.map((f) => f.path)).toEqual(['.texforge.toml', 'alias.tex', 'escape.tex', 'main.tex', 'refs.bib', 'chapters/one.tex']);
     expect(files.find((f) => f.path === 'escape.tex')?.link).toBe(true);
   });
+
+  it('marks what really lies outside the project with the kind of the file there, by its own name', async () => {
+    const away = path.join(tmp, 'away');
+    await mkdir(path.join(away, 'deeper'), { recursive: true });
+    await writeFile(path.join(away, 'id_ed25519'), '');
+    await writeFile(path.join(away, 'all-papers.bib'), '');
+    await writeFile(path.join(away, 'deeper', 'table.tex'), '');
+    await writeFile(path.join(root, 'main.tex'), '');
+    await symlink(path.join(away, 'id_ed25519'), path.join(root, 'notes.txt'));
+    await symlink(path.join(away, 'all-papers.bib'), path.join(root, 'refs.bib'));
+    // a chain: a link in the project to a link in the project to a file outside
+    await symlink('notes.txt', path.join(root, 'chain.tex'));
+    await symlink('main.tex', path.join(root, 'alias.tex')); // stays inside
+    // a folder outside, linked in: what is reached through it, and a link in it that leads back
+    await symlink(away, path.join(root, 'shared'));
+    await symlink(path.join(root, 'main.tex'), path.join(away, 'back.tex'));
+    // a folder of the project's own with a link out in it
+    await mkdir(path.join(root, 'figures'));
+    await symlink(path.join(away, 'id_ed25519'), path.join(root, 'figures', 'key.tex'));
+    const files = await listProjectFiles(root);
+    expect(Object.fromEntries(files.map((f) => [f.path, f.outside ?? 'inside']))).toEqual({
+      'alias.tex': 'inside',
+      'chain.tex': 'other',
+      'main.tex': 'inside',
+      'notes.txt': 'other',
+      'refs.bib': 'bib',
+      'figures/key.tex': 'other',
+      'shared/all-papers.bib': 'bib',
+      'shared/back.tex': 'inside',
+      'shared/id_ed25519': 'other',
+      'shared/deeper/table.tex': 'tex',
+    });
+  });
 });

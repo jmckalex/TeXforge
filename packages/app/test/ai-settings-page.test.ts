@@ -313,6 +313,17 @@ describe('the key', () => {
     expect(model.view().key).toEqual({ usable: false, saved: false, status: 'Enter the server’s address first.', report: null });
   });
 
+  it('cannot be saved while the address typed is refused: Save would save nothing', async () => {
+    api.setAi.mockResolvedValueOnce({ ok: false, message: 'no' });
+    model.type('address', 'nonsense');
+    expect(await model.commit('address')).toBe(false);
+    expect(model.view().address.error).toBe('no');
+    expect(model.view().key.usable).toBe(false);
+    // Escape, back to the server that is set
+    model.revert('address');
+    expect(model.view().key.usable).toBe(true);
+  });
+
   it('goes to main once, with the server it is for, and is kept nowhere', async () => {
     await model.check('openai');
     expect(await model.saveKey(`  ${KEY} `)).toBe(true);

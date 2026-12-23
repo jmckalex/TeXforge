@@ -67,22 +67,28 @@ export const withoutStyle = (message: string): string => message.replace(`</edit
 const EARLIER_CHARS = 60_000;
 /** The first line of what is left of a conversation whose beginning was cut off. */
 export const LEFT_OUT = '[The beginning of this conversation was left out.]';
+/** What a history, and the words of a conversation, say of an answer that did not come whole. */
+export const FAILED = 'The answer failed.';
+export const STOPPED_BY_USER = 'Stopped by the user.';
 
 /**
  * The words of a conversation, for a model that has not heard it (a new process of Claude Code,
- * or the other kind of model): what the user wrote, what was answered, and a line for each edit.
- * The oldest go first, whole messages only.
+ * the other kind of model, or another server): what the user wrote, what was answered, a line for
+ * each edit, and how an answer ended that failed or was stopped. The oldest go first, whole
+ * messages only.
  */
 export class Transcript {
-  /** Each message, and each line of an edit: what is told may begin at a message only. */
+  /** Each message, and each line that belongs to the one before it: what is told may begin at a message only. */
   #entries: Array<{ text: string; message: boolean }> = [];
   /** The answer being written. */
   #answer = '';
+  /** How the answer ended, if it failed or was stopped: told after all else of it. */
+  #end = '';
   /** Whether anything was dropped for good. */
   #cut = false;
 
   user(words: string): void {
-    this.pause();
+    this.#close();
     this.#add(`User: ${words}`, true);
   }
 
@@ -102,9 +108,14 @@ export class Transcript {
     this.#add(`Edited ${file}, ${fromLine === toLine ? `line ${fromLine}` : `lines ${fromLine} to ${toLine}`}.`, false);
   }
 
+  /** The answer failed or was stopped: `words` say which. */
+  ended(words: string): void {
+    this.#end = words;
+  }
+
   /** The <earlier> block that goes in front of a message; '' if nothing was said. */
   block(): string {
-    this.pause();
+    this.#close();
     if (this.#entries.length === 0) return '';
     const whole = this.#from(0);
     if (!this.#cut && whole.length <= EARLIER_CHARS) return `<earlier>\n${whole}\n</earlier>\n`;
@@ -116,6 +127,13 @@ export class Transcript {
     // the newest message alone is too long: its end goes, and not half a character stays
     if (kept.length > most) kept = `${kept.slice(0, most - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
     return `<earlier>\n${leftOut ? `${LEFT_OUT}\n` : ''}${kept}\n</earlier>\n`;
+  }
+
+  /** All of the last answer is in: what it said last, and how it ended. */
+  #close(): void {
+    this.pause();
+    if (this.#end) this.#add(`Assistant: ${this.#end}`, false);
+    this.#end = '';
   }
 
   #add(text: string, message: boolean): void {

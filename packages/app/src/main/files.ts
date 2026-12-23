@@ -227,9 +227,10 @@ async function walkProject(rootReal: string, limit: number, maxDepth: number): P
   const links: ProjectLink[] = [];
   // Real folders entered so far: a link into one of them, or to a folder holding one, is a cycle.
   const entered: string[] = [rootReal];
-  const queue: Array<{ dir: string; depth: number; via?: FileId }> = [{ dir: rootReal, depth: 0 }];
+  // `dir` is the path through the links, `real` the folder's real one.
+  const queue: Array<{ dir: string; real: string; depth: number; via?: FileId }> = [{ dir: rootReal, real: rootReal, depth: 0 }];
   while (queue.length > 0 && out.length < limit) {
-    const { dir, depth, via } = queue.shift()!;
+    const { dir, real, depth, via } = queue.shift()!;
     if (depth > 0) folders.push(toFileId(rootReal, dir));
     let names: string[];
     try {
@@ -256,17 +257,26 @@ async function walkProject(rootReal: string, limit: number, maxDepth: number): P
           entered.push(target);
           const rel = toFileId(rootReal, abs);
           if (!isWithin(rootReal, target)) links.push({ rel, target, dir: true });
-          queue.push({ dir: abs, depth: depth + 1, via: rel });
+          queue.push({ dir: abs, real: target, depth: depth + 1, via: rel });
           continue;
         }
         if (st.isFile() && !isWithin(rootReal, target)) links.push({ rel: toFileId(rootReal, abs), target, dir: false });
       }
       if (st.isDirectory()) {
         if (name.startsWith('.') || SKIP_DIRS.has(name) || depth + 1 > maxDepth) continue;
-        queue.push({ dir: abs, depth: depth + 1, ...(via ? { via } : {}) });
+        queue.push({ dir: abs, real: path.join(real, name), depth: depth + 1, ...(via ? { via } : {}) });
       } else if (st.isFile()) {
         if (name.endsWith('.tf-save') || name === '.DS_Store') continue;
-        out.push({ path: toFileId(rootReal, abs), size: st.size, kind: kindOf(name), ...(link ? { link: true as const } : {}), ...(via ? { via } : {}) });
+        // where the file really is: behind a link of its own, or in the folder's real place
+        const at = target ?? path.join(real, name);
+        out.push({
+          path: toFileId(rootReal, abs),
+          size: st.size,
+          kind: kindOf(name),
+          ...(link ? { link: true as const } : {}),
+          ...(via ? { via } : {}),
+          ...(isWithin(rootReal, at) ? {} : { outside: kindOf(path.basename(at)) }),
+        });
       }
     }
   }

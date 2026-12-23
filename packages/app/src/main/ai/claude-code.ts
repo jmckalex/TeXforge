@@ -17,8 +17,8 @@ import { LineReader } from '../../mcp/jsonrpc.ts';
 import type { AiModel, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { isWithin } from '../paths.ts';
-import { AiError, type AiBackend, type AiTurn } from './backend.ts';
-import { callsServer, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
+import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
+import { callsServer, deltaLength, readClaudeLine, resultText, serverFailed } from './claude-stream.ts';
 import { openLiveMcp, type LiveMcp } from './live-mcp.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 
@@ -34,12 +34,21 @@ const MODELS: readonly AiModel[] = [
  * Added to the environment of a conversation's process. The user's CLAUDE.md files and Claude
  * Code's auto memory are written for other work, and both kinds of model are to get the same
  * prompt. An AGENTS.md is read from the folder the program runs in and those above it, so those
- * are kept out by where workDir lies.
+ * are kept out by where workDir lies. And an @path in a message, which may be the document's own
+ * text, is not to attach a file: CLAUDE_CODE_DISABLE_FILE_MENTIONS needs Claude Code 2.1.299,
+ * and an older one still attaches nothing from outside workDir, because it runs with --restricted.
  */
-const WITHOUT_INSTRUCTIONS = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+const WITHOUT_INSTRUCTIONS = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' };
 
 /** The longest each check of the program may take. */
 const CHECK_MS = 10_000;
+/** The most a check may write (bytes). */
+const MAX_CHECK_BYTES = 1 << 20;
+/**
+ * The longest line of a conversation's output that is read (bytes): one line can carry a whole
+ * answer, and MAX_ANSWER_CHARS characters take at most three times as many bytes.
+ */
+const LONGEST_LINE_BYTES = 16 << 20;
 /** A conversation's process ends after this long without a message. */
 const IDLE_MS = 10 * 60_000;
 /** After SIGINT without a result line, SIGTERM; after SIGTERM, SIGKILL. */
@@ -143,6 +152,8 @@ function signedIn(status: string): boolean {
 /** What a process tells whoever waits for it. */
 interface Listener {
   line(line: string): void;
+  /** A line is longer than LONGEST_LINE_BYTES. */
+  oversize(): void;
   tool(name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult>;
   /** The process has ended: why, in words. */
   closed(why: string): void;
@@ -170,8 +181,8 @@ class Session {
     this.#model = model;
     const reader = new LineReader(
       (line) => this.listener?.line(line),
-      () => undefined,
-      64 << 20,
+      () => this.listener?.oversize(),
+      LONGEST_LINE_BYTES,
     );
     child.stdout.on('data', (chunk: Buffer) => reader.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => (this.#errors = tail(this.#errors, chunk)));
@@ -232,6 +243,7 @@ class Session {
           const { kind } = readClaudeLine(line);
           if (kind === 'end' || kind === 'failed') over();
         },
+        oversize: () => undefined,
         tool: async () => NOT_ANSWERING,
         closed: () => undefined,
       };
@@ -267,6 +279,12 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
   return new Promise((resolve, reject) => {
     let heard = false;
     let spoke = false;
+    /** The characters of the answer so far: its text, its thinking and the arguments of its tools. */
+    let size = 0;
+    const count = (characters: number): void => {
+      size += characters;
+      if (size > MAX_ANSWER_CHARS) throw tooLong();
+    };
     const pass = (words: string): void => {
       spoke = true;
       turn.onText(words);
@@ -289,11 +307,13 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
       line(line) {
         heard = true;
         try {
+          count(deltaLength(line));
           const read = readClaudeLine(line);
           if (read.kind === 'text') pass(read.text);
           else if (read.kind === 'thinking') turn.onThinking();
           else if (read.kind === 'end') {
             const whole = spoke ? '' : resultText(line); // nothing was streamed
+            count(whole.length);
             if (whole) pass(whole);
             settle();
             resolve('done');
@@ -304,6 +324,7 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
           fail(asAiError(e), true);
         }
       },
+      oversize: () => fail(tooLong(), true),
       async tool(name, args) {
         heard = true;
         return turn.tool(name, args);
@@ -370,20 +391,31 @@ export function createClaudeBackend(o: {
       if (disposed) return reject(stopped());
       const child = tracked(start(program, args, { cwd: o.workDir, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] }));
       checks.add(child);
-      let out = '';
+      const out: Buffer[] = [];
       let errors: Buffer = Buffer.alloc(0);
-      child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (chunk: string) => (out += chunk));
-      child.stderr.on('data', (chunk: Buffer) => (errors = tail(errors, chunk)));
-      const timer = setTimeout(() => {
+      let written = 0;
+      /** Ends a check that does not behave; nothing more of its output is read. */
+      const end = (why: string): void => {
+        clearTimeout(timer);
         child.kill('SIGKILL');
-        reject(new AiError('Claude Code did not answer within ten seconds.'));
-      }, CHECK_MS);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        reject(new AiError(why));
+      };
+      const timer = setTimeout(() => end('Claude Code did not answer within ten seconds.'), CHECK_MS);
+      const fits = (chunk: Buffer): boolean => {
+        written += chunk.length;
+        if (written <= MAX_CHECK_BYTES) return true;
+        end(`Claude Code could not be run: claude ${args.join(' ')} wrote more than 1 MB.`);
+        return false;
+      };
+      child.stdout.on('data', (chunk: Buffer) => void (fits(chunk) && out.push(chunk)));
+      child.stderr.on('data', (chunk: Buffer) => void (fits(chunk) && (errors = tail(errors, chunk))));
       child.on('error', (e) => reject(new AiError(`Claude Code could not be run: ${e.message}`)));
       child.on('close', (code) => {
         clearTimeout(timer);
         checks.delete(child);
-        resolve({ code, out, errors });
+        resolve({ code, out: Buffer.concat(out).toString('utf8'), errors });
       });
     });
   }

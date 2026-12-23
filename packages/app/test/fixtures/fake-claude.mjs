@@ -15,8 +15,12 @@
 //   FAKE_CLAUDE_IGNORE   signals it ignores, such as 'SIGINT,SIGTERM'
 //   FAKE_CLAUDE_SIGINT   'exit': it ends after an answer that was interrupted
 //   FAKE_CLAUDE_HANG     'help' or 'auth': that command never answers
+//   FAKE_CLAUDE_FLOOD    'help' or 'auth': that command writes without end
 // and a word at the end of a message what that one answer does: !edit, !read, !slow, !crash,
-// !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without deltas).
+// !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without deltas),
+// !flood, !ponder, !scrawl (text, thinking, a tool's input without end), !noend (a line without
+// end), !long (3.9 million characters, which is within the limit).
+// Started with --relay instead, it stands in for TeXforge started with --connect (main/mcp-mode.ts).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -35,8 +39,30 @@ const never = () => setInterval(() => undefined, 1000);
 /** Ends once what was written has gone. */
 const quit = (code) => process.stdout.write('', () => process.exit(code));
 
+/** Writes `chunk` `times` times, far more than should be taken, and then nothing; never returns. */
+function flood(chunk, times) {
+  let left = times;
+  const more = () => {
+    while (left > 0) {
+      left--;
+      if (!process.stdout.write(chunk)) return void process.stdout.once('drain', more);
+    }
+  };
+  more();
+  return new Promise(() => never());
+}
+
 process.stdout.on('error', () => process.exit(0));
-note({ args, cwd: process.cwd(), marker: env.FAKE_CLAUDE_MARKER, memoryOff: [env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, env.CLAUDE_CODE_DISABLE_AUTO_MEMORY] });
+if (args[0] !== '--relay') note({ args, cwd: process.cwd(), marker: env.FAKE_CLAUDE_MARKER, memoryOff: [env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, env.CLAUDE_CODE_DISABLE_AUTO_MEMORY] });
+
+/** As the relay: the lines of its standard streams pass to the socket named after --connect, and back. */
+function relay() {
+  const socket = net.connect(args[args.indexOf('--connect') + 1]);
+  socket.on('error', () => process.exit(1));
+  socket.on('close', () => process.exit(0));
+  process.stdin.pipe(socket);
+  socket.pipe(process.stdout);
+}
 
 // ---------------------------------------------------------------------------- --help
 
@@ -202,6 +228,19 @@ async function answer(text) {
     case 'fail':
       emit(result(true, 'API Error: 529 Overloaded'));
       return;
+    case 'flood':
+    case 'ponder':
+    case 'scrawl': {
+      const much = 'x'.repeat(100_000);
+      const piece = { flood: { type: 'text_delta', text: much }, ponder: { type: 'thinking_delta', thinking: much }, scrawl: { type: 'input_json_delta', partial_json: much } }[does];
+      return flood(`${JSON.stringify(stream({ type: 'content_block_delta', index: 1, delta: piece }))}\n`, 100);
+    }
+    case 'noend':
+      process.stdout.write('{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"');
+      return flood('x'.repeat(100_000), 400);
+    case 'long':
+      for (let i = 0; i < 39; i++) emit(stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'x'.repeat(100_000) } }));
+      break;
     case 'edit':
       await say('Editing. ');
       await callTool('edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' });
@@ -249,12 +288,16 @@ if (env.FAKE_CLAUDE_BROKEN) {
   // an install that does not start at all, such as a script whose interpreter is not there
   process.stderr.write(`${env.FAKE_CLAUDE_BROKEN}\n`);
   process.exitCode = 127;
+} else if (args[0] === '--relay') {
+  relay();
 } else if (args.includes('--help')) {
   if (env.FAKE_CLAUDE_HANG === 'help') never();
+  else if (env.FAKE_CLAUDE_FLOOD === 'help') void flood('  --more  Help without end\n'.repeat(1000), 150);
   else process.stdout.write(help());
 } else if (args[0] === 'auth' && args[1] === 'status') {
   const out = env.FAKE_CLAUDE_AUTH === 'out';
   if (env.FAKE_CLAUDE_HANG === 'auth') never();
+  else if (env.FAKE_CLAUDE_FLOOD === 'auth') void flood('{"loggedIn": true}\n'.repeat(1000), 200);
   else {
     process.stdout.write(`${JSON.stringify({ loggedIn: !out, authMethod: out ? 'none' : 'claude.ai', apiProvider: 'firstParty', ...(out ? {} : { subscriptionType: 'max' }) }, null, 2)}\n`);
     process.exitCode = out ? 1 : 0;

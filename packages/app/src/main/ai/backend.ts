@@ -28,6 +28,10 @@ export interface AiBackend {
   dispose(): void;
 }
 
+/** The most characters of one answer, its thinking and the arguments of its tools among them. */
+export const MAX_ANSWER_CHARS = 4_000_000;
+export const tooLong = (): AiError => new AiError('The answer was too long, so TeXforge ended it.');
+
 /** A failure in words for the user, with a Terminal command if one helps. */
 export class AiError extends Error {
   readonly command: string | undefined;

@@ -13,6 +13,7 @@ import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import type { FileEntry, FileKind } from '../../shared/api.ts';
 import type { EditorPane } from '../panes.ts';
+import { changesOf } from './changes.ts';
 import { clip, numberedLine } from './context.ts';
 
 export interface ToolHost {
@@ -23,6 +24,8 @@ export interface ToolHost {
   /** Open a file's tab without showing it, if it is not open. False if that failed. */
   openQuietly(file: FileId): Promise<boolean>;
   editor: Required<Pick<EditorPane, 'applyEdit' | 'heldPlace' | 'busyWith'>>;
+  /** The files open in the editor. */
+  openFiles?(): readonly FileId[];
   /** The problems as the window shows them now. */
   diagnostics(): readonly Diagnostic[];
   /** Whether the answer the call is part of has been stopped: applyEdit then changes nothing. */
@@ -46,6 +49,8 @@ const MANY = 1000;
 const NEXT = 40;
 const PART = 30;
 const LONG = 100;
+/** Only this much of the paragraph on each side is looked at (a line can be megabytes long). */
+const SIDE = 20_000;
 /** How long an edit waits for an input method to finish composing, and how often it looks (ms). */
 const COMPOSING_MS = 5000;
 const COMPOSING_STEP_MS = 50;
@@ -91,9 +96,10 @@ function alike(a: string, b: string): boolean {
 function similar(path: string, paths: readonly string[]): string[] {
   const name = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
   const stem = (p: string): string => name(p).replace(/(?!^)\.[^.]*$/, '');
-  const want = path.toLowerCase().replace(/\\/g, '/').replace(/^(?:\.{0,2}\/)+/, '');
+  const plain = (p: string): string => p.normalize('NFC').toLowerCase();
+  const want = plain(path).replace(/\\/g, '/').replace(/^(?:\.{0,2}\/)+/, '');
   const unlike = (p: string): number => {
-    const q = p.toLowerCase();
+    const q = plain(p);
     if (q === want) return 0;
     if (name(q) === name(want)) return 1;
     if (stem(q) === stem(want)) return 2;
@@ -108,26 +114,46 @@ function similar(path: string, paths: readonly string[]): string[] {
     .map(([, p]) => p);
 }
 
-/** The listed file of a path, exactly as list_files gives it; or why there is none. */
+/**
+ * The listed file of a path, as list_files gives it; or why there is none. A name may be stored
+ * in the other Unicode form than it is asked for (Mac programs keep Korean and accented names
+ * decomposed, a model writes them composed): the one file whose name is the same composed is it,
+ * and the call goes on with that file's own path.
+ */
 function lookUp(host: ToolHost, path: string): FileEntry | string {
   const files = host.files();
-  const entry = files.find((f) => f.path === path);
-  if (entry) return entry;
+  const composed = path.normalize('NFC');
+  const exact = files.find((f) => f.path === path);
+  const same = exact ? [exact] : files.filter((f) => f.path.normalize('NFC') === composed);
+  if (same.length === 1) return same[0]!;
+  if (same.length > 1) return `Two files of the project are called ${clip(path, 200)}, one with composed and one with decomposed letters (${same.map((f) => f.path).join(' and ')}), so ask the user to rename one of them.`;
   const near = similar(path, files.map((f) => f.path));
   return `No file of the project is called ${clip(path, 200)}, so ${near.length > 0 ? `use one of these paths instead: ${near.join(', ')}.` : 'call list_files and use a path exactly as it gives it.'}`;
 }
 
-/** Why the model may not change the file at `path`, or null: only text files of the project, and nothing that decides what may run. */
-function mayNotEdit(host: ToolHost, path: string): string | null {
-  const entry = lookUp(host, path);
+/**
+ * The name the editor has a listed file under: its own, or that of a tab which was opened by the
+ * other form of the name, so that no second buffer of the same file comes to be.
+ */
+function openAs(host: ToolHost, path: FileId): FileId {
+  const tabs = host.openFiles?.() ?? [];
+  if (tabs.includes(path)) return path;
+  const composed = path.normalize('NFC');
+  return tabs.find((t) => t.normalize('NFC') === composed && !host.files().some((f) => f.path === t)) ?? path;
+}
+
+/** The listed file at `path` if the model may change it, or why not: only text files of the project, and nothing that decides what may run. */
+function mayNotEdit(host: ToolHost, asked: string): FileEntry | string {
+  const entry = lookUp(host, asked);
   if (typeof entry === 'string') return entry;
+  const path = entry.path;
   const parts = path.split('/');
   if (parts.some((p) => p.startsWith('.'))) return `${path} is hidden and can decide what the project may run, so do not change it; tell the user what to change there.`;
   if (parts[parts.length - 1]!.toLowerCase() === 'latexmkrc') return `${path} decides what runs when the project is built, so do not change it; tell the user what to change there.`;
   if (!TEXT_KINDS.has(entry.kind)) return `${path} is not a text file, so it cannot be changed; change a .tex, .bib or text file instead.`;
   // where a link leads is not known here: it may be out of the project, or to one of the files above
   if (entry.link || entry.via) return `${path} is reached through a link, so do not change it; tell the user what to change there.`;
-  return null;
+  return entry;
 }
 
 /** A file's text, or null if it is not one to be read as text. */
@@ -161,10 +187,28 @@ function numbered(lines: readonly string[], first: number, last: number, room: n
   return { rows, last: first + rows.length - 1, cut: null };
 }
 
-/** Where `needle` stands in `text`, overlapping places counted, at most `most` of them. */
+/**
+ * Where `needle` stands in `text`, overlapping places counted, at most `most` of them. By Knuth,
+ * Morris and Pratt, in time that grows with the two lengths only: `indexOf` takes most of a
+ * minute for a line of 2 MB and a long text that is not in it, and the window stands still.
+ */
 function occurrences(text: string, needle: string, most: number): number[] {
+  // for each start of the needle, the longest start of it that also ends there
+  const fail = new Int32Array(needle.length);
+  for (let i = 1, k = 0; i < needle.length; i++) {
+    while (k > 0 && needle.charCodeAt(i) !== needle.charCodeAt(k)) k = fail[k - 1]!;
+    if (needle.charCodeAt(i) === needle.charCodeAt(k)) k++;
+    fail[i] = k;
+  }
   const out: number[] = [];
-  for (let i = text.indexOf(needle); i >= 0 && out.length < most; i = text.indexOf(needle, i + 1)) out.push(i);
+  for (let i = 0, k = 0; i < text.length && out.length < most; i++) {
+    while (k > 0 && text.charCodeAt(i) !== needle.charCodeAt(k)) k = fail[k - 1]!;
+    if (text.charCodeAt(i) === needle.charCodeAt(k)) k++;
+    if (k === needle.length) {
+      out.push(i - k + 1);
+      k = fail[k - 1]!;
+    }
+  }
   return out;
 }
 
@@ -234,11 +278,13 @@ function addsProgram(path: string, before: string, after: string): string | null
 // ---------------------------------------------------------------- the tools
 
 async function readFile(host: ToolHost, args: Record<string, unknown>): Promise<AiToolResult> {
-  const path = String(args['path']);
-  const entry = lookUp(host, path);
+  const entry = lookUp(host, String(args['path']));
   if (typeof entry === 'string') return refuse(entry);
+  const path = entry.path;
+  // a link may be anything on the disk under a harmless name; a bibliography kept in one place for all papers is common
+  if (outOfProject(entry)) return refuse(`${path} is a link that leads out of the project, so the side bar does not read it; tell the user.`);
   if (!TEXT_KINDS.has(entry.kind)) return refuse(`${path} is not a text file, so it cannot be read; read a .tex, .bib or text file instead.`);
-  const text = await textOf(host, path);
+  const text = await textOf(host, openAs(host, path));
   if (text === null) return refuse(unreadable(path));
   if (text === '') return { ok: true, text: `${path} is empty.` };
   const lines = text.split('\n');
@@ -254,23 +300,26 @@ async function readFile(host: ToolHost, args: Record<string, unknown>): Promise<
   return { ok: true, text: out.join('\n') };
 }
 
+/** A link out of the project whose file the model may not have. */
+const outOfProject = (f: FileEntry): boolean => f.outside !== undefined && f.outside !== 'bib';
+
 function listFiles(host: ToolHost): AiToolResult {
   const files = host.files();
   if (files.length === 0) return { ok: true, text: 'The project has no files.' };
-  const rows = files.slice(0, LISTED_FILES).map((f) => `${f.path} (${f.size} bytes, ${f.kind})`);
+  const rows = files.slice(0, LISTED_FILES).map((f) => (outOfProject(f) ? `${f.path} (a link out of the project, cannot be read)` : `${f.path} (${f.size} bytes, ${f.kind})`));
   if (files.length > LISTED_FILES) rows.push(`${files.length - LISTED_FILES} more files are not listed; ask the user for the path of one you miss.`);
   return { ok: true, text: rows.join('\n') };
 }
 
 /** The result of an edit: the changed lines as they now read, and where they are (for the side bar's Show). */
-async function edited(host: ToolHost, path: string, lines: { fromLine: number; toLine: number }, done: string): Promise<AiToolResult> {
-  const { fromLine, toLine } = lines;
+async function edited(host: ToolHost, path: string, lines: { fromLine: number; toLine: number; version?: number }, done: string): Promise<AiToolResult> {
+  const { fromLine, toLine, version } = lines;
   const now = ((await host.text(path)) ?? '').split('\n');
   const part = numbered(now, fromLine, toLine, SHOWN_CHARS - 300 - path.length);
   const out = [`${done} ${path}; ${span(fromLine, toLine)} now read${fromLine === toLine ? 's' : ''}:`, ...part.rows];
   if (part.cut) out.push(`Line ${fromLine} is cut here.`);
   if (part.last < toLine) out.push(`Left out: ${span(part.last + 1, toLine)}; read_file gives the rest.`);
-  return { ok: true, text: out.join('\n'), edit: { file: path, fromLine, toLine } };
+  return { ok: true, text: out.join('\n'), edit: { file: path, fromLine, toLine, ...(version === undefined ? {} : { version }) } };
 }
 
 /** Why applyEdit did nothing to `file`, in words for the model: a stop, a command of the editor, else `changed`. */
@@ -309,7 +358,8 @@ function around(text: string, from: number, to: number): [string, string] {
 function repeatsAround(text: string, from: number, to: number, insert: string): boolean {
   const flat = (s: string): string => s.replace(/\s+/g, ' ');
   const [put, was] = [flat(insert), flat(text.slice(from, to))];
-  const [before, after] = around(text, from, to).map(flat) as [string, string];
+  const paragraph = around(text, from, to);
+  const [before, after] = [flat(paragraph[0].slice(-SIDE)), flat(paragraph[1].slice(0, SIDE))];
   const again = (run: string): boolean => put.includes(run) && !was.includes(run);
   if (before.length >= NEXT && again(before.slice(-NEXT))) return true;
   if (after.length >= NEXT && again(after.slice(0, NEXT))) return true;
@@ -345,28 +395,31 @@ function placeOfOld(path: string, text: string, oldText: string, newText: string
 }
 
 /**
- * The change of `oldText` at `at` into `newText`, without what the two share at their ends, so
- * that the cursor and the held places there stay where they are.
+ * `insert`, which replaces the selection `was`, with at each end at least the white space the
+ * selection had there: a triple click selects the line break too, and a model ends no text with
+ * one, so that two paragraphs would run together. An empty text stays empty.
  */
-function smallest(at: number, oldText: string, newText: string): { from: number; to: number; insert: string; expect: string } {
-  const most = Math.min(oldText.length, newText.length);
-  let head = 0;
-  while (head < most && oldText[head] === newText[head]) head++;
-  let tail = 0;
-  while (tail < most - head && oldText[oldText.length - 1 - tail] === newText[newText.length - 1 - tail]) tail++;
-  // not between the two halves of a surrogate pair
-  if (/[\ud800-\udbff]$/.test(oldText.slice(0, head))) head--;
-  if (/^[\udc00-\udfff]/.test(oldText.slice(oldText.length - tail))) tail--;
-  return { from: at + head, to: at + oldText.length - tail, insert: newText.slice(head, newText.length - tail), expect: oldText.slice(head, oldText.length - tail) };
+function spaced(was: string, insert: string): string {
+  if (insert === '') return '';
+  const lead = (s: string): string => s.slice(0, s.length - s.trimStart().length);
+  const trail = (s: string): string => s.slice(s.trimEnd().length);
+  const breaks = (s: string): number => s.split('\n').length - 1;
+  // the selection's own, where the text has fewer line breaks there, or nothing where it had some
+  const kept = (had: string, has: string): string => (breaks(has) < breaks(had) || (has === '' && had !== '') ? had : has);
+  const started = kept(lead(was), lead(insert)) + insert.slice(lead(insert).length);
+  return started.slice(0, started.length - trail(started).length) + kept(trail(was), trail(started));
 }
 
 async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<AiToolResult> {
-  const path = String(args['path']);
-  const no = mayNotEdit(host, path);
-  if (no !== null) return refuse(no);
+  const entry = mayNotEdit(host, String(args['path']));
+  if (typeof entry === 'string') return refuse(entry);
+  const path = openAs(host, entry.path);
   const oldText = unixEnds(String(args['old_text']));
   const newText = unixEnds(String(args['new_text']));
   if (oldText === newText) return refuse('old_text and new_text are the same, so give a new_text that differs, or change nothing.');
+  // the model's text is taken as it is: an edit that would join two lines is refused, not mended
+  const joins = newText === '' ? null : oldText.endsWith('\n') && !newText.endsWith('\n') ? 'ends' : oldText.startsWith('\n') && !newText.startsWith('\n') ? 'begins' : null;
+  if (joins) return refuse(`old_text ${joins} with a line break and new_text does not, which would join two lines. Give both with it or both without it.`);
   // looked for before the file is opened, so that a refused edit opens no tab
   const read = await textOf(host, path);
   if (read === null) return refuse(unreadable(path));
@@ -380,7 +433,7 @@ async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<
   if (text === null) return refuse(unreadable(path));
   const at = placeOfOld(path, text, oldText, newText);
   if (typeof at === 'string') return refuse(at);
-  const lines = host.editor.applyEdit(path, smallest(at, oldText, newText));
+  const lines = host.editor.applyEdit(path, changesOf(at, oldText, newText));
   if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and retry.`);
   return edited(host, path, lines, 'Edited');
 }
@@ -389,9 +442,9 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   const held = host.editor.heldPlace(place);
   if (held === null) return refuse('The file the cursor was in is not open any more, or no file was on screen, so use edit_file with a path and the text to replace.');
   const path = held.file;
-  const no = mayNotEdit(host, path);
-  if (no !== null) return refuse(no);
-  const insert = unixEnds(String(args['text']));
+  const entry = mayNotEdit(host, path);
+  if (typeof entry === 'string') return refuse(entry);
+  const given = unixEnds(String(args['text']));
   const typing = await composed(host, path);
   if (typing !== null) return refuse(typing);
   const text = await textOf(host, path);
@@ -399,14 +452,19 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   const at = host.editor.heldPlace(place);
   if (text === null || at === null || at.file !== path) return refuse(`${path} changed just now, so read it again and use edit_file.`);
   const replaced = text.slice(at.from, at.to);
-  // what was selected is replaced only as it was: typed over, it is the user's now (and not sent
-  // on to edit_file, which could write over the new words)
-  if (at.selected !== '' && replaced !== at.selected) return refuse('The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
+  // what was selected is replaced only as it was. Broken up by an edit of the model's own, the
+  // model reads and goes on; typed over, it is the user's now (and not sent on to edit_file,
+  // which could write over the new words)
+  if (at.selected !== '' && replaced !== at.selected)
+    return refuse(at.changedBy === 'own' ? 'Your own edit has changed the selected text since, so read those lines again and use edit_file.' : 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
+  // the cursor stood in words an edit of the model's replaced: its place in them is not known
+  if (at.selected === '' && at.changedBy === 'own') return refuse('Your own edit has changed the text at the cursor since, so read those lines again and use edit_file.');
+  const insert = at.from === at.to ? given : spaced(replaced, given);
   if (replaced === insert) return refuse(insert === '' ? 'text is empty, so give the text to insert.' : 'That text is already there, so go on without inserting it.');
   if (at.from !== at.to && repeatsAround(text, at.from, at.to, insert)) return refuse('The new text repeats what stands around the selection, so give only what replaces the selected text.');
   const program = addsProgram(path, text, text.slice(0, at.from) + insert + text.slice(at.to));
   if (program !== null) return refuse(program);
-  const lines = host.editor.applyEdit(path, { from: at.from, to: at.to, insert, expect: replaced });
+  const lines = host.editor.applyEdit(path, [{ from: at.from, to: at.to, insert, expect: replaced }]);
   if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and use edit_file.`);
   return edited(host, path, lines, at.from === at.to ? 'Inserted into' : 'Replaced the selection in');
 }

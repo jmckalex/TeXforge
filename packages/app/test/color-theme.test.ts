@@ -791,6 +791,20 @@ describe('every colour of the windows and the editor', () => {
     expect(declared('ai.css', '.ai-input:focus-visible', 'box-shadow')).toBe(`0 0 0 1px ${accent}`);
   });
 
+  it('writes the AI side bar’s answers in --text-side, the text that reads better on the side bar', () => {
+    expect(declared('ai.css', '.ai-side-bar', 'color')).toBe('var(--text-side, var(--fg-side, var(--fg)))');
+    // Tokyo Night's side bar text is made for short labels: 4.4 : 1, the editor's 8.5 : 1
+    const night = convert({ colors: { 'editor.background': '#1a1b26', 'editor.foreground': '#a9b1d6', 'sideBar.background': '#16161e', 'sideBar.foreground': '#787c99' } }).vars;
+    expect([night['--fg-side'], night['--text-side']]).toEqual(['#787c99', '#a9b1d6']);
+    expect(contrast(night['--text-side']!, night['--bg-side']!)).toBeGreaterThanOrEqual(7);
+    // a light theme with a dark side bar: the side bar's own
+    const day = convert({ type: 'light', colors: { 'editor.background': '#ffffff', 'editor.foreground': '#222222', 'sideBar.background': '#101020', 'sideBar.foreground': '#d0d0e0' } }).vars;
+    expect(day['--text-side']).toBe('#d0d0e0');
+    // Dracula as it was: its side bar states no text of its own
+    const dracula = convert(DRACULA).vars;
+    expect(dracula['--text-side']).toBe(dracula['--fg-side']);
+  });
+
   it('is a property a theme gives a value', () => {
     const used = propertiesInUse();
     expect([...used]).toEqual(expect.arrayContaining(['--bg', '--sidebar', '--field-fill', '--syn-comment-weight', '--ed-cursor']));

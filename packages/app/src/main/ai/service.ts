@@ -6,10 +6,10 @@
  *
  * Main checks all that a window says. One answer runs at a time in each window. Stop, a new
  * message, a reload, closing the window and another project end it; the last three also drop the
- * window's conversations. Main keeps the words of each conversation, so that a switch to the other
- * kind of model, or a new process of Claude Code, can be told what was said. Nothing is sent and
- * no program is started before a message is sent or the model menu is opened. Quitting waits until
- * Claude Code's processes have ended.
+ * window's conversation, of which it has one: a message with a new ID drops the one before. Main
+ * keeps its words, so that another kind of model, a server at another address or a new process of
+ * Claude Code can be told what was said. Nothing is sent and no program is started before a message
+ * is sent or the model menu is opened. Quitting waits until Claude Code's processes have ended.
  */
 
 import { rmdirSync } from 'node:fs';
@@ -27,7 +27,7 @@ import { createClaudeBackend } from './claude-code.ts';
 import type { KeyStore } from './key-store.ts';
 import { readOmlx } from './omlx.ts';
 import { createOpenAiBackend } from './openai.ts';
-import { Transcript, withContext } from './prompt.ts';
+import { FAILED, STOPPED_BY_USER, Transcript, withContext } from './prompt.ts';
 
 export interface AiService {
   /** What the model menu, and Settings' Check, show: asks the server, or starts Claude Code. */
@@ -45,7 +45,7 @@ const QUIT_MS = 6000;
 /** The model server's own session: in memory, without cookies. */
 const PARTITION = 'texforge-ai';
 
-const STOPPED: AiToolResult = { ok: false, text: 'Stopped by the user.' };
+const STOPPED: AiToolResult = { ok: false, text: STOPPED_BY_USER };
 const LATE: AiToolResult = { ok: false, text: 'TeXforge did not answer within 60 seconds, so it is not known whether this was done; read the file before you try again.' };
 const UNREADABLE: AiToolResult = { ok: false, text: 'TeXforge’s answer could not be read, so it is not known whether this was done; read the file before you try again.' };
 
@@ -160,6 +160,8 @@ interface Turn {
   /** The tool calls the model waits for, by ID. */
   calls: Map<string, (result: AiToolResult) => void>;
   out: Outgoing;
+  /** Whether the model has said a word or called a tool. */
+  answered: boolean;
 }
 
 /** A tool call that a window was sent and has not answered. */
@@ -171,16 +173,16 @@ interface Sent {
   answer: (result: AiToolResult) => void;
 }
 
-/** A conversation of a window: the kind of model that was asked last, and what was said. */
+/** A window's conversation (it has one): its project, who was asked last, and what was said. */
 interface Conversation {
-  backend: AiBackend;
-  words: Transcript;
-}
-
-/** A window's conversations, and for which project they are. */
-interface Told {
+  /** The project it is about. */
   root: string;
-  conversations: Map<string, Conversation>;
+  /** Its ID for the backends: the window's and its own. */
+  id: string;
+  backend: AiBackend;
+  /** The origin of the server that was asked last; '' if none was. */
+  origin: string;
+  words: Transcript;
 }
 
 export function registerAi(o: {
@@ -193,7 +195,7 @@ export function registerAi(o: {
 }): AiService {
   const { windows, settings, keys } = o;
   const running = new Map<number, Turn>();
-  const told = new Map<number, Told>();
+  const told = new Map<number, Conversation>();
   const watched = new WeakSet<WindowRecord>();
   /** By call ID. */
   const sent = new Map<string, Sent>();
@@ -234,6 +236,13 @@ export function registerAi(o: {
     return { address, key, model: ai.model, omlx: ai.omlx };
   }
 
+  /** The origin of the server that the next message goes to; '' if none is set up. */
+  function nextOrigin(): string {
+    const ai = settings.get().ai;
+    const checked = checkAddress(ai.omlx ? (readOmlx()?.address ?? '') : ai.address);
+    return checked.ok ? new URL(checked.address).origin : '';
+  }
+
   function netSession(): Session {
     if (net) return net;
     net = session.fromPartition(PARTITION, { cache: false });
@@ -270,6 +279,7 @@ export function registerAi(o: {
     const turn = running.get(window);
     if (!turn) return;
     running.delete(window);
+    turn.words.ended(STOPPED_BY_USER);
     turn.stop.abort();
     for (const answer of [...turn.calls.values()]) answer(STOPPED);
     turn.out.event({ type: 'end', turn: turn.id, how: 'stopped' });
@@ -279,6 +289,8 @@ export function registerAi(o: {
   function finish(turn: Turn, event: AiEvent): void {
     if (!live(turn)) return;
     running.delete(turn.window);
+    // marked in the conversation's words: an answer that failed, or ended without a word or a call
+    if (event.type === 'error' || !turn.answered) turn.words.ended(FAILED);
     for (const answer of [...turn.calls.values()]) answer(STOPPED);
     turn.out.event(event);
   }
@@ -287,6 +299,7 @@ export function registerAi(o: {
   function ask(turn: Turn, name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult> {
     if (!live(turn)) return Promise.resolve(STOPPED);
     const id = `call-${++calls}`;
+    turn.answered = true;
     return new Promise((resolve) => {
       const timer = setTimeout(() => answer(LATE), TOOL_TIMEOUT_MS);
       const answer = (result: AiToolResult): void => {
@@ -311,11 +324,11 @@ export function registerAi(o: {
     const { ai } = settings.get();
     const backend = backendOf(ai.backend);
     const conversation = `${record.id}:${message.conversation}`;
-    const { words } = remember(record, conversation, backend);
+    const { words } = remember(record, conversation, backend, backend === openai ? nextOrigin() : '');
     // what was said before this message, for a model that has not heard it
     const earlier = words.block();
     words.user(message.text);
-    const turn: Turn = { window: record.id, id: message.turn, conversation, words, stop: new AbortController(), calls: new Map(), out };
+    const turn: Turn = { window: record.id, id: message.turn, conversation, words, stop: new AbortController(), calls: new Map(), out, answered: false };
     running.set(record.id, turn);
     void backend
       .run({
@@ -328,6 +341,7 @@ export function registerAi(o: {
         tool: (name, args) => ask(turn, name, args),
         onText: (text) => {
           if (!live(turn)) return;
+          turn.answered ||= /\S/.test(text);
           words.say(text);
           out.text(text);
         },
@@ -344,29 +358,32 @@ export function registerAi(o: {
 
   // ------------------------------------------------ windows and their conversations
 
-  /** The window's answer stops, and its conversations are forgotten. */
+  /** The window's answer stops, and its conversation is forgotten. */
   function drop(window: number): void {
     stop(window);
     const had = told.get(window);
     told.delete(window);
-    for (const [conversation, { backend }] of had?.conversations ?? []) backend.forget(conversation);
+    had?.backend.forget(had.id);
     for (const [id, call] of sent) if (call.window === window) sent.delete(id);
   }
 
   /**
    * The window's conversation that a message is part of, to be forgotten when the window reloads,
-   * closes or changes project. With another kind of model than last time, the old one forgets it:
-   * the new one gets the words.
+   * closes or changes project. A window has one: a message with a new ID ends the one before, as
+   * New Conversation does. With another kind of model than last time, or a server at another
+   * origin, the old backend forgets it: the new one gets the words, and none of the contents of
+   * files that the old one was given.
    */
-  function remember(record: WindowRecord, id: string, backend: AiBackend): Conversation {
+  function remember(record: WindowRecord, id: string, backend: AiBackend, origin: string): Conversation {
     let known = told.get(record.id);
-    if (!known) told.set(record.id, (known = { root: record.project!.root, conversations: new Map() }));
-    let conversation = known.conversations.get(id);
-    if (!conversation) known.conversations.set(id, (conversation = { backend, words: new Transcript() }));
-    else if (conversation.backend !== backend) {
-      conversation.backend.forget(id);
-      conversation.backend = backend;
+    if (known?.id !== id) {
+      known?.backend.forget(known.id);
+      told.set(record.id, (known = { root: record.project!.root, id, backend, origin, words: new Transcript() }));
+    } else if (known.backend !== backend || (origin && origin !== known.origin)) {
+      known.backend.forget(id);
+      known.backend = backend;
     }
+    if (origin) known.origin = origin;
     if (!watched.has(record)) {
       watched.add(record);
       const gone = (): void => drop(record.id);
@@ -374,7 +391,7 @@ export function registerAi(o: {
       record.win.webContents.on('render-process-gone', gone);
       record.win.once('closed', gone);
     }
-    return conversation;
+    return known;
   }
 
   /** A window showing another project now loses what was said of the last one. */
@@ -391,8 +408,9 @@ export function registerAi(o: {
     const key = `${window}:${conversation}`;
     if (running.get(window)?.conversation === key) stop(window);
     const had = told.get(window);
-    had?.conversations.get(key)?.backend.forget(key);
-    had?.conversations.delete(key);
+    if (had?.id !== key) return;
+    told.delete(window);
+    had.backend.forget(key);
   }
 
   // ------------------------------------------------ IPC (the sender checks of ipc.ts)

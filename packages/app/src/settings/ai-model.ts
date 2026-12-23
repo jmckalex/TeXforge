@@ -212,7 +212,8 @@ export class AiPartModel {
       claudeModel: { value: claudeModel, list: CLAUDE_MODELS.some((m) => m.value === claudeModel) ? [...CLAUDE_MODELS] : [...CLAUDE_MODELS, { value: claudeModel, label: claudeModel }] },
       claudePath: typed('claudePath'),
       key: {
-        usable: !!s?.address,
+        // (a refused address is no server to save a key for: Save would save nothing)
+        usable: !!s?.address && !this.#errors.has('address'),
         saved: s?.keySaved ?? false,
         status: !s?.address ? 'Enter the server’s address first.' : s.keySaved ? 'A key is saved for this server.' : 'No key is saved for this server.',
         report: this.#keyReport,

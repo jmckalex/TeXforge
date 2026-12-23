@@ -3,6 +3,8 @@
  * Unix socket in a new folder that only the user can read. It takes one connection (TeXforge
  * started with --connect by Claude Code, main/mcp-mode.ts) and then stops listening; on that
  * connection runs TeXforge's own MCP server (mcp/server.ts) with the tools of shared/ai-tools.ts.
+ * The folder is removed as soon as the connection has come, which needs the path no longer, so
+ * that none is left behind however the relay, Claude Code or TeXforge ends.
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -15,10 +17,11 @@ import type { AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 
 export interface LiveMcp {
+  /** The socket's path, which is there until the one connection has come. */
   socket: string;
   /** Whether the one connection has come and is still open. */
   readonly connected: boolean;
-  /** Ends the connection and removes the folder. */
+  /** Ends the connection, and removes the folder if it is still there. */
   close(): void;
 }
 
@@ -64,11 +67,15 @@ export async function openLiveMcp(o: {
       return r.ok ? { content: [{ type: 'text', text: r.text }] } : toolError(r.text);
     },
   }));
+  const dir = ownFolder();
+  const socket = path.join(dir, SOCKET);
+  const removeFolder = (): void => fs.rmSync(dir, { recursive: true, force: true });
   let connection: net.Socket | null = null;
   const server = net.createServer((s) => {
     if (connection) return void s.destroy();
     connection = s;
-    server.close(); // no second connection; this also removes the socket's file
+    server.close(); // no second connection
+    removeFolder();
     const mcp = new McpServer({
       info: { name: 'texforge', title: 'TeXforge', version: o.version },
       instructions: 'The project open in TeXforge. Paths are relative to the project folder.',
@@ -86,15 +93,13 @@ export async function openLiveMcp(o: {
     s.on('error', (e) => o.log(`the tools' connection: ${e.message}`));
     s.on('close', () => mcp.close());
   });
-  const dir = ownFolder();
-  const socket = path.join(dir, SOCKET);
   try {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(socket, resolve);
     });
   } catch (e) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder();
     throw e;
   }
   server.on('error', (e) => o.log(`the tools' socket: ${e.message}`));
@@ -106,7 +111,7 @@ export async function openLiveMcp(o: {
     close() {
       if (server.listening) server.close();
       connection?.destroy();
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeFolder();
     },
   };
 }

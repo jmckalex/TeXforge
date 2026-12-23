@@ -239,11 +239,12 @@ to do more than typeset.
   *As built, the AI side bar* (docs/24): requests to the model server set in
   Settings, only when the user sends a message, opens the side bar's model menu
   or presses Check there, from an in-memory session of its own (`texforge-ai`:
-  no cookies, no cache) whose `webRequest` lock allows that server's origin and
-  nothing else; `https` anywhere, plain `http` only to this Mac, private
-  networks and Tailscale, redirects refused. With Claude Code chosen, the
-  installed program connects to Anthropic itself, under the user's own
-  sign-in; TeXforge starts it on those same three occasions.
+  no cookies, no cache) whose `webRequest` lock lets through the origins of the
+  answers that are running and of the request being made, and nothing else;
+  `https` anywhere, plain `http` only to this Mac, private networks and
+  Tailscale, redirects refused. With Claude Code chosen, the installed program
+  connects to Anthropic itself, under the user's own sign-in; TeXforge starts it
+  on those same three occasions.
 
 As built (M6):
 

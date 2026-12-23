@@ -110,11 +110,16 @@ class Window {
   /** Replace `old` (which stands once) by `insert`, as the side bar does. */
   replace(old: string, insert: string, file = 'main.tex') {
     const from = this.text(file)!.indexOf(old);
-    return this.pane.applyEdit(file, { from, to: from + old.length, insert, expect: old });
+    return this.#lines(this.pane.applyEdit(file, [{ from, to: from + old.length, insert, expect: old }]));
   }
 
   insertAt(at: number, insert: string, file = 'main.tex') {
-    return this.pane.applyEdit(file, { from: at, to: at, insert, expect: '' });
+    return this.#lines(this.pane.applyEdit(file, [{ from: at, to: at, insert, expect: '' }]));
+  }
+
+  /** The lines an edit names, without the version of its text. */
+  #lines(edit: { fromLine: number; toLine: number } | null): { fromLine: number; toLine: number } | null {
+    return edit && { fromLine: edit.fromLine, toLine: edit.toLine };
   }
 
   select(anchor: number, head = anchor): void {
@@ -229,17 +234,28 @@ describe('applyEdit', () => {
     w.inStep();
   });
 
+  it('names the lines and the version of the text they are lines of, so that Show goes to them after typing above', () => {
+    const w = open({ 'main.tex': 'one\ntwo\nthree\nfour\nfive\nsix\n' });
+    const edit = w.pane.applyEdit('main.tex', [{ from: w.text()!.indexOf('five'), to: w.text()!.indexOf('five') + 4, insert: '5', expect: 'five' }])!;
+    expect(edit).toMatchObject({ fromLine: 5, toLine: 5 });
+    w.type(0, 'new\nlines\n');
+    w.pane.reveal('main.tex', edit.fromLine, 1, edit.version);
+    const state = w.pane.view!.state;
+    expect(state.doc.lineAt(state.selection.main.head).text).toBe('5');
+  });
+
   it('answers null, and changes and sends nothing, for a text that no longer fits', () => {
     const w = open();
     w.type(0, 'typed ');
     const sent = w.sent;
     const now = w.text();
     // what stood at 4..7 when the model looked has moved on
-    expect(w.pane.applyEdit('main.tex', { from: 4, to: 7, insert: '2', expect: 'two' })).toBeNull();
-    expect(w.pane.applyEdit('main.tex', { from: -1, to: 2, insert: 'x', expect: 'ty' })).toBeNull();
-    expect(w.pane.applyEdit('main.tex', { from: 3, to: 2, insert: 'x', expect: '' })).toBeNull();
-    expect(w.pane.applyEdit('main.tex', { from: 0, to: 999, insert: 'x', expect: now! })).toBeNull();
-    expect(w.pane.applyEdit('nowhere.tex', { from: 0, to: 0, insert: 'x', expect: '' })).toBeNull();
+    expect(w.pane.applyEdit('main.tex', [{ from: 4, to: 7, insert: '2', expect: 'two' }])).toBeNull();
+    expect(w.pane.applyEdit('main.tex', [{ from: -1, to: 2, insert: 'x', expect: 'ty' }])).toBeNull();
+    expect(w.pane.applyEdit('main.tex', [{ from: 3, to: 2, insert: 'x', expect: '' }])).toBeNull();
+    expect(w.pane.applyEdit('main.tex', [{ from: 0, to: 999, insert: 'x', expect: now! }])).toBeNull();
+    expect(w.pane.applyEdit('nowhere.tex', [{ from: 0, to: 0, insert: 'x', expect: '' }])).toBeNull();
+    expect(w.pane.applyEdit('main.tex', [])).toBeNull();
     expect(w.text()).toBe(now);
     expect(w.sent).toBe(sent);
     expect(w.tinted()).toEqual([]);
@@ -378,7 +394,7 @@ describe('held places', () => {
     // over more than the selection: an empty place behind it, not one that would replace it all
     w.type(0, 'all new ', w.text()!.indexOf('!') + 3);
     // (the place a deletion left behind: it held a selection, which is gone)
-    expect(w.pane.heldPlace('two')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: 'two' });
+    expect(w.pane.heldPlace('two')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: 'two', changedBy: 'user' });
     expect(w.pane.heldPlace('cursor')!.from).toBeGreaterThanOrEqual(8);
     w.inStep();
   });
@@ -498,6 +514,31 @@ describe('held places', () => {
     u.type(11, 'x');
     u.replace('club', 'group');
     expect(u.pane.heldPlace('turn')!.selected).toBe('teh club');
+  });
+
+  it('say who changed the selected text: the side bar’s own edit, the user, or both (then the user)', () => {
+    /** `teh club` selected and held, then what is done: what the place holds now, and who changed it. */
+    const held = (does: (w: Window) => void): [string, string | undefined] => {
+      const w = open({ 'main.tex': 'We like teh club a lot.\n' });
+      w.pane.setWrapMode('soft');
+      w.select(8, 16);
+      w.pane.holdPlace('turn');
+      does(w);
+      const at = w.pane.heldPlace('turn')!;
+      return [w.text()!.slice(at.from, at.to), at.changedBy];
+    };
+    // the side bar's edit across an end of the selection, or over all of it and more: what it
+    // became stays the place
+    expect(held((w) => w.replace('club a lot', 'group'))).toEqual(['teh group', 'own']);
+    expect(held((w) => w.replace('like teh', 'love the'))).toEqual(['love the club', 'own']);
+    expect(held((w) => w.replace('We like teh club a lot', 'Nothing'))).toEqual(['Nothing', 'own']);
+    // the user's typing, and both in either order: the user's words are the ones to keep
+    expect(held((w) => w.type(11, 'x'))[1]).toBe('user');
+    expect(held((w) => (w.replace('club a lot', 'group'), w.type(9, 'x')))).toEqual(['txeh group', 'user']);
+    expect(held((w) => (w.type(11, 'x'), w.replace('club a lot', 'group')))).toEqual(['tehx group', 'user']);
+    // nobody: an edit inside it, which stays the user's, and changes elsewhere
+    expect(held((w) => w.replace('teh', 'the'))).toEqual(['the club', undefined]);
+    expect(held((w) => (w.replace('We', 'They'), w.type(0, 'And ')))).toEqual(['teh club', undefined]);
   });
 
   it('are gone with a closed file, also when it is opened again', () => {

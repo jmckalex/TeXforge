@@ -1156,29 +1156,43 @@ export class TexEditorPane {
   // ---------------------------------------------------------------- the AI side bar (docs/24-ai-side-bar.md, ai-place.ts)
 
   /**
-   * The side bar's change of an open file, on screen or not: one undo step of that file, sent to
+   * The side bar's changes of an open file, on screen or not: one undo step of that file, sent to
    * the session like any edit, with a user event that is not typing (the hard wrap refills
-   * nothing). `expect` is the text at from..to now. The lines the new text takes, which are
-   * tinted for a while; null if the file is not open, its text there is not `expect`, or a group
-   * of steps is open in it (a macro's, a script's), which the change would join.
+   * nothing). `expect` is the text at each change's from..to now; the changes ascend and are
+   * apart. The lines of each new text are tinted for a while. The first and the last of them, and
+   * the version of the text they are lines of (for `reveal`; none while the text cannot be sent);
+   * null if the file is not open, a change's text is not there, or a group of steps is open in it
+   * (a macro's, a script's), which the change would join.
    */
-  applyEdit(file: FileId, edit: { from: number; to: number; insert: string; expect: string }): { fromLine: number; toLine: number } | null {
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string }>): { fromLine: number; toLine: number; version?: number } | null {
     this.#stash();
     const e = this.#entries.get(file);
-    if (!e || inOneStep(e.state)) return null;
-    const { from, to, expect } = edit;
-    if (from < 0 || from > to || to > e.state.doc.length || e.state.doc.sliceString(from, to) !== expect) return null;
-    // the editor's line ends, so that the new text is as long as it says
-    const insert = edit.insert.replace(/\r\n?/g, '\n');
+    if (!e || inOneStep(e.state) || changes.length === 0) return null;
+    let end = 0;
+    for (const { from, to, expect } of changes) {
+      if (from < end || from > to || to > e.state.doc.length || e.state.doc.sliceString(from, to) !== expect) return null;
+      end = to;
+    }
+    // the editor's line ends, so that each new text is as long as it says
+    const made = changes.map(({ from, to, insert }) => ({ from, to, insert: insert.replace(/\r\n?/g, '\n') }));
+    // where each new text stands once all are made
+    let shift = 0;
+    const now = made.map(({ from, to, insert }) => {
+      const at = { from: from + shift, to: from + shift + insert.length };
+      shift += insert.length - (to - from);
+      return at;
+    });
     const tint = ++this.#aiTints;
     this.#apply(file, e, {
-      changes: { from, to, insert },
-      effects: tintAiLines.of({ id: tint, from, to: from + insert.length }),
+      changes: made,
+      effects: now.map((at) => tintAiLines.of({ id: tint, ...at })),
       annotations: [Transaction.userEvent.of(AI_EVENT), isolateHistory.of('full')],
     });
     const doc = e.state.doc;
     // (clamped: another extension of the state may add its own changes to a transaction)
-    const lines = aiLines(doc, Math.min(from, doc.length), Math.min(from + insert.length, doc.length));
+    const linesOf = ({ from, to }: { from: number; to: number }): { fromLine: number; toLine: number } => aiLines(doc, Math.min(from, doc.length), Math.min(to, doc.length));
+    const lines = { fromLine: linesOf(now[0]!).fromLine, toLine: linesOf(now[now.length - 1]!).toLine };
+    const version = e.buffer.pending === null ? e.buffer.version : undefined;
     const timer = setTimeout(() => {
       this.#aiTimers.delete(timer);
       // the tab the file is in now (it may have been renamed; a closed one is gone)
@@ -1187,7 +1201,7 @@ export class TexEditorPane {
     this.#aiTimers.add(timer);
     this.#render();
     this.#host.changed();
-    return lines;
+    return { ...lines, ...(version === undefined ? {} : { version }) };
   }
 
   /**
@@ -1212,8 +1226,8 @@ export class TexEditorPane {
     return { file, from, to };
   }
 
-  /** Where a held place is now, and what was selected there ('' for a cursor); null if its file was closed (or newer places have taken its turn). */
-  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string } | null {
+  /** Where a held place is now, what was selected there ('' for a cursor) and who changed that since; null if its file was closed (or newer places have taken its turn). */
+  heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' } | null {
     this.#stash();
     for (const [file, e] of this.#entries) {
       const at = aiPlaceIn(e.state, name);

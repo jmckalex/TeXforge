@@ -495,7 +495,7 @@ export class Shell {
       section: (file, line) => sectionAbove(this.#outline, file, line),
       problems: () => this.#diagnostics.shown,
       opened: (file) => void this.#closedTexts.delete(file),
-      reveal: (file, line) => void this.#reveal(file, line),
+      reveal: (file, line, version) => void this.#reveal(file, line, 1, version),
       show: (file) => void this.#openFile(file),
       apa7: () => this.#apa7,
       setApa7: (on) => {
@@ -1916,8 +1916,8 @@ export class Shell {
     this.#status.set('message', `moved ${path} to the Trash`, '', { 'data-trashed': path });
   }
 
-  async #reveal(file: FileId, line: number, column?: number): Promise<void> {
-    if (await this.#openFile(file)) this.#editor.reveal(file, line, column);
+  async #reveal(file: FileId, line: number, column?: number, version?: number): Promise<void> {
+    if (await this.#openFile(file)) this.#editor.reveal(file, line, column, version);
   }
 
   /** A place the preview pointed at (inverse search): the preview is there already, so the cursor's move there is not followed. */

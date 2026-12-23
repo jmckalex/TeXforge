@@ -176,6 +176,7 @@ beforeEach(() => {
   keys.get.mockClear();
   settings.ai.backend = 'openai';
   settings.ai.omlx = false;
+  settings.ai.address = 'http://127.0.0.1:8002/v1';
 });
 
 afterEach(() => {
@@ -429,6 +430,29 @@ describe('stopping', () => {
     expect(theirs!.turn.conversation).not.toBe(first!.turn.conversation);
   });
 
+  it('a window has one conversation: a message with a new ID ends the one before, so that one process is left', async () => {
+    register();
+    settings.ai.backend = 'claude-code';
+    const w = makeWindow();
+    const other = makeWindow(); // another window keeps its own
+    await invoke(other, AI_INVOKE.send, message({ turn: 'o1', conversation: 'mine' }));
+    /** As the backend does: a process for each conversation it is asked about, until it forgets it. */
+    const processes = new Set<string>();
+    for (let i = 1; i <= 10; i++) {
+      await invoke(w, AI_INVOKE.send, message({ turn: `t${i}`, conversation: `c${i}` }));
+      for (const [gone] of claude().forget.mock.calls) processes.delete(gone as string);
+      processes.add(claude().runs.at(-1)!.turn.conversation);
+      claude().runs.at(-1)!.done('done');
+      await tick();
+    }
+    expect([...processes]).toEqual([claude().runs.at(-1)!.turn.conversation]);
+    expect(claude().forget.mock.calls.map(([id]) => id)).toEqual(claude().runs.slice(1, 10).map((r) => r.turn.conversation));
+    // and its words are gone with it, as after New Conversation
+    await invoke(w, AI_INVOKE.send, message({ turn: 't11', conversation: 'c1' }));
+    expect(claude().runs.at(-1)!.turn.earlier).toBe('');
+    expect(claude().forget.mock.calls.map(([id]) => id)).not.toContain(claude().runs[0]!.turn.conversation);
+  });
+
   it('a conversation is a window’s own: another window can neither join nor drop it', async () => {
     register();
     const w = makeWindow();
@@ -548,6 +572,75 @@ describe('the words of a conversation', () => {
     expect(claude().forget.mock.calls).toHaveLength(1);
   });
 
+  it('move with the server’s address to another origin: the last server’s history goes, and the new one gets the words alone', async () => {
+    register();
+    const w = makeWindow();
+    const first = await ask(w, { text: 'What is in refs.bib?' });
+    const read = first.turn.tool('read_file', { path: 'refs.bib' });
+    send(w, AI_SEND.toolResult, 't1', called(w), { ok: true, text: 'the contents of refs.bib' });
+    await read;
+    first.turn.onText('Two entries.');
+    first.done('done');
+    await tick();
+    settings.ai.address = 'http://127.0.0.1:8002/elsewhere/v1'; // the same server
+    const second = await ask(w, { turn: 't2', text: 'And?' });
+    expect(openai().forget).not.toHaveBeenCalled();
+    second.turn.onText('Both books.');
+    second.done('done');
+    await tick();
+    settings.ai.address = 'http://192.168.1.5:8000/v1';
+    const third = await ask(w, { turn: 't3', text: 'Next' });
+    expect(openai().forget.mock.calls).toEqual([[first.turn.conversation]]);
+    expect(third.turn.earlier).toBe(block('User: What is in refs.bib?', 'Assistant: Two entries.', 'User: And?', 'Assistant: Both books.'));
+    third.done('done');
+    await tick();
+    // oMLX’s own address is another server too
+    settings.ai.omlx = true;
+    mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
+    (await ask(w, { turn: 't4' })).done('done');
+    await tick();
+    expect(openai().forget).toHaveBeenCalledTimes(2);
+    // no server set up: nothing is asked anywhere, and the history stays where it was
+    mocks.omlx = null;
+    (await ask(w, { turn: 't5' })).done('done');
+    await tick();
+    mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
+    await ask(w, { turn: 't6' });
+    expect(openai().forget).toHaveBeenCalledTimes(2);
+  });
+
+  it('say of a message that got no full answer what a server’s history says: it failed, or was stopped', async () => {
+    register();
+    const w = makeWindow();
+    (await ask(w, { text: 'One' })).fail(new AiError('The server does not answer.'));
+    await tick();
+    (await ask(w, { turn: 't2', text: 'Two' })).done('done'); // neither a word nor a call
+    await tick();
+    (await ask(w, { turn: 't3', text: 'Three' })).turn.onText('Half');
+    send(w, AI_SEND.stop, 't3');
+    (await ask(w, { turn: 't4', text: 'Four' })).turn.onText('Still');
+    const fifth = await ask(w, { turn: 't5', text: 'Five' }); // a new message stops the one before
+    fifth.turn.onText('At the limit');
+    fifth.done('limit');
+    await tick();
+    expect((await ask(w, { turn: 't6', text: 'Six' })).turn.earlier).toBe(
+      block(
+        'User: One',
+        'Assistant: The answer failed.',
+        'User: Two',
+        'Assistant: The answer failed.',
+        'User: Three',
+        'Assistant: Half',
+        'Assistant: Stopped by the user.',
+        'User: Four',
+        'Assistant: Still',
+        'Assistant: Stopped by the user.',
+        'User: Five',
+        'Assistant: At the limit',
+      ),
+    );
+  });
+
   it('keep a message that failed, and what Stop left of an answer, with an edit the window reports after it', async () => {
     register();
     const w = makeWindow();
@@ -562,7 +655,7 @@ describe('the words of a conversation', () => {
     send(w, AI_SEND.toolResult, 't1', call, edited('main.tex', 7, 7)); // not that turn's
     send(w, AI_SEND.toolResult, 't2', call, edited('main.tex', 2, 3));
     send(w, AI_SEND.toolResult, 't2', call, edited('main.tex', 8, 8)); // answered already
-    expect((await ask(w, { turn: 't3', text: 'Next' })).turn.earlier).toBe(block('User: Lost', 'User: Again', 'Assistant: Half', 'Edited main.tex, lines 2 to 3.'));
+    expect((await ask(w, { turn: 't3', text: 'Next' })).turn.earlier).toBe(block('User: Lost', 'Assistant: The answer failed.', 'User: Again', 'Assistant: Half', 'Edited main.tex, lines 2 to 3.', 'Assistant: Stopped by the user.'));
   });
 
   it('keep an edit that is reported after the 60 seconds', async () => {
@@ -582,10 +675,12 @@ describe('the words of a conversation', () => {
   it('end with the conversation: New Conversation, a reload, and nothing of a message too long', async () => {
     register();
     const w = makeWindow();
-    (await ask(w, {})).done('done');
+    const first = await ask(w, {});
+    first.turn.onText('Sure.');
+    first.done('done');
     await tick();
     await invoke(w, AI_INVOKE.send, message({ turn: 'long', text: 'x'.repeat(AI_LIMITS.message + 1) }));
-    expect((await ask(w, { turn: 't2' })).turn.earlier).toBe(block('User: Fix the typo.'));
+    expect((await ask(w, { turn: 't2' })).turn.earlier).toBe(block('User: Fix the typo.', 'Assistant: Sure.'));
     expect((await ask(w, { turn: 't3', conversation: 'c2' })).turn.earlier).toBe('');
     send(w, AI_SEND.forget, 'c2');
     expect((await ask(w, { turn: 't4', conversation: 'c2' })).turn.earlier).toBe('');

@@ -40,11 +40,11 @@ Above the input, the side bar says what your message will be about: the file and
 
 The answer says what the model read and changed, with **Show** beside each edit to go to it. An edit goes into the editor as if you had typed it, and the pages follow: one [[Edit → Undo]] takes back one edit. While the input is empty, the keys of [[Edit → Undo]] and [[Edit → Redo]] work from the side bar too; if the last edit was made in a file that is not on screen, the first press only shows that file. It is saved when you save the file, or by autosave if you use it.
 
-**Stop**, or Escape, ends an answer, and nothing more is changed. Escape otherwise takes you back to the editor. **New Conversation** starts afresh. Conversations are not kept: they are gone when you close the window or open another project.
+**Stop**, or Escape, ends an answer, and nothing more is changed. Escape otherwise takes you back to the editor. Closing the side bar does not stop an answer that is running. Stop ends it. **New Conversation** starts afresh. Conversations are not kept: they are gone when you close the window or open another project.
 
 ## What it cannot do {#ai-bar-limits}
 
-- **Change a linked file**, one that is a symbolic link or lies in a linked folder. It can read it.
+- **Change a linked file**, one that is a symbolic link or lies in a linked folder. It can read it, unless the link leads out of the project: of what is out there it reads bibliographies (`.bib`) only.
 - **Change a file whose name, or whose folder’s name, begins with a dot**, such as `.texforge.toml` or `.latexmkrc`, or a `latexmkrc`: these can decide what a project may run.
 - **Add commands that run programs**, such as `\write18`, `\ShellEscape`, a piped `\input` or Lua’s `os.execute`. Type them yourself if you want them. It looks for the usual spellings; whether TeX may run a program at all is still a matter of the [project’s permission](#programs).
 - **Reach outside the project.** It names files by their paths in the project, and reads and changes text files only (`.tex`, `.bib` and the like). It cannot make, rename or delete files, run programs or change settings.

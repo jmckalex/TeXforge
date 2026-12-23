@@ -273,6 +273,17 @@ async function undoAll(a: App): Promise<void> {
   assert.equal(await text(a), MAIN);
 }
 
+/** Rename a file in the file list: `name` is typed over the part before the extension. */
+async function rename(a: App, from: string, name: string, to: string): Promise<void> {
+  await a.clickMenu('show-files');
+  await a.page.locator(`.sb-entry[data-path="${from}"]`).focus();
+  await a.page.keyboard.press('Enter');
+  await a.page.getByTestId('sidebar-files').getByTestId('rename-input').waitFor();
+  await a.page.keyboard.type(name);
+  await a.page.keyboard.press('Enter');
+  await waitUntil(`renamed to ${to}`, async () => (await a.page.locator(`.sb-entry[data-path="${to}"]`).count()) === 1);
+}
+
 // ---------------------------------------------------------------- the checks
 
 describe('the AI side bar', { skip: PICTURES !== '' }, () => {
@@ -294,6 +305,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await mkdir(other);
     await writeFile(main, MAIN);
     await writeFile(path.join(proj, 'notes.tex'), 'Notes on teh survey.\n');
+    await writeFile(path.join(proj, 'table.tex'), '\\begin{tabular}{lr}\nA & 1 \\\\\nB & 2\n\\end{tabular}\n');
     await writeFile(path.join(other, 'main.tex'), MAIN);
     tempBefore = new Set(await readdir(os.tmpdir()));
     a = await launch(userData, settings());
@@ -486,6 +498,196 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await waitUntil('main.tex again', async () => (await probe(app.page, (ed) => ed.file())) === 'main.tex');
   });
 
+  test('⌘Z in the side bar does nothing when the file of the last edit has been renamed', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    server.replies.push(calls('edit_file', { path: 'notes.tex', old_text: 'teh', new_text: 'the' }), says('Fixed.'));
+    await say(app, 'Fix the notes.');
+    await answered(app, 'Fixed.');
+    // something of the user's own in the file on screen, which the press must leave alone
+    await probe(app.page, (ed) => ed.select(ed.pos(8, 10_000)));
+    await app.page.getByTestId('editor-text').focus();
+    await app.page.keyboard.type(' Typed.');
+    const typed = MAIN.replace('by hand.', 'by hand. Typed.');
+    assert.equal(await text(app), typed);
+    await rename(app, 'notes.tex', 'memo', 'memo.tex');
+    try {
+      await input(app).click();
+      await app.page.keyboard.press('ControlOrMeta+z');
+      await sleep(500);
+      assert.equal(await probe(app.page, (ed) => ed.file()), 'main.tex');
+      assert.equal(await text(app), typed);
+    } finally {
+      await rename(app, 'memo.tex', 'notes', 'notes.tex');
+      await app.page.locator('[data-testid="editor-tab"][data-file="notes.tex"]').click();
+      await waitUntil('notes.tex shown', async () => (await probe(app.page, (ed) => ed.file())) === 'notes.tex');
+      await undo(app);
+      assert.equal(await text(app), 'Notes on teh survey.\n');
+      await app.page.locator('[data-testid="editor-tab"][data-file="main.tex"]').click();
+      await waitUntil('main.tex again', async () => (await probe(app.page, (ed) => ed.file())) === 'main.tex');
+      await undoAll(app);
+    }
+  });
+
+  test('after Try Again the keyboard is in the input, so that ⌘Z takes the edit back', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    // (no reply is queued: the server answers with an error)
+    await say(app, 'Fix the typo.');
+    const again = app.page.getByTestId('ai-retry');
+    await again.waitFor({ timeout: 60_000 });
+    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' }), says('Fixed now.'));
+    // the button has the keyboard, as after Tab: a click with the mouse takes it away with it
+    await again.focus();
+    await again.click();
+    await answered(app, 'Fixed now.');
+    try {
+      assert.equal(await focused(app), 'ai-input');
+      await app.page.keyboard.press('ControlOrMeta+z');
+      await waitUntil('undone', async () => (await text(app)) === MAIN);
+    } finally {
+      await undoAll(app);
+    }
+  });
+
+  test('a message from a table’s file, which has no heading, names no section', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    await app.clickMenu('show-files');
+    await app.page.locator('.sb-entry[data-path="table.tex"]').click();
+    await waitUntil('table.tex on screen', async () => (await probe(app.page, (ed) => ed.file())) === 'table.tex');
+    await probe(app.page, (ed) => ed.select(ed.pos(2, 1)));
+    server.replies.push(says('A table.'));
+    await say(app, 'What is this?');
+    await answered(app, 'A table.');
+    const asked = server.chats.at(-1)!.body.messages.at(-1).content as string;
+    // (the headings of main.tex come before it in the document, and are not the table's)
+    assert.match(asked, /^<editor>\nfile: table\.tex \(.*\)\ncursor: line 2, column 1\n/);
+    assert.ok(!asked.includes('in section'), asked);
+    await app.page.locator('[data-testid="editor-tab"][data-file="main.tex"]').click();
+    await waitUntil('main.tex again', async () => (await probe(app.page, (ed) => ed.file())) === 'main.tex');
+  });
+
+  test('a table of 500 rows that arrives in pieces keeps the window quick, and scrolls in its own box', { timeout: 120_000 }, async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    const rows = Array.from({ length: 500 }, (_, i) => `| ${i + 1} | trust_in_organization_scale | ${(3 + (i % 7) / 10).toFixed(2)} | ${(0.5 + (i % 3) / 10).toFixed(2)} | $[0.23, 0.61]$ | **ok** |`);
+    const table = `The values:\n\n| n | Variable | $M$ | $SD$ | 95\\% CI | Check |\n|--:|:--|--:|--:|:-:|:-:|\n${rows.join('\n')}\n\nThat is all.`;
+    server.replies.push(async (res) => {
+      for (let i = 0, k = 0; i < table.length; i += 12, k++) {
+        res.write(chunk({ content: table.slice(i, i + 12) }));
+        if (k % 4 === 0) await sleep(5);
+      }
+      res.write(chunk({}, 'stop'));
+      res.end('data: [DONE]\n\n');
+    });
+    // the longest task of the window, and the longest gap between two frames, while it arrives
+    await app.page.evaluate(() => {
+      const seen = { long: 0, gap: 0, over: false };
+      (window as unknown as { seen: typeof seen }).seen = seen;
+      new PerformanceObserver((list) => list.getEntries().forEach((e) => (seen.long = Math.max(seen.long, e.duration)))).observe({ entryTypes: ['longtask'] });
+      let last = performance.now();
+      const frame = (now: number): void => {
+        seen.gap = Math.max(seen.gap, now - last);
+        last = now;
+        if (!seen.over) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    const from = Date.now();
+    await say(app, 'List them.');
+    await answered(app, 'That is all.');
+    const seconds = (Date.now() - from) / 1000;
+    const seen = await app.page.evaluate(() => {
+      const found = (window as unknown as { seen: { long: number; gap: number; over: boolean } }).seen;
+      found.over = true;
+      return { long: Math.round(found.long), gap: Math.round(found.gap) };
+    });
+    console.log(`500 rows in ${seconds.toFixed(1)} s: the longest task ${seen.long} ms, the longest gap between frames ${seen.gap} ms`);
+    assert.ok(seen.long < 250 && seen.gap < 300, JSON.stringify(seen));
+
+    const box = answer(app).getByTestId('ai-table');
+    assert.equal(await box.locator('tbody tr').count(), 500);
+    assert.equal(await box.getAttribute('aria-label'), 'Table: n, Variable, $M$, $SD$, 95\\% CI, Check');
+    const widths = await app.page.getByTestId('ai-transcript').evaluate((el) => [el.scrollWidth, el.clientWidth]);
+    assert.equal(widths[0], widths[1], 'the bar scrolls sideways');
+    assert.ok(await box.evaluate((el) => el.scrollWidth > el.clientWidth), 'the table does not scroll');
+    // the keyboard reaches the box, and its arrows scroll it
+    await box.focus();
+    await app.page.keyboard.press('ArrowRight');
+    await waitUntil('scrolled', async () => (await box.evaluate((el) => el.scrollLeft)) > 0);
+    await input(app).click();
+  });
+
+  test('a paragraph taken with a triple click is replaced without running into the next', async () => {
+    const app = a!;
+    const bytes = await readFile(main);
+    await app.page.getByTestId('ai-new').click();
+    await app.page.getByTestId('editor-text').locator('.cm-line').filter({ hasText: 'Most of them answered' }).click({ clickCount: 3 });
+    // the line with its line break, which the model's text does not end with
+    assert.equal(await probe(app.page, (ed) => ed.text().slice(ed.selection().anchor, ed.selection().head)), 'Most of them answered within a week.\n');
+    server.replies.push(calls('insert_at_cursor', { text: 'Most answered within a week.' }), says('Tightened.'));
+    await say(app, 'Tighten this.');
+    await answered(app, 'Tightened.');
+    const tight = MAIN.replace('Most of them answered within a week.', 'Most answered within a week.');
+    assert.equal(await text(app), tight);
+    await saved(app, main, tight);
+    await undoAll(app);
+    await saved(app, main, MAIN);
+    assert.deepEqual(await readFile(main), bytes);
+  });
+
+  test('Show goes to the changed line after typing above it, and a Copy button is named as it reads', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'by hand', new_text: 'twice, by hand' }), says('Changed. A line for you:\n\n```latex\n\\newpage\n```\n'));
+    await say(app, 'Say that we counted twice.');
+    await answered(app, 'newpage');
+    await probe(app.page, (ed) => ed.select(ed.pos(3, 1)));
+    await app.page.getByTestId('editor-text').focus();
+    await app.page.keyboard.insertText('% one\n% two\n');
+    await probe(app.page, (ed) => ed.select(ed.pos(1, 1)));
+    await app.page.getByTestId('ai-show').click();
+    await waitUntil('the changed line', async () => (await probe(app.page, (ed) => ed.text().slice(0, ed.cursor()).split('\n').length)) === 10);
+    assert.equal(await probe(app.page, (ed) => ed.text().split('\n')[9]), 'We counted the answers twice, by hand.');
+    // (the system's clipboard is the user's own: the page's is stood in for)
+    await app.page.evaluate(() => {
+      navigator.clipboard.writeText = async (copied: string) => void (document.body.dataset['copied'] = copied);
+    });
+    const copy = app.page.getByTestId('ai-copy-code');
+    assert.equal(await copy.getAttribute('aria-label'), 'Copy code');
+    await copy.click();
+    assert.equal(await copy.textContent(), 'Copied');
+    assert.equal(await copy.getAttribute('aria-label'), 'Copied');
+    assert.equal(await app.page.evaluate(() => document.body.dataset['copied']), '\\newpage');
+    await waitUntil('the label again', async () => (await copy.textContent()) === 'Copy' && (await copy.getAttribute('aria-label')) === 'Copy code');
+    await undoAll(app);
+  });
+
+  test('a link that leads out of the project is not read, and its words go nowhere', async () => {
+    const app = a!;
+    const secret = path.join(tmp, 'outside', 'key.txt');
+    const linked = path.join(proj, 'linked.txt');
+    await mkdir(path.dirname(secret), { recursive: true });
+    await writeFile(secret, 'the-words-of-a-secret\n');
+    await symlink(secret, linked);
+    try {
+      await app.clickMenu('show-files');
+      await app.page.locator('.sb-entry[data-path="linked.txt"]').waitFor({ timeout: 60_000 });
+      await app.page.getByTestId('ai-new').click();
+      server.replies.push(calls('read_file', { path: 'linked.txt' }), calls('list_files', {}), says('I may not read it.'));
+      await say(app, 'Read linked.txt.');
+      await answered(app, 'I may not read it.');
+      const told = server.chats.at(-1)!.body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content as string);
+      assert.equal(told[0], 'linked.txt is a link that leads out of the project, so the side bar does not read it; tell the user.');
+      assert.match(told[1]!, /^linked\.txt \(a link out of the project, cannot be read\)$/m);
+      assert.ok(!server.chats.some((c) => JSON.stringify(c.body).includes('the-words-of-a-secret')));
+    } finally {
+      await rm(linked);
+      await waitUntil('the link gone from the list', async () => (await app.page.locator('.sb-entry[data-path="linked.txt"]').count()) === 0);
+    }
+  });
+
   test('insert_at_cursor goes where the cursor was, although text was typed above it meanwhile', async () => {
     const app = a!;
     await probe(app.page, (ed) => ed.select(ed.pos(8, 10_000)));
@@ -568,8 +770,9 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     let release = await fix('Fixed.');
     await probe(app.page, (ed) => ed.select(ed.pos(4, 1)));
     await app.page.getByTestId('editor-text').focus();
-    // (no one types within milliseconds of the click into the editor, and a composition that begins
-    // at once after the input of the bar loses its first letter, with no AI about it)
+    // (no one types within milliseconds of the click into the editor; now and then a composition
+    // that begins at once after another field doubles its first letter, after the find field of
+    // TeXforge without the side bar too)
     await sleep(300);
     await ime('ㅎ');
     await ime('하');
@@ -646,7 +849,8 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
       };
     });
     await send(app).click();
-    await waitUntil('the connection closed', () => asked.isClosed, 10_000);
+    // (Electron's net.fetch closes its request only through the signal: openai.ts, withSignal)
+    await waitUntil('the connection closed', () => asked.isClosed, 2_000);
     await waitUntil('Stopped', async () => (await app.page.getByTestId('ai-end').last().textContent()) === 'Stopped.');
     assert.equal(await send(app).textContent(), 'Send');
     const tools = await app.page.getByTestId('ai-tool').count();
@@ -661,6 +865,19 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await sleep(700);
     assert.equal(await text(app), MAIN);
     assert.equal(await app.page.getByTestId('ai-tool').count(), tools);
+  });
+
+  test('an event that cannot be read ends the answer, and its connection is closed', async () => {
+    const app = a!;
+    await app.page.getByTestId('ai-new').click();
+    const count = server.chats.length;
+    // (the stream is left open: only TeXforge can close it)
+    server.replies.push((res) => void res.write('data: {"choices": [\n\n'));
+    await say(app, 'Say something.');
+    await waitUntil('the request', () => server.chats.length > count);
+    await waitUntil('the connection closed', () => server.chats[count]!.isClosed, 2_000);
+    await waitUntil('the reason', async () => (await app.page.getByTestId('ai-end').last().textContent())!.includes('sent something TeXforge cannot read'));
+    assert.equal(await send(app).textContent(), 'Send');
   });
 
   test('the same edit through the stand-in program and the real relay', async () => {
@@ -711,9 +928,9 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await say(app, 'Wait !slow');
     await waitUntil('the first words', async () => (await answer(app).textContent())!.includes('Working on it'));
     await app.clickMenu('save-all');
-    // the socket's file goes once the program has connected (live-mcp.ts); its folder stays
+    // the socket's folder went as soon as the program had connected (live-mcp.ts)
     const socket = (await noted()).find((e) => e['server'])!['server'].args.at(-1) as string;
-    assert.ok(existsSync(path.dirname(socket)), 'the tools’ folder is there while the program runs');
+    assert.equal(existsSync(path.dirname(socket)), false, 'the tools’ folder is gone once the program has connected');
     await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close()).catch(() => undefined);
     await waitUntil('the app has quit', () => !alive(app.mainPid!), 30_000);
 
@@ -819,8 +1036,9 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
       await s.getByTestId('ai-check-server').click();
       const result = s.getByTestId('ai-check-server-status');
       await waitUntil('the result', async () => (await result.textContent())!.includes('does not answer'));
-      const below = await result.evaluate((el) => el.getBoundingClientRect().bottom - window.innerHeight);
-      assert.ok(below <= 0, `${below} px of the result lie below the window`);
+      // (main ends above the footer: a result below its end is not seen, although in the window)
+      const below = await result.evaluate((el) => el.getBoundingClientRect().bottom - el.closest('main')!.getBoundingClientRect().bottom);
+      assert.ok(below <= 0.5, `${below} px of the result lie below the part of the window that shows it`);
 
       const remove = s.getByTestId('ai-key-remove');
       await s.getByTestId('ai-key').fill('a-test-key');

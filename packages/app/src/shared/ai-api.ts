@@ -41,7 +41,7 @@ export interface AiToolCall {
 export interface AiToolResult {
   ok: boolean;
   text: string;
-  edit?: { file: string; fromLine: number; toLine: number };
+  edit?: { file: string; fromLine: number; toLine: number; version?: number };
 }
 
 export type AiEvent =

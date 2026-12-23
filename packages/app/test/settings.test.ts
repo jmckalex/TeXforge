@@ -379,6 +379,17 @@ describe('writes under way (a quit waits for them, main.ts)', () => {
     expect(s.isWriting()).toBe(false);
     await expect(failed).rejects.toThrow();
   });
+
+  it('go on after one that failed, and only the failed one rejects', async () => {
+    const sub = path.join(dir, 'sub');
+    const s = await UserSettingsStore.load(sub);
+    await writeFile(sub, ''); // a file where the folder should be
+    await expect(s.update((x) => void (x.editor.fontSize = 15))).rejects.toThrow();
+    await expect(s.complete()).resolves.toBe(false); // nothing to read, and no old failure in the way
+    await rm(sub);
+    await expect(s.update((x) => void (x.editor.keymap = 'vim'))).resolves.toBeUndefined();
+    expect((await UserSettingsStore.load(sub)).get().editor).toMatchObject({ fontSize: 15, keymap: 'vim' });
+  });
 });
 
 describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {

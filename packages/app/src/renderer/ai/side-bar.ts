@@ -24,7 +24,7 @@ export interface AiSideBarDeps {
   hold(turn: string): void;
   /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
   run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
-  reveal(file: string, fromLine: number, toLine: number): void;
+  reveal(file: string, fromLine: number, toLine: number, version?: number): void;
   /** The model in use, its name for the user, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
   choice(): { backend: AiBackendId; model: string; label: string; where: string };
   choose(c: { backend: AiBackendId; model: string }): void;
@@ -33,8 +33,8 @@ export interface AiSideBarDeps {
   copy(text: string): void;
   openSettings(): void;
   focusEditor(): void;
-  /** Show a file of the project, the keyboard staying where it is; false if there is no such file any more. */
-  showFile(file: string): boolean;
+  /** Show a file of the project, the keyboard staying where it is; nothing if there is no such file any more. */
+  showFile(file: string): void;
   /** Undo or redo in the editor, as with the keyboard there. */
   history(step: 'undo' | 'redo'): void;
 }
@@ -95,6 +95,38 @@ function fillCode(element: Element, { language, text }: { language: string; text
   element.querySelector('.ai-code-language')!.textContent = language;
   element.querySelector('code')!.textContent = text;
 }
+
+type Table = Extract<Block, { kind: 'table' }>;
+
+const cell = (tag: 'td' | 'th', nodes: Inline[], align: Table['align'][number]): HTMLElement =>
+  h(tag, { class: align && `ai-${align}`, scope: tag === 'th' ? 'col' : undefined }, ...inlineNodes(nodes));
+
+const tableRow = (cells: Inline[][], align: Table['align']): HTMLElement => h('tr', {}, ...cells.map((nodes, i) => cell('td', nodes, align[i]!)));
+
+/**
+ * A table, in a box of its own that scrolls sideways if it is wider than the bar. The box takes
+ * the keyboard, for the arrow keys, and is named by the columns, for VoiceOver.
+ */
+function table({ align, header, rows }: Table): HTMLElement {
+  const head = h('tr', {}, ...header.map((nodes, i) => cell('th', nodes, align[i]!)));
+  const name = `Table: ${[...head.children].map((th) => th.textContent).join(', ')}`;
+  const body = h('tbody', {}, ...rows.map((row) => tableRow(row, align)));
+  return h('div', { class: 'ai-table', role: 'region', 'aria-label': name, tabindex: 0, 'data-testid': 'ai-table' }, h('table', {}, h('thead', {}, head), body));
+}
+
+/** The rows of a table as they arrive: only those that changed are drawn, so that many stay quick. */
+function drawRows(element: Element, { align, rows }: Table, was: Table['rows']): void {
+  const body = element.querySelector('tbody')!;
+  rows.forEach((row, i) => {
+    const shown = body.rows[i];
+    if (!shown) body.append(tableRow(row, align));
+    else if (JSON.stringify(row) !== JSON.stringify(was[i])) shown.replaceWith(tableRow(row, align));
+  });
+  while (body.rows.length > rows.length) body.lastElementChild!.remove();
+}
+
+/** A table whose columns are as they were: it can be drawn on. */
+const sameColumns = (a: Table, b: Table): boolean => JSON.stringify([a.align, a.header]) === JSON.stringify([b.align, b.header]);
 
 export class AiSideBar {
   readonly element: HTMLElement;
@@ -230,10 +262,14 @@ export class AiSideBar {
     else this.#deps.focusEditor();
   }
 
-  /** ⌘Z or ⇧⌘Z in the bar, for the editor: a press first shows the file of the last edit, if another is on screen. */
+  /**
+   * ⌘Z or ⇧⌘Z in the bar, for the editor. With the file of the last edit not on screen, a press
+   * only shows it; if that file is not there any more (renamed, deleted), it does nothing, rather
+   * than undo something else in the file on screen.
+   */
   #history(step: 'undo' | 'redo'): void {
     const file = this.#conversation.lastEditedFile;
-    if (file !== null && file !== this.#deps.place().file && this.#deps.showFile(file)) return;
+    if (file !== null && file !== this.#deps.place().file) return this.#deps.showFile(file);
     this.#deps.history(step);
   }
 
@@ -261,8 +297,8 @@ export class AiSideBar {
     const sent = this.#conversation.retry();
     if (sent === 'no-model') return this.#openMenu(keyboard);
     this.#follow = true;
-    // the button goes
-    if (keyboard) this.#input.focus();
+    // the button goes, and would take the keyboard with it (a click had focused it too)
+    this.#input.focus();
   }
 
   #newConversation(): void {
@@ -279,8 +315,14 @@ export class AiSideBar {
     this.#deps.copy(text);
     const was = label.textContent;
     if (was === 'Copied') return;
-    label.textContent = 'Copied';
-    setTimeout(() => (label.textContent = was), COPIED_MS);
+    // a name of its own (Copy code) changes with the text, or VoiceOver goes on reading the old one
+    const name = label.getAttribute('aria-label');
+    const say = (shown: string | null, named: string | null): void => {
+      label.textContent = shown;
+      if (named !== null) label.setAttribute('aria-label', named);
+    };
+    say('Copied', name === null ? null : 'Copied');
+    setTimeout(() => say(was, name), COPIED_MS);
   }
 
   // -------------------------------------------------------------- the model menu
@@ -481,6 +523,7 @@ export class AiSideBar {
       else if (JSON.stringify(block) === JSON.stringify(before)) return;
       else if (block.kind === 'code' && before.kind === 'code') fillCode(shown, block);
       else if (block.kind === 'list' && before.kind === 'list' && block.ordered === before.ordered) this.#drawItems(shown, block.items, before.items);
+      else if (block.kind === 'table' && before.kind === 'table' && sameColumns(block, before)) drawRows(shown, block, before.rows);
       else shown.replaceWith(this.#block(block));
     });
     while (element.childElementCount > blocks.length) element.lastElementChild!.remove();
@@ -505,6 +548,7 @@ export class AiSideBar {
     if (block.kind === 'paragraph') return h('p', {}, ...inlineNodes(block.children));
     if (block.kind === 'heading') return h('p', { class: 'ai-heading', role: 'heading', 'aria-level': 3 }, ...inlineNodes(block.children));
     if (block.kind === 'list') return h(block.ordered ? 'ol' : 'ul', {}, ...block.items.map((item) => this.#item(item)));
+    if (block.kind === 'table') return table(block);
     const copy = button({ class: 'ai-button ai-small', 'aria-label': 'Copy code', 'data-testid': 'ai-copy-code' }, 'Copy');
     const code = h('code');
     const element = h('div', { class: 'ai-code', 'data-testid': 'ai-code' }, h('div', { class: 'ai-code-bar' }, h('span', { class: 'ai-code-language' }), copy), h('pre', {}, code));
@@ -524,7 +568,7 @@ export class AiSideBar {
     const { show } = line;
     if (!show) return;
     const name = `Show ${show.file}, ${lineRange(show.fromLine, show.toLine)}`;
-    append(piece.element, button({ class: 'ai-button ai-small', 'aria-label': name, title: name, 'data-testid': 'ai-show', onclick: () => this.#deps.reveal(show.file, show.fromLine, show.toLine) }, 'Show'));
+    append(piece.element, button({ class: 'ai-button ai-small', 'aria-label': name, title: name, 'data-testid': 'ai-show', onclick: () => this.#deps.reveal(show.file, show.fromLine, show.toLine, show.version) }, 'Show'));
   }
 
   #drawEnd(drawn: Drawn, exchange: Exchange): void {

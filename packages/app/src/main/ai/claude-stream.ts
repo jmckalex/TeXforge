@@ -59,6 +59,14 @@ export function readClaudeLine(line: string): ClaudeLine {
   }
 }
 
+/** The characters a line brings while the answer is streamed: text, thinking or the arguments of a tool. */
+export function deltaLength(line: string): number {
+  const m = parse(line);
+  if (m?.type !== 'stream_event' || !isObject(m.event) || !isObject(m.event.delta)) return 0;
+  const { text, thinking, partial_json } = m.event.delta;
+  return [text, thinking, partial_json].reduce<number>((n, s) => n + (typeof s === 'string' ? s.length : 0), 0);
+}
+
 /**
  * The whole answer, as a successful `result` line repeats it. For an answer that was not streamed:
  * after a broken stream Claude Code asks again without streaming, and then no deltas come.

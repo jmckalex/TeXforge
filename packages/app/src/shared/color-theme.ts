@@ -688,6 +688,9 @@ export function convertVsCodeTheme(
   const codeBlock = stated('textCodeBlock.background', 'textPreformat.background');
   const knob = dark ? fg : pane;
 
+  const fgSide = sideText ? legible(sideText, [side], 3) : legible(fg, [side]);
+  const onSide = (color: Color): number => contrast(over(color, side), side);
+
   const properties: Record<string, Color> = {
     // the windows (app renderer/styles.css and the other windows' style sheets)
     '--bg': bg,
@@ -696,7 +699,10 @@ export function convertVsCodeTheme(
     '--bg-cell': field ?? pane,
     '--bg-field': field ?? pane,
     '--fg': fg,
-    '--fg-side': sideText ? legible(sideText, [side], 3) : legible(fg, [side]),
+    '--fg-side': fgSide,
+    // what is read at length on a side bar (the AI side bar): the side bar's own text is often a
+    // quiet one, made for short labels, so the editor's where that reads better there
+    '--text-side': onSide(fg) > onSide(fgSide) ? fg : fgSide,
     '--muted': muted,
     '--line': line,
     '--accent': accent,

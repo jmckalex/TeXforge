@@ -634,6 +634,134 @@ describe('while oMLX is used, the words do not send the user to rows that are hi
   });
 });
 
+/**
+ * A fetch as Electron's net.fetch: a request is over only when its signal says so, not when its
+ * body is left unread. `stays`: the body stays open after its pieces.
+ */
+function electronLike(answer: (url: string) => { status?: number; type?: string; pieces: string[]; stays?: boolean }) {
+  const signals: AbortSignal[] = [];
+  let taken = 0;
+  const fetch = (async (url: string, init: RequestInit) => {
+    const signal = init.signal!;
+    signals.push(signal);
+    const { status = 200, type = 'text/event-stream', pieces, stays = false } = answer(url);
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (at < pieces.length) {
+          const bytes = new TextEncoder().encode(pieces[at++]);
+          taken += bytes.length;
+          return void controller.enqueue(bytes);
+        }
+        if (!stays) return void controller.close();
+        return new Promise<void>((resolve) => signal.addEventListener('abort', () => (controller.error(signal.reason), resolve()), { once: true }));
+      },
+    });
+    return new Response(body, { status, headers: { 'content-type': type } });
+  }) as typeof globalThis.fetch;
+  return { fetch, open: () => signals.filter((s) => !s.aborted).length, requests: () => signals.length, taken: () => taken };
+}
+
+const MILLION = 1_000_000;
+const TOO_LONG = 'The answer was too long, so TeXforge ended it.';
+/** One delta of `n` characters. */
+const much = (n: number, field = 'content'): object => delta({ [field]: 'x'.repeat(n) });
+
+describe('limits for what is read', () => {
+  test('an answer of 4 million characters, with its thinking and its arguments, over all its rounds', async () => {
+    answers = [reply(much(2 * MILLION), much(2 * MILLION), delta({}, 'stop'))];
+    expect(await backend().run(turn().t)).toBe('done');
+    answers = [reply(much(2 * MILLION), much(2 * MILLION), much(1), delta({}, 'stop'))];
+    expect(await failure(backend().run(turn().t))).toBe(TOO_LONG);
+    const argued = delta({ tool_calls: [{ index: 0, id: 'a', function: { name: 'problems', arguments: ' '.repeat(2 * MILLION) } }] });
+    answers = [reply(much(MILLION, 'reasoning_content'), much(MILLION, 'reasoning'), argued, much(1), delta({}, 'tool_calls'))];
+    const thought = turn();
+    expect(await failure(backend().run(thought.t))).toBe(TOO_LONG);
+    expect(thought.ran).toEqual([]);
+    // the second round of one answer goes on from the first
+    answers = [calls(much(3 * MILLION), call('problems', '{}')), reply(much(2 * MILLION), delta({}, 'stop'))];
+    const b = backend();
+    const two = turn();
+    expect(await failure(b.run(two.t))).toBe(TOO_LONG);
+    expect(two.ran).toHaveLength(1);
+    // the next answer begins anew
+    answers = [reply(much(3 * MILLION), delta({}, 'stop'))];
+    expect(await b.run(turn({ text: 'Again' }).t)).toBe('done');
+  });
+
+  test('64 tool calls in one reply, no more', async () => {
+    const many = (n: number) => calls(...Array.from({ length: n }, (_, i) => call('problems', '{}', `c${i}`, i)));
+    answers = [many(64), says('Done.')];
+    const within = turn();
+    expect(await backend().run(within.t)).toBe('done');
+    expect(within.ran).toHaveLength(64);
+    answers = [many(65)];
+    const beyond = turn();
+    expect(await failure(backend().run(beyond.t))).toBe('The model called too many tools at once.');
+    expect(beyond.ran).toEqual([]);
+  });
+
+  test.each([
+    ['an error', 500, 'text/plain'],
+    ['an answer that is no stream', 200, 'application/json'],
+  ])('of %s no more than 64 KB is read', async (_what, status, type) => {
+    const server = electronLike(() => ({ status, type, pieces: Array(1000).fill('x'.repeat(16 << 10)), stays: true }));
+    const message = await failure(backend({}, server.fetch).run(turn().t));
+    expect(message).toMatch(status === 500 ? /^x{299}…$/ : /did not stream its answer/);
+    // what was read, and the piece a stream takes ahead
+    expect(server.taken()).toBeLessThanOrEqual(96 << 10);
+    expect(server.open()).toBe(0);
+  });
+
+  test('a list of models without an end is not read to its end', async () => {
+    const server = electronLike(() => ({ type: 'application/json', pieces: Array(10_000).fill(' '.repeat(16 << 10)), stays: true }));
+    expect(await backend({}, server.fetch).state()).toMatchObject({ ready: false, message: `The server at ${host()} did not send a list of models.` });
+    // two lists, of 4 million bytes at most each
+    expect(server.taken()).toBeLessThanOrEqual(9 * MILLION);
+    expect(server.open()).toBe(0);
+  });
+});
+
+describe('a request is ended through its signal, which is all that Electron’s net.fetch hears', () => {
+  test.each([
+    ['an answer', { pieces: [events(delta({ content: 'Hi' }), delta({}, 'stop'), '[DONE]')], stays: true }],
+    ['an error in the stream', { pieces: [events({ error: { message: 'no' } })], stays: true }],
+    ['what cannot be read', { pieces: ['data: no JSON\n\n'], stays: true }],
+    ['an answer that is too long', { pieces: [events(much(5 * MILLION))], stays: true }],
+    ['too many calls', { pieces: [events(...Array.from({ length: 65 }, (_, i) => call('problems', '{}', `c${i}`, i)))], stays: true }],
+    ['an error status', { status: 500, type: 'text/plain', pieces: ['busy'] }],
+    ['an answer that is no stream', { type: 'application/json', pieces: ['{}'] }],
+    ['a stream that stops short', { pieces: [events(delta({ content: 'Hi' }))] }],
+  ])('after %s', async (_what, answer) => {
+    const server = electronLike(() => answer);
+    await backend({}, server.fetch)
+      .run(turn().t)
+      .catch(() => undefined);
+    expect([server.requests(), server.open()]).toEqual([1, 0]);
+  });
+
+  test('after the lists of models', async () => {
+    const server = electronLike((url) => ({ type: 'application/json', status: url.endsWith('/status') ? 404 : 200, pieces: ['{"data":[]}'] }));
+    expect(await backend({}, server.fetch).state()).toMatchObject({ ready: true });
+    expect([server.requests(), server.open()]).toEqual([2, 0]);
+  });
+});
+
+describe('tool calls with the same number, as some servers number every call 0', () => {
+  test('are calls of their own if their IDs differ; the same ID, or none, goes on with the call', async () => {
+    const piece = (id: string | undefined, args: string, name?: string): object => delta({ tool_calls: [{ index: 0, ...(id === undefined ? {} : { id }), function: { ...(name ? { name } : {}), arguments: args } }] });
+    answers = [
+      calls(piece('a', '{"path":', 'read_file'), piece('', '"a.tex"}'), piece('b', '{"path":', 'read_file'), piece('b', '"b.tex"'), piece(undefined, '}'), piece('c', '{}', 'list_files')),
+      says('Done.'),
+    ];
+    const { t, ran } = turn();
+    expect(await backend().run(t)).toBe('done');
+    expect(ran).toEqual([['read_file', { path: 'a.tex' }], ['read_file', { path: 'b.tex' }], ['list_files', {}]]);
+    expect(received[1]?.body.messages[2].tool_calls.map((c: any) => c.id)).toEqual(['a', 'b', 'c']);
+    expect(received[1]?.body.messages.slice(3).map((m: any) => m.tool_call_id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
 describe('failures are a sentence for the user', () => {
   const run = (config: Parameters<typeof backend>[0] = {}) => failure(backend(config).run(turn().t));
 

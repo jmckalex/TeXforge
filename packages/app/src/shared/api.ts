@@ -114,6 +114,8 @@ export interface FileEntry {
   link?: true;
   /** It is reached through this linked folder of the project (the side bar marks the folder). */
   via?: FileId;
+  /** Its real path lies outside the project's folder: the kind of the file there, by its own name. */
+  outside?: FileKind;
 }
 
 /** The side bar's file list: the files, and every folder (so that an empty one is shown too). */

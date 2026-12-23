@@ -253,6 +253,20 @@ describe.runIf(onUnix)('openLiveMcp', () => {
     expect(fs.existsSync(path.dirname(unused.socket))).toBe(false);
   });
 
+  test('once the one connection has come the folder is gone, and the connection stays', async () => {
+    const live = await open();
+    const s = await connect(live.socket);
+    await vi.waitFor(() => expect(live.connected).toBe(true));
+    // so nothing is left however TeXforge, Claude Code or the relay ends from here on
+    expect(fs.existsSync(path.dirname(live.socket))).toBe(false);
+    const client = mcpClient(s, s);
+    await client.initialize();
+    expect((await client.request('ping')).result).toEqual({});
+    s.destroy();
+    await vi.waitFor(() => expect(live.connected).toBe(false));
+    live.close();
+  });
+
   test('through the relay, as Claude Code reaches it', async () => {
     const live = await open();
     const { io } = streams();

@@ -10,8 +10,8 @@ import { validate, type Schema } from '../../mcp/schema.ts';
 import type { AiModel, AiState } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { checkAddress, placeOf } from './address.ts';
-import { AiError, type AiBackend, type AiTurn } from './backend.ts';
-import { LEFT_OUT, SYSTEM_PROMPT, withoutStyle } from './prompt.ts';
+import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
+import { FAILED, LEFT_OUT, STOPPED_BY_USER, SYSTEM_PROMPT, withoutStyle } from './prompt.ts';
 import { sseData } from './sse.ts';
 
 /** Rounds of tool calls in one answer. */
@@ -23,9 +23,15 @@ const MAX_HISTORY = 400_000;
 const LIST_TIMEOUT_MS = 5000;
 /** The most of a server's own error message that is shown. */
 const MAX_ERROR = 300;
+/** The most that is read of an error's body, and of a list of models (bytes). */
+const MAX_ERROR_BYTES = 64 << 10;
+const MAX_LIST_BYTES = 4 << 20;
+/** The most tool calls of one reply. */
+const MAX_CALLS = 64;
 
-/** A tool call as the model made it. */
+/** A tool call as the model made it, with the number its server gave it. */
 interface Call {
+  index: number;
   id: string;
   name: string;
   args: string;
@@ -124,16 +130,25 @@ function chatModels(list: unknown, status: unknown): AiModel[] | null {
   return models.sort((a, b) => Number(b.loaded ?? false) - Number(a.loaded ?? false));
 }
 
-/** Add a piece to the call of its index. Without an index, a piece with an ID or a name begins one. */
-function join(calls: Map<number, Call>, piece: Piece): void {
-  const index = typeof piece.index === 'number' ? piece.index : piece.id || piece.function?.name ? calls.size : calls.size - 1;
-  let call = calls.get(index);
-  if (!call) calls.set(index, (call = { id: '', name: '', args: '' }));
+/**
+ * Add a piece to its call; how many characters it brought. Without an index, a piece with an ID or
+ * a name begins a call. A piece with another ID than the call of its index begins one too, because
+ * some servers number every call 0.
+ */
+function join(calls: Call[], piece: Piece): number {
   const { name, arguments: args } = piece.function ?? {};
-  if (typeof piece.id === 'string' && piece.id) call.id = piece.id;
+  const id = typeof piece.id === 'string' ? piece.id : '';
+  const index = typeof piece.index === 'number' ? piece.index : id || name ? calls.length : calls.length - 1;
+  let call = calls.findLast((c) => c.index === index);
+  if (!call || (id && call.id && id !== call.id)) {
+    if (calls.length === MAX_CALLS) throw new AiError('The model called too many tools at once.');
+    calls.push((call = { index, id: '', name: '', args: '' }));
+  }
+  const text = typeof args === 'string' ? args : args ? JSON.stringify(args) : '';
+  if (id) call.id = id;
   if (typeof name === 'string' && !call.name) call.name = name;
-  if (typeof args === 'string') call.args += args;
-  else if (args) call.args += JSON.stringify(args);
+  call.args += text;
+  return id.length + (typeof name === 'string' ? name.length : 0) + text.length;
 }
 
 /**
@@ -144,6 +159,41 @@ function forHistory({ id, name, args }: Call): NonNullable<Assistant['tool_calls
   const value = parsed(args);
   const isObject = typeof value === 'object' && value !== null && !Array.isArray(value);
   return { id, type: 'function', function: { name, arguments: isObject ? args : '{}' } };
+}
+
+/** The first `most` bytes of a body, as text; `whole` if that was all of it. The rest is not read. */
+async function readUpTo(response: Response, most: number): Promise<{ text: string; whole: boolean }> {
+  const reader = response.body?.getReader();
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  let whole = true;
+  try {
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      pieces.push(value);
+      size += value.length;
+      if (size <= most) continue;
+      whole = false;
+      break;
+    }
+  } catch {
+    whole = false; // the connection was lost, or the request ended
+  }
+  return { text: Buffer.concat(pieces).subarray(0, most).toString('utf8'), whole };
+}
+
+/**
+ * Runs `use` with a signal that follows `signal` and is aborted when `use` is done: Electron's
+ * net.fetch ends a request only through its signal, not when its body is left unread.
+ */
+async function withSignal<T>(signal: AbortSignal, use: (own: AbortSignal) => Promise<T>): Promise<T> {
+  const end = new AbortController();
+  try {
+    return await use(AbortSignal.any([signal, end.signal]));
+  } finally {
+    end.abort();
+  }
 }
 
 /** `promise`, or a rejection as soon as `signal` aborts: stopping does not wait for the window. */
@@ -195,7 +245,7 @@ function closeCalls(turn: Message[]): void {
   const last = turn[at];
   if (last?.role !== 'assistant') return;
   // the results so far follow the message, in the order of its calls
-  for (const call of last.tool_calls?.slice(turn.length - at - 1) ?? []) turn.push({ role: 'tool', tool_call_id: call.id, content: 'Stopped by the user.' });
+  for (const call of last.tool_calls?.slice(turn.length - at - 1) ?? []) turn.push({ role: 'tool', tool_call_id: call.id, content: STOPPED_BY_USER });
 }
 
 /**
@@ -246,7 +296,7 @@ export function createOpenAiBackend(o: {
       throw new AiError(s.omlx ? 'oMLX does not answer. Is it running?' : `The server at ${s.host} does not answer.`);
     }
     if (response.ok) return response;
-    const body = await response.text().catch(() => '');
+    const { text: body } = await readUpTo(response, MAX_ERROR_BYTES);
     if (response.status === 401 || response.status === 403) {
       if (s.omlx) throw new AiError('oMLX refused the key from its own settings.');
       throw new AiError(s.key ? `The server at ${s.host} refused the key; check it in Settings.` : `The server at ${s.host} asks for a key; enter it in Settings.`);
@@ -256,10 +306,11 @@ export function createOpenAiBackend(o: {
   }
 
   async function listModels(s: Server): Promise<AiModel[]> {
-    const get = async (path: string, notFound: string): Promise<unknown> => {
-      const response = await request(s, path, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) }, notFound);
-      return response.json().catch(() => undefined);
-    };
+    const get = (path: string, notFound: string): Promise<unknown> =>
+      withSignal(AbortSignal.timeout(LIST_TIMEOUT_MS), async (signal) => {
+        const { text, whole } = await readUpTo(await request(s, path, { signal }, notFound), MAX_LIST_BYTES);
+        return whole ? parsed(text) : undefined;
+      });
     const list = await get('/models', s.omlx ? 'oMLX sent no list of models.' : `The server at ${s.host} has no list of models at this address; check the address in Settings.`);
     // oMLX says here which models are loaded and what kind each is; other servers answer 404
     const status = await get('/models/status', '').catch(() => undefined);
@@ -270,18 +321,22 @@ export function createOpenAiBackend(o: {
 
   /**
    * One streamed reply to `history`: its text goes to the turn and into `messages`, and so do the
-   * tool calls of a reply that arrived whole.
+   * tool calls of a reply that arrived whole. `read` counts the characters of the answer so far.
    */
-  async function ask(s: Server, model: string, history: Message[], turn: AiTurn, messages: Message[], signal: AbortSignal): Promise<{ calls: Call[]; finish: string | null }> {
+  async function ask(s: Server, model: string, history: Message[], turn: AiTurn, messages: Message[], signal: AbortSignal, read: { chars: number }): Promise<{ calls: Call[]; finish: string | null }> {
+    const count = (chars: number): void => {
+      read.chars += chars;
+      if (read.chars > MAX_ANSWER_CHARS) throw tooLong();
+    };
     const body = JSON.stringify({ model, messages: history, stream: true, tools: TOOLS, tool_choice: 'auto', max_tokens: MAX_TOKENS });
     const response = await request(s, '/chat/completions', { body, signal }, `The server at ${s.host} does not have the model ${model}.`);
     const lost = `The connection to ${s.host} was lost.`;
     if (response.headers.get('content-type')?.includes('application/json')) {
-      const text = await response.text().catch(() => '');
+      const { text } = await readUpTo(response, MAX_ERROR_BYTES);
       throw new AiError((parsed(text) as { error?: unknown } | undefined)?.error ? serverWords(text, s.key) : `The server at ${s.host} did not stream its answer.`);
     }
     if (!response.body) throw new AiError(lost);
-    const calls = new Map<number, Call>();
+    const calls: Call[] = [];
     let said: Assistant | null = null;
     let finish: string | null = null;
     let done = false;
@@ -297,13 +352,18 @@ export function createOpenAiBackend(o: {
         if (chunk?.error) throw new AiError(serverWords(data, s.key));
         const choice = chunk?.choices?.[0];
         const delta = choice?.delta;
-        if (delta?.reasoning_content || delta?.reasoning) turn.onThinking();
+        const thought = delta?.reasoning_content || delta?.reasoning;
+        if (thought) {
+          count(typeof thought === 'string' ? thought.length : 0);
+          turn.onThinking();
+        }
         if (typeof delta?.content === 'string' && delta.content) {
+          count(delta.content.length);
           if (!said) messages.push((said = { role: 'assistant', content: '' }));
           said.content += delta.content;
           turn.onText(delta.content);
         }
-        for (const piece of delta?.tool_calls ?? []) join(calls, piece);
+        for (const piece of delta?.tool_calls ?? []) count(join(calls, piece));
         if (choice?.finish_reason) finish = choice.finish_reason;
       }
     } catch (e) {
@@ -312,7 +372,7 @@ export function createOpenAiBackend(o: {
     }
     signal.throwIfAborted();
     if (!done && !finish) throw new AiError(lost);
-    const whole = [...calls].sort(([a], [b]) => a - b).map(([, c]) => ({ ...c, id: c.id || `call_${++unnamed}` }));
+    const whole = calls.sort((a, b) => a.index - b.index).map((c) => ({ ...c, id: c.id || `call_${++unnamed}` }));
     if (whole.length > 0) {
       if (!said) messages.push((said = { role: 'assistant', content: '' }));
       said.tool_calls = whole.map(forHistory);
@@ -330,9 +390,10 @@ export function createOpenAiBackend(o: {
     const release = inUse(s);
     try {
       let how: 'done' | 'limit' = 'limit';
+      const read = { chars: 0 };
       for (let round = 0; round < MAX_ROUNDS; round++) {
         c.cut = trim(c.turns) || c.cut;
-        const { calls, finish } = await ask(s, model, requested(c), turn, messages, signal);
+        const { calls, finish } = await withSignal(signal, (own) => ask(s, model, requested(c), turn, messages, own, read));
         for (const call of calls) {
           signal.throwIfAborted();
           messages.push({ role: 'tool', tool_call_id: call.id, content: await toolResult(call, turn, signal) });
@@ -342,11 +403,11 @@ export function createOpenAiBackend(o: {
       }
       // a model that said nothing at all, neither a word nor a call, failed
       const silent = !messages.some((m) => m.role === 'assistant' && (m.tool_calls || /\S/.test(m.content)));
-      endTurn(messages, how === 'limit' ? 'The answer was cut off at its limit.' : silent ? 'The answer failed.' : 'Done.');
+      endTurn(messages, how === 'limit' ? 'The answer was cut off at its limit.' : silent ? FAILED : 'Done.');
       return how;
     } catch (e) {
       closeCalls(messages);
-      endTurn(messages, signal.aborted ? 'Stopped by the user.' : 'The answer failed.');
+      endTurn(messages, signal.aborted ? STOPPED_BY_USER : FAILED);
       throw e;
     } finally {
       release?.();

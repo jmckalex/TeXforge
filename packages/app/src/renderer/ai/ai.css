@@ -1,6 +1,7 @@
 /* The AI side bar on the right of the window (side-bar.ts; docs/24-ai-side-bar.md), in the look of
    the side bar on the left (styles.css). Its colours are styles.css's, so View → Appearance and VS
-   Code's colour themes apply; text written straight on --bg-side takes --fg-side. */
+   Code's colour themes apply; text written straight on --bg-side takes --text-side, a theme's text
+   that reads best there. */
 
 .ai-side-bar {
   /* the width (240 to 700 px) is the window's to set; never more than half the window, and it
@@ -13,7 +14,7 @@
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
-  color: var(--fg-side, var(--fg));
+  color: var(--text-side, var(--fg-side, var(--fg)));
   border-left: 1px solid var(--line);
 }
 
@@ -198,6 +199,43 @@
 
 .ai-code code {
   font: inherit;
+}
+
+/* a table wider than the bar scrolls sideways in its own box, never the bar; a column is no
+   narrower than its longest word */
+.ai-table {
+  margin: 0 0 7px;
+  overflow-x: auto;
+}
+
+.ai-table:focus-visible {
+  outline: 2px solid var(--accent-side, var(--accent));
+  outline-offset: 1px;
+}
+
+/* a surface of its own, so its text is --fg */
+.ai-table table {
+  border-collapse: collapse;
+  background: var(--bg-pane);
+  color: var(--fg);
+  font-size: 12px;
+  overflow-wrap: normal;
+}
+
+.ai-table th,
+.ai-table td {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ai-table .ai-center {
+  text-align: center;
+}
+
+.ai-table .ai-right {
+  text-align: right;
 }
 
 .ai-tool {

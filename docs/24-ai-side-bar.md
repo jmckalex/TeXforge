@@ -50,10 +50,13 @@ relay, `settings.ts` and the Settings window have `ai`, and a project's saved vi
    the number of errors. It holds the cursor's place under the turn's ID (`holdPlace`), and sends
    the message with the turn's ID, the conversation's ID and the APA 7th switch.
 2. Main checks IDs, types and sizes (`readMessage`), stops the window's running answer, and runs a
-   turn of the backend that Settings name. A conversation is per window. Main keeps its words (the
-   user's, the answers, a line for each edit that the window reports) and hands them to each turn
-   (§6). With the other kind of model than last time, the old backend forgets the conversation and
-   the new one is told the words; another model of the same server keeps that server's history.
+   turn of the backend that Settings name. A window has one conversation: a message with a new ID
+   makes main forget the one before it, as New Conversation does. Main keeps its words (the
+   user's, the answers, a line for each edit that the window reports, and how an answer ended that
+   failed or was stopped) and hands them to each turn (§6). With the other kind of model than last
+   time, or a server at another origin, the old backend forgets the conversation and the new one is
+   told the words, which hold none of the contents of files that the old one was given. Another
+   model of the same server keeps that server's history.
 3. The backend's text comes to the window as `ai` events, joined into at most about 30 a second
    (`Outgoing`); "thinking" is said once until words or a call come.
 4. A tool call goes to the window as a `tool` event; the window answers with `toolResult`. Without
@@ -66,7 +69,7 @@ relay, `settings.ts` and the Settings window have `ai`, and a project's saved vi
 **Stop** (the button, Escape, New Conversation, another project) aborts the backend's turn and
 answers the pending calls with "Stopped by the user." In the window a call of a turn that is over
 changes nothing: the tool host's `applyEdit` gives null once `stopped()` (`dock.ts`), and the
-refusal says why.
+refusal says why. Closing the side bar does not stop an answer that is running. Stop ends it.
 
 A window that reloads, closes or opens another project has its answer stopped and its
 conversations forgotten. Quitting waits (up to 6 seconds, `holdQuit`) until Claude Code's
@@ -85,29 +88,53 @@ kept in memory only.
 
 A refusal is an ordinary result (`ok: false`) with one sentence that says what to do instead, so
 that the model can try again. A path must be one that `list_files` gives (a wrong one is answered
-with similar paths). `old_text` may be empty only for an empty file. Refused for editing: a file
-or folder whose name begins with a dot (`.texforge.toml` decides what may run), a `latexmkrc`, a
-file that is not `.tex`, `.bib` or text, a file reached through a link (where it leads is not
-known in the window), and a change that adds something that runs programs (`\write18`,
-`\ShellEscape`, a piped `\input` or `\openin`, `os.execute`, `io.popen`, expl3's shell commands),
-counted with comments removed too, so that uncommenting one is adding it. These are the usual
-spellings; what the engine may run at all is the project's shell escape (docs/11 §4).
+with similar paths). A name stored in the other Unicode form (Mac programs keep Korean and
+accented names decomposed, a model writes them composed) is found by comparing both composed
+(NFC), and the call goes on with the listed file's own path, or with that of a tab opened by the
+other form, so that no second buffer of the file comes to be; two files that differ in the form
+alone are both named. A link that leads out of the project (`FileEntry.outside`, `files.ts`) is
+not read, open in a tab or not, unless it leads to a `.bib` file, since a bibliography kept in one
+place for all papers is common; `list_files` says so beside it. `old_text` may be empty only for
+an empty file. Refused for editing: a file or folder whose name begins with a dot
+(`.texforge.toml` decides what may run), a `latexmkrc`, a file that is not `.tex`, `.bib` or text,
+a file reached through a link (where it leads is not known in the window), and a change that adds
+something that runs programs (`\write18`, `\ShellEscape`, a piped `\input` or `\openin`,
+`os.execute`, `io.popen`, expl3's shell commands), counted with comments removed too, so that
+uncommenting one is adding it. These are the usual spellings; what the engine may run at all is
+the project's shell escape (docs/11 §4).
 
-An edit goes through `TexEditorPane.applyEdit`: the text expected at the place is checked, the
-change is one undo step (`isolateHistory`) with the user event `ai` (not typing, so hard wrap
-refills nothing), it goes to the session like any edit, and the changed lines are tinted for 4
-seconds. Only the part of `old_text` that changes is replaced, so that the cursor and the held
-places around it stay. A file that is not open is opened in a tab behind the one on screen.
-`holdPlace` keeps the selection of the file on screen in its state (`ai-place.ts`); it moves with
-every change, and a second insertion follows the first.
+`old_text` is searched for by Knuth, Morris and Pratt: `indexOf` took most of a minute for a line
+of 2 MB and a long text that is not in it.
+
+An edit goes through `TexEditorPane.applyEdit`, which takes a list of changes, each with the text
+expected at its place: all are checked before any is made, they are one transaction and one undo
+step (`isolateHistory`) with the user event `ai` (not typing, so hard wrap refills nothing), it
+goes to the session like any edit, and the changed lines are tinted for 4 seconds.
+`changes.ts` makes the list from `old_text` and `new_text`: what the two share at their ends is
+left out, what is between is compared word by word (words, runs of white space and single marks;
+each Chinese or Japanese character is a word) with `diffLines` of `shared/line-diff.ts`, and two
+differences with nothing but white space between them are one. Past 2,000 differences it compares
+lines, and only then gives one block. So the user's cursor, his selection and the held places in
+words that stay the same stay with them. A file that is not open is opened in a tab behind the one
+on screen. `holdPlace` keeps the selection of the file on screen in its state (`ai-place.ts`); it
+moves with every change, and a second insertion follows the first.
 
 An edit is also refused, or made to wait, in these cases, each with its sentence for the model:
 
 - A held selection keeps the text that was selected. Once the user has typed over it or into it, or
   deleted it, `insert_at_cursor` is refused: "The user has changed the selected text since, so leave
   those lines as they are and write your text in the answer instead." (The model is not sent on to
-  `edit_file`, which could write over the new words.) A held cursor without a selection stays as it
-  is.
+  `edit_file`, which could write over the new words.) If only the side bar's own `edit_file` changed
+  it, across an end of the selection, the refusal is "Your own edit has changed the selected text
+  since, so read those lines again and use edit_file." A held cursor without a selection moves with
+  its words; if a change of the side bar's own takes away text on both sides of it, its place in the
+  new text would be a guess, and the refusal is "Your own edit has changed the text at the cursor
+  since, so read those lines again and use edit_file."
+- A replacement of the selection keeps at least its white space at each end: where the model's text
+  has fewer line breaks there than the selection had (a triple click takes the line break, and a
+  model ends no text with one), or no white space where the selection had some, the selection's own
+  stands there. An empty text stays empty. `edit_file` does not guess: if `old_text` begins or ends
+  with a line break and `new_text`, not empty, does not, it is refused, since two lines would join.
 - What replaces a selection must not bring again the 40 characters directly before or after it, or
   stretches of 30 or more characters from elsewhere in its paragraph that add up to 100. What the
   selection held itself does not count, and a run of white space counts as one space. The refusal:
@@ -133,12 +160,20 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   cookies, whose `webRequest` lock allows the origins of the answers now running and of the request
   being made, and nothing else. Chromium's network stack, not Node's `fetch`, which gives up after
   300 seconds without data, and a local model can take longer to begin. Redirects are refused.
+  Each request has an abort signal of its own, aborted when TeXforge is done with it, because
+  `net.fetch` ends a request only through its signal.
 - **The protocol:** `GET /models` (5 seconds), with oMLX's `/models/status` for the loaded ones
   and the kind of each; `POST /chat/completions`, streamed, `max_tokens` 16,384. The calls of a
-  reply are run and the model asked again, at most 25 rounds. `maxLength` is left out of the schemas
-  sent, because llama.cpp makes a grammar of a long one and then refuses it; the arguments are still
-  checked against the whole schema.
-- **The history** is kept in main. Above 400,000 characters the oldest turns are dropped, and what
+  reply are run and the model asked again, at most 25 rounds. A piece of a call with another ID
+  than the call of its number begins a new call, because some servers number every call 0.
+  `maxLength` is left out of the schemas sent, because llama.cpp makes a grammar of a long one and
+  then refuses it; the arguments are still checked against the whole schema.
+- **Limits:** an answer of more than 4 million characters, its thinking and the arguments of its
+  tools among them, is ended ("The answer was too long, so TeXforge ended it."), and a reply of
+  more than 64 tool calls is refused ("The model called too many tools at once."). One event of
+  the stream may have 8 MB. Of an error's body 64 KB are read, and of a list of models 4 MB.
+- **The history** is kept in main, for one server: at another origin it begins anew, with the words
+  so far (§6). Above 400,000 characters the oldest turns are dropped, and what
   is left then begins with the line "[The beginning of this conversation was left out.]". Every turn
   in it ends with words of the assistant, because some templates refuse roles that do not alternate.
   Where the model did not end with some, the history alone (not the window) gets them: after Stop
@@ -159,9 +194,9 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   `PATH` that are absolute and lie in no open project. Installed with npm, `claude` begins with
   `#!/usr/bin/env node`, and opened from the Finder, TeXforge has only the system's folders in
   `PATH`; a project's folder there could offer a `node` of its own.
-- **A process per conversation**, `claude -p` with JSON lines in and out, in
-  `texforge-claude` in the temporary folder. It is empty, and it lies outside the home folder, so
-  that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
+- **A process per conversation**, and so one per window at most: `claude -p` with JSON lines in and
+  out, in `texforge-claude` in the temporary folder. It is empty, and it lies outside the home
+  folder, so that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY` keep out the user's own instructions. On Linux the temporary
   folder is the shared `/tmp`, where another account can put a file above the working folder; this
   is left as it is. `--restricted`, `--strict-mcp-config`, `--tools ''` (no tools of its own) with
@@ -169,29 +204,41 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   It ends after 10 idle minutes. A new process is first told the conversation so far (§6). A message
   also gets a new process if it names another model, or if it goes without the APA 7th block to a
   process that was told it.
+- **`@` in a message:** `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` keeps an `@path`, which may be the
+  document's own text, from attaching that file. The variable needs Claude Code 2.1.299; an older
+  one still leaves out files from outside the working folder, because it runs with `--restricted`.
+- **Limits:** `--help` and `auth status` may write 1 MB each, then they are ended and count as
+  failed. An answer of more than 4 million characters, its thinking and the arguments of its tools
+  among them, or a line of more than 16 MB, ends the process ("The answer was too long, so TeXforge
+  ended it."); the next message starts a new one.
 - **Stop:** SIGINT, so that the process stays for the next message; SIGTERM after 2 seconds
   without a result, and SIGKILL 5 seconds after that.
 - **The tools:** `live-mcp.ts` listens on a Unix socket in a new folder that only the user can
-  read, takes one connection, and serves `shared/ai-tools.ts` with `mcp/server.ts`. The MCP
-  configuration names TeXforge's own binary with `TEXFORGE_MCP=1` and `--connect <socket>`, which
-  only passes lines between its standard streams and the socket (docs/23 §1). Results may be up to
-  500,000 characters, so that Claude Code does not put a long one into a file it cannot read.
+  read, takes one connection, and serves `shared/ai-tools.ts` with `mcp/server.ts`. It removes the
+  folder as soon as that connection has come, so that none is left behind however the relay, Claude
+  Code or TeXforge ends. The MCP configuration names TeXforge's own binary with `TEXFORGE_MCP=1`
+  and `--connect <socket>`, which only passes lines between its standard streams and the socket
+  (docs/23 §1). Results may be up to 500,000 characters, so that Claude Code does not put a long
+  one into a file it cannot read.
 
 ## 6. What the model is told
 
 The system prompt (`prompt.ts`) is the same for both kinds. In front of each message goes an
 `<editor>` block with what §2 reads; a selection is announced as "selected: only the text in
-<selection>, in line 26" (or "from line 3 to line 5"), and the system prompt says that only that
+`<selection>`, in line 26" (or "from line 3 to line 5"), and the system prompt says that only that
 text is meant, so that a model does not rewrite the whole line or paragraph. While the APA 7th
 switch is on, a `<style name="APA 7th">` block follows, with each message, and nothing about style
 goes otherwise (§4, §5).
 
-A model that has not heard the conversation (a new process of Claude Code, or the other kind of
-model after a switch) gets an `<earlier>` block in front of the message: the user's words, the
-answers and a line for each edit, at most 60,000 characters, the newest. It begins at the start of
-a message; if anything was left out, its first line is "[The beginning of this conversation was
-left out.]". A `<` that would open or close one of these tags in the document's or the
-conversation's text is written `&lt;`.
+A model that has not heard the conversation (a new process of Claude Code, the other kind of model
+after a switch, or a server at another address) gets an `<earlier>` block in front of the message:
+the user's words, the answers, a line for each edit, and "The answer failed." or "Stopped by the
+user." after an answer that failed, ended without a word or a call, or was stopped; at most 60,000
+characters, the newest. It begins at the start of a message; if anything was left out, its first
+line is "[The beginning of this conversation was left out.]". In the document's text and file names,
+a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>`, `<lines>`,
+`<style>`, `<earlier>`) is written `&lt;`; in the words of the conversation only that of
+`<earlier>` is.
 
 ## 7. In the window
 
@@ -210,10 +257,15 @@ conversation's text is written `&lt;`.
   where it was: Escape closes it while that is in the bar.
 - In the bar, with the input empty and nothing being composed, ⌘Z and ⇧⌘Z (Ctrl elsewhere) go to the
   editor as if the keyboard were there, and the keyboard stays in the bar. If the conversation's
-  last edit was made in a file that is not on screen, that press only shows the file.
+  last edit was made in a file that is not on screen, that press only shows the file; if that file
+  cannot be shown any more, for example because it was renamed, the press does nothing.
 - "Thinking…" counts the seconds after 5 ("Thinking… 12 s"); VoiceOver does not hear them.
-- An answer is shown as far as `markdown.ts` reads it (paragraphs, headings, lists, bold, italics,
-  code, code blocks with Copy): no HTML and no links.
+- An answer is shown as far as `markdown.ts` reads it (paragraphs, headings, lists, tables, bold,
+  italics, code, code blocks with Copy): no HTML and no links. A table wider than the bar scrolls
+  sideways in a box of its own, which the keyboard can reach and VoiceOver can name; the bar itself
+  never scrolls sideways.
+- In a colour theme the bar's text takes the editor's foreground or the side bar's own, whichever
+  reads better on the side bar (`--text-side`, `shared/color-theme.ts`).
 - The APA 7th switch is kept for each project, off in a new one, as `ai.style` of the project's view
   (`SessionView`, `project-view.json`).
 
