@@ -46,7 +46,7 @@ export interface AiToolResult {
 
 /** A limit of the user's Claude plan that is nearly reached, as Claude Code warns of it. */
 export interface AiLimit {
-  /** Which limit, as the line above the input names it; '' if the program did not say. */
+  /** Which limit; '' if the program did not say. */
   of: '' | 'session' | 'weekly' | 'weekly Opus' | 'weekly Sonnet';
   /** The percent of it that is used; null if it did not say. */
   percent: number | null;

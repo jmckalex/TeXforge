@@ -685,7 +685,9 @@ describe('the line about a limit of the plan', () => {
   it('names the limit, what is used of it and when it starts again: the day, or today', () => {
     expect(limitText(weekly, at(23, 9))).toBe('82% of your weekly Claude limit is used. It resets on Sunday, 27 December, at 10:00.');
     expect(limitText({ ...weekly, resets: at(23, 11, 30) }, at(23, 9))).toBe('82% of your weekly Claude limit is used. It resets today at 11:30.');
-    expect(limitText({ of: 'session', percent: null, resets: null }, at(23, 9))).toBe('Your session Claude limit is nearly used up.');
+    expect(limitText({ of: 'session', percent: null, resets: null }, at(23, 9))).toBe('Your Claude session limit is nearly used up.');
+    expect(limitText({ of: 'weekly Opus', percent: 82, resets: null }, at(23, 9))).toBe('82% of your weekly Claude limit for Opus is used.');
+    expect(limitText({ of: 'weekly Sonnet', percent: null, resets: null }, at(23, 9))).toBe('Your weekly Claude limit for Sonnet is nearly used up.');
     expect(limitText({ of: '', percent: 90, resets: null }, at(23, 9))).toBe('90% of your Claude limit is used.');
     expect(limitText({ ...weekly, percent: null, resets: null }, at(23, 9))).toBe('Your weekly Claude limit is nearly used up.');
     expect(limitText(weekly, at(27, 10))).toBeNull(); // it has started again

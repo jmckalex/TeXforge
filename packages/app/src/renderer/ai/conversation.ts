@@ -293,11 +293,20 @@ const WEEKDAY = new Intl.DateTimeFormat('en-US', { weekday: 'long' });
 const MONTH = new Intl.DateTimeFormat('en-US', { month: 'long' });
 const clock = (at: Date): string => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
 
+/** The limits, as the line above the input names them. */
+const LIMIT_NAMES: Record<AiLimit['of'], string> = {
+  '': 'Claude limit',
+  session: 'Claude session limit',
+  weekly: 'weekly Claude limit',
+  'weekly Opus': 'weekly Claude limit for Opus',
+  'weekly Sonnet': 'weekly Claude limit for Sonnet',
+};
+
 /** The line above the input about a limit of the plan, or null: none to warn of, or it has started again. */
 export function limitText(limit: AiLimit | null, now: number): string | null {
   if (!limit || (limit.resets !== null && limit.resets <= now)) return null;
-  const which = limit.of ? `${limit.of} ` : '';
-  const used = limit.percent === null ? `Your ${which}Claude limit is nearly used up.` : `${limit.percent}% of your ${which}Claude limit is used.`;
+  const name = LIMIT_NAMES[limit.of];
+  const used = limit.percent === null ? `Your ${name} is nearly used up.` : `${limit.percent}% of your ${name} is used.`;
   if (limit.resets === null) return used;
   const at = new Date(limit.resets);
   const day = at.toDateString() === new Date(now).toDateString() ? 'today' : `on ${WEEKDAY.format(at)}, ${at.getDate()} ${MONTH.format(at)},`;
