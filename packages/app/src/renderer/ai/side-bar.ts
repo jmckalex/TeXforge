@@ -242,6 +242,11 @@ export class AiSideBar {
     this.#input.focus();
   }
 
+  /** The bar is moved or no longer seen: an open model menu closes. */
+  closeMenu(): void {
+    this.#popover.close(false);
+  }
+
   dispose(): void {
     this.#unsubscribe();
     clearTimeout(this.#limitTimer);

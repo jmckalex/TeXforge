@@ -20,6 +20,7 @@ import { installMiKTeXPackage, MIKTEX_PACKAGE_NAME } from './miktex-install.ts';
 import { absolutePath, outsideOptions } from './outside.ts';
 import { PROJECT_FILE } from './project-settings.ts';
 import { runFileOf, runSwitchOf } from './run-engines.ts';
+import { panelMenu } from './panel-menu.ts';
 import { ask, pickSave } from './prompt.ts';
 import { applyRendererPatch, rendererView, type UserSettingsStore } from './settings.ts';
 import { setShownTextSize } from './registry-menu.ts';
@@ -106,6 +107,8 @@ export function registerIpc(ctx: IpcContext): void {
   });
   // The editor's menu (editor-menu.ts): a package name, a label or a key comes in, a choice goes back
   handle(INVOKE.editorMenu, (r, target) => editorMenu(r.win, windows.headless, target));
+  // The menu of a side bar tab (panel-menu.ts): where to move the panel
+  handle(INVOKE.panelMenu, (r, target) => panelMenu(r.win, windows.headless, target));
   handle(INVOKE.projectRename, (r, rel, name) => windows.renameEntry(r, rel, name));
   handle(INVOKE.projectTrash, (r, rel, unsaved) => windows.trashEntry(r, rel, unsaved));
   handle(INVOKE.projectNewFolder, (r, parent) => windows.newFolder(r, parent));

@@ -657,13 +657,13 @@ As built (M6):
   drops it (`windows.ts` `#followMove`). Unit: `run-engines.test.ts`,
   `engine-fallback.test.ts`; e2e `beta` (a new window starts with LuaLaTeX, a
   changed preamble tries pdfTeX again, an engine chosen forgets).
-- **The side bar's width** is `ui.sidebarWidth`, in pixels (150–600,
-  default 230). The side bar's right edge is dragged to change it (the
-  arrow keys move it by 10 when the edge has the focus; a double click
-  gives back 230); the side bar never takes more than half the window.
-- **The AI side bar** (docs/24): `ui.aiBar` (open or not) and
-  `ui.aiBarWidth` (240–700, default 340; its left edge is dragged as the
-  side bar's right one, and it never takes more than half the window).
+- **The left side bar's width** is `ui.sidebarWidth`, in pixels (150–600,
+  default 230). Its right edge is dragged to change it (the arrow keys move
+  it by 10 when the edge has the focus; a double click gives back 230); a
+  side bar never takes more than half the window (§5, *Panels*).
+- **The AI side bar** (docs/24): `ui.aiBar` (on or not) and
+  `ui.aiBarWidth` (the right side bar's width, 240–700, default 340; its left
+  edge is dragged as the left one's right edge).
   `ai` holds who answers (`backend`: `openai` or `claude-code`), the server
   (`omlx`, `address`, `model`) and Claude Code (`claudeModel`,
   `claudePath`); a window can change `backend`, `model` and `claudeModel`
@@ -818,7 +818,8 @@ As built (M6):
 ## 5. The window
 
 - A split of editor and preview; either may be detached into its own window.
-- Side bar: files, outline, problems, search.
+- Side bars: files, outline, problems, search, notes and AI, movable between
+  them (*Panels*, below).
 - Status bar: engine, phase (`typesetting`, `settling`, `settled`), pages,
   the last keystroke-to-page time (in development builds), wrap mode.
 - Command palette. Menus native on each platform.
@@ -838,7 +839,7 @@ mount into an element, receive every session message, send through a host);
 `panes-config.ts` is the one place that names their implementations: since
 the app beta, the CodeMirror editor (`packages/editor`) and the MuPDF viewer
 (`packages/preview`); the placeholders are gone. The shell owns the
-session's life, saving, the side bar (files, outline, problems) and the status
+session's life, saving, the side bars (*Panels*, below) and the status
 bar. The side bar's files are a tree of folders, closed until opened (or
 until the active file is in one; the open ones are kept per project, §5e), each row with the icon Clew's explorer
 gives its name (`handover/file-icons.md`). Its entries can be renamed in
@@ -918,9 +919,10 @@ As built (app beta), what the shell joins up:
   system appearance (`ui.theme`, applied through the root's `data-theme` and
   `nativeTheme`) or a colour theme, About.
 - **The AI side bar** (docs/24): View → AI Side Bar (⌃⇧⌘I; Ctrl+Alt+Shift+I
-  elsewhere), a check item, off without a project. A column right of the
-  panes, made at its first opening, in which the user asks about the
-  document and a model edits it; opening it puts the cursor in its input.
+  elsewhere), a check item, off without a project. A panel of the side bars
+  (*Panels*), on the right at first and made at its first showing, in which
+  the user asks about the document and a model edits it; showing it puts the
+  cursor in its input.
 
 **Colour themes (2026-12-22).** A VS Code colour theme gives TeXforge's
 windows and source editor their colours; the typeset pages keep Paper and
@@ -977,6 +979,58 @@ Night.
   extension's several. The Marketplace's words are drawn as text. A theme
   store that cannot be loaded does not keep TeXforge from starting; the part
   says so. MCP mode loads none of this.
+
+**Panels (2026-12-23).** Six panels (files, outline, problems, search,
+notes, AI) stand in four places: the left or the right side bar, top or
+bottom. At first the first five are at the top of the left side bar and AI at
+the top of the right one, each row with its tabs.
+
+- **The model** (`shared/panels.ts`, pure; main and the window use it). In
+  `ui` of `settings.json`, the same in every window: `panelPlaces` (the place
+  of each panel, all six written each time, since `ui` is merged when saved);
+  the panel in front in each place, the left side bar's top one as
+  `sidebarTab`, so that an older version shows the same tab, the others as
+  `frontPanels`; `aiInFront` (AI covers the panel in front in its place, kept
+  apart so that the panel comes back when AI is switched off); `sidebar` and
+  `rightSidebar` (shown); `sidebarSplit` and `rightSidebarSplit` (the top
+  place's share of the height); `sidebarWidth` and `aiBarWidth` (the left and
+  the right side bar's width). A left side bar with AI in it is shown at
+  least 240 px wide, its saved width unchanged. An older version does not
+  know the new keys, says nothing of them and writes them back as they are.
+- **The frame** (`renderer/side-bars.ts`): two side bars, their places, edges
+  and dividers. The panels' elements are moved, never made again, and the
+  scroll places, the keyboard and a selection in a field are put back after a
+  move or once a hidden panel is seen again; a name being typed in the file
+  list is not taken as given by the move (`Sidebar.keeping`). `Sidebar` owns
+  what is in five of the panels, the AI dock puts its bar in the sixth.
+- **Moving.** A right click on a tab (a native menu, `main/panel-menu.ts`);
+  dragging a tab (pointer events, after 5 px; the four places are drawn as
+  targets; Esc or a release elsewhere changes nothing; not the browser's drag
+  and drop, which the editor takes for dropped files); View → Move Panel,
+  radio items and *Put All Panels Back*, the way with the keyboard and
+  VoiceOver. A move is said once in the status bar. The panel moved comes to
+  the front of its new place and that side bar opens; moving AI while it is
+  off switches it on.
+- **Showing.** Every command that shows a panel (View → Files, Outline,
+  Problems, Notes; Edit → Find in Project; the preview's *Show Problems*)
+  opens the side bar where the panel is and brings it to the front
+  (`showPanel`). View → AI Side Bar switches AI off if it is seen, else on and
+  to the front, and is checked while it is seen. View → Toggle Left Side Bar
+  (⌥⌘B) and Toggle Right Side Bar (⌥⇧⌘B; no key off a Mac, where
+  Ctrl+Alt+Shift+B is Insert → Cite from Bibliography…) are greyed for a side
+  bar without a panel.
+- **Sizes.** Each side bar's edge by the panes is dragged, moved by 10 px with
+  ← and →, and gives the usual width on a double click; never more than half
+  the window. The divider between two places likewise (↑ and ↓; a double
+  click gives half each); each place keeps 100 px, and in a lower side bar
+  the two share the height.
+- **Saving.** The window sends only the `ui` keys that changed, and keeps its
+  own `ui` while such a change is on its way to main; the store does not take
+  the file of an earlier write of its own for an edit by hand (`reload`).
+- Tests: `panels.test.ts`, `panels-menu.test.ts`; e2e `panels` (`npm run
+  e2e:panels`; with `TEXFORGE_PANEL_OLD_APP=<app folder of an earlier build>`
+  also that the earlier version starts with the settings written, and with
+  `TEXFORGE_PANEL_PICTURES=<folder>` pictures).
 
 ### 5a. Commands, keys, the Insert menu and the toolbar
 

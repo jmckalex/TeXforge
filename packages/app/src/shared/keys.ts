@@ -212,7 +212,7 @@ export const MENU_KEYS: readonly Reserved[] = ([
   ['Mod-f', 'Edit → Find in Source…', 'find-editor'], ['Mod-Alt-f', 'Edit → Find in Preview…', 'find-preview'],
   ['Alt-q', 'Edit → Rewrap Paragraph', 'rewrap-paragraph'], ['Shift-Alt-q', 'Edit → Rewrap File', 'rewrap-file'],
   ['Mod-z', 'Edit → Undo'], ['Mod-Shift-z', 'Edit → Redo'], ['Mod-x', 'Edit → Cut'], ['Mod-c', 'Edit → Copy'], ['Mod-v', 'Edit → Paste'],
-  ['Mod-a', 'Edit → Select All'], ['Mod-Alt-b', 'View → Toggle Side Bar', 'toggle-sidebar'], ['Mod-Shift-e', 'View → Files', 'show-files'],
+  ['Mod-a', 'Edit → Select All'], ['Mod-Alt-b', 'View → Toggle Left Side Bar', 'toggle-sidebar'], ['Mod-Shift-e', 'View → Files', 'show-files'],
   ['Mod-Shift-l', 'View → Outline', 'show-outline'], ['Mod-Shift-m', 'View → Problems', 'show-problems'], ['Mod-1', 'View → Focus Editor', 'focus-editor'],
   ['Mod-2', 'View → Focus Preview', 'focus-preview'], ['Mod-=', 'View → Zoom In', 'zoom-in'], ['Mod--', 'View → Zoom Out', 'zoom-out'],
   ['Mod-0', 'View → Actual Size', 'zoom-actual'], ['Mod-9', 'View → Fit Width', 'zoom-fit-width'], ['Mod-8', 'View → Fit Page', 'zoom-fit-page'],
@@ -224,6 +224,8 @@ export const MENU_KEYS: readonly Reserved[] = ([
   .concat([
     { key: 'Cmd-,', what: 'TeXforge → Settings…', holder: 'menu', platform: 'mac' },
     { key: 'Ctrl-,', what: 'Help → Settings…', holder: 'menu', platform: 'other' },
+    // on a Mac alone: elsewhere Ctrl-Alt-Shift-b is Insert → Cite from Bibliography…
+    { key: 'Alt-Cmd-Shift-b', what: 'View → Toggle Right Side Bar', holder: 'menu', platform: 'mac', id: 'toggle-right-sidebar' },
     { key: 'Ctrl-Cmd-Shift-i', what: 'View → AI Side Bar', holder: 'menu', platform: 'mac', id: 'toggle-ai-bar' },
     { key: 'Ctrl-Alt-Shift-i', what: 'View → AI Side Bar', holder: 'menu', platform: 'other', id: 'toggle-ai-bar' },
     { key: 'Ctrl-Cmd-f', what: 'View → Enter Full Screen', holder: 'menu', platform: 'mac' },

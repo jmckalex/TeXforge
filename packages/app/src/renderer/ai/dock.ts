@@ -1,15 +1,16 @@
 /**
- * The AI side bar's place in the window (docs/24-ai-side-bar.md): made at its first opening, right
- * of the column, with an edge that changes its width as the left side bar's does; and what it needs
- * of the window (the tools' host, what the model is told, the model in use), made from the few
- * things the shell hands over (shell.ts). A window that never opens it has no bar at all.
+ * The AI side bar's place in the window (docs/24-ai-side-bar.md): made at its first showing, in the
+ * AI panel of the side bars (side-bars.ts, which moves it from place to place and gives it its
+ * width); and what it needs of the window (the tools' host, what the model is told, the model in
+ * use), made from the few things the shell hands over (shell.ts). A window that never shows it has
+ * no bar at all.
  */
 
 import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { TexEditorPane } from '@texforge/editor';
 import type { EditorState } from '@codemirror/state';
 import type { AiBackendId, AiContext, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
-import { AI_BAR_WIDTH, type AiSettings, type FileEntry, type FileRead, type RendererSettings, type TexforgeApi } from '../../shared/api.ts';
+import type { AiSettings, FileEntry, FileRead, RendererSettings, TexforgeApi } from '../../shared/api.ts';
 import { h } from '../dom.ts';
 import { readContext } from './context.ts';
 import { AiSideBar, type AiSideBarDeps } from './side-bar.ts';
@@ -42,12 +43,10 @@ export interface AiWindow {
   api: TexforgeApi;
   /** The editor pane itself: its methods use `this`. */
   editor: AiEditor;
-  workspace: HTMLElement;
-  app: HTMLElement;
+  /** The AI panel of the side bars, where the bar goes (side-bars.ts). */
+  mount: HTMLElement;
   /** The settings in force now. */
   settings(): RendererSettings;
-  /** `ui` settings changed here: applied at once, and saved unless more of a drag is coming. */
-  setUi(patch: Partial<RendererSettings['ui']>, save: boolean): void;
   /** The model chosen here: in force at once, and saved. */
   setAi(patch: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel'>>): void;
   /** The project shown, or null. */
@@ -90,7 +89,6 @@ async function copyText(text: string): Promise<void> {
 export class AiDock {
   readonly #win: AiWindow;
   #bar: AiSideBar | null = null;
-  #edge: HTMLElement | null = null;
 
   constructor(win: AiWindow) {
     this.#win = win;
@@ -98,18 +96,22 @@ export class AiDock {
 
   /** Shown when the settings say so and a project is open: made at its first showing. */
   layout(): void {
-    const ui = this.#win.settings().ui;
-    const open = ui.aiBar && this.#win.project() !== null;
-    if (open && !this.#bar) this.#make();
-    if (!this.#bar || !this.#edge) return;
-    this.#bar.element.hidden = !open;
-    this.#edge.hidden = !open;
-    this.#bar.element.style.flexBasis = `${ui.aiBarWidth ?? AI_BAR_WIDTH.default}px`;
+    const open = this.#win.settings().ui.aiBar && this.#win.project() !== null;
+    if (open && !this.#bar) {
+      this.#bar = new AiSideBar(this.#deps());
+      this.#win.mount.append(this.#bar.element);
+    }
+    if (this.#bar) this.#bar.element.hidden = !open;
   }
 
   /** The cursor in the input, as when the bar is opened. */
   focus(): void {
     this.#bar?.focusInput();
+  }
+
+  /** The bar is moved or no longer seen: its model menu closes. */
+  closeMenu(): void {
+    this.#bar?.closeMenu();
   }
 
   /** Whether the keyboard is in the bar. */
@@ -130,49 +132,6 @@ export class AiDock {
   /** Another project is open in the window. */
   projectChanged(): void {
     this.#bar?.projectChanged();
-  }
-
-  #make(): void {
-    this.#bar = new AiSideBar(this.#deps());
-    this.#edge = h('div', { class: 'sidebar-edge ai-edge', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'AI side bar width', tabindex: 0, 'data-testid': 'ai-edge' });
-    this.#win.workspace.append(this.#edge, this.#bar.element);
-    this.#wireEdge(this.#edge, this.#bar.element);
-  }
-
-  /** As the left side bar's edge (shell.ts), with the bar on its right: ← makes it wider. */
-  #wireEdge(edge: HTMLElement, bar: HTMLElement): void {
-    const { workspace, app } = this.#win;
-    const clamp = (w: number): number => {
-      // never more than half the window, so that the panes keep their room
-      const most = Math.max(AI_BAR_WIDTH.min, Math.min(AI_BAR_WIDTH.max, workspace.clientWidth / 2));
-      return Math.round(Math.min(most, Math.max(AI_BAR_WIDTH.min, w)));
-    };
-    const set = (w: number, save: boolean): void => this.#win.setUi({ aiBarWidth: clamp(w) }, save);
-    let dragging = false;
-    edge.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0) return;
-      dragging = true;
-      edge.setPointerCapture(ev.pointerId);
-      app.classList.add('resizing');
-    });
-    edge.addEventListener('pointermove', (ev) => {
-      if (dragging) set(bar.getBoundingClientRect().right - ev.clientX, false);
-    });
-    const end = (): void => {
-      if (!dragging) return;
-      dragging = false;
-      app.classList.remove('resizing');
-      this.#win.setUi({}, true);
-    };
-    edge.addEventListener('pointerup', end);
-    edge.addEventListener('pointercancel', end);
-    edge.addEventListener('dblclick', () => set(AI_BAR_WIDTH.default, true));
-    edge.addEventListener('keydown', (ev) => {
-      const step = ev.key === 'ArrowLeft' ? 10 : ev.key === 'ArrowRight' ? -10 : 0;
-      if (!step) return;
-      ev.preventDefault();
-      set(bar.getBoundingClientRect().width + step, true);
-    });
   }
 
   // -------------------------------------------------------------- what the bar asks the window

@@ -1,26 +1,18 @@
-/* The AI side bar on the right of the window (side-bar.ts; docs/24-ai-side-bar.md), in the look of
-   the side bar on the left (styles.css). Its colours are styles.css's, so View → Appearance and VS
-   Code's colour themes apply; text written straight on --bg-side takes --text-side, a theme's text
-   that reads best there. */
+/* The AI side bar, the AI panel of a side bar (side-bar.ts; docs/24-ai-side-bar.md), in the look of
+   the side bars (styles.css). Its colours are styles.css's, so View → Appearance and VS Code's
+   colour themes apply; text written straight on --bg-side takes --text-side, a theme's text that
+   reads best there. */
 
 .ai-side-bar {
-  /* the width (240 to 700 px) is the window's to set; never more than half the window, and it
-     gives way to the panes first in a narrow one */
-  flex: 0 1 340px;
-  max-width: 50%;
-  min-width: 240px;
+  /* the width and the place are its side bar's (side-bars.ts) */
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   position: relative;
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
   color: var(--text-side, var(--fg-side, var(--fg)));
-  border-left: 1px solid var(--line);
-}
-
-/* the panes keep some room beside it */
-.workspace:has(> .ai-side-bar:not([hidden])) > .column {
-  min-width: 320px;
 }
 
 /* read by VoiceOver, not seen, and not copied with a selection */

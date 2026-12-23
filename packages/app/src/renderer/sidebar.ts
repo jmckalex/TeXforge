@@ -1,4 +1,4 @@
-/** The side bar (docs/11 §5): the project's files, the outline, the problems list, and the project tools' Search and Notes panels. */
+/** The side bars' panels but the AI's (docs/11 §5): the project's files, the outline, the problems list, and the project tools' Search and Notes panels. side-bars.ts places them. */
 
 import type { Diagnostic, FileId, Structure } from '@texforge/protocol';
 import type { FileEntry, FileOpResult, FileTarget, SidebarTab } from '../shared/api.ts';
@@ -28,7 +28,6 @@ export interface SidebarActions {
   problem(d: Diagnostic): void;
   /** The line a diagnostic is at now (its line mapped through the edits made since), for display. */
   lineOf?(d: Diagnostic): number | undefined;
-  tabChanged(tab: SidebarTab): void;
   /** More for a problem's row (extras.ts: Show in Log, the context, TeX's help, what to try). */
   problemExtra?(d: Diagnostic): HTMLElement | null;
   /** A folder of the file list was opened or closed (the window's view is kept: session-view.ts). */
@@ -47,11 +46,9 @@ interface Renaming {
 }
 
 export class Sidebar {
-  readonly element: HTMLElement;
   readonly #actions: SidebarActions;
   readonly #tabs = new Map<SidebarTab, HTMLButtonElement>();
   readonly #panels = new Map<SidebarTab, HTMLElement>();
-  #tab: SidebarTab = 'files';
   #main: FileId | null = null;
   #active: FileId | null = null;
   #files: FileEntry[] = [];
@@ -82,8 +79,6 @@ export class Sidebar {
   constructor(actions: SidebarActions) {
     this.#actions = actions;
     this.#dark.addEventListener('change', () => this.#renderFiles());
-    const tabBar = h('div', { class: 'sb-tabs', role: 'tablist' });
-    const body = h('div', { class: 'sb-body' });
     for (const [tab, label] of [
       ['files', 'Files'],
       ['outline', 'Outline'],
@@ -93,32 +88,30 @@ export class Sidebar {
       // and the Notes panel this one (renderer/project-tools/notes-panel.ts)
       ['notes', 'Notes'],
     ] as const) {
-      const button = h('button', { class: 'sb-tab', role: 'tab', 'data-testid': `sidebar-tab-${tab}`, onclick: () => this.select(tab, true) }, label);
-      this.#tabs.set(tab, button);
-      tabBar.append(button);
-      const panel = h('div', { class: 'sb-panel', role: 'tabpanel', 'data-testid': `sidebar-${tab}` });
-      this.#panels.set(tab, panel);
-      body.append(panel);
+      this.#tabs.set(tab, h('button', { class: 'sb-tab', role: 'tab', 'data-testid': `sidebar-tab-${tab}` }, label));
+      this.#panels.set(tab, h('div', { class: 'sb-panel', role: 'tabpanel', 'aria-label': label, 'data-testid': `sidebar-${tab}` }));
     }
     this.#texOutline = h('div', { class: 'sb-outline-tex' });
     this.#bibOutline = new BibOutlineView((row) => this.#actions.bibEntry?.(row));
     this.#bibOutline.element.hidden = true;
     this.#panels.get('outline')!.append(this.#texOutline, this.#bibOutline.element);
-    this.element = h('aside', { class: 'sidebar', 'data-testid': 'sidebar' }, tabBar, body);
-    this.select('files', false);
     this.#renderProblems();
     this.#wireFiles(this.#panels.get('files')!);
   }
 
-  select(tab: SidebarTab, byUser: boolean): void {
-    this.#tab = tab;
-    for (const [t, b] of this.#tabs) b.setAttribute('aria-selected', String(t === tab));
-    for (const [t, p] of this.#panels) p.hidden = t !== tab;
-    if (byUser) this.#actions.tabChanged(tab);
+  /** A tab and its panel: the side bars (side-bars.ts) place them and say which is in front. */
+  parts(tab: SidebarTab): { tab: HTMLButtonElement; panel: HTMLElement } {
+    return { tab: this.#tabs.get(tab)!, panel: this.#panels.get(tab)! };
   }
 
-  get tab(): SidebarTab {
-    return this.#tab;
+  /** Run `change`, which moves or hides panels: a name being typed is not left by it. */
+  keeping(change: () => void): void {
+    this.#drawing = true;
+    try {
+      change();
+    } finally {
+      this.#drawing = false;
+    }
   }
 
   /** The document the window typesets, marked in the list (it changes with the tab shown). */
@@ -218,7 +211,8 @@ export class Sidebar {
     if (!row) return;
     row.classList.add('current');
     row.setAttribute('aria-current', 'true');
-    if (this.#tab === 'outline') row.scrollIntoView({ block: 'nearest' });
+    // only while the Outline is seen
+    if (this.#panels.get('outline')!.checkVisibility()) row.scrollIntoView({ block: 'nearest' });
   }
 
   get currentOutline(): number {

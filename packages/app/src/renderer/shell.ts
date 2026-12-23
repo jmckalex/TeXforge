@@ -14,7 +14,6 @@
 import type { ClientMessage, Definition, Diagnostic, FileChange, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
 import {
   packageFileOf,
-  SIDEBAR_WIDTH,
   type AiSettings,
   type CoreState,
   type EditorMenuTarget,
@@ -55,6 +54,8 @@ import { ShellExtras } from './extras.ts';
 import { firstError, PreviewProgress } from './preview-progress.ts';
 import { GRAPHICS_DRAWN_BY, graphicsFileKind } from '../shared/graphics.ts';
 import { Sidebar } from './sidebar.ts';
+import { SideBars } from './side-bars.ts';
+import { panelSeen, toggleAi, type PanelId, type Place } from '../shared/panels.ts';
 import { sectionAbove } from './ai/context.ts';
 import { AiDock, type AiEditor } from './ai/dock.ts';
 import { StatusBar } from './statusbar.ts';
@@ -128,9 +129,9 @@ export class Shell {
   #previewEl!: HTMLElement;
   #welcome!: HTMLElement;
   #sidebar!: Sidebar;
-  /** The side bar's right edge, dragged to change its width (`ui.sidebarWidth`). */
-  #sidebarEdge!: HTMLElement;
-  /** The AI side bar on the right (ai/dock.ts, docs/24), and the project's APA 7th switch (kept with the view). */
+  /** The two side bars, where the panels are (side-bars.ts). */
+  #sides!: SideBars;
+  /** The AI side bar's panel (ai/dock.ts, docs/24), and the project's APA 7th switch (kept with the view). */
   #ai: AiDock | null = null;
   #apa7 = false;
   #status!: StatusBar;
@@ -154,6 +155,10 @@ export class Shell {
   /** File → Open TeX Installation File…'s field (tex-file-picker.ts). */
   #texFilePicker: TexFilePicker | null = null;
   #settingsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** This window's saves of `ui` still on their way to main (#setUi). */
+  #uiWrites = 0;
+  /** `ui` changed here and not yet saved: a side bar's edge or divider being dragged. */
+  #uiUnsaved: Partial<RendererSettings['ui']> = {};
   #nextId = FIRST_SHELL_ID;
   #exports = new Map<number, { to: string; started: number }>();
   /** The session's diagnostics, and what is shown of them while a run is in progress (held-diagnostics.ts). */
@@ -345,14 +350,12 @@ export class Shell {
       bibEntry: (row) => void this.#reveal(this.#bibFile ?? '', row.line, row.column),
       problem: (d) => void this.#problemChosen(d),
       lineOf: (d) => (d.file && d.line !== undefined ? this.#editor.lineNow(d.file, d.line, d.version) : d.line),
-      tabChanged: (tab) => this.#saveSettings({ ui: { ...this.#settings.ui, sidebarTab: tab } }),
       problemExtra: (d) => this.#extras?.problemExtra(d) ?? null,
       fileMenu: (t) => void this.#fileMenu(t),
       rename: (path, name) => this.#renameEntry(path, name),
       trash: (t) => void this.#trashEntry(t.path),
       foldersChanged: () => this.#viewKeeper.changed(),
     });
-    this.#sidebar.select(this.#settings.ui.sidebarTab, false);
     this.#status = new StatusBar();
     this.#notices = new Notices();
     this.#presenter = new StatusPresenter((w) => this.#showWords(w));
@@ -373,13 +376,26 @@ export class Shell {
     // only it is open: main/updates.ts), which stay when a project opens in the window
     this.#welcome = h('div', { class: 'welcome', 'data-testid': 'welcome', hidden: true });
     this.#column = h('div', { class: 'column' }, this.#notices.element, this.#panes, this.#welcome);
-    this.#sidebarEdge = h('div', { class: 'sidebar-edge', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Side bar width', tabindex: 0, 'data-testid': 'sidebar-edge' });
-    this.#workspace = h('div', { class: 'workspace' }, this.#sidebar.element, this.#sidebarEdge, this.#column);
+    this.#workspace = h('div', { class: 'workspace' }, this.#column);
     this.#app = h('div', { class: 'app', 'data-testid': 'app' }, this.#workspace, this.#status.element);
+    this.#sides = new SideBars(
+      {
+        workspace: this.#workspace,
+        app: this.#app,
+        ui: () => this.#settings.ui,
+        setUi: (patch, save) => this.#setUi(patch, save),
+        hasProject: () => this.#project !== null,
+        parts: (tab) => this.#sidebar.parts(tab),
+        keeping: (change) => this.#sidebar.keeping(change),
+        aiMoved: () => this.#ai?.closeMenu(),
+        menu: (target) => this.#api.window.panelMenu(target).catch(() => null),
+        say: (words) => this.#status.flash(words),
+      },
+      this.#column,
+    );
     root.append(this.#app);
     this.#applyLayout();
     this.#wireSplitter(splitter);
-    this.#wireSidebarEdge(this.#sidebarEdge);
 
     this.#editor = this.#factories.editor({
       send: (m) => {
@@ -481,14 +497,8 @@ export class Shell {
     return new AiDock({
       api: this.#api,
       editor: this.#editor as EditorPane & AiEditor,
-      workspace: this.#workspace,
-      app: this.#app,
+      mount: this.#sides.aiPanel,
       settings: () => this.#settings,
-      setUi: (patch, save) => {
-        this.#settings.ui = { ...this.#settings.ui, ...patch };
-        this.#applyLayout();
-        if (save) this.#saveSettings({ ui: this.#settings.ui });
-      },
       setAi: (patch) => this.#chooseModel(patch),
       project: () => this.#project,
       files: () => this.#listing,
@@ -512,24 +522,39 @@ export class Shell {
     void this.#api.settings.set({ ai, ...(this.#settingsTimer ? { ui: this.#settings.ui } : {}) });
   }
 
-  /** View → AI Side Bar: on opening, the cursor goes to its input. */
+  /** View → AI Side Bar: switched on and shown, the cursor in its input; or off, when it is in front. */
   #toggleAiBar(): void {
     if (!this.#project) return;
-    const open = !this.#settings.ui.aiBar;
     const inside = this.#ai?.hasFocus ?? false;
-    // saved at once: a change of another setting that main sends before a delayed save would undo it
-    this.#settings.ui = { ...this.#settings.ui, aiBar: open };
-    void this.#api.settings.set({ ui: this.#settings.ui });
-    this.#applyLayout();
-    if (open) this.#ai?.focus();
+    this.#setUi(toggleAi(this.#settings.ui), true);
+    if (panelSeen(this.#settings.ui, 'ai')) this.#ai?.focus();
     else if (inside) this.#editor.focus();
+  }
+
+  /**
+   * A change of `ui` made in the window: applied at once, and saved unless more of a drag is coming.
+   * Only what changed is sent, so that a change made elsewhere is not undone. (Saved at once: what
+   * main sends before a delayed save would undo it.)
+   */
+  #setUi(patch: Partial<RendererSettings['ui']>, save: boolean): void {
+    this.#settings.ui = { ...this.#settings.ui, ...patch };
+    this.#uiUnsaved = { ...this.#uiUnsaved, ...patch };
+    this.#applyLayout();
+    const changed = this.#uiUnsaved;
+    if (!save || Object.keys(changed).length === 0) return;
+    this.#uiUnsaved = {};
+    this.#uiWrites++;
+    const done = (s?: RendererSettings): void => {
+      if (--this.#uiWrites > 0 || !s) return;
+      this.#settings = { ...this.#settings, ui: s.ui };
+      this.#applyLayout();
+    };
+    void this.#api.settings.set({ ui: changed }).then(done, () => done());
   }
 
   #applyLayout(): void {
     const ui = this.#settings.ui;
-    this.#sidebar.element.hidden = !ui.sidebar || this.#project === null;
-    this.#sidebarEdge.hidden = this.#sidebar.element.hidden;
-    this.#sidebar.element.style.flexBasis = `${ui.sidebarWidth ?? SIDEBAR_WIDTH.default}px`;
+    this.#sides.layout();
     this.#ai?.layout();
     this.#panes.classList.toggle('swapped', ui.swapped);
     this.#editorEl.style.flexBasis = `${(ui.split * 100).toFixed(2)}%`;
@@ -545,7 +570,8 @@ export class Shell {
   /** Settings apply at once (docs/11 §4): at start, from another window, or settings.json edited by hand. */
   #applySettings(s: RendererSettings): void {
     const before = this.#settings;
-    this.#settings = s;
+    // (while a change of `ui` is on its way to main, what main sends may be older than it)
+    this.#settings = this.#uiWrites > 0 ? { ...s, ui: before.ui } : s;
     this.#extras?.applySettings(s);
     this.#editor.setFontSize(s.editor.fontSize);
     this.#editor.setFontFamily(s.editor.fontFamily);
@@ -565,7 +591,6 @@ export class Shell {
       this.#autosaveTimer = null;
       if (s.editor.autosave === 'delay' && this.#dirty) this.#scheduleAutosave();
     }
-    this.#sidebar.select(s.ui.sidebarTab, false);
     this.#applyLayout();
     this.#ai?.settingsChanged();
     this.#showWrap();
@@ -652,45 +677,6 @@ export class Shell {
     });
   }
 
-  /** The side bar's edge: drag it, or the arrow keys when it has the focus; a double click gives the default width back. */
-  #wireSidebarEdge(edge: HTMLElement): void {
-    const clamp = (w: number): number => {
-      // never more than half the window, so that the panes keep their room
-      const most = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, this.#workspace.clientWidth / 2));
-      return Math.round(Math.min(most, Math.max(SIDEBAR_WIDTH.min, w)));
-    };
-    const set = (w: number, save: boolean): void => {
-      this.#settings.ui = { ...this.#settings.ui, sidebarWidth: clamp(w) };
-      this.#applyLayout();
-      if (save) this.#saveSettings({ ui: this.#settings.ui });
-    };
-    let dragging = false;
-    edge.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0) return;
-      dragging = true;
-      edge.setPointerCapture(ev.pointerId);
-      this.#app.classList.add('resizing');
-    });
-    edge.addEventListener('pointermove', (ev) => {
-      if (dragging) set(ev.clientX - this.#sidebar.element.getBoundingClientRect().left, false);
-    });
-    const end = (): void => {
-      if (!dragging) return;
-      dragging = false;
-      this.#app.classList.remove('resizing');
-      this.#saveSettings({ ui: this.#settings.ui });
-    };
-    edge.addEventListener('pointerup', end);
-    edge.addEventListener('pointercancel', end);
-    edge.addEventListener('dblclick', () => set(SIDEBAR_WIDTH.default, true));
-    edge.addEventListener('keydown', (ev) => {
-      const step = ev.key === 'ArrowLeft' ? -10 : ev.key === 'ArrowRight' ? 10 : 0;
-      if (!step) return;
-      ev.preventDefault();
-      set(this.#sidebar.element.getBoundingClientRect().width + step, true);
-    });
-  }
-
   #saveSettings(patch: Partial<RendererSettings>): void {
     this.#settings = { ...this.#settings, ...patch };
     if (this.#settingsTimer) clearTimeout(this.#settingsTimer);
@@ -703,8 +689,7 @@ export class Shell {
   async #showWelcome(): Promise<void> {
     // only the notices and the welcome show in the column (styles.css), not the panes nor the Log
     this.#column.classList.add('welcoming');
-    this.#sidebar.element.hidden = true;
-    this.#sidebarEdge.hidden = true;
+    this.#sides.hide();
     this.#ai?.layout();
     this.#welcome.hidden = false;
     clear(this.#welcome);
@@ -2221,8 +2206,10 @@ export class Shell {
         this.#status.set('message', 'typesetting from scratch');
         break;
       case 'toggle-sidebar':
-        this.#saveSettings({ ui: { ...this.#settings.ui, sidebar: !this.#settings.ui.sidebar } });
-        this.#applyLayout();
+        this.#sides.toggle('left');
+        break;
+      case 'toggle-right-sidebar':
+        this.#sides.toggle('right');
         break;
       case 'toggle-ai-bar':
         this.#toggleAiBar();
@@ -2233,13 +2220,12 @@ export class Shell {
         break;
       case 'show-files':
       case 'show-outline':
-      case 'show-problems': {
-        const tab = cmd === 'show-files' ? 'files' : cmd === 'show-outline' ? 'outline' : 'problems';
-        if (!this.#settings.ui.sidebar) this.#saveSettings({ ui: { ...this.#settings.ui, sidebar: true } });
-        this.#sidebar.select(tab, true);
-        this.#applyLayout();
+      case 'show-problems':
+        this.#sides.show(cmd === 'show-files' ? 'files' : cmd === 'show-outline' ? 'outline' : 'problems');
         break;
-      }
+      case 'panels-back':
+        this.#sides.putBack();
+        break;
       case 'focus-editor':
         this.#editor.focus();
         break;
@@ -2278,6 +2264,12 @@ export class Shell {
       case 'go-forward':
         this.#preview.command(cmd);
         break;
+      default:
+        // View → Move Panel (`move-panel:<panel>:<place>`)
+        if (cmd.startsWith('move-panel:')) {
+          const [, panel, place] = cmd.split(':') as [string, PanelId, Place];
+          this.#sides.move(panel, place);
+        }
     }
   }
 }

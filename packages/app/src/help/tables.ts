@@ -128,7 +128,9 @@ function defaultCell(path: string): string {
   const v = valueAt(defaultUserSettings(), path);
   if (v === undefined) return '<span class="none">—</span>';
   if (path === 'editor.spellcheck') return '<code>true</code> on a Mac, <code>false</code> elsewhere';
-  return `<code>${escapeHtml(JSON.stringify(v))}</code>`;
+  // an object with spaces after its commas, so that it wraps in its column
+  const json = typeof v === 'object' ? JSON.stringify(v).replaceAll(',', ', ') : JSON.stringify(v);
+  return `<code>${escapeHtml(json)}</code>`;
 }
 
 /** The settings reference (settings.json). */
