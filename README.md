@@ -9,14 +9,14 @@ compiled to WebAssembly and run incrementally: after each keystroke the
 engine is rewound to a checkpoint just before the changed line and run
 forward again, so what is shown is exactly what a clean build would show.
 
-**Status:** 0.8.1. Built and tested on macOS (Apple silicon), with pdfLaTeX,
+**Status:** 0.8.2. Built and tested on macOS (Apple silicon), with pdfLaTeX,
 LuaLaTeX, XeLaTeX, LaTeX through dvips, plain TeX and plain LuaTeX, and
 ConTeXt, all typeset live as you type; MetaPost, Metafont and PostScript
 files are edited with a live preview. An editor for TikZ pictures (with
 pgfplots plots and commutative diagrams) and a table editor are in the
 source but switched off in this release (`packages/app/src/shared/features.ts`).
 Signed and notarised disk images are attached to the GitHub release,
-<https://github.com/jmckalex/TeXforge/releases/tag/v0.8.1>. The project's
+<https://github.com/jmckalex/TeXforge/releases/tag/v0.8.2>. The project's
 page, with a film of it at work and the documentation, is
 <https://jmckalex.org/software/TeXforge/>.
 

@@ -1023,6 +1023,26 @@ test('XeLaTeX and XeTeX: chosen by the preamble or the program line, named in th
   await closeWindow('xe');
 });
 
+test('click to source in a folder and a file with accented names', async () => {
+  // SyncTeX's Input names are UTF-8: read as Latin-1, an accent in the folder or the file name
+  // matched nothing, and a click on the page went nowhere
+  const dir = path.join(tmp, 'Investigación');
+  await mkdir(dir);
+  const name = 'Capítulo señal.tex';
+  const body = '\\documentclass{article}\n\\begin{document}\nX\n\nAcuteword begins a paragraph of made-up text near the top of the page.\n\n\\vspace*{12cm}\n\nTildeword begins another paragraph far below the first.\n\\end{document}\n';
+  await writeFile(path.join(dir, name), body);
+  const w = await openInNewWindow(dir);
+  await waitUntil('the file in the editor', async () => (await probe(w, (ed) => ed.file()).catch(() => null)) === name, 30_000);
+  await settled(w, 'accented names', -1, 120_000);
+  for (const word of ['Acuteword', 'Tildeword']) {
+    await probe(w, (ed) => ed.select(0));
+    const id = await viewer(w, (v, x: string) => v.controller.locate(0, x), word);
+    assert.ok(id !== null, `${word} found on page 1`);
+    await waitUntil(`${word}: its line revealed`, async () => (await probe(w, (ed) => ed.file())) === name && (await probe(w, (ed) => ed.line())) === lineOf(body, word), 10_000);
+  }
+  await closeWindow('Investigación');
+});
+
 test('PSTricks: the latex route chosen by the preamble, named in the tooltip; its pages typeset to DVI and made into PDF', async () => {
   const ps = path.join(tmp, 'pstricks');
   await mkdir(ps);

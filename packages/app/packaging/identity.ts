@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 export const PRODUCT_NAME = 'TeXforge';
 /** The owner's convention (Clew is org.jmckalex.clew). */
 export const APP_ID = 'org.jmckalex.texforge';
-export const RELEASE_VERSION = '0.8.1';
+export const RELEASE_VERSION = '0.8.2';
 export const CATEGORY = 'public.app-category.productivity';
 export const LICENCE = 'AGPL-3.0-or-later';
 export const AUTHOR = 'J. McKenzie Alexander';
