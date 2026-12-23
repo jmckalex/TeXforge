@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { LineReader } from '../../mcp/jsonrpc.ts';
-import type { AiModel, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiLimit, AiModel, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { isWithin } from '../paths.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
@@ -64,7 +64,13 @@ const NOT_ANSWERING: AiToolResult = { ok: false, text: 'No answer is running, so
 
 const stopped = (): AiError => new AiError('Stopped.');
 const signedOut = (): AiError => new AiError('Claude Code is signed out.', 'claude auth login');
-const billed = (): AiError => new AiError('Claude Code is signed in for API use, which is billed separately. The side bar works only with a Claude plan, so sign in with that.', 'claude auth login');
+const noPlan = (): AiError =>
+  new AiError(
+    'Claude Code is not signed in with a Claude plan. Any other sign-in is billed as API use, which the side bar refuses. Sign in with your plan. If this message stays, remove the API key, key helper or profile that is set up for Claude Code.',
+    'claude auth login',
+  );
+const usageCredits = (): AiError =>
+  new AiError("Your plan's limit is used up, and Claude Code went on with usage credits, which are billed separately. The answer was stopped. To rule this out, turn usage credits off in your Claude account.");
 const asAiError = (e: unknown): AiError => (e instanceof AiError ? e : new AiError(`Claude Code could not be run: ${(e as Error).message}`));
 
 /** The process ended before it said anything about a message. */
@@ -153,23 +159,24 @@ function listedOptions(help: string): Set<string> {
 }
 
 /**
- * How `auth status` says the program is signed in: not at all, for a use billed as API use, or with
- * a Claude plan ('claude.ai', or 'oauth_token' for a token of `claude setup-token`). A field that
- * is missing speaks against nothing.
+ * How `auth status` says the program is signed in. A Claude plan is all that is accepted, and only
+ * where it is known to be one: 'claude.ai', or 'oauth_token' with the token of `claude setup-token`
+ * in the environment the program is started with; no key and no other provider beside it. Every
+ * other sign-in is 'other' (a Console profile is 'oauth_token' too); null if the answer does not
+ * say whether the program is signed in.
  */
-function signIn(status: string): 'out' | 'billed' | 'plan' {
+function signIn(status: string, env: NodeJS.ProcessEnv): 'out' | 'plan' | 'other' | null {
   let s: { loggedIn?: unknown; authMethod?: unknown; apiKeySource?: unknown; apiProvider?: unknown } | null;
   try {
     s = JSON.parse(status);
   } catch {
-    return 'out';
+    return null;
   }
-  if (s?.loggedIn !== true) return 'out';
-  const paid =
-    ['api_key', 'api_key_helper', 'third_party'].includes(s.authMethod as string) ||
-    (s.apiKeySource !== undefined && s.apiKeySource !== 'none') ||
-    (s.apiProvider !== undefined && s.apiProvider !== 'firstParty');
-  return paid ? 'billed' : 'plan';
+  if (s?.loggedIn === false) return 'out';
+  if (s?.loggedIn !== true) return null;
+  const way = s.authMethod === 'claude.ai' || (s.authMethod === 'oauth_token' && !!env.CLAUDE_CODE_OAUTH_TOKEN);
+  const unsaid = (v: unknown, plan: string): boolean => v === undefined || v === null || v === plan;
+  return way && unsaid(s.apiKeySource, 'none') && unsaid(s.apiProvider, 'firstParty') ? 'plan' : 'other';
 }
 
 // ---------------------------------------------------------------------------- a process
@@ -189,21 +196,24 @@ class Session {
   readonly #child: ChildProcessWithoutNullStreams;
   readonly #live: LiveMcp;
   readonly #model: string;
+  /** The program it was started from, as findClaude gave it. */
+  readonly #program: string;
   /** The answer being written, or the stop being waited for. */
   listener: Listener | null = null;
   /** Settles when an interrupted answer is over. */
   stopping: Promise<void> | undefined;
   /** Whether it was told a style, which it would keep to. */
   styled = false;
-  /** It was told to end: no further message goes to it. */
+  /** It was told to stop or to end: no further message goes to it. */
   #spent = false;
   #errors: Buffer = Buffer.alloc(0);
   #failure = '';
 
-  constructor(child: ChildProcessWithoutNullStreams, live: LiveMcp, model: string) {
+  constructor(child: ChildProcessWithoutNullStreams, live: LiveMcp, model: string, program: string) {
     this.#child = child;
     this.#live = live;
     this.#model = model;
+    this.#program = program;
     const reader = new LineReader(
       (line) => this.listener?.line(line),
       () => this.listener?.oversize(),
@@ -241,17 +251,22 @@ class Session {
     return !this.#failure && this.#child.exitCode === null && this.#child.signalCode === null;
   }
 
-  /** Whether the next message can go to this process. */
-  takes(model: string): boolean {
-    return !this.#spent && this.#running && this.#model === model && this.connected;
+  /** Whether the next message can go to this process: the same model, and the same program. */
+  takes(model: string, program: string): boolean {
+    return !this.#spent && this.#running && this.#model === model && this.#program === program && this.connected;
   }
 
   write(text: string): void {
     this.#child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null })}\n`);
   }
 
-  /** Stops the answer: SIGINT; without a result line SIGTERM after 2 seconds, and SIGKILL 5 seconds later. */
-  interrupt(): void {
+  /**
+   * Stops the answer: SIGINT; without a result line SIGTERM after 2 seconds, and SIGKILL 5 seconds
+   * later. Claude Code ends soon after an interrupted answer, so no further message goes to it.
+   * `limit` is told what it still says about the plan's limits.
+   */
+  interrupt(limit: (limit: AiLimit | null) => void): void {
+    this.#spent = true;
     this.stopping = new Promise<void>((done) => {
       const over = (): void => {
         clearTimeout(timer);
@@ -265,8 +280,11 @@ class Session {
       }, INTERRUPT_MS);
       this.listener = {
         line: (line) => {
-          const { kind } = readClaudeLine(line);
-          if (kind === 'end' || kind === 'failed') over();
+          const read = readClaudeLine(line);
+          if (read.kind === 'limit') {
+            limit(read.limit);
+            if (read.credits) this.#terminate();
+          } else if (read.kind === 'end' || read.kind === 'failed') over();
         },
         oversize: () => undefined,
         tool: async () => NOT_ANSWERING,
@@ -325,7 +343,7 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
     };
     const abort = (): void => {
       settle();
-      session.interrupt();
+      session.interrupt((limit) => turn.onLimit?.(limit));
       reject(stopped());
     };
     session.listener = {
@@ -343,8 +361,13 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
             settle();
             resolve('done');
           } else if (read.kind === 'failed') fail(read.signedOut ? signedOut() : new AiError(read.message), read.signedOut);
+          else if (read.kind === 'limit') {
+            turn.onLimit?.(read.limit);
+            // usage credits are billed: the process goes at once (docs/24 §5)
+            if (read.credits) fail(usageCredits(), true);
+          }
           // the first line names a key that would pay, though auth status named a plan
-          else if (paidByKey(line)) fail(billed(), true);
+          else if (paidByKey(line)) fail(noPlan(), true);
           // the first line says whether the tools' server could be started, and a call of a tool needs it
           else if (serverFailed(line, 'texforge') || (callsServer(line, 'texforge') && !session.connected)) fail(new AiError("Claude Code could not start TeXforge's tools."), true);
         } catch (e) {
@@ -469,11 +492,13 @@ export function createClaudeBackend(o: {
     return { program, childEnv };
   }
 
-  /** Throws unless the program is signed in with a Claude plan; nothing has been sent to it yet. */
+  /** Throws unless the program is signed in with a Claude plan; nothing is sent before that. */
   async function checkSignIn(program: string, childEnv: NodeJS.ProcessEnv): Promise<void> {
-    const how = signIn((await ask(program, ['auth', 'status'], childEnv)).out);
+    const { code, out, errors } = await ask(program, ['auth', 'status'], childEnv);
+    const how = signIn(out, childEnv);
     if (how === 'out') throw signedOut();
-    if (how === 'billed') throw billed();
+    if (how === 'other') throw noPlan();
+    if (how === null) throw new AiError(`Claude Code could not be run: claude auth status ended with exit code ${code}.${said(errors)}`);
   }
 
   async function state(): Promise<AiState> {
@@ -488,11 +513,7 @@ export function createClaudeBackend(o: {
   }
 
   /** A new process with the socket of its tools; if `stop` comes meanwhile, nothing is left of either. */
-  async function open(model: string, stop: AbortSignal): Promise<Session> {
-    const { program, childEnv } = await prepare();
-    if (stop.aborted) throw stopped();
-    await checkSignIn(program, childEnv); // once for each process, not for each message
-    if (stop.aborted) throw stopped();
+  async function open({ program, childEnv }: { program: string; childEnv: NodeJS.ProcessEnv }, model: string, stop: AbortSignal): Promise<Session> {
     let session: Session | null = null;
     const live = await openLiveMcp({
       version: o.version,
@@ -505,12 +526,18 @@ export function createClaudeBackend(o: {
       if (stop.aborted) throw stopped();
       const server = { ...o.link(live.socket), alwaysLoad: true }; // the first turn waits until the tools are there
       const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, model });
-      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...childEnv, ...WITHOUT_INSTRUCTIONS } })), live, model);
+      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...childEnv, ...WITHOUT_INSTRUCTIONS } })), live, model, program);
       return session;
     } catch (e) {
       live.close();
       throw e;
     }
+  }
+
+  /** Ends the process of a conversation. */
+  function endSession(c: Conversation): void {
+    c.session?.end();
+    c.session = null;
   }
 
   /** The answer to a turn, from the conversation's process or a new one. */
@@ -519,13 +546,21 @@ export function createClaudeBackend(o: {
     for (let again = false; ; again = true) {
       await c.session?.stopping;
       if (stop.aborted) throw stopped();
-      // another model than it was started with, or a style that is off now: a new one
-      if (c.session && (!c.session.takes(model) || (c.session.styled && turn.style === null))) {
-        c.session.end();
-        c.session = null;
+      const ready = await prepare();
+      if (stop.aborted) throw stopped();
+      try {
+        // before every message: a sign-in can change while a process runs for hours
+        await checkSignIn(ready.program, ready.childEnv);
+      } catch (e) {
+        if (!stop.aborted) endSession(c);
+        throw e;
       }
+      if (stop.aborted) throw stopped();
+      // another model or program than it was started with, or a style that is off now: a new one.
+      // From here to send() nothing is awaited, so a process that has ended by now is not taken.
+      if (c.session && (!c.session.takes(model, ready.program) || (c.session.styled && turn.style === null))) endSession(c);
       const used = c.session;
-      const session = used ?? (await open(model, stop));
+      const session = used ?? (await open(ready, model, stop));
       c.session = session;
       try {
         // a new process is told what the conversation was
@@ -533,8 +568,7 @@ export function createClaudeBackend(o: {
       } catch (e) {
         // it had ended between two messages, unnoticed: once more, with a new one
         if (!(e instanceof Unheard && used && !again)) throw e;
-        session.end();
-        c.session = null;
+        endSession(c);
       }
     }
   }

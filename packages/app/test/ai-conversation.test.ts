@@ -6,8 +6,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { atEnd, Conversation, emptyText, hasModel, keyAction, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
-import type { AiBackendId, AiContext, AiMessage, AiState, AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+import { atEnd, Conversation, emptyText, hasModel, keyAction, limitChanges, limitText, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
+import type { AiBackendId, AiContext, AiLimit, AiMessage, AiState, AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 
 const CONTEXT: AiContext = { file: 'main.tex', line: 3, column: 1, selection: null, around: '', section: null, openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'pdflatex', errors: 0 };
 
@@ -675,5 +675,55 @@ describe('the model menu', () => {
       checkAgain: true,
     });
     expect(menuGroup('openai', { backend: 'openai', ready: true, where: 'On this Mac', models: [] }, { backend: 'openai', model: '' })).toMatchObject({ note: 'No chat models.', checkAgain: true });
+  });
+});
+
+describe('the line about a limit of the plan', () => {
+  const at = (day: number, hour: number, minute = 0): number => new Date(2026, 11, day, hour, minute).getTime();
+  const weekly: AiLimit = { of: 'weekly', percent: 82, resets: at(27, 10) };
+
+  it('names the limit, what is used of it and when it starts again: the day, or today', () => {
+    expect(limitText(weekly, at(23, 9))).toBe('82% of your weekly Claude limit is used. It resets on Sunday, 27 December, at 10:00.');
+    expect(limitText({ ...weekly, resets: at(23, 11, 30) }, at(23, 9))).toBe('82% of your weekly Claude limit is used. It resets today at 11:30.');
+    expect(limitText({ of: 'session', percent: null, resets: null }, at(23, 9))).toBe('Your session Claude limit is nearly used up.');
+    expect(limitText({ of: '', percent: 90, resets: null }, at(23, 9))).toBe('90% of your Claude limit is used.');
+    expect(limitText({ ...weekly, percent: null, resets: null }, at(23, 9))).toBe('Your weekly Claude limit is nearly used up.');
+    expect(limitText(weekly, at(27, 10))).toBeNull(); // it has started again
+    expect(limitText(null, at(23, 9))).toBeNull();
+  });
+
+  it('changes its words at midnight, and goes when the limit starts again', () => {
+    expect(limitChanges(weekly, at(23, 9))).toBe(at(24, 0));
+    expect(limitChanges(weekly, at(27, 9))).toBe(at(27, 10));
+    expect(limitChanges(weekly, at(27, 10))).toBeNull();
+    expect(limitChanges({ ...weekly, resets: null }, at(23, 9))).toBeNull();
+  });
+
+  it('belongs to the account: any turn brings it, and it stays with a new conversation', () => {
+    const t = setup();
+    const limited = vi.fn();
+    Object.assign(t.view, { limited });
+    t.choice.backend = 'claude-code';
+    t.conversation.send('one');
+    t.conversation.receive({ type: 'limit', turn: 'an older turn', limit: weekly });
+    expect(limited).toHaveBeenCalledTimes(1);
+    t.say('ok');
+    t.end();
+    t.conversation.reset();
+    expect(t.conversation.limit).toEqual(weekly);
+    t.conversation.receive({ type: 'limit', turn: 'x', limit: null }); // an answer brought another status
+    expect(t.conversation.limit).toBeNull();
+    expect(limited).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes when a server answers instead of Claude Code', () => {
+    const t = setup();
+    t.conversation.receive({ type: 'limit', turn: 'x', limit: weekly });
+    t.conversation.send('one'); // to a server
+    t.error('No connection.');
+    expect(t.conversation.limit).toEqual(weekly); // it has not answered
+    t.conversation.send('two');
+    t.say('Here.');
+    expect(t.conversation.limit).toBeNull();
   });
 });

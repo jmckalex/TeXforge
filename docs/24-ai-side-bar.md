@@ -242,22 +242,34 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
 
 - **The program:** `ai.claudePath`, else `claude` in `PATH` (passing over folders that lie in an
   open project), `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. Its `--help` must list
-  every option used ("too old": `claude update`), and `claude auth status` must say signed in
-  (`claude auth login`). Signing in happens in Terminal: TeXforge offers no login and reads and
-  keeps no token.
-- **Only the plan, never an API key:** it uses the plan the user signs in with. TeXforge passes no
-  key on, and refuses a sign-in that is billed as API use. Claude Code would take a key or another
-  provider before the plan, with `-p` without asking, so no start of the program (`--help`, `auth
-  status`, a conversation) gets a variable of TeXforge's environment whose name begins with
-  `ANTHROPIC_` or `CLAUDE_CODE_USE_`; `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR` pass.
-  `auth status` must name a plan: it is billed if `authMethod` is `api_key` (also a sign-in with the
-  Console), `api_key_helper` or `third_party`, if `apiKeySource` is there and not `none`, or if
-  `apiProvider` is there and not `firstParty` (`claude.ai` is a plan, `oauth_token` a token of
-  `claude setup-token`; a field that is missing speaks against nothing). It is asked before each new
-  process, so that nothing is sent first. The first line of an answer names `apiKeySource` too: at
-  `ANTHROPIC_API_KEY`, `apiKeyHelper` or `/login managed key` the process is ended. Either way the
-  user reads "Claude Code is signed in for API use, which is billed separately. The side bar works
-  only with a Claude plan, so sign in with that.", with `claude auth login`.
+  every option used ("too old": `claude update`), and `claude auth status` must say signed in with
+  a Claude plan (`claude auth login`). Signing in happens in Terminal: TeXforge offers no login and
+  reads and keeps no token.
+- **Only the plan, never an API key:** TeXforge accepts only a sign-in of which it knows that it is
+  a Claude plan, and refuses everything else before anything is sent. Claude Code would take a key
+  or another provider before the plan, with `-p` without asking, so no start of the program
+  (`--help`, `auth status`, a conversation) gets a variable of TeXforge's environment whose name
+  begins with `ANTHROPIC_` or `CLAUDE_CODE_USE_`; `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR`
+  pass. `auth status` is asked before every message (0.15 s), as a process runs for hours and a
+  sign-in can change meanwhile. It must say `loggedIn` with `authMethod` `claude.ai`, or
+  `oauth_token` where the program gets a `CLAUDE_CODE_OAUTH_TOKEN` that is not empty (a token of
+  `claude setup-token`); `apiKeySource` must be missing, null or `none`, and `apiProvider` missing,
+  null or `firstParty`. So a sign-in with the Console is refused (one without a key, a profile,
+  is reported as `oauth_token` too), as are a key, a key helper and another provider: the process
+  of the conversation is ended and nothing is sent. An answer that does not say whether it is
+  signed in is an error of the program, not "signed out". The first line of an answer names
+  `apiKeySource` too, and anything but `none` ends the process. The user reads "Claude Code is not
+  signed in with a Claude plan. …", with `claude auth login`.
+- **Usage credits** are billed at API rates, and Claude Code goes on with them without asking once
+  a limit is reached, if the account has them turned on (claude.ai, Settings > Usage). A
+  `rate_limit_event` line with `isUsingOverage` ends the process at once; edits already made stay,
+  each to be undone.
+- **The plan's limits:** the same lines come with the answers. With status `allowed_warning` the
+  window gets an `AiEvent` of its own (`limit`), also after a Stop; main passes on only what is
+  sound of it (`claude-stream.ts`). The side bar shows it above the input (`limitText`) until an
+  answer brings another status, a server answers instead, or the limit starts again. A limit that
+  is reached comes as an error in the program's own words.
+- **The account's e-mail address:** Claude Code tells the model itself; no option turns this off.
 - **Its `PATH`:** every start gets first the folder the program was found in, then the folders of
   `PATH` that are absolute and lie in no open project. Installed with npm, `claude` begins with
   `#!/usr/bin/env node`, and opened from the Finder, TeXforge has only the system's folders in
@@ -270,8 +282,8 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   is left as it is. `--restricted`, `--strict-mcp-config`, `--tools ''` (no tools of its own) with
   only TeXforge's five allowed, `--no-session-persistence`, TeXforge's system prompt (`claudeArgs`).
   It ends after 10 idle minutes. A new process is first told the conversation so far (§6). A message
-  also gets a new process if it names another model, or if it goes without the APA 7th block to a
-  process that was told it.
+  also gets a new process after a Stop, if it names another model or Settings another program, or
+  if it goes without the APA 7th block to a process that was told it.
 - **`@` in a message:** `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` keeps an `@path`, which may be the
   document's own text, from attaching that file. The variable needs Claude Code 2.1.299; an older
   one still leaves out files from outside the working folder, because it runs with `--restricted`.
@@ -279,8 +291,9 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   failed. An answer of more than 4 million characters, its thinking and the arguments of its tools
   among them, or a line of more than 16 MB, ends the process ("The answer was too long, so TeXforge
   ended it."); the next message starts a new one.
-- **Stop:** SIGINT, so that the process stays for the next message; SIGTERM after 2 seconds
-  without a result, and SIGKILL 5 seconds after that.
+- **Stop:** SIGINT; SIGTERM after 2 seconds without a result, and SIGKILL 5 seconds after that.
+  Claude Code ends soon after an interrupted answer (0.4 s after its result line in a trial), so
+  that process gets no further message: the next one starts another.
 - **The tools:** `live-mcp.ts` listens on a Unix socket in a new folder that only the user can
   read, takes one connection, and serves `shared/ai-tools.ts` with `mcp/server.ts`. It removes the
   folder as soon as that connection has come, so that none is left behind however the link, Claude

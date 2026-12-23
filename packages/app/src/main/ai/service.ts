@@ -347,6 +347,8 @@ export function registerAi(o: {
           out.text(text);
         },
         onThinking: () => void (live(turn) && out.thinking()),
+        // about the account, not the answer: it goes on also after a stop
+        onLimit: (limit) => out.event({ type: 'limit', turn: turn.id, limit }),
       })
       .then(
         (how) => finish(turn, { type: 'end', turn: turn.id, how }),

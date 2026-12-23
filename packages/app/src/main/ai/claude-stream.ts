@@ -4,13 +4,35 @@
  * is a line that is not JSON.
  */
 
-export type ClaudeLine = { kind: 'text'; text: string } | { kind: 'thinking' } | { kind: 'end' } | { kind: 'failed'; message: string; signedOut: boolean } | { kind: 'other' };
+import type { AiLimit } from '../../shared/ai-api.ts';
+
+export type ClaudeLine =
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking' }
+  | { kind: 'end' }
+  | { kind: 'failed'; message: string; signedOut: boolean }
+  /** What the program says about the limits of the plan: a warning to show, and whether usage credits pay by now. */
+  | { kind: 'limit'; limit: AiLimit | null; credits: boolean }
+  | { kind: 'other' };
 
 type Json = Record<string, unknown>;
 
 const OTHER: ClaudeLine = { kind: 'other' };
 
 const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** The words for the limits `rate_limit_event` names. */
+const LIMITS: Record<string, AiLimit['of']> = { five_hour: 'session', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
+
+/** The warning of a `rate_limit_info`: only what is sound of it goes on to the window. */
+function warning(info: Json): AiLimit {
+  const { rateLimitType: type, utilization: used, resetsAt: at } = info;
+  return {
+    of: typeof type === 'string' && Object.hasOwn(LIMITS, type) ? LIMITS[type]! : '',
+    percent: typeof used === 'number' && used >= 0 && used <= 1 ? Math.round(used * 100) : null,
+    resets: typeof at === 'number' && at > 0 && at <= 8.64e12 ? at * 1000 : null, // seconds, and what a Date holds
+  };
+}
 
 function parse(line: string): Json | null {
   try {
@@ -54,6 +76,10 @@ export function readClaudeLine(line: string): ClaudeLine {
       const message = failure(m);
       return { kind: 'failed', message, signedOut: message.startsWith('Not logged in') };
     }
+    case 'rate_limit_event': {
+      const info = isObject(m.rate_limit_info) ? m.rate_limit_info : {};
+      return { kind: 'limit', limit: info.status === 'allowed_warning' ? warning(info) : null, credits: info.isUsingOverage === true };
+    }
     default:
       return OTHER;
   }
@@ -76,13 +102,13 @@ export function resultText(line: string): string {
   return m?.type === 'result' && m.is_error !== true && typeof m.result === 'string' ? m.result : '';
 }
 
-/** What the first line names as the source of a key, where use is billed as API use. */
-const KEY_SOURCES = ['ANTHROPIC_API_KEY', 'apiKeyHelper', '/login managed key'];
-
-/** Whether this is the `system/init` line and it says that a key pays: the API, not the user's plan. */
+/**
+ * Whether this is the `system/init` line and it names a key: the API pays then, not the user's
+ * plan. 'none' is what it says with a plan; any other source, known or not, counts as a key.
+ */
 export function paidByKey(line: string): boolean {
   const m = parse(line);
-  return m?.type === 'system' && m.subtype === 'init' && KEY_SOURCES.includes(m.apiKeySource as string);
+  return m?.type === 'system' && m.subtype === 'init' && m.apiKeySource !== undefined && m.apiKeySource !== null && m.apiKeySource !== 'none';
 }
 
 /** Whether this is the `system/init` line and it says that the MCP server `server` could not be started. */

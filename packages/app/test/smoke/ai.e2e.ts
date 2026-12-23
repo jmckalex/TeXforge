@@ -973,6 +973,21 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await waitUntil('undone', async () => (await text(app)) === MAIN);
   });
 
+  test('a warning about a limit of the plan stands above the input, until an answer brings another status', async () => {
+    const app = a!;
+    const line = app.page.getByTestId('ai-limit');
+    assert.equal(await line.isVisible(), false);
+    await say(app, 'How long is it? !warn');
+    await answered(app, 'Hello wörld.');
+    assert.match((await line.textContent())!, /^82% of your weekly Claude limit is used\. It resets on \w+, \d+ \w+, at \d\d:\d\d\.$/);
+    assert.match((await app.page.getByTestId('ai-announcer').textContent())!, /82% of your weekly Claude limit/);
+    await app.page.getByTestId('ai-new').click();
+    assert.equal(await line.isVisible(), true, 'it belongs to the account, not to the conversation');
+    await say(app, 'And now?');
+    await answered(app, 'Hello wörld.');
+    assert.equal(await line.isVisible(), false);
+  });
+
   test('closing the window leaves no process, socket or folder', async () => {
     const app = a!;
     // the side bar's width and the switch, for the next test
@@ -1416,7 +1431,11 @@ describe('pictures of the AI side bar in colour themes', { skip: PICTURES === ''
       await writeFile(path.join(project, 'main.tex'), (await readFile(path.join(project, 'main.tex'), 'utf8')).replace(TYPO[0], TYPO[1]));
       server.models = [{ id: NEMO, loaded: true }, { id: 'gemma-4-26b-a4b-it-4bit', loaded: false }, { id: 'Llama-4-Scout-17B-16E-Instruct-4bit', loaded: false }];
       const userData = path.join(dir, 'user-data');
-      const a = await launch(userData, settings({ ai: { model: NEMO }, ui: { theme: look.theme } }), {}, ['--force-device-scale-factor=2']);
+      // the stand-in's answers warn of a limit, as the real program's do near one (for '6-limit')
+      const reset = new Date(Date.now() + 4 * 86_400_000);
+      reset.setHours(10, 0, 0, 0);
+      const warning = { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.82, resetsAt: reset.getTime() / 1000 };
+      const a = await launch(userData, settings({ ai: { model: NEMO }, ui: { theme: look.theme } }), { FAKE_CLAUDE_LIMIT: JSON.stringify(warning) }, ['--force-device-scale-factor=2']);
       t.after(() => a.close());
       // Playwright pins pages to light; null lets them follow the application
       await a.page.emulateMedia({ colorScheme: null });
@@ -1477,6 +1496,15 @@ describe('pictures of the AI side bar in colour themes', { skip: PICTURES === ''
       assert.equal(await focused(a), 'ai-apa7');
       await shoot('5-focus');
       await send(a).click();
+
+      // Claude Code's warning about a limit of the plan, above the input
+      await a.page.getByTestId('ai-new').click();
+      await a.page.getByTestId('ai-model').click();
+      await a.page.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model').filter({ hasText: 'Opus' }).click();
+      await say(a, 'Is the abstract too long?');
+      await answered(a, 'Hello wörld.');
+      await waitUntil('the warning', () => a.page.getByTestId('ai-limit').isVisible());
+      await shoot('6-limit');
       t.diagnostic(`hard to read in ${look.name}: ${JSON.stringify([...found.values()])}`);
     });
 });

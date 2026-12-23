@@ -251,9 +251,14 @@
 }
 
 .ai-thinking,
-.ai-note {
+.ai-note,
+.ai-limit {
   font-style: italic;
   color: var(--muted);
+}
+
+.ai-limit {
+  margin: 0 0 4px;
 }
 
 .ai-error {

@@ -9,7 +9,7 @@
 import type { AiApi, AiBackendId, AiContext, AiEvent, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
-import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Exchange, type ToolPart } from './conversation.ts';
+import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Exchange, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
@@ -148,6 +148,11 @@ export class AiSideBar {
   readonly #input: HTMLTextAreaElement;
   readonly #send: HTMLButtonElement;
   readonly #announcer = h('div', { class: 'ai-hidden', 'aria-live': 'polite', 'data-testid': 'ai-announcer' });
+  /** The line above the input about a limit of the plan; hidden without one. */
+  readonly #limit = h('div', { class: 'ai-limit', 'data-testid': 'ai-limit' });
+  #limitTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What was last announced about an answer. */
+  #said: HTMLElement | null = null;
   readonly #drawn = new Map<Exchange, Drawn>();
   /** The exchanges to be drawn again at the next frame. */
   readonly #changed = new Set<Exchange>();
@@ -165,6 +170,7 @@ export class AiSideBar {
       changed: (exchange) => this.#redraw(exchange),
       cleared: () => this.#cleared(),
       finished: (words) => this.#announce(words),
+      limited: () => this.#drawLimit(),
     });
     this.#models = new ModelMenu(deps.ai, (backend) => this.#drawGroup(backend));
 
@@ -189,7 +195,8 @@ export class AiSideBar {
     );
     this.#input = h('textarea', { class: 'ai-input', rows: 1, 'aria-label': 'Message', placeholder: 'Ask or say what to change', 'data-testid': 'ai-input', oninput: () => this.#drawSend() });
     this.#send = button({ class: 'ai-button ai-send', 'data-testid': 'ai-send', onclick: (e) => this.#sendOrStop(e as MouseEvent) });
-    const foot = h('div', { class: 'ai-foot' }, h('div', { class: 'ai-foot-row' }, this.#place, this.#apa7), h('div', { class: 'ai-compose' }, this.#input, this.#send));
+    this.#limit.hidden = true;
+    const foot = h('div', { class: 'ai-foot' }, h('div', { class: 'ai-foot-row' }, this.#place, this.#apa7), this.#limit, h('div', { class: 'ai-compose' }, this.#input, this.#send));
 
     this.element = h('aside', { class: 'ai-side-bar', 'aria-label': 'AI side bar', 'data-testid': 'ai-side-bar' }, head, this.#transcript, foot, this.#announcer, this.#popover.element);
     this.element.addEventListener('keydown', (e) => this.#key(e));
@@ -237,6 +244,7 @@ export class AiSideBar {
 
   dispose(): void {
     this.#unsubscribe();
+    clearTimeout(this.#limitTimer);
     this.#popover.close(false);
     this.#conversation.dispose();
     this.#stopClocks();
@@ -430,9 +438,24 @@ export class AiSideBar {
   }
 
   #announce(words: string): void {
-    // a new element each time, so that the same words are heard again
-    clear(this.#announcer);
-    append(this.#announcer, h('p', {}, words));
+    // a new element each time, so that the same words are heard again; the warning about a limit
+    // that was just announced stays beside it
+    this.#said?.remove();
+    this.#said = h('p', {}, words);
+    append(this.#announcer, this.#said);
+  }
+
+  /** The line about a limit of the plan, drawn again when its words change; said once, as it appears. */
+  #drawLimit(): void {
+    clearTimeout(this.#limitTimer);
+    const now = Date.now();
+    const { limit } = this.#conversation;
+    const text = limitText(limit, now);
+    if (text !== null && this.#limit.hidden) append(this.#announcer, h('p', {}, text));
+    this.#limit.hidden = text === null;
+    this.#limit.textContent = text ?? '';
+    const next = limitChanges(limit, now);
+    if (next !== null) this.#limitTimer = setTimeout(() => this.#drawLimit(), next - now + 50);
   }
 
   #keepAtEnd(): void {

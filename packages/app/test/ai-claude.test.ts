@@ -14,7 +14,7 @@ import { claudeArgs, createClaudeBackend } from '../src/main/ai/claude-code.ts';
 import { callsServer, readClaudeLine, serverFailed } from '../src/main/ai/claude-stream.ts';
 import { linkToWindow } from '../src/main/ai/live-mcp.ts';
 import { SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
-import type { AiContext, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+import type { AiContext, AiLimit, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 /** The tests with the real /usr/bin/nc run on Macs only. */
@@ -42,6 +42,22 @@ describe('a line of output', () => {
     const bare = readClaudeLine(line({ type: 'result', subtype: 'error_max_turns', is_error: true }));
     expect(bare).toMatchObject({ kind: 'failed', signedOut: false });
     expect(bare.kind === 'failed' && bare.message).toContain('error_max_turns');
+  });
+
+  test('a rate_limit_event: the warning for the window, checked, and whether usage credits pay', () => {
+    const read = (info: unknown) => readClaudeLine(line({ type: 'rate_limit_event', rate_limit_info: info }));
+    const warned = { status: 'allowed_warning', resetsAt: 1798383600, rateLimitType: 'seven_day', utilization: 0.82, isUsingOverage: false };
+    expect(read(warned)).toEqual({ kind: 'limit', limit: { of: 'weekly', percent: 82, resets: 1798383600000 }, credits: false });
+    const of = (rateLimitType: unknown) => read({ ...warned, rateLimitType });
+    for (const [type, word] of [['five_hour', 'session'], ['seven_day_opus', 'weekly Opus'], ['seven_day_sonnet', 'weekly Sonnet'], ['overage', ''], ['toString', ''], [7, ''], [undefined, '']]) {
+      expect(of(type), String(type)).toMatchObject({ limit: { of: word } });
+    }
+    // what is not sound is left out: the values come from outside
+    expect(read({ status: 'allowed_warning', resetsAt: '1798383600', utilization: 7 })).toEqual({ kind: 'limit', limit: { of: '', percent: null, resets: null }, credits: false });
+    expect(read({ ...warned, resetsAt: 1e300, utilization: -1 })).toMatchObject({ limit: { percent: null, resets: null } });
+    for (const status of ['allowed', 'rejected', undefined]) expect(read({ ...warned, status })).toMatchObject({ limit: null });
+    expect(read(undefined)).toEqual({ kind: 'limit', limit: null, credits: false });
+    expect(read({ status: 'allowed', isUsingOverage: true })).toEqual({ kind: 'limit', limit: null, credits: true });
   });
 
   test('the lines of a signed-out run', () => {
@@ -124,6 +140,7 @@ interface Note {
   message?: { message: { content: Array<{ text: string }> } };
   server?: unknown;
   signal?: string;
+  unread?: string;
   tool?: string;
   tools?: string[];
   answer?: unknown;
@@ -202,7 +219,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
 /** A turn that keeps what it was told; `edit_file` succeeds on lines 2 to 3 of main.tex. */
 function turn(text: string, over: Partial<AiTurn> = {}) {
   const controller = new AbortController();
-  const got = { text: '', thinking: 0, calls: [] as Array<[AiToolName, Record<string, unknown>]> };
+  const got = { text: '', thinking: 0, calls: [] as Array<[AiToolName, Record<string, unknown>]>, limits: [] as Array<AiLimit | null> };
   return {
     conversation: 'one',
     text,
@@ -216,6 +233,7 @@ function turn(text: string, over: Partial<AiTurn> = {}) {
     },
     onText: (s: string) => void (got.text += s),
     onThinking: () => void got.thinking++,
+    onLimit: (limit: AiLimit | null) => void got.limits.push(limit),
     ...over,
     got,
     stop: () => controller.abort(),
@@ -569,8 +587,8 @@ unix('an answer', () => {
     await expect(run).rejects.toThrow('Stopped.');
     expect(one.got.text).toBe('Working on it');
     expect(next.got.text).toBe('Hello wörld.');
-    expect(t.notes().flatMap((n) => n.signal ?? [])).toEqual(['SIGINT']);
-    expect(t.sessions()).toHaveLength(1);
+    expect(t.notes().flatMap((n) => n.signal ?? [])).toContain('SIGINT');
+    expect(t.sessions()).toHaveLength(2); // never into a process that was told to stop
   });
 
   test('an answer that was not streamed is taken from the result line', async () => {
@@ -613,10 +631,11 @@ unix('an answer', () => {
 });
 
 /** What the user reads where a use of Claude Code would be billed as API use. */
-const BILLED = 'Claude Code is signed in for API use, which is billed separately. The side bar works only with a Claude plan, so sign in with that.';
+const NO_PLAN = 'Claude Code is not signed in with a Claude plan. Any other sign-in is billed as API use, which the side bar refuses. Sign in with your plan. If this message stays, remove the API key, key helper or profile that is set up for Claude Code.';
+const USAGE_CREDITS = "Your plan's limit is used up, and Claude Code went on with usage credits, which are billed separately. The answer was stopped. To rule this out, turn usage credits off in your Claude account.";
 
 unix('only the plan, never an API key', () => {
-  const refused = { message: BILLED, command: 'claude auth login' };
+  const refused = { message: NO_PLAN, command: 'claude auth login' };
 
   test('no start gets a key, a token or an address of the API, or another provider of it', async () => {
     const billed = { ANTHROPIC_API_KEY: 'stand-in', ANTHROPIC_AUTH_TOKEN: 'stand-in', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_USE_BEDROCK: '1' };
@@ -638,7 +657,11 @@ unix('only the plan, never an API key', () => {
     ['another provider', { loggedIn: true, authMethod: 'third_party', apiProvider: 'bedrock' }],
     ['a key beside a plan', { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', apiKeySource: '/login managed key' }],
     ['another provider beside a token', { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'vertex' }],
-  ])('signed in for API use (%s): not ready, and no conversation is started', async (_what, status) => {
+    // a sign-in with the Claude Console without a key (a profile) is reported as a token
+    ['a Console profile', { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' }],
+    ['nothing more said', { loggedIn: true }],
+    ['a way unknown so far', { loggedIn: true, authMethod: 'gateway', apiProvider: 'firstParty' }],
+  ])('not a plan (%s): not ready, and no conversation is started', async (_what, status) => {
     const t = setup({ FAKE_CLAUDE_AUTH: JSON.stringify(status) });
     expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, ...refused });
     await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject(refused);
@@ -646,23 +669,73 @@ unix('only the plan, never an API key', () => {
     expect(t.sockets()).toEqual([]);
   });
 
+  test('a token of no plan: an empty CLAUDE_CODE_OAUTH_TOKEN does not make it one', async () => {
+    const status = { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' };
+    const t = setup({ FAKE_CLAUDE_AUTH: JSON.stringify(status), CLAUDE_CODE_OAUTH_TOKEN: '' });
+    await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject(refused);
+    expect(t.sessions()).toEqual([]);
+  });
+
   test.each([
-    ['a plan', { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', apiKeySource: 'none', subscriptionType: 'max' }],
-    ['a token of claude setup-token', { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' }],
-    ['nothing more said', { loggedIn: true }],
-  ])('signed in with %s: ready, and answered', async (_what, status) => {
-    const t = setup({ FAKE_CLAUDE_AUTH: JSON.stringify(status) });
+    ['a plan', { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', apiKeySource: 'none', subscriptionType: 'max' }, {}],
+    ['a plan, the fields null', { loggedIn: true, authMethod: 'claude.ai', apiProvider: null, apiKeySource: null }, {}],
+    ['a plan, the fields missing', { loggedIn: true, authMethod: 'claude.ai' }, {}],
+    ['a token of claude setup-token', { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' }, { CLAUDE_CODE_OAUTH_TOKEN: 'stand-in' }],
+  ])('signed in with %s: ready, and answered', async (_what, status, env) => {
+    const t = setup({ FAKE_CLAUDE_AUTH: JSON.stringify(status), ...env });
     expect(await t.backend.state()).toMatchObject({ ready: true });
     expect(await t.backend.run(turn('Hi'))).toBe('done');
   });
 
-  test('auth status is asked once for each process, not for each message', async () => {
+  test('auth status is asked before every message; once it is no plan, the process is ended and nothing is sent', async () => {
     const t = setup();
     await t.backend.run(turn('One'));
     await t.backend.run(turn('Two'));
-    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p']);
-    await t.backend.run(turn('Three', { model: 'opus' })); // another process
-    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p', 'auth', '-p']);
+    expect(t.started.map((s) => s.args[0])).toEqual(['--help', 'auth', '-p', 'auth']);
+    t.env.FAKE_CLAUDE_AUTH = JSON.stringify({ loggedIn: true, authMethod: 'api_key' }); // changed meanwhile
+    await expect(t.backend.run(turn('Three'))).rejects.toMatchObject(refused);
+    const [session] = t.sessions();
+    await ended(session!.child);
+    expect(t.sessions()).toHaveLength(1);
+    expect(t.messages()).toEqual(['One', 'Two']);
+  });
+
+  test('a Stop during the check of a later message sends nothing, and keeps the process', async () => {
+    const t = setup();
+    await t.backend.run(turn('One'));
+    t.env.FAKE_CLAUDE_HANG = 'auth';
+    const two = turn('Two');
+    const run = t.backend.run(two);
+    run.catch(() => undefined);
+    await until(() => t.started.length === 4);
+    two.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    delete t.env.FAKE_CLAUDE_HANG;
+    expect(await t.backend.run(turn('Three'))).toBe('done');
+    expect(t.sessions()).toHaveLength(1);
+    expect(t.messages()).toEqual(['One', 'Three']);
+  });
+
+  test.each([
+    ['fails', 'fail', 'Claude Code could not be run: claude auth status ended with exit code 2.\nerror: the settings file cannot be read'],
+    ['says nothing', 'silent', 'Claude Code could not be run: claude auth status ended with exit code 0.'],
+    ['says no object', '[true]', 'Claude Code could not be run: claude auth status ended with exit code 0.'],
+    ['does not say whether it is signed in', '{"loggedIn":"yes"}', 'Claude Code could not be run: claude auth status ended with exit code 0.'],
+  ])('auth status that %s is not taken for signed out', async (_what, answer, words) => {
+    const t = setup({ FAKE_CLAUDE_AUTH: answer });
+    expect(await t.backend.state()).toEqual({ backend: 'claude-code', ready: false, message: words });
+    await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject({ message: words, command: undefined });
+    expect(t.sessions()).toEqual([]);
+  });
+
+  test('another program in Settings: a new process of it, and nothing more to the old one', async () => {
+    const t = setup();
+    await t.backend.run(turn('One'));
+    const other = path.join(t.dir, 'bin', 'claude-2');
+    fs.symlinkSync(FAKE, other);
+    t.settings.path = other;
+    await t.backend.run(turn('Two'));
+    expect(t.sessions().map((s) => s.command)).toEqual([t.claude, other]);
   });
 
   test('stopped while it asks how the program is signed in: no conversation is started', async () => {
@@ -679,11 +752,44 @@ unix('only the plan, never an API key', () => {
     expect(t.sockets()).toEqual([]);
   });
 
-  test.each(['ANTHROPIC_API_KEY', 'apiKeyHelper', '/login managed key'])('the first line names a key (%s): the process is ended, with the same sentence', async (source) => {
+  test.each(['ANTHROPIC_API_KEY', 'apiKeyHelper', '/login managed key', 'user'])('the first line names a key (%s): the process is ended, with the same sentence', async (source) => {
     const t = setup({ FAKE_CLAUDE_KEY_SOURCE: source });
     const one = turn('Hi');
     await expect(t.backend.run(one)).rejects.toMatchObject(refused);
     expect(one.got.text).toBe('');
+    const [session] = t.sessions();
+    await ended(session!.child);
+    expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
+  });
+});
+
+unix("the plan's limits", () => {
+  const warned = { status: 'allowed_warning', resetsAt: 1798383600, rateLimitType: 'seven_day', utilization: 0.82, isUsingOverage: false };
+  const limit = { of: 'weekly', percent: 82, resets: 1798383600000 };
+
+  test('a warning is passed on with an answer, one that was stopped or failed too', async () => {
+    const t = setup({ FAKE_CLAUDE_LIMIT: JSON.stringify(warned) });
+    const done = turn('Hi');
+    await t.backend.run(done);
+    const failed = turn('!fail');
+    await expect(t.backend.run(failed)).rejects.toThrow('529');
+    const { one, run } = await begun(t);
+    one.stop();
+    await expect(run).rejects.toThrow('Stopped.');
+    await vi.waitFor(() => expect(one.got.limits).toHaveLength(1), { timeout: 10_000 });
+    expect([done.got.limits, failed.got.limits, one.got.limits]).toEqual([[limit], [limit], [limit]]);
+  });
+
+  test('a limit that is reached: the error in the words of the program, with no command, and no warning', async () => {
+    const t = setup();
+    const one = turn('!limit');
+    await expect(t.backend.run(one)).rejects.toMatchObject({ message: "You've hit your weekly limit · resets Mon 12:00am", command: undefined });
+    expect(one.got.limits).toEqual([null]);
+  });
+
+  test('usage credits pay, as a limit event says: the process is ended at once, with its sentence', async () => {
+    const t = setup({ FAKE_CLAUDE_LIMIT: JSON.stringify({ status: 'allowed', rateLimitType: 'five_hour', overageStatus: 'allowed', isUsingOverage: true }) });
+    await expect(t.backend.run(turn('Hi'))).rejects.toMatchObject({ message: USAGE_CREDITS, command: undefined });
     const [session] = t.sessions();
     await ended(session!.child);
     expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
@@ -714,44 +820,49 @@ unix('stopping', () => {
     expect(t.sockets()).toEqual([]);
   });
 
-  test('SIGINT ends the answer, and the next message waits for that and goes to the same process', async () => {
+  test('SIGINT ends the answer; a message right after Stop goes to a new process, and the old one gets nothing', async () => {
     const t = setup();
-    const { one, run, child } = await begun(t);
+    const { one, run } = await begun(t);
     const since = Date.now();
     one.stop();
+    const next = turn('And now?', { earlier: SO_FAR });
+    const answered = t.backend.run(next);
     await expect(run).rejects.toThrow('Stopped.');
     expect(Date.now() - since).toBeLessThan(1000);
-    const next = turn('And now?');
-    expect(await t.backend.run(next)).toBe('done');
+    expect(await answered).toBe('done');
     expect(next.got.text).toBe('Hello wörld.');
-    expect(t.notes().flatMap((n) => n.signal ?? [])).toEqual(['SIGINT']);
-    expect(t.sessions()).toHaveLength(1);
-    expect(gone(child)).toBe(false);
+    const [old, fresh] = t.sessions();
+    const heard = t.notes().flatMap((n) => (n.message ? [[n.pid, n.message.message.content[0]!.text]] : []));
+    expect(heard).toEqual([[old!.child.pid, 'Think !slow'], [fresh!.child.pid, `${SO_FAR}And now?`]]);
+    expect(t.notes().flatMap((n) => n.signal ?? [])).toContain('SIGINT');
+    await ended(old!.child);
+    expect(t.notes().flatMap((n) => n.unread ?? [])).toEqual([]); // nothing was written to the old one
     expect(one.got.text).toBe('Working on it');
   });
 
-  test('many stops in one process leave nothing listening to it', async () => {
+  test('after several stops in a conversation only the last process runs, with its socket', async () => {
     const t = setup();
-    let listeners = 0;
-    for (let i = 0; i < 4; i++) {
-      const { one, run, child } = await begun(t);
+    for (let i = 0; i < 3; i++) {
+      const { one, run } = await begun(t);
       one.stop();
       await expect(run).rejects.toThrow('Stopped.');
-      expect(await t.backend.run(turn('Again'))).toBe('done');
-      if (i === 0) listeners = child.listenerCount('close');
-      else expect(child.listenerCount('close')).toBe(listeners);
     }
-    expect(t.sessions()).toHaveLength(1);
+    expect(await t.backend.run(turn('Again'))).toBe('done');
+    const before = t.sessions().slice(0, -1);
+    expect(before).toHaveLength(3);
+    for (const { child } of before) await ended(child);
+    expect(before.map(({ args }) => fs.existsSync(path.dirname(socketOf(args))))).toEqual([false, false, false]);
+    expect(gone(t.sessions().at(-1)!.child)).toBe(false);
   });
 
-  test('a program that ends after an interrupted answer: the next message starts another', async () => {
-    const t = setup({ FAKE_CLAUDE_SIGINT: 'exit' });
-    const { one, run } = await begun(t);
+  test('a program that stays after an interrupted answer is ended, and the next message starts another', async () => {
+    const t = setup({ FAKE_CLAUDE_SIGINT: 'stays' });
+    const { one, run, child } = await begun(t);
     one.stop();
     await expect(run).rejects.toThrow('Stopped.');
     const next = turn('And now?', { earlier: SO_FAR });
     expect(await t.backend.run(next)).toBe('done');
-    expect(next.got.text).toBe('Hello wörld.');
+    await ended(child);
     expect(t.sessions()).toHaveLength(2);
     expect(t.messages().at(-1)).toBe(`${SO_FAR}And now?`);
   });

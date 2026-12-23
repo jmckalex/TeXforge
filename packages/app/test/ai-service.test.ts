@@ -390,6 +390,24 @@ describe('the answer', () => {
     await tick();
     expect(heard(w)).toEqual([{ type: 'error', turn: 't1', message: 'Claude Code is signed out.', command: 'claude auth login' }]);
   });
+
+  it("Claude Code's word on the plan's limits reaches the window, after a stop too", async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.send, message());
+    const { turn } = openai().runs[0]!;
+    const limit = { of: 'weekly' as const, percent: 82, resets: 1798383600000 };
+    turn.onText('Some');
+    turn.onLimit!(limit);
+    send(w, AI_SEND.stop, 't1');
+    turn.onLimit!(null);
+    expect(heard(w)).toEqual([
+      { type: 'text', turn: 't1', text: 'Some' },
+      { type: 'limit', turn: 't1', limit },
+      { type: 'end', turn: 't1', how: 'stopped' },
+      { type: 'limit', turn: 't1', limit: null },
+    ]);
+  });
 });
 
 describe('stopping', () => {

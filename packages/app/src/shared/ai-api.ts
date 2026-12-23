@@ -44,12 +44,27 @@ export interface AiToolResult {
   edit?: { file: string; fromLine: number; toLine: number; version?: number };
 }
 
+/** A limit of the user's Claude plan that is nearly reached, as Claude Code warns of it. */
+export interface AiLimit {
+  /** Which limit, as the line above the input names it; '' if the program did not say. */
+  of: '' | 'session' | 'weekly' | 'weekly Opus' | 'weekly Sonnet';
+  /** The percent of it that is used; null if it did not say. */
+  percent: number | null;
+  /** When it starts again, in milliseconds since 1970; null if it did not say. */
+  resets: number | null;
+}
+
 export type AiEvent =
   | { type: 'text'; turn: string; text: string }
   | { type: 'thinking'; turn: string }
   | { type: 'tool'; turn: string; call: AiToolCall }
   | { type: 'end'; turn: string; how: 'done' | 'stopped' | 'limit' }
-  | { type: 'error'; turn: string; message: string; command?: string };
+  | { type: 'error'; turn: string; message: string; command?: string }
+  /**
+   * What Claude Code says about the plan's limits with its answers: a warning, or null for none.
+   * It is about the account, not the turn, so it also comes after a stop or a failed answer.
+   */
+  | { type: 'limit'; turn: string; limit: AiLimit | null };
 
 export interface AiMessage {
   turn: string;

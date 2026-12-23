@@ -5,7 +5,7 @@
  * menu, its keys, the line above the input and scrolling. side-bar.ts draws it.
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { parseMarkdown, plainText } from './markdown.ts';
 
 export interface ToolPart {
@@ -59,6 +59,8 @@ export interface ConversationView {
   cleared(): void;
   /** An answer is complete, however it ended: what to announce, once for each. */
   finished(words: string): void;
+  /** The warning about a limit of the plan (`limit`) may have changed. */
+  limited?(): void;
 }
 
 /** What became of a message: `busy`, an answer is still running. */
@@ -75,6 +77,10 @@ export class Conversation {
   #id: string;
   #exchanges: Exchange[] = [];
   #running: Exchange | null = null;
+  /** What Claude Code last said about the plan's limits. It is about the account, not a conversation. */
+  #limit: AiLimit | null = null;
+  /** Whether the running turn went to a server, whose answer ends that warning. */
+  #toServer = false;
 
   constructor(deps: ConversationDeps, view: ConversationView) {
     this.#deps = deps;
@@ -91,6 +97,16 @@ export class Conversation {
     return this.#running !== null;
   }
 
+  get limit(): AiLimit | null {
+    return this.#limit;
+  }
+
+  #warn(limit: AiLimit | null): void {
+    if (limit === this.#limit) return;
+    this.#limit = limit;
+    this.#view.limited?.();
+  }
+
   /** The file of the last edit this conversation made, or null. */
   get lastEditedFile(): string | null {
     const files = this.#exchanges.flatMap((x) => x.parts.flatMap((p) => (p.kind === 'tool' && p.result?.edit ? [p.result.edit.file] : [])));
@@ -105,6 +121,7 @@ export class Conversation {
     if (!hasModel(this.#deps.choice())) return 'no-model';
     const turn = this.#newId();
     const exchange: Exchange = { turn, words: text, parts: [], thinking: true, since: Date.now(), outcome: null };
+    this.#toServer = this.#deps.choice().backend === 'openai';
     this.#exchanges.push(exchange);
     this.#running = exchange;
     this.#view.changed(exchange);
@@ -160,12 +177,14 @@ export class Conversation {
   }
 
   receive(event: AiEvent): void {
+    if (event.type === 'limit') return this.#warn(event.limit);
     const running = this.#running;
     if (!running || event.turn !== running.turn) {
       // main waits for a result, so it gets one; the call is not carried out
       if (event.type === 'tool') this.#deps.ai.toolResult(event.turn, event.call.id, STOPPED);
       return;
     }
+    if (this.#toServer && event.type !== 'end' && event.type !== 'error') this.#warn(null);
     if (event.type === 'end') return this.#finish(running, { how: event.how });
     if (event.type === 'error') return this.#finish(running, { how: 'error', message: event.message, ...(event.command ? { command: event.command } : {}) });
     if (event.type === 'thinking') {
@@ -268,6 +287,28 @@ export function endNote(outcome: Outcome): string | null {
   if (outcome.how === 'error') return outcome.message || 'The answer failed.';
   if (outcome.how === 'limit') return 'The answer was cut off at its limit.';
   return outcome.how === 'stopped' ? 'Stopped.' : null;
+}
+
+const WEEKDAY = new Intl.DateTimeFormat('en-US', { weekday: 'long' });
+const MONTH = new Intl.DateTimeFormat('en-US', { month: 'long' });
+const clock = (at: Date): string => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+
+/** The line above the input about a limit of the plan, or null: none to warn of, or it has started again. */
+export function limitText(limit: AiLimit | null, now: number): string | null {
+  if (!limit || (limit.resets !== null && limit.resets <= now)) return null;
+  const which = limit.of ? `${limit.of} ` : '';
+  const used = limit.percent === null ? `Your ${which}Claude limit is nearly used up.` : `${limit.percent}% of your ${which}Claude limit is used.`;
+  if (limit.resets === null) return used;
+  const at = new Date(limit.resets);
+  const day = at.toDateString() === new Date(now).toDateString() ? 'today' : `on ${WEEKDAY.format(at)}, ${at.getDate()} ${MONTH.format(at)},`;
+  return `${used} It resets ${day} at ${clock(at)}.`;
+}
+
+/** When the words of that line change next: at midnight ('today'), or when the limit starts again. */
+export function limitChanges(limit: AiLimit | null, now: number): number | null {
+  if (!limit?.resets || limit.resets <= now) return null;
+  const today = new Date(now);
+  return Math.min(limit.resets, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime());
 }
 
 export function placeText({ file, line, selection }: { file: string | null; line: number; selection: { fromLine: number; toLine: number; words: number } | null }): string {

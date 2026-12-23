@@ -28,11 +28,13 @@ A server that speaks OpenAI’s API can be on your computer, on your network or 
 
 TeXforge can use the Claude Code program installed on your computer in place of a server.
 
-1. Install Claude Code, and sign in in Terminal with `claude auth login`. It uses the plan you sign in with, never an API key: TeXforge passes none on, and refuses a sign-in that is billed as API use.
+1. Install Claude Code, and sign in in Terminal with `claude auth login`, choosing your Claude plan.
 2. In [[TeXforge → Settings…]], under **AI Side Bar**, choose **Claude Code on this computer** for **Who answers**, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
 3. Choose its model if you like: Claude Code’s own choice, Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
 
 TeXforge never offers a Claude login and never reads or stores a Claude token: you sign in with Claude Code’s own sign-in. It runs the program in an empty folder of its own, with TeXforge’s tools and no others, without your `CLAUDE.md` files, and the program saves no session. The side bar’s model menu lists the server’s models and these, so you can change between them at any time.
+
+**Only your plan pays.** TeXforge accepts no other sign-in: one with the Claude Console, an API key, a key helper or a profile would be billed as API use, and is refused. TeXforge passes no key on, and asks Claude Code how it is signed in before every message. Usage credits are billed at API rates, and once a limit of your plan is reached, Claude Code goes on with them without asking, if they are turned on: TeXforge then stops the answer. To rule this out, turn them off on claude.ai, under **Settings > Usage**, in the **Usage credits** section. When you are near a limit, a line above the input says how much of it is used and when it resets.
 
 ## Asking and editing {#ai-bar-asking}
 
@@ -61,4 +63,4 @@ Opening the side bar or Settings sends nothing and starts no program.
 - **Check** in Settings does the same for the one you chose.
 - **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and the line of the heading above it; the selection; up to 40 lines either side of the cursor, in whatever file is on screen; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files, the list of its files and the list of errors and warnings: what it asks for is sent too.
 
-A message and what the model reads go to the server you set up, with its key if you saved one, or, by the Claude Code program, to Anthropic, under your own sign-in and Anthropic’s terms. With a server on your own computer, nothing leaves the computer. Use the side bar on a project whose contents you are content to send where it says.
+A message and what the model reads go to the server you set up, with its key if you saved one, or, by the Claude Code program, to Anthropic, under your own sign-in and Anthropic’s terms. Claude Code itself tells the model the e-mail address of your account. TeXforge cannot turn that off. With a server on your own computer, nothing leaves the computer. Use the side bar on a project whose contents you are content to send where it says.

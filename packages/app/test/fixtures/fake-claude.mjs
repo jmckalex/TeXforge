@@ -9,20 +9,24 @@
 //   FAKE_CLAUDE_WITHOUT  an option that --help does not list (an older Claude Code)
 //   FAKE_CLAUDE_HELP     a file whose text --help prints instead
 //   FAKE_CLAUDE_BROKEN   what it writes to its error output before it ends with 127
-//   FAKE_CLAUDE_AUTH     'out': signed out; an object as JSON: what `auth status` says
+//   FAKE_CLAUDE_AUTH     'out': signed out; JSON: what `auth status` says; 'fail': it fails with
+//                        an error; 'silent': it says nothing
 //   FAKE_CLAUDE_KEY_SOURCE  the key that the first line of an answer names (else 'none')
+//   FAKE_CLAUDE_LIMIT    what its rate_limit_event lines say, as JSON (else status 'allowed')
 //   FAKE_CLAUDE_MCP      'failed': says the server could not be started; 'never': does not connect;
 //                        'spawn': starts the server of --mcp-config and talks to it on its streams
 //   FAKE_CLAUDE_OPEN     'initialize': opens the tools' server as before protocol 2026-07-28
 //                        (else with server/discover, as the real program does)
 //   FAKE_CLAUDE_IGNORE   signals it ignores, such as 'SIGINT,SIGTERM'
-//   FAKE_CLAUDE_SIGINT   'exit': it ends after an answer that was interrupted
+//   FAKE_CLAUDE_SIGINT   'stays': it goes on after an answer that was interrupted; else it ends
+//                        with 0, 0.4 s after the result line, as the real program does
 //   FAKE_CLAUDE_HANG     'help' or 'auth': that command never answers
 //   FAKE_CLAUDE_FLOOD    'help' or 'auth': that command writes without end
 // and a word at the end of a message what that one answer does: !edit, !read, !insert, !slow,
 // !crash, !signout, !fail, !late, !deaf (ends before it says anything), !whole (answers without
 // deltas), !flood, !ponder, !scrawl (text, thinking, a tool's input without end), !noend (a line
-// without end), !long (3.9 million characters, which is within the limit).
+// without end), !long (3.9 million characters, which is within the limit), !warn (a warning about
+// the weekly limit), !limit (that limit is reached).
 // Started with --relay instead, it stands in for TeXforge started with --connect (main/mcp-mode.ts).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -181,9 +185,42 @@ let unstarted = false;
 let interrupt = null;
 let calls = 0;
 
+/** What the answer being written says about the plan's limits. */
+let limits = null;
+const ALLOWED = { status: 'allowed', rateLimitType: 'five_hour', resetsAt: 4102444800, overageStatus: 'rejected', overageDisabledReason: 'org_level_disabled', isUsingOverage: false };
+/** 82% of the week, to reset in four days. */
+const warning = () => ({ status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.82, resetsAt: Math.floor(Date.now() / 1000) + 4 * 86_400, isUsingOverage: false });
+const limit = () => ({ type: 'rate_limit_event', rate_limit_info: limits, uuid: 'fake', session_id });
+
+/** The content block being streamed ('thinking', 'text' or a call's ID), or none. */
+let block = null;
+
+function begin(key, content_block) {
+  if (block === key) return;
+  endBlock();
+  block = key;
+  emit(stream({ type: 'content_block_start', index: 0, content_block }));
+}
+
+function endBlock() {
+  if (!block) return;
+  if (block === 'thinking') emit(stream({ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'stand-in' } }));
+  emit(stream({ type: 'content_block_stop', index: 0 }));
+  block = null;
+}
+
+/** The end of a message of the model, after which the program says where the limits stand. */
+function endMessage(stop_reason = 'end_turn') {
+  endBlock();
+  emit(stream({ type: 'message_delta', delta: { stop_reason }, usage: {} }));
+  emit(stream({ type: 'message_stop' }));
+  emit(limit());
+}
+
 /** One text delta, its line written in two pieces. */
 async function say(text) {
-  const line = `${JSON.stringify(stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } }))}\n`;
+  begin('text', { type: 'text', text: '' });
+  const line = `${JSON.stringify(stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }))}\n`;
   process.stdout.write(line.slice(0, 25));
   await sleep(2);
   process.stdout.write(line.slice(25));
@@ -195,12 +232,14 @@ const plain = ({ content, isError }) => ({ content, ...(isError ? { isError } : 
 async function callTool(name, input) {
   const id = `toolu_${++calls}`;
   const full = `mcp__texforge__${name}`;
-  emit(stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id, name: full, input: {} } }));
-  emit(stream({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }));
+  begin(id, { type: 'tool_use', id, name: full, input: {} });
+  emit(stream({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }));
   emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: full, input }] }, session_id, parent_tool_use_id: null });
+  endMessage('tool_use');
   const answer = mcp ? plain((await mcp.request('tools/call', { name, arguments: input })).result) : { isError: true, content: [{ type: 'text', text: 'No such tool' }] };
   note({ tool: name, answer });
   emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: answer.content }] }, session_id, parent_tool_use_id: null });
+  emit(stream({ type: 'message_start', message: { role: 'assistant' } }));
   await say(`${answer.isError ? 'Refused' : 'Done'}: ${answer.content[0].text}`);
 }
 
@@ -211,16 +250,39 @@ function signedOut() {
   quit(1);
 }
 
+/** The first line of an answer, as far as the real program's goes. */
+const init = () => ({
+  type: 'system',
+  subtype: 'init',
+  cwd: process.cwd(),
+  session_id,
+  tools: ['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems'].map((name) => `mcp__texforge__${name}`),
+  mcp_servers: [{ name: 'texforge', status: unstarted || env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }],
+  model: 'claude-stand-in',
+  permissionMode: 'default',
+  apiKeySource: env.FAKE_CLAUDE_KEY_SOURCE ?? 'none',
+  claude_code_version: '2.1.308',
+  output_style: 'default',
+  agents: [],
+  skills: [],
+  slash_commands: [],
+  plugins: [],
+  capabilities: [],
+});
+
 async function answer(text) {
   const does = /!(\w+)\s*$/.exec(text)?.[1];
   if (does === 'deaf' && !fs.readFileSync(env.FAKE_CLAUDE_LOG, 'utf8').includes('"deaf":true')) {
     note({ deaf: true }); // only the first time
     process.exit(1);
   }
-  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: [], mcp_servers: [{ name: 'texforge', status: unstarted || env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }], apiKeySource: env.FAKE_CLAUDE_KEY_SOURCE ?? 'none' });
+  limits = does === 'warn' ? warning() : env.FAKE_CLAUDE_LIMIT ? JSON.parse(env.FAKE_CLAUDE_LIMIT) : ALLOWED;
+  emit(init());
   emit({ type: 'system', subtype: 'status', status: 'requesting', session_id });
   if (env.FAKE_CLAUDE_AUTH === 'out' || does === 'signout') return signedOut();
   emit(stream({ type: 'message_start', message: { role: 'assistant' } }));
+  begin('thinking', { type: 'thinking', thinking: '', signature: '' });
+  emit({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 50, session_id });
   emit(stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Let me see.' } }));
   switch (does) {
     case 'slow': {
@@ -229,10 +291,15 @@ async function answer(text) {
       await new Promise((done) => (interrupt = done));
       clearInterval(busy);
       interrupt = null;
+      endBlock();
+      emit({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] }, session_id, parent_tool_use_id: null });
+      emit(limit());
       emit(result(true, undefined, 'error_during_execution'));
-      // as a program that ends on SIGINT: no further message is read
-      if (env.FAKE_CLAUDE_SIGINT === 'exit') return new Promise(() => quit(0));
-      return;
+      if (env.FAKE_CLAUDE_SIGINT === 'stays') return;
+      // as the real program: it ends soon after, and answers nothing more; what still reaches it is noted
+      process.stdin.on('data', (chunk) => note({ unread: String(chunk) }));
+      await sleep(400);
+      return new Promise(() => quit(0));
     }
     case 'crash':
       await say('Half an ans');
@@ -242,12 +309,22 @@ async function answer(text) {
       // Claude Code's fallback after a broken stream: no deltas, the whole message and the result
       const whole = 'All at once.';
       emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: whole }] }, session_id, parent_tool_use_id: null });
+      emit(limit());
       emit(result(false, whole));
       return;
     }
     case 'fail':
+      emit(limit());
       emit(result(true, 'API Error: 529 Overloaded'));
       return;
+    case 'limit': {
+      const reached = "You've hit your weekly limit · resets Mon 12:00am";
+      emit({ type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: reached }] }, session_id, parent_tool_use_id: null, error: 'rate_limit', is_api_error_message: true });
+      limits = { status: 'rejected', rateLimitType: 'seven_day', isUsingOverage: false };
+      emit(limit());
+      emit(result(true, reached));
+      return;
+    }
     case 'flood':
     case 'ponder':
     case 'scrawl': {
@@ -275,6 +352,7 @@ async function answer(text) {
       await say('Hello ');
       await say('wörld.');
   }
+  endMessage();
   emit(result(false, 'done'));
   // a call that comes after its answer
   if (does === 'late') setTimeout(async () => note({ late: plain((await mcp.request('tools/call', { name: 'list_files', arguments: {} })).result) }), 30);
@@ -348,9 +426,12 @@ if (env.FAKE_CLAUDE_BROKEN) {
   const out = env.FAKE_CLAUDE_AUTH === 'out';
   if (env.FAKE_CLAUDE_HANG === 'auth') never();
   else if (env.FAKE_CLAUDE_FLOOD === 'auth') void flood('{"loggedIn": true}\n'.repeat(1000), 200);
-  else {
+  else if (env.FAKE_CLAUDE_AUTH === 'fail') {
+    process.stderr.write('error: the settings file cannot be read\n');
+    process.exitCode = 2;
+  } else if (env.FAKE_CLAUDE_AUTH !== 'silent') {
     const usual = { loggedIn: !out, authMethod: out ? 'none' : 'claude.ai', apiProvider: 'firstParty', ...(out ? {} : { subscriptionType: 'max' }) };
-    process.stdout.write(`${env.FAKE_CLAUDE_AUTH?.startsWith('{') ? env.FAKE_CLAUDE_AUTH : JSON.stringify(usual, null, 2)}\n`);
+    process.stdout.write(`${/^[[{]/.test(env.FAKE_CLAUDE_AUTH ?? '') ? env.FAKE_CLAUDE_AUTH : JSON.stringify(usual, null, 2)}\n`);
     process.exitCode = out ? 1 : 0;
   }
 } else {

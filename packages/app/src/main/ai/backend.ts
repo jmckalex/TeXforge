@@ -1,4 +1,4 @@
-import type { AiBackendId, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiBackendId, AiLimit, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 
 export interface AiTurn {
   conversation: string;
@@ -17,6 +17,8 @@ export interface AiTurn {
   tool(name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult>;
   onText(text: string): void;
   onThinking(): void;
+  /** Claude Code's word on the plan's limits (main/ai/claude-code.ts); also after a stop. */
+  onLimit?(limit: AiLimit | null): void;
 }
 
 export interface AiBackend {
