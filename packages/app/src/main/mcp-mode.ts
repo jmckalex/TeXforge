@@ -9,6 +9,8 @@
  * With `--connect <socket>` the process is instead the link between Claude Code and an open window
  * (docs/24-ai-side-bar.md): it loads nothing of the server, reads none of TeXforge's folders, and
  * only passes lines between its standard streams and that window's socket (main/ai/live-mcp.ts).
+ * On a Mac /usr/bin/nc is the link instead (linkToWindow there), and this process only where nc is
+ * missing: started on a Mac, it has an icon in the Dock for the moment before this script runs.
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -30,6 +32,12 @@ export function relayTarget(argv: readonly string[]): string | null {
   const p = i >= 0 ? argv[i + 1] : undefined;
   return p && path.isAbsolute(p) ? p : null;
 }
+
+/**
+ * How long after `ready` the relay quits. Quit at once, Chromium writes its "Local State" into the
+ * folder just removed, which then stays in the temporary folder.
+ */
+const SETTLE_MS = 200;
 
 export interface RelayStreams {
   stdin: NodeJS.ReadableStream;
@@ -77,8 +85,8 @@ export function startMcpMode(given: string | null, io: RelayStreams = process): 
   const socket = relayTarget(process.argv);
   if (socket !== null) {
     const end = stayHidden();
-    // the lines pass at once; quitting waits until Chromium has finished starting
-    startRelay(socket, (code) => void app.whenReady().then(() => end(code)), io);
+    // the lines pass at once; quitting waits until Chromium has finished starting, and a moment more
+    startRelay(socket, (code) => void app.whenReady().then(() => setTimeout(() => end(code), SETTLE_MS)), io);
     return;
   }
   // TeXforge's settings folder, as the app would use it; then Chromium is given one of its own

@@ -121,6 +121,11 @@ export interface LaunchOptions {
   mitm?: boolean;
   /** The app's main script; default the built app in packages/app/out. */
   main?: string;
+  /**
+   * A packaged app's program, instead of the development Electron with this checkout's build. It
+   * gets `env` and the automation switches, and none of this process's variables.
+   */
+  executable?: string;
   /** Chromium switches before the app (`--force-device-scale-factor=2` for screenshots). */
   args?: string[];
 }
@@ -151,12 +156,12 @@ export class App {
     const warm = process.env.TEXFORGE_E2E_FORMATS;
     if (o.warmFormats && warm && existsSync(warm)) await cp(warm, path.join(o.userData, 'texmf-var', 'formats'), { recursive: true });
     const app = await electron.launch({
-      executablePath: electronPath,
+      executablePath: o.executable ?? electronPath,
       // TEXFORGE_E2E_APP: another build of the app (a directory with package.json and out/), e.g. one
       // whose core is the last commit's while another agent's work in packages/core is unfinished
-      args: [...(o.args ?? []), o.main ?? process.env.TEXFORGE_E2E_APP ?? APP_DIR],
-      cwd: APP_DIR,
-      env: { ...process.env, TEXFORGE_HEADLESS: '1', TEXFORGE_HEADLESS_DIALOGS: '1', TEXFORGE_USER_DATA: o.userData, ...o.env },
+      args: [...(o.args ?? []), ...(o.executable ? [] : [o.main ?? process.env.TEXFORGE_E2E_APP ?? APP_DIR])],
+      cwd: o.executable ? path.dirname(o.userData) : APP_DIR,
+      env: { ...(o.executable ? {} : process.env), TEXFORGE_HEADLESS: '1', TEXFORGE_HEADLESS_DIALOGS: '1', TEXFORGE_USER_DATA: o.userData, ...o.env },
       timeout: 60_000,
     });
     const page = await app.firstWindow();

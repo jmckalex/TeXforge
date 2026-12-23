@@ -25,6 +25,7 @@ import { checkAddress } from './address.ts';
 import { AiError, type AiBackend } from './backend.ts';
 import { createClaudeBackend } from './claude-code.ts';
 import type { KeyStore } from './key-store.ts';
+import { linkToWindow } from './live-mcp.ts';
 import { readOmlx } from './omlx.ts';
 import { createOpenAiBackend } from './openai.ts';
 import { FAILED, STOPPED_BY_USER, Transcript, withContext } from './prompt.ts';
@@ -261,8 +262,8 @@ export function registerAi(o: {
   // the temporary folder, so that none of the user's AGENTS.md files lies above it
   const workDir = path.join(app.getPath('temp'), 'texforge-claude');
   const claude = createClaudeBackend({
-    // the app's own binary, which passes Claude Code's lines on to this process (mcp-mode.ts, --connect)
-    relay: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], env: {} },
+    // nc on a Mac, else the app's own binary with --connect (live-mcp.ts, mcp-mode.ts)
+    link: linkToWindow({ platform: process.platform, app: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] } }),
     workDir,
     version: o.version,
     config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel }),

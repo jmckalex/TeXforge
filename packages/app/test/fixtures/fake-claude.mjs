@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts, smoke/ai.e2e.ts).
-// It answers --help, `auth status` and -p as 2.1.308 does, reads --mcp-config and speaks MCP
-// itself to the socket named after --connect, so that the unit tests need no Electron, or (as the
+// A stand-in for Claude Code in the tests of the AI side bar (ai-claude.test.ts, ai-live-mcp.test.ts,
+// smoke/ai.e2e.ts). It answers --help, `auth status` and -p as 2.1.308 does, reads --mcp-config and
+// speaks MCP itself to the socket named there, so that the unit tests need no Electron, or (as the
 // real program does) starts the server named there. It sends nothing anywhere.
 //
 // Environment variables choose how the program behaves:
@@ -125,7 +125,7 @@ function client(input, output, end) {
   };
 }
 
-/** The socket named after --connect, without the program that --mcp-config names (no Electron). */
+/** The socket that --mcp-config names (its server's last argument), without starting that server. */
 function connectTo(socketPath) {
   return new Promise((resolve, reject) => {
     const s = net.connect(socketPath);
@@ -151,7 +151,9 @@ function startServer({ command, args: options, env: own }) {
   child.stdin.on('error', () => undefined);
   child.stderr.on('data', (chunk) => note({ relayErrors: String(chunk) }));
   child.on('error', (e) => note({ relayFailed: e.message }));
-  return client(child.stdout, child.stdin, () => child.stdin.end());
+  /** Settles when the server has ended, or could not be started. */
+  const gone = new Promise((done) => child.once('close', (code) => done({ code })));
+  return { ...client(child.stdout, child.stdin, () => child.stdin.end()), gone };
 }
 
 // ---------------------------------------------------------------------------- -p
@@ -161,6 +163,8 @@ const stream = (event) => ({ type: 'stream_event', event, session_id, parent_too
 const result = (is_error, text, subtype = 'success') => ({ type: 'result', subtype, is_error, result: text, session_id });
 
 let mcp = null;
+/** The server of --mcp-config ended before it answered. */
+let unstarted = false;
 let interrupt = null;
 let calls = 0;
 
@@ -197,7 +201,7 @@ async function answer(text) {
     note({ deaf: true }); // only the first time
     process.exit(1);
   }
-  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: [], mcp_servers: [{ name: 'texforge', status: env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }] });
+  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: [], mcp_servers: [{ name: 'texforge', status: unstarted || env.FAKE_CLAUDE_MCP === 'failed' ? 'failed' : 'connected' }] });
   emit({ type: 'system', subtype: 'status', status: 'requesting', session_id });
   if (env.FAKE_CLAUDE_AUTH === 'out' || does === 'signout') return signedOut();
   emit(stream({ type: 'message_start', message: { role: 'assistant' } }));
@@ -269,10 +273,18 @@ async function print() {
   const config = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.texforge;
   note({ server: config });
   if (env.FAKE_CLAUDE_MCP !== 'failed' && env.FAKE_CLAUDE_MCP !== 'never') {
-    mcp = env.FAKE_CLAUDE_MCP === 'spawn' ? startServer(config) : await connectTo(config.args[config.args.indexOf('--connect') + 1]);
-    await mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.308' } });
-    mcp.notify('notifications/initialized');
-    note({ tools: (await mcp.request('tools/list', {})).result.tools.map((t) => t.name) });
+    mcp = env.FAKE_CLAUDE_MCP === 'spawn' ? startServer(config) : await connectTo(config.args.at(-1));
+    const hello = mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.308' } });
+    const answered = await Promise.race([hello, ...(mcp.gone ? [mcp.gone] : [])]);
+    if (answered.result) {
+      mcp.notify('notifications/initialized');
+      note({ tools: (await mcp.request('tools/list', {})).result.tools.map((t) => t.name) });
+    } else {
+      // a server that ended before it answered: the first line of an answer says it failed
+      note({ serverGone: answered });
+      mcp = null;
+      unstarted = true;
+    }
   }
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const message = JSON.parse(line);

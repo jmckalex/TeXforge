@@ -12,10 +12,13 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
 import { claudeArgs, createClaudeBackend } from '../src/main/ai/claude-code.ts';
 import { callsServer, readClaudeLine, serverFailed } from '../src/main/ai/claude-stream.ts';
+import { linkToWindow } from '../src/main/ai/live-mcp.ts';
 import { SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
 import type { AiContext, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+/** The tests with the real /usr/bin/nc run on Macs only. */
+const onMac = process.platform === 'darwin' && fs.existsSync('/usr/bin/nc');
 
 // What Claude Code 2.1.308 wrote when signed out, without the fields nothing here reads.
 const INIT = '{"type":"system","subtype":"init","cwd":"/w","session_id":"39e97974","tools":[],"mcp_servers":[],"model":"claude-opus-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.308"}';
@@ -127,15 +130,20 @@ interface Note {
   late?: unknown;
   /** The process ID of the server it started from --mcp-config. */
   relay?: number;
+  /** The server it started ended before it had answered. */
+  serverGone?: unknown;
 }
 
-const relay = { command: '/Applications/TeXforge.app/Contents/MacOS/TeXforge', args: ['--an-argument'], env: { TEXFORGE_USER_DATA: '/u' } };
+/** What the program is told to start to reach the tools' socket (service.ts has live-mcp.ts's). */
+type Link = Parameters<typeof createClaudeBackend>[0]['link'];
+const PROGRAM = '/Applications/TeXforge.app/Contents/MacOS/TeXforge';
+const link: Link = (socket) => ({ command: PROGRAM, args: ['--an-argument', '--connect', socket], env: { TEXFORGE_USER_DATA: '/u' } });
 
-/** The socket a process was told to connect to. */
+/** The socket a process was told to connect to: the last argument of its server. */
 const socketOf = (args: string[]): string => (JSON.parse(args[args.indexOf('--mcp-config') + 1]!) as { mcpServers: { texforge: { args: string[] } } }).mcpServers.texforge.args.at(-1)!;
 
 /** A backend on the stand-in, in folders of the test's own. */
-function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}, projects: () => string[] = () => [], link: typeof relay = relay) {
+function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}, projects: () => string[] = () => [], reach: Link = link) {
   const made = vi.spyOn(fs, 'mkdtempSync');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-claude-'));
   const folder = (name: string): string => {
@@ -158,7 +166,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
   }) as typeof nodeSpawn;
   const settings = { path: claude, model: '', ...config };
   const workDir = path.join(dir, 'user-data', 'claude');
-  const backend = createClaudeBackend({ relay: link, workDir, version: '9.9.9', config: () => settings, projects, env, spawn });
+  const backend = createClaudeBackend({ link: reach, workDir, version: '9.9.9', config: () => settings, projects, env, spawn });
   /** The folders of the sockets that were opened. */
   const sockets = (): string[] => made.mock.results.map((r) => String(r.value)).filter((d) => path.basename(d).startsWith('texforge-ai-'));
   const notes = (): Note[] => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Note) : []);
@@ -458,7 +466,7 @@ unix('an answer', () => {
     const notes = t.notes();
     expect(notes.find((n) => n.args?.includes('-p'))).toMatchObject({ cwd: fs.realpathSync(t.workDir), marker: 'handed on' });
     // alwaysLoad: with input as stream-json, this is what makes the first turn wait for the tools
-    expect(notes.find((n) => n.server)!.server).toEqual({ command: relay.command, args: ['--an-argument', '--connect', socketOf(session!.args)], env: { TEXFORGE_USER_DATA: '/u', TEXFORGE_MCP: '1' }, alwaysLoad: true });
+    expect(notes.find((n) => n.server)!.server).toEqual({ ...link(socketOf(session!.args)), alwaysLoad: true });
     expect(path.basename(path.dirname(socketOf(session!.args)))).toMatch(/^texforge-ai-/);
     expect(notes.find((n) => n.tools)!.tools).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
     expect(notes.find((n) => n.message)!.message).toEqual({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message('Hello?') }] }, parent_tool_use_id: null });
@@ -838,17 +846,50 @@ unix('the end of a process', () => {
     }
   });
 
-  test.each(['SIGTERM', 'SIGKILL'] as const)('a relay ended by %s leaves no folder, and the next message starts anew', async (signal) => {
-    // the stand-in starts the server of --mcp-config, which is the stand-in once more, as the relay
-    const t = setup({ FAKE_CLAUDE_MCP: 'spawn' }, {}, () => [], { command: process.execPath, args: [FAKE, '--relay'], env: { TEXFORGE_USER_DATA: '/u' } });
-    expect(await t.backend.run(turn('One !read'))).toBe('done');
+  /** The links that start a process of their own: the stand-in as TeXforge with --connect, and on a Mac the real nc. */
+  const links: Array<[string, Link]> = [
+    ['the app’s relay', (socket) => ({ command: process.execPath, args: [FAKE, '--relay', '--connect', socket], env: { TEXFORGE_USER_DATA: '/u' } })],
+    ...(onMac ? ([['nc', linkToWindow({ platform: 'darwin', app: { command: PROGRAM, args: [] } })]] as Array<[string, Link]>) : []),
+  ];
+
+  describe.each(links)('the link to the window: %s', (_name, reach) => {
+    test.each(['SIGTERM', 'SIGKILL'] as const)('ended by %s it leaves no folder, and the next message starts anew', async (signal) => {
+      // the stand-in starts the server of --mcp-config and speaks MCP with it, as Claude Code does
+      const t = setup({ FAKE_CLAUDE_MCP: 'spawn' }, {}, () => [], reach);
+      expect(await t.backend.run(turn('One !read'))).toBe('done');
+      const pid = t.notes().find((n) => n.relay)!.relay!;
+      process.kill(pid, signal);
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+      expect(fs.existsSync(path.dirname(socketOf(t.sessions()[0]!.args)))).toBe(false);
+      await new Promise((r) => setTimeout(r, 200)); // the end of the connection arrives
+      expect(await t.backend.run(turn('Two'))).toBe('done');
+      expect(t.sessions()).toHaveLength(2);
+    });
+  });
+
+  test.runIf(onMac)('on a Mac the program starts nc, and a call comes through it', async () => {
+    const t = setup({ FAKE_CLAUDE_MCP: 'spawn' }, {}, () => [], linkToWindow({ platform: 'darwin', app: { command: PROGRAM, args: [] } }));
+    const one = turn('Mend it !edit');
+    expect(await t.backend.run(one)).toBe('done');
+    expect(one.got.calls).toEqual([['edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' }]]);
+    const socket = socketOf(t.sessions()[0]!.args);
+    expect(t.notes().find((n) => n.server)!.server).toEqual({ command: '/usr/bin/nc', args: ['-U', socket], env: {}, alwaysLoad: true });
     const pid = t.notes().find((n) => n.relay)!.relay!;
-    process.kill(pid, signal);
+    expect(process.kill(pid, 0)).toBe(true);
+    t.backend.forget('one');
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
-    expect(fs.existsSync(path.dirname(socketOf(t.sessions()[0]!.args)))).toBe(false);
-    await new Promise((r) => setTimeout(r, 200)); // the end of the connection arrives
-    expect(await t.backend.run(turn('Two'))).toBe('done');
-    expect(t.sessions()).toHaveLength(2);
+  });
+
+  // the stand-in reports a server that ends before it has answered as failed, as the real program does
+  test.runIf(onMac)('nc at a socket that is not there: the same sentence, and the process ends', async () => {
+    const nc = linkToWindow({ platform: 'darwin', app: { command: PROGRAM, args: [] } });
+    const t = setup({ FAKE_CLAUDE_MCP: 'spawn' }, {}, () => [], (socket) => nc(`${socket}.gone`));
+    const one = turn('Hi');
+    await expect(t.backend.run(one)).rejects.toMatchObject({ message: "Claude Code could not start TeXforge's tools." });
+    expect(t.notes().some((n) => n.serverGone)).toBe(true);
+    const [session] = t.sessions();
+    await ended(session!.child);
+    expect(fs.existsSync(path.dirname(socketOf(session!.args)))).toBe(false);
   });
 
   test('forget() ends the process, removes its socket and forgets the conversation', async () => {

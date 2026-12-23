@@ -1,10 +1,10 @@
 /**
- * The socket that TeXforge's five tools are offered on to Claude Code (docs/24-ai-side-bar.md): a
- * Unix socket in a new folder that only the user can read. It takes one connection (TeXforge
- * started with --connect by Claude Code, main/mcp-mode.ts) and then stops listening; on that
- * connection runs TeXforge's own MCP server (mcp/server.ts) with the tools of shared/ai-tools.ts.
- * The folder is removed as soon as the connection has come, which needs the path no longer, so
- * that none is left behind however the relay, Claude Code or TeXforge ends.
+ * The socket that TeXforge's five tools are offered on to Claude Code (docs/24-ai-side-bar.md), and
+ * what Claude Code starts to reach it (linkToWindow). It is a Unix socket in a new folder that only
+ * the user can read. It takes one connection and then stops listening; on that connection runs
+ * TeXforge's own MCP server (mcp/server.ts) with the tools of shared/ai-tools.ts. The folder is
+ * removed as soon as the connection has come, which needs the path no longer, so that none is left
+ * behind however the link, Claude Code or TeXforge ends.
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -114,4 +114,42 @@ export async function openLiveMcp(o: {
       removeFolder();
     },
   };
+}
+
+// ---------------------------------------------------------------- the link
+
+/** One server of --mcp-config: what Claude Code starts so that its lines reach the socket. */
+export interface McpLink {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+function canRun(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On a Mac the link is the system's nc, which passes bytes between its standard streams and the
+ * socket and sends nothing of its own: it starts at once, makes no folder, and macOS does not take
+ * it for an application, so nothing shows in the Dock. On other systems, and on a Mac where nc is
+ * missing or cannot be run, it is TeXforge itself with --connect (main/mcp-mode.ts).
+ */
+export function linkToWindow(o: {
+  platform: NodeJS.Platform;
+  /** What starts TeXforge: its program and, unpackaged, the app's folder. */
+  app: { command: string; args: string[] };
+  /** For the tests; else /usr/bin/nc. */
+  nc?: string;
+}): (socket: string) => McpLink {
+  const nc = o.nc ?? '/usr/bin/nc';
+  return (socket): McpLink =>
+    o.platform === 'darwin' && canRun(nc)
+      ? { command: nc, args: ['-U', socket], env: {} }
+      : { command: o.app.command, args: [...o.app.args, '--connect', socket], env: { TEXFORGE_MCP: '1' } };
 }

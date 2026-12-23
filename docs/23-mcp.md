@@ -35,9 +35,11 @@ AI assistant (MCP)" (`packages/app/src/help/content/13-ai-assistant.md`).
   relay for the AI side bar: `startMcpMode` keeps it unseen as above, loads no `out/mcp.mjs`,
   reads neither the settings folder nor the data folder, and only passes lines between its
   standard streams and that Unix socket. Claude Code starts it so, from the MCP configuration
-  `main/ai/claude-code.ts` gives it; at the other end the open TeXforge offers the side bar's
-  five tools (`main/ai/live-mcp.ts`, `shared/ai-tools.ts`). It quits when either side closes.
-  Checked by `packages/app/test/ai-live-mcp.test.ts`, Electron mocked.
+  `main/ai/claude-code.ts` gives it, on other systems than a Mac, and on a Mac without
+  `/usr/bin/nc`; on a Mac it is otherwise `nc -U <socket>` (`linkToWindow` in
+  `main/ai/live-mcp.ts`, docs/24 §5). At the other end the open TeXforge offers the side bar's five
+  tools (`live-mcp.ts`, `shared/ai-tools.ts`). The relay quits when either side closes. Checked by
+  `packages/app/test/ai-live-mcp.test.ts`, Electron mocked.
 
 ## 2. The protocol (`mcp/jsonrpc.ts`, `mcp/server.ts`)
 
@@ -202,8 +204,8 @@ needs a channel into the running app, and with it:
 
 Until then the user is told (help, `list_tabs`) that unsaved text is not seen.
 
-The `--connect` relay of §1 is not this channel: it serves only the Claude Code that the AI side
-bar starts itself, each of those processes with a new socket of its own (in a folder of mode 0700
-under the temporary folder, one connection, then no listener) and the side bar's five tools. It
-has no setting, consent dialog, indicator or peer check (points 1 to 3), and an assistant started
-elsewhere is not given it.
+The `--connect` relay of §1 is not this channel, and neither is the `nc` that takes its place on a
+Mac: they serve only the Claude Code that the AI side bar starts itself, each of those processes
+with a new socket of its own (in a folder of mode 0700 under the temporary folder, one connection,
+then no listener) and the side bar's five tools. It has no setting, consent dialog, indicator or
+peer check (points 1 to 3), and an assistant started elsewhere is not given it.
