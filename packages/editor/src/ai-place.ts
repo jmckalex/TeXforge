@@ -5,10 +5,13 @@
  * (pane.ts `holdPlace`). They move with every change of their file, on screen or not. A place of
  * a selection keeps the text that was selected, and who has changed it since, so that an edit can
  * tell whether it still stands there (the side bar's `insert_at_cursor` replaces only that
- * text). An edit of the side bar's (`AI_EVENT`, pane.ts `applyEdit`) that replaces exactly a
- * place leaves it empty behind the new text, so that a second insertion follows the first; one
- * that takes away text on both sides of a held cursor is noted too, since its place in the new
- * text is a guess.
+ * text). Through an edit of the side bar's (`AI_EVENT`, pane.ts `applyEdit`) a cursor stays in
+ * front of what is put in at it, or goes behind where it stood in front of what follows
+ * (`aiAhead`); a selection takes what replaces it or changes it inside, not what is only added at
+ * its ends. The place insert_at_cursor fills
+ * (`aiFills`) is left empty behind its text, so that a second insertion follows the first, with
+ * the range of that text. A cursor whose words are taken away is noted, since its place in the
+ * new text is a guess.
  *
  * A tint on the lines such an edit changed, in the colour of a search match, until the pane takes
  * it away (`AI_TINT_MS`). And the line where each of the last `AI_KEPT_EDITS` edits began, for
@@ -22,8 +25,10 @@ import { beforeHardWrap } from './wrap.ts';
 
 /** The user event of the side bar's edits: not typing, so the hard wrap refills nothing. */
 export const AI_EVENT = 'ai';
-/** The places of an edit of the side bar's where what is inserted becomes the beginning of the word behind it. */
-export const aiJoins = Annotation.define<ReadonlySet<number>>();
+/** Where an edit of the side bar's only inserts and a cursor is to go behind that: it stood in front of what follows. */
+export const aiAhead = Annotation.define<ReadonlySet<number>>();
+/** The name of the held place an edit of the side bar's fills (insert_at_cursor). */
+export const aiFills = Annotation.define<string>();
 /** How long an edit's lines stay tinted (ms). */
 export const AI_TINT_MS = 4000;
 /** How many places are kept, the newest (pane.ts). */
@@ -39,8 +44,10 @@ export interface AiRange {
 /** A held place, with the text that was selected there; '' for a cursor. */
 export interface AiPlace extends AiRange {
   selected: string;
-  /** Who has changed that text since: the side bar's own edit, or the user (which then counts). */
+  /** Who has changed that text since, or taken away the words around a cursor: the side bar's own edit, or the user (which then counts). */
   changedBy?: 'own' | 'user';
+  /** What insert_at_cursor has put in front of the place. */
+  filled?: AiRange;
 }
 
 /** As CodeMirror carries a selection: a cursor stays before what is typed at it, a selection keeps to its own text. */
@@ -54,6 +61,8 @@ function mapRange(r: AiRange, changes: ChangeDesc): AiRange {
 }
 
 const mapped = <T extends AiRange>(v: T, changes: ChangeDesc): T => ({ ...v, ...mapRange(v, changes) });
+/** A place, and the range of what filled it, through a change. */
+const moved = (r: AiPlace, changes: ChangeDesc): AiPlace => ({ ...mapped(r, changes), ...(r.filled ? { filled: mapRange(r.filled, changes) } : {}) });
 
 /**
  * Whether two texts differ in more than their white space within paragraphs: each run of white
@@ -70,15 +79,6 @@ export const dropAiPlace = StateEffect.define<string>();
 /** Tint the lines of a range, until `untintAiLines` of the same number. */
 export const tintAiLines = StateEffect.define<AiRange & { id: number }>({ map: mapped });
 export const untintAiLines = StateEffect.define<number>();
-
-/** Where the change that replaced exactly this range ends now, or null. */
-function behind(r: AiRange, tr: Transaction): number | null {
-  let end: number | null = null;
-  tr.changes.iterChanges((fromA, toA, _fromB, toB) => {
-    if (fromA === r.from && toA === r.to) end = toB;
-  });
-  return end;
-}
 
 /** Whether a change reaches from inside the range to outside it. */
 function crosses(r: AiRange, changes: ChangeDesc): boolean {
@@ -109,17 +109,39 @@ function reachesInto(changes: ChangeDesc, r: AiRange): boolean {
 
 /** A place through an edit of the side bar's. */
 function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
-  // a cursor before a word that is given a beginning stays before the word, not inside it
-  const end = r.from === r.to && tr.annotation(aiJoins)?.has(r.from) ? null : behind(r, tr);
-  if (end !== null) return { from: end, to: end, selected: '' };
+  const at = moved(r, tr.changes);
+  if (r.selected === '') {
+    // a cursor goes behind what is put in at it only where it stood in front of what follows
+    // (`aiAhead`); else it stays in front, as CodeMirror carries it
+    if (tr.annotation(aiAhead)?.has(r.from)) {
+      const past = tr.changes.mapPos(r.from, 1);
+      return { ...at, from: past, to: past };
+    }
+    // one whose words were replaced: noted, so that nothing is inserted at a guess
+    return takesIn(r.from, tr.changes) ? { ...at, changedBy: r.changedBy ?? 'own' } : at;
+  }
   // across an end of the selection: what it became stays the place, with a note of who did that
-  if (r.selected !== '' && crosses(r, tr.changes)) return { ...r, from: tr.changes.mapPos(r.from, -1), to: tr.changes.mapPos(r.to, 1), changedBy: r.changedBy ?? 'own' };
-  const at = mapped(r, tr.changes);
-  // a cursor whose words were replaced: noted, so that nothing is inserted at a guess
-  if (r.selected === '' && takesIn(r.from, tr.changes)) return { ...at, changedBy: r.changedBy ?? 'own' };
-  // the side bar's own change inside a selection that still was as the user had it: it stays theirs
-  const own = r.selected !== '' && at.to > at.from && tr.startState.doc.sliceString(r.from, r.to) === r.selected;
-  return own ? { ...at, selected: tr.state.doc.sliceString(at.from, at.to) } : at;
+  if (crosses(r, tr.changes)) return { ...r, from: tr.changes.mapPos(r.from, -1), to: tr.changes.mapPos(r.to, 1), changedBy: r.changedBy ?? 'own' };
+  // the side bar's own change of all of a selection, or inside one, that still was as the user had
+  // it: what stands there now is what was selected ('' once deleted: a cursor). What is only added
+  // at its ends stays outside
+  return tr.startState.doc.sliceString(r.from, r.to) === r.selected ? { ...at, selected: tr.state.doc.sliceString(at.from, at.to) } : at;
+}
+
+/**
+ * The place insert_at_cursor puts its text in: empty behind it (where the end of its old range
+ * goes), so that a second insertion follows the first. It keeps the range of what was put there,
+ * with that of an earlier insertion it follows.
+ */
+function afterFill(r: AiPlace, tr: Transaction): AiPlace {
+  const end = tr.changes.mapPos(r.to, 1);
+  const start = r.filled?.to === r.from ? r.filled.from : r.from;
+  return { from: end, to: end, selected: '', filled: { from: tr.changes.mapPos(start, -1), to: end } };
+}
+
+/** Whether an undo changes the text of a range, or puts text back at it; the hard wrap's line breaks aside. */
+function takesBack(f: AiRange, tr: Transaction): boolean {
+  return reworded(tr.startState.doc.sliceString(f.from, f.to), tr.state.doc.sliceString(tr.changes.mapPos(f.from, -1), tr.changes.mapPos(f.to, 1)));
 }
 
 /**
@@ -127,15 +149,20 @@ function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
  * changed is the user's from then on. But white space without a blank line counts for nothing
  * where the hard wrap alone changed it (what the user did being elsewhere), and in an undo or a
  * redo of a text the user has not changed, which take its breaks back or bring them again: a
- * text still as the user had it is then what stands there now.
+ * text still as the user had it is then what stands there now. A cursor is marked the user's
+ * where the words around it are taken away (what the hard wrap alone did aside), and where an
+ * undo takes back what insert_at_cursor put in front of it.
  */
 function afterOtherChange(r: AiPlace, tr: Transaction): AiPlace {
-  const at = mapped(r, tr.changes);
-  if (r.selected === '') return at;
+  const at = moved(r, tr.changes);
+  const user = beforeHardWrap(tr);
+  if (r.selected === '') {
+    const lost = takesIn(r.from, user ?? tr.changes) || (r.filled !== undefined && tr.isUserEvent('undo') && takesBack(r.filled, tr));
+    return lost ? { ...at, changedBy: 'user' } : at;
+  }
   const was = tr.startState.doc.sliceString(r.from, r.to);
   const now = tr.state.doc.sliceString(at.from, at.to);
   if (was === now) return at;
-  const user = beforeHardWrap(tr);
   // (a text the user has changed is not theirs again by an undo and a redo of that change)
   const rebreaks = (user !== null && !reachesInto(user, r)) || (r.changedBy !== 'user' && (tr.isUserEvent('undo') || tr.isUserEvent('redo')));
   if (rebreaks && !reworded(was, now)) return was === r.selected ? { ...at, selected: now } : at;
@@ -147,8 +174,9 @@ const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
   update(places, tr) {
     let out = places;
     if (tr.docChanged && places.size > 0) {
-      const through = tr.isUserEvent(AI_EVENT) ? afterAiEdit : afterOtherChange;
-      out = new Map([...places].map(([name, r]) => [name, through(r, tr)]));
+      const ai = tr.isUserEvent(AI_EVENT);
+      const fills = tr.annotation(aiFills);
+      out = new Map([...places].map(([name, r]) => [name, !ai ? afterOtherChange(r, tr) : name === fills ? afterFill(r, tr) : afterAiEdit(r, tr)]));
     }
     for (const e of tr.effects) {
       if (e.is(holdAiPlace)) {

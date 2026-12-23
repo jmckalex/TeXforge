@@ -117,6 +117,12 @@ class Window {
     return this.#lines(this.pane.applyEdit(file, [{ from: at, to: at, insert, expect: '' }]));
   }
 
+  /** Put `insert` at the held place, as insert_at_cursor does. */
+  fill(insert: string, name = 'turn', file = 'main.tex') {
+    const at = this.pane.heldPlace(name)!;
+    return this.#lines(this.pane.applyEdit(file, [{ from: at.from, to: at.to, insert, expect: this.text(file)!.slice(at.from, at.to) }], name));
+  }
+
   /** The lines an edit names, without the version of its text. */
   #lines(edit: { fromLine: number; toLine: number } | null): { fromLine: number; toLine: number } | null {
     return edit && { fromLine: edit.fromLine, toLine: edit.toLine };
@@ -490,29 +496,120 @@ describe('held places', () => {
     expect(w.pane.heldPlace('prose')!.selected).toBe('gamma delta');
   });
 
-  it('after an insertion stand behind the new text, so that a second one follows the first', () => {
+  it('after a filling stand behind the new text, so that a second one follows the first', () => {
     const w = open();
     w.select(3);
     w.pane.holdPlace('turn');
-    for (const text of [' first', ' second']) {
-      const at = w.pane.heldPlace('turn')!;
-      w.insertAt(at.from, text);
-    }
+    w.fill(' first');
+    w.fill(' second');
     expect(w.text()).toBe('one first second\ntwo\nthree\n');
-    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 16, to: 16, selected: '' });
+    // (with the range of what was put there)
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 16, to: 16, selected: '', filled: { from: 3, to: 16 } });
   });
 
-  it('that were a selection stand behind what replaced it', () => {
+  it('stay in front of what another edit puts in at them, unless that is marked as going behind', () => {
+    const w = open();
+    w.select(3);
+    w.pane.holdPlace('turn');
+    w.insertAt(3, ' and more');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 3, to: 3, selected: '' });
+    w.pane.applyEdit('main.tex', [{ from: 3, to: 3, insert: ' x', expect: '', ahead: true }]);
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 5, to: 5, selected: '' });
+  });
+
+  it('are filled one at a time: another held at the same cursor stays where it was', () => {
+    const w = open();
+    w.select(3);
+    w.pane.holdPlace('first');
+    w.pane.holdPlace('turn');
+    w.fill(' new');
+    expect(w.pane.heldPlace('turn')!.from).toBe(7);
+    expect(w.pane.heldPlace('first')).toEqual({ file: 'main.tex', from: 3, to: 3, selected: '' });
+  });
+
+  it('that were a selection take what replaces exactly them, and are empty behind it once filled', () => {
     const w = open();
     w.select(4, 7);
     w.pane.holdPlace('turn');
     w.replace('two', 'deux');
-    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: '' });
-    w.insertAt(8, ' and more');
-    expect(w.text()).toBe('one\ndeux and more\nthree\n');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 4, to: 8, selected: 'deux' });
+    w.fill('2');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 5, to: 5, selected: '', filled: { from: 4, to: 5 } });
+    w.fill(' and more');
+    expect(w.text()).toBe('one\n2 and more\nthree\n');
     // one undo step each, and the place follows
     w.run(undo);
-    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: '' });
+    expect(w.text()).toBe('one\n2\nthree\n');
+    expect(w.pane.heldPlace('turn')).toMatchObject({ from: 5, to: 5, filled: { from: 4, to: 5 } });
+  });
+
+  it('that were a selection are a cursor there once an edit has deleted exactly them', () => {
+    const w = open();
+    w.select(4, 7);
+    w.pane.holdPlace('turn');
+    w.replace('two', '');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 4, to: 4, selected: '' });
+  });
+
+  it('mark a cursor the user’s when a change not the side bar’s takes away the words around it', () => {
+    const w = open({ 'main.tex': 'We like the club a lot.\n' });
+    w.pane.setWrapMode('soft');
+    w.select(11);
+    w.pane.holdPlace('turn');
+    // at an end of what is typed over, the cursor is not in it
+    w.type(3, 'love', 7);
+    w.type(11, ' so');
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 11, to: 11, selected: '' });
+    // a sentence pasted over the words it stood in
+    w.type(8, 'that group', 18);
+    expect(w.pane.heldPlace('turn')).toEqual({ file: 'main.tex', from: 8, to: 8, selected: '', changedBy: 'user' });
+    // a file changed on disk in two places, which is one change from the first to the last
+    const d = open();
+    d.select(7);
+    d.pane.holdPlace('turn');
+    d.pane.reload(read('main.tex', 'ONE\ntwo\nTHREE\n'));
+    expect(d.pane.heldPlace('turn')!.changedBy).toBe('user');
+  });
+
+  it('do not mark one that only the hard wrap’s new line breaks take in', () => {
+    const w = open({ 'main.tex': 'alpha beta  gamma delta epsilon zeta\n' });
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    // between two blanks, which the refill makes one line break of
+    w.select(11);
+    w.pane.holdPlace('turn');
+    w.type(0, 'And then ');
+    expect(w.text()).toBe('And then alpha beta\ngamma delta epsilon\nzeta\n');
+    expect(w.pane.heldPlace('turn')!.changedBy).toBeUndefined();
+  });
+
+  it('keep what filled them: an undo that changes it marks them, and a redo leaves the mark', () => {
+    const w = open();
+    w.select(3);
+    w.pane.holdPlace('turn');
+    w.fill(' new');
+    // typed behind it and taken back: not its text
+    w.type(7, '!');
+    w.run(undo);
+    expect(w.pane.heldPlace('turn')!.changedBy).toBeUndefined();
+    w.run(undo);
+    expect(w.text()).toBe(TEXT);
+    expect(w.pane.heldPlace('turn')!.changedBy).toBe('user');
+    w.run(redo);
+    expect(w.text()).toBe('one new\ntwo\nthree\n');
+    expect(w.pane.heldPlace('turn')!.changedBy).toBe('user');
+  });
+
+  it('are not marked by an undo that only takes the hard wrap’s breaks out of what filled them', () => {
+    const w = open({ 'main.tex': 'alpha.\n' });
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    w.select(6);
+    w.pane.holdPlace('turn');
+    w.fill(' beta gamma del');
+    w.type(0, 'And ');
+    expect(w.text()).toBe('And alpha. beta\ngamma del\n');
+    w.run(undo);
+    expect(w.text()).toBe('alpha. beta gamma del\n');
+    expect(w.pane.heldPlace('turn')!.changedBy).toBeUndefined();
   });
 
   it('keep to their text through an edit of the side bar elsewhere, or inside them', () => {

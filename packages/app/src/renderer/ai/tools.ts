@@ -13,7 +13,7 @@ import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import type { FileEntry, FileKind } from '../../shared/api.ts';
 import type { EditorPane } from '../panes.ts';
-import { changesOf } from './changes.ts';
+import { changesOf, type Change } from './changes.ts';
 import { clip, numberedLine } from './context.ts';
 
 export interface ToolHost {
@@ -275,6 +275,138 @@ function addsProgram(path: string, before: string, after: string): string | null
   return added ? `This adds ${added[0]}, which runs programs, so it is not done; leave it out, or tell the user that he can type it himself.` : null;
 }
 
+// ---------------------------------------------------------------- letters stored in pieces
+
+/** A letter with its marks, or a Hangul syllable's jamo: what composing (NFC) keeps together. */
+const LETTERS = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/** `text` composed letter by letter, and where each letter begins in that and in `text`; both ends last. */
+function composedLetters(text: string): { composed: string; starts: Array<[number, number]> } {
+  let composed = '';
+  const starts: Array<[number, number]> = [];
+  for (const { segment, index } of LETTERS.segment(text)) {
+    starts.push([composed.length, index]);
+    composed += segment.normalize('NFC');
+  }
+  starts.push([composed.length, text.length]);
+  return { composed, starts };
+}
+
+/**
+ * Where `needle` stands in `text` with both composed, as places of `text`, whole letters only: a
+ * file may keep its letters in pieces (NFD), which a model writes whole.
+ */
+function composedMatches(text: string, needle: string): Array<{ from: number; to: number }> {
+  const want = needle.normalize('NFC');
+  // (nothing is in pieces: the exact search has said all there is)
+  if (want === needle && text.normalize('NFC') === text) return [];
+  const { composed, starts } = composedLetters(text);
+  const inText = new Map(starts);
+  return occurrences(composed, want, MANY).flatMap((i) => {
+    const [from, to] = [inText.get(i), inText.get(i + want.length)];
+    return from === undefined || to === undefined ? [] : [{ from, to }];
+  });
+}
+
+/**
+ * The changes that turn `was`, which stands at `at`, into `now` (changes.ts). Where the file keeps
+ * letters in pieces, the two are compared composed, and only the letters in a change are written
+ * anew: the others keep the file's own form, with the places in them.
+ */
+function changesFor(at: number, was: string, now: string, before: string, after: string): Change[] {
+  if (was.normalize('NFC') === was) return changesOf(at, was, now, before, after);
+  const { composed, starts } = composedLetters(was);
+  const found = changesOf(0, composed, now.normalize('NFC'), before, after);
+  // (only the form of letters differs: taken as the model gives it)
+  if (found.length === 0) return changesOf(at, was, now, before, after);
+  const letter = new Int32Array(composed.length + 1).fill(starts.length - 1);
+  for (let i = 0; i + 1 < starts.length; i++) letter.fill(i, starts[i]![0], starts[i + 1]![0]);
+  // each change widened to whole letters; two that then share one are one
+  const wide: Array<{ from: number; to: number; of: Change[] }> = [];
+  for (const c of found) {
+    const from = letter[c.from]!;
+    const to = starts[letter[c.to]!]![0] === c.to ? letter[c.to]! : letter[c.to]! + 1;
+    const last = wide[wide.length - 1];
+    if (last && from < last.to) {
+      last.to = Math.max(last.to, to);
+      last.of.push(c);
+    } else wide.push({ from, to, of: [c] });
+  }
+  return wide.map(({ from, to, of }): Change => {
+    let insert = '';
+    let done = starts[from]![0];
+    for (const c of of) {
+      insert += composed.slice(done, c.from) + c.insert;
+      done = c.to;
+    }
+    insert += composed.slice(done, starts[to]![0]);
+    const [a, b] = [starts[from]![1], starts[to]![1]];
+    const [only] = of;
+    // (`ahead` is for a change that only inserts, which a widened one does not)
+    return { from: at + a, to: at + b, insert, expect: was.slice(a, b), ...(of.length === 1 && a === b && only!.ahead ? { ahead: only!.ahead } : {}) };
+  });
+}
+
+// ---------------------------------------------------------------- new text beside other text
+
+/** Commands that begin running text: for citing, for a reference, \emph, \text…, and \enquote, which opens a quotation. */
+const TEXT_COMMAND = String.raw`\\(?!nocite)(?:[A-Za-z]*[Cc]ite[A-Za-z]*|[A-Za-z]*[Rr]ef(?:range)?|emph|enquote|text[A-Za-z]*)\*?(?![A-Za-z@])`;
+/** A text that begins as running text (white space aside): a letter, a digit, an opening quote or bracket, `$`, such a command. */
+const RUNNING = new RegExp('^\\s*(?:[\\p{L}\\p{N}"\'`‘“‚„«‹(\\[{（［｛「『【〈《〔]|\\$(?!\\$)|' + TEXT_COMMAND + ')', 'u');
+const LETTER_FIRST = new RegExp('^(?:\\p{L}|' + TEXT_COMMAND + ')', 'u');
+const SENTENCE_END = /[.!?…][)\]}'"’”»›」』）］｝〉》】〕]*$/;
+/** What would follow a text without a space: a letter or a command; a footnote belongs there. */
+const FOLLOWS = /^(?:\p{L}|\\(?!footnote(?:mark|text)?(?![A-Za-z@]))[A-Za-z@])/u;
+
+/** The line of `text` that `pos` is in: where it starts, and the line. */
+function lineAround(text: string, pos: number): [number, string] {
+  const start = pos === 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
+  const end = text.indexOf('\n', pos);
+  return [start, text.slice(start, end < 0 ? text.length : end)];
+}
+
+/**
+ * `insert`, to go in at from..to on an empty line, as a paragraph of its own: with a blank line,
+ * counted with the white space there, toward each line directly before or behind it that is
+ * running text, or a comment (TeX takes the line end with it, so it keeps no paragraphs apart).
+ */
+function asParagraph(text: string, from: number, to: number, insert: string): string {
+  const breaks = (s: string): number => s.split('\n').length - 1;
+  const needs = (line: string): boolean => RUNNING.test(line) || /^\s*%/.test(line);
+  // where what stands before ends, and where what follows begins
+  const end = text.slice(0, from).trimEnd().length;
+  const start = text.length - text.slice(to).trimStart().length;
+  const front = breaks(text.slice(end, from) + insert.slice(0, insert.length - insert.trimStart().length));
+  const back = breaks(insert.slice(insert.trimEnd().length) + text.slice(to, start));
+  const first = end > 0 && front < 2 && needs(lineAround(text, end - 1)[1]) ? '\n'.repeat(2 - front) : '';
+  const last = start < text.length && back < 2 && needs(lineAround(text, start)[1]) ? '\n'.repeat(2 - back) : '';
+  return first + insert + last;
+}
+
+/**
+ * New text for from..to that keeps its distance: at a cursor, one that would run into the sentence
+ * before it or the words behind it is refused; a paragraph put on an empty line gets the blank
+ * lines it lacks. `after` is where what insert_at_cursor has put in front of the cursor ends, -1
+ * if it has put nothing there.
+ */
+function apart(text: string, from: number, to: number, insert: string, after: number): { insert: string } | { refusal: string } {
+  const [lineStart, line] = lineAround(text, from);
+  if (from === to) {
+    if (SENTENCE_END.test(text.slice(lineStart, from)) && LETTER_FIRST.test(insert))
+      return {
+        refusal:
+          after === from
+            ? 'Your text would follow what you have already put there without a space. To change that, use edit_file. To go on from it, begin with a space, or with a blank line for a new paragraph.'
+            : 'Your text would follow the end of a sentence without a space. Begin it with a space to go on in this paragraph, or with a blank line to begin a new one.',
+      };
+    if (SENTENCE_END.test(insert) && FOLLOWS.test(text.slice(to, to + 16)))
+      return { refusal: 'The words behind the cursor would follow your text without a space. End it with a space, or with a blank line to begin a new paragraph there.' };
+  }
+  const replaced = text.slice(from, to);
+  const empty = from === to ? line.trim() === '' : replaced.trim() === '' && replaced.includes('\n');
+  return { insert: empty && RUNNING.test(insert) && SENTENCE_END.test(insert.trimEnd()) ? asParagraph(text, from, to, insert) : insert };
+}
+
 // ---------------------------------------------------------------- the tools
 
 async function readFile(host: ToolHost, args: Record<string, unknown>): Promise<AiToolResult> {
@@ -353,10 +485,11 @@ function around(text: string, from: number, to: number): [string, string] {
  * Whether `insert` brings again what stands around from..to in its paragraph, and was not in the
  * selection itself (see `NEXT`): then the model gave more than what replaces the selection, at
  * worst the whole paragraph written anew (run e2 of the trial with a real model). A term that
- * stands elsewhere in the paragraph is no sign of it. White space counts as one space.
+ * stands elsewhere in the paragraph is no sign of it. White space counts as one space, and
+ * letters are compared composed.
  */
 function repeatsAround(text: string, from: number, to: number, insert: string): boolean {
-  const flat = (s: string): string => s.replace(/\s+/g, ' ');
+  const flat = (s: string): string => s.normalize('NFC').replace(/\s+/g, ' ');
   const [put, was] = [flat(insert), flat(text.slice(from, to))];
   const paragraph = around(text, from, to);
   const [before, after] = [flat(paragraph[0].slice(-SIDE)), flat(paragraph[1].slice(0, SIDE))];
@@ -378,20 +511,22 @@ function repeatsAround(text: string, from: number, to: number, insert: string): 
 }
 
 /** Where old_text stands, exactly once, if the change may be made there; else why not. */
-function placeOfOld(path: string, text: string, oldText: string, newText: string): number | string {
-  let at = 0;
+function placeOfOld(path: string, text: string, oldText: string, newText: string): { from: number; to: number } | string {
+  let found = [{ from: 0, to: 0 }];
   if (oldText === '') {
-    if (text !== '') return 'old_text is empty, which is only for an empty file, so give the text to replace, or use insert_at_cursor.';
+    if (text !== '') return 'old_text is empty, which is only for an empty file. To add text, give as old_text the words it is to follow, and as new_text the same words with your addition.';
   } else {
-    const found = occurrences(text, oldText, MANY);
+    found = occurrences(text, oldText, MANY).map((from) => ({ from, to: from + oldText.length }));
+    // not there as written: the file may keep its letters in pieces
+    if (found.length === 0) found = composedMatches(text, oldText);
     if (found.length === 0) return notFound(path, text, oldText);
     if (found.length > 1) {
       const times = found.length === MANY ? `${MANY} times or more` : `${found.length} times`;
-      return `old_text occurs ${times} in ${path}, in ${lineList(linesAt(text, found))}, so give more of the text around the one you mean, until it occurs only once.`;
+      return `old_text occurs ${times} in ${path}, in ${lineList(linesAt(text, found.map((f) => f.from)))}, so give more of the text around the one you mean, until it occurs only once.`;
     }
-    at = found[0]!;
   }
-  return addsProgram(path, text, text.slice(0, at) + newText + text.slice(at + oldText.length)) ?? at;
+  const at = found[0]!;
+  return addsProgram(path, text, text.slice(0, at.from) + newText + text.slice(at.to)) ?? at;
 }
 
 /**
@@ -424,16 +559,21 @@ function spaced(was: string, insert: string, line: string): string {
   return started.slice(0, started.length - trail(started).length) + kept(trail(was), trail(started));
 }
 
+const SAME_TEXTS = 'old_text and new_text are the same, so give a new_text that differs, or change nothing.';
+
 async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<AiToolResult> {
   const entry = mayNotEdit(host, String(args['path']));
   if (typeof entry === 'string') return refuse(entry);
   const path = openAs(host, entry.path);
   const oldText = unixEnds(String(args['old_text']));
   const newText = unixEnds(String(args['new_text']));
-  if (oldText === newText) return refuse('old_text and new_text are the same, so give a new_text that differs, or change nothing.');
+  if (oldText === newText) return refuse(SAME_TEXTS);
   // the model's text is taken as it is: an edit that would join two lines is refused, not mended
   const joins = newText === '' ? null : oldText.endsWith('\n') && !newText.endsWith('\n') ? 'ends' : oldText.startsWith('\n') && !newText.startsWith('\n') ? 'begins' : null;
   if (joins) return refuse(`old_text ${joins} with a line break and new_text does not, which would join two lines. Give both with it or both without it.`);
+  // and what follows the two could land in a comment
+  if (newText === '' && oldText.startsWith('\n') && oldText.endsWith('\n'))
+    return refuse('old_text begins and ends with a line break, so deleting it would join two lines. Leave one of the two line breaks out of old_text.');
   // looked for before the file is opened, so that a refused edit opens no tab
   const read = await textOf(host, path);
   if (read === null) return refuse(unreadable(path));
@@ -447,8 +587,11 @@ async function editFile(host: ToolHost, args: Record<string, unknown>): Promise<
   if (text === null) return refuse(unreadable(path));
   const at = placeOfOld(path, text, oldText, newText);
   if (typeof at === 'string') return refuse(at);
-  const [before, after] = [text.slice(Math.max(0, at - 2), at), text.slice(at + oldText.length, at + oldText.length + 3)];
-  const lines = host.editor.applyEdit(path, changesOf(at, oldText, newText, before, after));
+  const [before, after] = [text.slice(Math.max(0, at.from - 2), at.from), text.slice(at.to, at.to + 3)];
+  const changes = changesFor(at.from, text.slice(at.from, at.to), newText, before, after);
+  // none: new_text is what the file holds, only its letters stored in the other form
+  if (changes.length === 0) return refuse(SAME_TEXTS);
+  const lines = host.editor.applyEdit(path, changes);
   if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and retry.`);
   return edited(host, path, lines, 'Edited');
 }
@@ -472,17 +615,30 @@ async function insertAtCursor(host: ToolHost, args: Record<string, unknown>, pla
   // which could write over the new words)
   if (at.selected !== '' && replaced !== at.selected)
     return refuse(at.changedBy === 'own' ? 'Your own edit has changed the selected text since, so read those lines again and use edit_file.' : 'The user has changed the selected text since, so leave those lines as they are and write your text in the answer instead.');
-  // the cursor stood in words an edit of the model's replaced: its place in them is not known
-  if (at.selected === '' && at.changedBy === 'own') return refuse('Your own edit has changed the text at the cursor since, so read those lines again and use edit_file.');
-  const insert = at.from === at.to ? given : spaced(replaced, given, text.slice(text.lastIndexOf('\n', at.from - 1) + 1, at.from));
-  if (replaced === insert) {
-    if (insert === '') return refuse('text is empty, so give the text to insert.');
-    return refuse(given === replaced ? 'That text is already there, so go on without inserting it.' : 'Only the white space at the ends of the selection differs, and insert_at_cursor keeps that, so use edit_file to change it.');
+  // the words around the cursor were taken away since: its place among the new ones is not known
+  if (at.selected === '' && at.changedBy !== undefined)
+    return refuse(at.changedBy === 'own' ? 'Your own edit has changed the text at the cursor since, so read those lines again and use edit_file.' : 'The text there has been changed since, so leave those lines as they are and write your text in the answer instead.');
+  const fitted = at.from === at.to ? given : spaced(replaced, given, text.slice(text.lastIndexOf('\n', at.from - 1) + 1, at.from));
+  const nfc = (s: string): string => s.normalize('NFC');
+  if (nfc(replaced) === nfc(fitted)) {
+    if (fitted === '') return refuse('text is empty, so give the text to insert.');
+    return refuse(nfc(given) === nfc(replaced) ? 'That text is already there, so go on without inserting it.' : 'Only the white space at the ends of the selection differs, and insert_at_cursor keeps that, so use edit_file to change it.');
   }
-  if (at.from !== at.to && repeatsAround(text, at.from, at.to, insert)) return refuse('The new text repeats what stands around the selection, so give only what replaces the selected text.');
-  const program = addsProgram(path, text, text.slice(0, at.from) + insert + text.slice(at.to));
+  if (at.filled) {
+    // a second call at the place: what is there is not given again (the last of it may end a
+    // paragraph, which the paragraph around the cursor then does not show)
+    const own = text.slice(at.filled.from, at.filled.to).trimEnd();
+    if (repeatsAround(text, at.from, at.to, fitted) || repeatsAround(own, own.length, own.length, fitted))
+      return refuse('The new text repeats what you have already put there. To change that, use edit_file; call insert_at_cursor again only for further text.');
+  } else if (at.from !== at.to && repeatsAround(text, at.from, at.to, fitted)) return refuse('The new text repeats what stands around the selection, so give only what replaces the selected text.');
+  const put = at.filled && at.filled.from < at.filled.to ? at.filled.to : -1;
+  const kept = apart(text, at.from, at.to, fitted, put);
+  if ('refusal' in kept) return refuse(kept.refusal);
+  const program = addsProgram(path, text, text.slice(0, at.from) + kept.insert + text.slice(at.to));
   if (program !== null) return refuse(program);
-  const lines = host.editor.applyEdit(path, [{ from: at.from, to: at.to, insert, expect: replaced }]);
+  const [before, after] = [text.slice(Math.max(0, at.from - 2), at.from), text.slice(at.to, at.to + 3)];
+  // (the changes within the selection, so that the user's cursor and selection in it stay)
+  const lines = host.editor.applyEdit(path, changesFor(at.from, replaced, kept.insert, before, after), place);
   if (lines === null) return notDone(host, path, `${path} changed just now, so read it again and use edit_file.`);
   return edited(host, path, lines, at.from === at.to ? 'Inserted into' : 'Replaced the selection in');
 }

@@ -223,12 +223,12 @@ export interface EditorPane {
   readOnlyShown?(): { key: string; name: string; shown: string } | null;
   /** The read-only tabs' keys, in tab order (`close` closes one). */
   readOnlyTabs?(): string[];
-  /** Change an open file for the AI side bar, as one undo step (pane.ts `applyEdit`): the first and last line of the new texts, or null if nothing was changed. */
-  applyEdit?(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true; joins?: true }>): { fromLine: number; toLine: number; version?: number } | null;
+  /** Change an open file for the AI side bar, as one undo step (pane.ts `applyEdit`; `fills`: the held place the changes fill): the first and last line of the new texts, or null if nothing was changed. */
+  applyEdit?(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null;
   /** Remember the selection of the file on screen under `name`; later edits carry it along. */
   holdPlace?(name: string): { file: FileId; from: number; to: number } | null;
-  /** Where a held place is now, what was selected there and who changed that since; null if its file was closed. */
-  heldPlace?(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user' } | null;
+  /** Where a held place is now, what was selected there, who changed that since, and what insert_at_cursor has put in front of it; null if its file was closed. */
+  heldPlace?(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user'; filled?: { from: number; to: number } } | null;
   /** What keeps the AI side bar from changing a file now: an input method composing in it, or a group of steps open. */
   busyWith?(file: FileId): 'composing' | 'command' | null;
   /** Undo or redo in the file on screen, as with the keyboard in the editor. */
