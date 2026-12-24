@@ -1965,12 +1965,15 @@ export class Shell {
     const found = this.#editor.selectFromPage?.(at.file, page) ?? null;
     this.#revealedAt = performance.now();
     if (!found) return false;
-    const lines = found === 'lines';
-    let said = '';
-    if (at.other) said = `${lines ? 'Whole lines' : 'Selected'} in ${at.file} only: the highlight goes on into ${at.other}.${lines ? ' The words were not found in the source.' : ''}`;
-    else if (lines) said = 'Whole lines selected: the words were not found in the source.';
-    else if (found === 'part') said = 'Part of the highlight selected: the rest is elsewhere in the source.';
-    if (said) this.#status.flash((this.#dragSaid = said));
+    const lines = found.kind === 'lines';
+    const said: string[] = [];
+    if (found.moved) said.push('Changed since the page was typeset: the selection may be at another place.');
+    if (at.other) said.push(`${lines ? 'Whole lines' : 'Selected'} in ${at.file} only: the highlight goes on into ${at.other}.${lines ? ' The words were not found in the source.' : ''}`);
+    else if (lines) said.push('Whole lines selected: the words were not found in the source.');
+    else if (found.kind === 'part') said.push('Part of the highlight selected: the rest is elsewhere in the source.');
+    if (found.kind === 'start') said.push('Only the lines where the drag began: the rest reaches far beyond the highlight.');
+    if (found.cutsNote) said.push('One end is inside a footnote: typing here would take it apart.');
+    if (said.length > 0) this.#status.flash((this.#dragSaid = said.join(' ')));
     return true;
   }
 

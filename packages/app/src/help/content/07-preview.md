@@ -44,6 +44,7 @@ Hold ⌘ and drag over words on a page. They are highlighted as you go, and when
 - The selection then takes in a command or brace around it if that makes its braces pair up, as with `\textit{Journal of X} published`. Where that would take in printed words or marks you did not highlight, it stays as you highlighted it.
 - The words are looked for in the text as it is now, so edits made since the page was typeset do not matter much. When they are not found there, as with text a macro makes, the whole lines are selected, and the status bar says so.
 - Where the page shows text in another order than your file holds it, as from a paragraph into its footnote at the foot of the page, only the part where you began is selected, and the status bar says so.
+- Where whole lines, or a table or figure set far from its place in your file, would take in much more than you highlighted, only the part where you began is selected; the status bar says so, and it also tells you when one end is inside a footnote, or when the text has changed since the page was typeset and your words were found at another place.
 - If you drag from one file’s text into another’s, the selection is made in the file you began in, and the status bar names the other.
 - A drag that begins on text with no place of its own in your files (a running head, a page number, an entry of the reference list or of the table of contents, a picture’s own text) does what ⌘-click does there, and selects nothing.
 

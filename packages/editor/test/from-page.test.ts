@@ -4,8 +4,9 @@
  * gives each page line (0: none, as for a page number). The expected selection is written out by
  * hand. The random test of many drags is from-page-random.test.ts.
  */
+import { ChangeSet, Text } from '@codemirror/state';
 import { describe, expect, test } from 'vitest';
-import { fileOfPageText, findInSource, type PageText } from '../src/from-page.ts';
+import { elsewhereSince, fileOfPageText, findInSource, type PageText } from '../src/from-page.ts';
 
 const R = String.raw;
 
@@ -677,6 +678,161 @@ A {\bf bold} claim stands here \cite[kim] and more.
 `;
     const page: PageLine[] = [[1, 'The first thing to say is short.']];
     expect(words(src, page, { from: 'first thing' })).toBe(R`{\it first} thing`);
+  });
+});
+
+/** The 1-based line of the first line of `source` that holds `what`. */
+const lineOf = (source: string, what: string): number => source.split('\n').findIndex((l) => l.includes(what)) + 1;
+
+describe('the title page: its words stand far above', () => {
+  // an apa7 preamble: the abstract 70 lines above \maketitle, its sentence again after it
+  const sentence = 'Stone ovens keep their warmth for hours, so a village can bake long after the fire has died.';
+  const src = [
+    '\\documentclass[man]{apa7}',
+    '\\title{Heat in Village Ovens}',
+    `\\abstract{Many bakers share one oven. ${sentence} We asked forty of them.}`,
+    ...Array.from({ length: 70 }, (_, i) => `\\usepackage{p${i}}`),
+    '\\begin{document}',
+    '\\maketitle',
+    '',
+    '\\section{Introduction}',
+    `${sentence} Nobody had measured it.`,
+    '\\end{document}',
+    '',
+  ].join('\n');
+  // SyncTeX gives every word of the abstract page the line of \maketitle
+  const made = lineOf(src, '\\maketitle');
+  const page: PageLine[] = [
+    [made, 'Abstract'],
+    [made, 'Many bakers share one oven. Stone ovens keep their'],
+    [made, 'warmth for hours, so a village can bake long after the'],
+    [made, 'fire has died. We asked forty of them.'],
+  ];
+
+  test('a drag on the abstract page selects the abstract, not its sentence after \\maketitle', () => {
+    expect(select(src, page, { from: 'Stone ovens', to: 'has died.' })).toMatchObject({ kind: 'words', text: sentence, from: src.indexOf(sentence) });
+    expect(select(src, page, { from: 'village' })).toMatchObject({ kind: 'words', from: src.indexOf('village') });
+    expect(select(src, page, { from: 'village', backward: true })).toMatchObject({ kind: 'words', from: src.indexOf('village') });
+  });
+});
+
+describe('never far beyond the highlight', () => {
+  // paragraphs that differ, so that each has one place
+  const WHO = ['The miller', 'A teacher', 'The baker', 'Our neighbour', 'The oldest aunt', 'A young farmer', 'The village priest', 'My uncle'];
+  const DID = ['weighed', 'sifted', 'carried', 'counted', 'stored'];
+  const WHAT = ['the rye flour', 'five sacks of wheat', 'the morning loaves', 'a blue ledger', 'the salt jar', 'some dry firewood', 'the sourdough crock'];
+  const para = (n: number): string => `${WHO[n % 8]} ${DID[n % 5]} ${WHAT[n % 7]} on day ${n} of the long harvest month, and then wrote down how warm the floor of the oven had been.`;
+  const paragraphs = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => [para(from + i), '']).flat();
+
+  // a figure near the top of the source, which the pages show much later
+  const floated = ['\\documentclass{article}', '\\begin{document}', para(1), '', '\\begin{figure}[t]', '\\caption{An oven and its loaves in the morning.}', '\\end{figure}', '', ...paragraphs(2, 40), '\\end{document}', ''].join('\n');
+  const later: PageLine[] = [
+    [lineOf(floated, '\\caption'), 'Figure 1: An oven and its loaves in the morning.'],
+    [lineOf(floated, 'on day 31 '), para(31).slice(0, 60)],
+    [lineOf(floated, 'on day 31 '), para(31).slice(60)],
+  ];
+
+  // (the drags are over 60 characters: of shorter ones, the far end is taken near the near one)
+  test('an end in a float set far from where it stands: only the part where the drag began', () => {
+    expect(select(floated, later, { from: 'loaves', to: 'oven had' })).toMatchObject({ kind: 'part', text: 'loaves in the morning.' });
+    const back = select(floated, later, { from: 'loaves', to: 'oven had', backward: true })!;
+    expect(back).toMatchObject({ kind: 'part' });
+    expect(back.from).toBeGreaterThanOrEqual(floated.indexOf(para(31)));
+  });
+
+  // words no source has (the labels of two environments), with 40 paragraphs between them
+  const far = ['\\documentclass{article}', '\\newenvironment{finding}{\\textbf{Key finding:} }{}', '\\newenvironment{caveat}{\\textbf{One caveat:} }{}', '\\begin{document}', '\\begin{finding}', 'Crust was darker among loaves.', '\\end{finding}', '', ...paragraphs(1, 40), '\\begin{caveat}', 'The oven of the east lane cooled fast.', '\\end{caveat}', '\\end{document}', ''].join('\n');
+  const finding: PageLine[] = [
+    [lineOf(far, '\\begin{finding}'), 'Key finding:'],
+    [lineOf(far, 'Crust was'), 'Crust was darker among loaves.'],
+  ];
+  const caveat: PageLine = [lineOf(far, '\\begin{caveat}'), 'One caveat: The oven of the east lane cooled fast.'];
+  const found = '\\begin{finding}\nCrust was darker among loaves.';
+
+  test('whole lines that would reach far beyond it: only the lines where the drag began', () => {
+    expect(select(far, [...finding, caveat], { from: 'Key', to: 'caveat:' })).toMatchObject({ kind: 'start', text: found });
+    expect(select(far, [...finding, caveat], { from: 'Key', to: 'caveat:', backward: true })).toMatchObject({ kind: 'start', text: '\\begin{caveat}' });
+  });
+
+  test('whole lines with all between them highlighted stay whole lines', () => {
+    const all: PageLine[] = [...finding, ...Array.from({ length: 40 }, (_, i) => [lineOf(far, `on day ${i + 1} `), para(i + 1)] as const), caveat];
+    const r = select(far, all, { from: 'Key', to: 'caveat:' })!;
+    expect(r.kind).toBe('lines');
+    expect(r.text.startsWith('\\begin{finding}')).toBe(true);
+    expect(r.text.endsWith('\\begin{caveat}')).toBe(true);
+  });
+
+  test('a drag from the abstract into the text does not take what only the title page shows', () => {
+    const abstract = 'Stone ovens keep their warmth for hours, so a village can bake long after the fire has died.';
+    // (no “s” in it: nothing near can pass for the “S” the drag begins with)
+    const note = 'We thank the baker of the four lane for their patient bread. '.repeat(50).trim();
+    const src = ['\\documentclass[man]{apa7}', '\\title{Heat in Village Ovens}', `\\abstract{${abstract}}`, `\\authornote{${note}}`, '\\begin{document}', '\\maketitle', '', 'Nobody had measured it.', '\\end{document}', ''].join('\n');
+    const page: PageLine[] = [
+      [lineOf(src, '\\maketitle'), 'Abstract'],
+      [lineOf(src, '\\maketitle'), abstract],
+      [lineOf(src, 'Nobody had'), 'Nobody had measured it.'],
+    ];
+    expect(select(src, page, { from: 'Stone', to: 'Nobody had' })).toMatchObject({ kind: 'part', text: abstract });
+  });
+});
+
+describe('one end inside a footnote', () => {
+  const src = R`\documentclass{article}
+\begin{document}
+Young bakers weigh what their teachers hand them.\footnote{The flour came from two kinds of grain.}
+\end{document}
+`;
+  const page: PageLine[] = [
+    [3, 'Young bakers weigh what their teachers hand them.1'],
+    [3, '1The flour came from two kinds of grain.'],
+  ];
+  const cuts = (h: Highlight): boolean => findInSource(src, pageText(page, h), 'main.tex', lineNow)!.cutsNote === true;
+
+  test('and the other not in it: said, since typing over the selection would break it', () => {
+    expect(select(src, page, { from: 'teachers', to: 'two kinds' })).toMatchObject({ kind: 'words', text: R`teachers hand them.\footnote{The flour came from two kinds` });
+    expect(cuts({ from: 'teachers', to: 'two kinds' })).toBe(true);
+    expect(cuts({ from: 'teachers', to: 'two kinds', backward: true })).toBe(true);
+  });
+
+  test('both in it, or neither: not said', () => {
+    expect(cuts({ from: 'flour', to: 'grain' })).toBe(false);
+    expect(cuts({ from: 'teachers', to: 'them' })).toBe(false);
+    // (the mark stands for the whole footnote)
+    expect(cuts({ from: 'weigh', to: '1' })).toBe(false);
+  });
+});
+
+describe('changed since the page was typeset, and found at another place', () => {
+  const then = ['\\documentclass{article}', '\\begin{document}', 'Trust rose after reading the article.', '', 'A middle paragraph stands here between the two of them.', '', 'The miller counts his sacks in the morning light.', '\\end{document}', ''].join('\n');
+  const page: PageLine[] = [[3, 'Trust rose after reading the article.']];
+  const h: Highlight = { from: 'rose', to: 'reading' };
+
+  /** The text after the changes, what is selected in it, and whether that is another place. */
+  function after(changes: Array<{ from: string; to?: string; insert: string }>): { at: number; elsewhere: boolean } {
+    const set = ChangeSet.of(
+      changes.map((c) => ({ from: then.indexOf(c.from), to: then.indexOf(c.from) + (c.to ?? '').length, insert: c.insert })),
+      then.length,
+    );
+    const now = set.apply(Text.of(then.split('\n'))).toString();
+    const lineAt = (text: string, offset: number): number => text.slice(0, offset).split('\n').length;
+    const lineNow = (line: number): number => lineAt(now, set.mapPos(then.split('\n').slice(0, line - 1).join('\n').length + 1, 1));
+    const p = pageText(page, h);
+    const found = findInSource(now, p, 'main.tex', lineNow)!;
+    return { at: found.from, elsewhere: elsewhereSince(found, then, p, 'main.tex', (line) => line, (pos, side) => set.mapPos(pos, side)) };
+  }
+
+  test('the words were rewritten, and the old ones stand further down', () => {
+    const r = after([
+      { from: 'Trust rose', to: 'Trust rose after reading the article.', insert: 'Nothing moved at all.' },
+      { from: 'The miller', insert: 'Trust rose after reading the article.\n\n' },
+    ]);
+    expect(r.elsewhere).toBe(true);
+  });
+
+  test('an edit elsewhere, or inside the words: the same place', () => {
+    expect(after([{ from: 'A middle', insert: 'Much later. ' }]).elsewhere).toBe(false);
+    expect(after([{ from: 'after', to: 'after', insert: 'once' }]).elsewhere).toBe(false);
+    expect(after([{ from: 'Trust rose', insert: 'A new paragraph above.\n\n' }]).elsewhere).toBe(false);
   });
 });
 

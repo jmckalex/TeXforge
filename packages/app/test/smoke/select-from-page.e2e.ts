@@ -478,6 +478,31 @@ test('into a footnote whose place is earlier in the source: the part where the d
   assert.equal(await said(), 'Part of the highlight selected: the rest is elsewhere in the source.');
 });
 
+test('one end inside a footnote and the other not: the status bar says so', async () => {
+  await reset();
+  const [s0] = await find('school');
+  const [, s1] = await find('two kinds');
+  await show(s0, 80);
+  const start = await point(s0, 0.3);
+  await p.keyboard.down(MODIFIER);
+  await p.mouse.move(start.x, start.y);
+  await p.mouse.down();
+  // the footnote is at the page's foot: past the lower edge until it is in view, then onto it
+  const box = await p.getByTestId('viewer-scroll').boundingBox();
+  assert.ok(box);
+  await p.mouse.move(start.x, box.y + box.height + 40, { steps: 4 });
+  await waitUntil('the footnote in view', async () => (await point(s1, 0.7)).y < box.y + box.height - 40, 30_000);
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await still();
+  const end = await point(s1, 0.7);
+  await p.mouse.move(end.x, end.y, { steps: 4 });
+  await sleep(100);
+  await p.mouse.up();
+  await p.keyboard.up(MODIFIER);
+  await expectSelected('main.tex', 'school.\\footnote{The flour came from two kinds');
+  assert.equal(await said(), 'One end is inside a footnote: typing here would take it apart.');
+});
+
 test('a drag without the modifier changes nothing in the editor and is left to the browser', async () => {
   await reset();
   const [w0] = await find('feel');
@@ -522,11 +547,37 @@ test('a text edited and not typeset yet: the words are found as they are now', a
     await show(w0);
     await drag(w0, w1);
     await expectSelected('main.tex', 'Journal of Rye Bread');
+    // (the same words at their place, further down: nothing to say)
+    assert.equal(await said(), '');
   } finally {
     await p.keyboard.press(`${MODIFIER}+z`);
     for (let i = 0; i < 5 && (await editor((ed) => ed.text())) !== MAIN; i++) await p.keyboard.press(`${MODIFIER}+z`);
     // the harness drops a held message when it arrives, not when it is sent: all must have arrived,
     // or the typesetter gets the undoing of text it never had
+    await sleep(1500);
+    await a!.hold([]);
+  }
+  assert.equal(await editor((ed) => ed.text()), MAIN);
+});
+
+test('words rewritten since the page was typeset, and found elsewhere: the status bar says so', async () => {
+  await reset();
+  await a!.hold(['files']);
+  const sentence = 'They told us that a feel for dough grows at home, long before anyone teaches it at school.';
+  try {
+    const at = MAIN.indexOf(sentence);
+    await editor((ed, r) => ed.select((r as unknown as [number, number])[0], (r as unknown as [number, number])[1]), [at, at + sentence.length]);
+    await p.keyboard.type('Something else stands here now.');
+    await editor((ed, n) => ed.select(n), MAIN.indexOf('\\section{Introduction}'));
+    await p.keyboard.type(`${sentence}\n\n`);
+    const [w0, w1] = await find('feel for dough');
+    await show(w0);
+    await drag(w0, w1);
+    const now = await expectSelected('main.tex', 'feel for dough');
+    assert.ok(now.head < at, 'the sentence written out further up');
+    assert.equal(await said(), 'Changed since the page was typeset: the selection may be at another place.');
+  } finally {
+    for (let i = 0; i < 8 && (await editor((ed) => ed.text())) !== MAIN; i++) await p.keyboard.press(`${MODIFIER}+z`);
     await sleep(1500);
     await a!.hold([]);
   }

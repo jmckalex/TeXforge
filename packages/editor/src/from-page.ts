@@ -10,11 +10,14 @@
  *  - of the places where that fits, the one with the most words in common, nearest the line;
  *  - an end that stands for a whole (a citation, a formula, a sign written another way) takes it
  *    whole, and the ends then go out over commands that print nothing until the braces balance;
- *  - an end that is not found: whole lines, from the first line SyncTeX gives to the last.
+ *  - an end that is not found: whole lines, from the first line SyncTeX gives to the last;
+ *  - never far beyond the highlight: where whole lines, or words with an end set elsewhere (in a
+ *    float, on the title page), would take much more than was highlighted, only where the drag
+ *    began.
  *
  * No DOM, no CodeMirror.
  */
-import { CHAR, clusterEnd, fold, LIST, PICTURE, readSource, TITLE, type Atom, type Reading } from './from-page-source.ts';
+import { CHAR, clusterEnd, fold, LIST, PICTURE, readSource, TITLE, type Atom, type Group, type Reading } from './from-page-source.ts';
 
 /** A stretch of the page text that SyncTeX places in a source line. */
 export interface PageTextPlace {
@@ -39,11 +42,13 @@ export interface PageText {
   backward: boolean;
 }
 
-/** Where the highlight stands in a source: the words (or the part of them that the source holds in the pages' order), or whole lines when they were not found. */
+/** Where the highlight stands in a source: the words (or the part of them that the source holds in the pages' order), whole lines when they were not found, or only the lines where the drag began when all of them reach far beyond the highlight. */
 export interface Found {
-  kind: 'words' | 'part' | 'lines';
+  kind: 'words' | 'part' | 'lines' | 'start';
   from: number;
   to: number;
+  /** One end is inside a footnote and the other is not inside the same one. */
+  cutsNote?: true;
 }
 
 /** Files that are not the text the pages came from: made by a run, or outside the project. */
@@ -169,6 +174,9 @@ const AHEAD = 1000;
 const ASTRAY = 30;
 /** By how much each end's best place must beat the best pair in the pages' order to be believed. */
 const REVERSED = 8;
+/** What a selection may print beyond the highlight and a quarter of it: of lines the highlight does not stand on, between those it does; and of words with an end that is set elsewhere (about a page). */
+const SPARE_LINES = 200;
+const SPARE_WORDS = 2000;
 /** The lines SyncTeX gives to what one piece prints lie no further apart than this. */
 const SPREAD = 2;
 /** Caps of wild pieces beyond this count the same when two ends tie. */
@@ -211,6 +219,8 @@ interface Source {
   cap: Uint16Array;
   /** For each atom: in a footnote or a float, the line that ends it (else 0). */
   aside: Int32Array;
+  /** For each boundary: the characters the atoms before it print, footnotes and floats aside. */
+  printed: Int32Array;
 }
 
 /** One side of an end: the scores of its boundary row, and how every cell was reached. */
@@ -491,9 +501,19 @@ function search(s: Source, units: readonly Unit[], e: number, inner: number, lis
   const end = Math.min(a1, atomAtLine(lines, line + 2) + 3 * WINDOW);
   let near = sureIn(end);
   if (near.length === 0 && end < a1) near = sureIn(a1);
-  if (near.length > 0 || (a0 === 0 && a1 === lines.length)) return near;
-  for (let a = here; a < past; a++) if (s.reading.atoms[a]!.kind === TITLE) return places(s, units, e, inner, 0, lines.length, 0.75, 12).filter((c) => c.sure);
-  return near;
+  // (the title page's words stand in the preamble, perhaps far above: looked for from the start
+  // even when something was found near, and nothing after the line can be what it printed; with
+  // nothing found near, anywhere)
+  if (!onTitlePage(s, line) || (a0 === 0 && (near.length > 0 || a1 === lines.length))) return near;
+  const above = places(s, units, e, inner, 0, near.length > 0 ? past : lines.length, 0.75, 12).filter((c) => c.sure);
+  return above.length > 0 ? above : near;
+}
+
+/** Whether line `line` makes a title page. */
+function onTitlePage(s: Source, line: number): boolean {
+  const lines = s.reading.lines;
+  for (let a = atomAtLine(lines, line); a < lines.length && lines[a] === line; a++) if (s.reading.atoms[a]!.kind === TITLE) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------- balance
@@ -561,7 +581,9 @@ function read(source: string): Source {
     }
     const aside = new Int32Array(n);
     reading.jumpFrom.forEach((from, j) => from >= 0 && from < j && aside.fill(reading.lines[j - 1]!, from, j));
-    last = { source, s: { reading, codes, ids, cap, aside } };
+    const printed = new Int32Array(n + 1);
+    for (let j = 0; j < n; j++) printed[j + 1] = printed[j]! + (cap[j] === 0 && aside[j] === 0 ? 1 : 0);
+    last = { source, s: { reading, codes, ids, cap, aside, printed } };
   }
   return last.s;
 }
@@ -589,6 +611,43 @@ function madeElsewhere(reading: Reading, line: number): boolean {
 function afterList(reading: Reading, line: number): boolean {
   for (let a = atomAtLine(reading.lines, line) - 1; a >= 0 && reading.lines[a]! >= line - 2; a--) if (reading.atoms[a]!.kind === LIST) return true;
   return false;
+}
+
+/** Whether the atoms `a0`..`a1` print far more than the `n` characters highlighted, and `spare` besides: a selection over them would take much that was not shown. */
+const farMore = (s: Source, a0: number, a1: number, n: number, spare: number): boolean => a1 > a0 && s.printed[a1]! - s.printed[a0]! > 1.25 * n + spare;
+
+/** The same of the lines between `low` and `high` that nothing highlighted stands on (those it does may be far longer than what was highlighted of them). */
+function farLines(s: Source, touched: ReadonlySet<number>, low: number, high: number, n: number): boolean {
+  const lines = s.reading.lines;
+  let room = 1.25 * n + SPARE_LINES;
+  for (let line = low + 1; line < high && room >= 0; line++) if (!touched.has(line)) room -= s.printed[atomAtLine(lines, line + 1)]! - s.printed[atomAtLine(lines, line)]!;
+  return room < 0;
+}
+
+const NOTE = /^\\(?:footnote|footnotetext|tablefootnote|thanks)(?![A-Za-z])/;
+
+const isNote = (source: string, g: Group): boolean => NOTE.test(source.slice(g.command, g.command + 16));
+
+/** `found`, with `cutsNote` when one of its ends is inside a footnote's braces and the other is not inside the same ones. */
+function noted(reading: Reading, source: string, found: Found): Found {
+  const inside = (at: number, g: Group): boolean => at > g.open && at <= g.close;
+  const cuts = reading.groups.some((g) => inside(found.from, g) !== inside(found.to, g) && isNote(source, g));
+  return cuts ? { ...found, cutsNote: true } : found;
+}
+
+/**
+ * For a text changed since the pages were typeset: whether `found` is at another place than the
+ * words the pages show. Those are looked for in `then`, the text of then, and `carry` brings a
+ * position of it to the text now.
+ */
+export function elsewhereSince(found: Found, then: string, p: PageText, file: string, lineThen: (line: number, version: number | undefined) => number, carry: (pos: number, side: -1 | 1) => number | null): boolean {
+  const words = (f: Found): boolean => f.kind === 'words' || f.kind === 'part';
+  if (!words(found)) return false;
+  const was = findInSource(then, p, file, lineThen);
+  if (!was || !words(was)) return false;
+  const from = carry(was.from, -1);
+  const to = carry(was.to, 1);
+  return from !== null && to !== null && (found.to <= from || found.from >= to);
 }
 
 /**
@@ -639,27 +698,45 @@ export function findInSource(source: string, p: PageText, file: string, lineNow:
   // drag began, as far as the source follows the pages
   const [x, y] = [a[0], b[0]];
   const clear = (c: Candidate | undefined): c is Candidate => c !== undefined && c.strong && s.cap[c.atom] === 0;
-  if (first !== final && clear(x) && clear(y) && reading.atoms[x.atom]!.from >= reading.atoms[y.atom]!.to && (!best || best.score < x.score + y.score - REVERSED)) {
+  const reversed = first !== final && clear(x) && clear(y) && reading.atoms[x.atom]!.from >= reading.atoms[y.atom]!.to && (!best || best.score < x.score + y.score - REVERSED);
+  // the same when the order holds, but an end that is set elsewhere than it stands (in a float, on
+  // the title page) makes the two take a page of text and more that was not highlighted
+  const shown = units.filter(marked).length;
+  const setElsewhere = (c: Candidate, u: Unit): boolean => onTitlePage(s, u.line) || (s.aside[c.atom]! > 0 && !reading.groups.some((g) => reading.atoms[c.atom]!.from > g.open && reading.atoms[c.atom]!.from < g.close && isNote(source, g)));
+  const astray = best !== null && first !== final && farMore(s, best.from.atom + 1, best.to.atom, shown, SPARE_WORDS) && (setElsewhere(best.from, units[first]!) || setElsewhere(best.to, units[final]!));
+  if (reversed || astray) {
     // (a page line less of the highlight, at its far end)
     const cut = p.backward ? p.text.indexOf('\n', p.from) + 1 : p.text.lastIndexOf('\n', p.to - 1);
     if (cut > p.from && cut < p.to) {
       const part = findInSource(source, p.backward ? { ...p, from: cut } : { ...p, to: cut }, file, lineNow);
-      return part && { ...part, kind: part.kind === 'lines' ? 'lines' : 'part' };
+      return part && { ...part, kind: part.kind === 'words' ? 'part' : part.kind };
     }
   }
-  if (best) {
+  if (best && !astray) {
     const [from, to] = balance(reading, best.from.atom, best.to.atom, new Set([...best.from.eaten, ...best.to.eaten]));
-    return { kind: 'words', from, to };
+    return noted(reading, source, { kind: 'words', from, to });
   }
 
   if (listed) return null;
+  const whole = (kind: 'lines' | 'start', low: number, high: number): Found => noted(reading, source, { kind, from: reading.lineStarts[low - 1]!, to: high < lineCount ? reading.lineStarts[high]! - 1 : source.length });
+  const touched = new Set<number>();
   let low = Infinity;
   let high = 0;
   for (const u of units) {
     if (!marked(u)) continue;
+    touched.add(u.line);
     low = Math.min(low, u.line);
     high = Math.max(high, u.line);
   }
-  const end = high < lineCount ? reading.lineStarts[high]! - 1 : source.length;
-  return { kind: 'lines', from: reading.lineStarts[low - 1]!, to: end };
+  if (!farLines(s, touched, low, high, shown)) return whole('lines', low, high);
+  // the lines from where the drag began, as far along it as they stay with the highlight
+  low = high = units[began]!.line;
+  const step = p.backward ? -1 : 1;
+  for (let i = began + step; i >= 0 && i < units.length; i += step) {
+    const u = units[i]!;
+    if (!marked(u) || (u.line >= low && u.line <= high)) continue;
+    const [lo, hi] = [Math.min(low, u.line), Math.max(high, u.line)];
+    if (!farLines(s, touched, lo, hi, shown)) [low, high] = [lo, hi];
+  }
+  return whole('start', low, high);
 }

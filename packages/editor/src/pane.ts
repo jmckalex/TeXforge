@@ -21,7 +21,7 @@ import { describeFormat, type TextFormat } from './bytes.ts';
 import type { CompletionData } from './completion.ts';
 import { DiagnosticStore, lintSpec, type DiagnosticAction } from './diagnostics.ts';
 import { FieldHolds } from './field-hold.ts';
-import { findInSource, type Found, type PageText } from './from-page.ts';
+import { elsewhereSince, findInSource, type Found, type PageText } from './from-page.ts';
 import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
   baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, languageCompartment, languageOfFile, readOnlyExtensions, texLanguage, themeCompartment, wrapCompartment, wrapExtension, wrapToWindowCompartment, scaleTextCompartment,
@@ -809,18 +809,35 @@ export class TexEditorPane {
   /**
    * Select in a file that is open the source of what a drag over the typeset pages highlighted
    * (from-page.ts): the words as they are in the text now, or whole lines when they are not found
-   * there. The cursor where the drag ended, brought into view, and the keyboard here. Null: the
-   * drag began on text that has no place of its own in this file, and nothing is selected.
+   * there. The cursor where the drag ended, brought into view, and the keyboard here. What to say
+   * of it: how it was found, whether one end is inside a footnote, and whether it is another place
+   * than the page shows. Null: the drag began on text that has no place of its own in this file,
+   * and nothing is selected.
    */
-  selectFromPage(file: FileId, page: PageText): Found['kind'] | null {
+  selectFromPage(file: FileId, page: PageText): { kind: Found['kind']; cutsNote: boolean; moved: boolean } | null {
     if (!this.show(file) || !this.#view) return null;
-    const source = this.#view.state.doc.toString();
-    const found = findInSource(source, page, file, (line, version) => this.lineNow(file, line, version));
+    const doc = this.#view.state.doc;
+    const found = findInSource(doc.toString(), page, file, (line, version) => this.lineNow(file, line, version));
     if (!found) return null;
     const range = page.backward ? EditorSelection.range(found.to, found.from) : EditorSelection.range(found.from, found.to);
     this.#view.dispatch({ selection: EditorSelection.create([range]), effects: EditorView.scrollIntoView(range, { y: 'center' }) });
     this.#view.focus();
-    return found.kind;
+    return { kind: found.kind, cutsNote: found.cutsNote === true, moved: this.#movedSince(file, doc, page, found) };
+  }
+
+  /** Whether `found` is not where the words on the page are now, the text having changed since that was typeset. */
+  #movedSince(file: FileId, doc: Text, page: PageText, found: Found): boolean {
+    const e = this.#entries.get(file);
+    const version = page.places.find((p) => p.file === file && p.line > 0 && p.to > page.from && p.from < page.to)?.version;
+    if (!e || version === undefined) return false;
+    const { log, pending } = e.buffer;
+    const then = log.docAt(version);
+    if (!then || then.eq(doc)) return false;
+    const carry = (pos: number, side: -1 | 1): number | null => {
+      const sent = log.mapPos(version, pos, side);
+      return sent !== null && pending ? pending.mapPos(sent, side) : sent;
+    };
+    return elsewhereSince(found, then.toString(), page, file, (line, v) => this.mapLine(file, line, v, version), carry);
   }
 
   /**

@@ -14,7 +14,7 @@
 
 import type { Definition, Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
-import type { PageText } from '@texforge/editor';
+import type { Found, PageText } from '@texforge/editor';
 import type { EditorMenuTarget, FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
@@ -163,11 +163,14 @@ export interface EditorPane {
   focus(): void;
   /**
    * Select in an open file the source of what a drag over the pages highlighted (editor
-   * from-page.ts): the words, the part of them the source holds in the pages' order, or whole
-   * lines when they were not found. Null: the drag began on text that has no place of its own in
-   * this file, and nothing is selected.
+   * from-page.ts). `kind`: the words, the part of them the source holds in the pages' order, whole
+   * lines when they were not found, or only the lines where the drag began when all of them reach
+   * far beyond the highlight. `cutsNote`: one end is inside a footnote and the other is not.
+   * `moved`: the text has changed since the page was typeset, and this is not where the words on
+   * the page are now. Null: the drag began on text that has no place of its own in this file, and
+   * nothing is selected.
    */
-  selectFromPage?(file: FileId, page: PageText): 'words' | 'part' | 'lines' | null;
+  selectFromPage?(file: FileId, page: PageText): { kind: Found['kind']; cutsNote: boolean; moved: boolean } | null;
   dispose(): void;
 
   /**
