@@ -170,6 +170,8 @@ export class Shell {
   #uiWrites = 0;
   /** `ui` changed here and not yet saved: an edge or a divider being dragged. */
   #uiUnsaved: Partial<RendererSettings['ui']> = {};
+  /** This window's saves of the AI side bar's favorites still on their way to main (#setFavorites). */
+  #favoriteWrites = 0;
   #nextId = FIRST_SHELL_ID;
   #exports = new Map<number, { to: string; started: number }>();
   /** The session's diagnostics, and what is shown of them while a run is in progress (held-diagnostics.ts). */
@@ -574,6 +576,7 @@ export class Shell {
       mount: this.#sides.aiPanel,
       settings: () => this.#settings,
       setAi: (patch) => this.#chooseModel(patch),
+      setFavorites: (favorites) => this.#setFavorites(favorites),
       project: () => this.#project,
       files: () => this.#listing,
       mainFile: () => this.#mainMark(),
@@ -594,6 +597,22 @@ export class Shell {
   #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel' | 'claudeEffort'>>): void {
     this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, ...ai } };
     void this.#api.settings.set({ ai });
+  }
+
+  /**
+   * The AI side bar's favorite models: in force at once, and saved. Until main has answered the
+   * last of these writes, the window's list is the newest (`#applySettings`): a list that main sends
+   * before then may be older, and the next star would save it again without the last one.
+   */
+  #setFavorites(favorites: AiSettings['favorites']): void {
+    this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, favorites } };
+    this.#favoriteWrites++;
+    const done = (s?: RendererSettings): void => {
+      if (--this.#favoriteWrites > 0 || !s) return;
+      this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, favorites: s.ai.favorites } };
+      this.#ai?.settingsChanged();
+    };
+    void this.#api.settings.set({ ai: { favorites } }).then(done, () => done());
   }
 
   /** View → AI Side Bar: switched on and shown, the cursor in its input; or off, when it is in front. */
@@ -644,8 +663,9 @@ export class Shell {
   /** Settings apply at once (docs/11 §4): at start, from another window, or settings.json edited by hand. */
   #applySettings(s: RendererSettings): void {
     const before = this.#settings;
-    // (main's `ui` may be older than a change of this window's: one on its way, or a drag not yet saved)
-    this.#settings = { ...s, ui: this.#uiWrites > 0 ? before.ui : { ...s.ui, ...this.#uiUnsaved } };
+    // (main's `ui` may be older than a change of this window's: one on its way, or a drag not yet saved;
+    // and so may its favorites, while a write of them is on its way)
+    this.#settings = { ...s, ui: this.#uiWrites > 0 ? before.ui : { ...s.ui, ...this.#uiUnsaved }, ai: this.#favoriteWrites > 0 ? { ...s.ai, favorites: before.ai.favorites } : s.ai };
     this.#extras?.applySettings(s);
     this.#editor.setFontSize(s.editor.fontSize);
     this.#editor.setFontFamily(s.editor.fontFamily);

@@ -2,32 +2,21 @@
  * The AI side bar's client for OpenAI-compatible servers, first oMLX (docs/27-ai-side-bar.md):
  * the server's models, and one turn of a conversation: the answer streamed from
  * /chat/completions, its tool calls carried out by the window (`turn.tool`), and the model asked
- * again with their results until it is done. Conversations are kept in memory. No electron: main
- * passes in the fetch of a session of its own, the tests Node's.
+ * again with their results until it is done. What it shares with the client for Claude
+ * (anthropic.ts) is in endpoint.ts. Conversations are kept in memory. No electron: main passes
+ * in the fetch of a session of its own, the tests Node's.
  */
 
-import { validate, type Schema } from '../../mcp/schema.ts';
-import type { AiModel, AiState } from '../../shared/ai-api.ts';
-import { AI_TOOLS } from '../../shared/ai-tools.ts';
+import type { Schema } from '../../mcp/schema.ts';
+import type { AiBackendId, AiModel, AiState } from '../../shared/ai-api.ts';
 import { checkAddress, placeOf } from './address.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
+import {
+  BLIND_NOTE, callTool, forModel, GONE, isObject, isPicture, LIST_TIMEOUT_MS, MAX_CALLS, MAX_ERROR_BYTES, MAX_LIST_BYTES, MAX_ROUNDS, MAX_TOKENS, parsed, PICTURE_CHARS,
+  readUpTo, Refused, refusesPictures, serverWords, trim, turnWords, unanswered, UNSEEN, withSignal, type Picture,
+} from './endpoint.ts';
 import { FAILED, LEFT_OUT, STOPPED_BY_USER, SYSTEM_PROMPT, withoutStyle } from './prompt.ts';
 import { sseData } from './sse.ts';
-
-/** Rounds of tool calls in one answer. */
-const MAX_ROUNDS = 25;
-const MAX_TOKENS = 16_384;
-/** Above this many characters the oldest turns of a conversation are dropped. */
-const MAX_HISTORY = 400_000;
-/** For the list of models. An answer has no limit: a local model can take minutes to begin. */
-const LIST_TIMEOUT_MS = 5000;
-/** The most of a server's own error message that is shown. */
-const MAX_ERROR = 300;
-/** The most that is read of an error's body, and of a list of models (bytes). */
-const MAX_ERROR_BYTES = 64 << 10;
-const MAX_LIST_BYTES = 4 << 20;
-/** The most tool calls of one reply. */
-const MAX_CALLS = 64;
 
 /** A tool call as the model made it, with the number its server gave it. */
 interface Call {
@@ -48,7 +37,10 @@ interface Chunk {
 }
 
 type Assistant = { role: 'assistant'; content: string; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> };
-type Message = { role: 'system' | 'user'; content: string } | Assistant | { role: 'tool'; tool_call_id: string; content: string };
+/** A tool's result. This API has a result carry text only, so its pictures go to the server apart (wire). */
+type Result = { role: 'tool'; tool_call_id: string; content: string; tool: string; pictures?: Picture[] };
+type Message = { role: 'system' | 'user'; content: string } | Assistant | Result;
+type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
 interface Conversation {
   /** Each turn: the user's message, and all that was said and run for it. */
@@ -57,6 +49,8 @@ interface Conversation {
   cut: boolean;
   /** The turn being answered. */
   running: { stop: AbortController; done: Promise<unknown> } | null;
+  /** Whether it was told that its model reads no pictures. */
+  noted: boolean;
 }
 
 /** The server the settings name. */
@@ -75,29 +69,12 @@ interface Server {
  */
 function withoutMaxLength(schema: Schema): Schema {
   const { maxLength: _, ...rest } = schema;
-  return schema.properties ? { ...rest, properties: Object.fromEntries(Object.entries(schema.properties).map(([k, p]) => [k, withoutMaxLength(p)])) } : rest;
-}
-const TOOLS = AI_TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: withoutMaxLength(t.schema) } }));
-
-/** The value of a JSON text, or undefined if it is none. */
-function parsed(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The server's own words for an error: error.message if the body has it, else the body. A server
- * may quote the request in them, so the key is taken out, before they are cut to length.
- */
-function serverWords(body: string, key: string): string {
-  const error = (parsed(body) as { error?: unknown } | null | undefined)?.error;
-  const message = typeof error === 'string' ? error : (error as { message?: unknown } | null | undefined)?.message;
-  let text = (typeof message === 'string' && message ? message : body).replace(/\s+/g, ' ').trim();
-  if (key) text = text.replaceAll(key, '[key]');
-  return text.length > MAX_ERROR ? `${text.slice(0, MAX_ERROR - 1)}…` : text;
+  const { properties, items } = schema;
+  return {
+    ...rest,
+    ...(properties ? { properties: Object.fromEntries(Object.entries(properties).map(([k, p]) => [k, withoutMaxLength(p)])) } : {}),
+    ...(items ? { items: withoutMaxLength(items) } : {}),
+  };
 }
 
 /** What /models/status says about a model. */
@@ -125,7 +102,7 @@ function chatModels(list: unknown, status: unknown): AiModel[] | null {
     const s = known.get(m.id);
     const type = s?.model_type ?? m.model_type;
     if (s?.is_helper === true || s?.is_hidden === true || (typeof type === 'string' && type !== 'llm' && type !== 'vlm')) continue;
-    models.push({ id: m.id, label: m.id, ...(s ? { loaded: s.loaded === true } : {}) });
+    models.push({ id: m.id, label: m.id, ...(s ? { loaded: s.loaded === true } : {}), ...(type === 'llm' || type === 'vlm' ? { pictures: type === 'vlm' } : {}) });
   }
   return models.sort((a, b) => Number(b.loaded ?? false) - Number(a.loaded ?? false));
 }
@@ -156,87 +133,65 @@ function join(calls: Call[], piece: Piece): number {
  * fail on arguments that are no JSON object, so those go back as {}: the result says what was wrong.
  */
 function forHistory({ id, name, args }: Call): NonNullable<Assistant['tool_calls']>[number] {
-  const value = parsed(args);
-  const isObject = typeof value === 'object' && value !== null && !Array.isArray(value);
-  return { id, type: 'function', function: { name, arguments: isObject ? args : '{}' } };
+  return { id, type: 'function', function: { name, arguments: isObject(parsed(args)) ? args : '{}' } };
 }
 
-/** The first `most` bytes of a body, as text; `whole` if that was all of it. The rest is not read. */
-async function readUpTo(response: Response, most: number): Promise<{ text: string; whole: boolean }> {
-  const reader = response.body?.getReader();
-  const pieces: Uint8Array[] = [];
-  let size = 0;
-  let whole = true;
-  try {
-    while (reader) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      pieces.push(value);
-      size += value.length;
-      if (size <= most) continue;
-      whole = false;
-      break;
-    }
-  } catch {
-    whole = false; // the connection was lost, or the request ended
+/** The result of a call, with the words and the pictures of the tool's answer apart. */
+function toResult(call: Call, content: ReturnType<typeof forModel>): Result {
+  const words = content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
+  const pictures = content.filter(isPicture);
+  return { role: 'tool', tool_call_id: call.id, content: words, tool: call.name, ...(pictures.length > 0 ? { pictures } : {}) };
+}
+
+/** A sentence takes the place of the pictures in `messages`: `why` says what became of them. What this returns puts them back. */
+function dropPictures(messages: Message[], why: string): () => void {
+  const results = messages.filter((m): m is Result => m.role === 'tool' && m.pictures !== undefined);
+  const had = results.map(({ content, pictures }) => ({ content, pictures }));
+  for (const m of results) {
+    m.content = [m.content, why].filter(Boolean).join('\n');
+    delete m.pictures;
   }
-  return { text: Buffer.concat(pieces).subarray(0, most).toString('utf8'), whole };
+  return () => results.forEach((m, i) => Object.assign(m, had[i]));
+}
+const holdsPictures = (messages: Message[]): boolean => messages.some((m) => m.role === 'tool' && m.pictures !== undefined);
+
+/** How long a message is, for the limit of the history. */
+function chars(m: Message): number {
+  if (m.role === 'assistant') return m.content.length + (m.tool_calls ?? []).reduce((n, c) => n + c.function.arguments.length, 0);
+  return m.content.length + (m.role === 'tool' ? (m.pictures?.length ?? 0) * PICTURE_CHARS : 0);
 }
 
 /**
- * Runs `use` with a signal that follows `signal` and is aborted when `use` is done: Electron's
- * net.fetch ends a request only through its signal, not when its body is left unread.
+ * The messages as the server takes them: a result says that its pictures follow, and after all
+ * the results of a round one message of the user holds them, each named by its tool.
  */
-async function withSignal<T>(signal: AbortSignal, use: (own: AbortSignal) => Promise<T>): Promise<T> {
-  const end = new AbortController();
-  try {
-    return await use(AbortSignal.any([signal, end.signal]));
-  } finally {
-    end.abort();
+function wire(history: Message[]): object[] {
+  const out: object[] = [];
+  let pictures: Part[] = [];
+  const show = (): void => {
+    if (pictures.length > 0) out.push({ role: 'user', content: pictures });
+    pictures = [];
+  };
+  for (const m of history) {
+    if (m.role !== 'tool') {
+      show();
+      out.push(m);
+      continue;
+    }
+    const n = m.pictures?.length ?? 0;
+    const follows = n === 0 ? '' : n === 1 ? 'The picture follows in the next message.' : `The ${n} pictures follow in the next message.`;
+    out.push({ role: m.role, tool_call_id: m.tool_call_id, content: [m.content, follows].filter(Boolean).join('\n') });
+    for (const p of m.pictures ?? []) pictures.push({ type: 'text', text: `From ${m.tool}:` }, { type: 'image_url', image_url: { url: `data:${p.mimeType};base64,${p.data}` } });
   }
-}
-
-/** `promise`, or a rejection as soon as `signal` aborts: stopping does not wait for the window. */
-function unlessStopped<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const stop = (): void => reject(signal.reason);
-    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
-    if (signal.aborted) stop();
-    else signal.addEventListener('abort', stop, { once: true });
-  });
-}
-
-/** What a call gets: the window's answer, or what was wrong with the call. */
-async function toolResult(call: Call, turn: AiTurn, signal: AbortSignal): Promise<string> {
-  const tool = AI_TOOLS.find((t) => t.name === call.name);
-  if (!tool) return `There is no tool called ${call.name.slice(0, 64)}; the tools are ${AI_TOOLS.map((t) => t.name).join(', ')}.`;
-  const args = call.args.trim() ? parsed(call.args) : {};
-  if (args === undefined) return 'The arguments are not valid JSON; send them again as one JSON object.';
-  const problem = validate(tool.schema, args);
-  if (problem) return `Invalid arguments: ${problem}.`;
-  try {
-    return (await unlessStopped(turn.tool(tool.name, args as Record<string, unknown>), signal)).text;
-  } catch (e) {
-    signal.throwIfAborted();
-    return `The tool failed: ${e instanceof Error ? e.message : String(e)}`;
-  }
-}
-
-/** Drop whole turns, the oldest first, while the conversation is too long; never the current one. Says whether any went. */
-function trim(turns: Message[][]): boolean {
-  const size = (turn: Message[]): number =>
-    turn.reduce((n, m) => n + m.content.length + (m.role === 'assistant' ? (m.tool_calls ?? []).reduce((k, c) => k + c.function.arguments.length, 0) : 0), 0);
-  let total = turns.reduce((n, turn) => n + size(turn), 0);
-  const had = turns.length;
-  while (turns.length > 1 && total > MAX_HISTORY) total -= size(turns.shift()!);
-  return turns.length < had;
+  show();
+  return out;
 }
 
 /** What goes to the server: the system prompt, and the history, which says so if its beginning was cut off. */
-function requested({ turns, cut }: Conversation): Message[] {
+function requested({ turns, cut }: Conversation): object[] {
   const history = turns.flat(); // a turn begins with the user's message
   if (cut) history[0] = { role: 'user', content: `${LEFT_OUT}\n\n${history[0]!.content}` };
-  return [{ role: 'system', content: SYSTEM_PROMPT }, ...history];
+  return [{ role: 'system', content: SYSTEM_PROMPT }, ...wire(history)];
 }
 
 /** Give every call still without a result one, so that the history stays valid after a stop. */
@@ -245,7 +200,7 @@ function closeCalls(turn: Message[]): void {
   const last = turn[at];
   if (last?.role !== 'assistant') return;
   // the results so far follow the message, in the order of its calls
-  for (const call of last.tool_calls?.slice(turn.length - at - 1) ?? []) turn.push({ role: 'tool', tool_call_id: call.id, content: STOPPED_BY_USER });
+  for (const call of last.tool_calls?.slice(turn.length - at - 1) ?? []) turn.push({ role: 'tool', tool_call_id: call.id, content: STOPPED_BY_USER, tool: call.function.name });
 }
 
 /**
@@ -259,6 +214,7 @@ function endTurn(turn: Message[], words: string): void {
 }
 
 export function createOpenAiBackend(o: {
+  id: AiBackendId;
   fetch: typeof globalThis.fetch;
   config: () => { address: string; key: string; model: string; omlx?: boolean };
   /** A server's origin is in use, for an answer or a list of models, until the call that this returns. */
@@ -267,6 +223,12 @@ export function createOpenAiBackend(o: {
   const conversations = new Map<string, Conversation>();
   /** Numbers the calls of a server that sends no IDs. */
   let unnamed = 0;
+  // by the server's address and the model: whether the list of models said it reads pictures, and
+  // those that refused one, which get none as long as the app runs
+  const sees = new Map<string, boolean>();
+  const refused = new Set<string>();
+  /** The models whose list was asked for before their first picture. */
+  const asked = new Set<string>();
 
   const inUse = (s: Server): (() => void) | undefined => o.use?.(new URL(s.address).origin);
 
@@ -287,28 +249,23 @@ export function createOpenAiBackend(o: {
     try {
       response = await o.fetch(`${s.address}${path}`, { method: init.body === undefined ? 'GET' : 'POST', headers, body: init.body, signal: init.signal, redirect: 'error' });
     } catch (e) {
-      // none of what fetch says is passed on: it can quote the headers, and with them the key
-      if ((init.signal.reason as Error | undefined)?.name === 'TimeoutError') throw new AiError(`The server at ${s.host} did not answer within ${LIST_TIMEOUT_MS / 1000} seconds.`);
-      init.signal.throwIfAborted();
-      // Node's words for it, and Electron's
-      const redirected = /unexpected redirect|redirect policy|redirect was cancelled/i.test(`${String(e)} ${String((e as Error).cause)}`);
-      if (redirected) throw new AiError(`The server at ${s.host} redirected the request, which TeXforge refuses; check the address in Settings.`);
-      throw new AiError(s.omlx ? 'oMLX does not answer. Is it running?' : `The server at ${s.host} does not answer.`);
+      throw unanswered(e, init.signal, s.host, s.omlx ? 'oMLX does not answer. Is it running?' : `The server at ${s.host} does not answer.`);
     }
     if (response.ok) return response;
     const { text: body } = await readUpTo(response, MAX_ERROR_BYTES);
+    const failed = (message: string): Refused => new Refused(message, response.status);
     if (response.status === 401 || response.status === 403) {
-      if (s.omlx) throw new AiError('oMLX refused the key from its own settings.');
-      throw new AiError(s.key ? `The server at ${s.host} refused the key; check it in Settings.` : `The server at ${s.host} asks for a key; enter it in Settings.`);
+      if (s.omlx) throw failed('oMLX refused the key from its own settings.');
+      throw failed(s.key ? `The server at ${s.host} refused the key; check it in Settings.` : `The server at ${s.host} asks for a key; enter it in Settings.`);
     }
-    if (response.status === 404) throw new AiError(notFound);
-    throw new AiError(serverWords(body, s.key) || `The server at ${s.host} answered with error ${response.status}.`);
+    if (response.status === 404) throw failed(notFound);
+    throw failed(serverWords(body, s.key) || `The server at ${s.host} answered with error ${response.status}.`);
   }
 
-  async function listModels(s: Server): Promise<AiModel[]> {
+  async function listModels(s: Server, signal: AbortSignal = new AbortController().signal): Promise<AiModel[]> {
     const get = (path: string, notFound: string): Promise<unknown> =>
-      withSignal(AbortSignal.timeout(LIST_TIMEOUT_MS), async (signal) => {
-        const { text, whole } = await readUpTo(await request(s, path, { signal }, notFound), MAX_LIST_BYTES);
+      withSignal(AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]), async (own) => {
+        const { text, whole } = await readUpTo(await request(s, path, { signal: own }, notFound), MAX_LIST_BYTES);
         return whole ? parsed(text) : undefined;
       });
     const list = await get('/models', s.omlx ? 'oMLX sent no list of models.' : `The server at ${s.host} has no list of models at this address; check the address in Settings.`);
@@ -316,6 +273,7 @@ export function createOpenAiBackend(o: {
     const status = await get('/models/status', '').catch(() => undefined);
     const models = chatModels(list, status);
     if (!models) throw new AiError(`The server at ${s.host} did not send a list of models.`);
+    for (const m of models) if (m.pictures !== undefined) sees.set(`${s.address}\n${m.id}`, m.pictures);
     return models;
   }
 
@@ -323,17 +281,20 @@ export function createOpenAiBackend(o: {
    * One streamed reply to `history`: its text goes to the turn and into `messages`, and so do the
    * tool calls of a reply that arrived whole. `read` counts the characters of the answer so far.
    */
-  async function ask(s: Server, model: string, history: Message[], turn: AiTurn, messages: Message[], signal: AbortSignal, read: { chars: number }): Promise<{ calls: Call[]; finish: string | null }> {
+  async function ask(s: Server, model: string, history: object[], turn: AiTurn, messages: Message[], signal: AbortSignal, read: { chars: number }): Promise<{ calls: Call[]; finish: string | null }> {
     const count = (chars: number): void => {
       read.chars += chars;
       if (read.chars > MAX_ANSWER_CHARS) throw tooLong();
     };
-    const body = JSON.stringify({ model, messages: history, stream: true, tools: TOOLS, tool_choice: 'auto', max_tokens: MAX_TOKENS });
+    const tools = turn.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: withoutMaxLength(t.schema) } }));
+    // without tools neither field: some servers refuse an empty list
+    const body = JSON.stringify({ model, messages: history, stream: true, ...(tools.length > 0 ? { tools, tool_choice: 'auto' } : {}), max_tokens: MAX_TOKENS });
     const response = await request(s, '/chat/completions', { body, signal }, `The server at ${s.host} does not have the model ${model}.`);
     const lost = `The connection to ${s.host} was lost.`;
     if (response.headers.get('content-type')?.includes('application/json')) {
       const { text } = await readUpTo(response, MAX_ERROR_BYTES);
-      throw new AiError((parsed(text) as { error?: unknown } | undefined)?.error ? serverWords(text, s.key) : `The server at ${s.host} did not stream its answer.`);
+      if (!(parsed(text) as { error?: unknown } | undefined)?.error) throw new AiError(`The server at ${s.host} did not stream its answer.`);
+      throw new Refused(serverWords(text, s.key), response.status);
     }
     if (!response.body) throw new AiError(lost);
     const calls: Call[] = [];
@@ -349,7 +310,8 @@ export function createOpenAiBackend(o: {
         }
         const chunk = parsed(data) as Chunk | null | undefined;
         if (chunk === undefined) throw new AiError(`The server at ${s.host} sent something TeXforge cannot read.`);
-        if (chunk?.error) throw new AiError(serverWords(data, s.key));
+        // an error before anything of the answer refuses the request, as an error status does
+        if (chunk?.error) throw said || calls.length > 0 ? new AiError(serverWords(data, s.key)) : new Refused(serverWords(data, s.key), response.status);
         const choice = chunk?.choices?.[0];
         const delta = choice?.delta;
         const thought = delta?.reasoning_content || delta?.reasoning;
@@ -384,26 +346,58 @@ export function createOpenAiBackend(o: {
   async function answer(c: Conversation, s: Server, model: string, turn: AiTurn, signal: AbortSignal): Promise<'done' | 'limit'> {
     // with the switch off nothing about style is sent; while it is on the history stays as it was sent
     if (turn.style === null) for (const m of c.turns.flat()) if (m.role === 'user') m.content = withoutStyle(m.content);
+    // pictures stay in the history for the turn in which they came
+    dropPictures(c.turns.flat(), GONE);
     // a server that has not heard the conversation is told what was said
     const messages: Message[] = [{ role: 'user', content: c.turns.length === 0 ? turn.earlier + turn.text : turn.text }];
     c.turns.push(messages);
+    const key = `${s.address}\n${model}`;
+    const blind = (): boolean => refused.has(key) || sees.get(key) === false;
+    const note = (): void => {
+      if (c.noted) return;
+      c.noted = true;
+      turn.onNote?.(BLIND_NOTE);
+    };
     const release = inUse(s);
     try {
       let how: 'done' | 'limit' = 'limit';
       const read = { chars: 0 };
       for (let round = 0; round < MAX_ROUNDS; round++) {
-        c.cut = trim(c.turns) || c.cut;
-        const { calls, finish } = await withSignal(signal, (own) => ask(s, model, requested(c), turn, messages, own, read));
+        c.cut = trim(c.turns, chars) || c.cut;
+        const reply = (): Promise<{ calls: Call[]; finish: string | null }> => withSignal(signal, (own) => ask(s, model, requested(c), turn, messages, own, read));
+        const { calls, finish } = await reply().catch(async (e: unknown) => {
+          // the server took what it was sent before, so only the newest results can be what it refuses
+          const newest = messages.slice(messages.findLastIndex((m) => m.role === 'assistant') + 1);
+          if (!refusesPictures(e) || !holdsPictures(newest)) throw e;
+          // the model may read no pictures: once more without them, and if that goes through it reads none
+          const restore = dropPictures(newest, UNSEEN);
+          const again = await reply().catch((second: unknown) => {
+            restore();
+            throw second;
+          });
+          // not so if an earlier picture, which the server took, is still in the request
+          if (!holdsPictures(messages)) {
+            refused.add(key);
+            note();
+          }
+          return again;
+        });
         for (const call of calls) {
           signal.throwIfAborted();
-          messages.push({ role: 'tool', tool_call_id: call.id, content: await toolResult(call, turn, signal) });
+          const result = await callTool(call, turn, signal);
+          if (result.content.some(isPicture)) {
+            // oMLX says which models read pictures: asked once, before a model's first picture goes
+            if (s.omlx && !sees.has(key) && !asked.has(key)) await listModels(s, signal).then(() => asked.add(key), () => signal.throwIfAborted());
+            if (blind()) note();
+          }
+          messages.push(toResult(call, forModel(result.content, blind())));
         }
         if (finish !== 'length' && calls.length === 0) how = 'done';
         if (finish === 'length' || calls.length === 0) break;
       }
       // a model that said nothing at all, neither a word nor a call, failed
       const silent = !messages.some((m) => m.role === 'assistant' && (m.tool_calls || /\S/.test(m.content)));
-      endTurn(messages, how === 'limit' ? 'The answer was cut off at its limit.' : silent ? FAILED : 'Done.');
+      endTurn(messages, turnWords(how, silent));
       return how;
     } catch (e) {
       closeCalls(messages);
@@ -415,19 +409,19 @@ export function createOpenAiBackend(o: {
   }
 
   return {
-    id: 'openai',
+    id: o.id,
 
     async state(): Promise<AiState> {
       try {
         const s = server();
         const release = inUse(s);
         try {
-          return { backend: 'openai', ready: true, models: await listModels(s), where: placeOf(s.address) };
+          return { backend: o.id, ready: true, models: await listModels(s), where: placeOf(s.address) };
         } finally {
           release?.();
         }
       } catch (e) {
-        if (e instanceof AiError) return { backend: 'openai', ready: false, message: e.message };
+        if (e instanceof AiError) return { backend: o.id, ready: false, message: e.message };
         throw e;
       }
     },
@@ -438,7 +432,7 @@ export function createOpenAiBackend(o: {
       const model = turn.model || s.model;
       if (!model) throw new AiError('Choose a model first, in the menu at the top of the side bar.');
       let c = conversations.get(turn.conversation);
-      if (!c) conversations.set(turn.conversation, (c = { turns: [], cut: false, running: null }));
+      if (!c) conversations.set(turn.conversation, (c = { turns: [], cut: false, running: null, noted: false }));
       // one answer at a time: a new message ends the one before, which closes its history first
       while (c.running) {
         c.running.stop.abort();

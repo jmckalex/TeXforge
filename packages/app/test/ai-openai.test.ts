@@ -6,13 +6,14 @@
 import http, { type IncomingHttpHeaders, type ServerResponse } from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
 import { createOpenAiBackend } from '../src/main/ai/openai.ts';
 import { LEFT_OUT, SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
 import { AI_TOOLS } from '../src/shared/ai-tools.ts';
-import type { AiContext, AiToolName } from '../src/shared/ai-api.ts';
+import type { AiContext } from '../src/shared/ai-api.ts';
+import type { AiToolAnswer, AiToolContent, AiToolSpec } from '../src/shared/ai-tool-set.ts';
 import { checkSchema } from '../src/mcp/schema.ts';
 
 // ------------------------------------------------------------------ the server
@@ -95,13 +96,17 @@ function hangs(text = 'Partial'): { answer: Answer; closed: Promise<void> } {
 // ------------------------------------------------------------------ the client's side
 
 function backend(config: Partial<{ address: string; key: string; model: string; omlx: boolean }> = {}, fetch: typeof globalThis.fetch = globalThis.fetch, use?: (origin: string) => () => void) {
-  return createOpenAiBackend({ fetch, config: () => ({ address, key: '', model: 'test-model', ...config }), ...(use ? { use } : {}) });
+  return createOpenAiBackend({ id: 'openai', fetch, config: () => ({ address, key: '', model: 'test-model', ...config }), ...(use ? { use } : {}) });
 }
 
-/** A turn as main makes it, with what it heard and which tools were run. */
+/** A tool's answer in words. */
+const words = (text: string, ok = true): AiToolAnswer => ({ ok, content: [{ type: 'text', text }] });
+
+/** A turn as main makes it, with what it heard, which tools were run and what the user was told. */
 function turn(over: Partial<AiTurn> = {}) {
   const heard: string[] = [];
-  const ran: Array<[AiToolName, Record<string, unknown>]> = [];
+  const ran: Array<[string, Record<string, unknown>]> = [];
+  const notes: string[] = [];
   const stop = new AbortController();
   const t: AiTurn = {
     conversation: 'c1',
@@ -110,15 +115,17 @@ function turn(over: Partial<AiTurn> = {}) {
     earlier: '',
     model: '',
     signal: stop.signal,
+    tools: AI_TOOLS,
     tool: async (name, args) => {
       ran.push([name, args]);
-      return { ok: true, text: `ran ${name}` };
+      return words(`ran ${name}`);
     },
+    onNote: (note) => notes.push(note),
     onText: (s) => heard.push(s),
     onThinking: () => heard.push('(thinking)'),
     ...over,
   };
-  return { t, heard, ran, stop };
+  return { t, heard, ran, notes, stop };
 }
 
 /** The words of the AiError `p` fails with. */
@@ -300,7 +307,7 @@ describe('tool calls', () => {
     answers = [calls(call('problems', '{}', 'a', 0), call('list_files', '{}', 'b', 1)), says('I see.')];
     const { t } = turn({
       tool: async (name) => {
-        if (name === 'problems') return { ok: false, text: 'Nothing has been typeset yet.' };
+        if (name === 'problems') return words('Nothing has been typeset yet.', false);
         throw new Error('The window did not answer.');
       },
     });
@@ -453,7 +460,7 @@ describe('the history', () => {
     answers = [says('old'), calls(call('list_files', '{}')), says('Done.')];
     const b = backend();
     await b.run(turn({ text: 'a'.repeat(390_000) }).t);
-    await b.run(turn({ tool: async () => ({ ok: true, text: 'f'.repeat(60_000) }) }).t);
+    await b.run(turn({ tool: async () => words('f'.repeat(60_000)) }).t);
     expect(received[1]?.body.messages).toHaveLength(4);
     expect(received[2]?.body.messages.map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
   });
@@ -588,7 +595,7 @@ describe('the origins in use', () => {
     const counted = (then: Answer): Answer => (res, r) => (seen.push(held()), then(res, r));
     answers = [counted(calls(call('problems', '{}'))), counted(says('Done.')), counted(json(500, ''))];
     const b = backend({}, globalThis.fetch, use);
-    await b.run(turn({ tool: async () => (seen.push(held()), { ok: true, text: 'none' }) }).t);
+    await b.run(turn({ tool: async () => (seen.push(held()), words('none')) }).t);
     expect(held()).toBe(0);
     await b.run(turn().t).catch(() => undefined);
     expect(seen).toEqual([1, 1, 1, 1]);
@@ -908,7 +915,8 @@ describe('state: the models', () => {
       backend: 'openai',
       ready: true,
       where: 'On this Mac',
-      models: [model('Inkling-2-Mini', true), model('Big-Alias', false), model('Unknown')],
+      // a vlm reads pictures, an llm does not; of the last nothing is said
+      models: [{ ...model('Inkling-2-Mini', true), pictures: true }, { ...model('Big-Alias', false), pictures: false }, model('Unknown')],
     });
     expect(received.map((r) => [r.method, r.url, r.headers.authorization])).toEqual([
       ['GET', '/v1/models', 'Bearer sk'],
@@ -959,4 +967,254 @@ describe('state: the models', () => {
     expect(await why()).toBe(`The server at ${host()} did not answer within 5 seconds.`);
     expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
   }, 15_000);
+});
+
+// ------------------------------------------------------------------ tools from outside, and pictures
+
+const PAGE: AiToolSpec = {
+  name: 'page_image',
+  title: 'A page as a picture',
+  description: 'A typeset page as a picture.',
+  readOnly: true,
+  schema: { type: 'object', properties: { page: { type: 'integer', minimum: 1 } }, required: ['page'], additionalProperties: false },
+};
+const png = (data = 'iVBORw0KGgo='): AiToolContent => ({ type: 'image', data, mimeType: 'image/png' });
+const shows = (...content: AiToolContent[]): AiToolAnswer => ({ ok: true, content });
+/** A turn whose page_image answers with a word and a picture. */
+const looking = (over: Partial<AiTurn> = {}) => turn({ tools: [PAGE], tool: async (_name, a) => shows({ type: 'text', text: '1쪽' }, png(`P${String(a['page'])}`)), ...over });
+const look = (page: number, id: string): Answer => calls(call('page_image', `{"page":${page}}`, id));
+
+const UNSEEN = 'A picture was here, but this model cannot see pictures: use the tools that answer in words.';
+const TOO_LARGE = 'A picture was left out because it is larger than 5 MB: ask for a smaller part of the page, or for fewer dots per inch.';
+const GONE = 'A picture was here; it is not kept. Call the tool again to see it.';
+const NOTE = 'This model does not read pictures, so it works without them.';
+
+const results = (r: Received | undefined): string[] => r!.body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+const pictureUrls = (r: Received | undefined): string[] =>
+  r!.body.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content.filter((p: any) => p.type === 'image_url').map((p: any) => p.image_url.url) : []));
+
+describe('tools from outside', () => {
+  test('the turn’s tools are named, without maxLength also inside arrays, and a call is checked against its schema', async () => {
+    const DOCS: AiToolSpec = {
+      name: 'package_docs',
+      title: 'Package documents',
+      description: 'Documents of LaTeX packages.',
+      readOnly: true,
+      schema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', maxLength: 64 }, maxItems: 2 } }, required: ['names'], additionalProperties: false },
+    };
+    answers = [calls(call('package_docs', '{"names":["a","b","c"]}', 'a')), calls(call('read_file', '{"path":"x"}', 'b')), says('Done.')];
+    const one = turn({ tools: [DOCS] });
+    await backend().run(one.t);
+    expect(received[0]?.body.tools).toEqual([
+      {
+        type: 'function',
+        function: {
+          name: 'package_docs',
+          description: 'Documents of LaTeX packages.',
+          parameters: { type: 'object', properties: { names: { type: 'array', items: { type: 'string' }, maxItems: 2 } }, required: ['names'], additionalProperties: false },
+        },
+      },
+    ]);
+    expect(one.ran).toEqual([]);
+    expect(results(received[2])).toEqual(['Invalid arguments: arguments.names must have at most 2 items.', 'There is no tool called read_file; the tools are package_docs.']);
+  });
+
+  test('no tools: none are named, and none is run', async () => {
+    answers = [calls(call('list_files', '{}', 'a')), says('I cannot.')];
+    const one = turn({ tools: [] });
+    await backend().run(one.t);
+    expect(Object.keys(received[0]!.body)).toEqual(['model', 'messages', 'stream', 'max_tokens']);
+    expect(one.ran).toEqual([]);
+    expect(results(received[1])).toEqual(['There is no tool called list_files; you have no tools now.']);
+  });
+
+  test('the client answers by the name it was given', async () => {
+    const b = createOpenAiBackend({ id: 'claude', fetch: globalThis.fetch, config: () => ({ address: ' ', key: '', model: '' }) });
+    expect(b.id).toBe('claude');
+    expect(await b.state()).toEqual({ backend: 'claude', ready: false, message: 'Set your AI server’s address in Settings.' });
+  });
+});
+
+describe('pictures from tools', () => {
+  test('follow the results of their round in one message of the user, each named by its tool', async () => {
+    answers = [calls(call('page_image', '{"page":1}', 'a', 0), call('list_files', '{}', 'b', 1)), says('I see it.')];
+    const one = turn({
+      tools: [PAGE, ...AI_TOOLS],
+      tool: async (name) => (name === 'page_image' ? shows({ type: 'text', text: '1쪽' }, png('AAAA'), { type: 'image', data: 'BBBB', mimeType: 'image/jpeg' }) : words('main.tex')),
+    });
+    await backend().run(one.t);
+    expect(received[1]?.body.messages.slice(3)).toEqual([
+      { role: 'tool', tool_call_id: 'a', content: '1쪽\nThe 2 pictures follow in the next message.' },
+      { role: 'tool', tool_call_id: 'b', content: 'main.tex' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'From page_image:' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+          { type: 'text', text: 'From page_image:' },
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,BBBB' } },
+        ],
+      },
+    ]);
+    expect(one.notes).toEqual([]);
+  });
+
+  test('stay for their turn; when the next message comes a sentence takes their place', async () => {
+    answers = [look(1, 'a'), look(2, 'b'), says('Done.'), says('Yes.')];
+    const b = backend();
+    await b.run(looking().t);
+    expect(results(received[1])).toEqual(['1쪽\nThe picture follows in the next message.']);
+    expect(pictureUrls(received[2])).toEqual(['data:image/png;base64,P1', 'data:image/png;base64,P2']);
+    await b.run(turn({ text: 'Again', tools: [PAGE] }).t);
+    expect(pictureUrls(received[3])).toEqual([]);
+    expect(results(received[3])).toEqual([`1쪽\n${GONE}`, `1쪽\n${GONE}`]);
+    takesTurns(received[3]?.body.messages);
+  });
+
+  /** oMLX's two lists, with `type` for the model. */
+  const listing = (type: string): Answer => (res, r) =>
+    (r.url === '/v1/models' ? json(200, { data: [{ id: 'test-model' }] }) : json(200, { models: [{ id: 'test-model', model_type: type }] }))(res, r);
+
+  test('a model the server says reads none gets a sentence in its place, and the user one note', async () => {
+    answers = [listing('llm'), listing('llm'), look(1, 'a'), look(2, 'b'), says('Done.'), look(3, 'c'), says('Done.')];
+    const b = backend();
+    const state = await b.state();
+    expect(state.ready && state.models).toEqual([{ id: 'test-model', label: 'test-model', loaded: false, pictures: false }]);
+    const one = looking();
+    await b.run(one.t);
+    expect(received[3]?.body.messages.map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
+    expect(results(received[4])).toEqual([`1쪽\n${UNSEEN}`, `1쪽\n${UNSEEN}`]);
+    expect(pictureUrls(received[4])).toEqual([]);
+    expect(one.notes).toEqual([NOTE]);
+    const two = looking({ text: 'Again' });
+    await b.run(two.t);
+    expect(two.notes).toEqual([]);
+  });
+
+  test('a model the server says reads them gets them', async () => {
+    answers = [listing('vlm'), listing('vlm'), look(1, 'a'), says('Seen.')];
+    const b = backend();
+    await b.state();
+    await b.run(looking().t);
+    expect(pictureUrls(received[3])).toEqual(['data:image/png;base64,P1']);
+  });
+
+  test('with oMLX the list is asked before the first picture, once, so that a model of the type llm gets none', async () => {
+    answers = [look(1, 'a'), listing('llm'), listing('llm'), says('Done.'), look(2, 'b'), says('Done.')];
+    const b = backend({ omlx: true });
+    const one = looking();
+    await b.run(one.t);
+    expect(received.map((r) => r.url)).toEqual(['/v1/chat/completions', '/v1/models', '/v1/models/status', '/v1/chat/completions']);
+    expect(results(received[3])).toEqual([`1쪽\n${UNSEEN}`]);
+    expect(one.notes).toEqual([NOTE]);
+    await b.run(looking({ text: 'Again' }).t);
+    expect(received).toHaveLength(6);
+  });
+
+  test('Stop ends that question too', async () => {
+    answers = [look(1, 'a'), () => {}];
+    const one = looking();
+    const failed = failure(backend({ omlx: true }).run(one.t));
+    await vi.waitFor(() => expect(received).toHaveLength(2));
+    expect(received[1]?.url).toBe('/v1/models');
+    one.stop.abort();
+    const stopped = Date.now();
+    expect(await failed).toBe('Stopped.');
+    expect(Date.now() - stopped).toBeLessThan(1000);
+  });
+
+  test('a server that refuses a picture is asked once more without it; then none go to that model there', async () => {
+    const refusal = json(400, { error: { message: 'this model does not support images' } });
+    answers = [look(1, 'a'), refusal, says('Fine.'), look(2, 'b'), says('Fine.'), look(3, 'c'), says('Seen.'), look(4, 'd'), says('Fine.')];
+    const b = backend();
+    const one = looking();
+    expect(await b.run(one.t)).toBe('done');
+    expect(pictureUrls(received[1])).toHaveLength(1);
+    expect(pictureUrls(received[2])).toEqual([]);
+    expect(results(received[2])).toEqual([`1쪽\n${UNSEEN}`]);
+    expect(one.notes).toEqual([NOTE]);
+    // a new conversation leaves them out from the start, and is told once
+    const two = looking({ conversation: 'c2' });
+    await b.run(two.t);
+    expect(pictureUrls(received[4])).toEqual([]);
+    expect(two.notes).toEqual([NOTE]);
+    // another model of the same server still gets them
+    const three = looking({ conversation: 'c3', model: 'other-model' });
+    await b.run(three.t);
+    expect(pictureUrls(received[6])).toEqual(['data:image/png;base64,P3']);
+    expect(three.notes).toEqual([]);
+    await b.run(looking({ conversation: 'c4' }).t);
+    expect(pictureUrls(received[8])).toEqual([]);
+  });
+
+  test.each([
+    ['an error in the stream', reply({ error: { message: 'image input is not supported' } })],
+    ['a body that is no stream', json(200, { error: { message: 'multimodal input is not supported' } })],
+    ['a server error that speaks of pictures', json(500, { error: { message: 'image input is not supported - hint: you may need to provide the mmproj' } })],
+  ])('%s is a refusal of pictures too', async (_what, refusal) => {
+    answers = [look(1, 'a'), refusal, says('Fine.')];
+    const one = looking();
+    expect(await backend().run(one.t)).toBe('done');
+    expect(pictureUrls(received[2])).toEqual([]);
+    expect(one.notes).toEqual([NOTE]);
+  });
+
+  test('a refusal that comes without the picture too is the server’s own, and pictures go on', async () => {
+    const no = json(400, { error: { message: 'no' } });
+    answers = [look(1, 'a'), no, no, look(2, 'b'), says('Seen.')];
+    const b = backend();
+    const one = looking();
+    expect(await failure(b.run(one.t))).toBe('no');
+    expect(one.notes).toEqual([]);
+    await b.run(looking({ text: 'Again' }).t);
+    // the history does not say that the model cannot see
+    expect(results(received[3])).toEqual([`1쪽\n${GONE}`]);
+    expect(pictureUrls(received[4])).toEqual(['data:image/png;base64,P2']);
+  });
+
+  test('one refused after the server took an earlier picture: only the newest goes, and the model is not called blind', async () => {
+    const tooLarge = json(400, { error: { message: 'Invalid image: dimensions exceed the limit' } });
+    answers = [look(1, 'a'), look(2, 'b'), tooLarge, says('Done.'), look(3, 'c'), says('Seen.')];
+    const b = backend();
+    const one = looking();
+    expect(await b.run(one.t)).toBe('done');
+    expect(pictureUrls(received[3])).toEqual(['data:image/png;base64,P1']);
+    expect(results(received[3])).toEqual(['1쪽\nThe picture follows in the next message.', `1쪽\n${UNSEEN}`]);
+    expect(one.notes).toEqual([]);
+    await b.run(looking({ conversation: 'c2' }).t);
+    expect(pictureUrls(received[5])).toEqual(['data:image/png;base64,P3']);
+  });
+
+  test.each([
+    ['for the length of the conversation', 400, 'This model’s maximum context length is 8192 tokens.'],
+    ['for a server’s own trouble', 500, 'out of memory'],
+    ['for too many requests', 429, 'slow down'],
+    ['for too many pictures in a minute', 429, 'Rate limit reached for images per minute'],
+  ])('a refusal %s is not one of pictures', async (_what, status, message) => {
+    answers = [look(1, 'a'), json(status, { error: { message } })];
+    const one = looking();
+    expect(await failure(backend().run(one.t))).toBe(message);
+    expect(received).toHaveLength(2);
+    expect(one.notes).toEqual([]);
+  });
+
+  test('one over 5 MB is not sent, one of 5 MB is; a kind no model takes is not either', async () => {
+    const most = 'y'.repeat(5 * 1024 * 1024);
+    answers = [look(1, 'a'), says('Done.')];
+    const one = turn({ tools: [PAGE], tool: async () => shows(png(`${most}y`), png(most), { type: 'image', data: 'AAAA', mimeType: 'image/tiff' }) });
+    await backend().run(one.t);
+    expect(pictureUrls(received[1]).map((url) => url.length)).toEqual(['data:image/png;base64,'.length + most.length]);
+    expect(results(received[1])).toEqual([`${TOO_LARGE}\nA picture of the kind image/tiff was left out: the model takes PNG, JPEG, GIF and WebP.\nThe picture follows in the next message.`]);
+    expect(one.notes).toEqual([]);
+  });
+
+  test('a picture counts as 6000 characters of the history', async () => {
+    answers = [says('old'), calls(call('page_image', '{"page":1}', 'a', 0), call('page_image', '{"page":2}', 'b', 1)), says('Done.')];
+    const b = backend();
+    await b.run(turn({ text: 'a'.repeat(390_000) }).t);
+    await b.run(looking({ tool: async () => shows(png()) }).t);
+    expect(received[1]?.body.messages).toHaveLength(4);
+    expect(received[2]?.body.messages.map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool', 'user']);
+    expect(received[2]?.body.messages[1].content).toBe(`${LEFT_OUT}\n\nHello`);
+  });
 });

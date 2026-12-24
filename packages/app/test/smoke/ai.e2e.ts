@@ -1634,6 +1634,464 @@ describe('the model menu where the AI panel stands low', { skip: PICTURES !== ''
   });
 });
 
+// ---------------------------------------------------------------- favorite models
+
+interface Favorite {
+  backend: string;
+  model: string;
+  label: string;
+}
+const savedFavorites = async (userData: string): Promise<Favorite[]> => (await savedAi(userData))['favorites'] as Favorite[];
+const claudeFavorite = (model: string, label: string): Favorite => ({ backend: 'claude-code', model, label });
+const serverFavorite = (model: string): Favorite => ({ backend: 'openai', model, label: model });
+const OPUS = claudeFavorite('claude-opus-5-5', 'Opus 5.5');
+const OWN_CHOICE = claudeFavorite('', 'Claude Code’s choice');
+
+/** A model's row in its own group, and the star beside it. */
+const rowOf = (p: Page, backend: 'openai' | 'claude-code', model: string) => p.getByTestId(`ai-menu-${backend}`).locator(`[data-testid="ai-menu-model"][data-model="${model}"]`);
+const starOf = (p: Page, backend: 'openai' | 'claude-code', model: string) => rowOf(p, backend, model).locator('xpath=following-sibling::*[1]');
+/** The star of the favorite's row in the Favorites group. */
+const favoriteStar = (p: Page, model: string) => p.getByTestId('ai-menu-favorites').locator(`[data-testid="ai-menu-favorite"][data-model="${model}"]`).locator('xpath=following-sibling::*[1]');
+
+/** The Favorites rows: what stands in each, and of a dim one why. */
+const favoritesShown = (p: Page): Promise<string[]> =>
+  p.getByTestId('ai-menu-favorite').evaluateAll((rows) => rows.map((row) => [...row.children].map((c) => c.textContent).filter(Boolean).join(' | ') + (row.getAttribute('aria-disabled') === 'true' ? ` (dim: ${row.getAttribute('title')})` : '')));
+
+/** Where the Favorites rows are. */
+const favoritePlaces = (p: Page): Promise<number[][]> =>
+  p.getByTestId('ai-menu-favorite').evaluateAll((rows) =>
+    rows.map((row) => {
+      const b = row.getBoundingClientRect();
+      return [b.left, b.top, b.width, b.height].map(Math.round);
+    }),
+  );
+
+/** The menu is open and both groups have their rows: `n` models in all. */
+const listsIn = (p: Page, n: number): Promise<void> => waitUntil(`${n} models`, async () => (await p.getByTestId('ai-menu-model').count()) === n && !(await p.getByTestId('ai-menu').textContent())!.includes('Looking'), 20_000);
+
+/** What VoiceOver is told of the menu's items: role, name, whether checked, dim, and any description. */
+async function spokenItems(p: Page): Promise<string[]> {
+  const cdp = await p.context().newCDPSession(p);
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  await cdp.detach();
+  return nodes
+    .filter((n) => !n.ignored && /^menuitem/.test(String(n.role?.value)))
+    .map((n) => {
+      const is = (name: string): unknown => n.properties?.find((q) => q.name === name)?.value.value;
+      const said = n.description?.value ? ` (${is('disabled') === true ? 'dim' : 'also'}: ${String(n.description.value)})` : '';
+      return `${String(n.role!.value)}: ${String(n.name?.value)}${is('checked') === undefined ? '' : ` [${String(is('checked'))}]`}${said}`;
+    });
+}
+
+describe('favorite models', { skip: PICTURES !== '' }, () => {
+  test('a star on every model; a favorite stands on top, is there before the lists and after a new start, and is chosen as its row is', async () => {
+    const { a, userData } = await withProject('favorites', { backend: 'openai', model: 'tiny-chat' }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 2);
+      assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0, 'without a favorite, no group');
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', 'Model serverOn this Mac']);
+      const stars = p.getByTestId('ai-menu-star');
+      assert.equal(await stars.count(), VERSIONS.length + 2, 'a star for each model');
+      assert.deepEqual(await stars.evaluateAll((els) => els.map((e) => e.getAttribute('aria-checked'))), Array(VERSIONS.length + 2).fill('false'));
+      // at the right end of its row, as high as it, 24 px wide or more, all in one column
+      const boxes = await p.getByTestId('ai-menu-model').evaluateAll((rows) =>
+        rows.map((row) => {
+          const r = row.getBoundingClientRect();
+          const s = row.nextElementSibling!.getBoundingClientRect();
+          return { right: r.right, top: r.top, height: r.height, star: { left: s.left, top: s.top, width: s.width, height: s.height } };
+        }),
+      );
+      for (const b of boxes) assert.ok(b.star.width >= 24 && b.star.height === b.height && b.star.top === b.top && b.star.left >= b.right - 0.5, JSON.stringify(b));
+      assert.equal(new Set(boxes.map((b) => b.star.left)).size, 1, 'the stars are in one column');
+
+      // in both groups, and Claude Code's own choice; no model is chosen and the menu stays
+      await starOf(p, 'claude-code', 'claude-opus-5-5').click();
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code']);
+      await starOf(p, 'openai', 'tiny-chat').click();
+      await starOf(p, 'claude-code', '').click();
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', '✓ | tiny-chat | On this Mac | loaded', 'Claude Code’s choice (Opus 5.5) | Claude Code']);
+      // the longest of Claude Code's names fits beside where it runs
+      assert.deepEqual(await p.getByTestId('ai-menu-favorite').locator('.ai-menu-label').evaluateAll((labels) => labels.filter((l) => l.scrollWidth > l.clientWidth).map((l) => l.textContent)), []);
+      assert.equal(await p.getByTestId('ai-menu').count(), 1);
+      assert.equal(await p.getByTestId('ai-model').textContent(), 'tiny-chat▾');
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Favorites', 'Runs the Claude Code program', 'Model serverOn this Mac']);
+      // each stays in its own group, its star filled, and the model in use is checked in both
+      assert.equal(await starOf(p, 'claude-code', 'claude-opus-5-5').getAttribute('aria-checked'), 'true');
+      assert.equal(await rowOf(p, 'openai', 'tiny-chat').getAttribute('aria-current'), 'true');
+      assert.equal(await p.getByTestId('ai-menu-model').count(), VERSIONS.length + 2);
+      await waitUntil('the three saved', async () => (await savedFavorites(userData)).length === 3);
+      assert.deepEqual(await savedFavorites(userData), [OPUS, serverFavorite('tiny-chat'), OWN_CHOICE]);
+      assert.deepEqual([(await savedAi(userData))['backend'], (await savedAi(userData))['model'], (await savedAi(userData))['claudeModel']], ['openai', 'tiny-chat', '']);
+      // the row and its star are two items, the star checked or not
+      const spoken = await spokenItems(p);
+      for (const item of [
+        'menuitem: Opus 5.5 Claude Code',
+        'menuitemcheckbox: Remove Opus 5.5 from Favorites [true]',
+        'menuitemcheckbox: Add Fable 5.2 to Favorites [false]',
+        'menuitemcheckbox: Remove Claude Code’s choice (Opus 5.5) from Favorites [true]',
+        'menuitemcheckbox: Add big-chat to Favorites [false]',
+      ])
+        assert.ok(spoken.includes(item), `${item}\n${spoken.join('\n')}`);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+
+    // started again, with a program that takes its time to list its models
+    const again = await launch(userData, undefined, { FAKE_CLAUDE_MODELS: 'slow:3500' });
+    try {
+      await openProject(again, path.join(tmp, 'favorites', 'paper'));
+      const p = again.page;
+      const button = p.getByTestId('ai-model');
+      await button.click();
+      // at once, with the names saved; a row chosen at once
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', '✓ | tiny-chat | On this Mac', 'Claude Code’s choice | Claude Code']);
+      assert.equal(await p.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').textContent(), 'Looking…');
+      await p.getByTestId('ai-menu-favorite').nth(2).click();
+      assert.equal(await p.getByTestId('ai-menu').count(), 0, 'the menu is closed');
+      await waitUntil('the choice saved', async () => (await savedAi(userData))['backend'] === 'claude-code');
+      assert.equal(await savedClaudeModel(userData), '');
+
+      // open again, the list still to come: no row of the group moves when it does
+      await button.click();
+      assert.equal(await p.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').textContent(), 'Looking…');
+      const before = await favoritePlaces(p);
+      await listsIn(p, VERSIONS.length + 2);
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', 'tiny-chat | On this Mac | loaded', '✓ | Claude Code’s choice (Opus 5.5) | Claude Code']);
+      assert.deepEqual(await favoritePlaces(p), before);
+
+      // choosing a favorite does what choosing its row does
+      await p.getByTestId('ai-menu-favorite').nth(0).click();
+      await waitUntil('Opus 5.5 on the button', async () => (await button.textContent()) === 'Opus 5.5▾');
+      await waitUntil('saved', async () => (await savedClaudeModel(userData)) === 'claude-opus-5-5');
+      await button.click();
+      await p.getByTestId('ai-menu-favorite').nth(1).click();
+      await waitUntil('tiny-chat on the button', async () => (await button.textContent()) === 'tiny-chat▾');
+      await waitUntil('saved', async () => (await savedAi(userData))['backend'] === 'openai');
+      assert.equal((await savedAi(userData))['model'], 'tiny-chat');
+      assert.equal(await savedClaudeModel(userData), 'claude-opus-5-5', 'the other kind keeps its model');
+    } finally {
+      await again.close().catch(() => undefined);
+    }
+  });
+
+  test('a filled star takes the model out, in its own group or in Favorites; with none, there is no group', async () => {
+    const { a, userData } = await withProject('favorites-out', { backend: 'openai', model: 'tiny-chat', favorites: [OPUS, serverFavorite('tiny-chat')] }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 2);
+      await starOf(p, 'claude-code', 'claude-opus-5-5').click();
+      assert.deepEqual(await favoritesShown(p), ['✓ | tiny-chat | On this Mac | loaded']);
+      assert.equal(await starOf(p, 'claude-code', 'claude-opus-5-5').getAttribute('aria-checked'), 'false');
+      await favoriteStar(p, 'tiny-chat').click();
+      assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0);
+      assert.equal(await starOf(p, 'openai', 'tiny-chat').getAttribute('aria-checked'), 'false');
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', 'Model serverOn this Mac']);
+      assert.equal(await p.getByTestId('ai-menu').count(), 1, 'the menu is still open');
+      await waitUntil('none saved', async () => (await savedFavorites(userData)).length === 0);
+      assert.equal(await p.getByTestId('ai-model').textContent(), 'tiny-chat▾');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('a favorite whose server has stopped, or whose list is without it, is dim, says why and is not chosen; its star takes it out', async (t) => {
+    const own = new ModelServer();
+    await own.listen();
+    let stopped = false;
+    t.after(() => (stopped ? undefined : own.close()));
+    const favorites = [serverFavorite('tiny-chat'), serverFavorite('gone-chat'), claudeFavorite('claude-opus-4-1', 'Opus 4.1'), claudeFavorite('opus', 'Opus 5.5')];
+    const { a, userData } = await withProject('favorites-dim', { address: own.url, favorites }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 2);
+      const gone = 'Not in the server’s list now.';
+      const unlisted = 'Not in Claude Code’s list now.';
+      // (saved as `opus`, it is the row of Opus 5.5)
+      assert.deepEqual(await favoritesShown(p), ['tiny-chat | On this Mac | loaded', `gone-chat | On this Mac (dim: ${gone})`, `Opus 4.1 | Claude Code (dim: ${unlisted})`, 'Opus 5.5 | Claude Code']);
+      assert.equal(await starOf(p, 'claude-code', 'claude-opus-5-5').getAttribute('aria-checked'), 'true');
+      const spoken = await spokenItems(p);
+      assert.ok(spoken.includes(`menuitem: gone-chat On this Mac (dim: ${gone})`), spoken.join('\n'));
+      const choice = async (): Promise<unknown[]> => [(await savedAi(userData))['backend'], (await savedAi(userData))['model'], (await savedAi(userData))['claudeModel']];
+      const was = await choice();
+      await p.getByTestId('ai-menu-favorite').nth(1).click({ force: true });
+      await p.getByTestId('ai-menu-favorite').nth(2).click({ force: true });
+      await sleep(300);
+      assert.equal(await p.getByTestId('ai-menu').count(), 1, 'nothing was chosen');
+      assert.deepEqual(await choice(), was);
+      await favoriteStar(p, 'claude-opus-4-1').click();
+      assert.equal((await favoritesShown(p)).length, 3);
+      await input(a).press('Escape');
+
+      await own.close();
+      stopped = true;
+      await p.getByTestId('ai-model').click();
+      const why = `The server at ${new URL(own.url).host} does not answer.`;
+      await waitUntil('the server’s group says why', async () => (await p.getByTestId('ai-menu-openai').locator('.ai-menu-note').textContent()) === why, 20_000);
+      await waitUntil('the list of Claude Code', async () => (await p.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model').count()) === VERSIONS.length);
+      assert.deepEqual(await favoritesShown(p), [`tiny-chat | On this Mac (dim: ${why})`, `gone-chat | On this Mac (dim: ${why})`, 'Opus 5.5 | Claude Code']);
+      await p.getByTestId('ai-menu-favorite').nth(0).click({ force: true });
+      await sleep(300);
+      assert.equal(await p.getByTestId('ai-menu').count(), 1);
+      assert.deepEqual(await choice(), was);
+      await favoriteStar(p, 'tiny-chat').click();
+      await waitUntil('taken out', async () => (await savedFavorites(userData)).length === 2);
+      assert.deepEqual(await savedFavorites(userData), [serverFavorite('gone-chat'), claudeFavorite('opus', 'Opus 5.5')]);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('with the keyboard: it stands on the model in use in Favorites; Right and Left go to a star and back; Enter and Space on a star do what a click does', async () => {
+    const { a, userData } = await withProject('favorites-keys', { backend: 'openai', model: 'tiny-chat', favorites: [serverFavorite('tiny-chat'), OPUS] }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      /** The group with the keyboard, and the model's name or the star's there. */
+      const held = (): Promise<string> =>
+        p.evaluate(() => {
+          const e = document.activeElement as HTMLElement;
+          const group = e.closest('[role="group"]')?.getAttribute('data-testid')?.replace('ai-menu-', '') ?? '';
+          return `${group}: ${e.getAttribute('aria-label') ?? e.querySelector('.ai-menu-label')?.textContent ?? e.textContent}`;
+        });
+      const press = async (key: string, on: string): Promise<void> => {
+        await p.keyboard.press(key);
+        assert.equal(await held(), on, key);
+      };
+      const own = 'Claude Code’s choice (Opus 5.5)';
+      await p.getByTestId('ai-model').focus();
+      await p.keyboard.press('Enter');
+      assert.equal(await held(), 'favorites: tiny-chat', 'at once');
+      await listsIn(p, VERSIONS.length + 2);
+      assert.equal(await held(), 'favorites: tiny-chat');
+      await press('ArrowDown', 'favorites: Opus 5.5');
+      await press('ArrowRight', 'favorites: Remove Opus 5.5 from Favorites');
+      await press('ArrowRight', 'favorites: Remove Opus 5.5 from Favorites');
+      await press('ArrowLeft', 'favorites: Opus 5.5');
+      await press('ArrowLeft', 'favorites: Opus 5.5');
+      await press('ArrowUp', 'favorites: tiny-chat');
+      await press('ArrowRight', 'favorites: Remove tiny-chat from Favorites');
+      await press('ArrowDown', 'favorites: Opus 5.5'); // on from the star's row
+      await press('ArrowRight', 'favorites: Remove Opus 5.5 from Favorites');
+      await press('ArrowUp', 'favorites: tiny-chat');
+      await press('ArrowDown', 'favorites: Opus 5.5');
+      await press('ArrowDown', `claude-code: ${own}`);
+      await press('ArrowRight', `claude-code: Add ${own} to Favorites`);
+      await press('Enter', `claude-code: Remove ${own} from Favorites`);
+      await waitUntil('added', async () => (await savedFavorites(userData)).length === 3);
+      await press('Space', `claude-code: Add ${own} to Favorites`);
+      await press('Enter', `claude-code: Remove ${own} from Favorites`);
+      assert.deepEqual((await favoritesShown(p)).length, 3);
+      await press('ArrowLeft', `claude-code: ${own}`);
+      await press('ArrowUp', `favorites: ${own}`);
+      await press('ArrowUp', 'favorites: Opus 5.5');
+      await press('ArrowUp', 'favorites: tiny-chat');
+      // taken out in Favorites: to the row now in its place, else the next one, else the menu's first
+      await press('ArrowRight', 'favorites: Remove tiny-chat from Favorites');
+      await press('Enter', 'favorites: Opus 5.5');
+      await press('ArrowDown', `favorites: ${own}`);
+      await press('ArrowRight', `favorites: Remove ${own} from Favorites`);
+      await press('Enter', `claude-code: ${own}`);
+      await press('ArrowUp', 'favorites: Opus 5.5');
+      await press('ArrowRight', 'favorites: Remove Opus 5.5 from Favorites');
+      await press('Space', `claude-code: ${own}`);
+      assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0);
+      await waitUntil('none saved', async () => (await savedFavorites(userData)).length === 0);
+      assert.equal(await p.getByTestId('ai-model').textContent(), 'tiny-chat▾', 'no model was chosen');
+      await p.keyboard.press('Escape');
+      assert.equal(await focused(a), 'ai-model');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('signed out of Claude Code, its favorite is dim and says why, and the keyboard can take it out: it goes on to the menu’s first row', async () => {
+    const { a, userData } = await withProject('favorites-signed-out', { backend: 'openai', model: 'tiny-chat', favorites: [OPUS] }, { FAKE_CLAUDE_AUTH: 'out' }, { aiBar: true });
+    try {
+      const p = a.page;
+      await p.getByTestId('ai-model').focus();
+      await p.keyboard.press('Enter');
+      const note = p.getByTestId('ai-menu-claude-code').locator('.ai-menu-note');
+      await waitUntil('the menu says why', async () => (await note.count()) === 1 && /signed out/.test((await note.textContent())!), 15_000);
+      await waitUntil('the server’s models', async () => (await p.getByTestId('ai-menu-openai').getByTestId('ai-menu-model').count()) === 2, 15_000);
+      assert.deepEqual(await favoritesShown(p), [`Opus 5.5 | Claude Code (dim: ${(await note.textContent())!})`]);
+      const held = (): Promise<string> => p.evaluate(() => (document.activeElement as HTMLElement).getAttribute('aria-label') ?? document.activeElement!.textContent ?? '');
+      await p.keyboard.press('Home');
+      assert.match(await held(), /^Opus 5\.5/, 'a dim favorite is reached, for its star');
+      await p.keyboard.press('ArrowRight');
+      assert.equal(await held(), 'Remove Opus 5.5 from Favorites');
+      await p.keyboard.press('Enter');
+      assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0);
+      await waitUntil('taken out', async () => (await savedFavorites(userData)).length === 0);
+      await sleep(300); // what main says of it has come
+      assert.equal(await held(), 'Copy Command');
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('the row under the pointer stays where it is when a star is clicked in a long, scrolled menu', async () => {
+    const usual = server.models;
+    const model = (i: number): string => `local-model-${String(i).padStart(2, '0')}`;
+    server.models = Array.from({ length: 30 }, (_, i) => ({ id: model(i + 1), loaded: false }));
+    const { a } = await withProject('favorites-long', { backend: 'openai', model: model(1) }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      const popover = p.getByTestId('ai-side-bar').getByTestId('popover');
+      const scrolled = (): Promise<number> => popover.evaluate((el) => el.scrollTop);
+      const faults: string[] = [];
+      /** A click on the star where it is now; its row is to be there still. */
+      const click = async (backend: 'openai' | 'claude-code', id: string, what: string): Promise<void> => {
+        const before = (await rowOf(p, backend, id).boundingBox())!;
+        const at = (await starOf(p, backend, id).boundingBox())!;
+        await p.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+        await sleep(200); // the popover is placed again at the next frame
+        const after = (await rowOf(p, backend, id).boundingBox())!;
+        if (Math.abs(after.y - before.y) > 1 || Math.abs(after.x - before.x) > 1) faults.push(`${what}: from ${before.x},${before.y} to ${after.x},${after.y}`);
+      };
+      for (const keyboard of [false, true]) {
+        if (keyboard) {
+          await p.getByTestId('ai-model').focus();
+          await p.keyboard.press('Enter');
+        } else await p.getByTestId('ai-model').click();
+        await listsIn(p, VERSIONS.length + 30);
+        await rowOf(p, 'openai', model(15)).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        assert.ok((await scrolled()) > 100, 'the menu is scrolled');
+        const where = keyboard ? 'opened with the keyboard' : 'opened with the mouse';
+        const from = await scrolled();
+        await click('openai', model(15), `${where}, the first favorite`);
+        assert.ok((await scrolled()) > from + 30, `the group came above: ${from} to ${await scrolled()}`);
+        await click('openai', model(16), `${where}, a second one`);
+        await click('openai', model(15), `${where}, the first one out`);
+        await click('openai', model(16), `${where}, the group gone`);
+        assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0);
+        // and in the group between
+        await rowOf(p, 'claude-code', 'claude-sonnet-5-5').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+        await click('claude-code', 'claude-sonnet-5-5', `${where}, Claude Code’s`);
+        await click('claude-code', 'claude-sonnet-5-5', `${where}, Claude Code’s out`);
+        await input(a).press('Escape');
+        await waitUntil('the menu closed', async () => (await p.getByTestId('ai-menu').count()) === 0);
+      }
+      assert.deepEqual(faults, []);
+    } finally {
+      server.models = usual;
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('with the keyboard on a row far down, a star clicked among the favorites does not drag the menu to that row', async () => {
+    const usual = server.models;
+    const model = (i: number): string => `local-model-${String(i).padStart(2, '0')}`;
+    server.models = Array.from({ length: 30 }, (_, i) => ({ id: model(i + 1), loaded: false }));
+    const { a } = await withProject('favorites-far', { backend: 'openai', model: model(30), favorites: [serverFavorite(model(2)), serverFavorite(model(3))] }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      const popover = p.getByTestId('ai-side-bar').getByTestId('popover');
+      await p.getByTestId('ai-model').focus();
+      await p.keyboard.press('Enter');
+      await listsIn(p, VERSIONS.length + 30);
+      assert.ok((await popover.evaluate((el) => el.scrollTop)) > 100, 'the menu has gone to the model in use');
+      await popover.evaluate((el) => void (el.scrollTop = 0));
+      const at = (await favoriteStar(p, model(2)).boundingBox())!;
+      await p.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      await sleep(200);
+      assert.deepEqual(await favoritesShown(p), [`${model(3)} | On this Mac`]);
+      assert.equal(await popover.evaluate((el) => el.scrollTop), 0);
+    } finally {
+      server.models = usual;
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('where the menu opens above its button, the Favorites rows stay as the lists come in', async () => {
+    const panelPlaces = { ai: 'right-bottom', outline: 'right-top' };
+    const { a } = await withProject('favorites-low', { backend: 'openai', model: 'tiny-chat', favorites: [OPUS, serverFavorite('tiny-chat')] }, { FAKE_CLAUDE_MODELS: 'slow:2500' }, { aiBar: true, panelPlaces });
+    try {
+      const p = a.page;
+      await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1400, 850));
+      await waitUntil('the window', () => p.evaluate(() => innerWidth === 1400 && innerHeight === 850));
+      await sleep(300);
+      const button = p.getByTestId('ai-model');
+      await button.click();
+      await sleep(300);
+      const before = await favoritePlaces(p);
+      assert.equal(await p.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').textContent(), 'Looking…');
+      await listsIn(p, VERSIONS.length + 2);
+      await sleep(200);
+      assert.deepEqual(await favoritePlaces(p), before);
+      const menu = (await p.getByTestId('ai-side-bar').getByTestId('popover').boundingBox())!;
+      const at = (await button.boundingBox())!;
+      assert.ok(menu.y >= 0 && menu.y + menu.height <= at.y, `above its button: ${menu.y} to ${menu.y + menu.height}, the button at ${at.y}`);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('two windows show the same favorites, also in a menu that is open', async () => {
+    const { a, userData } = await withProject('favorites-windows', { backend: 'openai', model: 'tiny-chat' }, {}, { aiBar: true });
+    try {
+      const other = path.join(tmp, 'favorites-windows', 'other');
+      await mkdir(other, { recursive: true });
+      await writeFile(path.join(other, 'main.tex'), MAIN);
+      await a.path('open-folder', other);
+      await a.clickMenu('open-folder');
+      await waitUntil('the second window', () => a.app.windows().length === 2);
+      const first = a.page;
+      const second = a.app.windows().find((w) => w !== first)!;
+      await second.getByTestId('ai-side-bar').waitFor({ timeout: 60_000 });
+      for (const p of [first, second]) {
+        await p.getByTestId('ai-model').click();
+        await listsIn(p, VERSIONS.length + 2);
+      }
+      const both = async (expected: string[]): Promise<void> => {
+        for (const p of [first, second]) await waitUntil(`${expected.join(', ')} in both`, async () => (await favoritesShown(p)).join() === expected.join(), 10_000);
+      };
+      await starOf(second, 'openai', 'big-chat').click();
+      await both(['big-chat | On this Mac']);
+      assert.equal(await starOf(first, 'openai', 'big-chat').getAttribute('aria-checked'), 'true');
+      await starOf(first, 'claude-code', 'claude-opus-5-5').click();
+      await both(['big-chat | On this Mac', 'Opus 5.5 | Claude Code']);
+      await favoriteStar(second, 'big-chat').click();
+      await both(['Opus 5.5 | Claude Code']);
+      assert.equal(await starOf(first, 'openai', 'big-chat').getAttribute('aria-checked'), 'false');
+      await waitUntil('saved', async () => JSON.stringify(await savedFavorites(userData)) === JSON.stringify([OPUS]));
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('stars clicked faster than main answers lose none', async () => {
+    const { a, userData } = await withProject('favorites-fast', { backend: 'openai', model: 'tiny-chat' }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      // main takes its time with each change of the settings, as on a busy Mac
+      await a.app.evaluate(({ ipcMain }) => {
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...x: unknown[]) => unknown> })._invokeHandlers;
+        const set = handlers.get('settings:set')!;
+        handlers.set('settings:set', async (...args) => {
+          await new Promise((r) => setTimeout(r, 600));
+          return set(...args);
+        });
+      });
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 2);
+      await starOf(p, 'openai', 'tiny-chat').click();
+      await sleep(300);
+      await starOf(p, 'openai', 'big-chat').click();
+      // what main says of the first click is here, of the second not yet
+      await sleep(450);
+      await starOf(p, 'claude-code', 'claude-opus-5-5').click();
+      await sleep(1500);
+      assert.deepEqual(await savedFavorites(userData), [serverFavorite('tiny-chat'), serverFavorite('big-chat'), OPUS]);
+      assert.deepEqual(await favoritesShown(p), ['✓ | tiny-chat | On this Mac | loaded', 'big-chat | On this Mac', 'Opus 5.5 | Claude Code']);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+});
+
 // The menu as it looks, with Claude Code answering: TEXFORGE_AI_PICTURES with the themes' files.
 describe('pictures of Claude Code’s versions', { skip: PICTURES === '' || THEMES.length === 0 }, () => {
   const looks = [{ name: 'light', file: '' }, ...THEMES.map((file) => ({ name: path.basename(file).replace(/(\.theme[^.]*)?\.(vsix|json)$|-color-theme\.json$/, ''), file }))];
@@ -1663,6 +2121,52 @@ describe('pictures of Claude Code’s versions', { skip: PICTURES === '' || THEM
           await a.page.mouse.move(2, 2);
           await sleep(300);
           await writeFile(path.join(out, `${look.name}-${picture}-effort.png`), await a.page.screenshot({ scale: 'device', animations: 'disabled' }));
+        } finally {
+          await a.close().catch(() => undefined);
+        }
+      }
+    });
+});
+
+// The menu with three favorites at the side bar's widths 260 and 552: TEXFORGE_AI_PICTURES with
+// the themes' files.
+describe('pictures of the favorite models', { skip: PICTURES === '' || THEMES.length === 0 }, () => {
+  const looks = [{ name: 'light', file: '' }, ...THEMES.map((file) => ({ name: path.basename(file).replace(/(\.theme[^.]*)?\.(vsix|json)$|-color-theme\.json$/, ''), file }))];
+  const MODELS = ['Qwen3.5-35B-A3B-4bit', 'Qwen3-Coder-Next-80B-A3B-Instruct-4bit', 'gemma-4-26b-a4b-it-4bit', 'gemma-4-12b-it-4bit', 'Llama-4-Scout-17B-16E-Instruct-4bit', 'EXAONE-4.0-32B-4bit', 'gpt-oss-20b-MXFP4-Q8', 'Devstral-Small-2-24B-4bit', 'GLM-4.7-Flash-4bit', 'Mistral-Small-4-24B-4bit'];
+  const favorites = [OWN_CHOICE, claudeFavorite('claude-fable-5-2', 'Fable 5.2'), serverFavorite(MODELS[1]!)];
+  const usual = server.models;
+  after(() => void (server.models = usual));
+
+  for (const look of looks)
+    test(look.name, { timeout: 600_000 }, async () => {
+      const out = path.resolve(PICTURES);
+      await mkdir(out, { recursive: true });
+      for (const aiBarWidth of [260, 552]) {
+        server.models = MODELS.map((id, i) => ({ id, loaded: i === 1 }));
+        const { a, userData } = await withProject(`favorite-pictures-${look.name}-${aiBarWidth}`, { backend: 'openai', model: MODELS[1]!, favorites }, {}, { aiBar: true, aiBarWidth }, ['--force-device-scale-factor=2']);
+        try {
+          const p = a.page;
+          await p.emulateMedia({ colorScheme: null });
+          await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 900));
+          await settledAfter(a, -1);
+          if (look.file) await installTheme(a, userData, look.file);
+          const shoot = async (name: string): Promise<void> => {
+            await sleep(500);
+            await writeFile(path.join(out, `favorites-${look.name}-${aiBarWidth}${name}.png`), await p.screenshot({ scale: 'device', animations: 'disabled' }));
+          };
+          await p.getByTestId('ai-model').click();
+          await listsIn(p, VERSIONS.length + MODELS.length);
+          await p.mouse.move(2, 2);
+          await shoot('');
+          // the pointer on a row that is no favorite
+          await rowOf(p, 'claude-code', 'claude-sonnet-5-5').hover();
+          await shoot('-pointed');
+          // one that is not in the list any more, and the keyboard on a star
+          await p.evaluate((list) => (window as unknown as { texforge: { settings: { set(patch: unknown): Promise<unknown> } } }).texforge.settings.set({ ai: { favorites: list } }).then(() => undefined), [favorites[0], serverFavorite('removed-model-7b-4bit'), favorites[2]]);
+          await waitUntil('the list', async () => (await favoritesShown(p)).some((row) => row.includes('removed-model')));
+          await p.mouse.move(2, 2);
+          await starOf(p, 'claude-code', 'claude-fable-5-1').focus();
+          await shoot('-dim');
         } finally {
           await a.close().catch(() => undefined);
         }

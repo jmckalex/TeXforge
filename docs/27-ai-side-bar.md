@@ -31,6 +31,8 @@ What holds it together:
 | `app/src/main/ai/service.ts` | Main's side: IPC with sender checks, one answer per window, tool calls to the window and back, the words of each conversation, the model server's session, quitting |
 | `app/src/main/ai/backend.ts` | `AiBackend`, what both kinds of model are to the service |
 | `app/src/main/ai/openai.ts`, `sse.ts` | OpenAI-compatible servers |
+| `app/src/main/ai/anthropic.ts` | Claude at an endpoint (§4a) |
+| `app/src/main/ai/endpoint.ts`, `app/src/shared/ai-tool-set.ts` | What the two clients of an endpoint share (limits, errors, tool calls, pictures); a tool and its answer |
 | `app/src/main/ai/claude-code.ts`, `claude-stream.ts`, `live-mcp.ts` | Claude Code, its output, and its tools' socket |
 | `app/src/main/ai/claude-models.ts`, `app/src/shared/ai-effort.ts` | The versions of Claude Code's models: what is read from the program's list, and the rows made of it; the levels of effort |
 | `app/src/main/ai/prompt.ts` | What the model is told, and the words of a conversation for a model that has not heard it (`Transcript`) |
@@ -273,6 +275,29 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   composition has ended, at most 5 seconds, and is then refused: "The user is typing there, so try
   again."
 
+A tool answers in words and pictures (`AiToolAnswer`, `shared/ai-tool-set.ts`); the five tools
+answer in words. The two clients that speak to an endpoint (§4, §4a) get the tools with each turn
+(`AiTurn.tools`, none while the AI may not work in the project), name them to the model and check
+every call against the tool's schema. A picture from a tool goes like this:
+
+- Claude's API takes it in the tool's result. OpenAI's takes only words there, so the result says
+  that the picture follows, and one message of the user, after all the results of that round, holds
+  the pictures as data URLs, each named by its tool.
+- A picture of more than 5 MB as base64, or of a kind other than PNG, JPEG, GIF and WebP, is not
+  sent; the model reads why in its place.
+- A model that reads no pictures gets, in a picture's place, "A picture was here, but this model
+  cannot see pictures: use the tools that answer in words.", and the user gets one note in a
+  conversation (`onNote`, which nothing shows yet): "This model does not read pictures, so it works
+  without them." This is known beforehand where the server says so (Claude's list of models;
+  oMLX's type `llm`, and with oMLX on the list is asked before a model's first picture if it has
+  not been). Else it is found out: a request with a new picture that the server refuses
+  (400, 415, 422, or words about pictures; not for the length of the conversation) is made again
+  without the newest ones. If that goes through and no picture is left in it, the model at that
+  address gets none as long as TeXforge runs.
+- In the history a picture counts as 6,000 characters. It stays for the turn in which it came; when
+  the next message comes, a sentence takes its place: "A picture was here; it is not kept. Call the
+  tool again to see it."
+
 ## 4. OpenAI-compatible servers
 
 - **The address** (`address.ts`): `https` anywhere; `http` only to this Mac, private networks,
@@ -290,7 +315,8 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   Each request has an abort signal of its own, aborted when TeXforge is done with it, because
   `net.fetch` ends a request only through its signal.
 - **The protocol:** `GET /models` (5 seconds), with oMLX's `/models/status` for the loaded ones
-  and the kind of each; `POST /chat/completions`, streamed, `max_tokens` 16,384. The calls of a
+  and the kind of each (an `llm` reads no pictures, §3); `POST /chat/completions`, streamed,
+  `max_tokens` 16,384. The calls of a
   reply are run and the model asked again, at most 25 rounds. A piece of a call with another ID
   than the call of its number begins a new call, because some servers number every call 0.
   `maxLength` is left out of the schemas sent, because llama.cpp makes a grammar of a long one and
@@ -309,6 +335,49 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   takes the blocks out of the earlier messages too; while the switch stays on, the history is sent as
   before, so that the server can reuse what it has read.
 - A server's own error words are shown (300 characters at most) with the key taken out.
+
+## 4a. Claude at an endpoint
+
+`anthropic.ts` speaks Anthropic's Messages API, at Anthropic's own address
+(`https://api.anthropic.com`, used while the address is empty) or at a gateway's. Nothing in the
+window chooses it yet. It keeps the promises of the client above: nothing is sent before a message
+or a check, no message to the user holds the key, redirects are refused, one answer runs at a time,
+Stop ends the request at once and leaves a history that is still valid, and the limits are the
+same. What the two share is in `endpoint.ts`.
+
+- **The address** is checked as any server's is (`address.ts`), and may end in `/v1` or
+  `/v1/messages`. Requests carry `x-api-key` and `anthropic-version: 2026-10-21`; to any address
+  but Anthropic's the key goes in `Authorization: Bearer` too, because gateways ask for it there.
+  Anthropic's own needs a key.
+- **The models** are those of `GET /v1/models`, in its order and with its names, over as many pages
+  as it has, up to 200. Its capabilities say which levels of effort a model takes and whether it
+  reads pictures. A server without the list (404) is ready only if a model is named. A name that
+  the list does not have, such as an alias, is asked for by itself (`/v1/models/{id}`) before its
+  first message.
+- **A request** is `POST /v1/messages`, streamed. `max_tokens` is what the list says the model can
+  write, but at most 64,000, and 16,384 where nothing is known. Thinking is adaptive where the model
+  takes that, else it gets a budget (4,096 tokens, or half of `max_tokens` if that is less, and no
+  budget under 1,024), else none; the user sees only that it thinks. Effort goes as
+  `output_config.effort`, only when a level is chosen; a level the model does not take becomes the
+  next lower one it takes.
+- **Prompt caching**, because each token is paid for: the system prompt has a mark, which takes in
+  the tools before it, and so have the message that began the turn before and the last message. A
+  further round of tools then reads what came before from the cache.
+- **Thinking blocks** go back unchanged with the results of their tools, because the server checks
+  their signature against all that came before them. When a turn is over its thinking is taken
+  out, as later turns change what it was signed over (pictures, the style's rules, the history's
+  beginning). While a turn that has thought is running, the history is not cut.
+- **Stop reasons:** a reply that stopped for `tool_use` has its calls run (a call of a reply that
+  stopped for anything else is not run). `max_tokens`, `model_context_window_exceeded` and
+  `server_timeout` end the answer at its limit; a `pause_turn` reply goes back as it is. After a
+  `refusal` the whole turn leaves the history, as Anthropic's documentation has it: "Claude
+  declined to answer this, so the message was left out of what it remembers."
+  `schema_enforcement_failed` runs nothing: "The model's tool call did not fit the tool, so nothing
+  was run." Any other reason ends the answer.
+- **Errors** are one sentence. A request refused as overloaded or for its rate, before anything of
+  the answer has come, is tried again twice, after the time the server names (at most 30 seconds),
+  else after 1 and then 4 seconds; Stop ends that wait. A spending limit and `x-should-retry: false`
+  are not tried again.
 
 ## 5. Claude Code
 
@@ -481,6 +550,28 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
   room, no higher than that room, so that it scrolls. The toolbar's popovers are placed once, as
   before.
+- **Favorites** (`shared/ai-favorites.ts`, `ai.favorites`). Every model's row in the menu has a star
+  at its right end, an item of its own (a `menuitemcheckbox`, "Add Opus 5.5 to Favorites" or
+  "Remove …"), and the favorite models stand in a group of their own, "Favorites", at the top of the
+  menu, in the order they were added; without one there is no group. A click on a star changes the
+  list and nothing else: no model is chosen and the menu stays open. A row there shows the name its
+  own group shows and where it runs ("Claude Code", or the server's place), and choosing it does
+  what choosing that row does (`favoriteRows` in `renderer/ai/conversation.ts`).
+  - The group is there as soon as the menu opens, with the names saved with the favorites, and
+    its rows do not move as the lists come in: where the menu opens above its button and grows
+    upward, it takes its whole height at once (`keepTop`), so that with few models there is room
+    left under them.
+  - A favorite whose kind is not ready, or whose list is without it, stays, dim, and says why in
+    its title; choosing it does nothing, and its star takes it out.
+  - Claude Code's own choice is saved without a version, another model by its full name once the
+    program has listed it, and found by any name the program has for it (a row's `names`): the row
+    of the model in use may have the short one (`opus`).
+  - A star clicked in a group below leaves its row where it is: the menu scrolls by as much as the
+    group above has grown or shrunk, as far as it can. All stars lie in one column, so where it
+    cannot, a second click meets a star, never a model.
+  - With the keyboard, Up and Down go from row to row, Right goes to a row's star and Left back,
+    and Return and Space on a star do what a click does. Opened with the keyboard, the menu stands
+    on the model in use, in Favorites if it is there. The effort is no part of a favorite.
 - Return sends, Shift-Return starts a line, Escape closes the menu, else stops a running answer,
   else goes to the editor. A menu opened with the mouse, as the toolbar's, leaves the keyboard
   where it was: Escape closes it while that is in the bar.
@@ -501,15 +592,21 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
 ## 8. Settings and keys
 
 `ai` in `settings.json`: `backend` (`openai`, `claude-code`), `omlx`, `address`, `model`,
-`claudeModel`, `claudeEffort`, `claudePath`. A window's settings patch can change `backend`,
-`model`, `claudeModel` and `claudeEffort` only; where the text goes and which program runs change in
-the Settings window (its
+`claudeModel`, `claudeEffort`, `claudePath`, `favorites`. A window's settings patch can change
+`backend`, `model`, `claudeModel`, `claudeEffort` and `favorites` only; where the text goes and
+which program runs change in the Settings window (its
 **AI Side Bar** part) or in the file. A window is given `where` in place of the address. Keys are in
 `ai-keys.json` beside `settings.json` (mode 0600), encrypted with Electron's `safeStorage` (on a
 Mac with a secret in the Keychain, which macOS may ask about), per server; they never go to a
 window or a log. On Linux without a keyring (safeStorage's `basic_text`, a password every copy of
 Chromium knows) no key is saved. Headless, the store stays in memory, so that no test touches the
 Keychain.
+
+`favorites` is a list of `{backend, model, label}`, at most 50 and empty at first: `model` as the
+kind takes it ('' for Claude Code's own choice), `label` the name shown until the list is there. It
+is checked entry by entry (`readFavorites`): a wrong one, or a second one for the same model, is
+left out and reported, the others are kept. It is changed as a whole, and a window shows its own
+list until main has answered its last write of it, so that stars clicked quickly lose none.
 
 In the Settings window, text still being typed in Address, Model or Program's path is taken when the
 window closes or TeXforge quits (a quit waits, at most 2 seconds, until `settings.json` is written:
@@ -518,9 +615,10 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
 
 ## 9. Tests
 
-- Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-sse`, `ai-claude` (with the stand-in
+- Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-anthropic` (against a stand-in server
+  whose events are the documentation's), `ai-sse`, `ai-claude` (with the stand-in
   program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-claude-models`,
-  `ai-live-mcp`, `ai-tools`,
+  `ai-favorites`, `ai-live-mcp`, `ai-tools`,
   `ai-changes`, `ai-places`, `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
   `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and
   `settings-form`; `packages/editor/test/ai-edit.test.ts`.
@@ -529,10 +627,13 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
   `claude` is never started. It covers among other things ⌘Z pressed in the bar, an edit that comes
   while a Korean syllable is being composed, words typed over the selection while the model works, a
   server's redirect, and text still being typed in Settings when its window closes or TeXforge
-  quits. With `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and with
+  quits; and of the favorites, the stars and the group, a new start, a server that has stopped, the
+  keyboard, a long menu under the pointer, a menu above its button and two windows. With
+  `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and with
   `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too;
   `TEXFORGE_AI_PICTURES_THEMES=<theme files>` takes the same scenes without a theme and in each of
-  them, and lists what the computed colours say cannot be read well.
+  them, lists what the computed colours say cannot be read well, and takes the model menu with
+  favorites at the side bar's widths 260 and 552.
 - `npm run smoke:packaged-ai -w @texforge/app`, after `npm run package`: the same ground in the
   packaged app (`packaging/test/packaged-ai.e2e.ts`): a theme from its file
   (`TEXFORGE_PACKAGED_THEME=<.vsix>`), an edit and ⌘Z, the stand-in program and nc as LaunchServices
@@ -543,5 +644,7 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
 
 Whether a model keeps to the system prompt and the APA 7th rules, how well a local model quotes
 `old_text`, how oMLX and Claude Code behave beyond what the stand-ins copy (2.1.308 for Claude
-Code; the list of models as 2.1.308 and 2.1.310 give it), and whether `--restricted` works with a
+Code; the list of models as 2.1.308 and 2.1.310 give it), how Claude's API and gateways answer
+beyond what the stand-in server copies from the documentation of December 2026, and whether
+`--restricted` works with a
 plan sign-in.

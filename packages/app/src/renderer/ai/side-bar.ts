@@ -1,16 +1,18 @@
 /**
  * The AI side bar, on the right of the window (docs/27-ai-side-bar.md): the model's button and its
- * menu, New Conversation, the conversation, the APA 7th switch and the input. What it shows and
- * what a key does are decided in conversation.ts; here it is drawn, and clicks and keys are passed
- * on. What a model writes is untrusted: it goes into text nodes only (markdown.ts reads it, and
- * makes no HTML and no links).
+ * menu, with the favorite models on top and a star on every model, New Conversation, the
+ * conversation, the APA 7th switch and the input. What it shows and what a key does are decided in
+ * conversation.ts; here it is drawn, and clicks and keys are passed on. What a model writes is
+ * untrusted: it goes into text nodes only (markdown.ts reads it, and makes no HTML and no links).
  */
 
 import type { AiApi, AiBackendId, AiContext, AiEvent, AiModel, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import type { AiEffort } from '../../shared/ai-effort.ts';
+import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
-import { atEnd, BACKENDS, Conversation, effortButton, effortRows, emptyText, endNote, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Choice, type Exchange, type MenuGroup, type ToolPart } from './conversation.ts';
+import { icon } from '../toolbar-icons.ts';
+import { atEnd, BACKENDS, Conversation, effortButton, effortRows, emptyText, endNote, favoriteRows, favoritesOf, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toggleRow, toolLine, type Choice, type Exchange, type FavoriteRow, type MenuGroup, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
@@ -31,6 +33,11 @@ export interface AiSideBarDeps {
   /** Claude Code's rows as they are named now (main works them out): the menu shows these. */
   claudeModels(): readonly AiModel[];
   choose(c: { backend: AiBackendId; model: string }): void;
+  /** The favorite models, in the order they were added (shared/ai-favorites.ts). */
+  favorites(): readonly AiFavorite[];
+  setFavorites(favorites: AiFavorite[]): void;
+  /** Where the model server's text goes, as its group says it; '' while none is set up. */
+  serverPlace(): string;
   /** Claude Code's effort; '': the model's own. */
   chooseEffort(effort: AiEffort | ''): void;
   apa7(): boolean;
@@ -100,6 +107,43 @@ function fillModelRow(row: HTMLElement, m: MenuGroup['models'][number]): void {
   if (m.loaded) row.append(h('span', { class: 'ai-menu-loaded' }, 'loaded'));
   if (m.current) row.setAttribute('aria-current', 'true');
   else row.removeAttribute('aria-current');
+}
+
+/**
+ * The star beside a model's row: an item of the menu of its own (popover.ts: Right goes to it, Left
+ * back). Its tooltip is on the mark inside: on the item itself VoiceOver would say the name twice.
+ */
+function star(run: () => void): HTMLElement {
+  const el = menuRow('ai-menu-star', run, h('span', { class: 'ai-menu-mark', 'aria-hidden': 'true' }, icon('star', 14)));
+  el.className = 'ai-menu-star';
+  el.setAttribute('role', 'menuitemcheckbox');
+  el.dataset['beside'] = '';
+  return el;
+}
+
+function fillStar(el: Element, model: string, on: boolean): void {
+  const name = on ? `Remove ${model} from Favorites` : `Add ${model} to Favorites`;
+  el.setAttribute('aria-checked', String(on));
+  el.setAttribute('aria-label', name);
+  (el.firstElementChild as HTMLElement).title = name;
+}
+
+/** A row and its star, side by side; the line itself is nothing to VoiceOver. */
+const menuLine = (row: HTMLElement, beside: HTMLElement): HTMLElement => h('div', { class: 'ai-menu-line', role: 'none' }, row, beside);
+
+/** What a favorite's line shows now: its row, dim where it cannot be chosen, and its filled star. */
+function fillFavorite(line: HTMLElement, f: FavoriteRow): void {
+  const row = line.firstElementChild as HTMLElement;
+  fillModelRow(row, f);
+  row.children[2]!.textContent = f.where;
+  if (f.why === null) {
+    row.removeAttribute('aria-disabled');
+    row.removeAttribute('title');
+  } else {
+    row.setAttribute('aria-disabled', 'true');
+    row.title = f.why;
+  }
+  fillStar(line.lastElementChild!, f.label, true);
 }
 
 const inlineNodes = (nodes: Inline[]): Array<Node | string> =>
@@ -185,8 +229,10 @@ export class AiSideBar {
   #follow = true;
   /** The transcript's size when the observer last saw it. */
   #size = '';
-  /** The model menu, while it is open. */
-  #menu: { element: HTMLElement; groups: Map<AiBackendId, HTMLElement> } | null = null;
+  /** The model menu, while it is open; `favorites` is in it only while there is a favorite. */
+  #menu: { element: HTMLElement; favorites: HTMLElement; groups: Map<AiBackendId, HTMLElement> } | null = null;
+  /** What each model's row shows, for its star. */
+  readonly #shownIn = new WeakMap<HTMLElement, MenuGroup['models'][number]>();
   /** The effort menu, while it is open. */
   #efforts: HTMLElement | null = null;
 
@@ -198,7 +244,10 @@ export class AiSideBar {
       finished: (words) => this.#announce(words),
       limited: () => this.#drawLimit(),
     });
-    this.#models = new ModelMenu(deps.ai, (backend) => this.#drawGroup(backend));
+    this.#models = new ModelMenu(deps.ai, (backend) => {
+      this.#drawFavorites();
+      this.#drawGroup(backend);
+    });
 
     this.#modelButton = button(
       { class: 'ai-button ai-model', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-testid': 'ai-model', onclick: (e) => this.#openMenu((e as MouseEvent).detail === 0) },
@@ -277,6 +326,7 @@ export class AiSideBar {
     this.#apa7.setAttribute('aria-checked', String(this.#deps.apa7()));
     this.#emptyText.textContent = emptyText(hasModel(choice));
     this.#emptySettings.hidden = hasModel(choice);
+    this.#drawFavorites();
     for (const backend of BACKENDS) this.#drawGroup(backend);
   }
 
@@ -391,6 +441,7 @@ export class AiSideBar {
   #openMenu(keyboard: boolean): void {
     if (this.#popover.anchor === this.#modelButton) return this.#popover.close(true);
     const groups = new Map(BACKENDS.map((backend) => [backend, h('div', { class: 'ai-menu-group', role: 'group', 'data-testid': `ai-menu-${backend}` })]));
+    const favorites = h('div', { class: 'ai-menu-group', role: 'group', 'aria-label': 'Favorites', 'data-testid': 'ai-menu-favorites' }, h('div', { class: 'ai-menu-title', 'aria-hidden': 'true' }, h('span', {}, 'Favorites')));
     const settings = menuRow('ai-menu-settings', () => {
       this.#popover.close(false);
       this.#deps.openSettings();
@@ -400,18 +451,86 @@ export class AiSideBar {
     element.addEventListener('keydown', (e) => {
       if (e.key === 'Tab') this.#popover.close(true);
     });
+    this.#menu = { element, favorites, groups };
+    // the favorites are there at once, from what is saved, and do not move as the lists come in
+    this.#drawFavorites();
     this.#popover.open(this.#modelButton, element, {
       label: 'Models',
       keyboard,
+      keepTop: this.#deps.favorites().length > 0,
       onClose: () => {
         this.#menu = null;
         this.#models.close();
       },
     });
-    this.#menu = { element, groups };
-    // the menu holds the keyboard until there is a model to stand on
-    if (keyboard) element.focus();
+    if (keyboard) {
+      // on the model in use, if that is a favorite (with none chosen, the menu's first); else the
+      // menu holds the keyboard until there is a model to stand on
+      const rows = [...favorites.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      (rows.find((row) => row.hasAttribute('aria-current')) ?? (hasModel(this.#deps.choice()) ? undefined : rows[0]) ?? element).focus();
+    }
     this.#models.open();
+  }
+
+  /**
+   * The Favorites group at the top of the open menu; without a favorite there is none. A line stays
+   * while its favorite does, so that the keyboard stays on its row or star; where that one went, it
+   * goes to the row now in its place, else to the next one, else to the menu's first.
+   */
+  #drawFavorites(): void {
+    if (!this.#menu) return;
+    const { element, favorites: group } = this.#menu;
+    const rows = favoriteRows(this.#deps.favorites(), (backend) => this.#models.state(backend), this.#deps.choice(), this.#deps.claudeModels(), this.#deps.serverPlace());
+    const keys = rows.map(({ favorite }) => JSON.stringify([favorite.backend, favorite.model]));
+    const lines = [...group.querySelectorAll<HTMLElement>('.ai-menu-line')];
+    const held = lines.findIndex((line) => line.contains(document.activeElement));
+    // (first those that have gone, so that no line is moved, which would take the keyboard off it)
+    for (const line of lines) if (!keys.includes(line.dataset['key']!)) line.remove();
+    rows.forEach((f, i) => {
+      const line = lines.find((l) => l.dataset['key'] === keys[i]) ?? this.#favoriteLine(f.favorite, keys[i]!);
+      fillFavorite(line, f);
+      // (after the group's title)
+      if (group.children[i + 1] !== line) group.insertBefore(line, group.children[i + 1] ?? null);
+    });
+    if (rows.length === 0) group.remove();
+    else if (group.parentElement !== element) element.prepend(group);
+    // (the favorites' rows are the menu's first)
+    const items = element.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    if (held >= 0 && !lines[held]!.contains(document.activeElement)) (items[held] ?? items[0])?.focus();
+    // opened with the keyboard, it still waits for the model in use
+    else if (document.activeElement === element) group.querySelector<HTMLElement>('[aria-current]')?.focus();
+  }
+
+  /** A favorite's row, with where it runs, and its star. */
+  #favoriteLine(favorite: AiFavorite, key: string): HTMLElement {
+    const row: HTMLElement = menuRow(
+      'ai-menu-favorite',
+      () => {
+        if (row.getAttribute('aria-disabled') !== 'true') this.#choose(favorite.backend, row.dataset['model'] ?? '');
+      },
+      h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }),
+      h('span', { class: 'ai-menu-label' }),
+      h('span', { class: 'ai-menu-runs' }),
+    );
+    const beside: HTMLElement = star(() => this.#setFavorites(toggleFavorite(this.#deps.favorites(), favorite), beside));
+    const line = menuLine(row, beside);
+    line.dataset['key'] = key;
+    return line;
+  }
+
+  /**
+   * A click on a star: the favorites change, no model is chosen and the menu stays open. In a group
+   * below Favorites the row stays under the pointer: the menu scrolls by as much as the group above
+   * has grown or shrunk, as far as it can.
+   */
+  #setFavorites(favorites: AiFavorite[], beside: HTMLElement): void {
+    const line = beside.parentElement!;
+    const below = !this.#menu?.favorites.contains(line);
+    const was = line.getBoundingClientRect().top;
+    this.#deps.setFavorites(favorites);
+    this.settingsChanged();
+    this.#popover.placeAgain();
+    if (below) this.#popover.element.scrollTop += line.getBoundingClientRect().top - was;
   }
 
   #drawGroup(backend: AiBackendId): void {
@@ -425,12 +544,14 @@ export class AiSideBar {
     const shape = JSON.stringify([view.title, view.where, view.note, view.command, view.checkAgain]);
     const shown = [...group.querySelectorAll<HTMLElement>('[data-testid="ai-menu-model"]')];
     if (group.dataset['shape'] === shape && shown.length && view.models.length) return this.#refill(group, backend, shown, view.models);
+    // and one without models that says what it said is as it should be: the keyboard may be on it
+    if (group.dataset['shape'] === shape && !shown.length && !view.models.length) return;
     group.dataset['shape'] = shape;
     // the row with the keyboard may go: the menu holds it meanwhile
     if (group.contains(document.activeElement)) menu.focus();
     const rows = view.models.map((m) => {
       const row = this.#modelRow(backend);
-      fillModelRow(row, m);
+      this.#fillModel(row, backend, m);
       return row;
     });
     const note = view.note ? h('div', { class: 'ai-menu-note', id: `ai-menu-note-${backend}` }, view.note) : null;
@@ -451,7 +572,7 @@ export class AiSideBar {
       note,
       command ? h('code', { class: 'ai-command' }, command) : null,
       ...actions,
-      ...rows,
+      ...rows.map((row) => row.parentElement!),
     );
     // the keyboard goes to the model in use or, with none chosen, to the menu's first
     if (document.activeElement !== menu) return;
@@ -459,22 +580,40 @@ export class AiSideBar {
     (current ?? (backend === BACKENDS[0] && !hasModel(choice) ? rows[0] : undefined))?.focus();
   }
 
+  /** A model's row, in a line with its star. */
   #modelRow(backend: AiBackendId): HTMLElement {
     const row: HTMLElement = menuRow('ai-menu-model', () => this.#choose(backend, row.dataset['model'] ?? ''), h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }), h('span', { class: 'ai-menu-label' }));
+    const beside: HTMLElement = star(() => this.#setFavorites(toggleRow(this.#deps.favorites(), backend, this.#shownIn.get(row)!), beside));
+    menuLine(row, beside);
     return row;
+  }
+
+  /** A model's row and whether its star is filled. */
+  #fillModel(row: HTMLElement, backend: AiBackendId, m: MenuGroup['models'][number]): void {
+    fillModelRow(row, m);
+    this.#shownIn.set(row, m);
+    fillStar(row.nextElementSibling!, m.label, favoritesOf(this.#deps.favorites(), backend, m).length > 0);
   }
 
   /** Fills the rows there with what they show now; rows come and go at the end only. */
   #refill(group: HTMLElement, backend: AiBackendId, rows: HTMLElement[], models: MenuGroup['models']): void {
-    const held = rows.find((row) => row === document.activeElement);
+    // the row with the keyboard, on itself or on its star
+    const held = rows.find((row) => row.parentElement!.contains(document.activeElement));
+    const onStar = held !== document.activeElement;
     const model = held?.dataset['model'];
     const at = held ? rows.indexOf(held) : -1;
-    while (rows.length > models.length) rows.pop()!.remove();
-    while (rows.length < models.length) rows.push(group.appendChild(this.#modelRow(backend)));
-    rows.forEach((row, i) => fillModelRow(row, models[i]!));
+    while (rows.length > models.length) rows.pop()!.parentElement!.remove();
+    while (rows.length < models.length) {
+      const row = this.#modelRow(backend);
+      group.append(row.parentElement!);
+      rows.push(row);
+    }
+    rows.forEach((row, i) => this.#fillModel(row, backend, models[i]!));
     // the keyboard stays on the model it was on (a saved older one has a row of its own, at the
     // end, once the versions are known), else in its place
-    if (held) (rows.find((row) => row.dataset['model'] === model) ?? rows[Math.min(at, rows.length - 1)])!.focus();
+    if (!held) return;
+    const next = (rows.find((row) => row.dataset['model'] === model) ?? rows[Math.min(at, rows.length - 1)])!;
+    (onStar ? (next.nextElementSibling as HTMLElement) : next).focus();
   }
 
   #choose(backend: AiBackendId, model: string): void {

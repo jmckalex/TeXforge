@@ -15,7 +15,9 @@ import { keepModels, knownRows } from '../src/main/ai/claude-models.ts';
 import { callsServer, readClaudeLine, serverFailed } from '../src/main/ai/claude-stream.ts';
 import { linkToWindow } from '../src/main/ai/live-mcp.ts';
 import { SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
-import type { AiContext, AiLimit, AiState, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+import type { AiContext, AiLimit, AiState } from '../src/shared/ai-api.ts';
+import type { AiToolAnswer } from '../src/shared/ai-tool-set.ts';
+import { AI_TOOLS } from '../src/shared/ai-tools.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 /** The tests with the real /usr/bin/nc run on Macs only. */
@@ -225,10 +227,13 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
   };
 }
 
-/** A turn that keeps what it was told; `edit_file` succeeds on lines 2 to 3 of main.tex. */
+/** A tool's answer in words. */
+const answered = (text: string, ok = true): AiToolAnswer => ({ ok, content: [{ type: 'text', text }] });
+
+/** A turn that keeps what it was told; `edit_file` succeeds. */
 function turn(text: string, over: Partial<AiTurn> = {}) {
   const controller = new AbortController();
-  const got = { text: '', thinking: 0, calls: [] as Array<[AiToolName, Record<string, unknown>]>, limits: [] as Array<AiLimit | null> };
+  const got = { text: '', thinking: 0, calls: [] as Array<[string, Record<string, unknown>]>, limits: [] as Array<AiLimit | null> };
   return {
     conversation: 'one',
     text,
@@ -236,9 +241,10 @@ function turn(text: string, over: Partial<AiTurn> = {}) {
     earlier: '',
     model: '',
     signal: controller.signal,
-    tool: async (name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult> => {
+    tools: AI_TOOLS,
+    tool: async (name: string, args: Record<string, unknown>): Promise<AiToolAnswer> => {
       got.calls.push([name, args]);
-      return name === 'read_file' ? { ok: true, text: '     1| teh' } : { ok: true, text: 'Replaced in main.tex.', edit: { file: 'main.tex', fromLine: 2, toLine: 3 } };
+      return answered(name === 'read_file' ? '     1| teh' : 'Replaced in main.tex.');
     },
     onText: (s: string) => void (got.text += s),
     onThinking: () => void got.thinking++,
@@ -775,7 +781,7 @@ unix('an answer', () => {
 
   test('a refusal reaches the model as a tool error with its words', async () => {
     const t = setup();
-    const one = turn('Fix it. !edit', { tool: async () => ({ ok: false, text: 'old_text is not in main.tex.' }) });
+    const one = turn('Fix it. !edit', { tool: async () => answered('old_text is not in main.tex.', false) });
     await t.backend.run(one);
     expect(one.got.text).toContain('Refused: old_text is not in main.tex.');
   });

@@ -526,6 +526,7 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     what: 'Kept for a later version; it changes nothing yet. TeXforge always uses your TeX Live.',
     check: { oneOf: ['auto', 'texlive', 'builtin'] },
   },
+  { path: 'ai.favorites', values: '', what: 'The favorite models of the AI side bar, in the order they were added; the stars in its model menu add and remove them ([Favorites](#ai-bar-favorites)).', internal: true },
   { path: 'version', values: '', what: 'The version of the file’s layout.', internal: true },
   { path: 'window', values: '', what: 'The size and place of the last window, for the next one.', internal: true },
   { path: 'recentProjects', values: '', what: 'The folders of [[File → Open Recent]], most recent first.', internal: true },

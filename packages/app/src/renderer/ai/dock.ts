@@ -10,6 +10,7 @@ import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { TexEditorPane } from '@texforge/editor';
 import type { EditorState } from '@codemirror/state';
 import type { AiBackendId, AiContext, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiFavorite } from '../../shared/ai-favorites.ts';
 import type { AiSettings, FileEntry, FileRead, RendererSettings, TexforgeApi } from '../../shared/api.ts';
 import { panelSeen } from '../../shared/panels.ts';
 import { h } from '../dom.ts';
@@ -50,6 +51,8 @@ export interface AiWindow {
   settings(): RendererSettings;
   /** The model or the effort chosen here: in force at once, and saved. */
   setAi(patch: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel' | 'claudeEffort'>>): void;
+  /** The favorite models, changed by a star in the model menu: in force at once, and saved. */
+  setFavorites(favorites: AiFavorite[]): void;
   /** The project shown, or null. */
   project(): { engine: string } | null;
   files(): readonly FileEntry[];
@@ -192,6 +195,9 @@ export class AiDock {
       claudeModels: () => win.settings().ai.claudeModels,
       choose: ({ backend, model }: { backend: AiBackendId; model: string }) => win.setAi({ backend, ...(backend === 'claude-code' ? { claudeModel: model } : { model }) }),
       chooseEffort: (claudeEffort) => win.setAi({ backend: 'claude-code', claudeEffort }),
+      favorites: () => win.settings().ai.favorites,
+      setFavorites: (favorites) => win.setFavorites(favorites),
+      serverPlace: () => win.settings().ai.where,
       apa7: () => win.apa7(),
       setApa7: (on) => win.setApa7(on),
       copy: (text) => void copyText(text),

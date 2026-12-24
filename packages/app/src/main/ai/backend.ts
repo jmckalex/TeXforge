@@ -1,4 +1,5 @@
-import type { AiBackendId, AiLimit, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiBackendId, AiLimit, AiState } from '../../shared/ai-api.ts';
+import type { AiToolAnswer, AiToolSpec } from '../../shared/ai-tool-set.ts';
 
 export interface AiTurn {
   conversation: string;
@@ -14,7 +15,11 @@ export interface AiTurn {
   /** The model's ID, or '' for the backend's own choice. */
   model: string;
   signal: AbortSignal;
-  tool(name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult>;
+  /** The tools this turn may use; none while the AI may not work in the project. */
+  tools: readonly AiToolSpec[];
+  tool(name: string, args: Record<string, unknown>): Promise<AiToolAnswer>;
+  /** Something the user should know about this answer, in one sentence. */
+  onNote?(note: string): void;
   onText(text: string): void;
   onThinking(): void;
   /** Claude Code's word on the plan's limits (main/ai/claude-code.ts); also after a stop. */

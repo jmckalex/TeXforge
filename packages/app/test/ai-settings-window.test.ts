@@ -157,7 +157,7 @@ describe('the AI Side Bar part’s calls', () => {
     expect(await set('claudeModel', 'sonnet')).toMatchObject({ ok: true });
     expect(await set('claudeEffort', 'max')).toMatchObject({ ok: true, state: { claudeEffort: 'max' } });
     expect(await set('claudePath', '/opt/homebrew/bin/claude')).toMatchObject({ ok: true });
-    expect(settings.get().ai).toEqual({ backend: 'claude-code', omlx: true, address: HERE, model: 'qwen3', claudeModel: 'sonnet', claudeEffort: 'max', claudePath: '/opt/homebrew/bin/claude' });
+    expect(settings.get().ai).toEqual({ backend: 'claude-code', omlx: true, address: HERE, model: 'qwen3', claudeModel: 'sonnet', claudeEffort: 'max', claudePath: '/opt/homebrew/bin/claude', favorites: [] });
     expect(JSON.parse(await inFile()).ai).toEqual(settings.get().ai);
     const before = await inFile();
     expect(await set('address', 'http://example.com')).toEqual({ ok: false, message: 'Use https:// for example.com: plain http:// is only for this Mac, private networks and Tailscale.' });

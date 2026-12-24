@@ -12,8 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { LineReader } from '../../mcp/jsonrpc.ts';
-import { McpServer, toolError, type ToolDef } from '../../mcp/server.ts';
-import type { AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import { McpServer, type Content, type ToolDef } from '../../mcp/server.ts';
+import type { AiToolName } from '../../shared/ai-api.ts';
+import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 
 export interface LiveMcp {
@@ -53,7 +54,7 @@ function withResultLimit(line: string): string {
 
 export async function openLiveMcp(o: {
   version: string;
-  run: (name: AiToolName, args: Record<string, unknown>) => Promise<AiToolResult>;
+  run: (name: AiToolName, args: Record<string, unknown>) => Promise<AiToolAnswer>;
   log(line: string): void;
 }): Promise<LiveMcp> {
   const tools: ToolDef[] = AI_TOOLS.map((t) => ({
@@ -64,7 +65,9 @@ export async function openLiveMcp(o: {
     annotations: { readOnlyHint: t.readOnly, destructiveHint: false, idempotentHint: t.readOnly, openWorldHint: false },
     async run(args) {
       const r = await o.run(t.name, args);
-      return r.ok ? { content: [{ type: 'text', text: r.text }] } : toolError(r.text);
+      // the server's type of a picture names PNG only, and the five tools answer in words
+      const content = r.content as Content[];
+      return r.ok ? { content } : { content, isError: true };
     },
   }));
   const dir = ownFolder();

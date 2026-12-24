@@ -106,6 +106,7 @@ vi.mock('../src/main/ai/omlx.ts', () => ({
 const { registerAi, TOOL_TIMEOUT_MS } = await import('../src/main/ai/service.ts');
 const { AI_INVOKE, AI_SEND, AI_LIMITS } = await import('../src/shared/ai-api.ts');
 const { withContext } = await import('../src/main/ai/prompt.ts');
+const { AI_TOOLS } = await import('../src/shared/ai-tools.ts');
 const { AiError } = await import('../src/main/ai/backend.ts');
 
 const openai = (): Fake => mocks.backends['openai'] as Fake;
@@ -377,7 +378,9 @@ describe('the answer', () => {
     const call = heard(w).at(-1) as Extract<AiEvent, { type: 'tool' }>;
     expect(call.call).toMatchObject({ name: 'read_file', args: { path: 'main.tex' } });
     send(w, AI_SEND.toolResult, 't1', call.call.id, { ok: true, text: 'the text', edit: { file: 'main.tex', fromLine: 1, toLine: 2 }, more: 'ignored' });
-    await expect(asked).resolves.toEqual({ ok: true, text: 'the text', edit: { file: 'main.tex', fromLine: 1, toLine: 2 } });
+    await expect(asked).resolves.toEqual({ ok: true, content: [{ type: 'text', text: 'the text' }] });
+    // the model may use the five tools of the window
+    expect(turn.tools).toBe(AI_TOOLS);
   });
 
   it('without an answer the call gets an error after 60 seconds', async () => {
@@ -458,11 +461,11 @@ describe('stopping', () => {
     expect(turn.signal.aborted).toBe(false);
     send(w, AI_SEND.stop, 't1');
     expect(turn.signal.aborted).toBe(true);
-    await expect(asked).resolves.toEqual({ ok: false, text: 'Stopped by the user.' });
+    await expect(asked).resolves.toEqual({ ok: false, content: [{ type: 'text', text: 'Stopped by the user.' }] });
     const said = heard(w).length;
     turn.onText('late words');
     turn.onThinking();
-    await expect(turn.tool('list_files', {})).resolves.toEqual({ ok: false, text: 'Stopped by the user.' });
+    await expect(turn.tool('list_files', {})).resolves.toEqual({ ok: false, content: [{ type: 'text', text: 'Stopped by the user.' }] });
     done('done');
     await vi.advanceTimersByTimeAsync(100);
     expect(heard(w)).toHaveLength(said);

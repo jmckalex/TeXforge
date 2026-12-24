@@ -15,6 +15,7 @@ import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile
 import { parseWarningList } from '@texforge/editor/lint';
 import type { AiBackendId } from '../shared/ai-api.ts';
 import { AI_EFFORTS, type AiEffort } from '../shared/ai-effort.ts';
+import { readFavorites, type AiFavorite } from '../shared/ai-favorites.ts';
 import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import type { ThemeKind } from '../shared/color-theme.ts';
@@ -50,13 +51,13 @@ export interface UserSettings extends Omit<RendererSettings, 'ai'> {
   version: 1;
   /**
    * The AI side bar (docs/27-ai-side-bar.md). A window's settings patch can change `backend`,
-   * `model`, `claudeModel` and `claudeEffort` only: `omlx`, `address` and `claudePath`, which say
-   * where the text goes and which program runs, change in the Settings window or in the file
-   * (`mergeRenderer` leaves them out). The windows are given `where` in their place
-   * (`rendererView`). No key is here: main keeps them (main/ai/key-store.ts), and oMLX keeps its
-   * own (main/ai/omlx.ts).
+   * `model`, `claudeModel`, `claudeEffort` and `favorites` only: `omlx`, `address` and
+   * `claudePath`, which say where the text goes and which program runs, change in the Settings
+   * window or in the file (`mergeRenderer` leaves them out). The windows are given `where` in
+   * their place (`rendererView`). No key is here: main keeps them (main/ai/key-store.ts), and
+   * oMLX keeps its own (main/ai/omlx.ts).
    */
-  ai: { backend: AiBackendId; omlx: boolean; address: string; model: string; claudeModel: string; claudeEffort: AiEffort | ''; claudePath: string };
+  ai: { backend: AiBackendId; omlx: boolean; address: string; model: string; claudeModel: string; claudeEffort: AiEffort | ''; claudePath: string; favorites: AiFavorite[] };
   /**
    * The windows' `ui`, with one setting that only main reads: `colorTheme`, the ID of the VS Code
    * colour theme in use (main/themes/), '' for none. While that theme is installed, its light or
@@ -171,7 +172,7 @@ export function defaultUserSettings(): UserSettings {
     // the lint: ChkTeX's warnings as hints, on (shared/api.ts LintSettings says why); its warnings as ChkTeX and the project's .chktexrc have them
     lint: { chktex: true, warnings: '' },
     // the AI side bar: no server is set up until the user names one or turns oMLX on
-    ai: { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '' },
+    ai: { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [] },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -196,7 +197,7 @@ const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'se
 const AI_BACKENDS: readonly AiBackendId[] = ['openai', 'claude-code'];
 
 /** The windows' part as the settings hold it: `ai` without what rendererView() works out. */
-type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<AiSettings, 'backend' | 'model' | 'claudeModel' | 'claudeEffort'> };
+type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<AiSettings, 'backend' | 'model' | 'claudeModel' | 'claudeEffort' | 'favorites'> };
 
 /**
  * Where the side bars' panels are (shared/panels.ts). `panelPlaces` and `frontPanels` are read
@@ -332,6 +333,12 @@ function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
     // one that begins with "-" would be read by Claude Code as an option of its own
     if (ai.claudeModel !== undefined) modelName(ai.claudeModel) && !ai.claudeModel.trim().startsWith('-') ? (dst.ai.claudeModel = ai.claudeModel.trim()) : problems.push('ai.claudeModel');
     if (ai.claudeEffort !== undefined) oneOf(ai.claudeEffort, ['', ...AI_EFFORTS] as const) ? (dst.ai.claudeEffort = ai.claudeEffort) : problems.push('ai.claudeEffort');
+    // of a list with something wrong in it, the good entries are kept
+    if (ai.favorites !== undefined) {
+      const good = readFavorites(ai.favorites, favoriteFits);
+      if (Array.isArray(ai.favorites)) dst.ai.favorites = good;
+      if (!Array.isArray(ai.favorites) || good.length < ai.favorites.length) problems.push('ai.favorites');
+    }
   }
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
@@ -373,6 +380,15 @@ export const AI_PATH_MAX = 1024;
 /** A model's name: printable characters, at most AI_MODEL_MAX. */
 function modelName(v: unknown): v is string {
   return typeof v === 'string' && v.length <= AI_MODEL_MAX && !/[\p{C}\p{Zl}\p{Zp}]/u.test(v);
+}
+
+/**
+ * What a favorite has to be for its kind: a server's model needs a name; Claude Code's '' is its
+ * own choice, and a name that begins with "-" would be read as an option, as for `ai.claudeModel`.
+ */
+function favoriteFits({ backend, model }: AiFavorite): boolean {
+  if (!AI_BACKENDS.includes(backend)) return false;
+  return backend === 'openai' ? model !== '' : !model.startsWith('-');
 }
 
 /** A server's address as it is kept: '' or what checkAddress() makes of it; null when refused. */
@@ -540,8 +556,8 @@ export function rendererView(s: UserSettings, omlx: () => { address: string } | 
  * The windows' part of `ai`. `where` is the model server's place, whatever answers: 'On this Mac',
  * its host's name, or '' while none is set up (a window says itself where Claude Code sends).
  */
-function aiView({ backend, omlx: useOmlx, address, model, claudeModel, claudeEffort }: UserSettings['ai'], omlx: () => { address: string } | null): AiSettings {
-  return { backend, model, claudeModel, claudeEffort, where: placeOf(useOmlx ? (omlx()?.address ?? '') : address), claudeModels: knownRows(claudeModel) };
+function aiView({ backend, omlx: useOmlx, address, model, claudeModel, claudeEffort, favorites }: UserSettings['ai'], omlx: () => { address: string } | null): AiSettings {
+  return { backend, model, claudeModel, claudeEffort, favorites: favorites.map((f) => ({ ...f })), where: placeOf(useOmlx ? (omlx()?.address ?? '') : address), claudeModels: knownRows(claudeModel) };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */
