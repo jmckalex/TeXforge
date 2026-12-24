@@ -39,6 +39,8 @@ export interface LiveOptions {
   platform?: NodeJS.Platform;
   /** The user's profile (Windows); os.homedir() if not given. */
   home?: string;
+  /** The AI side bar's server only: the ticket main gave it (docs/23 §9), sent with the project message. */
+  ticket?: string | null;
 }
 
 const NOT_LISTENING = 'TeXforge is not running, or its setting “Let an AI assistant connect to the window” is off';
@@ -154,7 +156,7 @@ export class LiveLink {
           if (auth === 'authenticated') {
             if (!m || typeof m !== 'object' || m.type !== 'authenticated' || Object.keys(m).length !== 1) return impostor();
             auth = 'done';
-            socket.write(`${JSON.stringify({ type: 'project', root: this.#o.root, client: this.#client })}\n`);
+            socket.write(`${JSON.stringify({ type: 'project', root: this.#o.root, client: this.#client, ...(this.#o.ticket ? { ticket: this.#o.ticket } : {}) })}\n`);
             return;
           }
           if (!m || typeof m !== 'object') return;

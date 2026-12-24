@@ -110,16 +110,26 @@ export class AssistantGrants {
   }
 }
 
-/** What main asks (the default button is Don't Allow). */
-export function consentQuestion(project: string, client: string, review: boolean): { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number } {
+/**
+ * What main asks (the default button is Don't Allow). For the AI side bar (docs/23 §9) the
+ * question says what is true for it; the answer is the project's, for it and for others.
+ */
+export function consentQuestion(project: string, client: string, review: boolean, sideBar = false): { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number } {
+  const rest =
+    `${review ? 'Each edit is shown as a suggestion for you to accept or reject.' : 'Each edit appears at once and is one step of Edit → Undo.'} ` +
+    `It cannot save, close, rename, delete or create files, or change settings or permissions. While it is connected the window says so, with Disconnect.\n\n`;
   return {
-    message: `Allow an AI assistant to work in “${project}”?`,
-    detail:
-      `An assistant that calls itself “${client}” is asking to connect to this window through TeXforge’s MCP server.\n\n` +
-      `If you allow it, it can read the files open in this window, including changes you have not saved, see where the cursor and the selection are, ` +
-      `typeset with the window, and edit the text in the editor. ${review ? 'Each edit is shown as a suggestion for you to accept or reject.' : 'Each edit appears at once and is one step of Edit → Undo.'} ` +
-      `It cannot save, close, rename, delete or create files, or change settings or permissions. While it is connected the window says so, with Disconnect.\n\n` +
-      `TeXforge remembers your answer for this project folder. You can withdraw it in Project Settings.`,
+    message: sideBar ? `Allow the AI side bar to work in “${project}”?` : `Allow an AI assistant to work in “${project}”?`,
+    detail: sideBar
+      ? `If you allow it, the AI side bar can read the files of this project and those open in this window, including changes you have not saved, see where the cursor and the selection are, ` +
+        `typeset the project and look at its pages, and edit the text in the editor. What it reads goes to the model chosen in the side bar, and with it to whoever runs that model.\n\n` +
+        rest +
+        `TeXforge remembers your answer for this project folder, and it also counts for other AI assistants that connect to this window. You can withdraw it in Project Settings.`
+      : `An assistant that calls itself “${client}” is asking to connect to this window through TeXforge’s MCP server.\n\n` +
+        `If you allow it, it can read the files open in this window, including changes you have not saved, see where the cursor and the selection are, ` +
+        `typeset with the window, and edit the text in the editor. ` +
+        rest +
+        `TeXforge remembers your answer for this project folder. You can withdraw it in Project Settings.`,
     buttons: ['Allow', 'Don’t Allow'],
     defaultId: 1,
     cancelId: 1,
@@ -130,8 +140,8 @@ export function consentQuestion(project: string, client: string, review: boolean
  * Ask the user; their answer, or null if the window closed while the question was up (no answer:
  * nothing is to be kept, and the next assistant is asked again).
  */
-export async function askConsent(headless: boolean, win: BrowserWindow, project: string, client: string, review: boolean): Promise<AssistantAnswer | null> {
-  const n = await ask(headless, 'assistant', win, { type: 'question', ...consentQuestion(project, client, review) });
+export async function askConsent(headless: boolean, win: BrowserWindow, project: string, client: string, review: boolean, sideBar = false): Promise<AssistantAnswer | null> {
+  const n = await ask(headless, 'assistant', win, { type: 'question', ...consentQuestion(project, client, review, sideBar) });
   if (win.isDestroyed()) return null;
   return n === 0 ? 'allow' : 'deny';
 }

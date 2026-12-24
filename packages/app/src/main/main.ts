@@ -232,8 +232,9 @@ if (isMcpLaunch(process.env)) {
     const assistantGrants = new AssistantGrants(path.dirname(settings.file));
     const assistantServer = new AssistantServer({ windows: wm, settings, grants: assistantGrants, dataDir, userData, headless: launch.headless, log: (line) => console.log(`texforge: ${line}`) });
     assistant = assistantServer;
-    // tests (e2e:mcp-live): where the socket and the endpoint file are, and whether it listens
-    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status };
+    // tests (e2e:mcp-live): where the socket and the endpoint file are, whether it listens, and a
+    // ticket for the AI side bar's server of the window with a project (docs/23 §9)
+    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status, ticket: (root: string) => assistantServer.ticketFor(wm.all().find((r) => r.project?.root === root)!) };
     const settingsWindow = new SettingsWindow({
       settings,
       preload: path.join(__dirname, 'settings-preload.cjs'),

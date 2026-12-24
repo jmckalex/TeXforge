@@ -11,8 +11,10 @@
  *   away. An edit of text the user has changed since it was read is refused; one read again is
  *   made. Disconnect in the window ends the connection, and the server goes back to the files on
  *   disk; Disconnect also forgot the project's Allow, so a new server is asked again. With the
- *   setting turned off there is no socket and no endpoint file, and a new server works as in
- *   stage A.
+ *   the setting turned off there is no socket and no endpoint file, and a new server works as in
+ *   stage A. The AI side bar's own server (main/ai/tool-host.ts, docs/23 §9), started with a
+ *   ticket from the app, is “AI side bar” in the window, is asked about in words of its own,
+ *   reads the unsaved buffer and edits it as one Undo step.
  *
  *   npm run e2e:mcp-live -w @texforge/app          (builds first)
  */
@@ -21,6 +23,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -28,8 +31,10 @@ import { after, before, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import type { EditorProbe } from '@texforge/editor';
 
+import { createToolHost, serverCommand } from '../../src/main/ai/tool-host.ts';
 import { APP_DIR, App, waitUntil } from './harness.ts';
 
+const electronPath = createRequire(import.meta.url)('electron') as string;
 const REPO = path.resolve(APP_DIR, '..', '..');
 const TF = path.join(REPO, 'packages', 'cli', 'src', 'main.ts');
 
@@ -344,4 +349,53 @@ test('MCP support off: the window stops listening whatever its own setting, a ru
   await relay.end();
   relay = null;
   await writeFile(file, JSON.stringify({ ...s, assistant: { mcp: true, connect: false, reviewEdits: false } }));
+});
+
+test('the side bar’s own server, started with a ticket from the app: named in the window, reads the unsaved buffer, edits it as one Undo step', async () => {
+  // connecting again, and no answer yet, so that main asks the side bar's own question
+  const file = path.join(a.userData, 'settings.json');
+  const s = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+  await writeFile(file, JSON.stringify({ ...s, assistant: { mcp: true, connect: true, reviewEdits: false } }));
+  await waitUntil('listening', async () => (await socketOf()).state === 'listening', 10_000);
+  await writeFile(path.join(a.userData, 'assistant-grants.json'), JSON.stringify({ version: 1, projects: {} }));
+  await a.answer('assistant', 0);
+  const ticket = await a.app.evaluate((_electron, root) => (globalThis as unknown as { texforgeAssistant: { ticket(root: string): string } }).texforgeAssistant.ticket(root), proj);
+  // unsaved text in the window, at the end of the last paragraph
+  await probe(a.page, (ed) => ed.select(ed.text().indexOf('The end.') + 'The end.'.length));
+  await a.page.getByTestId('editor-text').focus();
+  await a.page.keyboard.insertText(' 곁창에서, not saved.');
+  const log: string[] = [];
+  const host = createToolHost({
+    command: () => serverCommand({ app: { command: electronPath, args: [APP_DIR] }, root: proj, ticket, env: { ...process.env, TEXFORGE_USER_DATA: a.userData, TEXFORGE_HEADLESS: '1' } }),
+    client: { name: 'AI side bar', version: 'test' },
+    log: (line) => log.push(line),
+  });
+  try {
+    assert.equal((await host.tools()).length, 20);
+    const read = await host.call('read_buffer', { line_numbers: false });
+    const said = read.content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+    assert.ok(read.ok, `${said}\n${log.join('\n')}`);
+    assert.match(said, /unsaved changes/);
+    assert.match(said, /The end\. 곁창에서, not saved\./);
+    const asked = (await a.prompts()).filter((p) => p.purpose === 'assistant').at(-1)!;
+    assert.equal(asked.message, 'Allow the AI side bar to work in “proj”?');
+    assert.match(asked.detail ?? '', /model chosen in the side bar/);
+    const indicator = a.page.getByTestId('assistant-indicator');
+    await waitUntil('the indicator', () => indicator.isVisible(), 10_000);
+    assert.match((await indicator.textContent()) ?? '', /AI side bar connected/);
+
+    const before = await text();
+    const version = Number(/version (\d+)/.exec(said)![1]);
+    const done = await host.call('edit_buffer', { file: 'main.tex', version, edits: [{ old: 'The end. 곁창에서, not saved.', new: '끝. The very end.' }] });
+    assert.ok(done.ok, JSON.stringify(done.content));
+    await waitUntil('the edit in the buffer', async () => (await text()).includes('끝. The very end.'), 5000);
+    assert.equal(await text(), before.replace('The end. 곁창에서, not saved.', '끝. The very end.'));
+    await a.page.getByTestId('editor-text').focus();
+    await a.page.keyboard.press('Meta+z');
+    await waitUntil('one Undo takes it back', async () => (await text()) === before, 5000);
+    assert.equal(await readFile(path.join(proj, 'main.tex'), 'utf8'), MAIN, 'nothing saved');
+  } finally {
+    host.close();
+    await host.ended();
+  }
 });
