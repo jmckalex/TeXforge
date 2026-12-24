@@ -687,19 +687,45 @@ function noted(reading: Reading, source: string, found: Found): Found {
   return cuts ? { ...found, cutsNote: true } : found;
 }
 
+/** What was edited since the pages were typeset. */
+export interface Since {
+  /** The text of then. */
+  then: string;
+  /** The line in that text of the line a page gives. */
+  lineThen: (line: number, version: number | undefined) => number;
+  /** A position of it in the text now, after (`side` 1) or before (-1) what was put in there; null: no longer known. */
+  carry: (pos: number, side: -1 | 1) => number | null;
+  /** Whether all that is highlighted was typeset from that text. */
+  whole: boolean;
+}
+
 /**
- * For a text changed since the pages were typeset: whether `found` is at another place than the
- * words the pages show. Those are looked for in `then`, the text of then, and `carry` brings a
- * position of it to the text now.
+ * `findInSource` for a text that may have changed since the pages were typeset (`since`; null: it
+ * has not). The words are found exactly in the text of then, and the edits carry their ends: that
+ * is the selection while its first and last characters still stand. Else they are looked for in the
+ * text now; `moved`: found at another place than the words the page shows.
  */
-export function elsewhereSince(found: Found, then: string, p: PageText, file: string, lineThen: (line: number, version: number | undefined) => number, carry: (pos: number, side: -1 | 1) => number | null): boolean {
+export function findSince(source: string, p: PageText, file: string, lineNow: (line: number, version: number | undefined) => number, since: Since | null): { found: Found; moved: boolean } | null {
   const words = (f: Found): boolean => f.kind === 'words' || f.kind === 'part';
-  if (!words(found)) return false;
-  const was = findInSource(then, p, file, lineThen);
-  if (!was || !words(was)) return false;
-  const from = carry(was.from, -1);
-  const to = carry(was.to, 1);
-  return from !== null && to !== null && (found.to <= from || found.from >= to);
+  const was = since && findInSource(since.then, p, file, since.lineThen);
+  if (since && was && words(was) && since.whole) {
+    const stands = (at: number): boolean => {
+      const here = since.carry(at, 1);
+      const next = since.carry(at + 1, -1);
+      // (a character typed over keeps its place, so the character is compared too)
+      return here !== null && next !== null && here < next && source[here] === since.then[at];
+    };
+    if (stands(was.from) && stands(was.to - 1)) {
+      const kept: Found = { kind: was.kind, from: since.carry(was.from, 1)!, to: since.carry(was.to, -1)! };
+      const notes = /\\(?:footnote|footnotetext|tablefootnote|thanks)(?![A-Za-z])/.test(source);
+      return { found: notes ? noted(read(source).reading, source, kept) : kept, moved: false };
+    }
+  }
+  const found = findInSource(source, p, file, lineNow);
+  if (!found) return null;
+  const from = was && words(was) ? since!.carry(was.from, -1) : null;
+  const to = was && words(was) ? since!.carry(was.to, 1) : null;
+  return { found, moved: words(found) && from !== null && to !== null && (found.to <= from || found.from >= to) };
 }
 
 /**

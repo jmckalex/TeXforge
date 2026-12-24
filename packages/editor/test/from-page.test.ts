@@ -6,7 +6,7 @@
  */
 import { ChangeSet, Text } from '@codemirror/state';
 import { describe, expect, test } from 'vitest';
-import { elsewhereSince, fileOfPageText, findInSource, type PageText } from '../src/from-page.ts';
+import { fileOfPageText, findInSource, findSince, type PageText } from '../src/from-page.ts';
 
 const R = String.raw;
 
@@ -816,9 +816,8 @@ describe('changed since the page was typeset, and found at another place', () =>
     const now = set.apply(Text.of(then.split('\n'))).toString();
     const lineAt = (text: string, offset: number): number => text.slice(0, offset).split('\n').length;
     const lineNow = (line: number): number => lineAt(now, set.mapPos(then.split('\n').slice(0, line - 1).join('\n').length + 1, 1));
-    const p = pageText(page, h);
-    const found = findInSource(now, p, 'main.tex', lineNow)!;
-    return { at: found.from, elsewhere: elsewhereSince(found, then, p, 'main.tex', (line) => line, (pos, side) => set.mapPos(pos, side)) };
+    const r = findSince(now, pageText(page, h), 'main.tex', lineNow, { then, lineThen: (line) => line, carry: (pos, side) => set.mapPos(pos, side), whole: true })!;
+    return { at: r.found.from, elsewhere: r.moved };
   }
 
   test('the words were rewritten, and the old ones stand further down', () => {
@@ -865,6 +864,63 @@ describe('text typed just before or after the words, not typeset yet', () => {
     expect(words(long, hyphened, { from: 'long', to: 'fermen' })).toBe('long fermen');
     const korean = src('효모와 반죽의 온도를 쟀다.');
     expect(words(korean, [[5, '효모와 반'], [5, '죽의 온도를 쟀다.']], { from: '죽의', to: '온도를' })).toBe('죽의 온도를');
+  });
+});
+
+describe('a text edited since the page was typeset: the ends of the words are carried', () => {
+  const paragraph = 'The new clerk counted the sourdough crock on day 339 of the harvest. Then one shepherd stored a wooden peel.';
+  const then = ['\\documentclass{article}', '\\begin{document}', 'The village priest weighed a blue ledger.', '', paragraph, '', 'The miller counts his sacks.', '\\end{document}', ''].join('\n');
+  const page: PageLine[] = [
+    [5, 'The new clerk counted the sourdough crock on day 339 of the harvest. Then one'],
+    [5, 'shepherd stored a wooden peel.'],
+  ];
+  const h: Highlight = { from: 'day', to: 'harvest' };
+
+  /** A change where `before` ends: `gone` deleted, `insert` put in. */
+  function edited(...changes: Array<[before: string, gone: string, insert: string]>) {
+    const set = ChangeSet.of(
+      changes.map(([before, gone, insert]) => {
+        const from = then.indexOf(before) + before.length;
+        expect(then.slice(from, from + gone.length)).toBe(gone);
+        return { from, to: from + gone.length, insert };
+      }),
+      then.length,
+    );
+    const now = set.apply(Text.of(then.split('\n'))).toString();
+    const run = (highlight: Highlight, carried: boolean) => {
+      const r = findSince(now, pageText(page, highlight), 'main.tex', lineNow, carried ? { then, lineThen: lineNow, carry: (pos, side) => set.mapPos(pos, side), whole: true } : null)!;
+      return { ...r.found, moved: r.moved, text: now.slice(r.found.from, r.found.to) };
+    };
+    return { now, run };
+  }
+
+  test('the dragged word typed again just before them: still the words of the page, and nothing said', () => {
+    const { now, run } = edited(['crock on ', '', 'Then the day came at last. ']);
+    for (const backward of [false, true]) expect(run({ ...h, backward }, true)).toMatchObject({ kind: 'words', text: 'day 339 of the harvest', from: now.indexOf('day 339'), moved: false });
+    // (without the history the new word is taken)
+    expect(run(h, false).text).toBe('day came at last. day 339 of the harvest');
+  });
+
+  test('typed before, after, between and inside the first word: what was typed outside stays out', () => {
+    const { run } = edited(['crock on ', '', 'Added. '], ['on d', '', 'X'], ['339 ', '', 'or so '], ['the harvest', '', ' of that year']);
+    expect(run(h, true)).toMatchObject({ kind: 'words', text: 'dXay 339 or so of the harvest', moved: false });
+  });
+
+  test('an end deleted or typed over: searched for in the text now, as before', () => {
+    for (const change of [['crock on ', 'day ', ''], ['crock on ', 'd', 'q'], ['of the harves', 't', '']] as const) {
+      const { run } = edited([...change]);
+      expect(run(h, true)).toEqual(run(h, false));
+    }
+  });
+
+  test('cut and pasted elsewhere: found there, and said', () => {
+    const { now, run } = edited(['blue ledger.\n\n', paragraph, 'Gone.'], ['counts his sacks.\n', '', `\n${paragraph}\n`]);
+    expect(run(h, true)).toMatchObject({ text: 'day 339 of the harvest', from: now.indexOf('day 339'), moved: true });
+  });
+
+  test('a footnote made since around one end is said', () => {
+    const { run } = edited(['339 ', '', '\\footnote{'], ['the harvest', '', '}']);
+    expect(run(h, true)).toMatchObject({ text: 'day 339 \\footnote{of the harvest', cutsNote: true });
   });
 });
 

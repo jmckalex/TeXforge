@@ -762,10 +762,12 @@ inverse search as before; a drag without it is the browser's own selection.
   SyncTeX gives to the last, said too. Whole lines, or words with an end in a
   float or on the title page, that would take much more than was highlighted are
   cut to where the drag began, and the status bar also says when one end is
-  inside a footnote, or when the text has changed since the page was made and the
-  words, looked for in the text of then too, are now found elsewhere. Nothing is
-  read before a release; the source once read is kept for the next drag over the
-  same text.
+  inside a footnote. In a text changed since the page was made, the words are
+  found in the text of then and their two ends carried through the edits: that is
+  the selection while its first and last characters still stand (`findSince`).
+  Else they are looked for in the text now, and the status bar says so when that
+  is another place. Nothing is read before a release; the source once read is
+  kept for the next drag over the same text.
 - *Measured.* `editor/test/from-page-random.test.ts` (made-up paragraphs whose
   page text and source are both known): 2,000 drags over paragraphs, headings
   and lists, 1,998 exactly; 600 with footnotes, `\enquote`, formulas, macros
