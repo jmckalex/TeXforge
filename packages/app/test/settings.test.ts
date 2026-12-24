@@ -393,7 +393,7 @@ describe('writes under way (a quit waits for them, main.ts)', () => {
 });
 
 describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
-  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [] };
+  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [], tools: 'own' };
 
   it('are off and empty by default, and listed in the file', async () => {
     expect(defaultUserSettings().ai).toEqual(NONE);

@@ -11,7 +11,7 @@
  * beside the control.
  */
 
-import type { AiBackendId, AiModel, AiState } from './ai-api.ts';
+import type { AiBackendId, AiModel, AiState, AiToolsChoice } from './ai-api.ts';
 import type { AiEffort } from './ai-effort.ts';
 
 /** A piece of a setting's help text: words, `code`, a menu path, or a link into the help. */
@@ -135,7 +135,7 @@ export const AI_SECTION = 'ai';
 export const AI_KEY_MAX = 4096;
 
 /** A setting of the side bar that the part changes: `ai.<field>` of settings.json. */
-export const AI_PART_FIELDS = ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudeEffort', 'claudePath'] as const;
+export const AI_PART_FIELDS = ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudeEffort', 'claudePath', 'tools'] as const;
 export type AiPartField = (typeof AI_PART_FIELDS)[number];
 
 /** What the part shows: the side bar's settings, and what main reads beside them. No key. */
@@ -147,6 +147,7 @@ export interface AiPartState {
   claudeModel: string;
   claudeEffort: AiEffort | '';
   claudePath: string;
+  tools: AiToolsChoice;
   /** oMLX's address on this Mac, from oMLX's own settings; null when it is not set up. */
   omlxAddress: string | null;
   /** Whether a key is saved for `address`. */

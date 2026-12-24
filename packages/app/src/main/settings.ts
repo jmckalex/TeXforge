@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { FileId } from '@texforge/protocol';
 import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
 import { parseWarningList } from '@texforge/editor/lint';
-import type { AiBackendId } from '../shared/ai-api.ts';
+import type { AiBackendId, AiToolsChoice } from '../shared/ai-api.ts';
 import { AI_EFFORTS, type AiEffort } from '../shared/ai-effort.ts';
 import { readFavorites, type AiFavorite } from '../shared/ai-favorites.ts';
 import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
@@ -57,7 +57,7 @@ export interface UserSettings extends Omit<RendererSettings, 'ai'> {
    * their place (`rendererView`). No key is here: main keeps them (main/ai/key-store.ts), and
    * oMLX keeps its own (main/ai/omlx.ts).
    */
-  ai: { backend: AiBackendId; omlx: boolean; address: string; model: string; claudeModel: string; claudeEffort: AiEffort | ''; claudePath: string; favorites: AiFavorite[] };
+  ai: { backend: AiBackendId; omlx: boolean; address: string; model: string; claudeModel: string; claudeEffort: AiEffort | ''; claudePath: string; favorites: AiFavorite[]; tools: AiToolsChoice };
   /**
    * The windows' `ui`, with one setting that only main reads: `colorTheme`, the ID of the VS Code
    * colour theme in use (main/themes/), '' for none. While that theme is installed, its light or
@@ -172,7 +172,7 @@ export function defaultUserSettings(): UserSettings {
     // the lint: ChkTeX's warnings as hints, on (shared/api.ts LintSettings says why); its warnings as ChkTeX and the project's .chktexrc have them
     lint: { chktex: true, warnings: '' },
     // the AI side bar: no server is set up until the user names one or turns oMLX on
-    ai: { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [] },
+    ai: { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [], tools: 'own' },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -447,6 +447,7 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
       else s.ai.address = address;
     }
     if (ra.claudePath !== undefined) programPath(ra.claudePath) ? (s.ai.claudePath = ra.claudePath.trim()) : problems.push('ai.claudePath');
+    if (ra.tools !== undefined) oneOf(ra.tools, ['own', 'mcp'] as const) ? (s.ai.tools = ra.tools) : problems.push('ai.tools');
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');

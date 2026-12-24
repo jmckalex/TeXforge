@@ -18,6 +18,7 @@ const HERE: AiPartState = {
   claudeModel: '',
   claudeEffort: '',
   claudePath: '',
+  tools: 'own',
   omlxAddress: null,
   keySaved: false,
   where: 'On this Mac',

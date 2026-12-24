@@ -458,6 +458,14 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     check: { text: true, maxLength: 1024, refuses: '\n\t', sample: '/usr/local/bin/claude' },
   },
   {
+    path: 'ai.tools',
+    label: 'Tools',
+    choices: { own: 'The side bar’s own', mcp: 'TeXforge’s MCP server' },
+    values: '`"own"`, `"mcp"`',
+    what: 'Whose rules the AI in the side bar works by. Its tools are the same: those of TeXforge’s MCP server. `"own"`: with the side bar’s own rules on top (no linked or hidden files, no commands that run programs, and its care for the cursor and the spaces around an edit); `"mcp"`: just as another assistant that connects to TeXforge gets them. Only you can set it: a project cannot.',
+    check: { oneOf: ['own', 'mcp'] },
+  },
+  {
     path: 'keys',
     values: 'command id → key, or `null`',
     what: 'Your own keys for commands ([Changing a key](#changing-a-key)). The Keyboard Shortcuts page writes them.',

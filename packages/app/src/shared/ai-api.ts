@@ -5,6 +5,8 @@
 import type { AiEffort } from './ai-effort.ts';
 
 export type AiBackendId = 'openai' | 'claude-code' | 'claude';
+/** Whose rules the tools of the side bar's AI follow: the side bar's own on top of the original's ('own'), or those of TeXforge's MCP server as other assistants have it ('mcp'). */
+export type AiToolsChoice = 'own' | 'mcp';
 export type AiToolName = 'read_file' | 'list_files' | 'edit_file' | 'insert_at_cursor' | 'problems';
 
 /** Read in the window at the moment a message is sent (renderer/ai/context.ts). */

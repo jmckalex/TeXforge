@@ -289,6 +289,8 @@ function aiMessage(field: AiPartField, value: unknown): string {
       return 'Choose one of the levels, or Default.';
     case 'claudePath':
       return 'Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.';
+    case 'tools':
+      return 'Choose the side bar’s own tools or TeXforge’s MCP server.';
   }
 }
 

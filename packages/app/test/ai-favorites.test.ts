@@ -1,4 +1,4 @@
-// The favorite models of the AI side bar (docs/24-ai-side-bar.md §7): the list that settings.json
+// The favorite models of the AI side bar (docs/27-ai-side-bar.md §7): the list that settings.json
 // keeps and how it is read (src/shared/ai-favorites.ts, main/settings.ts), what a click on a star
 // does, and the rows of the Favorites group (renderer/ai/conversation.ts).
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
