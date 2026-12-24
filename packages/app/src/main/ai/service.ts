@@ -276,7 +276,7 @@ export function registerAi(o: {
     link: linkToWindow({ platform: process.platform, app: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] } }),
     workDir,
     version: o.version,
-    config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel }),
+    config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel, effort: settings.get().ai.claudeEffort }),
     projects: () => windows.all().flatMap((r) => (r.project ? [r.project.root] : [])),
     // the program has listed its models: every window names them with their versions now
     modelsChanged: () => {

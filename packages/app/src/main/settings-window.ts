@@ -378,11 +378,11 @@ export class SettingsWindow {
 
   /** The side bar's settings, with what main reads beside them: files only, so nothing is sent. */
   #aiState(): AiPartState {
-    const { backend, omlx, address, model, claudeModel, claudePath } = this.#o.settings.get().ai;
+    const { backend, omlx, address, model, claudeModel, claudeEffort, claudePath } = this.#o.settings.get().ai;
     const omlxAddress = this.#o.ai?.omlx()?.address ?? null;
     const keySaved = address !== '' && (this.#o.ai?.hasKey(address) ?? false);
     const where = backend === 'claude-code' ? 'Anthropic, through Claude Code' : placeOf(omlx ? (omlxAddress ?? '') : address);
-    return { backend, omlx, address, model, claudeModel, claudePath, omlxAddress, keySaved, where, claudeModels: knownRows(claudeModel) };
+    return { backend, omlx, address, model, claudeModel, claudeEffort, claudePath, omlxAddress, keySaved, where, claudeModels: knownRows(claudeModel) };
   }
 
   /** The AI side bar's part may show something else than before (Claude Code has listed its models). */

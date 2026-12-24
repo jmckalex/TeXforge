@@ -266,6 +266,8 @@ function aiMessage(field: AiPartField, value: unknown): string {
       return `A model’s name can have at most ${AI_MODEL_MAX} characters, all of them printable.`;
     case 'claudeModel':
       return `A model’s name can have at most ${AI_MODEL_MAX} printable characters, and cannot begin with “-”.`;
+    case 'claudeEffort':
+      return 'Choose one of the levels, or Default.';
     case 'claudePath':
       return 'Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.';
   }

@@ -150,7 +150,7 @@ describe('the Settings window’s form', () => {
 });
 
 describe('the AI side bar’s settings in the window', () => {
-  const AI_PATHS = ['ai.backend', 'ai.omlx', 'ai.address', 'ai.model', 'ai.claudeModel', 'ai.claudePath'];
+  const AI_PATHS = ['ai.backend', 'ai.omlx', 'ai.address', 'ai.model', 'ai.claudeModel', 'ai.claudeEffort', 'ai.claudePath'];
 
   it('has the side bar’s switch and width in Window, and leaves the rest to the AI Side Bar part', () => {
     const model = settingsForm(defaultUserSettings());
@@ -169,6 +169,7 @@ describe('the AI side bar’s settings in the window', () => {
     expect(checkAiSetting('address', '')).toEqual({ ok: true, id: 'ai.address', value: '' });
     expect(checkAiSetting('model', ' qwen ')).toEqual({ ok: true, id: 'ai.model', value: 'qwen' });
     expect(checkAiSetting('claudeModel', '')).toEqual({ ok: true, id: 'ai.claudeModel', value: '' });
+    for (const level of ['', 'xhigh']) expect(checkAiSetting('claudeEffort', level)).toEqual({ ok: true, id: 'ai.claudeEffort', value: level });
     expect(checkAiSetting('claudePath', '/opt/homebrew/bin/claude')).toEqual({ ok: true, id: 'ai.claudePath', value: '/opt/homebrew/bin/claude' });
     const why = (field: string, value: unknown): string => {
       const r = checkAiSetting(field, value);
@@ -181,10 +182,11 @@ describe('the AI side bar’s settings in the window', () => {
     expect(why('address', null)).toBe('Enter the server’s address as text.');
     expect(why('model', 'a'.repeat(201))).toBe('A model’s name can have at most 200 characters, all of them printable.');
     expect(why('claudeModel', '-p')).toBe('A model’s name can have at most 200 printable characters, and cannot begin with “-”.');
+    expect(why('claudeEffort', 'ultra')).toBe('Choose one of the levels, or Default.');
     expect(why('claudePath', 'claude')).toBe('Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.');
     expect(why('backend', 'codex')).toBe('Choose a model server or Claude Code on this computer.');
     expect(why('omlx', 'yes')).toBe('This is on or off.');
-    for (const field of ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudePath']) expect(checkAiSetting(field, undefined).ok, field).toBe(false);
+    for (const field of ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudeEffort', 'claudePath']) expect(checkAiSetting(field, undefined).ok, field).toBe(false);
     for (const field of ['ai.model', 'ui.theme', 'keys', 'where', '__proto__', 'constructor', 7, null]) {
       expect(checkAiSetting(field, 'x'), String(field)).toEqual({ ok: false, message: 'This setting is not changed here.' });
     }

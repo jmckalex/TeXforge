@@ -6,7 +6,7 @@ An AI program outside TeXforge can also typeset your project and look at the res
 
 ## Opening it {#ai-bar-open}
 
-[[View → AI Side Bar]] opens it, with the keyboard in its input; chosen again while it is in front, it closes it. Its tab, **AI**, is moved like any other: to the left side bar, or below the other panels ([Moving panels](#moving-panels)). Drag the edge of its side bar to change the width. Whether it is open, where it is, and the widths are remembered. The button at its top chooses the model, and the line under it says where your text goes.
+[[View → AI Side Bar]] opens it, with the keyboard in its input; chosen again while it is in front, it closes it. Its tab, **AI**, is moved like any other: to the left side bar, or below the other panels ([Moving panels](#moving-panels)). Drag the edge of its side bar to change the width. Whether it is open, where it is, and the widths are remembered. The button at its top chooses the model, the one beside it Claude’s [effort](#ai-bar-effort), and the line under them says where your text goes.
 
 ## oMLX on this Mac {#ai-bar-omlx}
 
@@ -30,13 +30,21 @@ TeXforge can use the Claude Code program installed on your computer in place of 
 
 1. Install Claude Code, and sign in in Terminal with `claude auth login`, choosing your Claude plan.
 2. In [[TeXforge → Settings…]], under **AI Side Bar**, choose **Claude Code on this computer** for **Who answers**, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
-3. Choose its model if you like: Claude Code’s own choice, or the newest Fable, Opus or Sonnet. If TeXforge does not find the program, give its full path.
+3. Choose its model if you like: Claude Code’s own choice, or any version of Fable, Opus and Sonnet that your Claude Code has, the newest first. If TeXforge does not find the program, give its full path.
 
-Each model is named with its version, on the button, in the menu and in Settings. While Claude Code is the one that answers, TeXforge asks the program which models it has when the side bar or its part of Settings is shown, once while TeXforge runs, so you do not have to open the menu; the menu and **Check** ask it too. That sends nothing to a model and costs nothing. The program’s answer also names your account; TeXforge takes only the models from it. If the program is missing, too old or signed out, the models keep their plain names, and the menu and **Check** say why. If it does not give its list within five seconds, the names stay plain until TeXforge is started again. A model you chose before that is not the newest of its kind stays chosen, on a row of its own, until you choose another.
+Each model is named with its version, on the button, in the menu and in Settings. The versions are those your Claude Code lists: newer models can need a newer Claude Code, which `claude update` in Terminal installs. A version you choose stays chosen when a newer one comes.
 
-TeXforge never offers a Claude login and never reads or stores a Claude token: you sign in with Claude Code’s own sign-in. It runs the program in an empty folder of its own, with TeXforge’s tools and no others, without your `CLAUDE.md` files, and the program saves no session. The side bar’s model menu lists the server’s models and these, so you can change between them at any time.
+While Claude Code is the one that answers, TeXforge asks the program which models it has when the side bar or its part of Settings is shown, once while TeXforge runs, so you do not have to open the menu; the menu and **Check** ask it too. That sends nothing to a model and costs nothing. The program’s answer also names your account; TeXforge takes only the models and their levels of effort from it. If the program is missing, too old or signed out, the models keep their plain names, and the menu and **Check** say why. If it does not give its list within five seconds, the names stay plain until you open the menu again or press **Check**. A model you chose before that your Claude Code does not list stays chosen, on a row of its own, until you choose another.
+
+TeXforge never offers a Claude login and never reads or stores a Claude token: you sign in with Claude Code’s own sign-in. It runs the program in an empty folder of its own, with TeXforge’s tools and no others, without your `CLAUDE.md` files, and the program saves no session. The side bar’s model menu lists these models and the server’s, so you can change between them at any time.
 
 **Only your plan pays.** TeXforge accepts no other sign-in: one with the Claude Console, an API key, a key helper or a profile would be billed as API use, and is refused. TeXforge passes no key on, and asks Claude Code how it is signed in before every message. Usage credits are billed at API rates, and once a limit of your plan is reached, Claude Code goes on with them without asking, if they are turned on: TeXforge then stops the answer. To rule this out, turn them off on claude.ai, under **Settings > Usage**, in the **Usage credits** section. When you are near a limit, a line above the input says how much of it is used and when it resets.
+
+## Effort {#ai-bar-effort}
+
+Effort is how much Claude thinks before it answers. While Claude Code is the one that answers, the button beside the model’s name sets it, and so does **Effort** in the side bar’s part of Settings: **Low**, **Medium**, **High**, **Extra High** or **Max**, as far as the model has them. **Default** is the model’s own level. More effort takes longer and uses more of your plan.
+
+It counts from your next message, and stays as it is when you change the model. A model without the level you chose works at the next one below that it has, and the button shows that one.
 
 ## Asking and editing {#ai-bar-asking}
 

@@ -129,12 +129,12 @@ describe('the AI Side Bar part’s calls', () => {
     await call(SETTINGS_INVOKE.state);
     // Claude Code's rows under their plain names: the program has told nothing here
     const claudeModels = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
-    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '', omlxAddress: null, keySaved: false, where: '', claudeModels });
+    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', omlxAddress: null, keySaved: false, where: '', claudeModels });
     expect(ai.hasKey).not.toHaveBeenCalled(); // no server, no key to look for
     ai.omlx.mockReturnValue({ address: OMLX });
     ai.keys.set(HERE, KEY);
-    await settings.update((s) => Object.assign(s.ai, { address: HERE, model: 'qwen3', claudeModel: 'opus', claudePath: '/usr/local/bin/claude' }));
-    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: HERE, model: 'qwen3', claudeModel: 'opus', claudePath: '/usr/local/bin/claude', omlxAddress: OMLX, keySaved: true, where: 'On this Mac', claudeModels });
+    await settings.update((s) => Object.assign(s.ai, { address: HERE, model: 'qwen3', claudeModel: 'opus', claudeEffort: 'low', claudePath: '/usr/local/bin/claude' }));
+    expect(await part()).toEqual({ backend: 'openai', omlx: false, address: HERE, model: 'qwen3', claudeModel: 'opus', claudeEffort: 'low', claudePath: '/usr/local/bin/claude', omlxAddress: OMLX, keySaved: true, where: 'On this Mac', claudeModels });
     await settings.update((s) => (s.ai.address = 'https://api.example.com/v1'));
     expect(await part()).toMatchObject({ keySaved: false, where: 'api.example.com' });
     await settings.update((s) => (s.ai.omlx = true));
@@ -155,12 +155,13 @@ describe('the AI Side Bar part’s calls', () => {
     expect(await set('omlx', true)).toMatchObject({ ok: true, state: { omlx: true } });
     expect(await set('backend', 'claude-code')).toMatchObject({ ok: true, state: { backend: 'claude-code' } });
     expect(await set('claudeModel', 'sonnet')).toMatchObject({ ok: true });
+    expect(await set('claudeEffort', 'max')).toMatchObject({ ok: true, state: { claudeEffort: 'max' } });
     expect(await set('claudePath', '/opt/homebrew/bin/claude')).toMatchObject({ ok: true });
-    expect(settings.get().ai).toEqual({ backend: 'claude-code', omlx: true, address: HERE, model: 'qwen3', claudeModel: 'sonnet', claudePath: '/opt/homebrew/bin/claude' });
+    expect(settings.get().ai).toEqual({ backend: 'claude-code', omlx: true, address: HERE, model: 'qwen3', claudeModel: 'sonnet', claudeEffort: 'max', claudePath: '/opt/homebrew/bin/claude' });
     expect(JSON.parse(await inFile()).ai).toEqual(settings.get().ai);
     const before = await inFile();
     expect(await set('address', 'http://example.com')).toEqual({ ok: false, message: 'Use https:// for example.com: plain http:// is only for this Mac, private networks and Tailscale.' });
-    for (const [field, value] of [['omlx', 'yes'], ['backend', 'other'], ['model', 7], ['claudeModel', '--help'], ['claudePath', 'claude'], ['address', 'x'.repeat(5000)], ['model', null], ['address', undefined]]) {
+    for (const [field, value] of [['omlx', 'yes'], ['backend', 'other'], ['model', 7], ['claudeModel', '--help'], ['claudeEffort', 'ultra'], ['claudePath', 'claude'], ['address', 'x'.repeat(5000)], ['model', null], ['address', undefined]]) {
       expect((await set(field, value)).ok, `${String(field)} = ${String(value).slice(0, 20)}`).toBe(false);
     }
     for (const field of ['ai.address', 'keys', 'ui.theme', '__proto__', 7, null]) expect(await set(field, 'x'), String(field)).toEqual({ ok: false, message: 'This setting is not changed here.' });

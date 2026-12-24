@@ -17,6 +17,7 @@ import type { BibToolsApi } from './bib-tools-api.ts';
 import type { RenameApi } from './rename-api.ts';
 import type { BibFetchApi } from './bib-fetch-api.ts';
 import type { AiApi, AiBackendId, AiEvent, AiModel } from './ai-api.ts';
+import type { AiEffort } from './ai-effort.ts';
 import type { FrontPlace, PanelId, Place } from './panels.ts';
 
 // ---------------------------------------------------------------- projects and files
@@ -335,6 +336,8 @@ export interface AiSettings {
   model: string;
   /** Claude Code's model; '': its own choice. */
   claudeModel: string;
+  /** How much effort Claude Code has the model make; '': the model's own level. */
+  claudeEffort: AiEffort | '';
   /** Where the text goes with the backend 'openai': 'On this Mac', a host name, or '' while no server is set up. Main works it out; what a window sends for it is ignored. */
   where: string;
   /**

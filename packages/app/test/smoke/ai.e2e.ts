@@ -365,9 +365,9 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const app = a!;
     await app.page.getByTestId('ai-model').click();
     const rows = app.page.getByTestId('ai-menu-model');
-    await waitUntil('the models, Claude Code’s with their versions', async () => (await rows.count()) === 6 && (await rows.nth(3).textContent()) === 'Fable 5.2');
-    assert.deepEqual(await rows.allTextContents(), ['tiny-chatloaded', 'big-chat', ...VERSIONS]);
-    assert.deepEqual(await app.page.locator('.ai-menu-title').allTextContents(), ['Model serverOn this Mac', 'Runs the Claude Code program']);
+    await waitUntil('the models, Claude Code’s with their versions', async () => (await rows.count()) === VERSIONS.length + 2 && !(await app.page.getByTestId('ai-menu').textContent())!.includes('Looking'));
+    assert.deepEqual(await rows.allTextContents(), [...VERSIONS, 'tiny-chatloaded', 'big-chat']);
+    assert.deepEqual(await app.page.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', 'Model serverOn this Mac']);
     assert.deepEqual(server.requests.map((r) => r.url).sort(), ['/v1/models', '/v1/models/status']);
     const runs = (await noted()).filter((e) => e['args']).map((e) => (e['args'] as string[]).join(' '));
     assert.deepEqual(runs, ['--help', 'auth status', '-p --input-format stream-json --output-format stream-json --verbose --restricted --strict-mcp-config --mcp-config {"mcpServers":{}} --tools  --disable-slash-commands --no-session-persistence']);
@@ -932,13 +932,13 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
   test('the same edit through the stand-in program and the real link', async () => {
     const app = a!;
     await app.page.getByTestId('ai-model').click();
-    const opus = app.page.getByTestId('ai-menu-claude-code').locator('[data-model="opus"]');
+    const opus = app.page.getByTestId('ai-menu-claude-code').locator('[data-model="claude-opus-5-5"]');
     await opus.click();
     await waitUntil('the button', async () => (await app.page.getByTestId('ai-model').textContent()) === 'Opus 5.5▾');
     assert.match((await app.page.getByTestId('ai-where').textContent())!, /Anthropic, through Claude Code$/);
     await waitUntil('the choice saved', async () => {
       const { ai } = JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { backend: string; claudeModel: string } };
-      return ai.backend === 'claude-code' && ai.claudeModel === 'opus';
+      return ai.backend === 'claude-code' && ai.claudeModel === 'claude-opus-5-5';
     });
     await app.page.getByTestId('ai-new').click();
     const chats = server.chats.length;
@@ -950,7 +950,8 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
 
     const log = await noted();
     const run = log.find((e) => (e['args'] as string[] | undefined)?.includes('--system-prompt'))!;
-    assert.equal((run['args'] as string[])[(run['args'] as string[]).indexOf('--model') + 1], 'opus');
+    assert.equal((run['args'] as string[])[(run['args'] as string[]).indexOf('--model') + 1], 'claude-opus-5-5');
+    assert.ok(!(run['args'] as string[]).includes('--effort'), 'the model’s own effort');
     assert.match(run['cwd'] as string, /texforge-claude$/);
     const { server: config } = log.find((e) => e['server'])!;
     if (process.platform === 'darwin') {
@@ -1061,9 +1062,9 @@ async function openSettings(app: App): Promise<Page> {
   return s;
 }
 
-describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
-  const savedAi = async (userData: string): Promise<Record<string, unknown>> => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: Record<string, unknown> }).ai;
+const savedAi = async (userData: string): Promise<Record<string, unknown>> => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: Record<string, unknown> }).ai;
 
+describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
   test('what is being typed is written when the window is closed by its red button', async () => {
     const userData = path.join(tmp, 'settings-close');
     const app = await launch(userData, settings({ ai: { model: 'tiny-chat' } }));
@@ -1141,10 +1142,10 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
 
 /** The rows as they are named before the program has listed its models, and after. */
 const NAMES = ['Claude Code’s choice', 'Fable', 'Opus', 'Sonnet'];
-const VERSIONS = ['Claude Code’s choice (Opus 5.5)', 'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5'];
+const VERSIONS = ['Claude Code’s choice (Opus 5.5)', 'Fable 5.2', 'Fable 5.1', 'Opus 5.5', 'Opus 4.8', 'Opus 4.6', 'Sonnet 5.5'];
 /** How often the stand-in has been asked for its models. */
 const asked = async (): Promise<number> => (await noted()).filter((e) => e['control']).length;
-const savedClaudeModel = async (userData: string): Promise<string> => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { claudeModel: string } }).ai.claudeModel;
+const savedClaudeModel = async (userData: string): Promise<unknown> => (await savedAi(userData))['claudeModel'];
 
 /** A project with one document, in a window of its own. */
 async function withProject(name: string, ai: Record<string, unknown>, env: Record<string, string> = {}, ui: Record<string, unknown> = {}, args: string[] = []): Promise<{ a: App; userData: string }> {
@@ -1300,7 +1301,7 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       await waitUntil('the names', async () => (await options()).join() === NAMES.join());
       await select.locator('option').evaluateAll((els) => els.forEach((e, i) => ((e as HTMLElement & { was?: number }).was = i)));
       await waitUntil('the versions, without Check', async () => (await options()).join() === VERSIONS.join(), 15_000);
-      assert.deepEqual(await select.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLElement & { was?: number }).was)), [0, 1, 2, 3], 'the choices there stayed');
+      assert.deepEqual(await select.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLElement & { was?: number }).was ?? null)), [0, 1, 2, 3, null, null, null], 'the choices there stayed');
       assert.equal(await select.inputValue(), '');
       assert.deepEqual(await startsSince(from), LOOK);
       // and the button of the side bar, without its menu
@@ -1314,44 +1315,43 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     }
   });
 
-  test('the menu opened before the versions are in: the rows fill in where they stand, the keyboard staying on the model in use', async () => {
+  test('the menu opened before the versions are in: it waits for them, and then the keyboard is on the model in use', async () => {
     const before = await asked();
-    // the program takes two seconds to list its models; the model set is the short name of an older one
-    const { a, userData } = await withProject('versions', { claudeModel: 'fable' }, { FAKE_CLAUDE_MODELS: 'slow:2000' });
+    // the program takes some seconds to list its models; the model set is the short name of an older one
+    const { a, userData } = await withProject('versions', { claudeModel: 'fable' }, { FAKE_CLAUDE_MODELS: 'slow:3500' });
     try {
       await a.clickMenu('toggle-ai-bar');
       const button = a.page.getByTestId('ai-model');
       assert.equal(await button.textContent(), 'Fable▾');
       await button.focus();
       await a.page.keyboard.press('Enter');
-      const rows = a.page.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model');
+      const group = a.page.getByTestId('ai-menu-claude-code');
+      const rows = group.getByTestId('ai-menu-model');
       const labels = (): Promise<string[]> => rows.locator('.ai-menu-label').allTextContents();
       const held = (): Promise<string> => a.page.evaluate(() => (document.activeElement as HTMLElement).textContent ?? '');
-      await waitUntil('the names', async () => (await rows.count()) === 4);
-      assert.deepEqual(await labels(), NAMES);
-      await waitUntil('the keyboard on the model in use', async () => (await held()) === '✓Fable');
-      await rows.evaluateAll((els) => els.forEach((e, i) => ((e as HTMLElement & { was?: number }).was = i)));
-      await waitUntil('the versions', async () => (await rows.count()) === 5, 10_000);
-      assert.deepEqual(await labels(), [...VERSIONS, 'Fable 5.1']);
-      assert.deepEqual(await rows.evaluateAll((els) => els.map((e) => (e as HTMLElement & { was?: number }).was ?? null)), [0, 1, 2, 3, null], 'the rows there stayed');
-      // his model has a row of its own now, at the end: the keyboard is on it, not on a newer one
+      await waitUntil('the server’s models', async () => (await a.page.getByTestId('ai-menu-openai').getByTestId('ai-menu-model').count()) === 2);
+      assert.equal(await group.locator('.ai-menu-note').textContent(), 'Looking…');
+      assert.equal(await rows.count(), 0, 'no names that would change under the pointer');
+      await waitUntil('the versions', async () => (await rows.count()) === VERSIONS.length, 10_000);
+      assert.deepEqual(await labels(), VERSIONS);
+      // his short name is the row of the version it stands for, and the keyboard is on it
       assert.equal(await held(), '✓Fable 5.1');
-      assert.equal(await rows.nth(4).getAttribute('aria-current'), 'true');
+      assert.equal(await rows.nth(2).getAttribute('aria-current'), 'true');
       assert.equal(await button.textContent(), 'Fable 5.1▾');
       assert.equal(await button.getAttribute('aria-label'), 'Model: Fable 5.1');
       // what VoiceOver calls the rows
       const cdp = await a.page.context().newCDPSession(a.page);
       const { nodes } = await cdp.send('Accessibility.getFullAXTree');
       const spoken = nodes.filter((n) => !n.ignored && n.role?.value === 'menuitem').map((n) => String(n.name?.value));
-      assert.deepEqual(spoken.filter((n) => /Claude|Fable|Opus|Sonnet/.test(n)), [...VERSIONS, 'Fable 5.1']);
+      assert.deepEqual(spoken.filter((n) => /Claude|Fable|Opus|Sonnet/.test(n)), VERSIONS);
       assert.equal(await savedClaudeModel(userData), 'fable', 'the choice is as it was made');
 
-      // a row chosen takes the value the list gives for it; the old model's row goes with the choice
+      // a row chosen is saved by the model's full name, so that it stays at its version
       await rows.nth(1).click();
       await waitUntil('the choice saved', async () => (await savedClaudeModel(userData)) === 'claude-fable-5-2');
       await waitUntil('the button', async () => (await button.textContent()) === 'Fable 5.2▾');
       await button.click();
-      await waitUntil('the menu', async () => (await rows.count()) === 4);
+      await waitUntil('the menu', async () => (await rows.count()) === VERSIONS.length);
       assert.deepEqual(await labels(), VERSIONS);
       assert.equal(await rows.nth(1).getAttribute('aria-current'), 'true');
       await input(a).press('Escape');
@@ -1367,21 +1367,22 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     }
   });
 
-  test('a program that lists no models: the names, no message, and it is not asked again', async () => {
+  test('a program that lists no models: the names, no message; it is asked again when the menu opens', async () => {
     const before = await asked();
     const { a } = await withProject('versions-none', {}, { FAKE_CLAUDE_MODELS: 'error' });
     try {
       await a.clickMenu('toggle-ai-bar');
+      await waitUntil('the look', async () => (await asked()) === before + 1);
+      await sleep(500);
       const rows = a.page.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model');
-      for (const again of [false, true]) {
+      for (const times of [2, 3]) {
         await a.page.getByTestId('ai-model').click();
         await waitUntil('the menu', async () => (await rows.count()) === 4);
-        await sleep(again ? 100 : 1500);
         assert.deepEqual(await rows.locator('.ai-menu-label').allTextContents(), NAMES);
         assert.equal(await a.page.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').count(), 0);
+        assert.equal(await asked(), before + times);
         await input(a).press('Escape');
       }
-      assert.equal(await asked(), before + 1);
     } finally {
       await a.close().catch(() => undefined);
     }
@@ -1401,6 +1402,73 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       await a.page.getByTestId('ai-model').click();
       const note = a.page.getByTestId('ai-menu-claude-code').locator('.ai-menu-note');
       await waitUntil('the menu says why', async () => (await note.count()) === 1 && /signed out/.test((await note.textContent())!), 15_000);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('the effort stands beside the model: the levels it takes, saved, and given to the program', async () => {
+    const from = (await noted()).length;
+    const { a, userData } = await withProject('effort', { claudeModel: 'claude-fable-5-2' }, {}, { aiBar: true });
+    try {
+      await labelled(a, 'Fable 5.2');
+      const button = a.page.getByTestId('ai-effort');
+      const levels = a.page.getByTestId('ai-effort-level');
+      const shows = (name: string): Promise<void> => waitUntil(`the effort ${name}`, async () => (await button.getAttribute('aria-label')) === `Effort: ${name}` && (await levels.count()) === 0);
+      const choose = async (model: string): Promise<void> => {
+        await a.page.getByTestId('ai-model').click();
+        await a.page.getByTestId('ai-menu').locator(`[data-model="${model}"]`).click();
+      };
+      /** The last options of each conversation's program. */
+      const started = async (): Promise<string[][]> => (await noted()).slice(from).flatMap((e) => (e['args']?.includes('--system-prompt') ? [(e['args'] as string[]).slice(-4)] : []));
+      const ask = async (words: string, answers: number): Promise<void> => {
+        await say(a, words);
+        await waitUntil('the answer', async () => (await a.page.getByTestId('ai-answer').count()) === answers && (await answer(a).textContent())!.includes('Hello wörld.') && (await send(a).textContent()) === 'Send', 60_000);
+      };
+
+      assert.equal(await button.innerText(), 'Effort: Default ▾');
+      await button.click();
+      assert.deepEqual(await levels.allTextContents(), ['✓Default', 'Low', 'Medium', 'High', 'Extra High', 'Max']);
+      await levels.filter({ hasText: 'Extra High' }).click();
+      await shows('Extra High');
+      await waitUntil('the level saved', async () => (await savedAi(userData))['claudeEffort'] === 'xhigh');
+      await ask('Hello', 1);
+      assert.deepEqual(await started(), [['--model', 'claude-fable-5-2', '--effort', 'xhigh']]);
+
+      // with the keyboard; the next message of the conversation goes to a program at the new level
+      await button.focus();
+      await a.page.keyboard.press('Enter');
+      assert.equal(await a.page.evaluate(() => document.activeElement!.textContent), '✓Extra High', 'the keyboard is on the level in use');
+      await a.page.keyboard.press('ArrowDown');
+      await a.page.keyboard.press('Enter');
+      await shows('Max');
+      assert.equal(await focused(a), 'ai-effort');
+      await ask('Once more', 2);
+      assert.deepEqual((await started()).slice(1), [['--model', 'claude-fable-5-2', '--effort', 'max']]);
+
+      // a model without the level chosen: what it works at is shown, and the choice is kept for the others
+      await button.click();
+      await levels.filter({ hasText: 'Extra High' }).click();
+      await choose('claude-opus-4-6');
+      await shows('High');
+      await button.click();
+      assert.deepEqual(await levels.allTextContents(), ['Default', 'Low', 'Medium', '✓High', 'Max']);
+      await input(a).press('Escape');
+      await choose('claude-sonnet-5-5');
+      await shows('Extra High');
+      assert.equal((await savedAi(userData))['claudeEffort'], 'xhigh');
+
+      // Settings has the same, and what is chosen there is on the button at once
+      const s = await openSettings(a);
+      const select = s.getByTestId('setting-ai.claudeEffort');
+      assert.deepEqual(await select.locator('option').allTextContents(), ['Default', 'Low', 'Medium', 'High', 'Extra High', 'Max']);
+      assert.equal(await select.inputValue(), 'xhigh');
+      await select.selectOption('low');
+      await shows('Low');
+
+      // a model server has none
+      await choose('tiny-chat');
+      await waitUntil('no effort', async () => !(await button.isVisible()));
     } finally {
       await a.close().catch(() => undefined);
     }
@@ -1451,10 +1519,10 @@ describe('the model menu where the AI panel stands low', { skip: PICTURES !== ''
     await sleep(300);
   }
 
-  /** Both kinds have their rows: `n` of the server's and the four of Claude Code. */
+  /** Both kinds have their rows: `n` of the server's, and Claude Code's. */
   async function rows(n: number): Promise<void> {
     const menu = a!.page.getByTestId('ai-menu');
-    await waitUntil('the rows', async () => (await menu.getByTestId('ai-menu-model').count()) === n + 4 && !(await menu.textContent())!.includes('Looking'), 30_000);
+    await waitUntil('the rows', async () => (await menu.getByTestId('ai-menu-model').count()) === n + VERSIONS.length && !(await menu.textContent())!.includes('Looking'), 30_000);
     await sleep(200);
   }
 
@@ -1591,6 +1659,10 @@ describe('pictures of Claude Code’s versions', { skip: PICTURES === '' || THEM
           await input(a).press('Escape');
           await sleep(300);
           await writeFile(path.join(out, `${look.name}-${picture}-closed.png`), await a.page.screenshot({ scale: 'device', animations: 'disabled' }));
+          await a.page.getByTestId('ai-effort').click();
+          await a.page.mouse.move(2, 2);
+          await sleep(300);
+          await writeFile(path.join(out, `${look.name}-${picture}-effort.png`), await a.page.screenshot({ scale: 'device', animations: 'disabled' }));
         } finally {
           await a.close().catch(() => undefined);
         }
@@ -1688,7 +1760,7 @@ describe('pictures of the AI side bar', { skip: PICTURES === '' || THEMES.length
     await both('01-empty-no-model');
     await menu();
     await both('02-menu');
-    await a.page.getByTestId('ai-menu-model').first().click();
+    await a.page.getByTestId('ai-menu-openai').getByTestId('ai-menu-model').first().click();
     await both('03-empty');
 
     await fixIt();
@@ -1965,7 +2037,7 @@ describe('pictures of the AI side bar in colour themes', { skip: PICTURES === ''
       // Claude Code's warning about a limit of the plan, above the input
       await a.page.getByTestId('ai-new').click();
       await a.page.getByTestId('ai-model').click();
-      await a.page.getByTestId('ai-menu-claude-code').locator('[data-model="opus"]').click();
+      await a.page.getByTestId('ai-menu-claude-code').locator('[data-model="claude-opus-5-5"]').click();
       await say(a, 'Is the abstract too long?');
       await answered(a, 'Hello wörld.');
       await waitUntil('the warning', () => a.page.getByTestId('ai-limit').isVisible());

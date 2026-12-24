@@ -6,8 +6,9 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { atEnd, Conversation, emptyText, hasModel, keyAction, limitChanges, limitText, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
+import { atEnd, Conversation, effortButton, effortRows, emptyText, hasModel, keyAction, limitChanges, limitText, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Choice, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
 import type { AiBackendId, AiContext, AiLimit, AiMessage, AiState, AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+import { AI_EFFORTS, effortInForce } from '../src/shared/ai-effort.ts';
 
 const CONTEXT: AiContext = { file: 'main.tex', line: 3, column: 1, selection: null, around: '', section: null, openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'pdflatex', errors: 0 };
 
@@ -524,6 +525,36 @@ describe('the model in use', () => {
   });
 });
 
+describe('the effort', () => {
+  const ALL = [...AI_EFFORTS];
+  const claude: Choice = { backend: 'claude-code', model: 'claude-opus-5-5', label: 'Opus 5.5', effort: '', efforts: ALL };
+  const labels = (choice: Choice): string[] => effortRows(choice).map((r) => `${r.current ? '✓ ' : ''}${r.label}`);
+
+  it('has a button that says the level, and a menu of those the model takes', () => {
+    expect(effortButton(claude)).toEqual({ text: 'Default', name: 'Effort: Default' });
+    expect(labels(claude)).toEqual(['✓ Default', 'Low', 'Medium', 'High', 'Extra High', 'Max']);
+    expect(effortRows(claude).map((r) => r.id)).toEqual(['', ...ALL]);
+    expect(effortButton({ ...claude, effort: 'xhigh' })).toEqual({ text: 'Extra High', name: 'Effort: Extra High' });
+    expect(labels({ ...claude, effort: 'xhigh' })).toEqual(['Default', 'Low', 'Medium', 'High', '✓ Extra High', 'Max']);
+  });
+
+  it('shows the level at which the model works: the next below, if it does not take the one chosen', () => {
+    const older: Choice = { ...claude, effort: 'xhigh', efforts: ['low', 'medium', 'high', 'max'] };
+    expect(effortButton(older)!.text).toBe('High');
+    expect(labels(older)).toEqual(['Default', 'Low', 'Medium', '✓ High', 'Max']);
+    expect(effortButton({ ...older, effort: 'max' })!.text).toBe('Max');
+    expect(effortInForce('low', ['medium', 'high'])).toBe('');
+    expect(effortInForce('', ['medium'])).toBe('');
+  });
+
+  it('offers all levels while those of the model are not known, and has no button without any, or with a server', () => {
+    for (const efforts of [undefined, ALL]) expect(effortRows({ ...claude, effort: 'max', efforts }).filter((r) => r.current).map((r) => r.id)).toEqual(['max']);
+    expect(labels({ ...claude, efforts: undefined })).toHaveLength(6);
+    expect(effortButton({ ...claude, effort: 'max', efforts: [] })).toBeNull();
+    expect(effortButton({ backend: 'openai', model: 'qwen', label: 'Qwen 3' })).toBeNull();
+  });
+});
+
 describe('keys', () => {
   const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, code: '', keyCode: 0, isComposing: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...more });
   const idle = { input: true, running: false, empty: true, mac: true };
@@ -605,36 +636,80 @@ describe('the model menu', () => {
     const { asked, changed, models } = menu();
     expect(asked).toHaveLength(0);
     models.open();
-    expect(asked.map((a) => a.backend)).toEqual(['openai', 'claude-code']);
+    expect(asked.map((a) => a.backend)).toEqual(['claude-code', 'openai']);
     expect(models.state('openai')).toBeNull();
-    asked[1]!.answer(claude);
+    asked[0]!.answer(claude);
     await settle();
     expect(models.state('claude-code')).toBe(claude);
     expect(models.state('openai')).toBeNull();
-    expect(changed).toEqual(['openai', 'claude-code', 'claude-code']);
-    asked[0]!.answer(ready);
+    expect(changed).toEqual(['claude-code', 'openai', 'claude-code', 'openai']);
+    asked[1]!.answer(ready);
     await settle();
     expect(models.state('openai')).toBe(ready);
+    models.close();
+  });
+
+  it('keeps the server’s models back until Claude Code’s, which stand above them, are there; 1.5 s at most', async () => {
+    vi.useFakeTimers();
+    try {
+      const { asked, changed, models } = menu();
+      models.open();
+      asked[1]!.answer(ready);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(models.state('openai')).toBeNull();
+      changed.length = 0;
+      asked[0]!.answer(claude);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(changed).toEqual(['claude-code', 'openai']); // both at once
+      expect(models.state('openai')).toBe(ready);
+      // Check Again takes nothing away from the server's
+      models.check('claude-code');
+      expect(models.state('claude-code')).toBeNull();
+      expect(models.state('openai')).toBe(ready);
+      models.close();
+      // a program that does not answer
+      models.open();
+      asked[4]!.answer(ready);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(models.state('openai')).toBeNull();
+      changed.length = 0;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(changed).toEqual(['openai']);
+      expect(models.state('openai')).toBe(ready);
+      expect(models.state('claude-code')).toBeNull();
+      // closed while one waits: nothing comes of it later
+      models.close();
+      models.open();
+      models.close();
+      changed.length = 0;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(changed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks again on Check Again, and drops answers to earlier questions', async () => {
     const { asked, changed, models } = menu();
     models.open();
     models.close();
-    asked[0]!.answer(ready);
+    asked[1]!.answer(ready);
     await settle();
     expect(models.state('openai')).toBeNull();
     models.open();
+    asked[2]!.answer(claude);
+    await settle();
     models.check('openai');
     expect(asked).toHaveLength(5);
     changed.length = 0;
-    asked[2]!.answer(ready);
+    asked[3]!.answer(ready);
     await settle();
     expect(changed).toEqual([]);
     expect(models.state('openai')).toBeNull();
     asked[4]!.answer(ready);
     await settle();
     expect(models.state('openai')).toBe(ready);
+    models.close();
   });
 
   it('takes a question that fails for a backend that is not ready', async () => {
@@ -642,7 +717,11 @@ describe('the model menu', () => {
     models.open();
     asked[0]!.fail(new Error('No handler for ai-state.'));
     await settle();
+    expect(models.state('claude-code')).toEqual({ backend: 'claude-code', ready: false, message: 'No handler for ai-state.' });
+    asked[1]!.fail(new Error('No handler for ai-state.'));
+    await settle();
     expect(models.state('openai')).toEqual({ backend: 'openai', ready: false, message: 'No handler for ai-state.' });
+    models.close();
   });
 
   it('shows Looking… until there is an answer', () => {

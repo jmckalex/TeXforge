@@ -165,7 +165,7 @@ const link: Link = (socket) => ({ command: PROGRAM, args: ['--an-argument', '--c
 const socketOf = (args: string[]): string => (JSON.parse(args[args.indexOf('--mcp-config') + 1]!) as { mcpServers: { texforge: { args: string[] } } }).mcpServers.texforge.args.at(-1)!;
 
 /** A backend on the stand-in, in folders of the test's own. */
-function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string } = {}, projects: () => string[] = () => [], reach: Link = link) {
+function setup(extra: Record<string, string> = {}, config: { path?: string; model?: string; effort?: string } = {}, projects: () => string[] = () => [], reach: Link = link) {
   const made = vi.spyOn(fs, 'mkdtempSync');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-claude-'));
   const folder = (name: string): string => {
@@ -189,7 +189,7 @@ function setup(extra: Record<string, string> = {}, config: { path?: string; mode
     started.push({ command, args, options, child });
     return child;
   }) as typeof nodeSpawn;
-  const settings = { path: claude, model: '', ...config };
+  const settings = { path: claude, model: '', effort: '', ...config };
   const workDir = path.join(dir, 'user-data', 'claude');
   let changed = 0;
   const backend = createClaudeBackend({ link: reach, workDir, version: '9.9.9', config: () => settings, projects, env, spawn, modelsChanged: () => void changed++ });
@@ -257,6 +257,8 @@ Options:
       Comma or space-separated list of tool names to allow (e.g. "Bash(git *)
       Edit")
   --disable-slash-commands              Disable all skills and commands
+  --effort <level>                      Effort level for the current session
+                                        (low, medium, high, xhigh, max)
   --include-partial-messages            Include partial message chunks as they
                                         arrive (only works with --print and
                                         --output-format=stream-json)
@@ -305,15 +307,16 @@ const ASKS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-
 
 unix('the versions of its models', () => {
   const NAMES = ['Claude Code’s choice', 'Fable', 'Opus', 'Sonnet'];
-  const VERSIONS = ['Claude Code’s choice (Opus 5.5)', 'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5'];
+  const VERSIONS = ['Claude Code’s choice (Opus 5.5)', 'Fable 5.2', 'Fable 5.1', 'Opus 5.5', 'Opus 4.8', 'Opus 4.6', 'Sonnet 5.5'];
   const labels = (): string[] => knownRows('').map((r) => r.label);
   const offered = (state: AiState): string[] => (state.ready ? state.models.map((m) => m.label) : []);
 
-  test('asked with one line when the menu checks, which does not wait for it; the names say the versions then', async () => {
+  test('asked with one line when the menu checks, which waits for them; each comes with its levels of effort', async () => {
     const t = setup({ FAKE_CLAUDE_MODELS: 'slow:700' });
-    expect(offered(await t.backend.state())).toEqual(NAMES);
-    expect(t.changes()).toBe(0);
-    await vi.waitFor(() => expect(t.changes()).toBe(1), { timeout: 10_000 });
+    const state = await t.backend.state();
+    expect(offered(state)).toEqual(VERSIONS);
+    expect(state.ready && state.models.map((m) => m.efforts?.length)).toEqual([5, 5, 5, 5, 5, 4, 5]);
+    expect(t.changes()).toBe(1);
     expect(labels()).toEqual(VERSIONS);
     expect(t.asked().map((s) => s.args)).toEqual([ASKS]);
     expect(t.notes().flatMap((n) => (n.control ? [n.control] : []))).toEqual([{ type: 'control_request', request_id: '1', request: { subtype: 'initialize' } }]);
@@ -364,19 +367,36 @@ unix('the versions of its models', () => {
     expect(labels()).toEqual(NAMES);
   });
 
-  test.each(['error', 'empty', 'none'])('an answer of "%s": the names as before, no message, and not asked again', async (how) => {
+  test.each(['error', 'empty', 'none'])('an answer of "%s": the names as before, no message; asked again at the next check, not at the next look', async (how) => {
     const t = setup({ FAKE_CLAUDE_MODELS: how });
-    expect(await t.backend.state()).toMatchObject({ ready: true });
-    await ended(t.asked()[0]!.child);
-    expect(offered(await t.backend.state())).toEqual(NAMES);
-    expect(t.changes()).toBe(0);
+    await t.backend.look();
+    await t.backend.look();
     expect(t.asked()).toHaveLength(1);
+    expect(labels()).toEqual(NAMES);
+    const state = await t.backend.state();
+    expect(state).toMatchObject({ ready: true });
+    expect(offered(state)).toEqual(NAMES);
+    expect(t.asked()).toHaveLength(2);
+    expect(t.changes()).toBe(0);
+    t.env.FAKE_CLAUDE_MODELS = '';
+    expect(offered(await t.backend.state())).toEqual(VERSIONS);
+    expect(offered(await t.backend.state())).toEqual(VERSIONS);
+    expect(t.asked()).toHaveLength(3);
+    expect(t.changes()).toBe(1);
+  });
+
+  test('two checks at once ask once', async () => {
+    const t = setup({ FAKE_CLAUDE_MODELS: 'slow:300' });
+    expect((await Promise.all([t.backend.state(), t.backend.state()])).map(offered)).toEqual([VERSIONS, VERSIONS]);
+    expect(t.asked()).toHaveLength(1);
+    expect(t.changes()).toBe(1);
   });
 
   test('a program that does not answer within five seconds is ended, and the names stay', async () => {
     const t = setup({ FAKE_CLAUDE_MODELS: 'never' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    expect(await t.backend.state()).toMatchObject({ ready: true });
+    const state = t.backend.state();
+    await until(() => t.asked().length === 1);
     const [asked] = t.asked();
     await vi.advanceTimersByTimeAsync(4999);
     expect(gone(asked!.child)).toBe(false);
@@ -384,16 +404,21 @@ unix('the versions of its models', () => {
     vi.useRealTimers();
     await ended(asked!.child);
     expect(asked!.child.signalCode).toBe('SIGKILL');
+    const answer = await state;
+    expect(answer).toMatchObject({ ready: true });
+    expect(offered(answer)).toEqual(NAMES);
     expect(labels()).toEqual(NAMES);
   });
 
   test('dispose ends the asking too', async () => {
     const t = setup({ FAKE_CLAUDE_MODELS: 'never' });
-    await t.backend.state();
+    const state = t.backend.state();
+    await until(() => t.asked().length === 1);
     expect(t.backend.busy()).toBe(true);
     t.backend.dispose();
     await t.backend.ended();
     expect(t.asked()[0]!.child.signalCode).toBe('SIGKILL');
+    await state; // which does not stay open
   });
 
   test.each(['', 'error'])('nothing of the account comes out of it (FAKE_CLAUDE_MODELS=%s)', async (how) => {
@@ -496,17 +521,10 @@ unix('finding and checking Claude Code', () => {
     const t = setup();
     expect(t.backend.id).toBe('claude-code');
     expect(t.started).toEqual([]);
-    expect(await t.backend.state()).toEqual({
-      backend: 'claude-code',
-      ready: true,
-      where: 'Anthropic, through Claude Code',
-      models: [
-        { id: '', label: 'Claude Code’s choice' },
-        { id: 'fable', label: expect.any(String) },
-        { id: 'opus', label: expect.any(String) },
-        { id: 'sonnet', label: expect.any(String) },
-      ],
-    });
+    const state = await t.backend.state();
+    expect(state).toEqual({ backend: 'claude-code', ready: true, where: 'Anthropic, through Claude Code', models: knownRows('') });
+    // each version by its full name, which stays with it
+    expect(state.ready && state.models.map((m) => m.id)).toEqual(['', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-4-8', 'claude-opus-4-6', 'claude-sonnet-5-5']);
     expect(t.started.map((s) => s.args)).toEqual([['--help'], ['auth', 'status'], ASKS]); // the last: which models there are
     for (const s of t.started) {
       expect(s.options.cwd).toBe(t.workDir);
@@ -727,11 +745,23 @@ unix('an answer', () => {
     expect(t.sessions().map((s) => s.args.slice(-2))).toEqual([['--model', 'opus'], ['--model', 'fable']]);
   });
 
-  test('claudeArgs: the model only when one is chosen', () => {
-    const none = claudeArgs({ mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: '' });
+  test('the effort chosen counts, also before one named in the environment, which counts when none is chosen', async () => {
+    const t = setup({ CLAUDE_CODE_EFFORT_LEVEL: 'low' }, { model: 'fable', effort: 'max' });
+    await t.backend.run(turn('Hi', { conversation: 'a' }));
+    t.settings.effort = '';
+    await t.backend.run(turn('Hi', { conversation: 'b' }));
+    expect(t.sessions().map((s) => s.args.slice(-2))).toEqual([['--effort', 'max'], ['--model', 'fable']]);
+    expect(t.sessions().map((s) => s.options.env!['CLAUDE_CODE_EFFORT_LEVEL'])).toEqual([undefined, 'low']);
+  });
+
+  test('claudeArgs: the model and the effort only when one is chosen', () => {
+    const some = { mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: '', effort: '' };
+    const none = claudeArgs(some);
     expect(none.slice(9, 11)).toEqual(['--mcp-config', '{"mcpServers":{}}']);
     expect(none.slice(-2)).toEqual(['--system-prompt', 'Be brief.']);
-    expect(claudeArgs({ mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: 'sonnet' })).toEqual([...none, '--model', 'sonnet']);
+    expect(claudeArgs({ ...some, model: 'sonnet' })).toEqual([...none, '--model', 'sonnet']);
+    expect(claudeArgs({ ...some, effort: 'xhigh' })).toEqual([...none, '--effort', 'xhigh']);
+    expect(claudeArgs({ ...some, model: 'sonnet', effort: 'low' })).toEqual([...none, '--model', 'sonnet', '--effort', 'low']);
   });
 
   test('an edit goes through the socket to the running turn, and its result back', async () => {
@@ -1123,7 +1153,7 @@ unix('when the process ends', () => {
     expect(t.messages()).toEqual([SO_FAR + message('One'), message('Two'), message('Think hard. !crash'), SO_FAR + message('Still there?'), message('More')]);
   });
 
-  test('another model starts a new process, given the conversation so far', async () => {
+  test('another model starts a new process, given the conversation so far, and so does another effort', async () => {
     const t = setup();
     await t.backend.run(turn(message('One')));
     await t.backend.run(turn(message('Two'), { model: 'sonnet', earlier: SO_FAR }));
@@ -1132,6 +1162,13 @@ unix('when the process ends', () => {
     await ended(first!.child);
     expect(fs.existsSync(path.dirname(socketOf(first!.args)))).toBe(false);
     expect(t.messages().at(-1)).toBe(SO_FAR + message('Two'));
+    t.settings.effort = 'high';
+    await t.backend.run(turn(message('Three'), { model: 'sonnet', earlier: SO_FAR }));
+    await t.backend.run(turn(message('Four'), { model: 'sonnet', earlier: SO_FAR }));
+    expect(t.sessions()).toHaveLength(3);
+    expect(t.sessions()[2]!.args.slice(-4)).toEqual(['--model', 'sonnet', '--effort', 'high']);
+    await ended(second!.child);
+    expect(t.messages().slice(-2)).toEqual([SO_FAR + message('Three'), message('Four')]);
   });
 
   test('APA 7th switched off: a new process, which has been told of no style', async () => {

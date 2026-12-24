@@ -93,6 +93,10 @@
   margin-left: auto;
 }
 
+.ai-effort {
+  flex: none;
+}
+
 .ai-model-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -428,6 +432,11 @@
   .ai-switch {
     margin-left: auto;
   }
+
+  /* its level alone, so that New Conversation fits beside it */
+  .ai-effort-word {
+    display: none;
+  }
 }
 
 /* ---------------------------------------------------------------- the model menu */
@@ -436,6 +445,10 @@
 .ai-menu {
   width: 300px;
   outline: none;
+}
+
+.ai-efforts {
+  width: 150px;
 }
 
 .ai-menu-group {

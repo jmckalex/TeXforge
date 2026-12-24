@@ -79,6 +79,7 @@ const OPTIONS = [
   ['--add-dir <directories...>', 'Additional directories to allow tool access to'],
   ['--allowedTools, --allowed-tools <tools...>', 'Comma or space-separated list of tool names to allow'],
   ['--disable-slash-commands', 'Disable all skills and commands'],
+  ['--effort <level>', 'Effort level for the current session\n(low, medium, high, xhigh, max)'],
   ['--include-partial-messages', 'Include partial message chunks as they arrive'],
   ['--input-format <format>', 'Input format (only works with --print)'],
   ['--mcp-config <configs...>', 'Load MCP servers from JSON files or strings'],
@@ -416,7 +417,8 @@ async function print() {
 
 // ---------------------------------------------------------------------------- initialize
 
-/** The models as 2.1.310 lists them, without what nothing reads; descriptions and account made up. */
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** Models as 2.1.310 lists them, without what nothing reads; descriptions and account made up. */
 const MODELS = [
   ['default', 'claude-opus-5-5', 'Default (recommended)'],
   ['opus', 'claude-opus-5-5', 'Opus 5.5'],
@@ -425,7 +427,8 @@ const MODELS = [
   ['haiku', 'claude-haiku-5-5', 'Haiku 5.5'],
   ['fable', 'claude-fable-5-1', 'Fable 5.1'],
   ['claude-opus-4-8', 'claude-opus-4-8', 'Opus 4.8'],
-].map(([value, resolvedModel, displayName]) => ({ value, resolvedModel, displayName, description: `account-marker in the words on ${value}` }));
+  ['claude-opus-4-6', 'claude-opus-4-6', 'Opus 4.6', LEVELS.filter((level) => level !== 'xhigh')],
+].map(([value, resolvedModel, displayName, levels = LEVELS]) => ({ value, resolvedModel, displayName, description: `account-marker in the words on ${value}`, supportsEffort: true, supportedEffortLevels: levels }));
 /** Stands for what the real answer says of the user's account, which nothing may take. */
 const ACCOUNT = { email: 'account-marker-email', organization: 'account-marker-organization', subscriptionType: 'account-marker-plan' };
 

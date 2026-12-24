@@ -32,7 +32,7 @@ What holds it together:
 | `app/src/main/ai/backend.ts` | `AiBackend`, what both kinds of model are to the service |
 | `app/src/main/ai/openai.ts`, `sse.ts` | OpenAI-compatible servers |
 | `app/src/main/ai/claude-code.ts`, `claude-stream.ts`, `live-mcp.ts` | Claude Code, its output, and its tools' socket |
-| `app/src/main/ai/claude-models.ts` | The versions of Claude Code's models: what is read from the program's list, and the rows made of it |
+| `app/src/main/ai/claude-models.ts`, `app/src/shared/ai-effort.ts` | The versions of Claude Code's models: what is read from the program's list, and the rows made of it; the levels of effort |
 | `app/src/main/ai/prompt.ts` | What the model is told, and the words of a conversation for a model that has not heard it (`Transcript`) |
 | `app/src/main/ai/address.ts`, `key-store.ts`, `omlx.ts` | The server's address, its key, and oMLX's own settings |
 | `app/src/renderer/ai/dock.ts` | The bar's place in the window and what it asks of it; made at the first opening |
@@ -359,24 +359,32 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   `ai.backend` is Claude Code (`service.ts` `look`), once for each program while the app runs,
   also if it finds no plan sign-in, and says nothing; the menu and Check say why. A side bar open
   as a project opens asks only after the window has asked for its first typesetting, so that the
-  start is not slower. The check does not wait for the list.
+  start is not slower. The check waits for the list, so that the rows come once, with all versions.
   A program (path, size and change time of the file) is asked once while the app runs.
-  One that answers with an error or without models, or not within 5 s, leaves the plain names,
-  without a message, and is ended.
+  One that answers with an error or without models, or not within 5 s, is ended and leaves the
+  plain names, without a message; the next check asks it again.
 - **That answer also names the account**, with its e-mail address and organization. Of each model
-  `readModelList` takes the value `--model` takes, the model it stands for and its name, each
-  checked for its form and length; nothing else of the answer is kept, logged or sent to a window,
-  and the program's error output is not read. The tests' stand-in puts a marker in the account and
-  the descriptions, which must appear nowhere.
-- **The rows** (`claudeRows`): Claude Code's choice, with the version of what it stands for, then the
-  newest Fable, Opus and Sonnet of the list (by the version in the full name, so that 5.10 is after
-  5.9), each under the value the list gives for it: `opus` and `sonnet` are short names that move
-  with the program, while Fable 5.2 is `claude-fable-5-2` (the short name `fable` is 5.1 there).
-  Haiku and older models are not offered. The model in the settings is never changed: it takes the
-  row of the same model or gets a row of its own, at the end, and no two rows name one model. Before
-  the list is there the rows have their family's name alone. No version is written down in the code.
-  Main works the rows out (`knownRows`) for the windows' settings (`ai.claudeModels`) and the
-  Settings window; when a list comes, the windows get the app event `claude-models`.
+  `readModelList` takes the value `--model` takes, the model it stands for, its name and its levels
+  of effort, each checked for its form and length; nothing else of the answer is kept, logged or
+  sent to a window, and the program's error output is not read. The tests' stand-in puts a marker in
+  the account and the descriptions, which must appear nowhere.
+- **The rows** (`claudeRows`): Claude Code's choice, with the version of what it stands for, then
+  every version of Fable, Opus and Sonnet in the list, the newest first (by the version in the full
+  name, so that 5.10 is after 5.9). A version is saved by its full name, `claude-opus-5-5`, and so
+  stays: short names move with the program (`opus`, `sonnet`), or behind it (2.1.310 has Fable 5.2,
+  and `fable` is 5.1 there). Haiku is not offered. The model in the settings is never changed: a
+  short name takes the row of the model it stands for, one that has no row gets its own, at the end,
+  and no two rows name one model. Before the list is there the rows have their family's name alone.
+  No version is written down in the code. Main works the rows out (`knownRows`) for the windows'
+  settings (`ai.claudeModels`) and the Settings window; when a list comes, the windows get the app
+  event `claude-models`.
+- **Effort** (`shared/ai-effort.ts`): `ai.claudeEffort`, empty for the model's own level, or `low`,
+  `medium`, `high`, `xhigh`, `max`, given to the program as `--effort`. A model takes the levels its
+  entry in the list names (`supportedEffortLevels`); while they are not known all are offered, and a
+  model with none has no button. The level is kept when the model is changed: a model that does not
+  take it works at the next one below that it takes, as Claude Code does it, and the button and
+  Settings show that one (`effortInForce`). The program takes `CLAUDE_CODE_EFFORT_LEVEL` before
+  `--effort`, so a conversation's process does not get that variable when a level is chosen here.
 - **A process per conversation**, and so one per window at most: `claude -p` with JSON lines in and
   out, in `texforge-claude` in the temporary folder. It is empty, and it lies outside the home
   folder, so that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
@@ -385,8 +393,8 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   is left as it is. `--restricted`, `--strict-mcp-config`, `--tools ''` (no tools of its own) with
   only TeXforge's five allowed, `--no-session-persistence`, TeXforge's system prompt (`claudeArgs`).
   It ends after 10 idle minutes. A new process is first told the conversation so far (§6). A message
-  also gets a new process after a Stop, if it names another model or Settings another program, or
-  if it goes without the APA 7th block to a process that was told it.
+  also gets a new process after a Stop, if another model or effort is chosen or Settings names
+  another program, or if it goes without the APA 7th block to a process that was told it.
 - **`@` in a message:** `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` keeps an `@path`, which may be the
   document's own text, from attaching that file. The variable needs Claude Code 2.1.299; an older
   one still leaves out files from outside the working folder, because it runs with `--restricted`.
@@ -457,14 +465,18 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   width back); the right side bar is 240 to 700 px (`ui.aiBarWidth`), a left one with the AI
   panel at least 240 px, never more than half the window. `ui.aiBar` in `settings.json` says
   whether it is on.
-- The model menu lists the server's models (loaded ones first) under "Model server" and Claude
-  Code's under "Runs the Claude Code program", its own choice as "Claude Code’s choice", each with
-  its version once the program has listed them (§5); the rows there are filled anew, so that
-  nothing jumps and the keyboard stays on the model it was on. A kind that
-  is not ready says why, with its command, **Copy Command** and **Check Again**. Under the button
-  stands where the text goes: "On this Mac", the server's host, or "Anthropic, through Claude
-  Code". A long model name is cut on the button, whose title has it whole; one of Claude Code's,
-  which ends in the version, takes the line, with New Conversation below it. Its rows arrive after
+- The model menu lists Claude Code's models under "Runs the Claude Code program", its own choice as
+  "Claude Code’s choice", each with its version (§5), and then the server's (loaded ones first)
+  under "Model server", whose list can be long. The server's rows come with Claude Code's, or 1.5 s
+  after the menu was opened (`ModelMenu`), so that these do not push them away from the pointer.
+  Rows that get other names while the menu is open are filled anew, so that nothing jumps and the
+  keyboard stays on the model it was on. A kind that is not ready says why, with its command,
+  **Copy Command** and **Check Again**. Beside the button, while Claude Code answers, stands that of
+  its effort ("Effort: Default", in a narrow bar the level alone), with a menu of the levels the
+  model takes. Under them stands where the text goes: "On this Mac", the server's host, or
+  "Anthropic, through Claude Code". A long model name is cut on the button, whose title has it
+  whole; one of Claude Code's, which ends in the version, takes the line when the others do not fit
+  beside it. The menu's rows arrive after
   it opens and the button may stand low, so this popover is placed again whenever its size changes
   (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
   room, no higher than that room, so that it scrolls. The toolbar's popovers are placed once, as
@@ -489,8 +501,9 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
 ## 8. Settings and keys
 
 `ai` in `settings.json`: `backend` (`openai`, `claude-code`), `omlx`, `address`, `model`,
-`claudeModel`, `claudePath`. A window's settings patch can change `backend`, `model` and
-`claudeModel` only; where the text goes and which program runs change in the Settings window (its
+`claudeModel`, `claudeEffort`, `claudePath`. A window's settings patch can change `backend`,
+`model`, `claudeModel` and `claudeEffort` only; where the text goes and which program runs change in
+the Settings window (its
 **AI Side Bar** part) or in the file. A window is given `where` in place of the address. Keys are in
 `ai-keys.json` beside `settings.json` (mode 0600), encrypted with Electron's `safeStorage` (on a
 Mac with a secret in the Keychain, which macOS may ask about), per server; they never go to a

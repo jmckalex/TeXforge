@@ -48,8 +48,8 @@ export interface AiWindow {
   mount: HTMLElement;
   /** The settings in force now. */
   settings(): RendererSettings;
-  /** The model chosen here: in force at once, and saved. */
-  setAi(patch: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel'>>): void;
+  /** The model or the effort chosen here: in force at once, and saved. */
+  setAi(patch: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel' | 'claudeEffort'>>): void;
   /** The project shown, or null. */
   project(): { engine: string } | null;
   files(): readonly FileEntry[];
@@ -182,12 +182,16 @@ export class AiDock {
       // by the version of the text the lines are of: what was typed above since moves them
       reveal: (file, fromLine, _toLine, version) => win.reveal(file, fromLine, version),
       choice: () => {
-        const { backend, model, claudeModel, claudeModels, where } = win.settings().ai;
-        if (backend === 'claude-code') return { backend, model: claudeModel, label: claudeModels.find((m) => m.id === claudeModel)?.label ?? claudeModel, where: 'Anthropic, through Claude Code' };
+        const { backend, model, claudeModel, claudeEffort, claudeModels, where } = win.settings().ai;
+        if (backend === 'claude-code') {
+          const row = claudeModels.find((m) => m.id === claudeModel);
+          return { backend, model: claudeModel, label: row?.label ?? claudeModel, effort: claudeEffort, efforts: row?.efforts, where: 'Anthropic, through Claude Code' };
+        }
         return { backend, model, label: model, where };
       },
       claudeModels: () => win.settings().ai.claudeModels,
       choose: ({ backend, model }: { backend: AiBackendId; model: string }) => win.setAi({ backend, ...(backend === 'claude-code' ? { claudeModel: model } : { model }) }),
+      chooseEffort: (claudeEffort) => win.setAi({ backend: 'claude-code', claudeEffort }),
       apa7: () => win.apa7(),
       setApa7: (on) => win.setApa7(on),
       copy: (text) => void copyText(text),

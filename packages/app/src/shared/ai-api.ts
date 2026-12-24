@@ -2,6 +2,8 @@
  * The AI side bar (docs/24-ai-side-bar.md): what a window and main say to each other. The window
  * has the text, the cursor and the editor, so it runs the tools; main talks to the model.
  */
+import type { AiEffort } from './ai-effort.ts';
+
 export type AiBackendId = 'openai' | 'claude-code';
 export type AiToolName = 'read_file' | 'list_files' | 'edit_file' | 'insert_at_cursor' | 'problems';
 
@@ -26,6 +28,8 @@ export interface AiModel {
   id: string;
   label: string;
   loaded?: boolean;
+  /** Of a model of Claude Code's: the levels of effort it takes; missing while they are not known. */
+  efforts?: AiEffort[];
 }
 
 export type AiState =

@@ -666,8 +666,9 @@ As built (M6):
   edge is dragged as the left one's right edge).
   `ai` holds who answers (`backend`: `openai` or `claude-code`), the server
   (`omlx`, `address`, `model`) and Claude Code (`claudeModel`,
-  `claudePath`); a window can change `backend`, `model` and `claudeModel`
-  only, and is told `where` the text goes, not the address. Server keys are
+  `claudeEffort`, `claudePath`); a window can change `backend`, `model`,
+  `claudeModel` and `claudeEffort` only, and is told `where` the text goes,
+  not the address. Server keys are
   in `ai-keys.json` beside `settings.json`, encrypted with `safeStorage`
   (in memory when headless). The APA 7th switch is kept for each project,
   as `ai.style` of its view (`project-view.json`, §5e).

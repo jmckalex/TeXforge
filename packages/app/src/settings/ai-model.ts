@@ -7,6 +7,7 @@
  */
 
 import type { AiBackendId, AiState } from '../shared/ai-api.ts';
+import { effortChoices, effortInForce } from '../shared/ai-effort.ts';
 import type { AiPartField, AiPartState, AiSetResult, Choice, SettingsWindowApi } from '../shared/settings-window-api.ts';
 
 export type AiPartModelApi = Pick<SettingsWindowApi, 'ai' | 'setAi' | 'setAiKey' | 'checkAi' | 'copyAiCommand'>;
@@ -38,6 +39,8 @@ export interface AiPartView {
   /** `list`: the models the last check of the server brought. */
   model: { value: string; error: string | null; list: Choice[] };
   claudeModel: { value: string; list: Choice[] };
+  /** The levels the model takes, and the one it works at. */
+  claudeEffort: { value: string; list: Choice[] };
   claudePath: { value: string; error: string | null };
   key: { usable: boolean; saved: boolean; status: string; report: AiReport | null };
   server: { running: boolean; report: AiReport | null };
@@ -103,7 +106,7 @@ export class AiPartModel {
   }
 
   /** A switch or a popup: written at once. */
-  async set(field: 'backend' | 'omlx' | 'claudeModel', value: string | boolean): Promise<void> {
+  async set(field: 'backend' | 'omlx' | 'claudeModel' | 'claudeEffort', value: string | boolean): Promise<void> {
     // refused: the control is drawn again as what is set
     if (!(await this.#write(field, value)).ok) this.#changed();
   }
@@ -195,6 +198,7 @@ export class AiPartModel {
     const server = this.#checks.openai;
     const claude = this.#checks['claude-code'];
     const claudeModel = s?.claudeModel ?? '';
+    const levels = s?.claudeModels.find((m) => m.id === claudeModel)?.efforts;
     return {
       known: s !== null,
       backend: s?.backend ?? 'openai',
@@ -204,6 +208,7 @@ export class AiPartModel {
       model: { ...typed('model'), list: server.answer?.ready ? server.answer.models.map((m) => ({ value: m.id, label: m.loaded ? `${m.label} (loaded)` : m.label })) : [] },
       // as the side bar's menu has them (main works them out, with the one set among them)
       claudeModel: { value: claudeModel, list: (s?.claudeModels ?? []).map((m) => ({ value: m.id, label: m.label })) },
+      claudeEffort: { value: effortInForce(s?.claudeEffort ?? '', levels), list: effortChoices(levels).map(({ id, label }) => ({ value: id, label })) },
       claudePath: typed('claudePath'),
       key: {
         // (a refused address is no server to save a key for: Save would save nothing)

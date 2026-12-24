@@ -524,8 +524,8 @@ export class Shell {
     });
   }
 
-  /** The AI side bar's choice of model: in force at once, and saved. */
-  #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel'>>): void {
+  /** The AI side bar's choice of model or effort: in force at once, and saved. */
+  #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel' | 'claudeEffort'>>): void {
     this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, ...ai } };
     void this.#api.settings.set({ ai });
   }

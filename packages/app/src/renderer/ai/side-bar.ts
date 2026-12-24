@@ -7,9 +7,10 @@
  */
 
 import type { AiApi, AiBackendId, AiContext, AiEvent, AiModel, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiEffort } from '../../shared/ai-effort.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
-import { atEnd, BACKENDS, Conversation, emptyText, endNote, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Exchange, type MenuGroup, type ToolPart } from './conversation.ts';
+import { atEnd, BACKENDS, Conversation, effortButton, effortRows, emptyText, endNote, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Choice, type Exchange, type MenuGroup, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
@@ -25,11 +26,13 @@ export interface AiSideBarDeps {
   /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
   run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
   reveal(file: string, fromLine: number, toLine: number, version?: number): void;
-  /** The model in use, its name for the user, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
-  choice(): { backend: AiBackendId; model: string; label: string; where: string };
+  /** The model in use, its name for the user, the effort, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
+  choice(): Choice & { where: string };
   /** Claude Code's rows as they are named now (main works them out): the menu shows these. */
   claudeModels(): readonly AiModel[];
   choose(c: { backend: AiBackendId; model: string }): void;
+  /** Claude Code's effort; '': the model's own. */
+  chooseEffort(effort: AiEffort | ''): void;
   apa7(): boolean;
   setApa7(on: boolean): void;
   copy(text: string): void;
@@ -153,6 +156,8 @@ export class AiSideBar {
   readonly #popover = new Popover({ fillsLater: true });
   readonly #modelName = h('span', { class: 'ai-model-name' });
   readonly #modelButton: HTMLButtonElement;
+  readonly #effortName = h('span');
+  readonly #effortButton: HTMLButtonElement;
   readonly #where = h('span');
   readonly #whereLine: HTMLElement;
   readonly #transcript: HTMLElement;
@@ -182,6 +187,8 @@ export class AiSideBar {
   #size = '';
   /** The model menu, while it is open. */
   #menu: { element: HTMLElement; groups: Map<AiBackendId, HTMLElement> } | null = null;
+  /** The effort menu, while it is open. */
+  #efforts: HTMLElement | null = null;
 
   constructor(deps: AiSideBarDeps) {
     this.#deps = deps;
@@ -198,9 +205,15 @@ export class AiSideBar {
       this.#modelName,
       h('span', { 'aria-hidden': 'true' }, '▾'),
     );
+    this.#effortButton = button(
+      { class: 'ai-button ai-effort', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-testid': 'ai-effort', onclick: (e) => this.#openEfforts((e as MouseEvent).detail === 0) },
+      h('span', { class: 'ai-effort-word' }, 'Effort: '),
+      this.#effortName,
+      h('span', { 'aria-hidden': 'true' }, ' ▾'),
+    );
     const fresh = button({ class: 'ai-button ai-new', 'data-testid': 'ai-new', onclick: () => this.#newConversation() }, 'New Conversation');
     this.#whereLine = h('div', { class: 'ai-where', 'data-testid': 'ai-where' }, h('span', { class: 'ai-hidden' }, 'Where your text goes: '), this.#where);
-    const head = h('div', { class: 'ai-head' }, h('div', { class: 'ai-head-row' }, this.#modelButton, fresh), this.#whereLine);
+    const head = h('div', { class: 'ai-head' }, h('div', { class: 'ai-head-row' }, this.#modelButton, this.#effortButton, fresh), this.#whereLine);
 
     this.#emptySettings = button({ class: 'ai-button', 'data-testid': 'ai-empty-settings', onclick: () => deps.openSettings() }, 'Settings…');
     this.#empty = h('div', { class: 'ai-empty', 'data-testid': 'ai-empty' }, this.#emptyText, this.#emptySettings);
@@ -251,6 +264,14 @@ export class AiSideBar {
     this.#modelButton.dataset['backend'] = choice.backend;
     this.#modelButton.title = name;
     this.#modelButton.setAttribute('aria-label', name);
+    const effort = effortButton(choice);
+    this.#effortButton.hidden = effort === null;
+    if (effort) {
+      this.#effortName.textContent = effort.text;
+      this.#effortButton.title = effort.name;
+      this.#effortButton.setAttribute('aria-label', effort.name);
+    } else if (this.#efforts) this.#popover.close(false); // its button has gone
+    this.#drawEfforts();
     this.#where.textContent = choice.where;
     this.#whereLine.hidden = !choice.where;
     this.#apa7.setAttribute('aria-checked', String(this.#deps.apa7()));
@@ -432,10 +453,10 @@ export class AiSideBar {
       ...actions,
       ...rows,
     );
-    // the keyboard goes to the model in use or, with none chosen, to the server's first
+    // the keyboard goes to the model in use or, with none chosen, to the menu's first
     if (document.activeElement !== menu) return;
     const current = rows.find((row) => row.hasAttribute('aria-current'));
-    (current ?? (backend === 'openai' && !hasModel(choice) ? rows[0] : undefined))?.focus();
+    (current ?? (backend === BACKENDS[0] && !hasModel(choice) ? rows[0] : undefined))?.focus();
   }
 
   #modelRow(backend: AiBackendId): HTMLElement {
@@ -459,6 +480,44 @@ export class AiSideBar {
   #choose(backend: AiBackendId, model: string): void {
     this.#popover.close(true);
     this.#deps.choose({ backend, model });
+    this.settingsChanged();
+  }
+
+  // -------------------------------------------------------------- the effort menu
+
+  #openEfforts(keyboard: boolean): void {
+    if (this.#popover.anchor === this.#effortButton) return this.#popover.close(true);
+    const menu = h('div', { class: 'ai-menu ai-efforts', role: 'menu', 'aria-label': 'Effort', tabindex: -1, 'data-testid': 'ai-effort-menu' }, ...this.#effortRows());
+    menu.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') this.#popover.close(true);
+    });
+    this.#popover.open(this.#effortButton, menu, { label: 'Effort', keyboard, onClose: () => (this.#efforts = null) });
+    this.#efforts = menu;
+    if (keyboard) menu.querySelector<HTMLElement>('[aria-current]')?.focus();
+  }
+
+  #effortRows(): HTMLElement[] {
+    return effortRows(this.#deps.choice()).map(({ id, label, current }) => {
+      const row = menuRow('ai-effort-level', () => this.#chooseEffort(id), h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }, current ? '✓' : ''), h('span', { class: 'ai-menu-label' }, label));
+      row.dataset['effort'] = id;
+      if (current) row.setAttribute('aria-current', 'true');
+      return row;
+    });
+  }
+
+  /** The rows of the open menu anew: the level, or the model with its levels, was changed elsewhere. */
+  #drawEfforts(): void {
+    const menu = this.#efforts;
+    if (!menu) return;
+    const held = menu.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset['effort'] : undefined;
+    const rows = this.#effortRows();
+    menu.replaceChildren(...rows);
+    if (held !== undefined) (rows.find((row) => row.dataset['effort'] === held) ?? rows[0]!).focus();
+  }
+
+  #chooseEffort(effort: AiEffort | ''): void {
+    this.#popover.close(true);
+    this.#deps.chooseEffort(effort);
     this.settingsChanged();
   }
 

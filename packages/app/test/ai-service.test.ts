@@ -145,7 +145,7 @@ function makeWindow(root: string | null = '/papers/one'): FakeWindow {
 }
 
 const settings = {
-  ai: { backend: 'openai' as AiBackendId, omlx: false, address: 'http://127.0.0.1:8002/v1', model: 'the-model', claudeModel: 'opus', claudePath: '/bin/claude' },
+  ai: { backend: 'openai' as AiBackendId, omlx: false, address: 'http://127.0.0.1:8002/v1', model: 'the-model', claudeModel: 'opus', claudeEffort: 'high', claudePath: '/bin/claude' },
 };
 const keys = { has: vi.fn(() => true), get: vi.fn((address: string) => `key of ${address}`), set: vi.fn() };
 
@@ -811,7 +811,7 @@ describe('Claude Code', () => {
     }
     expect(reach()).toEqual(itself);
     expect(claude().options.workDir).toBe(path.join(mocks.temp, 'texforge-claude'));
-    expect(claude().options.config()).toEqual({ path: '/bin/claude', model: 'opus' });
+    expect(claude().options.config()).toEqual({ path: '/bin/claude', model: 'opus', effort: 'high' });
     expect(claude().options.version).toBe('9.9.9');
   });
 

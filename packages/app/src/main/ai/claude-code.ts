@@ -78,7 +78,7 @@ const asAiError = (e: unknown): AiError => (e instanceof AiError ? e : new AiErr
 /** The process ended before it said anything about a message. */
 class Unheard extends AiError {}
 
-export function claudeArgs(o: { mcpConfig: string; systemPrompt: string; model: string }): string[] {
+export function claudeArgs(o: { mcpConfig: string; systemPrompt: string; model: string; effort: string }): string[] {
   return [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--restricted', '--strict-mcp-config', '--mcp-config', o.mcpConfig,
@@ -86,6 +86,7 @@ export function claudeArgs(o: { mcpConfig: string; systemPrompt: string; model: 
     '--permission-prompts', 'none', '--disable-slash-commands', '--no-session-persistence',
     '--system-prompt', o.systemPrompt,
     ...(o.model ? ['--model', o.model] : []),
+    ...(o.effort ? ['--effort', o.effort] : []),
   ];
 }
 
@@ -198,6 +199,7 @@ class Session {
   readonly #child: ChildProcessWithoutNullStreams;
   readonly #live: LiveMcp;
   readonly #model: string;
+  readonly #effort: string;
   /** The program it was started from, as findClaude gave it. */
   readonly #program: string;
   /** The answer being written, or the stop being waited for. */
@@ -211,10 +213,11 @@ class Session {
   #errors: Buffer = Buffer.alloc(0);
   #failure = '';
 
-  constructor(child: ChildProcessWithoutNullStreams, live: LiveMcp, model: string, program: string) {
+  constructor(child: ChildProcessWithoutNullStreams, live: LiveMcp, asked: { model: string; effort: string }, program: string) {
     this.#child = child;
     this.#live = live;
-    this.#model = model;
+    this.#model = asked.model;
+    this.#effort = asked.effort;
     this.#program = program;
     const reader = new LineReader(
       (line) => this.listener?.line(line),
@@ -253,9 +256,9 @@ class Session {
     return !this.#failure && this.#child.exitCode === null && this.#child.signalCode === null;
   }
 
-  /** Whether the next message can go to this process: the same model, and the same program. */
-  takes(model: string, program: string): boolean {
-    return !this.#spent && this.#running && this.#model === model && this.#program === program && this.connected;
+  /** Whether the next message can go to this process: the same model and effort, and the same program. */
+  takes(asked: { model: string; effort: string }, program: string): boolean {
+    return !this.#spent && this.#running && this.#model === asked.model && this.#effort === asked.effort && this.#program === program && this.connected;
   }
 
   write(text: string): void {
@@ -417,7 +420,7 @@ export function createClaudeBackend(o: {
    */
   workDir: string;
   version: string;
-  config: () => { path: string; model: string };
+  config: () => { path: string; model: string; effort: string };
   /** The folders of the open projects, from which nothing is taken through PATH: not `claude`, nor what it starts with. */
   projects: () => readonly string[];
   env?: NodeJS.ProcessEnv;
@@ -507,7 +510,7 @@ export function createClaudeBackend(o: {
       const help = await ask(program, ['--help'], childEnv);
       if (help.code !== 0) throw new AiError(`Claude Code could not be run: claude --help ended with exit code ${help.code}.${said(help.errors)}`);
       const listed = listedOptions(help.out);
-      const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any' }).filter((a) => a.startsWith('-'));
+      const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any', effort: 'any' }).filter((a) => a.startsWith('-'));
       if (!needed.every((a) => listed.has(a))) throw new AiError('This Claude Code is too old.', 'claude update');
       passed.add(stamp);
     }
@@ -561,32 +564,35 @@ export function createClaudeBackend(o: {
     });
   }
 
-  /** Has the names say the versions of this program's models, asking it once. */
-  function learnModels({ program, childEnv, stamp }: { program: string; childEnv: NodeJS.ProcessEnv; stamp: string }): void {
+  /**
+   * Has the names say the versions of this program's models. It is asked once while the app runs;
+   * one that did not give its list is asked again at the next check. Settles when that is known.
+   */
+  async function learnModels({ program, childEnv, stamp }: { program: string; childEnv: NodeJS.ProcessEnv; stamp: string }): Promise<void> {
     named = stamp;
     let models = listed.get(stamp);
     if (!models) listed.set(stamp, (models = askModels(program, childEnv).catch(() => null)));
-    void models.then((list) => {
-      if (named === stamp && keepModels(list)) o.modelsChanged?.();
-    });
+    const list = await models;
+    if (!list && listed.get(stamp) === models) listed.delete(stamp);
+    if (named === stamp && keepModels(list)) o.modelsChanged?.();
   }
 
   /**
    * The side bar or the Settings part shows Claude Code: the program is checked and asked for its
    * models as the menu's check does it, once for each program while the app runs, and quietly. A
    * program that is missing, too old, signed out or slow leaves the names as they are. Why it is not
-   * ready, the menu and Check say; a list that does not come in time is not asked for again.
+   * ready, the menu and Check say, and they ask again for a list that did not come.
    */
   async function look(): Promise<void> {
     try {
       const found = locate();
       // asked already, by a check or an earlier look: its names again, and nothing is started
-      if (listed.has(found.stamp)) return learnModels(found);
+      if (listed.has(found.stamp)) return await learnModels(found);
       if (looked.has(found.stamp)) return;
       looked.add(found.stamp);
       const ready = await prepare();
       await checkSignIn(ready.program, ready.childEnv);
-      learnModels(ready);
+      await learnModels(ready);
     } catch {
       // nothing is said
     }
@@ -596,7 +602,9 @@ export function createClaudeBackend(o: {
     try {
       const ready = await prepare();
       await checkSignIn(ready.program, ready.childEnv);
-      learnModels(ready); // not waited for: the menu shows the names at once
+      // waited for, 0.7 s at the first check: the rows come once, with all versions, and do not
+      // move under the pointer
+      await learnModels(ready);
       return { backend: 'claude-code', ready: true, models: knownRows(o.config().model), where: 'Anthropic, through Claude Code' };
     } catch (e) {
       const { message, command } = asAiError(e);
@@ -605,7 +613,7 @@ export function createClaudeBackend(o: {
   }
 
   /** A new process with the socket of its tools; if `stop` comes meanwhile, nothing is left of either. */
-  async function open({ program, childEnv }: { program: string; childEnv: NodeJS.ProcessEnv }, model: string, stop: AbortSignal): Promise<Session> {
+  async function open({ program, childEnv }: { program: string; childEnv: NodeJS.ProcessEnv }, asked: { model: string; effort: string }, stop: AbortSignal): Promise<Session> {
     let session: Session | null = null;
     const live = await openLiveMcp({
       version: o.version,
@@ -617,8 +625,10 @@ export function createClaudeBackend(o: {
     try {
       if (stop.aborted) throw stopped();
       const server = { ...o.link(live.socket), alwaysLoad: true }; // the first turn waits until the tools are there
-      const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, model });
-      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...childEnv, ...WITHOUT_INSTRUCTIONS } })), live, model, program);
+      const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, ...asked });
+      // a level named in the environment would count before the one chosen here
+      const { CLAUDE_CODE_EFFORT_LEVEL: _level, ...rest } = childEnv;
+      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...(asked.effort ? rest : childEnv), ...WITHOUT_INSTRUCTIONS } })), live, asked, program);
       return session;
     } catch (e) {
       live.close();
@@ -634,7 +644,8 @@ export function createClaudeBackend(o: {
 
   /** The answer to a turn, from the conversation's process or a new one. */
   async function answer(c: Conversation, turn: AiTurn, stop: AbortSignal): Promise<'done'> {
-    const model = turn.model || o.config().model;
+    const { model, effort } = o.config();
+    const asked = { model: turn.model || model, effort };
     for (let again = false; ; again = true) {
       await c.session?.stopping;
       if (stop.aborted) throw stopped();
@@ -648,11 +659,11 @@ export function createClaudeBackend(o: {
         throw e;
       }
       if (stop.aborted) throw stopped();
-      // another model or program than it was started with, or a style that is off now: a new one.
-      // From here to send() nothing is awaited, so a process that has ended by now is not taken.
-      if (c.session && (!c.session.takes(model, ready.program) || (c.session.styled && turn.style === null))) endSession(c);
+      // another model, effort or program than it was started with, or a style that is off now: a
+      // new one. From here to send() nothing is awaited, so a process that has ended by now is not taken.
+      if (c.session && (!c.session.takes(asked, ready.program) || (c.session.styled && turn.style === null))) endSession(c);
       const used = c.session;
-      const session = used ?? (await open(ready, model, stop));
+      const session = used ?? (await open(ready, asked, stop));
       c.session = session;
       try {
         // a new process is told what the conversation was

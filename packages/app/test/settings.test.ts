@@ -393,7 +393,7 @@ describe('writes under way (a quit waits for them, main.ts)', () => {
 });
 
 describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
-  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudePath: '' };
+  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '' };
 
   it('are off and empty by default, and listed in the file', async () => {
     expect(defaultUserSettings().ai).toEqual(NONE);
@@ -426,6 +426,8 @@ describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
     }
     // Claude Code would read it as an option of its own
     expect(sanitizeUserSettings({ ai: { claudeModel: ' --dangerously-skip-permissions' } }).problems).toEqual(['ai.claudeModel']);
+    for (const level of ['', 'low', 'medium', 'high', 'xhigh', 'max']) expect(sanitizeUserSettings({ ai: { claudeEffort: level } })).toMatchObject({ settings: { ai: { claudeEffort: level } }, problems: [] });
+    for (const bad of ['ultra', 'High', ' low', '--model', 7, null]) expect(sanitizeUserSettings({ ai: { claudeEffort: bad } }), String(bad)).toMatchObject({ settings: { ai: { claudeEffort: '' } }, problems: ['ai.claudeEffort'] });
     expect(sanitizeUserSettings({ ai: { backend: 'codex', omlx: 1 } }).problems).toEqual(['ai.backend', 'ai.omlx']);
     expect(sanitizeUserSettings({ ai: 'openai' }).problems).toEqual(['ai']);
   });
@@ -453,17 +455,17 @@ describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
     }
   });
 
-  it('let a project window open the bar and choose who answers and the model, and nothing else of ai', () => {
+  it('let a project window open the bar and choose who answers, the model and the effort, and nothing else of ai', () => {
     const s = defaultUserSettings();
-    const patch = { ui: { aiBar: true, aiBarWidth: 500 }, ai: { backend: 'claude-code', model: 'x', claudeModel: 'opus', omlx: true, address: 'https://elsewhere.example/v1', claudePath: '/tmp/other', where: 'On this Mac' } };
+    const patch = { ui: { aiBar: true, aiBarWidth: 500 }, ai: { backend: 'claude-code', model: 'x', claudeModel: 'opus', claudeEffort: 'high', omlx: true, address: 'https://elsewhere.example/v1', claudePath: '/tmp/other', where: 'On this Mac' } };
     expect(applyRendererPatch(s, patch as never)).toEqual([]);
     expect(s.ui).toMatchObject({ aiBar: true, aiBarWidth: 500 });
-    expect(s.ai).toEqual({ ...NONE, backend: 'claude-code', model: 'x', claudeModel: 'opus' });
+    expect(s.ai).toEqual({ ...NONE, backend: 'claude-code', model: 'x', claudeModel: 'opus', claudeEffort: 'high' });
     // what a window is given and saves back changes nothing that is main's
     const mine = sanitizeUserSettings({ ai: { omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' } }).settings;
     applyRendererPatch(mine, { ai: rendererView(mine, () => null).ai });
     expect(mine.ai).toEqual({ ...NONE, omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' });
-    expect(applyRendererPatch(s, { ai: { backend: 'other', model: 'a\nb' } } as never)).toEqual(['ai.backend', 'ai.model']);
+    expect(applyRendererPatch(s, { ai: { backend: 'other', model: 'a\nb', claudeEffort: 'ultra' } } as never)).toEqual(['ai.backend', 'ai.model', 'ai.claudeEffort']);
   });
 
   it('tell the windows where the server’s text goes, and nothing of its address, its key or the program', () => {
@@ -471,7 +473,7 @@ describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
     const view = (ai: object, found: () => { address: string } | null = omlx) => rendererView(sanitizeUserSettings({ ai }).settings, found).ai;
     // Claude Code's rows under their plain names: the program has told nothing here
     const claudeModels = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
-    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', where: '', claudeModels });
+    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', claudeEffort: '', where: '', claudeModels });
     expect(view({ claudeModel: 'claude-opus-4-1' }).claudeModels[2]).toEqual({ id: 'claude-opus-4-1', label: 'Opus 4.1' });
     expect(view({ address: 'http://127.0.0.1:8002/v1' }).where).toBe('On this Mac');
     expect(view({ address: 'http://localhost:1234' }).where).toBe('On this Mac');

@@ -16,6 +16,7 @@ const HERE: AiPartState = {
   address: 'http://127.0.0.1:8002/v1',
   model: '',
   claudeModel: '',
+  claudeEffort: '',
   claudePath: '',
   omlxAddress: null,
   keySaved: false,
@@ -92,6 +93,15 @@ describe('what is shown', () => {
     expect(model.view().claudeModel).toEqual({ value: 'claude-opus-4-1', list: [{ value: '', label: 'Claude Code’s choice (Opus 5.5)' }, { value: 'claude-opus-4-1', label: 'Opus 4.1' }] });
   });
 
+  it('lists the levels of effort the model takes, and shows the one it works at', () => {
+    const list = (...values: string[]) => [{ value: '', label: 'Default' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'xhigh', label: 'Extra High' }, { value: 'max', label: 'Max' }].filter((c) => !values.includes(c.value));
+    expect(model.view().claudeEffort).toEqual({ value: '', list: list() }); // not known yet: all of them
+    set({ claudeModel: 'claude-opus-4-6', claudeEffort: 'xhigh', claudeModels: [{ id: '', label: 'Claude Code’s choice' }, { id: 'claude-opus-4-6', label: 'Opus 4.6', efforts: ['low', 'medium', 'high', 'max'] }] });
+    expect(model.view().claudeEffort).toEqual({ value: 'high', list: list('xhigh') });
+    set({ claudeModels: [{ id: 'claude-opus-4-6', label: 'Opus 4.6', efforts: [] }] });
+    expect(model.view().claudeEffort).toEqual({ value: '', list: [{ value: '', label: 'Default' }] });
+  });
+
   it('puts the part after Themes, which is after Window', () => {
     const extra = [{ id: 'themes', after: 'window' }, { id: 'ai', after: 'themes' }];
     expect(withExtraSections([{ id: 'editor' }, { id: 'window' }, { id: 'snippets' }], extra).map((s) => s.id)).toEqual(['editor', 'window', 'themes', 'ai', 'snippets']);
@@ -103,8 +113,9 @@ describe('what is set', () => {
     await model.set('omlx', true);
     await model.set('backend', 'claude-code');
     await model.set('claudeModel', 'opus');
-    expect(api.setAi.mock.calls).toEqual([['omlx', true], ['backend', 'claude-code'], ['claudeModel', 'opus']]);
-    expect(model.view()).toMatchObject({ omlx: true, backend: 'claude-code', claudeModel: { value: 'opus' } });
+    await model.set('claudeEffort', 'high');
+    expect(api.setAi.mock.calls).toEqual([['omlx', true], ['backend', 'claude-code'], ['claudeModel', 'opus'], ['claudeEffort', 'high']]);
+    expect(model.view()).toMatchObject({ omlx: true, backend: 'claude-code', claudeModel: { value: 'opus' }, claudeEffort: { value: 'high' } });
     api.setAi.mockResolvedValueOnce({ ok: false, message: 'no' });
     const before = changes;
     await model.set('backend', 'openai');

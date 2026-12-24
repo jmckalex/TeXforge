@@ -6,6 +6,7 @@
  */
 
 import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiModel, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import { effortChoices, effortInForce, type AiEffort } from '../../shared/ai-effort.ts';
 import { parseMarkdown, plainText } from './markdown.ts';
 
 export interface ToolPart {
@@ -38,6 +39,9 @@ export interface Choice {
   backend: AiBackendId;
   model: string;
   label: string;
+  /** For Claude Code: the effort chosen ('': the model's own), and the levels the model takes, once they are known. */
+  effort?: AiEffort | '';
+  efforts?: readonly AiEffort[] | undefined;
 }
 
 export interface ConversationDeps {
@@ -340,13 +344,30 @@ export function modelButton(choice: Choice): { text: string; name: string } {
   return { text, name: `Model: ${text}` };
 }
 
+/** The level at which Claude Code's model works, with the choice made. */
+const effortNow = (choice: Choice): AiEffort | '' => effortInForce(choice.effort ?? '', choice.efforts);
+
+/** The button of Claude Code's effort: what it shows, and its name for VoiceOver; null with a server, and with a model that takes no level. */
+export function effortButton(choice: Choice): { text: string; name: string } | null {
+  if (choice.backend !== 'claude-code' || choice.efforts?.length === 0) return null;
+  const now = effortNow(choice);
+  const text = effortChoices(choice.efforts).find((c) => c.id === now)!.label;
+  return { text, name: `Effort: ${text}` };
+}
+
+/** The rows of its menu, the level at which the model works marked. */
+export const effortRows = (choice: Choice): Array<{ id: AiEffort | ''; label: string; current: boolean }> => effortChoices(choice.efforts).map((c) => ({ ...c, current: c.id === effortNow(choice) }));
+
 /** What stands in the conversation before the first message. */
 export const emptyText = (chosen: boolean): string =>
   chosen
     ? 'Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.'
     : 'Choose a model in the menu above, or set up a server in Settings.';
 
-export const BACKENDS: readonly AiBackendId[] = ['openai', 'claude-code'];
+/** In the menu's order: Claude Code's models do not lie below a long list of the server's. */
+export const BACKENDS: readonly AiBackendId[] = ['claude-code', 'openai'];
+/** So long the kind below waits for the one above it, whose rows would push its own away from the pointer. */
+const HOLD_MS = 1500;
 
 /** The answers to the model menu's questions: each backend is asked on its own. */
 export class ModelMenu {
@@ -355,6 +376,8 @@ export class ModelMenu {
   readonly #states = new Map<AiBackendId, AiState>();
   /** The question whose answer is wanted. */
   readonly #asked = new Map<AiBackendId, Promise<AiState>>();
+  /** Runs while the kind below waits. */
+  #hold: ReturnType<typeof setTimeout> | undefined;
 
   constructor(ai: Pick<AiApi, 'state'>, changed: (backend: AiBackendId) => void) {
     this.#ai = ai;
@@ -362,6 +385,7 @@ export class ModelMenu {
   }
 
   open(): void {
+    this.#hold = setTimeout(() => this.#release(), HOLD_MS);
     for (const backend of BACKENDS) this.check(backend);
   }
 
@@ -376,18 +400,28 @@ export class ModelMenu {
         if (this.#asked.get(backend) !== question) return;
         this.#states.set(backend, state);
         this.#changed(backend);
+        if (backend === BACKENDS[0]) this.#release();
       });
+  }
+
+  #release(): void {
+    if (this.#hold === undefined) return;
+    clearTimeout(this.#hold);
+    this.#hold = undefined;
+    for (const backend of BACKENDS.slice(1)) this.#changed(backend);
   }
 
   /** The menu is closed: answers still to come are not wanted. */
   close(): void {
+    clearTimeout(this.#hold);
+    this.#hold = undefined;
     this.#asked.clear();
     this.#states.clear();
   }
 
-  /** null: no answer yet. */
+  /** null: no answer yet, or it waits for the kind above. */
   state(backend: AiBackendId): AiState | null {
-    return this.#states.get(backend) ?? null;
+    return this.#hold !== undefined && backend !== BACKENDS[0] ? null : (this.#states.get(backend) ?? null);
   }
 }
 

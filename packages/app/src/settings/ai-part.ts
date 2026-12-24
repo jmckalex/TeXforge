@@ -144,6 +144,7 @@ export function aiPart(api: SettingsWindowApi): AiPart {
   const copy = button('Copy Command', 'Copy Command', 'ai-claude-copy', () => void model.copyCommand());
   const toRun = h('div', { class: 'ai-to-run' }, command, copy);
   const claudeModel: HTMLSelectElement = h('select', { id: 'ai-claude-model', 'data-testid': 'setting-ai.claudeModel', 'aria-describedby': 'ai-claude-model-help', onchange: () => void model.set('claudeModel', claudeModel.value) });
+  const claudeEffort: HTMLSelectElement = h('select', { id: 'ai-claude-effort', 'data-testid': 'setting-ai.claudeEffort', 'aria-describedby': 'ai-claude-effort-help', onchange: () => void model.set('claudeEffort', claudeEffort.value) });
   const program = field('claudePath', 'ai-claude-path', { maxlength: '1024', placeholder: '/opt/homebrew/bin/claude' });
   const programError = errorLine('claudePath', 'ai-claude-path');
   const claude = h(
@@ -155,6 +156,7 @@ export function aiPart(api: SettingsWindowApi): AiPart {
       { class: 'group' },
       row(null, 'Check the program', 'Looks for the program, and asks it whether you are signed in and which models it has.', [claudeReport], checkClaude, toRun),
       row('ai-claude-model', 'Model', 'The model Claude Code is asked for.', [], claudeModel),
+      row('ai-claude-effort', 'Effort', 'How much the model thinks before it answers. More takes longer and uses more of your plan.', [], claudeEffort),
       row('ai-claude-path', 'Program’s path', 'Only if TeXforge does not find the program: its full path.', [programError], program),
     ),
   );
@@ -242,6 +244,7 @@ export function aiPart(api: SettingsWindowApi): AiPart {
     command.textContent = v.claude.command ?? '';
     copy.textContent = v.claude.copied ? 'Copied' : 'Copy Command';
     fill(claudeModel, v.claudeModel.list, v.claudeModel.value);
+    fill(claudeEffort, v.claudeEffort.list, v.claudeEffort.value);
     text(program, programError, v.claudePath);
 
     where.textContent = v.where;
