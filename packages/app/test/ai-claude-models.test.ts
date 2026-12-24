@@ -135,6 +135,24 @@ describe('the rows of the model menu', () => {
     expect(rows([{ value: 'default', resolved: 'something', name: 'Default (recommended)', efforts: [] }], '')[0]).toBe('✓  = Claude Code’s choice');
   });
 
+  // a favorite is saved by a row's first name and found by any (renderer/ai/conversation.ts)
+  test('a row from the list says every name of its model, the full one first, where its id is not all', () => {
+    const names = (list: ClaudeModel[] | null, saved: string): Record<string, string[] | undefined> => Object.fromEntries(claudeRows(list, saved).map((r) => [r.label, r.names]));
+    const opus = ['claude-opus-5-5', 'opus'];
+    // (the others have one name, their id; Claude Code's own choice is '')
+    expect(Object.entries(names(models(), '')).filter(([, all]) => all)).toEqual([
+      ['Fable 5.1', ['claude-fable-5-1', 'fable']],
+      ['Opus 5.5', opus],
+      ['Sonnet 5.5', ['claude-sonnet-5-5', 'sonnet']],
+    ]);
+    // the same with the saved short name as the row's id
+    expect(names(models(), 'opus')['Opus 5.5']).toEqual(opus);
+    expect(names(models(), 'default')['Claude Code’s choice (Opus 5.5)']).toEqual(['']);
+    expect(names(models(), 'haiku')['Haiku 5.5']).toEqual(['claude-haiku-5-5', 'haiku']);
+    // before the program has told, the rows have no names but their ids
+    for (const saved of ['', 'fable', 'claude-fable-5-2']) expect(Object.values(names(null, saved)).filter(Boolean)).toEqual([]);
+  });
+
   test('each row has the levels of effort its model takes, as far as they are known', () => {
     const levels = (list: ClaudeModel[] | null, saved: string): Record<string, AiEffort[] | undefined> => Object.fromEntries(claudeRows(list, saved).map((r) => [r.label, r.efforts]));
     expect(levels(models(), 'claude-haiku-4-5-20251001')).toMatchObject({ 'Claude Code’s choice (Opus 5.5)': ALL, 'Fable 5.2': ALL, 'Opus 4.6': ['low', 'medium', 'high', 'max'], 'Haiku 4.5': [] });

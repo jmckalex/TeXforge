@@ -101,7 +101,8 @@ interface Row {
  * them always has that value, so that the choice made is never changed, and no two name the same
  * model. `models`: what the program told; null: nothing yet, and the rows have their plain names.
  * A version is chosen by its full name, so that the choice stays with it: a short name such as
- * `opus` moves on to the next version with the program.
+ * `opus` moves on to the next version with the program. A row from the list says every name of its
+ * model where its `id` is not all of them (`names`), so that a favorite is found again.
  */
 export function claudeRows(models: readonly ClaudeModel[] | null, saved: string): AiModel[] {
   const list = models ?? [];
@@ -116,7 +117,19 @@ export function claudeRows(models: readonly ClaudeModel[] | null, saved: string)
       return listed.map(({ model, version }) => ({ id: model.resolved, label: version.name, model: model.resolved, efforts: model.efforts }));
     }),
   ];
-  const done = (): AiModel[] => rows.map((r) => ({ id: r.id, label: r.label, ...(r.efforts ? { efforts: r.efforts } : {}) }));
+  /** The full name first, then the others; undefined where `id` is the only one. */
+  const names = (r: Row): string[] | undefined => {
+    // Claude Code's own choice is saved as '', also where the settings name it `default`
+    if (r === rows[0]) return r.id === '' ? undefined : [''];
+    const all = list.filter((m) => m.value !== 'default' && m.resolved === r.model).map((m) => m.value);
+    const found = all.length ? [...new Set([r.model, ...all])] : [];
+    return found.some((n) => n !== r.id) ? found : undefined;
+  };
+  const done = (): AiModel[] =>
+    rows.map((r) => {
+      const all = names(r);
+      return { id: r.id, label: r.label, ...(r.efforts ? { efforts: r.efforts } : {}), ...(all ? { names: all } : {}) };
+    });
   if (rows.some((r) => r.id === saved)) return done();
   if (saved === 'default') {
     rows[0]!.id = saved;

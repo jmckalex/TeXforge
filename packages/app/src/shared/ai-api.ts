@@ -30,6 +30,12 @@ export interface AiModel {
   loaded?: boolean;
   /** Of a model of Claude Code's: the levels of effort it takes; missing while they are not known. */
   efforts?: AiEffort[];
+  /**
+   * Of a model of Claude Code's, once the program has listed it: every name it takes for this
+   * row's model, its full name first ('' for Claude Code's own choice), where `id` alone is not
+   * all of them. A favorite is saved by the first and known by any.
+   */
+  names?: string[];
 }
 
 export type AiState =

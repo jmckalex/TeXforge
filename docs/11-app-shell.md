@@ -665,10 +665,10 @@ As built (M6):
   `ui.aiBarWidth` (the right side bar's width, 240–700, default 340; its left
   edge is dragged as the left one's right edge).
   `ai` holds who answers (`backend`: `openai` or `claude-code`), the server
-  (`omlx`, `address`, `model`) and Claude Code (`claudeModel`,
-  `claudeEffort`, `claudePath`); a window can change `backend`, `model`,
-  `claudeModel` and `claudeEffort` only, and is told `where` the text goes,
-  not the address. Server keys are
+  (`omlx`, `address`, `model`), Claude Code (`claudeModel`, `claudeEffort`,
+  `claudePath`) and the favorite models (`favorites`); a window can change
+  `backend`, `model`, `claudeModel`, `claudeEffort` and `favorites` only, and
+  is told `where` the text goes, not the address. Server keys are
   in `ai-keys.json` beside `settings.json`, encrypted with `safeStorage`
   (in memory when headless). The APA 7th switch is kept for each project,
   as `ai.style` of its view (`project-view.json`, §5e).

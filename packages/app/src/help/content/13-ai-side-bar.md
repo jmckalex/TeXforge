@@ -40,6 +40,14 @@ TeXforge never offers a Claude login and never reads or stores a Claude token: y
 
 **Only your plan pays.** TeXforge accepts no other sign-in: one with the Claude Console, an API key, a key helper or a profile would be billed as API use, and is refused. TeXforge passes no key on, and asks Claude Code how it is signed in before every message. Usage credits are billed at API rates, and once a limit of your plan is reached, Claude Code goes on with them without asking, if they are turned on: TeXforge then stops the answer. To rule this out, turn them off on claude.ai, under **Settings > Usage**, in the **Usage credits** section. When you are near a limit, a line above the input says how much of it is used and when it resets.
 
+## Favorites {#ai-bar-favorites}
+
+Each model in the side bar’s model menu has a star at the right end of its row. Click the star and the model is a favorite: it then also stands in a **Favorites** group at the top of the menu, in the order you added it, with where it runs (**Claude Code**, or your server: **On this Mac**, or its host). Click a filled star to take the model out again. A click on a star chooses no model and leaves the menu open.
+
+The Favorites group is there as soon as the menu opens, before the lists of models have come, so you can choose a favorite at once. A favorite that cannot be used now stays, dim: its server or Claude Code is not ready, or its list no longer has it. Point at it to see why. Its star still takes it out. Favorites are the same in every window, and the effort is not part of one. There can be 50 at most.
+
+With the keyboard, Up and Down go from row to row, Right goes to a row’s star and Left back, and Return or the space bar on a star adds or removes the favorite.
+
 ## Effort {#ai-bar-effort}
 
 Effort is how much Claude thinks before it answers. While Claude Code is the one that answers, the button beside the model’s name sets it, and so does **Effort** in the side bar’s part of Settings: **Low**, **Medium**, **High**, **Extra High** or **Max**, as far as the model has them. **Default** is the model’s own level. More effort takes longer and uses more of your plan.

@@ -481,6 +481,28 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
   room, no higher than that room, so that it scrolls. The toolbar's popovers are placed once, as
   before.
+- **Favorites** (`shared/ai-favorites.ts`, `ai.favorites`). Every model's row in the menu has a star
+  at its right end, an item of its own (a `menuitemcheckbox`, "Add Opus 5.5 to Favorites" or
+  "Remove …"), and the favorite models stand in a group of their own, "Favorites", at the top of the
+  menu, in the order they were added; without one there is no group. A click on a star changes the
+  list and nothing else: no model is chosen and the menu stays open. A row there shows the name its
+  own group shows and where it runs ("Claude Code", or the server's place), and choosing it does
+  what choosing that row does (`favoriteRows` in `renderer/ai/conversation.ts`).
+  - The group is there as soon as the menu opens, with the names saved with the favorites, and
+    its rows do not move as the lists come in: where the menu opens above its button and grows
+    upward, it takes its whole height at once (`keepTop`), so that with few models there is room
+    left under them.
+  - A favorite whose kind is not ready, or whose list is without it, stays, dim, and says why in
+    its title; choosing it does nothing, and its star takes it out.
+  - Claude Code's own choice is saved without a version, another model by its full name once the
+    program has listed it, and found by any name the program has for it (a row's `names`): the row
+    of the model in use may have the short one (`opus`).
+  - A star clicked in a group below leaves its row where it is: the menu scrolls by as much as the
+    group above has grown or shrunk, as far as it can. All stars lie in one column, so where it
+    cannot, a second click meets a star, never a model.
+  - With the keyboard, Up and Down go from row to row, Right goes to a row's star and Left back,
+    and Return and Space on a star do what a click does. Opened with the keyboard, the menu stands
+    on the model in use, in Favorites if it is there. The effort is no part of a favorite.
 - Return sends, Shift-Return starts a line, Escape closes the menu, else stops a running answer,
   else goes to the editor. A menu opened with the mouse, as the toolbar's, leaves the keyboard
   where it was: Escape closes it while that is in the bar.
@@ -501,15 +523,21 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
 ## 8. Settings and keys
 
 `ai` in `settings.json`: `backend` (`openai`, `claude-code`), `omlx`, `address`, `model`,
-`claudeModel`, `claudeEffort`, `claudePath`. A window's settings patch can change `backend`,
-`model`, `claudeModel` and `claudeEffort` only; where the text goes and which program runs change in
-the Settings window (its
+`claudeModel`, `claudeEffort`, `claudePath`, `favorites`. A window's settings patch can change
+`backend`, `model`, `claudeModel`, `claudeEffort` and `favorites` only; where the text goes and
+which program runs change in the Settings window (its
 **AI Side Bar** part) or in the file. A window is given `where` in place of the address. Keys are in
 `ai-keys.json` beside `settings.json` (mode 0600), encrypted with Electron's `safeStorage` (on a
 Mac with a secret in the Keychain, which macOS may ask about), per server; they never go to a
 window or a log. On Linux without a keyring (safeStorage's `basic_text`, a password every copy of
 Chromium knows) no key is saved. Headless, the store stays in memory, so that no test touches the
 Keychain.
+
+`favorites` is a list of `{backend, model, label}`, at most 50 and empty at first: `model` as the
+kind takes it ('' for Claude Code's own choice), `label` the name shown until the list is there. It
+is checked entry by entry (`readFavorites`): a wrong one, or a second one for the same model, is
+left out and reported, the others are kept. It is changed as a whole, and a window shows its own
+list until main has answered its last write of it, so that stars clicked quickly lose none.
 
 In the Settings window, text still being typed in Address, Model or Program's path is taken when the
 window closes or TeXforge quits (a quit waits, at most 2 seconds, until `settings.json` is written:
@@ -520,7 +548,7 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
 
 - Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-sse`, `ai-claude` (with the stand-in
   program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-claude-models`,
-  `ai-live-mcp`, `ai-tools`,
+  `ai-favorites`, `ai-live-mcp`, `ai-tools`,
   `ai-changes`, `ai-places`, `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
   `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and
   `settings-form`; `packages/editor/test/ai-edit.test.ts`.
@@ -529,10 +557,13 @@ Copy Command in the order of Tab; and Remove is off while the address is refused
   `claude` is never started. It covers among other things ⌘Z pressed in the bar, an edit that comes
   while a Korean syllable is being composed, words typed over the selection while the model works, a
   server's redirect, and text still being typed in Settings when its window closes or TeXforge
-  quits. With `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and with
+  quits; and of the favorites, the stars and the group, a new start, a server that has stopped, the
+  keyboard, a long menu under the pointer, a menu above its button and two windows. With
+  `TEXFORGE_AI_PICTURES=<dir>` it takes pictures of the bar instead, and with
   `TEXFORGE_AI_PICTURES_THEME=<.vsix>` some in that colour theme too;
   `TEXFORGE_AI_PICTURES_THEMES=<theme files>` takes the same scenes without a theme and in each of
-  them, and lists what the computed colours say cannot be read well.
+  them, lists what the computed colours say cannot be read well, and takes the model menu with
+  favorites at the side bar's widths 260 and 552.
 - `npm run smoke:packaged-ai -w @texforge/app`, after `npm run package`: the same ground in the
   packaged app (`packaging/test/packaged-ai.e2e.ts`): a theme from its file
   (`TEXFORGE_PACKAGED_THEME=<.vsix>`), an edit and ⌘Z, the stand-in program and nc as LaunchServices

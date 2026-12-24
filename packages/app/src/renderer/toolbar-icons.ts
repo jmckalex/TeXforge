@@ -42,6 +42,8 @@ const ICONS: Record<string, Shape[]> = {
   caret: [{ path: 'M4.5 6.5L8 10l3.5-3.5', width: 1.4 }],
   text: [{ text: 'Aa', size: 10.5, family: 'serif', weight: 500 }],
   close: [{ path: 'M4 4l8 8M12 4l-8 8', width: 1.4 }],
+  // a favorite (the AI side bar's model menu fills it, ai.css)
+  star: [{ path: 'M8 2L9.6 6.3 14.2 6.5 10.6 9.35 11.8 13.75 8 11.25 4.2 13.75 5.4 9.35 1.8 6.5 6.4 6.3z', width: 1.2 }],
 };
 
 const NS = 'http://www.w3.org/2000/svg';
