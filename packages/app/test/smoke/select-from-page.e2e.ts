@@ -536,6 +536,29 @@ test('a click with the modifier goes to the line, as before', async () => {
   assert.equal(now.anchor, now.head, 'a cursor, not a selection');
 });
 
+// (before the other tests of edits not typeset: what they delete and undo is gone for the history)
+test('the dragged word typed once more just before it, not typeset yet: the words of the page, and nothing said', async () => {
+  await reset();
+  await a!.hold(['files']);
+  try {
+    const at = MAIN.indexOf('feel for dough');
+    await editor((ed, n) => ed.select(n), at);
+    await p.keyboard.type('feel ');
+    const [w0] = await find('feel');
+    const [, w1] = await find('dough');
+    await show(w0);
+    await drag(w0, w1);
+    const now = await expectSelected('main.tex', 'feel for dough');
+    assert.equal(now.anchor, at + 'feel '.length);
+    assert.equal(await said(), '');
+  } finally {
+    for (let i = 0; i < 6 && (await editor((ed) => ed.text())) !== MAIN; i++) await p.keyboard.press(`${MODIFIER}+z`);
+    await sleep(1500);
+    await a!.hold([]);
+  }
+  assert.equal(await editor((ed) => ed.text()), MAIN);
+});
+
 test('a text edited and not typeset yet: the words are found as they are now', async () => {
   await reset();
   await a!.hold(['files']);
