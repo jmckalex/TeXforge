@@ -836,6 +836,38 @@ describe('changed since the page was typeset, and found at another place', () =>
   });
 });
 
+describe('text typed just before or after the words, not typeset yet', () => {
+  const typeset = 'The new clerk counted the sourdough crock on day 339 of the harvest. Then one shepherd stored a wooden peel. Nobody at table 113 doubted what the neighbours said about it afterwards.';
+  const src = (paragraph: string): string => ['\\documentclass{article}', '\\begin{document}', 'The village priest weighed a blue ledger.', '', paragraph, '\\end{document}', ''].join('\n');
+  const page: PageLine[] = [
+    [5, 'The new clerk counted the sourdough crock on day 339 of the harvest. Then one'],
+    [5, 'shepherd stored a wooden peel. Nobody at table 113 doubted what the'],
+    [5, 'neighbours said about it afterwards.'],
+  ];
+
+  test('before them: the selection does not begin inside one of the new words', () => {
+    const now = src(typeset.replace('day 339', 'Freshly added words. day 339'));
+    for (const backward of [false, true]) expect(select(now, page, { from: 'day', to: 'stored', backward })).toMatchObject({ kind: 'words', text: 'day 339 of the harvest. Then one shepherd stored' });
+  });
+
+  test('after them: it does not end inside one', () => {
+    const now = src(typeset.replace('wooden peel.', 'wooden peel, or so the tale is still told.'));
+    for (const backward of [false, true]) expect(select(now, page, { from: 'shepherd', to: 'peel', backward })).toMatchObject({ kind: 'words', text: 'shepherd stored a wooden peel' });
+  });
+
+  test('a word that the line breaking divided stays divided', () => {
+    const long = src('We timed the long fermentation of the dough overnight.');
+    const hyphened: PageLine[] = [
+      [5, 'We timed the long fermen-'],
+      [5, 'tation of the dough overnight.'],
+    ];
+    expect(words(long, hyphened, { from: 'tation', to: 'dough' })).toBe('tation of the dough');
+    expect(words(long, hyphened, { from: 'long', to: 'fermen' })).toBe('long fermen');
+    const korean = src('효모와 반죽의 온도를 쟀다.');
+    expect(words(korean, [[5, '효모와 반'], [5, '죽의 온도를 쟀다.']], { from: '죽의', to: '온도를' })).toBe('죽의 온도를');
+  });
+});
+
 describe('the time it takes (12)', () => {
   // about 60 pages: 300 paragraphs of a line each, with emphasis, citations and statistics
   const WORDS = 'breadmaking crustiness crumbliness loaves ovens flour water salt yeast sourdough fermentation proofing baking heating stoneware baguettes sandwiches wholemeal rye reported'.split(' ');

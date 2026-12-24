@@ -112,9 +112,13 @@ interface Unit {
   line: number;
   /** It may be passed over at no cost: no place in the file, a hyphen of the line breaking, a loose accent. */
   free: boolean;
+  /** A word begins here on the page: a space, or a line's end that no word goes on over, is before it. */
+  breaks: boolean;
 }
 
 const SPACING_ACCENTS = new Set('´`ˆ˜¨˝ˇ˘¯˙˚¸˛');
+/** What a word may go on after at a line's end. */
+const UNBROKEN = /[-‐–—/\u00ad\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
 
 /** The page text as one character each, spaces left out. */
 function unitsOf(p: PageText, file: string, lineNow: (line: number, version: number | undefined) => number): Unit[] {
@@ -122,10 +126,14 @@ function unitsOf(p: PageText, file: string, lineNow: (line: number, version: num
   const text = p.text;
   const lines = new Map<string, number>();
   let row = 0;
+  // the white space since the last character, and that character
+  let space = '';
+  let last = '';
   for (let i = 0; i < text.length; ) {
     const c = text[i]!;
     if (/\s/.test(c)) {
       if (c === '\n') row++;
+      space += c;
       i++;
       continue;
     }
@@ -141,10 +149,15 @@ function unitsOf(p: PageText, file: string, lineNow: (line: number, version: num
     // a hyphen at a line's end with the word going on below (or a soft one): perhaps the line breaking's
     const broken = c === '\u00ad' || ((c === '-' || c === '‐') && /^[ \t]*\n\s*\p{Ll}/u.test(text.slice(end)));
     const free = line === 0 || broken || SPACING_ACCENTS.has(c);
+    let breaks = space !== '' && (!space.includes('\n') || !UNBROKEN.test(last));
     for (const k of text.slice(i, end).normalize('NFKC')) {
       const key = fold(k);
-      if (key !== '' && !/^\s+$/.test(key)) units.push({ key, code: -2, at: i, lit: i >= p.from && i < p.to, row, line, free });
+      if (key === '' || /^\s+$/.test(key)) continue;
+      units.push({ key, code: -2, at: i, lit: i >= p.from && i < p.to, row, line, free, breaks });
+      breaks = false;
     }
+    space = '';
+    last = text.slice(i, end);
     i = end;
   }
   return units;
@@ -347,6 +360,35 @@ interface Candidate {
   sure: boolean;
   /** Nearly all of them were, and many. */
   strong: boolean;
+  /** The score of the alignment on the highlighted side alone. */
+  own: number;
+  /** It would tear a word of the page apart (`tears`). */
+  torn: boolean;
+}
+
+/** 1 for a letter or digit written in words with spaces between, 2 for Hangul, else 0. */
+const script = (key: string): number => (/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Nd}]/u.test(key) ? 1 : /^\p{Script=Hangul}/u.test(key) ? 2 : 0);
+
+/**
+ * Whether atom `j` as the end at page character `e` would tear a word: the page's word begins (or
+ * ends) there and the source's does not, or the page's goes on into the highlight and the source's
+ * goes on with something else. `inner`: 1 the start of the highlight, -1 its end.
+ */
+function tears(s: Source, units: readonly Unit[], e: number, inner: number, j: number): boolean {
+  if (inner === 0 || s.cap[j] !== 0) return false;
+  const atoms = s.reading.atoms;
+  let edge = units[e]!.breaks;
+  if (inner < 0) {
+    let k = e + 1;
+    while (units[k] && !units[k]!.breaks && /^[.,;:!?)"'}]$/.test(units[k]!.key)) k++;
+    edge = units[k]?.breaks ?? true;
+  }
+  // whether atom `k` beside `j` is a character written right against it, `side` 1 after it
+  const against = (k: number, side: number): boolean => atoms[k] !== undefined && s.cap[k] === 0 && (side > 0 ? atoms[j]!.to === atoms[k]!.from : atoms[k]!.to === atoms[j]!.from);
+  if (edge && against(j - inner, -inner) && script(atoms[j - inner]!.key) !== 0 && script(atoms[j - inner]!.key) === script(atoms[j]!.key)) return true;
+  const next = units[e + inner];
+  const goesOn = next !== undefined && next.lit && !next.free && !units[inner > 0 ? e + 1 : e]!.breaks;
+  return goesOn && against(j + inner, inner) && s.codes[j + inner] !== next.code;
 }
 
 /** Index of the first atom on line `line` or after it. */
@@ -397,7 +439,7 @@ function places(s: Source, units: readonly Unit[], e: number, inner: number, a0:
     top.splice(k, 0, { j, total, left, right });
     if (top.length > KEPT) top.pop();
   }
-  return top.map((t) => candidate(s, units, e, inner, lo, hi, a0, t, f, b, share, enough));
+  return top.map((t) => ({ ...candidate(s, units, e, inner, lo, hi, a0, t, f, b, share, enough), own: inner > 0 ? b.row[t.right]! : f.row[t.left]!, torn: tears(s, units, e, inner, a0 + t.j) }));
 }
 
 /**
@@ -407,7 +449,7 @@ function places(s: Source, units: readonly Unit[], e: number, inner: number, a0:
  * to the end (the words must go on from the place itself). What it never reached, a footnote's
  * text at the page's foot or a table set above, says nothing against it.
  */
-function candidate(s: Source, units: readonly Unit[], e: number, inner: number, lo: number, hi: number, a0: number, t: { j: number; total: number; left: number; right: number }, f: Half, b: Half, share: number, enough: number): Candidate {
+function candidate(s: Source, units: readonly Unit[], e: number, inner: number, lo: number, hi: number, a0: number, t: { j: number; total: number; left: number; right: number }, f: Half, b: Half, share: number, enough: number): Omit<Candidate, 'own' | 'torn'> {
   const m = f.row.length - 1;
   const eaten = new Set<number>();
   // the source lines SyncTeX gives for what the end's own piece took, when it is one
@@ -504,9 +546,19 @@ function search(s: Source, units: readonly Unit[], e: number, inner: number, lis
   // (the title page's words stand in the preamble, perhaps far above: looked for from the start
   // even when something was found near, and nothing after the line can be what it printed; with
   // nothing found near, anywhere)
-  if (!onTitlePage(s, line) || (a0 === 0 && (near.length > 0 || a1 === lines.length))) return near;
+  if (!onTitlePage(s, line) || (a0 === 0 && (near.length > 0 || a1 === lines.length))) return untorn(lines, near);
   const above = places(s, units, e, inner, 0, near.length > 0 ? past : lines.length, 0.75, 12).filter((c) => c.sure);
-  return above.length > 0 ? above : near;
+  return untorn(lines, above.length > 0 ? above : near);
+}
+
+/**
+ * A place that tears a word yields to one near it that does not and fits the highlighted words as
+ * well. Text typed just before them, not typeset yet, has their first letters too, and stands
+ * nearer to the words before; when it is longer than an alignment bridges, those words count for it
+ * and not for the true place.
+ */
+function untorn(lines: Int32Array, found: Candidate[]): Candidate[] {
+  return found.filter((c) => !c.torn || !found.some((w) => !w.torn && w.own >= c.own && Math.abs(lines[w.atom]! - lines[c.atom]!) <= SPREAD));
 }
 
 /** Whether line `line` makes a title page. */

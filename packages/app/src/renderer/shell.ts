@@ -1993,7 +1993,7 @@ export class Shell {
     else if (lines) said.push('Whole lines selected: the words were not found in the source.');
     else if (found.kind === 'part') said.push('Part of the highlight selected: the rest is elsewhere in the source.');
     if (found.kind === 'start') said.push('Only the lines where the drag began: the rest reaches far beyond the highlight.');
-    if (found.cutsNote) said.push('One end is inside a footnote: typing here would take it apart.');
+    if (found.cutsNote) said.unshift('One end is inside a footnote: typing here would take it apart.');
     if (said.length > 0) this.#status.flash((this.#dragSaid = said.join(' ')));
     return true;
   }
