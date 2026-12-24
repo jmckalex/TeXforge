@@ -12,8 +12,9 @@
  * Each change of the main file (or of a file it read, on disk) draws it again: at once when
  * nothing is being drawn, else when the job running ends (changes meanwhile are drawn together).
  * A job runs in the worker (runner.ts) with a time limit; one that passes it is stopped. While a
- * drawing has errors the last good one stays, marked stale (`invalidated`), and the errors go to
- * Problems and the editor at their lines.
+ * drawing has errors the last good one stays, marked stale (`invalidated`) from the page of the first
+ * error (the pages the job finished before it are sent new), the status is `failed`, as a TeX run
+ * stopped by an error is, and the errors go to Problems and the editor at their lines.
  *
  * Files: the main file at the version the editor has, and whatever MetaPost or Ghostscript reads,
  * come from a file view of the project as the engines have it (vfs.ts: the editor's buffers over
@@ -491,7 +492,14 @@ export class GraphicsSession implements SessionHost {
       return true;
     });
     const errors = out.history >= 2 || unique.some((d) => d.severity === 'error');
-    if (errors && this.#shown.good) return this.#publishFailure(unique, out.terminal);
+    if (errors && this.#shown.good) {
+      // the figures finished before the first error are new (the n-th beginfig draws the n-th figure)
+      const first = unique.find((d) => d.severity === 'error');
+      const done = first?.file === m.main && first.line ? figureSpans(main.bytes).filter((sp) => lineAt(main.bytes, sp.to + 1) < first.line!).length : 0;
+      const cards = out.figures.slice(0, done).map((f) => figureCard(f.svg, f.bbox, `Figure ${f.charcode}`));
+      const pages = out.figures.slice(0, done).map((f, i) => ({ box: cards[i]!.box, label: String(f.charcode), output: { kind: 'svg' as const, svg: enc.encode(cards[i]!.svg) } }));
+      return this.#publishFailure(unique, out.terminal, { pages, cards, version: main.version });
+    }
     this.#drawn = main;
     this.#lastFigures = out.figures;
     const cards = out.figures.map((f) => figureCard(f.svg, f.bbox, `Figure ${f.charcode}`));
@@ -630,6 +638,7 @@ export class GraphicsSession implements SessionHost {
     if (!r.ok && r.cancelled) return;
     if (!r.ok) return this.#jobFailed(r, 'Metafont');
     const out = r.out;
+    if (!out.started) return this.#publishFailure([mfNotStarted(out)], out.log);
     this.#transcript = out.log;
     this.#read = new Set(out.read);
     const root = view.root;
@@ -753,7 +762,14 @@ export class GraphicsSession implements SessionHost {
     for (const w of psWarnings(out.log)) items.push({ severity: 'warning', kind: 'tool', message: w, file: m.main });
     const errors = out.code < 0 || items.some((d) => d.severity === 'error') || !out.pdf;
     if (errors && items.length === 0) items.push({ severity: 'error', kind: 'tool', message: out.pdf ? `Ghostscript stopped (code ${out.code})` : 'Ghostscript drew no page', file: m.main, ...(out.log ? { help: out.log.slice(-400) } : {}) });
-    if (errors && (this.#shown.good || !out.pdf)) return this.#publishFailure(items, out.log);
+    if (errors && (this.#shown.good || !out.pdf)) {
+      // the pages before the one with the first error (by the file's %%Page: comments) are new
+      const first = items.find((d) => d.severity === 'error' && d.line);
+      const done = first ? Math.max(0, dscPages(main.bytes).filter((p) => p.line <= first.line!).length - 1) : 0;
+      const pdf = out.pdf;
+      const pages = pdf ? pdfPageBoxes(pdf).slice(0, done).map((box, i) => ({ box, label: String(i + 1), output: { kind: 'pdf-file' as const, bytes: pdf, pageInFile: i } })) : [];
+      return this.#publishFailure(items, out.log, { pages, version: main.version });
+    }
     this.#drawn = main;
     this.#lastPdf = out.pdf;
     const pdf = out.pdf!;
@@ -793,13 +809,26 @@ export class GraphicsSession implements SessionHost {
     this.#publishFailure([{ severity: 'error', kind: 'tool', message, file: this.#m!.main, ...(r.timedOut || memory ? { help: 'The last drawing that finished is still shown. Change the file to draw it again.' } : {}) }], this.#transcript);
   }
 
-  /** A drawing with errors: the last good one stays, marked stale, and the errors are shown. */
-  #publishFailure(items: Diagnostic[], transcript: string): void {
+  /**
+   * A drawing with errors: as a TeX run stopped by an error (conductor.ts `#failed`), the pages the
+   * job finished before its first error (`fresh`) are sent new, the last good drawing stays from
+   * there on, marked stale (the preview marks the first stale page with the error), and the status
+   * is `failed`, with the first error's words.
+   */
+  #publishFailure(items: Diagnostic[], transcript: string, fresh?: { pages: Array<{ box: [number, number, number, number]; label: string; output: PageOutput }>; cards?: FigureCard[]; version: number }): void {
     if (transcript) this.#transcript = transcript;
     this.#epoch++;
-    if (this.#shown.count > 0) this.#emit({ type: 'invalidated', epoch: this.#epoch, from: 0 });
-    this.#emit({ type: 'diagnostics', epoch: this.#epoch, from: 0, items });
-    this.#emit({ type: 'status', phase: 'settled', epoch: this.#epoch, current: 0, total: this.#shown.count, detail: 'errors' });
+    const epoch = this.#epoch;
+    const from = Math.min(fresh?.pages.length ?? 0, this.#shown.count);
+    if (this.#shown.count > 0) this.#emit({ type: 'invalidated', epoch, from });
+    if (fresh && from > 0) {
+      const versions: Record<FileId, number> = { [this.#m!.main]: fresh.version };
+      fresh.pages.slice(0, from).forEach((p, index) => this.#emit({ type: 'page', index, epoch, label: p.label, box: p.box, output: p.output, versions }));
+      fresh.cards?.slice(0, from).forEach((c, i) => (this.#cards[i] = c));
+    }
+    this.#emit({ type: 'diagnostics', epoch, from: 0, items });
+    const first = items.find((d) => d.severity === 'error');
+    this.#emit({ type: 'status', phase: 'failed', epoch, current: from, total: this.#shown.count, ...(first ? { detail: first.message.split('\n')[0] } : {}) });
   }
 
   #publishPages(
@@ -841,7 +870,8 @@ export class GraphicsSession implements SessionHost {
   #inverse(page: number): { file: FileId; line: number; version: number; elsewhere?: CharPlace['elsewhere'] } | null {
     const m = this.#m;
     if (!m || !this.#drawn) return null;
-    if (this.#kind === 'postscript') return { file: m.main, line: 1, version: this.#drawn.version };
+    // a PostScript page: its %%Page: comment, where the file has them
+    if (this.#kind === 'postscript') return { file: m.main, line: dscPages(this.#drawn.bytes)[page]?.line ?? 1, version: this.#drawn.version };
     if (this.#kind === 'metafont') {
       // a character made outside the project: the line that reads its file, and where it is
       const p = this.#pagePlaces[page];
@@ -899,6 +929,25 @@ export class GraphicsSession implements SessionHost {
   }
 }
 
+/**
+ * Metafont stopped before it read the file (no .log): it could not load its base (`mf.base`, which
+ * comes with TeXforge) or its string pool. What it said last, as the error.
+ */
+function mfNotStarted(out: MfOutcome): Diagnostic {
+  const said = out.log
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !/^warning: kpathsea:/.test(l) && !/^This is METAFONT\b/.test(l))
+    .at(-1)
+    ?.replace(/^\((.*)\)$/, '$1');
+  return {
+    severity: 'error',
+    kind: 'tool',
+    message: `Metafont could not start: ${said ?? `it stopped with exit code ${out.exitCode}`}`,
+    help: `Metafont stopped before reading the file: the base it starts from (mf.base, which comes with TeXforge) or its string pool could not be loaded, so this copy of TeXforge is incomplete or damaged. What Metafont said:\n${out.log.trim().slice(-400)}`,
+  };
+}
+
 export interface FigureCard {
   svg: string;
   /** The page's box, PDF points. */
@@ -953,16 +1002,23 @@ export function figuresDocument(eps: readonly string[]): string {
   return out + '%%EOF\n';
 }
 
-/** A PostScript file's pages as its `%%Page:` comments mark them: label, page index, line. */
+/**
+ * A PostScript file's pages as its `%%Page:` comments mark them: label, page index, line. The
+ * comments of a document included in it (an EPS figure between `%%BeginDocument` and
+ * `%%EndDocument`, as dvips includes one) are the figure's, not pages of the file.
+ */
 export function dscPages(bytes: Uint8Array): Array<{ label: string; page: number; line: number }> {
   const text = new TextDecoder('latin1').decode(bytes);
   const out: Array<{ label: string; page: number; line: number }> = [];
   let line = 1;
   let at = 0;
-  for (const m of text.matchAll(/^%%Page:[ \t]*(\S+)?.*$/gm)) {
+  let included = 0;
+  for (const m of text.matchAll(/^%%(Page:|BeginDocument\b|EndDocument\b)[ \t]*(\S+)?.*$/gm)) {
     for (let i = at; i < m.index; i++) if (text.charCodeAt(i) === 10) line++;
     at = m.index;
-    out.push({ label: (m[1] ?? String(out.length + 1)).replace(/^\((.*)\)$/, '$1'), page: out.length, line });
+    if (m[1] === 'BeginDocument') included++;
+    else if (m[1] === 'EndDocument') included = Math.max(0, included - 1);
+    else if (included === 0) out.push({ label: (m[2] ?? String(out.length + 1)).replace(/^\((.*)\)$/, '$1'), page: out.length, line });
   }
   return out;
 }

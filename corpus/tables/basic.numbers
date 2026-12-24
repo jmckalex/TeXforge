@@ -1,0 +1,76 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 9: 1 header row
+  column 3 r: 3 numbers, numeric yes, table-format 3.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=3.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{3.0}, rows 1 wrapped, 3 changes
+table 2, tabular, line 17: 1 header row
+  column 3 r: 2 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+table 3, tabular, line 28: 0 header rows
+table 4, tabular, line 35: 1 header row
+  column 1 l: 3 numbers, numeric yes, table-format 4.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=4.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{4.0}, rows 1 wrapped, 3 changes
+  column 2 l: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 3 l: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 4 l: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+table 5, tabular, line 46: 1 header row
+  column 2 c: 2 numbers, numeric yes, table-format 1.1
+    manner: 1 decimal
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.1], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.1}, rows 1 wrapped, 3 changes
+  column 3 c: 2 numbers, numeric yes, table-format 1.1
+    manner: 1 decimal
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.1], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.1}, rows 1 wrapped, 3 changes
+  column 4 c: 2 numbers, numeric yes, table-format 1.1
+    manner: 1 decimal
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.1], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.1}, rows 1 wrapped, 3 changes
+table 6, tabular, line 53: 1 header row
+table 7, tabular, line 61: 0 header rows
+table 8, tabular, line 72: 0 header rows
+  column 1 c: 4 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: S[table-format=1.0], 1 change
+    to D: D{.}{.}{1.0}, 1 change
+  column 2 c: 4 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: S[table-format=1.0], 1 change
+    to D: D{.}{.}{1.0}, 1 change
+table 9, tabular, line 78: 0 header rows
+table 10, tabular, line 85: 0 header rows
+table 11, tabular, line 86: 0 header rows
+table 12, tabular, line 89: 0 header rows
+  (the spec cannot be counted: columns not analysed)

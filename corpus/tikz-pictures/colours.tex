@@ -1,0 +1,56 @@
+% Colours of the document's own: \definecolor in several models, \colorlet mixes and a complement,
+% \definecolorset, xcolor's dvipsnames and svgnames, colours defined in the picture. A made-up paper
+% for the corpus.
+\documentclass[11pt]{article}
+\usepackage[dvipsnames,svgnames]{xcolor}
+\usepackage{tikz}
+\definecolor{ink}{RGB}{30,60,110}
+\definecolor{leaf}{HTML}{3C8D2F}
+\definecolor{sand}{cmyk}{0,0.12,0.35,0.05}
+\definecolor{slate}{gray}{0.35}
+\definecolor{dusk}{hsb}{0.75,0.5,0.6}
+\definecolor{warm}{rgb/cmyk}{0.9,0.4,0.1/0,0.55,0.9,0.1}
+\colorlet{soft}{ink!20}
+\colorlet{shade}{ink!60!black}
+\colorlet{opposite}{-ink}
+\colorlet{mixed}{sand!50!leaf}
+\definecolorset{rgb}{my}{}{One,0.8,0.2,0.2;Two,0.2,0.6,0.8}
+\begin{document}
+\section{Swatches}
+\begin{tikzpicture}
+  \fill[ink] (0,0) rectangle +(1,1);
+  \fill[leaf] (1.2,0) rectangle +(1,1);
+  \fill[sand] (2.4,0) rectangle +(1,1);
+  \fill[slate] (3.6,0) rectangle +(1,1);
+  \fill[dusk] (4.8,0) rectangle +(1,1);
+  \fill[warm] (6,0) rectangle +(1,1);
+\end{tikzpicture}
+
+\section{Mixes}
+\begin{tikzpicture}
+  \fill[soft] (0,0) rectangle +(1,1);
+  \fill[shade] (1.2,0) rectangle +(1,1);
+  \fill[opposite] (2.4,0) rectangle +(1,1);
+  \fill[mixed] (3.6,0) rectangle +(1,1);
+  \fill[myOne] (4.8,0) rectangle +(1,1);
+  \draw[myTwo, line width=2pt] (6,0) -- +(1,1);
+\end{tikzpicture}
+
+\section{Named sets}
+\begin{tikzpicture}
+  \fill[PineGreen] (0,0) circle (0.4);
+  \fill[Dandelion!60] (1,0) circle (0.4);
+  \draw[very thick, RoyalPurple] (2,0) circle (0.4);
+  \fill[Crimson!40!white] (3,0) circle (0.4);
+  \draw[draw=SteelBlue, fill=Coral!50] (4,0) circle (0.4);
+\end{tikzpicture}
+
+\section{Colours of the picture}
+\begin{tikzpicture}
+  \definecolor{local}{RGB}{200,120,40}
+  \colorlet{lighter}{local!40}
+  \fill[local] (0,0) rectangle +(1,1);
+  \fill[lighter] (1.2,0) rectangle +(1,1);
+  \draw[ink, fill=soft, thick] (2.4,0) rectangle +(1,1);
+\end{tikzpicture}
+\end{document}

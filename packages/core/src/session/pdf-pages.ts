@@ -360,9 +360,13 @@ export function pdfPages(pdf: Uint8Array, options: { digests?: boolean } = {}): 
     const root = f.resolve(f.trailer.get('Root') ?? null);
     if (!isDict(root)) return null;
     const out: PdfPageInfo[] = [];
+    // each node of the page tree once: a tree that names a node twice (or itself) is read as if it
+    // named it once, so a small file cannot make the walk exponential (extractbb's walk does the same)
+    const seen = new Set<Dict>();
     const walk = (node: Obj, box: [number, number, number, number] | null, rotate: number, depth: number) => {
       const d = f.resolve(node);
-      if (!isDict(d) || depth > 64) return;
+      if (!isDict(d) || depth > 64 || seen.has(d)) return;
+      seen.add(d);
       const b = numberBox(f.resolve(d.get('MediaBox') ?? null)) ?? box;
       const r = typeof d.get('Rotate') === 'number' ? (d.get('Rotate') as number) : rotate;
       const kids = f.resolve(d.get('Kids') ?? null);

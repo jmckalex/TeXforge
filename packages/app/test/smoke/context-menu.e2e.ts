@@ -12,6 +12,8 @@
  *             tree in a read-only tab
  *   spelling  on a misspelt word: the spelling menu with its suggestions, not this one; on plain
  *             text, no menu at all
+ *   held back the table editor's and the TikZ picture editor's ways in gone while they are off
+ *             (src/shared/features.ts), the app doing what 0.8.0 did
  *
  *   npm run e2e:context-menu -w @texforge/app
  */
@@ -26,6 +28,7 @@ import type { Page } from 'playwright-core';
 import type { EditorProbe } from '@texforge/editor';
 import { App, waitUntil } from './harness.ts';
 import { DOC_PACKAGE, makeDocTree } from './fake-docs.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../../src/shared/features.ts';
 
 let tmp = '';
 let paper = '';
@@ -47,9 +50,18 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 const MAIN = String.raw`\documentclass{article}
 \usepackage{${DOC_PACKAGE}}
+\usepackage{tikz}
 \begin{document}
 \begin{figure}\caption{A figure}\label{fig:a}\end{figure}
 Figure~\ref{fig:a} shows it, as Lewis \cite{lewis1969} says. A wrnog word.
+\begin{tabular}{lr}
+Oak & 12 \\
+Ash & 3 \\
+\end{tabular}
+\begin{tikzpicture}
+  \draw (0,0) rectangle (3,1);
+  \node at (1.5,0.5) {Seedling};
+\end{tikzpicture}
 \bibliographystyle{plain}
 \bibliography{refs}
 \end{document}
@@ -196,4 +208,100 @@ test('spelling: a misspelt word still gets the spelling menu; plain text gets no
   await rightClick('shows it', 2);
   await sleep(400);
   assert.equal((await menus()).length, before + 1);
+});
+
+// the table editor held back from this release (src/shared/features.ts): its ways in are gone, and the
+// app does here what 0.8.0 did; while it is on, its own suites (e2e:tables, e2e:table-window) test it
+test('table held back: no Edit → Table, Tidy Table in Edit; Insert → Table… asks rows × columns; no menu on a cell, and Tab does not move between cells', { skip: TABLE_EDITOR ? 'the table editor is on' : false }, async () => {
+  const edit = await a.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((i) => i.label === 'Edit')?.submenu?.items.map((i) => i.label) ?? []);
+  assert.ok(!edit.includes('Table'), `no Edit → Table: ${edit.join(', ')}`);
+  assert.ok(edit.includes('Tidy Table'), `Tidy Table in the Edit menu: ${edit.join(', ')}`);
+  assert.equal(await a.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('cmd:table.edit-window') === null), true, 'no Edit Table item');
+  // Insert → Table…: the rows × columns picker, not the gallery
+  await a.page.getByTestId('editor-text').focus();
+  await a.clickMenu('cmd:insert.table');
+  await a.page.getByTestId('grid-2-3').waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await a.page.getByTestId('table-gallery').count(), 0, 'no gallery');
+  await a.page.keyboard.press('Escape');
+  // a right click in a cell: no menu (Edit Table would be one)
+  const before = (await menus()).length;
+  await pick(null);
+  await rightClick('Oak', 1);
+  await sleep(400);
+  assert.equal((await menus()).length, before, 'no menu on a table’s cell');
+  // Tab in a cell: not the next cell's text selected, as Tab between cells would
+  const t = await ed(a.page, (e) => e.text());
+  const at = t.indexOf('Oak') + 3;
+  await ed(a.page, (e, x: number) => e.select(x, x), at);
+  await a.page.getByTestId('editor-text').focus();
+  await a.page.keyboard.press('Tab');
+  await sleep(200);
+  const sel = await ed(a.page, (e) => e.selection());
+  const now = await ed(a.page, (e) => e.text());
+  assert.notEqual(now.slice(Math.min(sel.anchor, sel.head), Math.max(sel.anchor, sel.head)), '12', 'Tab did not move to the next cell');
+  if (now !== t) await a.page.keyboard.press('Meta+z');
+});
+
+// the TikZ picture editor held back from this release (src/shared/features.ts): no way in reaches a picture
+// window, and TikZ is typeset and previewed as before; while it is on, e2e:picture and e2e:picture-main test it
+test('tikz editor held back: no Edit Picture, no Insert → Picture…, Commutative Diagram… or Plot…; no Edit Picture on a right click in the editor or the preview; main refuses a window; the picture typeset', { skip: TIKZ_EDITOR ? 'the TikZ editor is on' : false }, async () => {
+  await openFile('main.tex');
+  type Item = { label: string; type: string; id: string | null; sub: Item[] | null };
+  const tree = (): Promise<Item[]> =>
+    a.app.evaluate(({ Menu }) => {
+      const walk = (items: Electron.MenuItem[]): Item[] => items.map((i) => ({ label: i.label, type: i.type, id: i.id ?? null, sub: i.submenu ? walk(i.submenu.items) : null }));
+      return walk(Menu.getApplicationMenu()!.items);
+    });
+  const menu = await tree();
+  const all = (items: Item[]): Item[] => items.flatMap((i) => [i, ...(i.sub ? all(i.sub) : [])]);
+  for (const id of ['cmd:edit.picture', 'cmd:insert.picture', 'cmd:insert.diagram', 'cmd:insert.plot']) assert.ok(!all(menu).some((i) => i.id === id), `no ${id}`);
+  const edit = menu.find((i) => i.label === 'Edit')!.sub!;
+  assert.ok(!edit.some((i) => i.label === 'Edit Picture'), `no Edit → Edit Picture: ${edit.map((i) => i.label).join(', ')}`);
+  const figures = menu.find((i) => i.label === 'Insert')!.sub!.find((i) => i.label === 'Figures and Tables')!.sub!;
+  const labels = figures.map((i) => i.label);
+  for (const gone of ['Picture…', 'Commutative Diagram…', 'Plot…']) assert.ok(!labels.includes(gone), `no Insert → Figures and Tables → ${gone}: ${labels.join(', ')}`);
+  assert.deepEqual(labels.slice(0, 2), ['Figure…', 'Graphics…'], labels.join(', '));
+  // the menus' separators still between items: none first, last or doubled where the items went
+  for (const [name, items] of [['Edit', edit], ['Figures and Tables', figures]] as const) {
+    const kinds = items.map((i) => i.type);
+    assert.notEqual(kinds[0], 'separator', `${name} starts with an item`);
+    assert.notEqual(kinds.at(-1), 'separator', `${name} ends with an item`);
+    assert.ok(!kinds.some((k, n) => k === 'separator' && kinds[n + 1] === 'separator'), `${name}: no two separators together`);
+  }
+
+  const windows = (): Promise<number> => a.app.evaluate(() => (globalThis as unknown as { texforgePictures: { windows(): number } }).texforgePictures.windows());
+  // a right click in the picture (on \draw, and on its \end line): no menu, so no Edit Picture
+  const before = (await menus()).length;
+  await pick('first');
+  await rightClick('\\draw', 3);
+  await sleep(400);
+  await rightClick('\\end{tikzpicture}', 6);
+  await sleep(400);
+  assert.equal((await menus()).length, before, 'no menu in a picture');
+  // Edit Picture's key in the picture: nothing
+  const t = await ed(a.page, (e) => e.text());
+  const inside = t.indexOf('\\node at');
+  await ed(a.page, (e, x: number) => e.select(x, x), inside);
+  await a.page.getByTestId('editor-text').focus();
+  await a.page.keyboard.press('Meta+Alt+o');
+  await sleep(600);
+  assert.equal(await windows(), 0, 'no picture window from ⌥⌘O');
+  assert.equal(await ed(a.page, (e) => e.text()), t, 'the text as it was');
+
+  // the picture typeset and previewed: its node's text on the page; a right click on it, no menu
+  const span = a.page.locator('.tfv-page[data-index="0"] .tfv-text span', { hasText: 'Seedling' }).first();
+  await waitUntil('the picture’s node in the preview', async () => (await span.count()) > 0, 90_000);
+  await span.scrollIntoViewIfNeeded();
+  const r = (await span.boundingBox())!;
+  await a.page.mouse.click(r.x + Math.min(r.width / 2, 12), r.y + r.height / 2, { button: 'right' });
+  await sleep(600);
+  assert.equal((await menus()).length, before, 'no menu on the picture in the preview');
+  await pick(null);
+
+  // main's picture:open refused, though the request is one it takes when the editor is on
+  const answer = await a.page.evaluate(() =>
+    (window as unknown as { texforge: { picture: { open(r: unknown): Promise<string> } } }).texforge.picture.open({ link: 9999, file: 'main.tex', slot: 0, version: 1, from: 10, to: 10, text: '', line: 1, label: null, preamble: '' }),
+  );
+  assert.equal(answer, 'refused');
+  assert.equal(await windows(), 0, 'no picture window');
 });

@@ -1,0 +1,44 @@
+picture 1, line 8: 5 items: 5 editable
+  points 7, 2 draggable; nodes 2
+       9 editable \coordinate (a) at (0,0);
+      10 editable \coordinate (b) at (4,2);
+      11 editable \draw (a) -- (b);
+      12 editable \fill ($(a)!0.5!(b)$) circle (2pt);
+      13 editable \draw[red] ($(a)!0.25!(b)$) -- ($(a)!0.25!90:(b)$);
+picture 2, line 17: 4 items: 4 editable
+  points 7, 1 draggable; nodes 2
+      18 editable \node[draw] (n) at (0,0) {node};
+      19 editable \draw[->] (n.east) -- ($(n.east)+(1.5,0)$);
+      20 editable \draw[->] (n.north) -- ($(n.north)+(0,1)$) node[above] {up};
+      21 editable \draw ($(n)+(-2,-1)$) rectangle ($(n)+(2,1.5)$);
+picture 3, line 25: 5 items: 5 editable
+  points 7, 2 draggable; nodes 2
+      26 editable \node[draw] (p) at (0,0) {p};
+      27 editable \node[draw] (q) at (3,2) {q};
+      28 editable \draw (p) |- (q);
+      29 editable \draw[dashed] (p -| q) -- (q);
+      30 editable \fill (p |- q) circle (1.5pt);
+picture 4, line 34: 3 items: 2 editable, 1 shown
+  points 4, 4 draggable; nodes 0
+  shown: the run made another number of nodes than the parse read
+      35 editable \draw[name path=line1] (0,0) -- (3,3);
+      36 editable \draw[name path=line2] (0,3) -- (3,0);
+      37 shown    \fill[red, name intersections={of=line1 and line2}] (interse  [1 node where 0 were read]
+picture 5, line 41: 3 items: 2 editable, 1 shown
+  points 2, 1 draggable; nodes 1
+  shown: a let operation: its points are computed
+      42 editable \coordinate (c) at (1,1);
+      43 shown    \draw let \p1 = (c) in (0,0) -- (\x1, 0) -- (\x1,\y1);  [a let operation: its points are computed]
+      44 editable \draw (c) circle (0.5);
+picture 6, line 48: 7 items: 7 editable
+  points 11, 3 draggable; nodes 3
+      49 editable \coordinate (o) at (0,0);
+      50 editable \coordinate (u) at (4,1);
+      51 editable \coordinate (v) at (1,3);
+      52 editable \draw[->] (o) -- (u);
+      53 editable \draw[->] (o) -- (v);
+      54 editable \draw[dashed] (v) -- ($(o)!(v)!(u)$);
+      55 editable \draw[thick] (o) -- ($(o)!(v)!(u)$);
+
+6 pictures (0 as blocks); 27 items: 25 editable, 2 shown, 0 drawing nothing; points 38, 13 draggable; nodes 10
+shown: a let operation: its points are computed; the run made another number of nodes than the parse read

@@ -169,15 +169,15 @@ export class Journal {
     seq.maxReach.push(Math.max(prev, r));
   }
 
-  /** A `readLine` from offset `s` with a buffer of `cap` bytes; `atT` is the byte at the terminator. */
-  line(seq: ReadSeq, s: number, cap: number, scan: LineScan, atT: number | undefined): number {
+  /** A `readLine` from offset `s` with a buffer of `cap` bytes. */
+  line(seq: ReadSeq, s: number, cap: number, scan: LineScan): number {
     if (scan.kind === 'eof') {
       const r = s + 1;
       const e = this.#push<EofEntry>({ kind: 'eof', handle: seq.handle, file: seq.file, at: s, reach: r });
       this.#seqPush(seq, e.index, r);
       return e.index;
     }
-    const r = reach(s, scan, cap, atT);
+    const r = reach(s, scan, cap);
     const e = this.#push<LineEntry>({ kind: 'line', handle: seq.handle, file: seq.file, s, cap, scan, reach: r });
     this.#seqPush(seq, e.index, r);
     return e.index;

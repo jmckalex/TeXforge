@@ -1,0 +1,27 @@
+picture 1, line 9: 3 items: 3 editable
+  points 6, 5 draggable; nodes 1
+      10 editable \draw (0,0) -- (4,0) -- (4,2) -- cycle;
+      11 editable \node[draw] (n) at (1,1.5) {resized};
+      12 editable \draw[->] (n) -- (4,2);
+picture 2, line 17: 2 items: 2 editable
+  points 2, 2 draggable; nodes 0
+      18 editable \draw (0,0) circle (0.5);
+      19 editable \draw (1,0) circle (0.5);
+picture 3, line 24: 1 item: 1 editable
+  points 2, 2 draggable; nodes 0
+      24 editable \draw (0,0) rectangle (1,0.3);
+picture 4, line 25: 2 items: 2 editable
+  points 4, 4 draggable; nodes 0
+      25 editable \fill[blue] (0,0) rectangle (0.5,0.3);
+      25 editable \draw (0.6,0) -- (1,0.3);
+picture 5, line 31: 3 items: 3 editable
+  points 4, 2 draggable; nodes 2
+      32 editable \node[draw] (a) at (0,0) {small text};
+      33 editable \node[draw] (b) at (3,0) {$x^2$};
+      34 editable \draw[->] (a) -- (b);
+picture 6, line 40: 2 items: 2 editable
+  points 3, 3 draggable; nodes 0
+      41 editable \draw[thick] (0,0) -- (3,1);
+      42 editable \fill (3,1) circle (2pt);
+
+6 pictures (0 as blocks); 13 items: 13 editable, 0 shown, 0 drawing nothing; points 21, 18 draggable; nodes 3

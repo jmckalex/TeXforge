@@ -1,0 +1,40 @@
+table 1, tabular, line 8: 4 rows × 3 columns, 9 cells: 9 editable
+  spans: multicolumn 2; rules: hline 4
+  manner: a row per line, sep " & ", hline
+      10 editable \multicolumn{3}{|c|}{Results} \\
+      12 editable Trial & First & Second \\
+      14 editable one & \multicolumn{2}{c|}{both the same} \\
+      15 editable two & 5 & 6 \\
+table 2, tabular, line 20: 5 rows × 3 columns, 15 cells: 15 editable
+  spans: multirow 2; rules: hline 3
+  manner: a row per line, sep " & ", hline
+      22 editable \multirow{3}{*}{Metals} & Iron & Fe \\
+      23 editable & Copper & Cu \\
+      24 editable & Zinc & Zn \\
+      26 editable \multirow{2}{2cm}{Gases} & Neon & Ne \\
+      27 editable & Argon & Ar \\
+table 3, tabular, line 32: 2 rows × 2 columns, 4 cells: 4 editable
+  spans: multirow 1
+  manner: a row per line, sep " & "
+      33 editable & top \\
+      34 editable \multirow{-2}{*}{Merged} & bottom \\
+table 4, tabular, line 38: 3 rows × 4 columns, 10 cells: 10 editable
+  spans: multicolumn 2, multirow 1; rules: hline 3, cline
+  manner: a row per line, sep " & ", hline
+      40 editable \multicolumn{2}{|c|}{\multirow{2}{*}{Corner}} & A & B \\
+      42 editable \multicolumn{2}{|c|}{} & 1 & 2 \\
+      44 editable x & y & z & w \\
+table 5, tabular, line 49: 3 rows × 2 columns, 6 cells: 6 editable
+  spans: multicolumn 1
+  manner: a row per line, sep " & "
+      50 editable Item & Price \\
+      51 editable Tea & 2 \\
+      52 editable \multicolumn{1}{r}{Total} & 2 \\
+table 6, tabular, line 56: 2 rows × 2 columns, 4 cells: 4 editable
+  spans: multirow 1
+  manner: a row per line, sep " & "
+      57 editable \multirow[t]{2}{*}[2pt]{Top} & a \\
+      58 editable & b \\
+
+6 tables (0 as blocks); 19 rows, 48 cells: 48 editable, 0 shown (0 rows); multicolumn 5, multirow 5
+rules: hline 10, cline

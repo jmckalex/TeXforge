@@ -1,0 +1,40 @@
+picture 1, line 7: 4 items: 4 editable
+  points 7, 7 draggable; nodes 0
+       8 editable \draw (0,0) rectangle (1,1);
+      10 editable \draw (0,0) rectangle (1,1);
+      11 editable \draw (0,0) -- (1,1);
+      14 editable \draw (0,0) circle (0.5);
+picture 2, line 19: 3 items: 3 editable
+  points 6, 6 draggable; nodes 1
+      21 editable \draw (0,0) -- (2,0) -- (2,1) -- cycle;
+      22 editable \node at (1,-0.3) {base};
+      25 editable \draw[fill=gray!20] (0,0) rectangle (2,1);
+picture 3, line 30: 4 items: 4 editable
+  points 9, 9 draggable; nodes 0
+      31 editable \draw (0,0) -- (6,0);
+      33 editable \draw (0,0) -- (1,0) -- (1,1);
+      35 editable \draw (0,0) -- (1,0);
+      37 editable \draw (0,0) rectangle (2,2);
+picture 4, line 44: 4 items: 4 editable
+  points 10, 10 draggable; nodes 0
+      45 editable \draw[->] (0,0) -- (4,0);
+      46 editable \draw[->] (0,0) -- (0,4);
+      47 editable \draw[blue] (0,0) -- (1,1) -- (2,4) -- (3,2) -- (4,3);
+      48 editable \draw (1cm,1cm) circle (2pt);
+picture 5, line 52: 4 items: 4 editable
+  points 7, 7 draggable; nodes 0
+      53 editable \draw[rotate=20] (0,0) rectangle (2,1);
+      54 editable \draw[xshift=3cm] (0,0) rectangle (2,1);
+      55 editable \draw[shift={(6,0.5)}, scale=0.5] (0,0) circle (1);
+      56 editable \draw[xscale=2] (0,-1.5) -- (1,-1.5);
+picture 6, line 60: 2 items: 2 editable
+  points 4, 4 draggable; nodes 0
+      62 editable \draw (0,0) rectangle (2,1);
+      65 editable \draw (0,0) rectangle (2,1);
+picture 7, line 70: 3 items: 3 editable
+  points 6, 6 draggable; nodes 1
+      72 editable \draw (0,0) -- (2,0);
+      73 editable \node at (1,1) {red};
+      76 editable \draw (0,0) -- (2,0) -- (2,1);
+
+7 pictures (0 as blocks); 24 items: 24 editable, 0 shown, 0 drawing nothing; points 49, 49 draggable; nodes 2

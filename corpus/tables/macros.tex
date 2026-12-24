@@ -1,0 +1,55 @@
+% Tables that lean on macros: a row made by a command, a row end hidden in a command, rows read
+% by \input, rows written by csvsimple, tables made by csvsimple and pgfplotstable, a table inside
+% a definition, and a cell holding an author's command.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{csvsimple,pgfplotstable,booktabs}
+\newcommand{\entry}[2]{#1 & #2 \\}
+\newcommand{\nl}{\\}
+\newcommand{\unitcell}[1]{\textsf{#1}}
+\newcommand{\smalltable}{\begin{tabular}{ll} a & b \\ c & d \\ \end{tabular}}
+\begin{document}
+\section{A row made by a command}
+\begin{tabular}{ll}
+Name & Value \\
+\entry{alpha}{1}
+\entry{beta}{2}
+last & 9 \\
+\end{tabular}
+
+\section{A row end in a command}
+\begin{tabular}{ll}
+one & two \nl
+three & four \nl
+\end{tabular}
+
+\section{Rows read from a file}
+\begin{tabular}{lr}
+alpha & 1 \\
+beta & 2 \\
+\input{parts/rows}
+\end{tabular}
+
+\section{Rows from csvsimple}
+\begin{tabular}{lr}
+Name & Count \\
+\hline
+\csvreader[late after line=\\, head to column names]{parts/data.csv}{}{\name & \count}
+\end{tabular}
+
+\section{A whole table from csvsimple}
+\csvreader[tabular=lr, table head=\toprule Name & Count \\ \midrule, table foot=\bottomrule,
+  head to column names]{parts/data.csv}{}{\name & \count}
+
+\section{A table made by pgfplotstable}
+\pgfplotstabletypeset[col sep=comma, string type]{parts/data.csv}
+
+\section{Inside a definition}
+\smalltable
+
+\section{A command in a cell}
+\begin{tabular}{ll}
+Unit & \unitcell{kg} \\
+Other & \unitcell{m} \\
+\end{tabular}
+\end{document}

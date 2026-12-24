@@ -1,7 +1,7 @@
 /**
  * The AI side bar and colour themes in the packaged app: the built TeXforge.app, whose files lie in
  * app.asar, whose fuses are set, and which on other systems than a Mac is itself the relay for
- * Claude Code (docs/24-ai-side-bar.md). A small server stands in for the model server and the
+ * Claude Code (docs/27-ai-side-bar.md). A small server stands in for the model server and the
  * stand-in (test/fixtures/fake-claude.mjs) for Claude Code: nothing leaves this Mac, and the real
  * program is never started. The app runs headless, with HOME, user data and temporary files of its
  * own.

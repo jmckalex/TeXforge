@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({}));
 
 import { PackageDocs, texLiveRootSource, nodeHost } from '@texforge/texdist';
-import { answerOf, documentation, insideFolders, readDocFile } from '../src/main/package-docs.ts';
+import { answerOf, DocPages, documentation, insideFolders, readDocFile } from '../src/main/package-docs.ts';
 import { ctanPage, missingWords } from '../src/shared/docs-api.ts';
 import { DOC_PACKAGE, makeDocTree, MISSING_PACKAGE } from './smoke/fake-docs.ts';
 
@@ -66,6 +66,54 @@ describe('package documentation in main', () => {
     const broken = await readDocFile({ ...r.files[0]!, path: path.join(root, 'texmf-dist', 'doc', 'latex', DOC_PACKAGE, 'broken.pdf'), name: 'broken.pdf' }, folders);
     expect(broken).toMatchObject({ kind: 'error', message: expect.stringMatching(/cannot read broken\.pdf/) });
   });
+
+  it('reads the pages of a manual in a worker thread, not on main’s, and gets its bytes back', async () => {
+    const docs = new PackageDocs(nodeHost({ allowRun: false }), texLiveRootSource(nodeHost({ allowRun: false }), root));
+    const r = docs.lookup(DOC_PACKAGE);
+    if (r.status !== 'found') throw new Error('not found');
+    const reader = new DocPages(path.join(import.meta.dirname, '..', 'src', 'main', 'docs-worker.ts'));
+    try {
+      const here = await readDocFile(r.files[0]!, docs.docFolders());
+      const there = await readDocFile(r.files[0]!, docs.docFolders(), reader.read);
+      expect(reader.threadId).toBeGreaterThan(0);
+      expect(there).toEqual(here);
+      expect(there.kind === 'pdf' && there.bytes.byteLength).toBeGreaterThan(100);
+      await writeFile(path.join(root, 'texmf-dist', 'doc', 'latex', DOC_PACKAGE, 'broken.pdf'), 'not a pdf');
+      const broken = await readDocFile({ ...r.files[0]!, path: path.join(root, 'texmf-dist', 'doc', 'latex', DOC_PACKAGE, 'broken.pdf'), name: 'broken.pdf' }, docs.docFolders(), reader.read);
+      expect(broken).toMatchObject({ kind: 'error', message: expect.stringMatching(/cannot read broken\.pdf/) });
+    } finally {
+      reader.dispose();
+    }
+  });
+
+  it('stops the page reader when a manual takes too long or too much memory, says so, and starts another for the next', async () => {
+    // a stand-in reader: 'H' never answers, 'M' takes memory without end, anything else is one page
+    const worker = path.join(tmp, 'stand-in-worker.ts');
+    await writeFile(
+      worker,
+      [
+        "import { parentPort } from 'node:worker_threads';",
+        'parentPort!.on("message", (job: { id: number; bytes: Uint8Array }) => {',
+        '  if (job.bytes[0] === 0x48) for (;;) {}',
+        '  if (job.bytes[0] === 0x4d) { const a: number[][] = []; for (;;) a.push(new Array(1e6).fill(1.5)); }',
+        '  parentPort!.postMessage({ id: job.id, bytes: job.bytes, boxes: [[0, 0, 1, 1]] }, [job.bytes.buffer]);',
+        '});',
+      ].join('\n'),
+    );
+    const reader = new DocPages(worker, { ms: 500, memoryMb: 64 });
+    const page = { boxes: [[0, 0, 1, 1]] };
+    try {
+      expect(await reader.read(new Uint8Array([0x41]))).toMatchObject(page);
+      const first = reader.threadId;
+      await expect(reader.read(new Uint8Array([0x48]))).rejects.toThrow(/took more than 1 s to read|took more than 0 s to read/);
+      expect(await reader.read(new Uint8Array([0x41]))).toMatchObject(page);
+      expect(reader.threadId).not.toBe(first);
+      await expect(reader.read(new Uint8Array([0x4d]))).rejects.toThrow(/more memory than TeXforge gives it/);
+      expect(await reader.read(new Uint8Array([0x41]))).toMatchObject(page);
+    } finally {
+      reader.dispose();
+    }
+  }, 20_000);
 
   it('the missing cases, in plain words, each with how to get the documentation', () => {
     const w = (reason: Parameters<typeof missingWords>[0]['reason'], distribution: Parameters<typeof missingWords>[0]['distribution'] = 'texlive') => missingWords({ name: 'amssymb', package: reason === 'not-known' || reason === 'builtin' ? null : 'amsfonts', reason, distribution });

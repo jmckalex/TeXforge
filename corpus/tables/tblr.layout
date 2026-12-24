@@ -1,0 +1,46 @@
+table 1 (line 8): tblr
+  fitted: tabularx; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: l:simple/l X:X/×2 r:simple/r; text columns: 2
+  → tabular: no, tblr's row key has no tabular form here
+  → tabular*: no, tblr's row key has no tabular form here
+  → tabularx: no, tblr's row key has no tabular form here
+  → tabulary: no, tblr's row key has no tabular form here
+  → longtable: no, tblr's row key has no tabular form here
+  → xltabular: no, tblr's row key has no tabular form here
+  → array: no, tblr's row key has no tabular form here
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 2 (line 15): tblr
+  fitted: no; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: l:simple/l c:simple/c; text columns: 1
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 3 (line 22): longtblr
+  fitted: no; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: l:simple/l l:simple/l; text columns: 1
+  → tabular: no, a longtblr environment: not converted here
+  → tabular*: no, a longtblr environment: not converted here
+  → tabularx: no, a longtblr environment: not converted here
+  → tabulary: no, a longtblr environment: not converted here
+  → longtable: no, a longtblr environment: not converted here
+  → xltabular: no, a longtblr environment: not converted here
+  → array: no, a longtblr environment: not converted here
+  → tblr: no, a longtblr environment: not converted here
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 4 (line 28): NiceTabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c c:simple/c; text columns: 1
+  → tabular: no, a NiceTabular environment: not converted here
+  → tabular*: no, a NiceTabular environment: not converted here
+  → tabularx: no, a NiceTabular environment: not converted here
+  → tabulary: no, a NiceTabular environment: not converted here
+  → longtable: no, a NiceTabular environment: not converted here
+  → xltabular: no, a NiceTabular environment: not converted here
+  → array: no, a NiceTabular environment: not converted here
+  → tblr: no, a NiceTabular environment: not converted here
+  fit: tabularx no (a NiceTabular environment: not converted here); resizebox yes; adjustbox yes

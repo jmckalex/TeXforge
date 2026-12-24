@@ -32,7 +32,8 @@ vi.mock('electron', () => ({
 }));
 
 const { CoreHost } = await import('../src/main/core-host.ts');
-const { EVENT } = await import('../src/shared/api.ts');
+const { CORE_SLOTS, coreSlot, EVENT } = await import('../src/shared/api.ts');
+const { KEPT_DOCUMENTS } = await import('../src/renderer/document-sessions.ts');
 
 const MiB = 1024 ** 2;
 
@@ -42,6 +43,41 @@ function contents() {
 }
 
 const memoryAsks = (c: FakeChild): number => c.posted.filter((m) => m.type === 'memory').length;
+
+describe('CoreHost grants', () => {
+  beforeEach(() => {
+    children.length = 0;
+  });
+  it('tells the core whether main allows the project programs, with each connection and when it changes', () => {
+    const host = new CoreHost({ modulePath: 'core.cjs', dataDir: '/d', broadcast: () => undefined });
+    host.start();
+    const child = children[0]!;
+    const posted = () => child.posted as unknown as Array<{ type: string; id: number; programs?: boolean }>;
+    host.connect(1, '/p', contents() as never, 0, true);
+    host.connect(1, '/p', contents() as never, 1, true);
+    host.connect(2, '/q', contents() as never, 0);
+    host.connectPicture(7, 1, 0, 'main.tex', contents() as never);
+    const connects = posted().filter((m) => m.type === 'connect');
+    expect(connects.map((m) => m.programs)).toEqual([true, true, false]);
+    // withdrawn for window 1: each of its sessions (the picture's shares its parent's grant), no other window's
+    host.allow(1, false);
+    const grants = posted().filter((m) => m.type === 'grant');
+    expect(grants).toEqual([
+      { type: 'grant', id: connects[0]!.id, programs: false },
+      { type: 'grant', id: connects[1]!.id, programs: false },
+    ]);
+    // told once; and a session reconnected after carries the grant as it is now
+    host.allow(1, false);
+    expect(posted().filter((m) => m.type === 'grant')).toHaveLength(2);
+    host.connect(1, '/p', contents() as never, 0, false);
+    expect(posted().filter((m) => m.type === 'connect').at(-1)!.programs).toBe(false);
+  });
+  it('takes only the slots a window keeps documents on', () => {
+    expect(KEPT_DOCUMENTS).toBeLessThanOrEqual(CORE_SLOTS);
+    for (let s = 0; s < CORE_SLOTS; s++) expect(coreSlot(s)).toBe(s);
+    for (const bad of [CORE_SLOTS, (1 << 20) - 1, -1, 1.5, '1', null, undefined, Number.NaN]) expect(coreSlot(bad)).toBeNull();
+  });
+});
 
 describe('CoreHost memory limit', () => {
   beforeEach(() => {

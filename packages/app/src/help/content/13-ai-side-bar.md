@@ -2,7 +2,7 @@
 
 A panel in a side bar, on the right of the window unless you move it, in which you ask about your document and say what to change. It knows the file on screen, where the cursor is and what is selected; it answers in words and edits the files itself. It works with a model server that speaks OpenAI’s API, such as oMLX on your Mac, or with the Claude Code program installed on your computer. Nothing of your documents is sent until you send a message. A server is asked, and a program started, only when you send a message, open its model menu or press **Check** in Settings, with one exception: while Claude Code is the one that answers, showing the panel or its part of Settings starts it once, to name its models with their versions ([What is sent, and where](#ai-bar-privacy)).
 
-An AI program outside TeXforge can also typeset your project and look at the result: [Using TeXforge with an AI assistant (MCP)](#ai-assistant).
+An AI program outside TeXforge can also typeset your project, look at the result and, if you let it, edit in this window: [Using TeXforge with an AI assistant (MCP)](#ai-assistant).
 
 ## Opening it {#ai-bar-open}
 

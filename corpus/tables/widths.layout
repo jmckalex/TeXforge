@@ -1,0 +1,66 @@
+table 1 (line 9): tabularx
+  fitted: tabularx; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l X:X/j; text columns: 2
+  → tabular: yes
+  → tabular*: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 2 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 2 (line 19): tabularx
+  fitted: tabularx; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: X:X/j X:X/j r:simple/r; text columns: 1,2
+  → tabular: yes
+  → tabular*: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 3 (line 26): tabular*
+  fitted: tabular*; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c c:simple/c r:simple/r; text columns: 1
+  → tabular: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, tabular*'s stretched gaps have no tblr form: make its text columns X instead (fit to the line)
+  fit: tabularx yes; resizebox no (a tabular* fills the line already: make it a tabular first); adjustbox no (a tabular* fills the line already: make it a tabular first)
+table 4 (line 33): tabulary
+  fitted: tabulary; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: L:tabulary/l C:tabulary/c R:tabulary/r; text columns: 1,2,3
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (a tabulary fills the line already: make it a tabular first); adjustbox no (a tabulary fills the line already: make it a tabular first)
+table 5 (line 41): tabular
+  fitted: resizebox; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l l:simple/l l:simple/l l:simple/l l:simple/l l:simple/l l:simple/l; text columns: -
+  → tabular*: yes
+  → tabularx: no, no column of text to take the width of the line
+  → tabulary: no, no column of text to take the width of the line
+  → longtable: no, a longtable sets itself on the page: it cannot be inside \resizebox
+  → xltabular: no, a longtable sets itself on the page: it cannot be inside \resizebox
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx no (the table is fitted already (resizebox): take that away first); resizebox yes; adjustbox no (the table is fitted already (resizebox): take that away first)
+table 6 (line 49): tabular
+  fitted: adjustbox; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=container
+  columns: c:simple/c c:simple/c; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: no, a longtable sets itself on the page: it cannot be inside the adjustbox environment
+  → xltabular: no, a longtable sets itself on the page: it cannot be inside the adjustbox environment
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx no (the table is fitted already (adjustbox): take that away first); resizebox no (the table is fitted already (adjustbox): take that away first); adjustbox yes

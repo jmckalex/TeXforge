@@ -6,18 +6,21 @@
  * what a window command may use; ask for more there rather than reaching into the shell.
  */
 
-import type { InsertSpec } from '@texforge/editor';
+import type { GalleryChoice, InsertSpec } from '@texforge/editor';
 import { environmentsUsed } from '@texforge/editor';
 import { languageForFile } from '@texforge/codehl';
 
 import type { TexforgeApi, ProjectInfo } from '../../shared/api.ts';
 import type { PickPurpose } from '../../shared/commands-api.ts';
+import type { DiagramTemplate } from '../../shared/picture-api.ts';
 import { BIB_TOOLS_WINDOW_COMMANDS } from '../bib-tools.ts';
 import { PROJECT_TOOLS_WINDOW_COMMANDS } from '../project-tools/commands.ts';
 import { RENAME_WINDOW_COMMANDS } from '../project-tools/rename-commands.ts';
 import { BIB_FETCH_WINDOW_COMMANDS } from '../project-tools/bib-fetch-commands.ts';
 import { SCRIPTS_WINDOW_COMMANDS } from '../scripts/commands.ts';
 import type { RegistryEditor, Source } from './runner.ts';
+import { GALLERY_PACKAGES, unavailableStyles, type GalleryOptions } from '../table-gallery.ts';
+import { TABLE_EDITOR } from '../../shared/features.ts';
 
 export interface CommandContext {
   api: TexforgeApi;
@@ -35,6 +38,8 @@ export interface CommandContext {
     shortcuts(): void;
     /** The rows × columns picker, by the toolbar's button for `commandId` if it is shown. */
     pickSize(commandId: string): Promise<{ rows: number; cols: number } | null>;
+    /** Insert → Table…'s gallery (table-gallery.ts), by the toolbar's button for `commandId` if it is shown. */
+    pickTable(commandId: string, o: GalleryOptions): Promise<GalleryChoice | null>;
     /** Ask for a name, offering `suggestions`. */
     askName(title: string, label: string, suggestions: readonly string[]): Promise<string | null>;
     nextProblem(dir: 1 | -1): void;
@@ -51,6 +56,18 @@ export interface CommandContext {
     /** View → Fit Editor to Fill Column (shell.ts). */
     fitEditor(): Promise<void>;
     notice(text: string, tone?: 'info' | 'error'): void;
+    /** Edit → Edit Picture: the `tikzpicture` at the cursor in a picture window (docs/22 §3.1). */
+    editPicture(): void;
+    /** Edit → Table → Edit Table: the table at the cursor in a table window (docs/25 §5). */
+    editTable(): void;
+    /** Insert → Picture…: a picture window with a new, empty picture for the place at the cursor (docs/22 §2.4). */
+    newPicture(): void;
+    /** Insert → Commutative Diagram…'s templates (diagram-gallery.ts), by the toolbar's button for `commandId` if it is shown. */
+    pickDiagram(commandId: string): Promise<DiagramTemplate | null>;
+    /** A picture window on a new diagram for the place at the cursor, its working copy the template (docs/24 §5). */
+    newDiagram(template: DiagramTemplate): void;
+    /** Insert → Plot…: a picture window with a new pgfplots axis and its gallery (docs/26 §6). */
+    newPlot(): void;
   };
 }
 
@@ -97,6 +114,41 @@ const literal = (s: string): string => s;
 
 // ---------------------------------------------------------------- tables
 
+async function pickAndInsertTable(c: CommandContext, id: string, float: boolean): Promise<void> {
+  // which styles the TeX tree can typeset: main answers while the gallery is open
+  const unavailable = c.api.assist
+    .installed([...GALLERY_PACKAGES])
+    .then((have) => unavailableStyles(have, c.packages()))
+    .catch(() => unavailableStyles(null, []));
+  const choice = await c.ui.pickTable(id, { float, unavailable });
+  c.editor.focus();
+  if (!choice) return;
+  if (!c.editor.insertTable(choice)) c.ui.notice('No table inserted: the file on screen cannot be changed.');
+}
+
+/** Insert → Table… without the table editor: a `table` float of rows × columns, caption and label fields after the cells. */
+async function insertSizedTable(c: CommandContext): Promise<void> {
+  const size = await c.ui.pickSize('insert.table');
+  c.editor.focus();
+  if (!size) return;
+  const booktabs = c.packages().includes('booktabs');
+  const cells = size.rows * size.cols;
+  const tab = tabularTemplate(size.rows, size.cols, booktabs).split('\n').map((l) => `\t${l}`).join('\n');
+  c.insert({
+    template: `\\begin{table}[htbp]\n\t\\centering\n${tab}\n\t\\caption{\${${cells + 1}}}\n\t\\label{tab:\${${cells + 2}}}\n\\end{table}`,
+    block: true,
+    wrap: cells + 1,
+  });
+}
+
+/** Insert → Tabular… without the table editor: a `tabular` of rows × columns. */
+async function insertSizedTabular(c: CommandContext): Promise<void> {
+  const size = await c.ui.pickSize('insert.tabular');
+  c.editor.focus();
+  if (!size) return;
+  c.insert({ template: renumber(tabularTemplate(size.rows, size.cols, c.packages().includes('booktabs')), 0), block: true, wrap: 1 });
+}
+
 export function tabularTemplate(rows: number, cols: number, booktabs: boolean): string {
   let n = 1;
   const lines: string[] = [`\\begin{tabular}{${'l'.repeat(cols)}}`];
@@ -136,6 +188,15 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'file.open-tex-file': (c) => c.ui.openTexFile(),
   'view.fit-editor': (c) => c.ui.fitEditor(),
   // the package or class named at the cursor; elsewhere, the documentation window's field
+  'edit.picture': (c) => c.ui.editPicture(),
+  'table.edit-window': (c) => c.ui.editTable(),
+  'insert.picture': (c) => c.ui.newPicture(),
+  'insert.diagram': async (c) => {
+    const template = await c.ui.pickDiagram('insert.diagram');
+    c.editor.focus();
+    if (template) c.ui.newDiagram(template);
+  },
+  'insert.plot': (c) => c.ui.newPlot(),
   'help.package-docs-at-cursor': async (c) => {
     const name = c.editor.packageAtCursor();
     if (name) await c.api.docs.open(name);
@@ -183,25 +244,18 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
     c.insert({ template: `\\includegraphics[width=\${1:\\linewidth}]{${literal(p)}}`, wrap: 0, package: 'graphicx' });
   },
 
-  'insert.table': async (c) => {
-    const size = await c.ui.pickSize('insert.table');
-    c.editor.focus();
-    if (!size) return;
-    const booktabs = c.packages().includes('booktabs');
-    const cells = size.rows * size.cols;
-    const tab = tabularTemplate(size.rows, size.cols, booktabs).split('\n').map((l) => `\t${l}`).join('\n');
-    c.insert({
-      template: `\\begin{table}[htbp]\n\t\\centering\n${tab}\n\t\\caption{\${${cells + 1}}}\n\t\\label{tab:\${${cells + 2}}}\n\\end{table}`,
-      block: true,
-      wrap: cells + 1,
-    });
-  },
+  // Insert → Table… and Tabular…: the gallery (table-gallery.ts), the table written by packages/tables
+  // with its packages in the same undo step (editor assist/table-edit.ts); while the table editor is
+  // off (shared/features.ts), the rows × columns picker and booktabs' rules if the paper loads it
+  'insert.table': (c) => (TABLE_EDITOR ? pickAndInsertTable(c, 'insert.table', true) : insertSizedTable(c)),
+  'insert.tabular': (c) => (TABLE_EDITOR ? pickAndInsertTable(c, 'insert.tabular', false) : insertSizedTabular(c)),
 
-  'insert.tabular': async (c) => {
-    const size = await c.ui.pickSize('insert.tabular');
+  // Edit → Table → Paragraph Column…: the width first
+  'table.align-paragraph': async (c) => {
+    const width = await c.ui.askName('Paragraph Column', 'Width', ['3cm', '4cm', '5cm', '0.3\\linewidth', '0.5\\linewidth']);
     c.editor.focus();
-    if (!size) return;
-    c.insert({ template: renumber(tabularTemplate(size.rows, size.cols, c.packages().includes('booktabs')), 0), block: true, wrap: 1 });
+    if (width === null || width.trim() === '') return;
+    c.editor.tableCommand('align-paragraph', width.trim());
   },
 
   'insert.input': async (c) => {

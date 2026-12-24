@@ -1,0 +1,40 @@
+% Plots: TikZ's plot operation, coordinates lists, and pgfplots axes.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\section{A function}
+\begin{tikzpicture}[domain=0:4]
+  \draw[->] (-0.2,0) -- (4.2,0) node[right] {$x$};
+  \draw[->] (0,-1.2) -- (0,1.2) node[above] {$y$};
+  \draw[blue, smooth, samples=40] plot (\x, {sin(\x r)});
+\end{tikzpicture}
+
+\section{Coordinates}
+\begin{tikzpicture}
+  \draw plot coordinates {(0,0) (1,1) (2,0.5) (3,1.5)};
+  \draw[mark=*, only marks] plot coordinates {(0,-1) (1,-0.5) (2,-1)};
+\end{tikzpicture}
+
+\section{A smooth curve}
+\begin{tikzpicture}
+  \draw plot[smooth cycle] coordinates {(0,0) (1,1) (2,0) (1,-1)};
+  \draw (3,0) -- (4,0);
+\end{tikzpicture}
+
+\section{An axis}
+\begin{tikzpicture}
+  \begin{axis}[width=6cm, height=4cm, xlabel=$t$, ylabel=$v$]
+    \addplot[domain=0:2, samples=20] {x^2};
+  \end{axis}
+\end{tikzpicture}
+
+\section{An axis with marks}
+\begin{tikzpicture}
+  \begin{axis}[width=6cm, height=4cm, ybar]
+    \addplot coordinates {(1,3) (2,5) (3,2)};
+  \end{axis}
+  \draw[red] (0,0) -- (1,1);
+\end{tikzpicture}
+\end{document}

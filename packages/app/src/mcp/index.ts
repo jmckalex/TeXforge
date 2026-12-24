@@ -16,16 +16,20 @@ import path from 'node:path';
 
 import { defaultDataDirOf, developmentResources, resourcesIn, type SessionResources } from '@texforge/core';
 
+import { coreDataDir } from '../main/data-dir.ts';
+import { MCP_OFF, mcpTurnedOff } from './enabled.ts';
 import { LineReader } from './jsonrpc.ts';
+import { LiveLink } from './live.ts';
 import { McpServer, type ServerInfo } from './server.ts';
 import { makeTools, type ToolsOptions } from './tools.ts';
 import { Workspace } from './workspace.ts';
 
 export const INSTRUCTIONS = [
-  'TeXforge typesets one LaTeX project folder (project_info names it) with its own TeX engines, and reports back. You edit the files with your own tools; TeXforge reads them from disk.',
+  'TeXforge typesets one LaTeX project folder (project_info names it) with its own TeX engines, and reports back. Start with project_info: it says whether this server is connected to TeXforge’s open window for the project.',
+  'Connected to the window: the tools read the open buffers (unsaved changes included) and the window’s own typesetting. editor_state gives the tabs, the file in front, the cursor and the selection; read_buffer gives a buffer’s text and version; edit_buffer, insert_at_cursor and replace_selection change a buffer as one step the user can undo, and are refused if the text changed since you read it (read again then). They never save: the user does. Prefer them to writing files the window has open.',
+  'Not connected: you edit the files with your own tools and TeXforge reads them from disk; text with unsaved changes in the window is not on disk (list_tabs says which tabs have them).',
   'After editing, call typeset (or any tool about the document: they bring it up to date first). diagnostics gives TeX’s errors and warnings with file and line, and ChkTeX’s hints for a file; page_image shows a page; source_to_page and page_to_source map between source lines and pages.',
-  'render_snippet typesets a fragment (a tikzpicture, an equation) with the document’s preamble and shows it, without writing anything: use it to try diagrams before putting them in a file.',
-  'Text open in TeXforge’s window with unsaved changes is not on disk: list_tabs says which tabs have them. open_in_app shows a file in TeXforge. No tool writes, deletes or renames a file.',
+  'render_snippet typesets a fragment (a tikzpicture, an equation) with the document’s preamble and shows it, without writing anything: use it to try diagrams before putting them in a file. open_in_app shows a file in TeXforge. No tool saves, writes, deletes or renames a file.',
 ].join(' ');
 
 export interface RunOptions {
@@ -35,6 +39,8 @@ export interface RunOptions {
   resources: SessionResources;
   info: ServerInfo;
   tools: ToolsOptions;
+  /** The running TeXforge's data folder, where it says where it listens for an assistant (stage B); null: no link. */
+  liveDataDir: string | null;
   input: NodeJS.ReadableStream;
   /** Writes one line of protocol (the real standard output). */
   write: (line: string) => void;
@@ -45,15 +51,31 @@ export interface RunOptions {
 
 /** Runs the server until its input closes. */
 export async function runServer(o: RunOptions): Promise<void> {
-  let ws: Workspace;
-  try {
-    ws = await Workspace.open({ root: o.project, userData: o.userData, dataDir: o.dataDir, resources: o.resources, log: o.log });
-  } catch (e) {
-    o.log(`cannot open the project ${o.project}: ${(e as Error).message}`);
-    o.exit(2);
-    return;
+  // MCP support turned off in TeXforge's settings: no project opened, no tools, and the assistant
+  // told why; turned off later, the tools are refused from the next request on (enabled.ts)
+  const refusal = (): string | null => (mcpTurnedOff(o.userData) ? MCP_OFF : null);
+  let ws: Workspace | null = null;
+  if (refusal()) o.log('MCP support is turned off in TeXforge’s settings: no project opened, no tools offered');
+  else {
+    try {
+      ws = await Workspace.open({ root: o.project, userData: o.userData, dataDir: o.dataDir, resources: o.resources, log: o.log });
+    } catch (e) {
+      o.log(`cannot open the project ${o.project}: ${(e as Error).message}`);
+      o.exit(2);
+      return;
+    }
   }
-  const server = new McpServer({ info: o.info, instructions: INSTRUCTIONS, tools: makeTools(ws, o.tools), write: o.write, log: o.log });
+  // the open window, when TeXforge runs with its setting on and the project allows it (live.ts)
+  const live = ws && o.liveDataDir ? new LiveLink({ dataDir: o.liveDataDir, root: ws.root, log: o.log }) : null;
+  const server = new McpServer({
+    info: o.info,
+    instructions: ws ? INSTRUCTIONS : MCP_OFF,
+    tools: ws ? makeTools(ws, { ...o.tools, live }) : [],
+    write: o.write,
+    log: o.log,
+    onClient: (name, version) => live?.setClient(name, version),
+    refusal,
+  });
   const reader = new LineReader(
     (line) => server.receive(line),
     () => server.oversize(),
@@ -64,14 +86,15 @@ export async function runServer(o: RunOptions): Promise<void> {
     ended = true;
     reader.end();
     server.close();
-    ws.close();
+    live?.close();
+    ws?.close();
     o.exit(0);
   };
   o.input.on('data', (chunk: Buffer | string) => reader.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
   o.input.on('end', end);
   o.input.on('close', end);
   o.input.on('error', end);
-  o.log(`serving ${ws.root} (data ${o.dataDir}${o.userData ? `, settings ${o.userData}` : ''})`);
+  if (ws) o.log(`serving ${ws.root} (data ${o.dataDir}${o.userData ? `, settings ${o.userData}` : ''})`);
 }
 
 /** Keeps standard output for the protocol: whatever else writes there is sent to standard error. Returns the protocol's writer. */
@@ -148,11 +171,15 @@ export async function mcp(argv: string[]): Promise<number> {
     // not JSON: no app
   }
   const repo = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', '..', '..');
+  const userData = a.userData ?? defaultUserData();
+  // the app's data folder, worked out as main works it out (main/data-dir.ts): its endpoint file is there
+  const appData = coreDataDir({ platform: process.platform, userData, userDataGiven: a.userData !== null || Boolean(process.env.TEXFORGE_USER_DATA), env: process.env, home: os.homedir() });
   return new Promise<number>((resolve) => {
     void runServer({
       project: a.project,
-      userData: a.userData ?? defaultUserData(),
+      userData,
       dataDir,
+      liveDataDir: appData,
       resources: a.resources ? resourcesIn(a.resources, dataDir) : developmentResources(),
       info: { name: 'texforge', title: 'TeXforge', version: 'development' },
       tools: {

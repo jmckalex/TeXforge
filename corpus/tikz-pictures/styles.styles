@@ -1,0 +1,39 @@
+preamble: colour sets none; target natural
+  colour ink: definecolor {RGB}{30,60,110} #1e3c6e
+  colour soft: colorlet ink!20 #d2d8e2
+picture 1, line 16
+  style box (preamble): {draw=ink, fill=soft, rounded corners=2pt, minimum width=2cm}
+    from tikzset style
+    sets color ink; fill soft; corners rounded corners=2pt
+    swatch stroke ink #1e3c6e; fill soft #d2d8e2
+  style link (preamble): {-{Stealth[length=4pt]}, thick, ink}
+    from tikzset style
+    sets color ink; width thick; arrows -{Stealth[length=4pt]}
+    swatch stroke ink #1e3c6e
+  style dot (preamble, 1 arg default black): {circle, fill=#1, inner sep=1.5pt}
+    from tikzset style; tikzset default
+    sets fill #1; shape circle; innerSep 1.5pt
+picture 2, line 25
+  style state (picture): {draw, circle, minimum size=1cm}
+    from option style
+    sets shape circle; minSize 1cm
+  style every path (picture, automatic): {thick}  [TikZ applies it by itself]
+    from option style
+    sets width thick
+picture 3, line 32
+  style every node (picture, automatic): {draw, fill=yellow!20}  [TikZ applies it by itself]
+    from option style
+    sets fill yellow!20
+    swatch fill yellow!20 #ffffcc
+picture 4, line 39
+picture 5, line 48
+picture 6, line 57
+picture 7, line 66
+  style marked (picture): {draw=red, very thick}
+    from tikzset style
+    sets color red; width very thick
+    swatch stroke red #ff0000
+  style faint (picture): {gray!50}
+    from tikzstyle style
+    sets color gray!50
+    swatch stroke gray!50 #bfbfbf

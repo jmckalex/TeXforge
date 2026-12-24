@@ -1,5 +1,5 @@
 /**
- * The AI side bar in the real app, headless (docs/24-ai-side-bar.md), with a small
+ * The AI side bar in the real app, headless (docs/27-ai-side-bar.md), with a small
  * OpenAI-compatible server and the stand-in for Claude Code (fixtures/fake-claude.mjs), which
  * starts what TeXforge names for its tools as the real program does (nc on a Mac, else TeXforge
  * with --connect). Nothing leaves this Mac, the real program is never started, and HOME is a folder

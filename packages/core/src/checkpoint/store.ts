@@ -252,6 +252,24 @@ export class PagedCheckpointStore implements CheckpointStore {
   // ------------------------------------------------------------------ the contract
 
   take(memory: Uint8Array, baseId: CheckpointId | null, hint?: DirtyHint): CheckpointId {
+    return this.takeWith(memory, baseId, hint, false);
+  }
+
+  /**
+   * take() of memory that is zeros outside `nonzero` (byte ranges): an instance a checkpoint has just
+   * been copied into with copyInto's `fresh`, nothing run since (a picture session started from its
+   * paper's checkpoint, core picture/fork.ts). The pages outside are not read, so they stay out of
+   * the process's resident memory (as copyInto leaves them); a keyframe.
+   */
+  takeKnown(memory: Uint8Array, nonzero: ReadonlyArray<readonly [number, number]>): CheckpointId {
+    const pages = memory.byteLength >>> PAGE_SHIFT;
+    const cards = new Uint8Array(pages);
+    for (const [from, to] of nonzero) cards.fill(1, Math.floor(from / PAGE_SIZE), Math.min(pages, Math.ceil(to / PAGE_SIZE)));
+    return this.takeWith(memory, null, { cards }, true);
+  }
+
+  /** `zeroBase`: with no base, the cards speak for zeros (a clear card: a page of zeros, not read). */
+  private takeWith(memory: Uint8Array, baseId: CheckpointId | null, hint: DirtyHint | undefined, zeroBase: boolean): CheckpointId {
     const bytes = memory.byteLength;
     checkLength(bytes);
     const base = baseId === null ? null : this.get(baseId);
@@ -266,7 +284,7 @@ export class PagedCheckpointStore implements CheckpointStore {
     // Cards speak only for pages below the base's length: above it memory may hold bytes left by a
     // restore of a smaller checkpoint, which no card table would flag. Those pages are compared.
     const cards = hint?.cards;
-    const clean = base === null ? 0 : Math.min(base.pages, cards?.length ?? 0);
+    const clean = base === null ? (zeroBase ? (cards?.length ?? 0) : 0) : Math.min(base.pages, cards?.length ?? 0);
     const leaves: Leaf[] = new Array(nLeaves);
     this.nChanged = this.nCompared = this.nShared = 0;
     for (let L = 0; L < nLeaves; L++) {

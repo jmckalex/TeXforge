@@ -1,0 +1,44 @@
+table 1 (line 8): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, \Xhline has no tblr form here
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 16): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c c:simple/c c:simple/c; text columns: 4
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 3 (line 24): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c c:simple/c; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 4 (line 33): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l l:simple/l; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, a cell breaks its lines with \\ (row 1, column 2): a tblr would end the row there unless the cell is braced
+  fit: tabularx yes; resizebox yes; adjustbox yes

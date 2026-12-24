@@ -1,0 +1,63 @@
+% tikz-cd, 2-cells: a double arrow between two parallel arrows (from and to the names of their
+% empty labels), from an arrow to a cell, between cells, and as a phantom's label (docs/24 §1.5).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\begin{document}
+\section{Between two parallel arrows}
+\[
+\begin{tikzcd}[column sep=huge]
+  \mathcal{C}
+    \arrow[r, bend left=50, "F", ""{name=U, below}]
+    \arrow[r, bend right=50, "G"', ""{name=D}]
+    & \mathcal{D}
+  \arrow[Rightarrow, from=U, to=D, "\alpha"]
+\end{tikzcd}
+\]
+
+\section{Shortened}
+\[
+\begin{tikzcd}[column sep=huge, row sep=large]
+  A \arrow[r, bend left=40, "f", ""{name=F, below}] \arrow[r, bend right=40, "g"', ""{name=G, above}]
+    & B
+  \arrow[Rightarrow, from=F, to=G, shorten <=2pt, shorten >=2pt, "\theta"']
+\end{tikzcd}
+\]
+
+\section{From an arrow to a cell}
+\[
+\begin{tikzcd}[column sep=scriptsize]
+  A \arrow[dr, "f"'] \arrow[rr, "h", ""{name=H, below}] & & B \\
+  & C \arrow[ur, "g"'] \arrow[Rightarrow, from=H, shorten >=1ex, "\psi"]
+\end{tikzcd}
+\]
+
+\section{Across a square}
+\[
+\begin{tikzcd}[sep=large]
+  A \arrow[r, "f"] \arrow[d, "u"'] & B \arrow[d, "v"] \arrow[dl, Rightarrow, shorten=3mm, "\sigma"'] \\
+  C \arrow[r, "g"'] & D
+\end{tikzcd}
+\]
+
+\section{As a phantom's label}
+\[
+\begin{tikzcd}[sep=large]
+  A \arrow[r, "f"] \arrow[d, "u"'] \arrow[dr, phantom, "\Downarrow\scriptstyle\tau"] & B \arrow[d, "v"] \\
+  C \arrow[r, "g"'] & D
+\end{tikzcd}
+\]
+
+\section{Three parallel arrows, two 2-cells}
+\[
+\begin{tikzcd}[column sep=huge]
+  X \arrow[r, bend left=65, ""{name=T, below}]
+    \arrow[r, ""{name=M, above}, ""{name=N, below}]
+    \arrow[r, bend right=65, ""{name=B, above}]
+    & Y
+  \arrow[Rightarrow, from=T, to=M, "\alpha"]
+  \arrow[Rightarrow, from=N, to=B, "\beta"]
+\end{tikzcd}
+\]
+\end{document}

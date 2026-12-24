@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { app, BrowserWindow, nativeTheme, shell, type WebContents } from 'electron';
 
-import { APP_ORIGIN, EVENT, type AppEvents, type FileOpNote, type FileOpResult, type FileStamp, type OutsideScope, type ProjectInfo, type RunSwitch } from '../shared/api.ts';
+import { APP_ORIGIN, EVENT, type AppEvents, type FileOpNote, type FileOpResult, type FileStamp, type OutsideScope, type ProjectInfo, type RunSwitch, type SaveAsResult } from '../shared/api.ts';
 import { isUnder, movedPath } from '../shared/file-names.ts';
 import type { FileId } from '@texforge/protocol';
 import type { CoreHost } from './core-host.ts';
@@ -30,6 +30,7 @@ import { ask, pickOpen, pickSave } from './prompt.ts';
 import { askToAllowPrograms, programGrants } from './programs.ts';
 import { askToAllowOutside, OutsideGrants } from './outside.ts';
 import { RunEngineStore } from './run-engines.ts';
+import { saveAs } from './save-as.ts';
 import type { GrantStore } from '@texforge/texdist';
 import { windowIcon } from './linux-icon.ts';
 
@@ -289,6 +290,7 @@ export class WindowManager {
     if (process.platform === 'darwin') record.win.setRepresentedFilename(info.root);
     this.#watch(record);
     await this.#o.settings.addRecent(info.root);
+    this.#o.core.allow(record.id, info.build.nativePrograms === true);
     this.send(record, 'project', info);
     return record;
   }
@@ -359,6 +361,30 @@ export class WindowManager {
       }
     }
     await this.openFile(file, target);
+  }
+
+  /**
+   * File → Save As… (save-as.ts): the tab's text to a file named in main's save panel. A file of
+   * the project: the window follows it (the answer says where). A file outside: opened as File →
+   * Open File… opens one (its folder's project, in a window of its own unless a window has it),
+   * while this window keeps the file it had. Either way the new file's project goes to the top of
+   * File → Open Recent.
+   */
+  async saveAs(record: WindowRecord, raw: unknown): Promise<SaveAsResult> {
+    const p = record.project;
+    if (!p) return { ok: false, reason: 'refused', message: 'This window has no project.' };
+    const result = await saveAs({ root: p.root, pick: (panel) => pickSave(this.#o.headless, 'save-as', record.win, panel), ownWrite: (file, stamp) => record.watcher?.ownWrite(file, stamp) }, raw);
+    if (!result.ok) return result;
+    let root: string | undefined = p.root;
+    if (result.where === 'project') {
+      // the project's settings written over: they apply at once, as after File → Save
+      if (result.path === PROJECT_FILE) await this.refreshProject(record).catch((err) => console.error(err));
+    } else {
+      await this.openFile(result.path, null);
+      root = this.all().find((r) => r.project && isWithin(r.project.root, result.path))?.project?.root;
+    }
+    if (root && this.#o.settings.get().recentProjects[0] !== root) await this.#o.settings.addRecent(root);
+    return result;
   }
 
   /**
@@ -597,6 +623,8 @@ export class WindowManager {
       if (!record.project) return;
       record.project = { ...rest, ...engine, main: kept, mainSource: record.project.mainSource, warnings: [...info.warnings, ...warnings] };
     }
+    // the core first (its sessions open with programs only on main's word), then the window, which reopens its session
+    this.#o.core.allow(record.id, record.project.build.nativePrograms === true);
     this.send(record, 'project', record.project);
     this.#emitChanged();
   }

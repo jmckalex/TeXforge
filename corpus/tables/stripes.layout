@@ -1,0 +1,22 @@
+table 1 (line 14): tabular in table
+  fitted: no; landscape: no (else sidewaystable); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l r:simple/r; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: no, the float holds more than the table, its caption and its label (and settings for it)
+  → xltabular: no, the float holds more than the table, its caption and its label (and settings for it)
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, the table is striped by \rowcolors, which tabularray does not read (its stripes are row{odd}/row{even} keys: stripe it again after)
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 26): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c c:simple/c c:simple/c; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, \rowcolor has no tblr form here
+  fit: tabularx yes; resizebox yes; adjustbox yes

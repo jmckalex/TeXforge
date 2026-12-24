@@ -23,13 +23,17 @@ import { pastePlainCommand, pasteTableCommand, tablePasting, type PackageAdded }
 import { ProjectIndex, type IndexApi, type OpenBuffer } from './project-index.ts';
 import { forgetVerdicts, markedWords, spellcheckOn, spelling, type SpellChecker, type SpellChoice } from './spelling.ts';
 import { recenter, typewriter, typewriterCompartment, typewriterExtension } from './typewriter.ts';
+import { insertGalleryTable, runTableCommand, tableTabKeys, type GalleryChoice, type TableCommand } from './table-edit.ts';
 import type { Names } from '@texforge/protocol';
 import { BibProject, bibProjectHost } from '../bib/project.ts';
 import { parseFieldOrder } from '../bib/tidy.ts';
 
 export { recenter } from './typewriter.ts';
 export { tidyTableCommand, tidyTableSpec } from './commands.ts';
+export { documentLanguage, galleryTable, insertGalleryTable, landing, packagePlan, pasteIntoCells, runTableCommand, TABLE_COMMAND_TITLES, TABLE_EDIT_EVENT, tableCommandSpec, tableHere, tableTab, tableTabKeys } from './table-edit.ts';
+export type { GalleryChoice, TableCommand, TableCommandResult, TableHere } from './table-edit.ts';
 export type { PackageAdded } from './paste-table.ts';
+export { setTableEditing } from './table-host.ts';
 export type { AssistData } from './completion.ts';
 
 /** Where a command's message goes (Tidy Table's reason for leaving a table alone). */
@@ -42,7 +46,30 @@ export interface AssistOptions {
 
 /** The extensions every editor state gets (setup.ts). */
 export function assistExtensions(completion: CompletionData, o: AssistOptions = {}): Extension {
-  return [assistCompletion(completion, o.data), typewriterExtension(o.typewriter ?? false)];
+  return [assistCompletion(completion, o.data), typewriterExtension(o.typewriter ?? false), tableTabKeys()];
+}
+
+/** A table command's message or reason, in the window's notices. */
+const tableReporter =
+  (view: EditorView) =>
+  (text: string, tone: 'info' | 'warning'): void =>
+    view.state.facet(assistNotifier)?.({ id: 'assist-table-edit', tone, text, timeoutMs: tone === 'info' ? 6000 : 9000 });
+
+/** The Table submenu's commands (table-edit.ts) by registry id; Paragraph Column asks for its width first (a window command). */
+const TABLE_COMMANDS: TableCommand[] = [
+  'insert-row-above', 'insert-row-below', 'insert-column-left', 'insert-column-right', 'delete-row', 'delete-column',
+  'move-row-up', 'move-row-down', 'move-column-left', 'move-column-right', 'align-left', 'align-center', 'align-right',
+  'merge-right', 'merge-down', 'split-cell', 'sort-ascending', 'sort-descending', 'transpose', 'publication',
+];
+
+/** A table command with its argument (Paragraph Column's width), for the pane. */
+export function tableCommand(view: EditorView, cmd: TableCommand, arg?: string): boolean {
+  return runTableCommand(view, cmd, tableReporter(view), arg);
+}
+
+/** Insert → Table…'s table at the cursor, its packages in the same undo step (the pane). */
+export function insertTable(view: EditorView, choice: GalleryChoice): boolean {
+  return insertGalleryTable(view, choice, tableReporter(view));
 }
 
 /** The registry's editor commands of this module (packages/editor/src/commands.ts spreads it in). */
@@ -52,6 +79,8 @@ export const ASSIST_EDITOR_COMMANDS: Record<string, (view: EditorView) => boolea
     tidyTableCommand(view, (message, ok) => {
       view.state.facet(assistNotifier)?.({ id: 'assist-tidy', tone: ok ? 'info' : 'warning', text: ok ? message : `Tidy Table: ${message}`, timeoutMs: ok ? 4000 : 8000 });
     }),
+  // the Table submenu (table-edit.ts)
+  ...Object.fromEntries(TABLE_COMMANDS.map((c) => [`table.${c}`, (view: EditorView) => tableCommand(view, c)])),
   // tables from a spreadsheet (paste-table.ts): main reads the clipboard
   'edit.paste-table': pasteTableCommand,
   'insert.table-from-clipboard': pasteTableCommand,

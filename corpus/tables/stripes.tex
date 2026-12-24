@@ -1,0 +1,31 @@
+% Colours on tables: stripes started below the header inside a float, a row colour with its
+% overhang, a cell colour inside a \multicolumn and before a \multirow, a column colour inside a
+% repeat, and colours of the document's own and in a model.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage[table]{xcolor}
+\usepackage{multirow}
+\definecolor{shade}{RGB}{230,236,245}
+\begin{document}
+\section{Striped}
+\begin{table}[h]
+\centering
+\rowcolors{2}{}{shade}
+\begin{tabular}{lr}
+\hline
+Town & People \\
+\hline
+Amble & 6000 \\
+Bewick & 410 \\
+Corby & 900 \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Rows and cells}
+\begin{tabular}{l*{3}{>{\columncolor[HTML]{F4F4E8}}c}}
+\rowcolor{shade}[2pt][2pt] Item & A & B & C \\
+\cellcolor{red!15}\multirow{2}{*}{Pairs} & 1 & 2 & 3 \\
+ & \multicolumn{2}{c}{\cellcolor[gray]{0.85}both} & 4 \\
+\end{tabular}
+\end{document}

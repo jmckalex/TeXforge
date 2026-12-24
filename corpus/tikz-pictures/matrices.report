@@ -1,0 +1,15 @@
+picture 1, line 9: 2 items: 2 editable
+  points 2, 0 draggable; nodes 1
+      10 editable \matrix (t) [matrix of nodes, nodes={draw, minimum width=8mm
+      16 editable \draw[->] (four) to[bend right] (t-2-3);
+picture 2, line 20: 3 items: 3 editable
+  points 4, 0 draggable; nodes 1
+      21 editable \matrix[matrix of math nodes, column sep=1cm, row sep=4mm] (
+      25 editable \draw[->] (d-1-1) -- (d-1-2);
+      26 editable \draw[->] (c) -- (d-2-2);
+picture 3, line 30: 2 items: 2 editable
+  points 3, 1 draggable; nodes 1
+      31 editable \matrix[column sep=4mm, row sep=3mm] at (2,0) { \node[draw, 
+      35 editable \draw[dashed] (p) -- (q);
+
+3 pictures (0 as blocks); 7 items: 7 editable, 0 shown, 0 drawing nothing; points 9, 1 draggable; nodes 3

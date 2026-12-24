@@ -1,0 +1,24 @@
+picture 1 (\tikz), line 7: 1 item: 1 editable
+  points 1, 1 draggable; nodes 0
+       7 editable \draw (0,0) circle (1ex);
+picture 2 (\tikz), line 8: 1 item: 1 editable
+  points 0, 0 draggable; nodes 1
+       8 editable \node[draw, inner sep=1pt] (b) {here};
+picture 3 (\tikz), line 9: 2 items: 2 editable
+  points 3, 2 draggable; nodes 0
+       9 editable \draw (0,0) -- (1em,0.5em);
+       9 editable \fill (0,0) circle (1pt);
+picture 4, line 12: 3 items: 3 editable
+  points 4, 3 draggable; nodes 2
+      13 editable \node[draw] (outer) at (0,0) {outside \tikz \fill[red] (0,0)
+      14 editable \draw[->] (outer) -- (3,0);
+      15 editable \node[draw] at (5,0) {\begin{tikzpicture}\draw (0,0) rectang
+picture 5 (\tikz), line 19: 1 item: 1 editable
+  points 2, 0 draggable; nodes 0
+      19 editable \draw[->] (0,0.5ex) -- (2em,0.5ex);
+picture 6, line 21: 2 items: 2 editable
+  points 3, 3 draggable; nodes 1
+      22 editable \draw (0,0) -- (2,1);
+      23 editable \node at (1,1) {display};
+
+6 pictures (0 as blocks); 10 items: 10 editable, 0 shown, 0 drawing nothing; points 13, 9 draggable; nodes 4

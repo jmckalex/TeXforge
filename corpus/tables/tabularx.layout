@@ -1,0 +1,44 @@
+table 1 (line 12): tabularx in table
+  fitted: tabularx; landscape: no (else sidewaystable); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l X:X/j/×1.4 X:X/j/×0.6; text columns: 2,3
+  → tabular: yes
+  → tabular*: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 2 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 2 (line 23): tabularx
+  fitted: tabularx; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: X:X/l X:X/c r:simple/r; text columns: 1,2
+  → tabular: yes
+  → tabular*: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 3 (line 29): tabularx
+  fitted: tabularx; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: p:para/j/3cm X:X/j; text columns: 1,2
+  → tabular: yes
+  → tabular*: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 4 (line 34): xltabular
+  fitted: tabularx; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l X:X/j; text columns: 2
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → array: no, column 2 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: no, a longtable becomes tabularray's longtblr, whose head, foot and caption are keys (a later stage)
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)

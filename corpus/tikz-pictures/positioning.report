@@ -1,0 +1,54 @@
+picture 1, line 8: 5 items: 5 editable
+  points 4, 0 draggable; nodes 3
+       9 editable \node[draw] (a) {one};
+      10 editable \node[draw, right=of a] (b) {two};
+      11 editable \node[draw, right=of b] (c) {three};
+      12 editable \draw[->] (a) -- (b);
+      13 editable \draw[->] (b) -- (c);
+picture 2, line 17: 5 items: 5 editable
+  points 4, 0 draggable; nodes 4
+      18 editable \node[draw] (p) {p};
+      19 editable \node[draw, below=1cm of p] (q) {q};
+      20 editable \node[draw, right=25mm of q] (r) {r};
+      21 editable \node[draw, above right=5mm and 1cm of r] (s) {s};
+      22 editable \draw (p) -- (q) -- (r) -- (s);
+picture 3, line 26: 5 items: 5 editable
+  points 5, 0 draggable; nodes 4
+      27 editable \node[draw, circle] (n1) {1};
+      28 editable \node[draw, circle, right=of n1] (n2) {2};
+      29 editable \node[draw, circle, below=of n1] (n3) {3};
+      30 editable \node[draw, circle, below right=of n1] (n4) {4};
+      31 editable \draw (n1) -- (n2) -- (n4) -- (n3) -- (n1);
+picture 4, line 35: 7 items: 7 editable
+  points 8, 0 draggable; nodes 7
+      36 editable \node (q0) {$q_0$};
+      37 editable \node[right=of q0] (q1) {$q_1$};
+      38 editable \node[right=of q1, double] (q2) {$q_2$};
+      39 editable \draw[->] (q0) to[bend left] node[above, draw=none] {a} (q1)
+      40 editable \draw[->] (q1) to[bend left] node[below, draw=none] {b} (q0)
+      41 editable \draw[->] (q1) -- node[above, draw=none] {c} (q2);
+      42 editable \draw[->] (q2) to[loop above] node[draw=none, above] {c} (q2
+picture 5, line 46: 6 items: 6 editable
+  points 6, 1 draggable; nodes 4
+      47 editable \node[draw] (m) at (0,0) {middle};
+      48 editable \node[draw, left=of m] (l) {left};
+      49 editable \node[draw, above=of m] (u) {up};
+      50 editable \node[draw, below left=of m] (bl) {corner};
+      51 editable \draw[dashed] (l) -- (m) -- (u);
+      52 editable \draw[dotted] (m) -- (bl);
+picture 6, line 56: 5 items: 5 editable
+  points 5, 0 draggable; nodes 4
+      57 editable \node[draw] (x) {x};
+      58 editable \node[draw, right=of x] (y) {y};
+      59 editable \node[draw, right=of y] (z) {z};
+      60 editable \path[->] (x) edge (y) edge[bend right] (z);
+      61 editable \path (y) edge[->, bend left] node[above] {back} (x);
+picture 7, line 65: 5 items: 5 editable
+  points 4, 0 draggable; nodes 3
+      66 editable \node[draw, minimum height=2cm] (tall) {tall};
+      67 editable \node[draw, right=of tall.north east, anchor=north west] (t1
+      68 editable \node[draw, right=of tall.south east, anchor=south west] (t2
+      69 editable \draw (tall.east) -- (t1.west);
+      70 editable \draw (tall.east) -- (t2.west);
+
+7 pictures (0 as blocks); 38 items: 38 editable, 0 shown, 0 drawing nothing; points 36, 1 draggable; nodes 29

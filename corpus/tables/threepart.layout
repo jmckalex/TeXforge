@@ -1,0 +1,22 @@
+table 1 (line 14): tabular in table
+  fitted: no; landscape: no (else sidewaystable); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l r:simple/r r:simple/r; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not a tabulary
+  → longtable: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not a longtable
+  → xltabular: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not an xltabular
+  → array: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not an array
+  → tblr: no, threeparttable sets its notes as wide as a tabular, tabular* or tabularx, not a tblr
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 31): longtable
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l r:simple/r; text columns: 1
+  → tabular: no, the longtable's first head has no place in a tabular
+  → tabular*: no, the longtable's first head has no place in a tabular*
+  → tabularx: no, the longtable's first head has no place in a tabularx
+  → tabulary: no, the longtable's first head has no place in a tabulary
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, a longtable becomes tabularray's longtblr, whose head, foot and caption are keys (a later stage)
+  fit: tabularx yes; resizebox no (a longtable breaks across pages: it cannot be put in a box to scale it); adjustbox no (a longtable breaks across pages: it cannot be put in a box to scale it)

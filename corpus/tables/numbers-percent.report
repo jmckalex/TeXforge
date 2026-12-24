@@ -1,0 +1,27 @@
+table 1, tabular, line 8: 5 rows × 4 columns, 20 cells: 20 editable
+  rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      10 editable Answer & Group A & Group B & Group C \\
+      12 editable Yes & 45.5\% & 38.0\% & 51.2\% \\
+      13 editable No & 30.25\% & 41.5\% & -- \\
+      14 editable Unsure & 24.25\% & 20.5\% & 48.8\% \\
+      16 editable Total & 100.0\% & 100.0\% & 100.0\% \\
+table 2, tabular, line 21: 5 rows × 3 columns, 15 cells: 15 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      23 editable Messung & Wert & Abweichung \\
+      25 editable erste & 3{,}14 & 0{,}02 \\
+      26 editable zweite & 2{,}718 & 0{,}015 \\
+      27 editable dritte & 1{,}414 & n/a \\
+      28 editable vierte & 12{,}5 & 0{,}10 \\
+table 3, tabular, line 33: 5 rows × 3 columns, 15 cells: 15 editable
+  rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      35 editable Ville & Pluie (mm) & Jours \\
+      37 editable Lyon & 832,5 & 112 \\
+      38 editable Brest & 1\,210,0 & 159 \\
+      39 editable Nice & 767,25 & 61 \\
+      41 editable Moyenne & 936,58 & 111 \\
+
+3 tables (0 as blocks); 15 rows, 50 cells: 50 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: midrule 5, bottomrule 3, toprule 3

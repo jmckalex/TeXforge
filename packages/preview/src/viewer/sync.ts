@@ -49,6 +49,40 @@ export function recordAt(s: Sync, x: number, y: number): SyncRecord | null {
 }
 
 /**
+ * The record under a point for a right click (the preview's context menu, which asks whether the
+ * point is on a TikZ picture): the smallest cell that contains it, as `recordAt` (null when that
+ * cell has no source line: a fill, a running head); else, in the row of cells at the point's
+ * height, the nearest cell to its left, unless another record of that row (a point record too)
+ * stands between. A picture's box is a nested box whose own cells cover only its left part (its
+ * drawing has none): a point further right in it lies between that part and the cell after the
+ * box, and belongs to the box on its left. Null when nothing is there.
+ */
+export function recordUnder(s: Sync, x: number, y: number): SyncRecord | null {
+  let best: SyncRecord | null = null;
+  let bestArea = Infinity;
+  let left: SyncRecord | null = null;
+  for (let i = 0; i < syncCount(s); i++) {
+    const r = syncRecord(s, i);
+    if (r.width <= 0 || y < r.top || y > r.bottom || r.bottom <= r.top) continue;
+    if (x >= r.x && x <= r.x + r.width) {
+      const area = r.width * (r.bottom - r.top);
+      if (area < bestArea) {
+        best = r;
+        bestArea = area;
+      }
+    } else if (r.line > 0 && r.x + r.width < x && (!left || r.x + r.width > left.x + left.width)) left = r;
+  }
+  if (best) return best.line > 0 ? best : null;
+  if (!left) return null;
+  const end = left.x + left.width;
+  for (let i = 0; i < syncCount(s); i++) {
+    const r = syncRecord(s, i);
+    if (r.x > end && r.x <= x && r.top === left.top && r.bottom === left.bottom) return null;
+  }
+  return left;
+}
+
+/**
  * The record that best stands for vertical position `y` (anchoring): a line box that contains it,
  * else the first one below it, else the last one above it. Only boxes with a width and a source
  * line count (line 0: a running head, a paragraph's fill; sync/synctex.ts in the core).

@@ -1,5 +1,5 @@
 /**
- * oMLX on this Mac (docs/24-ai-side-bar.md): the address and key of its server, from oMLX's own
+ * oMLX on this Mac (docs/27-ai-side-bar.md): the address and key of its server, from oMLX's own
  * settings file, ~/.omlx/settings.json (`server.host`, `server.port`, `auth.api_key`), read there
  * each time they are needed and kept nowhere else. Nothing the file holds goes into a message or a
  * log.

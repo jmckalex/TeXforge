@@ -1,0 +1,59 @@
+picture 1, line 9: 3 items: 3 editable
+  points 7, 7 draggable; nodes 0
+      10 editable \draw (0,0) -- (3,0) -- (1.5,2) -- cycle;
+      11 editable \draw[thick] (4,0) rectangle (6,2);
+      12 editable \draw[red, dashed] (0,-0.5) -- (6,-0.5);
+picture 2, line 16: 5 items: 5 editable
+  points 14, 14 draggable; nodes 0
+      17 editable \draw[gray!40, very thin] (0,0) grid (5,3);
+      18 editable \draw[step=0.5, gray!20] (0,0) grid (5,3);
+      19 editable \draw[->] (0,0) -- (5.4,0);
+      20 editable \draw[->] (0,0) -- (0,3.4);
+      21 editable \draw[blue, thick] (0,0) -- (1,1) -- (2,1) -- (3,2) -- (4,2)
+picture 3, line 25: 6 items: 6 editable
+  points 6, 6 draggable; nodes 0
+      26 editable \draw (0,0) circle (1);
+      27 editable \draw (3,0) circle [radius=0.5];
+      28 editable \draw (6,0) ellipse (1.2 and 0.6);
+      29 editable \draw[fill=gray!30] (0,0) circle (2pt);
+      30 editable \draw (8,0) arc (0:120:1);
+      31 editable \draw (9,-1) arc [start angle=-90, end angle=90, radius=1];
+picture 4, line 35: 4 items: 4 editable
+  points 13, 11 draggable; nodes 0
+      36 editable \draw (0,0) .. controls (1,2) and (2,2) .. (3,0);
+      37 editable \draw[green!50!black] (4,0) .. controls (5,1) .. (6,0);
+      38 editable \draw (0,-1) .. controls +(1,1) and +(-1,1) .. (3,-1);
+      39 editable \draw (4,-1) to[out=90, in=180] (6,0.5);
+picture 5, line 45: 3 items: 3 editable
+  points 13, 11 draggable; nodes 0
+      46 editable \draw (0,0) -- ++(1,0) -- ++(0,1) -- ++(1,0) -- ++(0,1) -- +
+      47 editable \draw[orange] (4,0) -- +(1,0) -- +(1,1) -- +(0,1) -- cycle;
+      48 editable \draw (7,0) -- ++(30:1.5) -- ++(120:1) -- cycle;
+picture 6, line 52: 4 items: 4 editable
+  points 9, 9 draggable; nodes 0
+      53 editable \draw (0cm,0cm) -- (2cm,1cm);
+      54 editable \draw (30mm,0mm) -- (50mm,10mm) -- (60mm,0mm);
+      55 editable \draw (200pt,0pt) rectangle (260pt,20pt);
+      56 editable \draw (0,-1) -- (1cm,-1);
+picture 7, line 60: 3 items: 3 editable
+  points 9, 9 draggable; nodes 0
+      61 editable \draw (0,0) -| (2,1) -| (4,0);
+      62 editable \draw (5,0) |- (6,1) |- (7,2);
+      63 editable \draw[sharp corners] (0,2) -- (1,3) -- (2,2);
+picture 8, line 67: 3 items: 3 editable
+  points 10, 10 draggable; nodes 0
+      68 editable \draw (0:1) -- (72:1) -- (144:1) -- (216:1) -- (288:1) -- cy
+      69 editable \draw[red] (0,0) -- (45:2cm);
+      70 editable \draw (3,0) -- (3,1) -- (60:4);
+picture 9, line 74: 6 items: 5 editable, 1 shown
+  points 13, 11 draggable; nodes 8
+  shown: a sine or cosine curve (sin, cos): TeX computes its shape, so it has no handles
+      75 editable \node (B) at (2,1) {$B$};
+      76 editable \node (C) at (4,3) {$C$};
+      77 editable \draw[->, thick] (B) .. controls (3.4,1.6) and (2.6,2.4) .. 
+      78 editable \draw (0,0) .. node {a} controls (1,1) and (2,1) .. node[abo
+      79 editable \draw (0,-1) -- coordinate (m) (1,-1) -- node[below] {x} (2,
+      80 shown    \draw (4,0) sin (5,1) cos (6,0);  [a sine or cosine curve (sin, cos): TeX computes its shape, so it has no handles]
+
+9 pictures (0 as blocks); 37 items: 36 editable, 1 shown, 0 drawing nothing; points 94, 88 draggable; nodes 8
+shown: a sine or cosine curve (sin, cos): TeX computes its shape, so it has no handles

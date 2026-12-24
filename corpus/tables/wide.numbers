@@ -1,0 +1,78 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 12: 1 header row
+  column 3 r: 3 numbers, numeric yes, table-format 2.1
+    manner: 1 decimal
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.1], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.1}, rows 1 wrapped, 3 changes
+  column 4 r: 3 numbers, numeric yes, table-format 1.1
+    manner: 1 decimal
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.1], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.1}, rows 1 wrapped, 3 changes
+table 2, tabular, line 27: 1 header row
+  column 2 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 3 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 4 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 5 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 6 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 7 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 8 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 9 c: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+table 3, tabular, line 44: 1 header row
+  column 2 r: 2 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.0}, rows 1 wrapped, 3 changes
+  column 3 r: 2 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+table 4, tabular, line 57: 0 header rows
+table 5, tabular, line 64: 0 header rows

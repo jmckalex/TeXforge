@@ -1,0 +1,79 @@
+% booktabs: \toprule, \midrule, \bottomrule, \cmidrule with trims, \addlinespace, \specialrule,
+% \morecmidrules, floats with \caption, \label and \centering, a table* and a float with the
+% caption below.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\section{Simple}
+\begin{table}[htbp]
+  \centering
+  \caption{Rainfall by month, in millimetres.}
+  \label{tab:rain}
+  \begin{tabular}{lrrr}
+    \toprule
+    Month    & North & Centre & South \\
+    \midrule
+    January  & 81    & 64     & 40    \\
+    February & 70    & 51     & 38    \\
+    March    & 66    & 49     & 41    \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Grouped header}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Before} & \multicolumn{2}{c}{After} \\
+\cmidrule(lr){2-3} \cmidrule(l){4-5}
+Group & Mean & Sd & Mean & Sd \\
+\midrule
+Control & 4.1 & 0.8 & 4.2 & 0.9 \\
+Treated & 4.0 & 0.7 & 5.3 & 1.1 \\
+\addlinespace
+Pooled & 4.05 & 0.75 & 4.75 & 1.0 \\
+\bottomrule
+\end{tabular}
+\caption{Scores before and after.}\label{tab:scores}
+\end{table}
+
+\section{Heavier rules}
+\begin{tabular}{ll}
+\toprule[1.5pt]
+Symbol & Name \\
+\midrule[0.8pt]
+$\alpha$ & alpha \\
+$\beta$ & beta \\
+\specialrule{.1em}{.05em}{.05em}
+$\omega$ & omega \\
+\addlinespace[4pt]
+$\Omega$ & capital omega \\
+\bottomrule[1.5pt]
+\end{tabular}
+
+\section{Two rules on one line}
+\begin{tabular}{lll}
+\toprule
+A & B & C \\
+\cmidrule(r){1-1}\cmidrule(lr){2-2}\morecmidrules\cmidrule(l){3-3}
+1 & 2 & 3 \\
+\bottomrule
+\end{tabular}
+
+\section{Wide}
+\begin{table*}[t]
+  \centering
+  \begin{tabular}{lcccccc}
+    \toprule
+    Site & Mon & Tue & Wed & Thu & Fri & Sat \\
+    \midrule
+    Harbour & 3 & 4 & 2 & 5 & 6 & 1 \\
+    Station & 2 & 2 & 3 & 3 & 4 & 4 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Visits per day.}
+  \label{tab:visits}
+\end{table*}
+\end{document}

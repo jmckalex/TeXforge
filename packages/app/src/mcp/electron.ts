@@ -6,6 +6,7 @@
  */
 import './mupdf-setup.ts';
 
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { developmentResources, resourcesIn } from '@texforge/core';
@@ -27,6 +28,15 @@ export interface AppRunOptions {
   appCommand: string[];
   chktexDir: string | null;
   version: string;
+}
+
+/**
+ * The server's input. On Windows, Electron's main process gives `process.stdin` as a stream that
+ * ends at once (found in the Windows VM, Electron 44), though descriptor 0 is the client's pipe:
+ * it is read as a file there, which ends when the client closes its end.
+ */
+export function serverInput(platform: NodeJS.Platform = process.platform): NodeJS.ReadableStream {
+  return platform === 'win32' ? fs.createReadStream('', { fd: 0, autoClose: false, highWaterMark: 64 * 1024 }) : process.stdin;
 }
 
 const USAGE = 'usage: texforge-mcp --project <dir>   (TeXforge’s MCP server for an AI assistant; see TeXforge’s help, “Using TeXforge with an AI assistant”)';
@@ -51,10 +61,11 @@ export async function runInApp(o: AppRunOptions): Promise<number> {
       project: a.project,
       userData: o.settingsDir,
       dataDir: o.dataDir,
+      liveDataDir: o.dataDir,
       resources: o.resourcesDir ? resourcesIn(o.resourcesDir, o.dataDir) : developmentResources(),
       info: { name: 'texforge', title: 'TeXforge', version: o.version },
       tools: { appCommand: o.appCommand, chktex: { dir: o.chktexDir, workerFile: path.join(o.outDir, 'chktex-worker.cjs') } },
-      input: process.stdin,
+      input: serverInput(),
       write,
       log: (line) => process.stderr.write(`texforge-mcp: ${line}\n`),
       exit: resolve,

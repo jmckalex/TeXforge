@@ -1,0 +1,37 @@
+% siunitx: S columns with table-format, text in braces in an S column, \num and \qty in cells,
+% units in the header, uncertainties, negative numbers, and units in a column of their own.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{siunitx,booktabs}
+\begin{document}
+\section{Decimal alignment}
+\begin{tabular}{l S[table-format=3.2] S[table-format=-1.3]}
+\toprule
+{Sample} & {Mass / \unit{\gram}} & {Change} \\
+\midrule
+A & 12.5 & -0.125 \\
+B & 101.25 & 1.5 \\
+C & 7 & -2.333 \\
+\bottomrule
+\end{tabular}
+
+\section{Uncertainties}
+\begin{tabular}{lS}
+Constant & {Value} \\
+first & 1.23(4) \\
+second & 45.6(12) \\
+\end{tabular}
+
+\section{Numbers and quantities in ordinary cells}
+\begin{tabular}{lr}
+Length & \qty{3.5}{\metre} \\
+Count & \num{12345} \\
+Ratio & \num{0.5} \\
+\end{tabular}
+
+\section{A unit column}
+\begin{tabular}{S[table-format=2.1]l}
+12.5 & \unit{\kilo\gram} \\
+3.0 & \unit{\metre} \\
+\end{tabular}
+\end{document}

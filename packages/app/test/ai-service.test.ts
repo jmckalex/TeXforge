@@ -1,4 +1,4 @@
-// The AI side bar's side of main (main/ai/service.ts, docs/24-ai-side-bar.md): what a window may
+// The AI side bar's side of main (main/ai/service.ts, docs/27-ai-side-bar.md): what a window may
 // ask, one answer at a time, tool calls and their answers, stopping, and what a window that goes
 // takes with it. Electron, the two backends and oMLX's file are stand-ins: nothing is sent and no
 // program is started.

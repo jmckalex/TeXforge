@@ -5,7 +5,7 @@
  * the document read and typesets from there. A made-up paper:
  *
  *   - its `.bib` rewritten by rename, as a reference manager exports it: the citations change
- *   - its picture replaced: the page with it is sent again, changed
+ *   - its picture replaced: the page with it is sent again, changed, and the first page is not
  *   - an `\input` chapter edited elsewhere: its page changes
  *   - a burst of ten writes, slower than main's own gathering: one run
  *   - a chapter saved from the editor: no run beyond the edit's own, no `disk` notice
@@ -84,12 +84,21 @@ function png(rgb: [number, number, number], width = 8, height = 6): Uint8Array {
 const bib = (title: string): string =>
   `@book{hume1739,\n  author = {David Hume},\n  title = {${title}},\n  publisher = {John Noon},\n  year = {1739}\n}\n`;
 
+// Page checkpoints are spaced by 50 ms of engine time, the time the engine's slices took (docs/06
+// §3), so the pages of a paper this light share the preamble's: a picture replaced on page 3 was
+// typeset again, exactly, from \begin{document}, and the first page was sent again with it. The
+// journal is not at fault: nothing before page 3 looks at the picture (core
+// test/integration/disk-changes.test.ts shows both). The loop after the first page is about
+// 200 ms of engine time on an Apple M4 Max, four times the spacing (a loaded machine takes more
+// checkpoints, not fewer), so that one comes after the first page, and "the first page is not
+// sent" asks only that nothing before the figure's page depend on the picture.
 const MAIN = `\\documentclass{article}
 \\usepackage{natbib}
 \\usepackage{graphicx}
 \\begin{document}
 The first page reads only itself.
 \\newpage
+\\count255=0 \\loop\\advance\\count255 by 1 \\ifnum\\count255<600000 \\repeat
 \\input{chapter}
 \\newpage
 The figure: \\includegraphics[width=4cm]{fig.png}

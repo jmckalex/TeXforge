@@ -1,5 +1,7 @@
 // copyInto and nonzeroRuns: a checkpoint read into another instance's memory (names/probe.ts),
-// raw or cold, fresh or used memory, the store's own account of its instance left as it was.
+// raw or cold, fresh or used memory, the store's own account of its instance left as it was; and
+// takeKnown, that memory taken in another store reading only the pages the checkpoint may hold
+// (picture/fork.ts).
 import { describe, expect, it } from 'vitest';
 import { PagedCheckpointStore } from '../../src/checkpoint/index.ts';
 import { PAGE } from './model.ts';
@@ -75,5 +77,39 @@ describe('checkpoint store: copyInto', () => {
       [700 * PAGE, 1000 * PAGE],
     ]);
     expect(s.copyBytes(a)).toBe(1000 * PAGE);
+  });
+
+  it('takeKnown: memory copied in from another store, taken reading only the pages the checkpoint may hold', () => {
+    const src = new PagedCheckpointStore();
+    const m0 = sparse(800, (p) => p % 5 === 0 || (p >= 400 && p < 420));
+    const a = src.take(m0, null);
+    const m1 = m0.slice();
+    m1.fill(3, 401 * PAGE, 401 * PAGE + 10);
+    const b = src.take(m1, a);
+    void src.take(m1, b);
+    expect(src.freeze(b)).toBe(true);
+    for (const id of [a, b]) {
+      const want = id === a ? m0 : m1;
+      const mem = new Uint8Array(900 * PAGE);
+      src.copyInto(id, mem, { dirty: [] });
+      const dst = new PagedCheckpointStore({ zeroExcess: true });
+      const runs = src.nonzeroRuns(id);
+      const k = dst.take(mem, null);
+      const known = dst.takeKnown(mem, runs);
+      expect(dst.lastTake!.comparedPages).toBeLessThan(900);
+      // what it holds is what take() reads from all of the memory
+      for (const x of [k, known]) {
+        const back = new Uint8Array(900 * PAGE).fill(5);
+        dst.restore(x, back, null);
+        expect(Buffer.compare(Buffer.from(back.subarray(0, 800 * PAGE)), Buffer.from(want))).toBe(0);
+        expect(back.subarray(800 * PAGE).every((v) => v === 0)).toBe(true);
+      }
+      // a page outside the runs is taken as zeros, unread (the caller's promise)
+      const lie = mem.slice();
+      lie.fill(9, 899 * PAGE, 900 * PAGE);
+      const back = new Uint8Array(900 * PAGE);
+      dst.restore(dst.takeKnown(lie, runs), back, null);
+      expect(back.subarray(899 * PAGE).every((v) => v === 0)).toBe(true);
+    }
   });
 });

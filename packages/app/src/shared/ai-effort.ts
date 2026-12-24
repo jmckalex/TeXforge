@@ -1,6 +1,6 @@
 /**
  * How much effort Claude Code has a model make (its --effort): the levels, their names in the side
- * bar and in Settings, and the level a model works at (docs/24-ai-side-bar.md §5). Which of them a
+ * bar and in Settings, and the level a model works at (docs/27-ai-side-bar.md §5). Which of them a
  * model takes, the program says itself (main/ai/claude-models.ts).
  */
 

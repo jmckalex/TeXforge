@@ -132,7 +132,7 @@ describe('user settings', () => {
     // `snippets`: what the window's snippets do (docs/18 §3.1); `notes`: what the Notes panel lists;
     // `bib`: the checks of .bib files, writing in them, the patterns of new citation keys (docs/09 §7);
     // `lint`: ChkTeX on, and the warnings changed (docs/09 §7 "Lint");
-    // `ai`: the AI side bar's model, without the server's address and the program (docs/24)
+    // `ai`: the AI side bar's model, without the server's address and the program (docs/27)
     expect(Object.keys(rendererView(s)).sort()).toEqual(['ai', 'bib', 'editor', 'keys', 'lint', 'notes', 'snippets', 'ui']);
   });
 

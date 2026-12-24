@@ -1,18 +1,23 @@
 // Project files another program changes on disk, not sent by the client (protocol `disk`,
 // docs/03 §2): the session reads again those the document read and typesets from the first page
 // that read them. A `.bib` rewritten by rename reruns BibTeX; a chapter edited elsewhere and a
-// picture replaced change their pages and not the ones before; a file the document looked for
-// and did not find is read when it comes; a deleted chapter is reported missing; a file the
-// document never read, or one the client has sent, changes nothing; a burst of notices is one
-// change. A made-up paper; skipped without a TeX Live (latexmk on the PATH), as the other
-// session tests with BibTeX are.
+// picture replaced change their pages and not the ones before (a picture from the checkpoint before
+// its first use, which with checkpoints spaced by engine time may be pages before); a file the
+// document looked for and did not find is read when it comes; a deleted chapter is reported
+// missing; a file the document never read, or one the client has sent, changes nothing; a burst
+// of notices is one change. A made-up paper; skipped without a TeX Live (latexmk on the PATH), as
+// the other session tests with BibTeX are.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import type { SessionMessage } from '@texforge/protocol';
+import type { ConductorOptions } from '../../src/conductor/conductor.ts';
+import type { HostCheckpoint } from '../../src/host/engine-host.ts';
+import type { Entry } from '../../src/journal/entries.ts';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { PdfObjectsOutput } from '../../src/objects/index.ts';
+import type { Invalidation } from '../../src/vfs/vfs.ts';
 import { bundleDoc, openSession, pageText, pixmap, same, which } from './session-driver.ts';
 import type { Opened } from './session-driver.ts';
 
@@ -75,11 +80,16 @@ As \\citet{fermat1637} wrote in the margin.
 \\end{document}
 `;
 
+// Engine time between the first page and the chapter, as e2e:watch's paper has, so that a
+// checkpoint comes after the first page with the default spacing (50 ms of engine time, docs/06
+// §3; this is about 200 ms on an Apple M4 Max, and a loaded machine takes more checkpoints).
+const WORK = '\\count255=0 \\loop\\advance\\count255 by 1 \\ifnum\\count255<600000 \\repeat\n';
+
 let dirs = 0;
-function project(): string {
+function project(main = MAIN): string {
   const dir = path.join(scratch, `p${++dirs}`);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'main.tex'), MAIN);
+  fs.writeFileSync(path.join(dir, 'main.tex'), main);
   fs.writeFileSync(path.join(dir, 'chapter.tex'), 'The chapter as it was first written.\n');
   fs.writeFileSync(path.join(dir, 'refs.bib'), bib('Observations on Diophantus'));
   fs.writeFileSync(path.join(dir, 'fig.png'), png([220, 40, 40]));
@@ -120,11 +130,39 @@ const batches = (o: Opened) => o.session.conductor!.counts.batches;
 // A checkpoint after every page: what is typeset again starts at the page that read the file,
 // whatever the engine's speed (by default a page is not followed by one within 50 ms of engine time
 // of the last, and these pages are quicker than that).
-async function opened(dir: string): Promise<Opened> {
-  const o = await openSession(dir, { cacheDir, options: { watchOutside: false, conductor: { pageSpacingMs: 0 } } });
+async function opened(dir: string, conductor: Omit<ConductorOptions, 'host' | 'emit'> = { pageSpacingMs: 0 }): Promise<Opened> {
+  const o = await openSession(dir, { cacheDir, options: { watchOutside: false, conductor } });
   expect(o.client.phase, JSON.stringify(o.client.diagnostics)).toBe('settled');
   expect(texts(o)).toHaveLength(4);
   return o;
+}
+
+/** The journal's entries about the picture: lookups, stats, opens and reads of its bytes. */
+function figureEntries(o: Opened): Entry[] {
+  return o.session.host!.vfs.journal.entries.filter((e) => ('path' in e && e.path === '/p/fig.png') || ('file' in e && e.file === 'proj:/p/fig.png'));
+}
+
+/**
+ * The picture replaced on disk: the invalidation the change made, the checkpoint the run was
+ * restored to (the first restore after it), the first page invalidated and the pages sent.
+ */
+async function replaceFigure(o: Opened, dir: string, bytes: Uint8Array) {
+  const host = o.session.host!;
+  const outside = vi.spyOn(host, 'outsideChanged');
+  const restore = vi.spyOn(host, 'restore');
+  const mark = o.messages.length;
+  try {
+    saveByRename(path.join(dir, 'fig.png'), bytes);
+    expect(o.session.diskChanged(['fig.png.tmp', 'fig.png'])).toBe(1);
+    o.client.sentChange();
+    await o.quiet();
+    expect(o.client.phase).toBe('settled');
+    const sent = o.messages.slice(mark).filter((m): m is Extract<SessionMessage, { type: 'page' }> => m.type === 'page');
+    return { inv: outside.mock.results[0]!.value as Invalidation, restored: restore.mock.calls[0]![0] as HostCheckpoint, from: firstInvalid(o, mark), sent: sent.map((m) => m.index) };
+  } finally {
+    outside.mockRestore();
+    restore.mockRestore();
+  }
 }
 
 describe.skipIf(!latexmk)('project files changed on disk, not open in the editor', () => {
@@ -165,20 +203,87 @@ describe.skipIf(!latexmk)('project files changed on disk, not open in the editor
     }
   });
 
-  it('a picture replaced: its page changes, the first page is kept', { timeout: 300_000 }, async () => {
+  it('a picture replaced: invalidated at its first use, on its page; typeset again from the checkpoint before that page', { timeout: 300_000 }, async () => {
     const dir = project();
     const o = await opened(dir);
     try {
+      const host = o.session.host!;
       const red = pixels(o, 2);
-      const mark = o.messages.length;
-      saveByRename(path.join(dir, 'fig.png'), png([30, 60, 220]));
-      expect(o.session.diskChanged(['fig.png'])).toBe(1);
-      o.client.sentChange();
-      await o.quiet();
-      expect(o.client.phase).toBe('settled');
-      // from the page that read it, or the checkpoint before it (pages this short are not each one)
-      expect(firstInvalid(o, mark)).toBeGreaterThanOrEqual(1);
-      expect(same(red, pixels(o, 2))).toBe(false);
+      // Nothing before the figure's page looks at the picture: no lookup, stat or read of it
+      // before page 2 (from 0) has shipped. The first use of its bytes is pdfTeX's whole read.
+      const fig = figureEntries(o);
+      const shipped = host.pages.map((p) => p.clock);
+      expect(Math.min(...fig.map((e) => e.clock))).toBeGreaterThan(shipped[1]!);
+      expect(Math.min(...fig.map((e) => e.clock))).toBeLessThan(shipped[2]!);
+      const read = fig.find((e) => e.kind === 'whole')!;
+      const cps = [...o.session.conductor!.checkpoints];
+
+      // Bytes of the same length: the lookups and the stat answer as before, the read does not.
+      const blue = png([30, 60, 220]);
+      expect(blue.length).toBe(fs.statSync(path.join(dir, 'fig.png')).size);
+      const r = await replaceFigure(o, dir, blue);
+      expect(r.inv).toEqual({ journalIndex: read.index, cause: expect.stringMatching(/^read of \/p\/fig\.png at byte \d+$/) });
+      // the latest checkpoint at or before that entry: with one after every page, after page 1
+      expect(r.restored).toBe(cps.findLast((c) => c.journalIndex <= read.index));
+      expect(r.restored.pages).toBe(2);
+      expect(r.from).toBe(2);
+      expect(r.sent).toEqual([2, 3]);
+      const blueShown = pixels(o, 2);
+      expect(same(red, blueShown)).toBe(false);
+
+      // Another length: the lookup's stat on the figure's page answers differently, earlier than
+      // the read but on the same page, after the same checkpoint.
+      const green = png([40, 160, 40], 40, 30);
+      expect(green.length).not.toBe(blue.length);
+      const g = await replaceFigure(o, dir, green);
+      const entry = host.vfs.journal.entries[g.inv!.journalIndex]!;
+      expect(figureEntries(o).map((e) => e.index)).toContain(entry.index);
+      expect(entry.kind).toBe('stat');
+      expect(entry.clock).toBeGreaterThan(shipped[1]!);
+      expect(g.restored.pages).toBe(2);
+      expect(g.from).toBe(2);
+      expect(same(blueShown, pixels(o, 2))).toBe(false);
+    } finally {
+      o.session.dispose();
+    }
+  });
+
+  // e2e:watch's failure (handover, "Known bug, older than 0.7.4"): the picture's page and the
+  // first page sent again. The journal is as above; what differs is the checkpoints. Page
+  // checkpoints are spaced by 50 ms of engine time (docs/06 §3) and this paper's whole body takes
+  // a few, so the latest checkpoint before the picture's first use is the preamble's: the run is
+  // typeset again from `\begin{document}`, exactly, and the first page goes out again (the same
+  // bytes; the window's de-duplication makes it a marker).
+  it('a picture replaced in a paper whose pages share one checkpoint: from the preamble checkpoint, the first page sent again', { timeout: 300_000 }, async () => {
+    const dir = project();
+    // no page or time checkpoint in a body this short, whatever the machine's load
+    const o = await opened(dir, { pageSpacingMs: 60_000, timeSpacingMs: 60_000 });
+    try {
+      const read = figureEntries(o).find((e) => e.kind === 'whole')!;
+      const cps = [...o.session.conductor!.checkpoints];
+      expect(cps.filter((c) => c.kind === 'page' || c.kind === 'time')).toEqual([]);
+      const r = await replaceFigure(o, dir, png([30, 60, 220]));
+      expect(r.inv!.journalIndex).toBe(read.index);
+      expect(r.restored).toBe(cps.findLast((c) => c.journalIndex <= read.index));
+      expect(r.restored.kind).toBe('preamble');
+      expect(r.from).toBe(0);
+      expect(r.sent).toEqual([0, 1, 2, 3]);
+    } finally {
+      o.session.dispose();
+    }
+  });
+
+  it('with the default spacing and engine time past the first page (e2e:watch\'s paper): a checkpoint after it, the first page kept', { timeout: 300_000 }, async () => {
+    const dir = project(MAIN.replace('\\newpage\n\\input{chapter}', `\\newpage\n${WORK}\\input{chapter}`));
+    const o = await opened(dir, {});
+    try {
+      const read = figureEntries(o).find((e) => e.kind === 'whole')!;
+      const r = await replaceFigure(o, dir, png([30, 60, 220]));
+      expect(r.inv!.journalIndex).toBe(read.index);
+      expect(r.restored.pages).toBeGreaterThanOrEqual(1);
+      expect(r.from).toBeGreaterThanOrEqual(1);
+      expect(r.sent).toContain(2);
+      expect(r.sent).not.toContain(0);
     } finally {
       o.session.dispose();
     }

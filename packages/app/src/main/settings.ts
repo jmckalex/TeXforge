@@ -49,7 +49,7 @@ export interface UserBibSettings extends BibSettings {
 export interface UserSettings extends Omit<RendererSettings, 'ai'> {
   version: 1;
   /**
-   * The AI side bar (docs/24-ai-side-bar.md). A window's settings patch can change `backend`,
+   * The AI side bar (docs/27-ai-side-bar.md). A window's settings patch can change `backend`,
    * `model`, `claudeModel` and `claudeEffort` only: `omlx`, `address` and `claudePath`, which say
    * where the text goes and which program runs, change in the Settings window or in the file
    * (`mergeRenderer` leaves them out). The windows are given `where` in their place
@@ -99,6 +99,17 @@ export interface UserSettings extends Omit<RendererSettings, 'ai'> {
    * Updates… (the TeXforge menu on macOS) asks whatever this says.
    */
   checkForUpdates: boolean;
+  /**
+   * AI assistants (docs/23-mcp.md): `mcp` (on by default) lets them use TeXforge's MCP server at
+   * all; off, the server offers no tools and opens no project, a server already running refuses
+   * every call (mcp/enabled.ts), and the window does not listen, whatever `connect` says
+   * (`assistantConnects`). `connect` (off by default) lets the MCP server connect to the window of
+   * a project (§8, main/assistant/), through a socket only this account can reach, after the
+   * project's own question; `reviewEdits` shows each edit as a suggestion to accept or reject
+   * instead of making it at once. A user setting only: nothing in a project can change it, and
+   * the renderer cannot either (not in `rendererView`).
+   */
+  assistant: { mcp: boolean; connect: boolean; reviewEdits: boolean };
   /** By project root (symbolic links resolved). */
   trust: Record<string, ProjectTrust>;
   /**
@@ -168,6 +179,7 @@ export function defaultUserSettings(): UserSettings {
     tikzFigures: true,
     savedTypesetting: { enabled: true, sizeLimitMB: SAVED_TYPESETTING_MB.default },
     checkForUpdates: true,
+    assistant: { mcp: true, connect: false, reviewEdits: false },
     trust: {},
     projectMain: {},
   };
@@ -422,6 +434,15 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
+  // main only: never from a document window's patch (mergeRenderer does not read it)
+  const as = raw.assistant;
+  if (as !== undefined && !isObj(as)) problems.push('assistant');
+  if (isObj(as)) {
+    for (const k of ['mcp', 'connect', 'reviewEdits'] as const) {
+      if (as[k] === undefined) continue;
+      typeof as[k] === 'boolean' ? (s.assistant[k] = as[k]) : problems.push(`assistant.${k}`);
+    }
+  }
   const st = raw.savedTypesetting;
   if (st !== undefined && !isObj(st)) problems.push('savedTypesetting');
   if (isObj(st)) {
@@ -500,6 +521,11 @@ export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererS
   return problems;
 }
 
+/** Whether the window listens for an assistant: MCP support on, and the window's connection allowed. */
+export function assistantConnects(s: Readonly<UserSettings>): boolean {
+  return s.assistant.mcp && s.assistant.connect;
+}
+
 /**
  * What a window is given: `ui.theme` is what it puts in `data-theme`, so the theme's kind while
  * one is in use. Of `ai`, what it may change, and `where` (oMLX's own file is read for it only
@@ -530,7 +556,7 @@ export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'ui.panelPlaces', 'ui.frontPanels', 'tree', 'notes', 'bib', 'lint', 'ai']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'ui.panelPlaces', 'ui.frontPanels', 'tree', 'notes', 'bib', 'lint', 'assistant', 'ai']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does

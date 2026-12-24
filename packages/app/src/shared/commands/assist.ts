@@ -1,5 +1,5 @@
 /**
- * Editing assistance (docs/09 §7 "Assistance"; handover/editor-assist.md): Tidy Table, the
+ * Editing assistance (docs/09 §7 "Assistance"; handover/editor-assist.md): the
  * recentre, typewriter mode, spell checking, tables from a spreadsheet (Paste as Table, Paste and
  * Match Style, Insert → Figures and Tables → Table from Clipboard) and formatted text as LaTeX
  * (Paste as LaTeX). The editor's functions are in
@@ -16,6 +16,8 @@
  * LaTeX has no key: an ordinary paste converts formatted text by itself.
  */
 
+import { TABLE_EDITOR } from '../features.ts';
+import { TIDY_TABLE } from './table.ts';
 import type { Command } from './types.ts';
 
 export const ASSIST_COMMANDS: Command[] = [
@@ -50,14 +52,8 @@ export const ASSIST_COMMANDS: Command[] = [
     palette: false,
     detail: 'The clipboard’s cells, or its tab- or comma-separated text, as a booktabs table (Edit → Paste as Table)',
   },
-  {
-    id: 'edit.tidy-table',
-    title: 'Tidy Table',
-    run: 'editor',
-    key: { mac: 'Cmd-Alt-a' },
-    menu: { menu: 'Edit', after: 'rewrap-file' },
-    detail: 'Line up the & and \\\\ of the table, alignment, matrix or cases at the cursor (spaces only)',
-  },
+  // Tidy Table: in Edit → Table (table.ts), or here, after Rewrap File, while the table editor is off
+  ...(TABLE_EDITOR ? [] : [{ ...TIDY_TABLE, menu: { menu: 'Edit' as const, after: 'rewrap-file' } }]),
   {
     id: 'edit.keep-line-break',
     title: 'Keep Line Break',

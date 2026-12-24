@@ -59,8 +59,8 @@ class Client {
   readonly #waiting = new Map<number, (m: Record<string, unknown>) => void>();
   readonly exited: Promise<number | null>;
 
-  constructor(env: Record<string, string> = {}, ud = userData, data = dataDir) {
-    this.child = spawn(process.execPath, ['--no-warnings', TF, 'mcp', '--project', proj, '--user-data', ud], {
+  constructor(env: Record<string, string> = {}, ud = userData, data = dataDir, project = proj) {
+    this.child = spawn(process.execPath, ['--no-warnings', TF, 'mcp', '--project', project, '--user-data', ud], {
       stdio: 'pipe',
       env: { ...process.env, TEXFORGE_DATA_DIR: data, ...env },
     });
@@ -165,14 +165,23 @@ afterAll(async () => {
 });
 
 describe('tf mcp over stdio', () => {
-  test('the handshake era: initialize, then the 15 tools listed', async () => {
+  test('the handshake era: initialize, then the 20 tools listed', async () => {
     const init = await a.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
     expect(init.result).toMatchObject({ protocolVersion: '2025-11-25', serverInfo: { name: 'texforge' }, capabilities: { tools: {} } });
     a.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
     const list = await a.request('tools/list');
     const tools = (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(20);
     expect(tools).toContain('render_snippet');
+  });
+
+  test('without TeXforge’s window: the editing tools say why, and project_info says the files on disk are used', async () => {
+    const e = await a.call('editor_state');
+    expect(e.isError).toBe(true);
+    expect(e.text).toMatch(/Not connected to TeXforge’s window/);
+    expect((await a.call('edit_buffer', { file: 'main.tex', version: 1, edits: [{ old: 'a', new: 'b' }] })).isError).toBe(true);
+    const info = await a.call('project_info');
+    expect(info.json).toMatchObject({ window: { connected: false } });
   });
 
   test('typeset: settled, one page, the error counted; diagnostics with file, line and TeX’s context', async () => {
@@ -287,6 +296,42 @@ describe('tf mcp over stdio', () => {
     expect(a.stray).toEqual([]);
     expect(snapshot(proj)).toEqual(before);
   });
+});
+
+describe('MCP support turned off in TeXforge’s settings', () => {
+  const settingsOf = (ud: string, mcp: unknown): void => fs.writeFileSync(path.join(ud, 'settings.json'), JSON.stringify({ version: 1, assistant: { mcp } }));
+  const toolsOf = async (c: Client): Promise<string[]> => ((await c.request('tools/list', { _meta: MODERN })).result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
+
+  test('off when started: the handshake answered with why, no tools, every call refused, and no project opened (not even one that is not there)', async () => {
+    const ud = fs.mkdtempSync(path.join(tmp, 'ud-off-'));
+    settingsOf(ud, false);
+    const c = new Client({}, ud, dataDir, path.join(tmp, 'no-such-project'));
+    const init = await c.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    expect(init.result).toMatchObject({ serverInfo: { name: 'texforge' }, instructions: expect.stringMatching(/MCP support is turned off in TeXforge’s settings/) });
+    expect(await toolsOf(c)).toEqual([]);
+    for (const name of ['project_info', 'typeset', 'open_in_app']) {
+      const r = await c.call(name, name === 'open_in_app' ? { file: 'main.tex' } : {});
+      expect(r).toMatchObject({ isError: true, text: expect.stringMatching(/MCP support is turned off/) });
+    }
+    expect(await c.close()).toBe(0);
+    expect(c.stderr.join('')).toMatch(/MCP support is turned off in TeXforge’s settings: no project opened/);
+    expect(c.stray).toEqual([]);
+  }, 60_000);
+
+  test('turned off while running: refused from the next request on; on again, served again; a value that is not false leaves it on', async () => {
+    const ud = fs.mkdtempSync(path.join(tmp, 'ud-later-'));
+    settingsOf(ud, 'no');
+    const c = new Client({}, ud);
+    expect(await toolsOf(c)).toHaveLength(20);
+    expect((await c.call('list_files')).isError).toBe(false);
+    settingsOf(ud, false);
+    expect(await toolsOf(c)).toEqual([]);
+    expect(await c.call('list_files')).toMatchObject({ isError: true, text: expect.stringMatching(/turned off/) });
+    settingsOf(ud, true);
+    expect(await toolsOf(c)).toHaveLength(20);
+    expect((await c.call('list_files')).isError).toBe(false);
+    expect(await c.close()).toBe(0);
+  }, 60_000);
 });
 
 describe('sharing the data folder', () => {

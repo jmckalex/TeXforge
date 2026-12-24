@@ -49,6 +49,12 @@ export interface ProjectFormInput {
   user: Pick<UserSettings, 'editor'>;
   /** Documents given a row with *Add a file…* while the window is open (`ADD_FILE_ENGINE`). */
   added?: readonly string[];
+  /**
+   * AI assistants (docs/23 §8): whether the user's settings let one connect to a window
+   * (`assistantConnects`), whether MCP support is on at all, and this project's answer (null: not
+   * asked yet).
+   */
+  assistant?: { setting: boolean; mcp?: boolean; answer: 'allow' | 'deny' | null };
 }
 
 /** A document's own engine: `engines:<its path>`. */
@@ -61,6 +67,7 @@ export const ROW_PER_DOCUMENT = 6;
 const idOf = (k: ProjectKey): string => `${k.table}.${k.key}`;
 const ALLOW: FormAction = { id: 'allow-programs', label: 'Allow Programs…' };
 const STOP: FormAction = { id: 'stop-programs', label: 'Stop Allowing Programs' };
+const FORGET_ASSISTANT: FormAction = { id: 'forget-assistant', label: 'Forget the Answer' };
 const labelOf = (k: ProjectKey, v: string): string => k.labels?.[v] ?? v;
 
 /** The warnings the readers give for `[table] key = value`: none if they take it. */
@@ -262,6 +269,25 @@ function permissionNotes(input: ProjectFormInput): NonNullable<FormSection['note
     text: input.info.build.outside === 'any' ? 'It may read any file your account can read.' : 'It reads outside its folder only the files you have allowed.',
     help: helpPieces('Your own setting decides, in [[TeXforge → Settings…]]; a project cannot change it ([Files outside the project](#files-outside-the-project)).'),
   });
+  const a = input.assistant;
+  if (a) {
+    notes.push({
+      id: 'assistant',
+      label: 'AI assistant',
+      text:
+        a.answer === 'allow'
+          ? `An AI assistant may connect to this project’s window${a.setting ? '' : ' (when your setting lets assistants connect)'}.`
+          : a.answer === 'deny'
+            ? 'You chose Don’t Allow: no AI assistant may connect to this project’s window.'
+            : a.setting
+              ? 'TeXforge will ask you the first time an assistant connects to this project’s window.'
+              : a.mcp === false
+                ? 'Assistants cannot use TeXforge: MCP support is off in your settings.'
+                : 'Assistants cannot connect to windows: your setting is off.',
+      help: helpPieces('An assistant that uses TeXforge’s MCP server may connect to the window only if your setting lets it ([[TeXforge → Settings…]], AI Assistant) and you answer Allow to TeXforge’s question for this project. Forget the Answer withdraws the answer: an assistant connected now is disconnected, and TeXforge asks again next time ([An assistant in the window](#ai-assistant-window)).'),
+      ...(a.answer !== null ? { action: FORGET_ASSISTANT } : {}),
+    });
+  }
   return notes;
 }
 

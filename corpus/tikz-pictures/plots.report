@@ -1,0 +1,27 @@
+picture 1, line 8: 3 items: 3 editable
+  points 4, 4 draggable; nodes 2
+       9 editable \draw[->] (-0.2,0) -- (4.2,0) node[right] {$x$};
+      10 editable \draw[->] (0,-1.2) -- (0,1.2) node[above] {$y$};
+      11 editable \draw[blue, smooth, samples=40] plot (\x, {sin(\x r)});
+picture 2, line 15: 2 items: 2 editable
+  points 7, 7 draggable; nodes 0
+      16 editable \draw plot coordinates {(0,0) (1,1) (2,0.5) (3,1.5)};
+      17 editable \draw[mark=*, only marks] plot coordinates {(0,-1) (1,-0.5) 
+picture 3, line 21: 2 items: 2 editable
+  points 6, 6 draggable; nodes 0
+      22 editable \draw plot[smooth cycle] coordinates {(0,0) (1,1) (2,0) (1,-
+      23 editable \draw (3,0) -- (4,0);
+picture 4, line 27: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 0, 0 draggable
+      28 shown    \begin{axis}[width=6cm, height=4cm, xlabel=$t$, ylabel=$v$]   [a pgfplots axis (axis): edited in plot mode]
+picture 5, line 34: 2 items: 1 editable, 1 shown
+  points 2, 2 draggable; nodes 0
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 3, 3 draggable
+      35 shown    \begin{axis}[width=6cm, height=4cm, ybar] \addplot coordinat  [a pgfplots axis (axis): edited in plot mode]
+      38 editable \draw[red] (0,0) -- (1,1);
+
+5 pictures (0 as blocks); 10 items: 8 editable, 2 shown, 0 drawing nothing; points 19, 19 draggable; nodes 2
+shown: a pgfplots axis (axis): edited in plot mode (2)
+pgfplots: 2 axes, 2 plots (2 matched to the run); data points 3, 3 draggable

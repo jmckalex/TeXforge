@@ -2,8 +2,8 @@
  * Tables on the clipboard (docs/09 §7, "Tables from a spreadsheet"): the grid of cells a paste
  * carries, read from the HTML a spreadsheet puts on the clipboard (Excel, Numbers, Google Sheets,
  * LibreOffice, a table copied from a web page) or from tab- or comma-separated text. No DOM: the
- * HTML is read by a small tolerant reader of its own, so that the same code runs in the window
- * and in the tests.
+ * HTML is read by packages/tables' clipboard reader (io/html.ts `clipboardHtmlTable`), linear in
+ * the HTML's length and bounded, so that the same code runs in the window and in the tests.
  *
  * What a cell keeps is the text it shows (never a formula: Excel's `x:fmla`, Google Sheets'
  * `data-sheets-formula` and LibreOffice's `sdval` are left aside), with its line breaks made
@@ -11,6 +11,8 @@
  * `font-weight`, `font-style`, inline or through a class of the HTML's `<style>`); whether it is a
  * `<th>`; and how many columns and rows it covers.
  */
+
+import { clipboardHtmlTable } from '@texforge/tables';
 
 export interface TableCell {
   /** The text the cell shows: blank space collapsed, line breaks made spaces, trimmed. */
@@ -210,320 +212,16 @@ export function decodeEntities(s: string): string {
   });
 }
 
-interface Tag {
-  name: string;
-  close: boolean;
-  selfClosing: boolean;
-  attrs: Map<string, string>;
-}
-
-/** A tag's attributes: quoted with `"` or `'`, unquoted (`width=87`, Excel's and LibreOffice's), or bare (`x:num`). */
-function parseAttrs(s: string): Map<string, string> {
-  const out = new Map<string, string>();
-  const re = /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g;
-  for (let m = re.exec(s); m !== null; m = re.exec(s)) {
-    const key = m[1]!.toLowerCase();
-    if (!out.has(key)) out.set(key, decodeEntities(m[2] ?? m[3] ?? m[4] ?? ''));
-  }
-  return out;
-}
-
-/** A CSS declaration list as a map of lower-case properties to values. */
-function declarations(css: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const part of css.split(';')) {
-    const k = part.indexOf(':');
-    if (k < 0) continue;
-    out.set(part.slice(0, k).trim().toLowerCase(), part.slice(k + 1).trim().toLowerCase());
-  }
-  return out;
-}
-
-interface Look {
-  bold?: boolean;
-  italic?: boolean;
-  hidden?: boolean;
-}
-
-/** What declarations say of weight, slant and display (the `font` shorthand too). */
-function lookOf(d: Map<string, string>): Look {
-  const look: Look = {};
-  const weight = d.get('font-weight');
-  if (weight !== undefined) look.bold = /^(bold|bolder|[6-9]00)\b/.test(weight);
-  const style = d.get('font-style');
-  if (style !== undefined) look.italic = /^(italic|oblique)\b/.test(style);
-  const font = d.get('font');
-  if (font !== undefined) {
-    if (look.bold === undefined && /(^|\s)(bold|bolder|[6-9]00)(\s|$)/.test(font)) look.bold = true;
-    if (look.italic === undefined && /(^|\s)(italic|oblique)(\s|$)/.test(font)) look.italic = true;
-  }
-  if (d.get('display') === 'none') look.hidden = true;
-  return look;
-}
-
-/**
- * The class rules of a `<style>` element: for each class name, what its rules say of weight and
- * slant (Excel's `.xl65 {font-weight:700;}`, the Cocoa writer's `p.p1 {font: bold 12px …}`).
- */
-function classRules(css: string, into: Map<string, Look>): void {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--|-->/g, '');
-  const re = /([^{}]+)\{([^{}]*)\}/g;
-  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-    const look = lookOf(declarations(m[2]!));
-    if (look.bold === undefined && look.italic === undefined && look.hidden === undefined) continue;
-    for (const sel of m[1]!.split(',')) {
-      const last = sel.trim().split(/\s+|>/).pop() ?? '';
-      const cls = /\.([A-Za-z0-9_-]+)$/.exec(last)?.[1];
-      if (cls) into.set(cls, { ...into.get(cls), ...look });
-    }
-  }
-}
-
-const BLOCK_IN_CELL = new Set(['p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote']);
-const VOID = new Set(['br', 'col', 'img', 'meta', 'link', 'hr', 'input', 'wbr', 'area', 'base', 'source']);
-
-interface OpenCell {
-  cell: TableCell;
-  /** Each run of text, and whether it was bold and italic. */
-  runs: Array<{ text: string; bold: boolean; italic: boolean }>;
-}
-
-interface Frame {
-  name: string;
-  bold: boolean;
-  italic: boolean;
-  hidden: boolean;
-}
-
-/** What a table of the HTML holds, and what text stood outside every table. */
-interface HtmlRead {
-  tables: Array<{ rows: TableCell[][]; nested: boolean }>;
-  outside: string;
-  /** `<tr>` met outside any `<table>` (a fragment of rows). */
-  looseRows: TableCell[][];
-}
-
-function readHtml(html: string): HtmlRead {
-  // Windows' clipboard format puts a header (`Version:0.9`, `StartHTML:…`) before the markup
-  const src = /^\s*Version:\d/.test(html) ? html.slice(Math.max(0, html.indexOf('<'))) : html;
-  const classes = new Map<string, Look>();
-  const out: HtmlRead = { tables: [], outside: '', looseRows: [] };
-  const stack: Frame[] = [{ name: '#root', bold: false, italic: false, hidden: false }];
-  let tableDepth = 0;
-  let current: { rows: TableCell[][]; nested: boolean } | null = null;
-  let row: TableCell[] | null = null;
-  let cell: OpenCell | null = null;
-  let inHead = false;
-  const top = (): Frame => stack[stack.length - 1]!;
-  const lookFor = (tag: Tag): Look => {
-    const look: Look = {};
-    for (const cls of (tag.attrs.get('class') ?? '').split(/\s+/)) {
-      const r = classes.get(cls);
-      if (r) Object.assign(look, Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)));
-    }
-    const inline = tag.attrs.get('style');
-    if (inline) Object.assign(look, Object.fromEntries(Object.entries(lookOf(declarations(inline))).filter(([, v]) => v !== undefined)));
-    return look;
-  };
-  const text = (t: string): void => {
-    if (top().hidden || inHead) return;
-    if (cell) cell.runs.push({ text: t, bold: top().bold, italic: top().italic });
-    else if (tableDepth === 0) out.outside += t;
-  };
-  const endCell = (): void => {
-    if (!cell) return;
-    const c = cell;
-    cell = null;
-    const joined = cleanText(c.runs.map((r) => r.text).join(''));
-    const shown = c.runs.filter((r) => r.text.replace(/[\s\u00a0]/g, '') !== '');
-    c.cell.text = joined;
-    c.cell.bold = shown.length > 0 && shown.every((r) => r.bold);
-    c.cell.italic = shown.length > 0 && shown.every((r) => r.italic);
-    (row ??= []).push(c.cell);
-  };
-  const endRow = (): void => {
-    endCell();
-    if (row === null) return;
-    if (current) current.rows.push(row);
-    else out.looseRows.push(row);
-    row = null;
-  };
-  /** Pop the frames above the innermost one named in `names`. */
-  const popAbove = (names: readonly string[]): void => {
-    for (let k = stack.length - 1; k > 0; k--) {
-      if (!names.includes(stack[k]!.name)) continue;
-      stack.length = k + 1;
-      return;
-    }
-  };
-  const popTo = (name: string): void => {
-    for (let k = stack.length - 1; k > 0; k--) {
-      if (stack[k]!.name !== name) continue;
-      stack.length = k;
-      return;
-    }
-  };
-
-  const lower = src.toLowerCase();
-  const tagAt = /<(\/?)([A-Za-z][A-Za-z0-9:_-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
-  let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const lt = src.indexOf('<', i);
-    const end = lt < 0 ? n : lt;
-    if (end > i) text(decodeEntities(src.slice(i, end)));
-    if (lt < 0) break;
-    i = lt;
-    if (src.startsWith('<!--', i)) {
-      const close = src.indexOf('-->', i + 4);
-      i = close < 0 ? n : close + 3;
-      continue;
-    }
-    if (src[i + 1] === '!' || src[i + 1] === '?') {
-      // a doctype, `<![endif]>`, a processing instruction
-      const close = src.indexOf('>', i);
-      i = close < 0 ? n : close + 1;
-      continue;
-    }
-    tagAt.lastIndex = i;
-    const m = tagAt.exec(src);
-    if (!m) {
-      text('<');
-      i++;
-      continue;
-    }
-    i += m[0].length;
-    const tag: Tag = { name: m[2]!.toLowerCase(), close: m[1] === '/', selfClosing: /\/\s*$/.test(m[3]!), attrs: parseAttrs(m[3]!) };
-    const name = tag.name;
-    if (!tag.close && (name === 'style' || name === 'script' || name === 'title' || name === 'xml')) {
-      const close = lower.indexOf(`</${name}`, i);
-      const body = src.slice(i, close < 0 ? n : close);
-      if (name === 'style') classRules(body, classes);
-      i = close < 0 ? n : src.indexOf('>', close) + 1 || n;
-      continue;
-    }
-    if (name === 'head') {
-      inHead = !tag.close;
-      continue;
-    }
-    if (tag.close) {
-      if (name === 'td' || name === 'th') endCell();
-      else if (name === 'tr') endRow();
-      else if (name === 'table') {
-        endRow();
-        if (tableDepth > 0) {
-          tableDepth--;
-          if (tableDepth === 0 && current) {
-            out.tables.push(current);
-            current = null;
-          }
-        }
-      } else if (cell && BLOCK_IN_CELL.has(name)) cell.runs.push({ text: ' ', bold: false, italic: false });
-      popTo(name);
-      continue;
-    }
-    // an opening tag
-    if (name === 'table') {
-      if (tableDepth > 0 && current) current.nested = true;
-      if (tableDepth === 0) current = { rows: [], nested: false };
-      tableDepth++;
-    }
-    if (tableDepth > 1) {
-      // a table inside a cell: its text is the cell's (the whole is not taken as a table anyway)
-      if (name === 'br' || BLOCK_IN_CELL.has(name) || name === 'td' || name === 'th') text(' ');
-      continue;
-    }
-    if (name === 'tr') {
-      endRow();
-      row = [];
-      // a row left open (`</tr>` may be left out): its frames go
-      popAbove(['table', 'tbody', 'thead', 'tfoot']);
-    }
-    if (name === 'td' || name === 'th') {
-      endCell();
-      if (row === null) row = [];
-      // a cell left open (`</td>` may be left out): its frames go, so nothing of its look carries over
-      popAbove(['tr', 'table', 'tbody', 'thead', 'tfoot']);
-      const span = (k: string): number => {
-        const v = parseInt(tag.attrs.get(k) ?? '1', 10);
-        return Number.isFinite(v) && v >= 1 ? Math.min(v, 1000) : 1;
-      };
-      const look = lookFor(tag);
-      const parent = top();
-      const hidden = parent.hidden || look.hidden === true;
-      if (!hidden) {
-        cell = {
-          cell: { text: '', bold: false, italic: false, header: name === 'th', colspan: span('colspan'), rowspan: span('rowspan') },
-          runs: [],
-        };
-      }
-      stack.push({ name, bold: look.bold ?? parent.bold, italic: look.italic ?? parent.italic, hidden });
-      continue;
-    }
-    if (name === 'br') {
-      text(' ');
-      continue;
-    }
-    if (cell && BLOCK_IN_CELL.has(name)) cell.runs.push({ text: ' ', bold: false, italic: false });
-    if (VOID.has(name) || tag.selfClosing) continue;
-    const look = lookFor(tag);
-    const parent = top();
-    const bold = name === 'b' || name === 'strong' ? true : (look.bold ?? parent.bold);
-    const italic = name === 'i' || name === 'em' ? true : (look.italic ?? parent.italic);
-    stack.push({ name, bold, italic, hidden: parent.hidden || look.hidden === true });
-  }
-  endRow();
-  if (current) out.tables.push(current);
-  return out;
-}
-
-/** Rows of cells laid out on a grid: spans placed as a browser places them, short rows filled. */
-export function layoutRows(rows: TableCell[][], source: TableGrid['source']): TableGrid | null {
-  const grid: Array<Array<TableSlot | undefined>> = [];
-  rows.forEach((cells, r) => {
-    grid[r] ??= [];
-    let col = 0;
-    for (const cell of cells) {
-      while (grid[r]![col] !== undefined) col++;
-      for (let dr = 0; dr < cell.rowspan; dr++) {
-        // a row span reaches no further than the rows there are (as a browser draws it)
-        if (r + dr >= rows.length) {
-          cell.rowspan = dr;
-          break;
-        }
-        const target = (grid[r + dr] ??= []);
-        for (let dc = 0; dc < cell.colspan; dc++) {
-          target[col + dc] = dr === 0 && dc === 0 ? { cell } : { covered: { row: r, col } };
-        }
-      }
-      col += cell.colspan;
-    }
-  });
-  const width = Math.max(0, ...grid.map((r) => r.length));
-  if (grid.length === 0 || width === 0) return null;
-  const empty = (): TableSlot => ({ cell: { text: '', bold: false, italic: false, header: false, colspan: 1, rowspan: 1 } });
-  return { source, rows: grid.map((r) => Array.from({ length: width }, (_, k) => r[k] ?? empty())) };
-}
-
 /**
  * The table of clipboard HTML: one table and nothing else (text outside it means the copy was of
  * a page with a table in it, which is pasted as text), no table inside a cell, at least one cell
  * with text. Rows copied without their `<table>` count as one.
  */
 export function htmlGrid(html: string): TableGrid | null {
-  if (!/<t[rdh][\s>]/i.test(html)) return null;
-  const read = readHtml(html);
-  if (read.outside.replace(/[\s\u00a0]/g, '') !== '') return null;
-  const tables = read.tables.filter((t) => t.rows.length > 0);
-  let rows: TableCell[][];
-  if (tables.length === 1 && read.looseRows.length === 0) {
-    if (tables[0]!.nested) return null;
-    rows = tables[0]!.rows;
-  } else if (tables.length === 0 && read.looseRows.length > 0) rows = read.looseRows;
-  else return null;
-  rows = rows.filter((r) => r.length > 0);
-  const grid = layoutRows(rows, 'html');
-  return grid && !allEmpty(grid) ? grid : null;
+  // packages/tables' reader: linear and bounded (the HTML is untrusted), the same grid as this module's reader gave
+  const r = clipboardHtmlTable(html);
+  if (!r.ok) return null;
+  return { source: 'html', rows: r.value.rows.map((row) => row.map((s): TableSlot => ('cell' in s ? { cell: (({ align: _, ...c }) => c)(s.cell) } : s))) };
 }
 
 // ---------------------------------------------------------------- what a paste carries

@@ -4,6 +4,7 @@
  * (test/smoke/help.e2e.ts) checks the menu paths against the real menu and the page in its window.
  */
 
+import { readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,8 @@ import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import { DEFAULT_SETTINGS, settingsFromWrapTable } from '@texforge/wrap';
-import { buildHelp, CONTENT_DIR, IMAGES_DIR, pngSize, writeHelp } from '../src/help/build.ts';
+import { buildHelp, CONTENT_DIR, forRelease, HELD_BACK_PAGES, IMAGES_DIR, pngSize, RELEASE_MARKERS, writeHelp } from '../src/help/build.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../src/shared/features.ts';
 import { escapeHtml, HELP_IMAGES, markdownToHtml, slug, type MarkdownContext } from '../src/help/markdown.ts';
 import { SETTINGS_DOC } from '../src/help/settings-doc.ts';
 import { menuKeys, shortcutsHtml, valueAt } from '../src/help/tables.ts';
@@ -109,7 +111,8 @@ describe('the help page', async () => {
 
   test('one section per file, in order, each with a title', async () => {
     const { readdir } = await import('node:fs/promises');
-    const files = (await readdir(CONTENT_DIR)).filter((f) => f.endsWith('.md')).sort();
+    // the pages of a feature held back from this release are left out (shared/features.ts)
+    const files = (await readdir(CONTENT_DIR)).filter((f) => f.endsWith('.md') && !HELD_BACK_PAGES.includes(f)).sort();
     expect(help.sections.map((s) => s.file)).toEqual(files);
     expect(help.sections[0]!.id).toBe('getting-started');
     for (const s of help.sections) expect(s.title.length).toBeGreaterThan(3);
@@ -281,7 +284,13 @@ describe('the help and the code agree', () => {
 
 describe('the screenshots', async () => {
   const help = await buildHelp();
-  const files = (await readdir(IMAGES_DIR)).filter((f) => f.endsWith('.png'));
+  // the pictures only the held-back pages and passages show are left out with them (shared/features.ts):
+  // named in a page's text, but not in the help this release builds
+  const heldBack = new Set<string>();
+  for (const page of readdirSync(CONTENT_DIR).filter((f) => f.endsWith('.md')))
+    for (const m of readFileSync(path.join(CONTENT_DIR, page), 'utf8').matchAll(/!\[[^\]]*\]\(([a-z0-9-]+)\)/g)) heldBack.add(m[1]!);
+  for (const name of help.screenshots) heldBack.delete(name);
+  const files = (await readdir(IMAGES_DIR)).filter((f) => f.endsWith('.png') && !heldBack.has(f.replace(/-(light|dark)\.png$/, '')));
 
   test('a line ![Caption](name) is a figure: light and dark, its size, the caption as text', () => {
     const shots: string[] = [];
@@ -333,6 +342,54 @@ describe('the screenshots', async () => {
       expect(copied).toEqual([...files].sort());
     } finally {
       await rm(out, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a feature held back from the release', () => {
+  test('a page keeps the words for the switch as it is, and a marker out of place is refused', () => {
+    const src = 'a\n<!-- table-editor -->\nwith\n<!-- else -->\nwithout\n<!-- /table-editor -->\nb';
+    expect(forRelease(src, 'x.md', { 'table-editor': true, 'tikz-editor': false })).toBe('a\nwith\nb');
+    expect(forRelease(src, 'x.md', { 'table-editor': false, 'tikz-editor': true })).toBe('a\nwithout\nb');
+    expect(forRelease('<!-- table-editor -->\nonly\n<!-- /table-editor -->', 'x.md', { 'table-editor': false, 'tikz-editor': true })).toBe('');
+    expect(() => forRelease('<!-- else -->', 'x.md')).toThrow(/out of place/);
+    expect(() => forRelease('<!-- table-editor -->\nopen', 'x.md')).toThrow(/not closed/);
+  });
+
+  test('each feature’s passages follow its own switch; a block closes by its own name and does not nest', () => {
+    const src = 'a\n<!-- tikz-editor -->\npicture\n<!-- else -->\nno picture\n<!-- /tikz-editor -->\n<!-- table-editor -->\ntable\n<!-- /table-editor -->\nb';
+    expect(forRelease(src, 'x.md', { 'table-editor': false, 'tikz-editor': false })).toBe('a\nno picture\nb');
+    expect(forRelease(src, 'x.md', { 'table-editor': true, 'tikz-editor': false })).toBe('a\nno picture\ntable\nb');
+    expect(forRelease(src, 'x.md', { 'table-editor': false, 'tikz-editor': true })).toBe('a\npicture\nb');
+    expect(forRelease(src, 'x.md', { 'table-editor': true, 'tikz-editor': true })).toBe('a\npicture\ntable\nb');
+    expect(() => forRelease('<!-- tikz-editor -->\nx\n<!-- /table-editor -->', 'x.md')).toThrow(/x\.md:3: <!-- \/table-editor --> out of place/);
+    expect(() => forRelease('<!-- tikz-editor -->\n<!-- table-editor -->\n<!-- /table-editor -->\n<!-- /tikz-editor -->', 'x.md')).toThrow(/out of place/);
+    expect(() => forRelease('<!-- tikz-editor -->\nopen', 'x.md')).toThrow(/<!-- tikz-editor --> not closed/);
+    // the build's own switches
+    expect(RELEASE_MARKERS).toEqual({ 'table-editor': TABLE_EDITOR, 'tikz-editor': TIKZ_EDITOR });
+  });
+
+  test('the TikZ editor’s chapter is in the help only while the editor is on, and so is every picture of it', async () => {
+    const files = (await readdir(CONTENT_DIR)).filter((f) => /^\d+-tikz-[a-z0-9-]+\.md$/.test(f));
+    expect(files.length).toBe(18);
+    for (const f of files) expect(HELD_BACK_PAGES.includes(f), f).toBe(!TIKZ_EDITOR);
+    const help = await buildHelp();
+    expect(help.sections.some((s) => s.id.startsWith('tikz-'))).toBe(TIKZ_EDITOR);
+    expect(help.screenshots.some((n) => n.startsWith('tikz-') || n === 'picture-window')).toBe(TIKZ_EDITOR);
+    expect(/Edit Picture/.test(help.html)).toBe(TIKZ_EDITOR);
+  });
+
+  test('a link to a page or a heading the help does not have stops the build', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'texforge-help-links-'));
+    try {
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(path.join(dir, '01-one.md'), '# One\n\nSee [the picture window](#tikz-opening).\n');
+      await expect(buildHelp(dir)).rejects.toThrow(/links to nothing: #tikz-opening/);
+      await writeFile(path.join(dir, '01-one.md'), '# One\n\n<!-- tikz-editor -->\nSee [the picture window](#tikz-opening).\n<!-- else -->\nNo window.\n<!-- /tikz-editor -->\n');
+      if (TIKZ_EDITOR) await expect(buildHelp(dir)).rejects.toThrow(/links to nothing/);
+      else expect((await buildHelp(dir)).html).toContain('No window.');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

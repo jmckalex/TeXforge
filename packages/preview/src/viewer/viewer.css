@@ -241,7 +241,19 @@
 
 .tfv-findbar input {
   font: inherit;
-  width: 180px;
+  font-size: 13px;
+  width: 260px;
+  max-width: 40vw;
+  padding: 3px 6px;
+}
+
+/* with a colour theme, the colours of the editor's search field; without one, the system's */
+@container style(--ed-themed: 1) {
+  .tfv-findbar input {
+    color: var(--ed-input-fg);
+    background: var(--ed-input);
+    border: 1px solid var(--ed-input-border);
+  }
 }
 
 .tfv-confirm {

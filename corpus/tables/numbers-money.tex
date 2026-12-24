@@ -1,0 +1,48 @@
+% Numbers in a business report: currency before every number, thousands separators, negative amounts
+% in parentheses, percentages with a minus as \textminus, a total row, and a row of median values.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{booktabs,textcomp}
+\begin{document}
+\section{Revenue by region}
+\begin{tabular}{lrrr}
+\toprule
+Region & 2023 & 2024 & Change \\
+\midrule
+North & \$1,250.00 & \$1,410.50 & 12.8\% \\
+South & \$980.25 & \$905.75 & \textminus 7.6\% \\
+East & \$2,105.00 & \$2,240.00 & 6.4\% \\
+West & \$640.50 & \$702.25 & 9.6\% \\
+\midrule
+Total & \$4,975.75 & \$5,258.50 & \\
+\bottomrule
+\end{tabular}
+
+\section{Profit and loss}
+\begin{tabular}{lr}
+\toprule
+Item & Amount \\
+\midrule
+Sales & 12,400 \\
+Returns & (850) \\
+Costs & (7,320) \\
+Other income & 415 \\
+\midrule
+Net & 4,645 \\
+\bottomrule
+\end{tabular}
+
+\section{Prices in euros}
+\begin{tabular}{lrr}
+\hline
+Product & Price & Discount \\
+\hline
+Lamp & 49.90~EUR & 10\% \\
+Chair & 129.00~EUR & 15\% \\
+Desk & 349.50~EUR & --- \\
+Shelf & 89.95~EUR & 5\% \\
+\hline
+Median & 109.48~EUR & 10\% \\
+\hline
+\end{tabular}
+\end{document}

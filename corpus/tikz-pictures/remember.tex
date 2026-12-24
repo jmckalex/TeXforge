@@ -1,0 +1,48 @@
+% remember picture and overlay, layers (pgfonlayer, backgrounds), fit.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{backgrounds, fit, positioning}
+\pgfdeclarelayer{back}
+\pgfsetlayers{background,back,main}
+\begin{document}
+\section{Remembered}
+Here is a mark \tikz[remember picture] \node (m1) {}; in the text.
+
+\begin{tikzpicture}[remember picture]
+  \node[draw] (r1) at (0,0) {remembered};
+  \node[draw] (r2) at (3,0) {too};
+  \draw[->] (r1) -- (r2);
+\end{tikzpicture}
+
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[->, red] (r2.north) to[bend left] (r1.north);
+\end{tikzpicture}
+
+\section{Layers}
+\begin{tikzpicture}
+  \node[draw, fill=white] (a) at (0,0) {front};
+  \node[draw, fill=white] (b) at (2,1) {also};
+  \begin{pgfonlayer}{back}
+    \fill[yellow!30] (-1,-0.5) rectangle (3,1.5);
+    \draw[gray] (a) -- (b);
+  \end{pgfonlayer}
+\end{tikzpicture}
+
+\section{Background}
+\begin{tikzpicture}[show background rectangle, background rectangle/.style={fill=blue!5}]
+  \node[draw] (x) at (0,0) {x};
+  \node[draw] (y) at (2,0) {y};
+  \begin{scope}[on background layer]
+    \draw[fill=gray!20] (-0.5,-0.5) rectangle (2.5,0.5);
+  \end{scope}
+\end{tikzpicture}
+
+\section{Fit}
+\begin{tikzpicture}[node distance=8mm]
+  \node[draw] (p) {p};
+  \node[draw, right=of p] (q) {q};
+  \node[draw, dashed, inner sep=2mm, fit=(p) (q)] (group) {};
+  \node[above] at (group.north) {group};
+\end{tikzpicture}
+\end{document}

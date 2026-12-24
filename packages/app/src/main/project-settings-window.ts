@@ -41,7 +41,7 @@ import type { EngineMenuChoice } from '../shared/engine-menu.ts';
 import { ADD_FILE_ENGINE, FILE_ENGINE, projectForm, projectSet } from './project-form.ts';
 import { PROJECT_FILE } from './project-settings.ts';
 import { menuEngineOf, refreshRegistryMenu } from './registry-menu.ts';
-import type { UserSettingsStore } from './settings.ts';
+import { assistantConnects, type UserSettingsStore } from './settings.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 import { windowIcon } from './linux-icon.ts';
 
@@ -54,6 +54,8 @@ export interface ProjectSettingsOptions {
   help: HelpWindow;
   /** The menu's own Allow Programs for This Project… (main.ts `trust`): main's question, then the grant. */
   requestTrust: (record: WindowRecord, kind: 'programs') => Promise<boolean>;
+  /** The project's answer about AI assistants (main/assistant/grants.ts): shown, and forgotten (never given) here. */
+  assistant?: { answer(root: string): 'allow' | 'deny' | null; forget(root: string): void; onChange(f: () => void): void };
 }
 
 export class ProjectSettingsManager {
@@ -102,6 +104,12 @@ export class ProjectSettingsManager {
       for (const [id] of this.#wins) {
         const parent = this.#o.windows.all().find((r) => r.id === id);
         if (parent && parent.project !== this.#shown.get(id)) void this.#push(parent);
+      }
+    });
+    options.assistant?.onChange(() => {
+      for (const [id] of this.#wins) {
+        const parent = this.#o.windows.all().find((r) => r.id === id);
+        if (parent) void this.#push(parent);
       }
     });
     options.settings.onChange(() => {
@@ -238,7 +246,7 @@ export class ProjectSettingsManager {
     if (!p) return { model: { sections: [] }, name: '', fileExists: false, mac: process.platform === 'darwin' };
     const [text, documents] = await Promise.all([readWhole(p.root, PROJECT_FILE).catch(() => null), this.#documents(p.root)]);
     const added = [...(this.#added.get(parent.id) ?? [])];
-    const { model, fileProblem } = projectForm({ text, documents, info: p, user: this.#o.settings.get(), added });
+    const { model, fileProblem } = projectForm({ text, documents, info: p, user: this.#o.settings.get(), added, ...(this.#o.assistant ? { assistant: { setting: assistantConnects(this.#o.settings.get()), mcp: this.#o.settings.get().assistant.mcp, answer: this.#o.assistant.answer(p.root) } } : {}) });
     const focus = this.#focus.get(parent.id);
     this.#focus.delete(parent.id);
     return { model, name: p.name, fileExists: text !== null, ...(fileProblem ? { fileProblem } : {}), mac: process.platform === 'darwin', ...(focus ? { focus } : {}), ...(this.#section ? { section: this.#section } : {}) };
@@ -301,6 +309,7 @@ export class ProjectSettingsManager {
     if (!p) return;
     if (id === 'allow-programs' && !p.build.nativePrograms) await this.#o.requestTrust(parent, 'programs');
     else if (id === 'stop-programs' && p.build.nativePrograms === true) await this.#o.windows.stopPrograms(parent);
+    else if (id === 'forget-assistant' && this.#o.assistant && this.#o.assistant.answer(p.root) !== null) this.#o.assistant.forget(p.root);
     else return;
     await this.#push(parent);
   }

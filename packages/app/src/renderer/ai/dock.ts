@@ -1,5 +1,5 @@
 /**
- * The AI side bar's place in the window (docs/24-ai-side-bar.md): made at its first showing, in the
+ * The AI side bar's place in the window (docs/27-ai-side-bar.md): made at its first showing, in the
  * AI panel of the side bars (side-bars.ts, which moves it from place to place and gives it its
  * width); and what it needs of the window (the tools' host, what the model is told, the model in
  * use), made from the few things the shell hands over (shell.ts). A window that never shows it has

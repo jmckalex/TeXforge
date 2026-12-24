@@ -1,0 +1,31 @@
+% pgfplots: data from files beside the paper (a CSV file and a whitespace table), and a table
+% read into a macro. A made-up paper for the TikZ editor's corpus (docs/26-pgfplots.md).
+\documentclass[11pt]{article}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=1.18}
+\pgfplotstableread{growth.dat}\growth
+\begin{document}
+\section{A CSV file}
+\begin{tikzpicture}
+  \begin{axis}[width=7cm, height=5cm, xlabel=Year, x tick label style={/pgf/number format/1000 sep=}]
+    \addplot table[x=year, y=sales, col sep=comma] {data.csv};
+    \addplot table[x=year, y=costs, col sep=comma] {data.csv};
+    \legend{sales, costs}
+  \end{axis}
+\end{tikzpicture}
+
+\section{A whitespace table}
+\begin{tikzpicture}
+  \begin{axis}[width=7cm, height=5cm, xlabel=day, ylabel=height]
+    \addplot+[only marks] table {growth.dat};
+  \end{axis}
+\end{tikzpicture}
+
+\section{A table read into a macro}
+\begin{tikzpicture}
+  \begin{axis}[width=7cm, height=5cm]
+    \addplot table[x=day, y=height] {\growth};
+  \end{axis}
+\end{tikzpicture}
+\end{document}

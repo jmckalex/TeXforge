@@ -7,6 +7,8 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../src/shared/features.ts';
+import { TABLE_COMMANDS } from '../src/shared/commands/table.ts';
 import path from 'node:path';
 
 import { EditorState } from '@codemirror/state';
@@ -15,7 +17,7 @@ import { defaultKeymap, selectParentSyntax } from '@codemirror/commands';
 import { editorExtensions, normalKey, withoutKeys } from '@texforge/editor';
 import { describe, expect, it } from 'vitest';
 
-import { COMMANDS, commandById, refusal, resolveKeys, settingFlag, shortcutTable } from '../src/shared/commands/index.ts';
+import { COMMANDS, commandById, refusal, resolveKeys, settingFlag, shortcutTable, TIKZ_EDITOR_COMMANDS } from '../src/shared/commands/index.ts';
 import { MENU_KEYS_IN_WINDOW } from '../src/shared/commands/project-tools.ts';
 import { TAKEN_KEYS } from '../src/shared/commands/taken.ts';
 import { accelerator, canonical, chordFromEvent, CODEMIRROR_KEYS, display, keyFor, MENU_KEYS, parseKey, RESERVED, releasedKeys, reservedBy, type Platform } from '../src/shared/keys.ts';
@@ -204,6 +206,17 @@ describe('wrapping is one choice (Project → Wrap), and Unwrap Paragraphs is in
   });
 });
 
+describe('a feature held back from the release (shared/features.ts)', () => {
+  it('the TikZ editor: Edit Picture, with its key, and Insert → Picture…, Commutative Diagram… and Plot… only while it is on', () => {
+    for (const id of TIKZ_EDITOR_COMMANDS) expect(commandById(id) !== undefined, id).toBe(TIKZ_EDITOR);
+    for (const platform of PLATFORMS) expect(resolveKeys(undefined, platform).byId.has('edit.picture')).toBe(TIKZ_EDITOR);
+    // the Insert menu's figures, as 0.8.0 had them while it is off
+    const figures = COMMANDS.filter((c) => c.menu?.menu === 'Insert' && c.menu.group === 'figures').map((c) => c.id);
+    expect(figures).toEqual(['insert.figure', 'insert.graphics', ...(TIKZ_EDITOR ? ['insert.picture', 'insert.diagram', 'insert.plot'] : [])]);
+    expect(COMMANDS.some((c) => c.menu?.group === 'picture')).toBe(TIKZ_EDITOR);
+  });
+});
+
 describe('every command can run', () => {
   it('has its function, and no function is without its command', async () => {
     const { EDITOR_COMMANDS } = await import('@texforge/editor');
@@ -214,8 +227,11 @@ describe('every command can run', () => {
       if (c.run === 'insert') expect(c.insert, `${c.id} has a template`).toBeDefined();
       else expect(tables[c.run]![c.id], `${c.id} has its ${c.run} function`).toBeTypeOf('function');
     }
+    // Edit → Table's functions stay while the table editor is held back, without their menu items, and so do
+    // Edit Picture's and Insert → Picture…'s, Commutative Diagram…'s and Plot…'s while the TikZ editor is (shared/features.ts)
+    const heldBack = new Set([...(TABLE_EDITOR ? [] : TABLE_COMMANDS.filter((c) => c.id !== 'edit.tidy-table').map((c) => c.id)), ...(TIKZ_EDITOR ? [] : TIKZ_EDITOR_COMMANDS)]);
     for (const [run, table] of Object.entries(tables)) {
-      for (const id of Object.keys(table)) expect(commandById(id)?.run, `${run} function ${id} has a registry entry with run '${run}'`).toBe(run);
+      for (const id of Object.keys(table).filter((x) => !heldBack.has(x))) expect(commandById(id)?.run, `${run} function ${id} has a registry entry with run '${run}'`).toBe(run);
     }
   });
 

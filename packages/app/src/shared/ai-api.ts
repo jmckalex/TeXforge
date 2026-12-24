@@ -1,5 +1,5 @@
 /**
- * The AI side bar (docs/24-ai-side-bar.md): what a window and main say to each other. The window
+ * The AI side bar (docs/27-ai-side-bar.md): what a window and main say to each other. The window
  * has the text, the cursor and the editor, so it runs the tools; main talks to the model.
  */
 import type { AiEffort } from './ai-effort.ts';
@@ -90,7 +90,7 @@ export interface AiApi {
   openSettings(): void;
   /**
    * The side bar is shown with Claude Code: main has the program name its models' versions, once
-   * for each program and quietly (docs/24 §5). Nothing with a model server.
+   * for each program and quietly (docs/27 §5). Nothing with a model server.
    */
   look(): void;
 }

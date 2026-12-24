@@ -14,6 +14,7 @@
  *   a header row above another.
  */
 
+import { guardFirst } from '@texforge/tables';
 import { tidyTable } from './tidy-table.ts';
 import { columnsOf, isCell, type TableCell, type TableGrid } from './table-read.ts';
 
@@ -164,6 +165,8 @@ export function tableLatex(g: TableGrid, o: TableLatexOptions): TableLatex {
       cells.push(span > 1 ? `\\multicolumn{${span}}{c}{}` : '');
       col += span;
     }
+    // a first cell that `\\\\` or a rule before it would take as its argument (`[`, `*`) is guarded with `{}`
+    if (cells.length) cells[0] = guardFirst(cells[0]!);
     // an empty first cell: the line starts at its `&` (Tidy Table takes a row's indentation from its first line)
     lines.push(`${cells.join(' & ')} \\\\`.trimStart());
     if (o.rules && header > 0 && r < header - 1) {
@@ -187,6 +190,29 @@ export function tableLatex(g: TableGrid, o: TableLatexOptions): TableLatex {
     rows: g.rows.length,
     columns: width,
   };
+}
+
+/**
+ * The grid's cells as LaTeX, slot by slot, for pasting into a table's cells (docs/25 §3.9): text
+ * escaped, numbers as written, bold and italic kept where not every cell has them; a merged
+ * cell's text in its first slot, the slots it covers empty.
+ */
+export function blockOf(g: TableGrid): string[][] {
+  const width = columnsOf(g);
+  const all = g.rows.flatMap((r) => r.filter(isCell).map((s) => s.cell)).filter((c) => c.text !== '');
+  const allBold = all.length > 0 && all.every((c) => c.bold);
+  const allItalic = all.length > 0 && all.every((c) => c.italic);
+  return g.rows.map((row) =>
+    Array.from({ length: width }, (_, col) => {
+      const s = row[col];
+      if (!isCell(s)) return '';
+      let t = escapeLatex(s.cell.text);
+      if (t === '') return '';
+      if (s.cell.italic && !allItalic) t = `\\emph{${t}}`;
+      if (s.cell.bold && !allBold) t = `\\textbf{${t}}`;
+      return t;
+    }),
+  );
 }
 
 /** The lines lined up by Tidy Table (spaces only), as they would be inside a tabular; as they are if it declines. */

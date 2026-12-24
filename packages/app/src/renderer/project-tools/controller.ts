@@ -142,6 +142,7 @@ export class ProjectTools {
       ...(host.lintProblems ? { lintProblems: (file: string, items: Parameters<NonNullable<EditorHost['lintProblems']>>[1]) => host.lintProblems!(file, items) } : {}),
       ...(host.openAt ? { openAt: (file: string, line: number) => host.openAt!(file, line) } : {}),
       ...(host.contextMenu ? { contextMenu: (...a: Parameters<NonNullable<EditorHost['contextMenu']>>) => host.contextMenu!(...a) } : {}),
+      ...(host.pictureMark ? { pictureMark: (id: number) => host.pictureMark!(id) } : {}),
       ...(host.openInstallationFile ? { openInstallationFile: (what: string, line?: number) => host.openInstallationFile!(what, line) } : {}),
     };
   }

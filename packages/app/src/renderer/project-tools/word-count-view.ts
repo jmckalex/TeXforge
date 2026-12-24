@@ -19,6 +19,7 @@ import type { FileRead } from '@texforge/editor';
 
 import type { ProjectInfo, TexforgeApi } from '../../shared/api.ts';
 import type { ReadInputReply } from '../../shared/project-tools-api.ts';
+import { graphicsFileKind } from '../../shared/graphics.ts';
 import { leavesProject, sectionAt, words, type CountResult, type Counts } from '../../shared/word-count.ts';
 import type { ToolsEditor } from './editor-access.ts';
 import type { ToolsClient } from './tools-client.ts';
@@ -174,6 +175,15 @@ export class WordCount {
     if (!editor || !main) {
       this.#result = null;
       this.#show();
+      return;
+    }
+    if (graphicsFileKind(main)) {
+      // a graphics file shown (docs/21): MetaPost or PostScript is not prose, and no count is shown
+      this.#seq++;
+      this.#result = null;
+      this.#selection = null;
+      this.closeTable();
+      this.element.hidden = true;
       return;
     }
     const mine = ++this.#seq;

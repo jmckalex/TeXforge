@@ -127,7 +127,7 @@ export class SyncSplitter {
           forms = 0;
         } else if (startsWith(bytes, p, 'Input:')) {
           const colon = indexOfByte(bytes, 0x3a, p + 6, e);
-          if (colon > 0) this.inputs.push([intAt(bytes, p + 6, colon), this.#input(latin1(bytes, colon + 1, e))]);
+          if (colon > 0) this.inputs.push([intAt(bytes, p + 6, colon), this.#input(inputName(bytes, colon + 1, e))]);
         } else if (startsWith(bytes, p, 'Magnification:')) this.header.mag = intAt(bytes, p + 14, e);
         else if (startsWith(bytes, p, 'Unit:')) this.header.unit = intAt(bytes, p + 5, e);
         else if (startsWith(bytes, p, 'X Offset:')) this.header.xOffset = intAt(bytes, p + 9, e);
@@ -162,7 +162,7 @@ export class SyncSplitter {
       }
       if (startsWith(bytes, p, 'Input:')) {
         const colon = indexOfByte(bytes, 0x3a, p + 6, e);
-        if (colon > 0) this.inputs.push([intAt(bytes, p + 6, colon), this.#input(latin1(bytes, colon + 1, e))]);
+        if (colon > 0) this.inputs.push([intAt(bytes, p + 6, colon), this.#input(inputName(bytes, colon + 1, e))]);
       } else if (forms > 0) {
         // a record of a form shipped inside the page's sheet
       } else if (c === 0x28 /* ( */ || c === 0x5b /* [ */) {
@@ -500,6 +500,27 @@ function latin1(bytes: Uint8Array, from: number, to: number): string {
   let s = '';
   for (let i = from; i < to; i++) s += String.fromCharCode(bytes[i]!);
   return s;
+}
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * An `Input:` line's file name. The engines write the name as they were given it, which is UTF-8:
+ * read as Latin-1, a folder or a file with an accent (`Investigación`, `Capítulo.tex`) came back
+ * as `InvestigaciÃ³n`, matched neither the project's folder nor any file, and click to source and
+ * forward search found nothing. Bytes that are not UTF-8 are read one character each, as before.
+ */
+function inputName(bytes: Uint8Array, from: number, to: number): string {
+  for (let i = from; i < to; i++) {
+    if (bytes[i]! >= 0x80) {
+      try {
+        return utf8.decode(bytes.subarray(from, to));
+      } catch {
+        return latin1(bytes, from, to);
+      }
+    }
+  }
+  return latin1(bytes, from, to);
 }
 
 /** Every page of a complete .synctex file (the ordinary run's), for comparison. */

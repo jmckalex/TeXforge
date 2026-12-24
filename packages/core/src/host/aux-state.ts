@@ -332,6 +332,17 @@ export class AuxState {
   }
 
   /** What restoring a checkpoint with track `t` needs under generation `gen`. */
+  /**
+   * Whether a checkpoint with track `t` is a clean run's under `gen` (a derived session may start
+   * from it, core picture/fork.ts): its memory needs no injection, none was made in its timeline
+   * before it, and its journal's reads of the `.aux` are of the files in `gen`.
+   */
+  clean(t: AuxTrack, gen: Generation): boolean {
+    if (!this.enabled || t.first === null) return true;
+    if (t.entryShift !== 0 || t.clockShift !== 0) return false;
+    return this.need(t, gen).kind === 'none' && sameAux(t.read, gen, t.paths);
+  }
+
   need(t: AuxTrack, gen: Generation): AuxNeed {
     if (!this.enabled || t.first === null) return { kind: 'none' };
     if (!t.closed) return sameAux(t.read, gen, t.paths) ? { kind: 'none' } : { kind: 'no', why: 'inside the reading of the .aux' };

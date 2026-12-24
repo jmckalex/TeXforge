@@ -1,4 +1,4 @@
-// The link between Claude Code and an open window (docs/24-ai-side-bar.md): a private socket that
+// The link between Claude Code and an open window (docs/27-ai-side-bar.md): a private socket that
 // serves TeXforge's five tools (main/ai/live-mcp.ts), and what passes lines to it: on a Mac the
 // real /usr/bin/nc (these tests run on Macs only), elsewhere TeXforge started with --connect
 // (main/mcp-mode.ts). Electron is stood in for: the relay runs in the test.

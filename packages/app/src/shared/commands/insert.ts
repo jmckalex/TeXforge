@@ -165,6 +165,12 @@ export const INSERT_COMMANDS: Command[] = [
     detail: 'A figure with \\includegraphics of a file you choose',
   }),
   win('graphics', 'Graphics…', { ...floats, group: 'figures' }, { toolbar: { group: 'floats', dropdown: true, order: 10 }, detail: '\\includegraphics of a file you choose' }),
+  // the picture editor's new picture (docs/22 §2.4; renderer/picture-links.ts)
+  win('picture', 'Picture…', { ...floats, group: 'figures' }, { detail: 'A new TikZ picture drawn in a picture window; Apply puts it at the cursor, in a figure if you like' }),
+  // a new tikz-cd diagram from a template (docs/24 §5; renderer/diagram-gallery.ts)
+  win('diagram', 'Commutative Diagram…', { ...floats, group: 'figures' }, { detail: 'A new tikz-cd diagram from a template, in a picture window; Apply puts it at the cursor and adds \\usepackage{tikz-cd} if the paper lacks it' }),
+  // a new pgfplots axis from a gallery, or from data pasted from a spreadsheet (docs/26 §6)
+  win('plot', 'Plot…', { ...floats, group: 'figures' }, { detail: 'A new pgfplots plot from a gallery or pasted spreadsheet data, edited in a picture window; Apply adds pgfplots to the preamble if it is missing' }),
   win('table', 'Table…', { ...floats, group: 'tables' }, {
     key: cc('t'),
     toolbar: { group: 'floats', icon: 'table', order: 2 },

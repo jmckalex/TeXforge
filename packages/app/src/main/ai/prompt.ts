@@ -1,5 +1,5 @@
 /**
- * What the model is told (docs/24-ai-side-bar.md): the system prompt, the same for both kinds of
+ * What the model is told (docs/27-ai-side-bar.md): the system prompt, the same for both kinds of
  * model; in front of each message the state of the editor; while its switch is on, the rules of
  * APA 7th; and, for a model that has not heard the conversation, its words so far. Pure.
  */

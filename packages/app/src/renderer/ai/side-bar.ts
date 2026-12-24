@@ -1,5 +1,5 @@
 /**
- * The AI side bar, on the right of the window (docs/24-ai-side-bar.md): the model's button and its
+ * The AI side bar, on the right of the window (docs/27-ai-side-bar.md): the model's button and its
  * menu, New Conversation, the conversation, the APA 7th switch and the input. What it shows and
  * what a key does are decided in conversation.ts; here it is drawn, and clicks and keys are passed
  * on. What a model writes is untrusted: it goes into text nodes only (markdown.ts reads it, and

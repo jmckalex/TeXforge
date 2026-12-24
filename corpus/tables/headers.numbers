@@ -1,0 +1,21 @@
+alignment package for a conversion: siunitx (the document loads siunitx)
+table 1, tabular, line 10: 1 header row
+table 2, tabular, line 19: 1 header row
+  column 2 c: 1 number, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.0}, rows 1 wrapped, 3 changes
+  column 3 c: 1 number, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.0}, rows 1 wrapped, 3 changes
+table 3, tabular, line 28: 1 header row
+  column 3 S: 2 numbers, numeric yes, table-format 2.2
+    manner: 2 decimals at most
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to text: r, rows 1 unwrapped, 3 changes
+    to D: D{.}{.}{2.2}, rows 1 wrapped, 2 changes

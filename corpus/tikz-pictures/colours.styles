@@ -1,0 +1,19 @@
+preamble: colour sets dvipsnames, svgnames; target natural
+  colour ink: definecolor {RGB}{30,60,110} #1e3c6e
+  colour leaf: definecolor {HTML}{3C8D2F} #3c8d2f
+  colour sand: definecolor {cmyk}{0,0.12,0.35,0.05} #f2d499
+  colour slate: definecolor {gray}{0.35} #595959
+  colour dusk: definecolor {hsb}{0.75,0.5,0.6} #734d99
+  colour warm: definecolor {rgb/cmyk}{0.9,0.4,0.1/0,0.55,0.9,0.1} #e6661a
+  colour soft: colorlet ink!20 #d2d8e2
+  colour shade: colorlet ink!60!black #122442
+  colour opposite: colorlet -ink #e1c391
+  colour mixed: colorlet sand!50!leaf #97b064
+  colour myOne: definecolorset {rgb}{0.8,0.2,0.2} #cc3333
+  colour myTwo: definecolorset {rgb}{0.2,0.6,0.8} #3399cc
+picture 1, line 20
+picture 2, line 30
+picture 3, line 40
+picture 4, line 49
+  colour local: definecolor {RGB}{200,120,40} #c87828
+  colour lighter: colorlet local!40 #e9c9a9

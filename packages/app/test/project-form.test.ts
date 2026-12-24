@@ -167,6 +167,18 @@ describe('Project Settings…', () => {
     for (const a of actions) expect(['allow-programs', 'stop-programs']).toContain(a!.id);
   });
 
+  it('shows the project’s answer about AI assistants, which can be forgotten but never given here', () => {
+    const note = (assistant: { setting: boolean; mcp?: boolean; answer: 'allow' | 'deny' | null }) => projectForm({ text: null, documents: DOCS, info, user, assistant }).model.sections.find((s) => s.id === 'permissions')!.notes!.find((n) => n.id === 'assistant')!;
+    expect(note({ setting: true, answer: null })).toMatchObject({ text: 'TeXforge will ask you the first time an assistant connects to this project’s window.' });
+    expect(note({ setting: true, answer: null }).action).toBeUndefined();
+    expect(note({ setting: false, answer: null }).text).toMatch(/your setting is off/);
+    expect(note({ setting: false, mcp: false, answer: null }).text).toBe('Assistants cannot use TeXforge: MCP support is off in your settings.');
+    expect(note({ setting: true, answer: 'allow' })).toMatchObject({ text: 'An AI assistant may connect to this project’s window.', action: { id: 'forget-assistant', label: 'Forget the Answer' } });
+    expect(note({ setting: true, answer: 'deny' })).toMatchObject({ text: expect.stringMatching(/Don’t Allow/), action: { id: 'forget-assistant' } });
+    // without the assistant facts (tests, older callers): no note
+    expect(projectForm({ text: null, documents: DOCS, info, user }).model.sections.find((s) => s.id === 'permissions')!.notes!.map((n) => n.id)).toEqual(['programs', 'outside']);
+  });
+
   it('sets, changes and removes one key, keeping the rest of the file', () => {
     const engine = ok(projectSet(FILE, 'project.engine', 'lualatex', DOCS))!;
     expect(engine).toBe(FILE.replace('main = "thesis.tex"  # the whole thing\n', 'main = "thesis.tex"  # the whole thing\nengine = "lualatex"\n'));

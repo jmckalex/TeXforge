@@ -1,0 +1,41 @@
+alignment package for a conversion: dcolumn (the document loads dcolumn)
+table 1, tabular, line 10: 1 header row
+  column 2 D{.}{.}{2}: 3 numbers, numeric yes, table-format 2.2
+    manner: 2 decimals
+    to text: r, rows 1 unwrapped, 3 changes
+    to S: S[table-format=2.2], rows 1 wrapped, 2 changes
+  column 3 D{.}{.}{2}: 3 numbers, numeric yes, table-format -1.2
+    manner: sign ascii, 2 decimals
+    to text: r, rows 1 unwrapped, 4 changes
+    to S: S[table-format=-1.2], rows 1 wrapped, 2 changes
+table 2, tabular, line 21: 1 header row
+  column 2 D{.}{.}{-1}: 3 numbers, numeric yes, table-format -3.5
+    manner: sign ascii, 5 decimals at most
+    to text: r, rows 1, 5 unwrapped, 6 changes
+    to S: S[table-format=-3.5, group-digits=none], rows 1, 5 wrapped, 3 changes
+table 3, tabular, line 33: 1 header row
+  column 1 l: 3 numbers, numeric no, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1, 5
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic)); row 5 (text outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1, 5 wrapped, 5 changes
+    to D: d{1.0}, rows 1, 5 wrapped, 5 changes
+  column 2 D{.}{\cdot}{3.2}: 4 numbers, numeric yes, table-format 3.2
+    manner: 2 decimals
+    to text: r, rows 1 unwrapped, 3 changes
+    to S: S[table-format=3.2, output-decimal-marker={\cdot}], rows 1 wrapped, 2 changes
+  computed row 5 "Mean": mean of column 2 over rows 2–4
+table 4, tabular, line 46: 1 header row
+  column 2 D{.}{.}{2.3} (as d): 3 numbers, numeric yes, table-format -2.3
+    manner: sign ascii, 3 decimals
+    to text: r, rows 1 unwrapped, 4 changes
+    to S: S[table-format=-2.3], rows 1 wrapped, 2 changes
+  column 3 D{.}{.}{1.2} (as d): 3 numbers, numeric yes, table-format 1.2
+    manner: 2 decimals
+    to text: r, rows 1 unwrapped, 3 changes
+    to S: S[table-format=1.2], rows 1 wrapped, 2 changes
+table 5, tabular, line 57: 1 header row
+  column 2 D{,}{,}{2}: 3 numbers, numeric yes, table-format 4.2
+    manner: decimal comma (,), 2 decimals
+    to text: r, rows 1 unwrapped, 3 changes
+    to S: S[table-format=4.2, output-decimal-marker={,}], rows 1 wrapped, 2 changes

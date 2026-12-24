@@ -1,0 +1,85 @@
+% tikz-cd, the other ways of writing a diagram: the older arrow syntax and its short commands,
+% another cell separator, a diagram read as a macro's argument, text cells, the plain TeX form,
+% a figure, a display that reads its body twice (docs/24 §1.2, §1.7).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\begin{document}
+\section{The older syntax}
+\[
+\begin{tikzcd}
+  A \arrow{d} \arrow{r}[near start]{\phi}[near end]{\psi}
+    & B \arrow[red]{d}{\xi} \\
+  C \arrow[red]{r}[blue]{\eta}
+    & D
+\end{tikzcd}
+\]
+
+\section{The short commands}
+\[
+\begin{tikzcd}
+  A \rar{f} \dar[swap]{g} \drar[dashed]{d} & B \dar{h} \\
+  C \rar[swap]{k} & D \uar[bend right, swap]{u} \lar[bend left]{l}
+\end{tikzcd}
+\]
+
+\section{ar for arrow}
+\[
+\begin{tikzcd}
+  A \ar[r, "f"] \ar[d, "g"'] & B \ar[d, "h"] \\
+  C \ar[r, "k"'] & D
+\end{tikzcd}
+\]
+
+\section{Another separator}
+\[
+\begin{tikzcd}[ampersand replacement=\&]
+  A \oplus B \arrow[r, "{\begin{pmatrix} e & f \\ g & h \end{pmatrix}}"] \arrow[d, "p"']
+    \& C \oplus D \arrow[d, "q"] \\
+  A \arrow[r, "e"'] \& C
+\end{tikzcd}
+\]
+
+\section{Read as a macro's argument}
+\begin{center}
+\fbox{\begin{tikzcd}[ampersand replacement=\&]
+  A \arrow[r, "f"] \arrow[d, "g"'] \& B \arrow[d, "h"] \\
+  C \arrow[r, "k"'] \& D
+\end{tikzcd}}
+\end{center}
+
+\section{Cells of text}
+\[
+\begin{tikzcd}[math mode=false, column sep=large]
+  source \arrow[r, "parse"] \arrow[d, "run"'] & tree \arrow[d, "match"] \\
+  capture \arrow[r, "read"'] & picture
+\end{tikzcd}
+\]
+
+\section{The plain form}
+\[
+\tikzcd
+  A \arrow[r, "f"] & B \arrow[r, "g"] & C
+\endtikzcd
+\]
+
+\section{In a figure}
+\begin{figure}[ht]
+\centering
+\begin{tikzcd}
+  P \arrow[r, "a"] \arrow[d, "b"'] & Q \arrow[d, "c"] \\
+  R \arrow[r, "d"'] & S
+\end{tikzcd}
+\caption{A square that commutes.}\label{fig:square}
+\end{figure}
+
+\section{In a display that reads its body twice}
+\begin{gather*}
+\begin{tikzcd}[ampersand replacement=\&]
+  A \arrow[r, "f"] \& B \arrow[r, "g"] \& C
+\end{tikzcd}
+\\
+g \circ f = 0
+\end{gather*}
+\end{document}

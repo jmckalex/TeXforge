@@ -1,0 +1,57 @@
+% Numbers in a science paper: measurements with uncertainties (compact and with \pm), exponents
+% written as e-notation and as \times 10^{n}, units in every cell and in the header, a minus as
+% $-$, a mean row, and an S column with table-format. A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{siunitx,booktabs}
+\begin{document}
+\section{Lengths of the samples}
+\begin{tabular}{lrr}
+\toprule
+Sample & Length & Width \\
+\midrule
+A1 & 12.4\,cm & 3.25\,cm \\
+A2 & 9.8\,cm  & 2.50\,cm \\
+B1 & 15.1\,cm & 4.00\,cm \\
+B2 & 11.7\,cm & 3.75\,cm \\
+\midrule
+Mean & 12.3\,cm & 3.38\,cm \\
+\bottomrule
+\end{tabular}
+
+\section{Measured constants}
+\begin{tabular}{lcc}
+\toprule
+Run & Rate / \unit{\per\second} & Offset \\
+\midrule
+1 & 1.23(4)   & $-$0.052 \\
+2 & 1.198(12) & 0.017 \\
+3 & 1.25(3)   & $-$0.104 \\
+4 & 1.21(5)   & 0.000 \\
+\bottomrule
+\end{tabular}
+
+\section{Concentrations}
+\begin{tabular}{lll}
+\toprule
+Compound & Concentration (mol/L) & Error \\
+\midrule
+Alpha & 1.2e-3 & 1.5 $\pm$ 0.2 \\
+Beta & 3.45e-4 & 2.25 $\pm$ 0.15 \\
+Gamma & $2.1 \times 10^{-2}$ & 0.8 $\pm$ 0.1 \\
+Delta & -- & n/a \\
+\bottomrule
+\end{tabular}
+
+\section{Temperatures, aligned}
+\begin{tabular}{l S[table-format=-2.1] S[table-format=3.0]}
+\toprule
+{Site} & {Mean / \unit{\degreeCelsius}} & {Days} \\
+\midrule
+North & -12.5 & 182 \\
+Coast & 8.0 & 365 \\
+Desert & 31.4 & 90 \\
+\midrule
+{Total} & {--} & 637 \\
+\bottomrule
+\end{tabular}
+\end{document}

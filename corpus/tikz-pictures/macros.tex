@@ -1,0 +1,53 @@
+% The author's own macros: a macro that draws, a macro in a path, a macro as a number, \def in
+% the picture, \pgfmathsetmacro, and a picture inside a macro's definition.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\newcommand{\tick}[2]{\draw (#1,-0.1) -- (#1,0.1) node[above] {#2};}
+\newcommand{\step}{-- ++(1,0) -- ++(0,0.5)}
+\newcommand{\unit}{1.5}
+\newcommand{\boxed}[1]{\begin{tikzpicture}\node[draw] {#1};\end{tikzpicture}}
+\begin{document}
+\section{A macro that draws}
+\begin{tikzpicture}
+  \draw[->] (0,0) -- (5,0);
+  \tick{1}{$a$}
+  \tick{3}{$b$}
+  \draw (0,1) -- (5,1);
+\end{tikzpicture}
+
+\section{A macro in a path}
+\begin{tikzpicture}
+  \draw (0,0) \step \step \step;
+  \draw[red] (0,-1) -- (3,-1);
+\end{tikzpicture}
+
+\section{A macro as a number}
+\begin{tikzpicture}
+  \draw (0,0) rectangle (\unit,\unit);
+  \draw (2,0) -- (2+\unit,0);
+  \draw (5,0) circle (\unit);
+\end{tikzpicture}
+
+\section{Definitions in the picture}
+\begin{tikzpicture}
+  \def\r{0.8}
+  \pgfmathsetmacro{\h}{sqrt(3)/2}
+  \draw (0,0) circle (\r);
+  \draw (2,0) -- (3,0) -- (2.5,\h) -- cycle;
+  \draw (4,0) -- (5,0);
+\end{tikzpicture}
+
+\section{A picture in a macro}
+The macro \verb|\boxed| holds a picture: \boxed{inside}, and here it is again: \boxed{twice}.
+
+\section{Mixed}
+\begin{tikzpicture}
+  \newcommand{\mydot}[1]{\fill (#1) circle (1.5pt);}
+  \coordinate (a) at (0,0);
+  \coordinate (b) at (2,1);
+  \mydot{a}
+  \mydot{b}
+  \draw (a) -- (b);
+\end{tikzpicture}
+\end{document}

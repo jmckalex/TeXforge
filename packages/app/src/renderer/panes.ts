@@ -13,7 +13,7 @@
  */
 
 import type { Definition, Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
-import type { PagesShown, PeekAnswer, PeekRequest, ProgressView } from '@texforge/preview/pane';
+import type { PagesShown, PeekAnswer, PeekRequest, ProgressView, SourcePoint } from '@texforge/preview/pane';
 import type { Found, PageText } from '@texforge/editor';
 import type { EditorMenuTarget, FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
@@ -71,11 +71,16 @@ export interface EditorHost {
   /** Open a project file at a 1-based line (a "cited here" mark's place in a `.bib` file). */
   openAt?(file: FileId, line: number): void;
   /**
-   * A right click in the editor on a package or class name, a label or a citation key (editor
-   * context-menu.ts): main's menu (main/editor-menu.ts), then what was chosen. `place` puts the
-   * cursor on the clicked key first; false if the text changed meanwhile.
+   * A right click in the editor on a package or class name, a label or a citation key, or in a
+   * TikZ picture (editor context-menu.ts): main's menu (main/editor-menu.ts), then what was
+   * chosen. `place` puts the cursor on the clicked key (or in the picture) first; false if the
+   * text changed meanwhile.
    */
   contextMenu?(target: EditorMenuTarget & { from: number; to: number }, place: () => boolean): void;
+  /** A click on an open picture's gutter mark (editor picture-link.ts): its window brought forward. */
+  pictureMark?(id: number): void;
+  /** A click on an open table's gutter mark (editor table-link.ts): its window brought forward. */
+  tableMark?(id: number): void;
   /**
    * Open a file of the TeX installation in a read-only tab, at a 1-based line: a file name as
    * kpsewhich takes it (`amsmath.sty`) or its path in its tree (shell.ts `openInstallationFile`).
@@ -251,6 +256,8 @@ export interface EditorPane {
   busyWith?(file: FileId): 'composing' | 'command' | null;
   /** Undo or redo in the file on screen, as with the keyboard in the editor. */
   undoOrRedo?(step: 'undo' | 'redo'): boolean;
+  /** A read-only tab's text (for File → Save As…'s copy), or null if no tab has `key`. */
+  readOnlyText?(key: string): string | null;
 }
 
 export type EditorPaneFactory = (host: EditorHost) => EditorPane;
@@ -276,6 +283,8 @@ export interface PreviewHost {
   mapLine?(file: FileId, line: number, from: Version | undefined, to: Version | undefined): number;
   /** Whether a page is on screen yet, each time that changes (preview-progress.ts). */
   pagesShown?(state: PagesShown): void;
+  /** A right click on a page (preview controller `placeUnder`): true if a menu is shown for it (Edit Picture). */
+  contextMenu?(point: SourcePoint): boolean;
 }
 
 export type PreviewCommand = 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit-width' | 'zoom-fit-page' | 'find' | 'toggle-follow' | 'go-back' | 'go-forward';
@@ -293,6 +302,8 @@ export interface PreviewPane {
   goToPage(index: number): void;
   /** Find `text` on a page and ask the session for its source; false if it is not there. */
   locate(index: number, text: string): Promise<boolean>;
+  /** Whether a double click on a page goes to its source, as ⌘-click does (a graphics file's drawing). */
+  setDoubleClickToSource?(on: boolean): void;
   /** The top of each heading on its page (display points), found by its text; null where not found. */
   headingTops(entries: ReadonlyArray<{ page: number; titles: readonly string[] }>): Promise<Array<number | null>>;
   /** The top of a forward-search hit in display points. */

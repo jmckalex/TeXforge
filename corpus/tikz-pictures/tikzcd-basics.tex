@@ -1,0 +1,83 @@
+% tikz-cd, the common diagrams: squares, triangles, exact sequences, a pullback, every direction
+% letter, a diagram in a line of text and in a numbered equation (docs/24 §1).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\begin{document}
+\section{A square}
+\[
+\begin{tikzcd}
+  A \arrow[r, "f"] \arrow[d, "g"'] & B \arrow[d, "h"] \\
+  C \arrow[r, "k"'] & D
+\end{tikzcd}
+\]
+
+\section{A triangle}
+\[
+\begin{tikzcd}[column sep=small]
+  & A \arrow[dl, "p"'] \arrow[dr, "q"] & \\
+  B \arrow[rr, "r"'] & & C
+\end{tikzcd}
+\]
+
+\section{A short exact sequence}
+\[
+\begin{tikzcd}
+  0 \arrow[r] & N \arrow[r, "i"] & M \arrow[r, "\pi"] & M/N \arrow[r] & 0
+\end{tikzcd}
+\]
+
+\section{A pullback}
+\[
+\begin{tikzcd}
+  W \arrow[drr, bend left, "a"] \arrow[ddr, bend right, "b"'] \arrow[dr, dashed, "{\langle a, b\rangle}" description] \\
+  & P \arrow[r, "\pi_1"] \arrow[d, "\pi_2"'] \arrow[dr, phantom, "\lrcorner", very near start] & X \arrow[d, "f"] \\
+  & Y \arrow[r, "g"'] & Z
+\end{tikzcd}
+\]
+
+\section{A map of exact sequences}
+\[
+\begin{tikzcd}
+  0 \arrow[r] & A' \arrow[r, "i'"] \arrow[d, "\alpha"] & B' \arrow[r, "p'"] \arrow[d, "\beta"] & C' \arrow[r] \arrow[d, "\gamma"] & 0 \\
+  0 \arrow[r] & A  \arrow[r, "i"']                    & B  \arrow[r, "p"']                   & C  \arrow[r]                     & 0
+\end{tikzcd}
+\]
+
+\section{The eight neighbours}
+\[
+\begin{tikzcd}
+  a & b & c \\
+  d & e \arrow[u] \arrow[ur] \arrow[r] \arrow[dr] \arrow[d] \arrow[dl] \arrow[l] \arrow[ul] & f \\
+  g & h & i
+\end{tikzcd}
+\]
+
+\section{Longer directions}
+\[
+\begin{tikzcd}
+  a \arrow[rr] \arrow[dd] \arrow[rrd] \arrow[ddr] \arrow[rd] & b & c \arrow[ll, bend right] \\
+  d & e & f \arrow[lu, dashed] \\
+  g \arrow[urr] \arrow[uu, bend left] & h \arrow[ru] & i \arrow[uul] \arrow[ull, phantom]
+\end{tikzcd}
+\]
+
+\section{In a line of text}
+The map \begin{tikzcd}[cramped, sep=small] A \arrow[r, "f"] & B \end{tikzcd} is the one meant, and
+\begin{tikzcd} X \arrow[r] & Y \end{tikzcd} is not cramped.
+
+\section{A numbered equation}
+\begin{equation}\label{eq:factor}
+\begin{tikzcd}
+  X \arrow[r, "e"] \arrow[rr, bend right, "f"'] & I \arrow[r, "m"] & Y
+\end{tikzcd}
+\end{equation}
+
+\section{A long row}
+\[
+\begin{tikzcd}[column sep=small]
+  \cdots \arrow[r] & H_n(A) \arrow[r] & H_n(X) \arrow[r] & H_n(X, A) \arrow[r, "\partial"] & H_{n-1}(A) \arrow[r] & \cdots
+\end{tikzcd}
+\]
+\end{document}

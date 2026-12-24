@@ -1,6 +1,6 @@
 // The MCP server's protocol layer (docs/23-mcp.md §2): JSON-RPC framing, the two eras, strict
 // validation of requests and tool arguments, cancellation. No session, no project.
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { classify, LineReader, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, UNSUPPORTED_PROTOCOL_VERSION } from '../src/mcp/jsonrpc.ts';
 import { McpServer, type ToolDef } from '../src/mcp/server.ts';
@@ -12,7 +12,7 @@ import { openRequestOf } from '../src/main/open-request.ts';
 
 const MODERN = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
 
-function harness(extra: ToolDef[] = []) {
+function harness(extra: ToolDef[] = [], refusal?: () => string | null) {
   const out: Array<Record<string, unknown>> = [];
   const echo: ToolDef = {
     name: 'echo',
@@ -24,7 +24,7 @@ function harness(extra: ToolDef[] = []) {
       return { content: [{ type: 'text', text: String(args.word) }] };
     },
   };
-  const server = new McpServer({ info: { name: 'texforge', title: 'TeXforge', version: 't' }, instructions: 'hi', tools: [echo, ...extra], write: (l) => out.push(JSON.parse(l) as Record<string, unknown>), log: () => undefined });
+  const server = new McpServer({ info: { name: 'texforge', title: 'TeXforge', version: 't' }, instructions: 'hi', tools: [echo, ...extra], write: (l) => out.push(JSON.parse(l) as Record<string, unknown>), log: () => undefined, ...(refusal ? { refusal } : {}) });
   const send = async (m: unknown): Promise<void> => {
     server.receive(typeof m === 'string' ? m : JSON.stringify(m));
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
@@ -63,6 +63,35 @@ describe('JSON-RPC framing', () => {
     expect(lines).toEqual(['abc', 'def', 'ok', 'é']);
     expect(oversize).toBe(1);
   });
+
+  test('LineReader: a long line in many chunks is copied in linear time, and a chunk reused after it does not change it', () => {
+    const real = Buffer.concat;
+    let copied = 0;
+    const spy = vi.spyOn(Buffer, 'concat').mockImplementation(((list: readonly Uint8Array[], n?: number) => {
+      const b = real(list, n);
+      copied += b.length;
+      return b;
+    }) as typeof Buffer.concat);
+    const lines: string[] = [];
+    try {
+      const r = new LineReader((l) => lines.push(l), () => undefined, 8 << 20);
+      const chunk = Buffer.alloc(8192, 0x61);
+      for (let i = 0; i < 512; i++) {
+        r.push(chunk);
+        // the stream may hand over the same buffer again with other bytes in it
+        if (i === 0) chunk.fill(0x61);
+      }
+      chunk.fill(0x62);
+      r.push(Buffer.from('\n'));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.length).toBe(512 * 8192);
+    expect(/^a+$/.test(lines[0]!)).toBe(true);
+    // each byte of the 4 MiB line copied into a whole line once (no growing copy per chunk)
+    expect(copied).toBeLessThanOrEqual(2 * 512 * 8192);
+  });
 });
 
 describe('schemas', () => {
@@ -88,14 +117,14 @@ describe('schemas', () => {
 
   test('every tool’s schema uses only what the validator knows, and bounds every string', () => {
     const tools = makeTools({} as Workspace, { appCommand: null, chktex: { dir: null, workerFile: null } });
-    expect(tools.map((t) => t.name)).toEqual(['project_info', 'list_files', 'read_file', 'typeset', 'diagnostics', 'page_image', 'source_to_page', 'page_to_source', 'outline', 'labels', 'citations', 'render_snippet', 'package_docs', 'list_tabs', 'open_in_app']);
+    expect(tools.map((t) => t.name)).toEqual(['project_info', 'list_files', 'read_file', 'typeset', 'diagnostics', 'page_image', 'source_to_page', 'page_to_source', 'outline', 'labels', 'citations', 'render_snippet', 'package_docs', 'list_tabs', 'open_in_app', 'editor_state', 'read_buffer', 'edit_buffer', 'insert_at_cursor', 'replace_selection']);
     for (const t of tools) {
       expect(checkSchema(t.inputSchema), t.name).toEqual([]);
       expect(t.name).toMatch(/^[a-z_]{1,64}$/);
       expect(t.annotations.destructiveHint).toBe(false);
     }
-    // only open_in_app does anything beyond reading
-    expect(tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual(['open_in_app']);
+    // beyond reading: open_in_app, and the edits of an open window's buffers (stage B), none of them destructive
+    expect(tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual(['open_in_app', 'edit_buffer', 'insert_at_cursor', 'replace_selection']);
   });
 });
 
@@ -145,6 +174,26 @@ describe('the handshake era (2025-11-25 and before)', () => {
     expect(byId.get(8)).toMatchObject({ error: { code: INVALID_PARAMS } });
     expect(byId.get(9)).toMatchObject({ error: { code: INVALID_PARAMS } });
     expect(byId.get(10)).toMatchObject({ error: { code: METHOD_NOT_FOUND } });
+  });
+
+  test('MCP support turned off: no tools listed, every call refused with the reason (an unknown tool too); on again, served', async () => {
+    let off: string | null = 'MCP support is turned off.';
+    const h = harness([], () => off);
+    await h.send(init);
+    await h.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    await h.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'echo', arguments: { word: 'hi' } } });
+    await h.send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'nope', arguments: {} } });
+    await h.send({ jsonrpc: '2.0', id: 5, method: 'ping' });
+    off = null;
+    await h.send({ jsonrpc: '2.0', id: 6, method: 'tools/list' });
+    await h.send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'echo', arguments: { word: 'hi' } } });
+    const byId = new Map(h.out.map((m) => [m.id, m]));
+    expect(byId.get(1)).toMatchObject({ result: { serverInfo: { name: 'texforge' } } });
+    expect(byId.get(2)).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: [] } });
+    for (const id of [3, 4]) expect(byId.get(id)).toMatchObject({ result: { isError: true, content: [{ type: 'text', text: 'MCP support is turned off.' }] } });
+    expect(byId.get(5)).toMatchObject({ result: {} });
+    expect((byId.get(6) as { result: { tools: unknown[] } }).result.tools).toHaveLength(1);
+    expect(byId.get(7)).toMatchObject({ result: { content: [{ type: 'text', text: 'hi' }] } });
   });
 
   test('a line too long is answered without an id; the next one is served', async () => {

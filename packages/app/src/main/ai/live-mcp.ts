@@ -1,5 +1,5 @@
 /**
- * The socket that TeXforge's five tools are offered on to Claude Code (docs/24-ai-side-bar.md), and
+ * The socket that TeXforge's five tools are offered on to Claude Code (docs/27-ai-side-bar.md), and
  * what Claude Code starts to reach it (linkToWindow). It is a Unix socket in a new folder that only
  * the user can read. It takes one connection and then stops listening; on that connection runs
  * TeXforge's own MCP server (mcp/server.ts) with the tools of shared/ai-tools.ts. The folder is

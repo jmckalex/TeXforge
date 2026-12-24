@@ -1,0 +1,33 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tblr, line 13: 1 header row
+  column 3 r: 2 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+    to D: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+table 2, tblr, line 25: 0 header rows
+  column 3 r: 3 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    to S: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+    to D: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+table 3, tblr, line 32: 0 header rows
+table 4, tblr, line 38: 0 header rows
+  column 3 Q: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    to S: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+    to D: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+table 5, tblr, line 43: 1 header row
+table 6, tblr, line 53: 1 header row
+  column 1 l: 1 number, numeric yes, table-format 4.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+    to D: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+  column 2 r: 1 number, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+    to D: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)

@@ -1,0 +1,37 @@
+% Clipping: \clip first in a scope (a rectangle, an ellipse, a circle), a path with clip among its
+% options, and a clip for the whole picture. A made-up paper for the TikZ editor's corpus (stage 6).
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\begin{document}
+\section{A clipped scope}
+\begin{tikzpicture}
+  \draw (0,0) rectangle (4,2);
+  \begin{scope}
+    \clip (0.5,0.5) rectangle (3.5,1.5);
+    \draw[step=0.25, gray] (0,0) grid (4,2);
+    \fill[blue!20] (2,1) circle (1);
+  \end{scope}
+\end{tikzpicture}
+
+\section{Ellipses and circles}
+\begin{tikzpicture}
+  \begin{scope}[shift={(1,0)}]
+    \clip (1,0) ellipse [x radius=1, y radius=0.5];
+    \fill[red!30] (0,-1) rectangle (2,1);
+  \end{scope}
+  \begin{scope}[xshift=4cm]
+    \clip (0,0) circle [radius=0.75];
+    \draw (-1,-1) -- (1,1);
+    \draw (-1,1) -- (1,-1);
+  \end{scope}
+  \draw[clip] (7,0) circle (0.6);
+  \fill[green!30] (6,-1) rectangle (8,0);
+\end{tikzpicture}
+
+\section{The whole picture}
+\begin{tikzpicture}
+  \clip (-0.5,-0.5) rectangle (2.5,1);
+  \draw (0,0) -- (3,3);
+  \draw (0,0) circle (1.2);
+\end{tikzpicture}
+\end{document}

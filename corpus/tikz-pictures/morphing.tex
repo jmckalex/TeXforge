@@ -1,0 +1,21 @@
+% Decorations as the style panel writes them: random steps, bumps, coil, a mirrored brace raised
+% off its path. A made-up paper for the TikZ editor's corpus (stage 6).
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathmorphing, decorations.pathreplacing}
+\begin{document}
+\section{Morphing}
+\begin{tikzpicture}
+  \draw[decorate, decoration={random steps, amplitude=1pt, segment length=3pt}] (0,0) -- (4,0);
+  \draw[decorate, decoration={bumps, amplitude=2pt}] (0,-1) -- (4,-1);
+  \draw[thick, decorate, decoration={coil, amplitude=3pt, segment length=4pt}] (0,-2) -- (4,-2);
+  \draw[decorate, decoration={zigzag, amplitude=2pt, segment length=4pt}] (0,-3) -- (1,-3) -- (1,-4);
+\end{tikzpicture}
+
+\section{Braces}
+\begin{tikzpicture}
+  \draw (0,0) rectangle (4,1);
+  \draw[decorate, decoration={brace, amplitude=5pt, mirror, raise=2pt}] (0,0) -- (4,0) node[midway, below=8pt] {width};
+  \draw[decorate, decoration={brace, amplitude=4pt}] (0,0) -- (0,1);
+\end{tikzpicture}
+\end{document}

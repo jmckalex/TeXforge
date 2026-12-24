@@ -1,0 +1,30 @@
+table 1, tblr, line 13 (in table): 3 rows × 3 columns, 9 cells: 9 editable
+  float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", indent "    "
+      18 editable Name & Kind & Count \\
+      19 editable Alder & tree & 12 \\
+      20 editable Bramble & shrub & 30 \\
+table 2, tblr, line 25: 3 rows × 3 columns, 9 cells: 9 editable
+  manner: a row per line, sep " & "
+      26 editable \SetCell[c=2]{c} Both columns & & 3 \\
+      27 editable \SetCell[r=2]{} Down & a & 1 \\
+      28 editable & b & 2 \\
+table 3, tblr, line 32: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      33 editable Across & & x \\
+      34 editable p & q & r \\
+table 4, tblr, line 38: 1 row × 3 columns, 3 cells: 3 editable
+  manner: a row per line, sep " & "
+      39 editable A wide column that takes two shares of the line & One share 
+table 5, tblr, line 43: 2 rows × 2 columns, 4 cells: 4 editable
+  rules: bottomrule, cmidrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      45 editable Head & Head \\
+      48 editable a & b \\
+table 6, tblr, line 53: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      54 editable Year & Total \\
+      55 editable 2024 & 17 \\
+
+6 tables (0 as blocks); 13 rows, 35 cells: 35 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: bottomrule, cmidrule, midrule, toprule

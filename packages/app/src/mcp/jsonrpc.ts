@@ -114,7 +114,9 @@ export class LineReader {
           this.#size = 0;
           this.#onOversize();
         } else if (piece.length > 0) {
-          this.#parts.push(piece);
+          // a piece that ends a line is used before this returns; one kept for the next chunk is
+          // copied (the stream may reuse its buffers), once: never the whole line again
+          this.#parts.push(nl < 0 ? Buffer.from(piece) : piece);
           this.#size += piece.length;
         }
       }
@@ -125,8 +127,6 @@ export class LineReader {
       this.#size = 0;
       start = nl + 1;
     }
-    // keep copies: the stream may reuse its buffers
-    if (this.#parts.length > 0) this.#parts = [Buffer.concat(this.#parts)];
   }
 
   /** The stream ended: a last line without a newline still counts. */

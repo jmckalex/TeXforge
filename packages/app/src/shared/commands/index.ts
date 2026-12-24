@@ -19,16 +19,30 @@ import { PROJECT_COMMANDS } from './project.ts';
 import { PROJECT_TOOLS_COMMANDS } from './project-tools.ts';
 import { RENAME_COMMANDS } from './rename.ts';
 import { SCRIPTS_COMMANDS } from './scripts.ts';
+import { TABLE_COMMANDS } from './table.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../features.ts';
 import { TYPESET_COMMANDS } from './typeset.ts';
 import type { Command } from './types.ts';
 
 export type { Command, InsertSpec, MenuName, MenuPlace, Run, ToolbarGroup, ToolbarPlace } from './types.ts';
 
+/**
+ * The TikZ picture editor's ways in through the registry (edit.ts, insert.ts): Edit → Edit Picture
+ * and Insert → Picture…, Commutative Diagram… and Plot…. Left out of `COMMANDS` while the editor is
+ * held back (shared/features.ts), so no menu item, key or palette entry runs them; their window
+ * functions stay (renderer/commands/handlers.ts).
+ */
+export const TIKZ_EDITOR_COMMANDS: ReadonlySet<string> = new Set(['edit.picture', 'insert.picture', 'insert.diagram', 'insert.plot']);
+const released = (c: Command): boolean => TIKZ_EDITOR || !TIKZ_EDITOR_COMMANDS.has(c.id);
+
 /** Every command, in the order menus and the palette list them. Add your area's array here. */
 export const COMMANDS: readonly Command[] = [
-  ...INSERT_COMMANDS,
+  // Insert → Figures and Tables → Picture…, Commutative Diagram… and Plot… while the TikZ editor is on
+  ...INSERT_COMMANDS.filter(released),
   ...APP_COMMANDS,
   ...ASSIST_COMMANDS,
+  // Edit → Table, after Edit → Spelling, while the table editor is on (shared/features.ts)
+  ...(TABLE_EDITOR ? TABLE_COMMANDS : []),
   // folding in a .bib file: View, after the typewriter's section
   ...BIB_FILE_COMMANDS,
   // Insert → References, after Cite from Bibliography…
@@ -36,8 +50,8 @@ export const COMMANDS: readonly Command[] = [
   ...PROJECT_TOOLS_COMMANDS,
   // after Find in Project in the Edit menu
   ...RENAME_COMMANDS,
-  // after Find in Project: Go to Line… stands beside it in the Edit menu
-  ...EDIT_COMMANDS,
+  // after Find in Project: Go to Line… stands beside it in the Edit menu (Edit Picture while the TikZ editor is on)
+  ...EDIT_COMMANDS.filter(released),
   // Typeset → Engine, a submenu before the log's items
   ...TYPESET_COMMANDS,
   // the bibliography for a submission, before Project Settings…

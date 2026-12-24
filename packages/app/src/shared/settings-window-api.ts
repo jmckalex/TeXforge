@@ -22,7 +22,7 @@ export type HelpPiece = { t: 'text'; text: string } | { t: 'code'; text: string 
  * menu item runs it. Allow Programs… asks the user in main's own question (programs.ts); only
  * that answer grants anything. Stop Allowing Programs only takes a permission back.
  */
-export const PROJECT_ACTIONS = ['allow-programs', 'stop-programs'] as const;
+export const PROJECT_ACTIONS = ['allow-programs', 'stop-programs', 'forget-assistant'] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 /** The Settings window's buttons: Saved Typesetting's Clear (the core removes every saved session). */
 export const SETTINGS_ACTIONS = ['clear-saved-typesetting'] as const;
@@ -127,7 +127,7 @@ export type ThemeSearchResult = { ok: true; found: ThemeFound[] } | { ok: false;
 /** What came of installing, using or removing a theme; `message` says it, when there is something to say. */
 export type ThemeResult = { ok: true; message?: string } | { ok: false; message: string };
 
-// ---------------------------------------------------------------- the AI Side Bar part (docs/24-ai-side-bar.md)
+// ---------------------------------------------------------------- the AI Side Bar part (docs/27-ai-side-bar.md)
 
 /** The Settings window's part for the AI side bar, after Themes. */
 export const AI_SECTION = 'ai';

@@ -208,7 +208,7 @@ export const FIXED_KEYS: readonly { key: string; command: string; what: string }
  */
 export const MENU_KEYS: readonly Reserved[] = ([
   ['Mod-n', 'File → New File…'], ['Mod-Shift-n', 'File → New Window'], ['Mod-o', 'File → Open Folder…'], ['Mod-Shift-o', 'File → Open File…'], ['Mod-s', 'File → Save', 'save'],
-  ['Mod-Alt-s', 'File → Save All', 'save-all'], ['Mod-Alt-e', 'File → Export PDF…', 'export-pdf'], ['Mod-Shift-w', 'File → Close Window'],
+  ['Mod-Shift-s', 'File → Save As…', 'save-as'], ['Mod-Alt-s', 'File → Save All', 'save-all'], ['Mod-Alt-e', 'File → Export PDF…', 'export-pdf'], ['Mod-Shift-w', 'File → Close Window'],
   ['Mod-f', 'Edit → Find in Source…', 'find-editor'], ['Mod-Alt-f', 'Edit → Find in Preview…', 'find-preview'],
   ['Alt-q', 'Edit → Rewrap Paragraph', 'rewrap-paragraph'], ['Shift-Alt-q', 'Edit → Rewrap File', 'rewrap-file'],
   ['Mod-z', 'Edit → Undo'], ['Mod-Shift-z', 'Edit → Redo'], ['Mod-x', 'Edit → Cut'], ['Mod-c', 'Edit → Copy'], ['Mod-v', 'Edit → Paste'],

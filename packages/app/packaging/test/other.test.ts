@@ -14,12 +14,13 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 
-import { binaryArch, peCertificateSize } from '../check-other.ts';
+import { binaryArch, checkMcpLauncher, peCertificateSize } from '../check-other.ts';
 import { FUSES, electronFuses } from '../config.ts';
 import { APP_ID, PRODUCT_NAME, buildResourcesDir, repoRoot, stagedResourcesDir } from '../identity.ts';
 import { ICO_SIZES, decodePng, dibOf, icoOf } from '../make-icon.ts';
 import { APPIMAGE_TOOLSET, DESKTOP_NAME, LINUX_EXECUTABLE, OTHER_ARCHS, artifactNames, checkTarget, nsisPayload, nsisSevenZipFilter, otherBuilderConfig, removeDefaultAppOther, textFor, unpackedDir } from '../other.ts';
 import { parseOtherArgs } from '../package-other.ts';
+import { MCP_LAUNCHER, MCP_LAUNCHER_WIN, mcpLauncherSource } from '../resources.ts';
 
 type Config = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -235,6 +236,31 @@ describe('check-other.ts readers', () => {
       pe.writeUInt32LE(4096, 0x80 + 24 + 112 + 4 * 8 + 4);
       writeFileSync(path.join(dir, 'pe'), pe);
       assert.equal(peCertificateSize(path.join(dir, 'pe')), 4096);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the MCP server's launcher on Windows", () => {
+  test('a batch file: TeXforge.exe beside resources, TEXFORGE_MCP=1, RunAsNode cleared, the arguments passed on, CRLF', () => {
+    const text = readFileSync(mcpLauncherSource(MCP_LAUNCHER_WIN), 'latin1');
+    assert.match(text, /^@echo off\r\n/);
+    assert.ok(!/[^\r]\n/.test(text), 'every line ends in CRLF');
+    assert.ok(text.includes('\r\nset "ELECTRON_RUN_AS_NODE="\r\n'));
+    assert.ok(text.includes('\r\nset "TEXFORGE_MCP=1"\r\n'));
+    assert.ok(text.includes(`\r\n"%~dp0..\\..\\${PRODUCT_NAME}.exe" %*\r\n`));
+    assert.ok(!/RUN_AS_NODE=1|--inspect|--remote-debugging/i.test(text), 'nothing loosened');
+  });
+  test('check-other finds it in a made-up Windows folder, and refuses the shell script there', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tf-launcher-'));
+    try {
+      const bin = path.join(dir, 'resources', 'bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, MCP_LAUNCHER_WIN), readFileSync(mcpLauncherSource(MCP_LAUNCHER_WIN)));
+      assert.equal(checkMcpLauncher(dir, 'win'), true);
+      writeFileSync(path.join(bin, MCP_LAUNCHER), readFileSync(mcpLauncherSource(MCP_LAUNCHER)));
+      assert.equal(checkMcpLauncher(dir, 'win'), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

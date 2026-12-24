@@ -1,0 +1,53 @@
+% Widths: tabularx's X columns, tabular* with \extracolsep, tabulary, and tables scaled by
+% \resizebox and adjustbox, inside center.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{tabularx,tabulary,graphicx,adjustbox,booktabs}
+\begin{document}
+\section{tabularx}
+\noindent
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Step & What happens \\
+\midrule
+Collect & The samples are gathered from each of the four stations in the morning. \\
+Weigh & Each sample is weighed twice and the mean kept. \\
+\bottomrule
+\end{tabularx}
+
+\section{Two X columns}
+\begin{tabularx}{0.8\textwidth}{|X|X|r|}
+\hline
+Left text that may wrap & Right text that may wrap & 1 \\
+\hline
+\end{tabularx}
+
+\section{tabular*}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccr}
+Code & Low & High & Count \\
+A1 & 0 & 9 & 10 \\
+B2 & 10 & 99 & 90 \\
+\end{tabular*}
+
+\section{tabulary}
+\begin{tabulary}{\linewidth}{LCR}
+Some longer text on the left & centred & right \\
+x & y & z \\
+\end{tabulary}
+
+\section{Scaled}
+\begin{center}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lllllll}
+alpha & beta & gamma & delta & epsilon & zeta & eta \\
+1 & 2 & 3 & 4 & 5 & 6 & 7 \\
+\end{tabular}}
+\end{center}
+
+\section{adjustbox}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{cc}
+wide & table \\
+\end{tabular}
+\end{adjustbox}
+\end{document}

@@ -1,0 +1,132 @@
+picture 1 (tikzcd), line 11: commutative diagram, 1 × 5: 5 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      12 cell  1-1    K
+      12 arrow 1-1 → 1-2    editable \arrow[r, hook]
+      12 cell  1-2    G
+      12 arrow 1-2 → 1-3    editable \arrow[r, two heads]
+      12 cell  1-3    Q
+      12 arrow 1-3 → 1-4    editable \arrow[r, "\sim"]
+      12 cell  1-4    Q'
+      12 arrow 1-4 → 1-5    editable \arrow[r, equal]
+      12 cell  1-5    Q'
+picture 2 (tikzcd), line 18: commutative diagram, 2 × 5: 10 cells, 8 arrows, 8 editable
+  in \[ … \]; relative
+      19 cell  1-1    A
+      19 arrow 1-1 → 1-2    editable \arrow[r, tail]
+      19 cell  1-2    B
+      19 arrow 1-2 → 1-3    editable \arrow[r, maps to]
+      19 cell  1-3    C
+      19 arrow 1-3 → 1-4    editable \arrow[r, harpoon]
+      19 cell  1-4    D
+      19 arrow 1-4 → 1-5    editable \arrow[r, hook']
+      19 cell  1-5    E
+      20 cell  2-1    F
+      20 arrow 2-1 → 2-2    editable \arrow[r, leftarrow]
+      20 cell  2-2    G
+      20 arrow 2-2 → 2-3    editable \arrow[r, leftrightarrow]
+      20 cell  2-3    H
+      20 arrow 2-3 → 2-4    editable \arrow[r, dash]
+      20 cell  2-4    I
+      20 arrow 2-4 → 2-5    editable \arrow[r, no head]
+      20 cell  2-5    J
+picture 3 (tikzcd), line 26: commutative diagram, 2 × 5: 10 cells, 8 arrows, 8 editable
+  in \[ … \]; relative
+      27 cell  1-1    A
+      27 arrow 1-1 → 1-2    editable \arrow[r, hookrightarrow]
+      27 cell  1-2    B
+      27 arrow 1-2 → 1-3    editable \arrow[r, twoheadrightarrow]
+      27 cell  1-3    C
+      27 arrow 1-3 → 1-4    editable \arrow[r, rightarrowtail]
+      27 cell  1-4    D
+      27 arrow 1-4 → 1-5    editable \arrow[r, mapsto]
+      27 cell  1-5    E
+      28 cell  2-1    F
+      28 arrow 2-1 → 2-2    editable \arrow[r, dashrightarrow]
+      28 cell  2-2    G
+      28 arrow 2-2 → 2-3    editable \arrow[r, Rightarrow]
+      28 cell  2-3    H
+      28 arrow 2-3 → 2-4    editable \arrow[r, Leftrightarrow]
+      28 cell  2-4    I
+      28 arrow 2-4 → 2-5    editable \arrow[r, rightsquigarrow]
+      28 cell  2-5    J
+picture 4 (tikzcd), line 34: commutative diagram, 1 × 4: 4 cells, 3 arrows, 3 editable
+  in \[ … \]; relative
+      35 cell  1-1    A
+      35 arrow 1-1 → 1-2    editable \arrow[r, tail, two heads]
+      35 cell  1-2    B
+      35 arrow 1-2 → 1-3    editable \arrow[r, hook, two heads, dashed, red]
+      35 cell  1-3    C
+      35 arrow 1-3 → 1-4    editable \arrow[r, maps to, dotted, thick, blue!60!black]
+      35 cell  1-4    D
+picture 5 (tikzcd), line 41: commutative diagram, 1 × 2: 2 cells, 3 arrows, 3 editable
+  in \[ … \]; relative
+      42 cell  1-1    \mathcal{C}
+      42 arrow 1-1 → 1-2    editable \arrow[r, shift left=1ex, "F"]
+      42 arrow 1-1 → 1-2    editable \arrow[r, phantom, "\scriptstyle\bot"]
+      43 cell  1-2    \mathcal{D}
+      43 arrow 1-2 → 1-1    editable \arrow[l, shift left=1ex, "G"]
+picture 6 (tikzcd), line 49: commutative diagram, 1 × 4: 4 cells, 7 arrows, 7 editable
+  in \[ … \]; relative
+      50 cell  1-1    E
+      50 arrow 1-1 → 1-2    editable \arrow[r, "e"]
+      50 cell  1-2    X
+      50 arrow 1-2 → 1-3    editable \arrow[r, shift left, "f"]
+      50 arrow 1-2 → 1-3    editable \arrow[r, shift right, "g"']
+      50 cell  1-3    Y
+      51 arrow 1-3 → 1-4    editable \arrow[r]
+      51 arrow 1-3 → 1-4    editable \arrow[r, shift left=2]
+      51 arrow 1-3 → 1-4    editable \arrow[r, shift right=2]
+      51 cell  1-4    Z
+      51 arrow 1-4 → 1-3    editable \arrow[l, shift left=4, bend left=10]
+picture 7 (tikzcd), line 57: commutative diagram, 2 × 2: 4 cells, 8 arrows, 8 editable
+  in \[ … \]; relative
+      58 cell  1-1    A
+      58 arrow 1-1 → 1-2    editable \arrow[r, bend left, "f"]
+      58 arrow 1-1 → 1-2    editable \arrow[r, bend right=50, "g"']
+      58 arrow 1-1 → 1-1    editable \arrow[loop left, "t"]
+      59 cell  1-2    B
+      59 arrow 1-2 → 2-2    editable \arrow[d, bend left=20]
+      59 arrow 1-2 → 2-2    editable \arrow[d, bend right=20]
+      60 cell  2-1    C
+      60 arrow 2-1 → 1-2    editable \arrow[ur, out=90, in=180]
+      60 arrow 2-1 → 2-2    editable \arrow[r, in=200, out=-20, looseness=1.4, "u"']
+      61 cell  2-2    D
+      61 arrow 2-2 → 2-2    editable \arrow[loop below]
+picture 8 (tikzcd), line 67: commutative diagram, 2 × 2: 4 cells, 2 arrows, 2 editable
+  in \[ … \]; relative
+      68 cell  1-1    A
+      68 arrow 1-1 → 2-2    editable \arrow[dr]
+      68 cell  1-2    B
+      68 arrow 1-2 → 2-1    editable \arrow[dl, crossing over]
+      69 cell  2-1    C
+      69 cell  2-2    D
+picture 9 (tikzcd), line 75: commutative diagram, 2 × 3: 5 cells, 7 arrows, 7 editable
+  in \[ … \]; relative
+      76 cell  1-1    A
+      76 arrow 1-1 → 1-2    editable \arrow[r]
+      76 arrow 1-1 → 2-1    editable \arrow[d]
+      76 arrow 1-1 → 2-2    editable \arrow[dr, phantom, "\ulcorner", very near start]
+      76 cell  1-2    B
+      76 arrow 1-2 → 2-2    editable \arrow[d]
+      77 cell  2-1    C
+      77 arrow 2-1 → 2-2    editable \arrow[r]
+      77 arrow 2-1 → 2-2    editable \arrow[r, phantom, shift right=3ex, "\scriptstyle\text{exac…
+      77 cell  2-2    D
+      77 arrow 2-2 → 2-3    editable \arrow[r, phantom, "\subseteq"]
+      77 cell  2-3    E
+picture 10 (tikzcd), line 83: commutative diagram, 2 × 2: 4 cells, 8 arrows, 8 editable
+  in \[ … \]; relative
+      84 cell  1-1    A
+      84 arrow 1-1 → 1-2    editable \arrow[r, shift left]
+      84 arrow 1-1 → 1-2    editable \arrow[r, shorten=2mm, shift right]
+      84 arrow 1-1 → 2-1    editable \arrow[d, shorten <=1ex, shorten >=2ex]
+      85 cell  1-2    B
+      85 arrow 1-2 → 2-2    editable \arrow[d, xshift=0.7ex]
+      85 arrow 1-2 → 2-2    editable \arrow[d, xshift=-0.7ex]
+      86 cell  2-1    C
+      86 arrow 2-1 → 2-2    editable \arrow[r, yshift=0.7ex]
+      86 arrow 2-1 → 2-2    editable \arrow[r, yshift=-0.7ex]
+      87 cell  2-2    D
+      87 arrow 2-2 → 1-1    editable \arrow[ul, start anchor=north west, end anchor={[yshift=-1e…
+
+10 commutative diagrams (0 as blocks); 52 cells, 58 arrows: 58 editable, 0 shown

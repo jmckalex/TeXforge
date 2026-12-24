@@ -1,0 +1,36 @@
+% Header cells: turned with \rotatebox and with makecell's \rothead, a diagonal corner with diagbox
+% and with makecell's \diaghead, a header row in bold with \bfseries, one in small capitals, and a
+% turned header in a siunitx column.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{graphicx,makecell,rotating,diagbox,booktabs,siunitx}
+\settowidth\rotheadsize{Thursday}
+\begin{document}
+\section{Turned two ways}
+\begin{tabular}{lcc}
+\toprule
+Room & \rotatebox{90}{Morning} & \rothead{Thursday} \\
+\midrule
+Hall & x & \\
+\bottomrule
+\end{tabular}
+
+\section{Diagonal corners}
+\begin{tabular}{|l|c|c|}
+\hline
+\diaghead{Fromwhere}{From}{To} & Inland & Coast \\
+\hline
+North & 3 & 5 \\
+\hline
+\end{tabular}
+
+\section{Bold and small capitals}
+\begin{tabular}{llS}
+\toprule
+\bfseries Name & \bfseries Kind & {\bfseries Mass} \\
+\midrule
+\textsc{alder} & tree & 12.5 \\
+\textsc{birch} & tree & 9.25 \\
+\bottomrule
+\end{tabular}
+\end{document}

@@ -1,5 +1,5 @@
 /**
- * What an edit of the side bar's really changes (docs/24-ai-side-bar.md): old_text into new_text
+ * What an edit of the side bar's really changes (docs/27-ai-side-bar.md): old_text into new_text
  * as separate changes, so that what both have stays where it is, with the cursor, the selection
  * and the held places in it.
  */

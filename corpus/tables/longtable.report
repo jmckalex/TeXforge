@@ -1,0 +1,22 @@
+table 1, longtable, line 8: 10 rows × 3 columns, 24 cells: 24 editable
+  spans: multicolumn 2; rules: midrule 3, toprule 2, bottomrule; sections: firsthead 2, head 2, foot
+  manner: a row per line, sep " & ", booktabs
+       9 editable \caption{Stations and their heights.}\label{tab:stations}\\
+      11 editable Station & Height & Region \\
+      14 editable \multicolumn{3}{l}{\emph{continued}} \\
+      16 editable Station & Height & Region \\
+      20 editable \multicolumn{3}{r}{\emph{continued on the next page}} \\
+      24 editable Arnfeld & 412 & east \\
+      25 editable Birkhain & 388 & east \\*
+      26 editable Corlach & 1020 & north \\
+      27 editable Dunmore & 15 & coast \\
+      28 editable Eskvale & 220 & west \\
+table 2, longtable, line 32: 3 rows × 2 columns, 6 cells: 6 editable
+  sections: kill
+  manner: a row per line, sep " & "
+      33 editable A much wider entry than the rest & also wide here \kill
+      34 editable a & b \\
+      35 editable c & d \\
+
+2 tables (0 as blocks); 13 rows, 30 cells: 30 editable, 0 shown (0 rows); multicolumn 2, multirow 0
+rules: midrule 3, toprule 2, bottomrule

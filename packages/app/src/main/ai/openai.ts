@@ -1,5 +1,5 @@
 /**
- * The AI side bar's client for OpenAI-compatible servers, first oMLX (docs/24-ai-side-bar.md):
+ * The AI side bar's client for OpenAI-compatible servers, first oMLX (docs/27-ai-side-bar.md):
  * the server's models, and one turn of a conversation: the answer streamed from
  * /chat/completions, its tool calls carried out by the window (`turn.tool`), and the model asked
  * again with their results until it is done. Conversations are kept in memory. No electron: main

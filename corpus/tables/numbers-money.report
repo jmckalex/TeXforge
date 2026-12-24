@@ -1,0 +1,30 @@
+table 1, tabular, line 8: 6 rows × 4 columns, 24 cells: 24 editable
+  rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      10 editable Region & 2023 & 2024 & Change \\
+      12 editable North & \$1,250.00 & \$1,410.50 & 12.8\% \\
+      13 editable South & \$980.25 & \$905.75 & \textminus 7.6\% \\
+      14 editable East & \$2,105.00 & \$2,240.00 & 6.4\% \\
+      15 editable West & \$640.50 & \$702.25 & 9.6\% \\
+      17 editable Total & \$4,975.75 & \$5,258.50 & \\
+table 2, tabular, line 22: 6 rows × 2 columns, 12 cells: 12 editable
+  rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      24 editable Item & Amount \\
+      26 editable Sales & 12,400 \\
+      27 editable Returns & (850) \\
+      28 editable Costs & (7,320) \\
+      29 editable Other income & 415 \\
+      31 editable Net & 4,645 \\
+table 3, tabular, line 36: 6 rows × 3 columns, 18 cells: 18 editable
+  rules: hline 4
+  manner: a row per line, sep " & ", hline
+      38 editable Product & Price & Discount \\
+      40 editable Lamp & 49.90~EUR & 10\% \\
+      41 editable Chair & 129.00~EUR & 15\% \\
+      42 editable Desk & 349.50~EUR & --- \\
+      43 editable Shelf & 89.95~EUR & 5\% \\
+      45 editable Median & 109.48~EUR & 10\% \\
+
+3 tables (0 as blocks); 18 rows, 54 cells: 54 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 4, midrule 4, bottomrule 2, toprule 2

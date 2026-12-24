@@ -1,0 +1,119 @@
+% tikz-cd, the grid: the separations by word and by length, extra space after one & or \\, empty
+% cells, a last row ended, cells with options and names, a cube, the ways people lay the source
+% out (docs/24 §1.1, §1.6).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\begin{document}
+\section{Separations by word}
+\[
+\begin{tikzcd}[column sep=small, row sep=large]
+  A \arrow[r] \arrow[d] & B \arrow[d] \\
+  C \arrow[r] & D
+\end{tikzcd}
+\qquad
+\begin{tikzcd}[sep=huge]
+  A \arrow[r] \arrow[d] & B \arrow[d] \\
+  C \arrow[r] & D
+\end{tikzcd}
+\]
+
+\section{Separations by length}
+\[
+\begin{tikzcd}[column sep=3em, row sep=1cm]
+  A \arrow[r] \arrow[d] & B \arrow[d] \\
+  C \arrow[r] & D
+\end{tikzcd}
+\qquad
+\begin{tikzcd}[column sep={4em,between origins}, row sep={3em,between origins}]
+  A \arrow[r] \arrow[d] & B \times B' \times B'' \arrow[d] \\
+  C \arrow[r] & D
+\end{tikzcd}
+\]
+
+\section{Extra space after one separator}
+\[
+\begin{tikzcd}
+  A \arrow[r] \arrow[d] &[2em] B \arrow[r] \arrow[d] &[-1em] C \arrow[d] \\[1ex]
+  A' \arrow[r] & B' \arrow[r] & C' \\[-2ex]
+  A'' \arrow[r] \arrow[u] & B'' \arrow[r] \arrow[u] & C'' \arrow[u]
+\end{tikzcd}
+\]
+
+\section{Empty cells}
+\[
+\begin{tikzcd}
+  A \arrow[rr] \arrow[dd] & & B \arrow[dd] \\
+  & {} & \\
+  C \arrow[rr] & & D \arrow[ul, dashed]
+\end{tikzcd}
+\]
+
+\section{A last row ended, and a short row}
+\[
+\begin{tikzcd}
+  A \arrow[r] \arrow[d] & B \arrow[r] & C \\
+  D \arrow[ur] \\
+\end{tikzcd}
+\]
+
+\section{Cells with options and names}
+\[
+\begin{tikzcd}
+  A \arrow[r] \arrow[d] \arrow[to=last, bend left] & |[teal]| B \arrow[d] \\
+  |[draw, circle, inner sep=2pt]| C \arrow[r] & |[alias=last, font=\large]| D
+\end{tikzcd}
+\]
+
+\section{A cube}
+\[
+\begin{tikzcd}[row sep=scriptsize, column sep=scriptsize]
+  & A' \arrow[rr, "f'"] \arrow[dd] \arrow[dl] & & B' \arrow[dd] \arrow[dl] \\
+  A \arrow[rr, crossing over, "f" near start] \arrow[dd] & & B \\
+  & C' \arrow[rr] \arrow[dl] & & D' \arrow[dl] \\
+  C \arrow[rr] & & D \arrow[from=uu, crossing over]
+\end{tikzcd}
+\]
+
+\section{One arrow a line}
+\[
+\begin{tikzcd}
+    & G_1
+        \ar[dr]
+        \ar[drr, "\iota_1", bend left=20]
+      &
+        &[1.5em] \\
+  H
+      \ar[ur, "a_1"]
+      \ar[dr, "a_2"']
+    &
+      & G_1 \ast_H G_2
+          \ar[r, dashed, "\exists!"]
+        & K \\
+    & G_2
+        \ar[ur]
+        \ar[urr, "\iota_2"', bend right=20]
+      &
+        &
+\end{tikzcd}
+\]
+
+\section{All on one line, and with comments}
+\[
+\begin{tikzcd} A \arrow[r,"f"] \arrow[d,"g"'] & B \arrow[d,"h"] \\ C \arrow[r,"k"'] & D \end{tikzcd}
+\qquad
+\begin{tikzcd}
+  % the top row
+  A \arrow[r] \arrow[d] & B \arrow[d] \\ % and its maps down
+  C \arrow[r] & D % the last cell: 100\% of it
+\end{tikzcd}
+\]
+
+\section{Options for the whole diagram}
+\[
+\begin{tikzcd}[arrows={thick}, cells={nodes={font=\large}}, baseline=(X.base), ampersand replacement=\&]
+  |[alias=X]| X \arrow[r, "u"] \& Y \arrow[r, "v"] \& Z
+\end{tikzcd}
+\]
+\end{document}

@@ -345,6 +345,11 @@ describe('the LaTeX of a table', () => {
     const l = tableLatex(g, { unit: '  ', rules: false });
     expect(l.body.map((s) => s.replace(/ +/g, ' '))).toEqual(['\\multicolumn{2}{c}{\\multirow{2}{*}{big}} & x \\\\', '\\multicolumn{2}{c}{} & y \\\\', 'a & b & c \\\\']);
   });
+
+  it('guards a first cell starting with [ or *, which the row end or rule before it would take', () => {
+    const l = tableLatex(tsvGrid('[1]\ta\n*2\tb\n(3)\tc')!, { unit: '  ', rules: true });
+    expect(l.body.map((s) => s.trim().replace(/ +/g, ' '))).toEqual(expect.arrayContaining(['{}[1] & a \\\\', '{}*2 & b \\\\', '(3) & c \\\\']));
+  });
 });
 
 // ---------------------------------------------------------------- the paste in a document

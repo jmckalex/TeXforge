@@ -1,0 +1,69 @@
+table 1, tabular, line 9: 4 rows × 3 columns, 12 cells: 12 editable
+  manner: a row per line, sep " & "
+      10 editable Fruit & Colour & Weight \\
+      11 editable Apple & red & 182 \\
+      12 editable Pear & green & 178 \\
+      13 editable Plum & purple & 66 \\
+table 2, tabular, line 17: 3 rows × 3 columns, 9 cells: 9 editable
+  rules: hline 4
+  manner: a row per line, sep " & ", hline grid
+      19 editable Town & River & Bridges \\
+      21 editable Ostmark & Lenne & 4 \\
+      23 editable Velden & Aare & 11 \\
+table 3, tabular, line 28: 3 rows × 2 columns, 6 cells: 6 editable
+  rules: hline 4
+  manner: a row per line, sep " & ", hline grid on the row line
+      29 editable Key & Meaning \\
+      30 editable \texttt{a} & first \\
+      31 editable \texttt{b} & second \\
+table 4, tabular, line 35: 4 rows × 4 columns, 16 cells: 16 editable
+  rules: hline 2, cline
+  manner: a row per line, sep " & ", hline
+      37 editable Year & Spring & Summer & Autumn \\
+      39 editable 2019 & 12 & 30 & 14 \\
+      40 editable 2020 & 10 & 28 & 15 \\[2pt]
+      41 editable 2021 & 11 & 29 & 13 \\
+table 5, tabular, line 46: 3 rows × 4 columns, 12 cells: 12 editable
+  manner: a row per line, sep " & ", last row without a row end
+      47 editable Sample & A & B & C \\
+      48 editable first & 0.1 & 0.2 & 0.3 \\
+      49 editable second & 0.4 & 0.5 & 0.6
+table 6, tabular, line 53: 3 rows × 2 columns, 6 cells: 6 editable
+  rules: hline
+  manner: a row per line, sep " & ", ends \tabularnewline, hline
+      54 editable Term & Definition \tabularnewline
+      56 editable Lemma & A small result, proved on the way to a larger one. \
+      57 editable Corollary & A result that follows from another with little o
+table 7, tabular, line 61: 4 rows × 2 columns, 8 cells: 8 editable
+  manner: a row per line, sep " & "
+      63 editable Name & Role \\
+      65 editable Ada & writer \\
+      66 editable Ben & reader \\
+      68 editable Dot & printer \\
+table 8, tabular, line 72: 4 rows × 2 columns, 8 cells: 8 editable
+  manner: rows sharing lines, sep " & ", last row without a row end
+      73 editable 1 & 2 \\
+      73 editable 3 & 4 \\
+      74 editable 5 & 6 \\
+      74 editable 7 & 8
+table 9, tabular, line 78: 3 rows × 3 columns, 7 cells: 7 editable
+  manner: a row per line, sep " & "
+      79 editable a & b & c \\
+      80 editable only \\
+      81 editable x & & z \\
+table 10, tabular, line 85: 2 rows × 1 column, 2 cells: 2 editable
+  manner: rows sharing lines, sep " & ", last row without a row end
+      85 editable top\\
+      85 editable aligned
+table 11, tabular, line 86: 2 rows × 1 column, 2 cells: 2 editable
+  manner: rows sharing lines, sep " & ", last row without a row end
+      86 editable bottom\\
+      86 editable aligned
+table 12, tabular, line 89: a block, 1 row × 3 columns, 3 cells: the column spec holds \threecols: its columns are known only when TeX runs
+  manner: a row per line, sep " & "
+  problem: the column spec cannot be counted
+      90 shown    a & b & c \\
+
+12 tables (1 as blocks); 36 rows, 91 cells: 88 editable, 3 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 11, cline
+blocks and shown rows: the column spec holds \threecols: its columns are known only when TeX runs

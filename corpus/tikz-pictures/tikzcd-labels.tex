@@ -1,0 +1,71 @@
+% tikz-cd, labels: the quotes syntax, the side (' and swap), description and marking, a label's
+% options, several labels on an arrow, labels that need braces, empty labels that name a place
+% (docs/24 §1.3).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\begin{document}
+\section{Either side}
+\[
+\begin{tikzcd}
+  A \arrow[r, "f"] \arrow[d, "g"'] \arrow[dr, "h" swap] & B \arrow[d, "k", swap] \\
+  C \arrow[r, "l"] & D
+\end{tikzcd}
+\]
+
+\section{Several labels on one arrow}
+\[
+\begin{tikzcd}[column sep=huge]
+  P \arrow[r, "a" near start, "b"', "c" near end, "d"' very near end] & Q
+\end{tikzcd}
+\]
+
+\section{On the arrow}
+\[
+\begin{tikzcd}
+  A \arrow[r, "\phi" description] \arrow[d, "|" marking] \arrow[dr, "\times" marking] & B \arrow[d, "\sim" description] \\
+  C \arrow[r, "\cong" description] & D
+\end{tikzcd}
+\]
+
+\section{A label's options}
+\[
+\begin{tikzcd}[row sep=large, column sep=large]
+  A \arrow[r, "\phi" red] \arrow[d, "\psi"' blue] \arrow[dr, "\theta" {sloped, above}]
+    & B \arrow[d, "\chi" {pos=0.3}] \\
+  C \arrow[r, "\eta"' {near end, font=\small}] & D \arrow[l, bend left, "\zeta" {below, inner sep=1ex}]
+\end{tikzcd}
+\]
+
+\section{Labels that need braces}
+\[
+\begin{tikzcd}[column sep=large]
+  X \times Y \arrow[r, "{(f, g)}"] \arrow[d, "{[x, y]}"'] & A \times B \arrow[d, "\mathrm{pr}_1"] \\
+  Z \arrow[r, "\text{id}"', "\sim"] & A
+\end{tikzcd}
+\]
+
+\section{Placed by a word}
+\[
+\begin{tikzcd}
+  A \arrow[r, "f" above] \arrow[d, "g" left] & B \arrow[d, "h" right] \\
+  C \arrow[r, "k" below] & D
+\end{tikzcd}
+\]
+
+\section{Every label of a diagram}
+\[
+\begin{tikzcd}[labels={font=\normalsize}, every label/.append style={text=teal}]
+  A \arrow[r, "f"] & B \arrow[r, "g"] & C
+\end{tikzcd}
+\]
+
+\section{Empty labels that name a place}
+\[
+\begin{tikzcd}[column sep=large]
+  S \arrow[r, "u", ""{name=top, below}] \arrow[d] & T \arrow[d] \\
+  S' \arrow[r, "u'"', ""{name=bottom, above}] & T' \arrow[from=top, to=bottom, dotted, no head]
+\end{tikzcd}
+\]
+\end{document}

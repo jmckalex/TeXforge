@@ -1,0 +1,48 @@
+% pgfplots: bar charts, stacked and side by side, horizontal, symbolic categories, a histogram.
+% A made-up paper for the TikZ editor's corpus (docs/26-pgfplots.md).
+\documentclass[11pt]{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{statistics}
+\begin{document}
+\section{Bars side by side}
+\begin{tikzpicture}
+  \begin{axis}[ybar, bar width=8pt, width=7cm, height=5cm, ymin=0, xtick={1,2,3}]
+    \addplot coordinates {(1,3) (2,5) (3,2)};
+    \addplot coordinates {(1,4) (2,2) (3,3)};
+    \legend{2023, 2024}
+  \end{axis}
+\end{tikzpicture}
+
+\section{Stacked bars}
+\begin{tikzpicture}
+  \begin{axis}[ybar stacked, width=7cm, height=5cm, ymin=0]
+    \addplot coordinates {(1,1) (2,2) (3,1.5)};
+    \addplot coordinates {(1,2) (2,1) (3,2.5)};
+    \addplot coordinates {(1,0.5) (2,1.5) (3,1)};
+  \end{axis}
+\end{tikzpicture}
+
+\section{Horizontal bars}
+\begin{tikzpicture}
+  \begin{axis}[xbar, width=7cm, height=4cm, xmin=0, ytick={1,2}, yticklabels={left, right}]
+    \addplot coordinates {(4,1) (6,2)};
+  \end{axis}
+\end{tikzpicture}
+
+\section{Categories}
+\begin{tikzpicture}
+  \begin{axis}[ybar, symbolic x coords={apples, pears, plums}, xtick=data, width=7cm, height=5cm, ymin=0]
+    \addplot coordinates {(apples,10) (pears,7) (plums,12)};
+  \end{axis}
+\end{tikzpicture}
+
+\section{A histogram}
+\begin{tikzpicture}
+  \begin{axis}[ybar interval, width=7cm, height=5cm, ymin=0]
+    \addplot+[hist={bins=4}] table[y index=0, row sep=\\] {
+      1\\ 2\\ 2\\ 3\\ 3\\ 3\\ 4\\ 4\\ 5\\
+    };
+  \end{axis}
+\end{tikzpicture}
+\end{document}

@@ -1,16 +1,23 @@
 /**
- * The MCP server's tools (docs/23-mcp.md §3). Every one reads; none writes, deletes or renames a
- * project file, changes a setting or a permission, or starts a program. `open_in_app` asks the
- * running TeXforge to show a project file. Paths in arguments are project-relative and confined
- * to the project by real path (workspace.ts `resolve`). Answers are bounded: text, items and
- * pixels each have a cap, and say when something was left out.
+ * The MCP server's tools (docs/23-mcp.md §3, §8). None writes, deletes or renames a project
+ * file, saves or closes a tab, changes a setting or a permission, or starts a program.
+ * `open_in_app` asks TeXforge to show a project file. Paths in arguments are project-relative and
+ * confined to the project by real path (workspace.ts `resolve`). Answers are bounded: text, items
+ * and pixels each have a cap, and say when something was left out.
+ *
+ * Connected to the open window (live.ts, stage B), the tools about the document answer from the
+ * window's own typesetting of its buffers (unsaved text included) when it is the window's
+ * document, and five more act there: `editor_state`, `read_buffer`, and the edits
+ * `edit_buffer`, `insert_at_cursor`, `replace_selection`, each one Undo step in the editor,
+ * refused when the text it replaces changed since it was read. Without the window they work as
+ * in stage A, on the files on disk, and the five say why they cannot.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { PACKAGE_NAME, PackageDocs, docSource, findTexLive, nodeHost, texLiveRootSource, type DocLookup } from '@texforge/texdist';
-import type { Diagnostic, FileId } from '@texforge/protocol';
+import type { Diagnostic, FileId, Structure } from '@texforge/protocol';
 import { parseWarningList } from '@texforge/editor/lint';
 import { scanBib } from '@texforge/editor/bibfile';
 import { keySites, TEX_SOURCE, type KeySite } from '@texforge/editor/key-sites';
@@ -18,8 +25,10 @@ import { keySites, TEX_SOURCE, type KeySite } from '@texforge/editor/key-sites';
 import { texFacts } from '../shared/standalone.ts';
 import { ChktexService, projectRc } from '../main/assist/chktex-service.ts';
 import { warningOptions } from '../main/assist/chktex-run.ts';
+import { LIVE_MAX_EDITS, LIVE_MAX_TEXT } from '../shared/assistant-api.ts';
 import { askToOpen, readTabs } from './app-link.ts';
-import { DocSession } from './doc-session.ts';
+import { DocSession, type Outcome } from './doc-session.ts';
+import { LiveError, livePagePdf, type LiveLink } from './live.ts';
 import { crop, encodePng, inkBox } from './png.ts';
 import { drawPdfPage, pdfText, type Region } from './render.ts';
 import { toolError, type Content, type ToolContext, type ToolDef, type ToolResult } from './server.ts';
@@ -47,6 +56,8 @@ export interface ToolsOptions {
   chktex: { dir: string | null; workerFile: string | null };
   /** A TeX Live root for package documentation in place of the one found (TEXFORGE_DOC_TREE; development and tests). */
   docTree?: string | null;
+  /** The link to the open window (stage B); null or absent: the files on disk only. */
+  live?: LiveLink | null;
 }
 
 // ------------------------------------------------------------------ helpers
@@ -103,28 +114,197 @@ function lineAt(text: string, offset: number): number {
   return n;
 }
 
+/**
+ * A document as the tools about it see it: typeset by the window (its buffers, unsaved text
+ * included) or by the server (the files on disk), the same either way.
+ */
+interface DocView {
+  /** Typeset by TeXforge's window. */
+  live: boolean;
+  main: FileId;
+  engine: string;
+  outcome: Outcome | 'busy';
+  ms: number;
+  /** Files found changed on disk before the answer (the server's sessions only). */
+  changed: number | null;
+  notes: string[];
+  pageCount: number;
+  diagnostics: Diagnostic[];
+  structure: Structure | null;
+  detail?: string;
+  failed: boolean;
+  pagePdf(index: number): Promise<{ pdf: Uint8Array; pageInFile: number; label: string }>;
+  forward(file: FileId, line: number): Promise<Array<{ page: number; rect: [number, number, number, number] }>>;
+  inverse(page: number, x: number, y: number): Promise<{ file: string; line: number } | null>;
+  /** The engine's log by number (-3, -4); null: not from here. */
+  log: ((num: number) => Promise<string | null>) | null;
+  /** A source file's text as typeset: the buffer's when the window typesets, else the disk's. */
+  text(file: FileId): Promise<string | null>;
+}
+
+/** A project file's text from disk, or null. */
+async function diskText(ws: Workspace, file: string): Promise<string | null> {
+  try {
+    const { abs } = await ws.resolve(file);
+    const st = await fs.promises.stat(abs);
+    if (!st.isFile() || st.size > READ_LIMIT) return null;
+    return await fs.promises.readFile(abs, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 /** The text a document's run read: its TeX sources in the project (main first), as the structure lists them. */
-async function sourcesOf(ws: Workspace, doc: DocSession, main: FileId): Promise<Array<{ file: FileId; text: string }>> {
-  const files = [main, ...(doc.structure?.inputs ?? []).filter((f) => f !== main && TEX_SOURCE.test(f))].slice(0, 500);
+async function sourcesOf(ws: Workspace, view: DocView): Promise<Array<{ file: FileId; text: string }>> {
+  const files = [view.main, ...(view.structure?.inputs ?? []).filter((f) => f !== view.main && TEX_SOURCE.test(f))].slice(0, 500);
   const out: Array<{ file: FileId; text: string }> = [];
   for (const f of files) {
+    let id: FileId;
     try {
-      const { abs, id } = await ws.resolve(f);
-      const st = await fs.promises.stat(abs);
-      if (st.size > READ_LIMIT) continue;
-      out.push({ file: id, text: await fs.promises.readFile(abs, 'utf8') });
+      id = (await ws.resolve(f)).id;
     } catch {
-      // gone, or out of the project
+      continue; // gone, or out of the project
     }
+    const t = await view.text(id);
+    if (t !== null) out.push({ file: id, text: t });
   }
   return out;
 }
 
-/** A document brought up to date with the disk, for the tools that report on its last run. */
-async function ready(ws: Workspace, args: Record<string, unknown>, ctx: ToolContext) {
+/** The window's link if it is connected (connecting if it can), else null. */
+async function liveLink(o: ToolsOptions): Promise<LiveLink | null> {
+  const l = o.live;
+  return l && (await l.ensure()) ? l : null;
+}
+
+const asNumber = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
+/**
+ * The document brought up to date, for the tools that report on its last run: the window's, when
+ * connected and it is the document asked about (or none is named); else the server's own session
+ * of it, brought up to date with the disk.
+ */
+async function ready(ws: Workspace, o: ToolsOptions, args: Record<string, unknown>, ctx: ToolContext): Promise<DocView> {
+  const link = await liveLink(o);
+  if (link) {
+    let other: string | null = null;
+    if (args.document !== undefined) {
+      const { id } = await ws.resolve(args.document as string);
+      const peek = (await link.request({ op: 'doc', wait: false }, ctx.signal)) as { document?: unknown };
+      // the window typesets another document (none yet: it is the window's to typeset)
+      if (typeof peek.document === 'string' && peek.document !== id) other = peek.document;
+    }
+    if (other === null) {
+      const wait = waitMs(args);
+      const d = (await link.request({ op: 'doc', wait: true, timeoutMs: wait }, ctx.signal, wait)) as Record<string, unknown>;
+      const diags = Array.isArray(d.diagnostics) ? (d.diagnostics as Diagnostic[]) : [];
+      return {
+        live: true,
+        main: String(d.document),
+        engine: String(d.engine),
+        outcome: d.outcome === 'settled' || d.outcome === 'failed' || d.outcome === 'timeout' ? d.outcome : 'busy',
+        ms: asNumber(d.ms),
+        changed: null,
+        notes: [],
+        pageCount: asNumber(d.pages),
+        diagnostics: diags,
+        structure: (d.structure as Structure | null) ?? null,
+        ...(typeof d.detail === 'string' ? { detail: d.detail } : {}),
+        failed: d.phase === 'failed',
+        pagePdf: async (index) => livePagePdf(await link.request({ op: 'page', index }, ctx.signal)),
+        forward: async (file, line) => {
+          const r = (await link.request({ op: 'forward', file, line }, ctx.signal)) as { hits?: unknown };
+          return Array.isArray(r.hits) ? (r.hits as Array<{ page: number; rect: [number, number, number, number] }>) : [];
+        },
+        inverse: async (page, x, y) => {
+          const r = (await link.request({ op: 'inverse', page, x, y }, ctx.signal)) as { file?: unknown; line?: unknown };
+          return typeof r.file === 'string' && r.file !== '' && typeof r.line === 'number' ? { file: r.file, line: r.line } : null;
+        },
+        log: null,
+        text: async (file) => {
+          try {
+            const b = (await link.request({ op: 'read', file }, ctx.signal)) as { text?: unknown };
+            if (typeof b.text === 'string') return b.text;
+          } catch {
+            // not open in the window: the session read it from disk
+          }
+          return diskText(ws, file);
+        },
+      };
+    }
+    const d = await stageA(ws, args, ctx);
+    d.notes.unshift(`Typeset by the MCP server from the files on disk: TeXforge’s window typesets ${other || 'another document'}, not this one.`);
+    return d;
+  }
+  return stageA(ws, args, ctx);
+}
+
+/** The server's own session of the document, brought up to date with the disk. */
+async function stageA(ws: Workspace, args: Record<string, unknown>, ctx: ToolContext): Promise<DocView> {
   const d = await ws.document(args.document as string | undefined);
   const r = await ws.current(d.doc, waitMs(args), ctx.signal);
-  return { ...d, ...r };
+  const doc = d.doc;
+  return {
+    live: false,
+    main: d.main,
+    engine: d.engine,
+    outcome: r.outcome,
+    ms: r.ms,
+    changed: r.changed,
+    notes: [...d.notes],
+    pageCount: doc.pageCount,
+    diagnostics: doc.diagnostics,
+    structure: doc.structure,
+    ...(doc.status?.detail ? { detail: doc.status.detail } : {}),
+    failed: doc.status?.phase === 'failed',
+    pagePdf: async (index) => {
+      const p = await doc.pagePdf(index);
+      return { pdf: p.pdf, pageInFile: p.pageInFile, label: p.page.label };
+    },
+    forward: async (file, line) => doc.forward(file, line),
+    inverse: async (page, x, y) => doc.inverse(page, x, y),
+    log: (num) => doc.log(num),
+    text: (file) => diskText(ws, file),
+  };
+}
+
+/** Which typesetting answered, for the model. */
+const typesetBy = (v: DocView): string => (v.live ? 'TeXforge’s window: the open buffers, unsaved changes included' : 'the MCP server: the files as they are on disk');
+
+/** Why the window cannot be used, and how it could be. */
+function notLive(o: ToolsOptions): ToolResult {
+  const why = o.live ? o.live.why : 'this server was started without a link to the app';
+  return toolError(`Not connected to TeXforge’s window (${why}). This tool needs it: TeXforge must be running with the project open, its setting “Let an AI assistant connect to the window” on (Settings → AI Assistant), and the user must allow it for this project when TeXforge asks. Meanwhile, edit the files with your own tools; the other tools work on the files on disk.`);
+}
+
+/** A LiveError (the window's refusal, in its words) as a tool error; anything else is thrown on. */
+async function viaWindow(f: () => Promise<ToolResult>): Promise<ToolResult> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof LiveError) return toolError(e.message);
+    throw e;
+  }
+}
+
+/** Numbered lines of a text, from_line/to_line as read_file takes them, capped. */
+function numbered(name: string, source: string, args: Record<string, unknown>, head = ''): ToolResult {
+  const lines = source.split(/\r\n|\n|\r/);
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const from = (args.from_line as number | undefined) ?? 1;
+  const to = Math.min(lines.length, (args.to_line as number | undefined) ?? from + MAX_LINES - 1, from + MAX_LINES - 1);
+  if (from > lines.length) return toolError(`${name} has ${lines.length} lines.`);
+  const width = String(to).length;
+  const withNumbers = args.line_numbers !== false;
+  let body = lines.slice(from - 1, to).map((l, i) => (withNumbers ? `${String(from + i).padStart(width)}  ${l}` : l)).join('\n');
+  let shownTo = to;
+  if (body.length > MAX_TEXT) {
+    body = body.slice(0, MAX_TEXT);
+    body = body.slice(0, body.lastIndexOf('\n'));
+    shownTo = from + body.split('\n').length - 1;
+  }
+  const more = shownTo < lines.length ? `; lines ${shownTo + 1}–${lines.length} not shown (ask with from_line ${shownTo + 1})` : '';
+  return ok(text(`${name}${head}: lines ${from}–${shownTo} of ${lines.length}${more}\n${body}`));
 }
 
 // ------------------------------------------------------------------ the tools
@@ -189,6 +369,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
             server_notes: notes,
             warnings: info.warnings,
             tex_installation: ws.installation(),
+            window: await windowInfo(o),
           }),
         );
       },
@@ -222,7 +403,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       name: 'read_file',
       title: 'Read a file',
       description:
-        'The text of a project file (path relative to the project folder), or of a file of the TeX installation by name (tex_file, e.g. "siunitx.sty", found as kpsewhich would find it in the TeX trees), optionally a range of lines. Read only. What is on disk: unsaved text in an open TeXforge window is not seen (see list_tabs).',
+        'The text of a project file (path relative to the project folder), or of a file of the TeX installation by name (tex_file, e.g. "siunitx.sty", found as kpsewhich would find it in the TeX trees), optionally a range of lines. Read only. Connected to TeXforge’s window, a file open there is read from its buffer (unsaved changes included) and the answer gives its version for edit_buffer; otherwise what is on disk.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -241,6 +422,16 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
         let bytes: Uint8Array;
         if (args.path !== undefined) {
           const { abs, id } = await ws.resolve(args.path as string);
+          const link = await liveLink(o);
+          if (link) {
+            const tabs = (await link.request({ op: 'state' }, ctx.signal)) as { tabs?: Array<{ file: string }> };
+            if (tabs.tabs?.some((t) => t.file === id)) {
+              return viaWindow(async () => {
+                const b = (await link.request({ op: 'read', file: id }, ctx.signal)) as { text: string; version: number; unsaved: boolean };
+                return numbered(id, b.text, args, ` (TeXforge’s buffer, version ${b.version}${b.unsaved ? ', unsaved changes' : ''})`);
+              });
+            }
+          }
           const st = await fs.promises.stat(abs);
           if (!st.isFile()) return toolError(`${id} is not a file.`);
           if (st.size > READ_LIMIT) return toolError(`${id} is ${st.size} bytes, more than the ${READ_LIMIT} bytes read_file reads.`);
@@ -254,22 +445,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
           bytes = found.bytes;
         }
         if (bytes.subarray(0, 8192).includes(0)) return toolError(`${name} is not a text file.`);
-        const lines = new TextDecoder().decode(bytes).split(/\r\n|\n|\r/);
-        if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-        const from = (args.from_line as number | undefined) ?? 1;
-        const to = Math.min(lines.length, (args.to_line as number | undefined) ?? from + MAX_LINES - 1, from + MAX_LINES - 1);
-        if (from > lines.length) return toolError(`${name} has ${lines.length} lines.`);
-        const width = String(to).length;
-        const numbered = args.line_numbers !== false;
-        let body = lines.slice(from - 1, to).map((l, i) => (numbered ? `${String(from + i).padStart(width)}  ${l}` : l)).join('\n');
-        let shownTo = to;
-        if (body.length > MAX_TEXT) {
-          body = body.slice(0, MAX_TEXT);
-          body = body.slice(0, body.lastIndexOf('\n'));
-          shownTo = from + body.split('\n').length - 1;
-        }
-        const more = shownTo < lines.length ? `; lines ${shownTo + 1}–${lines.length} not shown (ask with from_line ${shownTo + 1})` : '';
-        return ok(text(`${name}: lines ${from}–${shownTo} of ${lines.length}${more}\n${body}`));
+        return numbered(name, new TextDecoder().decode(bytes), args);
       },
     },
     {
@@ -280,25 +456,28 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       inputSchema: { type: 'object', properties: { document: DOCUMENT, timeout_seconds: TIMEOUT }, additionalProperties: false },
       annotations: { ...READ_ONLY, idempotentHint: true },
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
-        const c = counts(r.doc.diagnostics);
-        return ok(
-          json({
-            document: r.main,
-            engine: r.engine,
-            status: r.outcome,
-            meaning: statusWords(r.outcome),
-            ...(r.doc.status?.detail ? { detail: r.doc.status.detail } : {}),
-            pages: r.doc.pageCount,
-            files_changed_since_last_time: r.changed,
-            seconds: Math.round(r.ms) / 1000,
-            errors: c.errors,
-            warnings: c.warnings,
-            first_errors: r.doc.diagnostics.filter((d) => d.severity === 'error').slice(0, 5).map(diagnosticOut),
-            ...(needs(r.doc.diagnostics).length ? { needs_permission: needs(r.doc.diagnostics) } : {}),
-            ...(r.notes.length ? { notes: r.notes } : {}),
-          }),
-        );
+        return viaWindow(async () => {
+          const r = await ready(ws, o, args, ctx);
+          const c = counts(r.diagnostics);
+          return ok(
+            json({
+              document: r.main,
+              engine: r.engine,
+              typeset_by: typesetBy(r),
+              status: r.outcome,
+              meaning: statusWords(r.outcome),
+              ...(r.detail ? { detail: r.detail } : {}),
+              pages: r.pageCount,
+              ...(r.changed !== null ? { files_changed_since_last_time: r.changed } : {}),
+              seconds: Math.round(r.ms) / 1000,
+              errors: c.errors,
+              warnings: c.warnings,
+              first_errors: r.diagnostics.filter((d) => d.severity === 'error').slice(0, 5).map(diagnosticOut),
+              ...(needs(r.diagnostics).length ? { needs_permission: needs(r.diagnostics) } : {}),
+              ...(r.notes.length ? { notes: r.notes } : {}),
+            }),
+          );
+        });
       },
     },
     {
@@ -320,25 +499,30 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
-        const sev = (args.severity as string | undefined) ?? 'all';
-        const max = (args.max_items as number | undefined) ?? 50;
-        const all = r.doc.diagnostics.filter((d) => d.kind !== 'lint' && d.kind !== 'bib');
-        const chosen = all.filter((d) => (sev === 'errors' ? d.severity === 'error' : sev === 'warnings' ? d.severity === 'warning' : true));
-        const out: Record<string, unknown> = {
-          document: r.main,
-          status: r.outcome,
-          ...counts(all),
-          items: chosen.slice(0, max).map(diagnosticOut),
-          ...(chosen.length > max ? { left_out: chosen.length - max } : {}),
-        };
-        if (args.lint_file !== undefined) out.chktex = await chktexHints(ws, lint, args.lint_file as string);
-        if (args.log_tail_lines !== undefined) {
-          const failed = r.doc.status?.phase === 'failed';
-          const log = (failed ? await r.doc.log(-4) : null) ?? (await r.doc.log(-3));
-          out.log_tail = log === null ? 'no log yet' : log.split('\n').slice(-(args.log_tail_lines as number)).join('\n');
-        }
-        return ok(json(out));
+        return viaWindow(async () => {
+          const r = await ready(ws, o, args, ctx);
+          const sev = (args.severity as string | undefined) ?? 'all';
+          const max = (args.max_items as number | undefined) ?? 50;
+          const all = r.diagnostics.filter((d) => d.kind !== 'lint' && d.kind !== 'bib');
+          const chosen = all.filter((d) => (sev === 'errors' ? d.severity === 'error' : sev === 'warnings' ? d.severity === 'warning' : true));
+          const out: Record<string, unknown> = {
+            document: r.main,
+            typeset_by: typesetBy(r),
+            status: r.outcome,
+            ...counts(all),
+            items: chosen.slice(0, max).map(diagnosticOut),
+            ...(chosen.length > max ? { left_out: chosen.length - max } : {}),
+          };
+          if (args.lint_file !== undefined) out.chktex = await chktexHints(ws, lint, args.lint_file as string, r);
+          if (args.log_tail_lines !== undefined) {
+            if (!r.log) out.log_tail = 'The window’s log is in its Log panel; it is not read from here.';
+            else {
+              const log = (r.failed ? await r.log(-4) : null) ?? (await r.log(-3));
+              out.log_tail = log === null ? 'no log yet' : log.split('\n').slice(-(args.log_tail_lines as number)).join('\n');
+            }
+          }
+          return ok(json(out));
+        });
       },
     },
     {
@@ -371,10 +555,11 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
+        return viaWindow(async () => {
+        const r = await ready(ws, o, args, ctx);
         const index = (args.page as number) - 1;
-        if (index >= r.doc.pageCount) return toolError(`The document has ${r.doc.pageCount} pages (status: ${r.outcome}).`);
-        const { pdf, pageInFile, page } = await r.doc.pagePdf(index);
+        if (index >= r.pageCount) return toolError(`The document has ${r.pageCount} pages (status: ${r.outcome}).`);
+        const { pdf, pageInFile, label } = await r.pagePdf(index);
         const g = args.region as { x: number; y: number; width: number; height: number } | undefined;
         const region: Region | undefined = g ? [g.x, g.y, g.width, g.height] : undefined;
         const { png, drawn } = picture(pdf, pageInFile, ((args.dpi as number | undefined) ?? 100) / 72, region);
@@ -382,8 +567,9 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
           { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
           json({
             page: index + 1,
-            label: page.label,
-            pages: r.doc.pageCount,
+            label,
+            pages: r.pageCount,
+            typeset_by: typesetBy(r),
             status: r.outcome,
             page_size_pt: drawn.page.map((v) => Math.round(v * 10) / 10),
             region_pt: drawn.region.map((v) => Math.round(v * 10) / 10),
@@ -391,6 +577,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
             pixels: [drawn.img.width, drawn.img.height],
           }),
         );
+        });
       },
     },
     {
@@ -405,11 +592,13 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
+        return viaWindow(async () => {
         const { id } = await ws.resolve(args.file as string);
-        const r = await ready(ws, args, ctx);
-        const hits = r.doc.forward(id, args.line as number).slice(0, 20);
+        const r = await ready(ws, o, args, ctx);
+        const hits = (await r.forward(id, args.line as number)).slice(0, 20);
         if (hits.length === 0) return ok(json({ file: id, line: args.line, status: r.outcome, hits: [], note: 'No typeset place was recorded for this line or a line near it (a comment, the preamble, or a file the document does not read).' }));
         return ok(json({ file: id, line: args.line, status: r.outcome, hits: hits.map((h) => ({ page: h.page + 1, x: round(h.rect[0]), y: round(h.rect[1]), width: round(h.rect[2] - h.rect[0]), height: round(h.rect[3] - h.rect[1]) })) }));
+        });
       },
     },
     {
@@ -424,13 +613,15 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
+        return viaWindow(async () => {
+        const r = await ready(ws, o, args, ctx);
         const index = (args.page as number) - 1;
-        if (index >= r.doc.pageCount) return toolError(`The document has ${r.doc.pageCount} pages.`);
-        const hit = r.doc.inverse(index, args.x as number, args.y as number);
+        if (index >= r.pageCount) return toolError(`The document has ${r.pageCount} pages.`);
+        const hit = await r.inverse(index, args.x as number, args.y as number);
         if (!hit) return ok(json({ page: index + 1, status: r.outcome, found: false, note: 'Nothing typeset there has a recorded source line.' }));
         const outside = hit.file.startsWith('/');
         return ok(json({ page: index + 1, status: r.outcome, file: outside ? path.basename(hit.file) : hit.file, line: hit.line, ...(outside ? { outside_the_project: true } : {}) }));
+        });
       },
     },
     {
@@ -440,9 +631,11 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       inputSchema: { type: 'object', properties: { document: DOCUMENT, timeout_seconds: TIMEOUT }, additionalProperties: false },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
-        const o = r.doc.structure?.outline ?? [];
-        return ok(json({ document: r.main, status: r.outcome, headings: o.slice(0, 500).map((h) => ({ level: h.level, title: h.title, page: h.page + 1, ...(h.file ? { file: h.file } : {}), ...(h.line ? { line: h.line } : {}) })), ...(o.length > 500 ? { left_out: o.length - 500 } : {}) }));
+        return viaWindow(async () => {
+          const r = await ready(ws, o, args, ctx);
+          const list = r.structure?.outline ?? [];
+          return ok(json({ document: r.main, status: r.outcome, headings: list.slice(0, 500).map((h) => ({ level: h.level, title: h.title, page: h.page + 1, ...(h.file ? { file: h.file } : {}), ...(h.line ? { line: h.line } : {}) })), ...(list.length > 500 ? { left_out: list.length - 500 } : {}) }));
+        });
       },
     },
     {
@@ -457,9 +650,10 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
-        const sites = await keyPlaces(ws, r.doc, r.main, 'label');
-        const aux = new Map((r.doc.structure?.labels ?? []).map((l) => [l.key, l]));
+        return viaWindow(async () => {
+        const r = await ready(ws, o, args, ctx);
+        const sites = await keyPlaces(ws, r, 'label');
+        const aux = new Map((r.structure?.labels ?? []).map((l) => [l.key, l]));
         const keys = new Set([...aux.keys(), ...sites.keys()]);
         const want = args.key as string | undefined;
         const max = (args.max_items as number | undefined) ?? 300;
@@ -477,6 +671,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
         });
         const undefinedRefs = list.filter((k) => !aux.has(k) && !(sites.get(k)?.definitions.length)).map((k) => ({ key: k, referenced_at: (sites.get(k)?.references ?? []).slice(0, 5) }));
         return ok(json({ document: r.main, status: r.outcome, labels, ...(list.length > max ? { left_out: list.length - max } : {}), undefined_references: undefinedRefs.slice(0, 100) }));
+        });
       },
     },
     {
@@ -490,10 +685,11 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        const r = await ready(ws, args, ctx);
-        const sources = await sourcesOf(ws, r.doc, r.main);
-        const sites = await keyPlaces(ws, r.doc, r.main, 'cite', sources);
-        const printed = new Map((r.doc.structure?.citations ?? []).map((c) => [c.key, c.label]));
+        return viaWindow(async () => {
+        const r = await ready(ws, o, args, ctx);
+        const sources = await sourcesOf(ws, r);
+        const sites = await keyPlaces(ws, r, 'cite', sources);
+        const printed = new Map((r.structure?.citations ?? []).map((c) => [c.key, c.label]));
         const entries = await bibEntries(ws, sources);
         const keys = [...new Set([...printed.keys(), ...[...sites].filter(([, s]) => s.references.length > 0).map(([k]) => k)])].filter((k) => k !== '*');
         const want = args.key as string | undefined;
@@ -510,6 +706,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
           };
         });
         return ok(json({ document: r.main, status: r.outcome, citations: out, ...(list.length > max ? { left_out: list.length - max } : {}), bibliography_files: [...new Set([...entries.values()].map((e) => e.file))] }));
+        });
       },
     },
     {
@@ -530,7 +727,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        return renderSnippet(ws, args, ctx);
+        return renderSnippet(ws, o, args, ctx);
       },
     },
     {
@@ -586,7 +783,14 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
         'The tabs TeXforge’s window has open for this project: each file, which one is shown, and which have unsaved changes (their text on disk is older than what the user sees). Read from what the window records; says whether TeXforge is running.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: READ_ONLY,
-      async run() {
+      async run(_args, ctx) {
+        const link = await liveLink(o);
+        if (link) {
+          return viaWindow(async () => {
+            const st = (await link.request({ op: 'state' }, ctx.signal)) as { tabs: unknown };
+            return ok(json({ texforge_running: true, connected_to_window: true, tabs: st.tabs, note: 'From the window now (editor_state also gives the cursor and the selection).' }));
+          });
+        }
         const userData = ws.options.userData;
         if (!userData) return toolError('TeXforge’s settings folder is not known to this server.');
         const v = readTabs(userData, ws.root);
@@ -615,10 +819,23 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      async run(args) {
-        if (!o.appCommand) return toolError('This server does not know where TeXforge is (run the server from the TeXforge app: TeXforge.app/Contents/Resources/bin/texforge-mcp).');
+      async run(args, ctx) {
         const { abs, id } = await ws.resolve(args.file as string);
         if (!(await fs.promises.stat(abs)).isFile()) return toolError(`${id} is not a file.`);
+        const link = await liveLink(o);
+        if (link) {
+          return viaWindow(async () => {
+            await link.request({ op: 'open', file: id, ...(args.line !== undefined ? { line: args.line as number } : {}) }, ctx.signal);
+            let shown = false;
+            for (let i = 0; i < 20 && !shown; i++) {
+              const st = (await link.request({ op: 'state' }, ctx.signal)) as { front?: unknown };
+              shown = st.front === id;
+              if (!shown) await new Promise((r) => setTimeout(r, 150));
+            }
+            return ok(json({ file: id, ...(args.line !== undefined ? { line: args.line } : {}), asked: true, shown }));
+          });
+        }
+        if (!o.appCommand) return toolError('This server does not know where TeXforge is (run the server from the TeXforge app: TeXforge.app/Contents/Resources/bin/texforge-mcp).');
         askToOpen({ command: o.appCommand, file: abs, root: ws.root, ...(args.line !== undefined ? { line: args.line as number } : {}) });
         // the window records its tabs a moment after a change: see whether the file came up
         const userData = ws.options.userData;
@@ -630,8 +847,157 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
         return ok(json({ file: id, ...(args.line !== undefined ? { line: args.line } : {}), asked: true, shown, ...(shown ? {} : { note: 'TeXforge was asked; the window had not yet shown the file when the server stopped waiting (it may be starting).' }) }));
       },
     },
+    ...windowTools(ws, o),
   ];
   return tools;
+}
+
+/** What project_info says about the open window. */
+async function windowInfo(o: ToolsOptions): Promise<unknown> {
+  const link = await liveLink(o);
+  if (link) {
+    return {
+      connected: true,
+      meaning: 'Connected to TeXforge’s window for this project: the tools read its buffers (unsaved changes included) and its typesetting, and editor_state, read_buffer, edit_buffer, insert_at_cursor and replace_selection work there. Each edit is one Undo step for the user.',
+      edits_reviewed_first: link.review,
+    };
+  }
+  return {
+    connected: false,
+    why: o.live ? o.live.why : 'this server was started without a link to the app',
+    meaning: 'Working on the files as they are on disk (stage A): unsaved changes in the window are not seen, and the editing tools are not available.',
+  };
+}
+
+const VERSION = { type: 'integer', minimum: 0, maximum: 2 ** 31, description: 'The buffer’s version from read_buffer or editor_state: the edit is refused if the text it replaces changed since.' } as const;
+const EDIT_WAIT = { type: 'integer', minimum: 1, maximum: 600, description: 'With “review first” on, how long to wait for the user to accept or reject (default 300).' } as const;
+
+/** The tools that act in the window (stage B); without it they say why they cannot. */
+function windowTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
+  const edited = (r: unknown): ToolResult => {
+    const x = r as { outcome?: unknown };
+    return ok(json({ ...(r as object), note: x.outcome === 'applied' || x.outcome === 'accepted by the user' ? 'In the buffer now (not saved: the user saves). One Edit → Undo takes it back.' : undefined }));
+  };
+  const viaLink = (f: (link: LiveLink) => Promise<ToolResult>) => async (): Promise<ToolResult> => {
+    const link = await liveLink(o);
+    return link ? viaWindow(() => f(link)) : notLive(o);
+  };
+  const waitOf = (args: Record<string, unknown>): number => ((args.timeout_seconds as number | undefined) ?? 300) * 1000;
+  return [
+    {
+      name: 'editor_state',
+      title: 'Editor state',
+      description: 'TeXforge’s window now: its open tabs with each one’s version and whether it has unsaved changes, the file in front, the cursor (line and column) and the selection with its text, and the document the window typesets. Needs the connection to the window (see project_info).',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: READ_ONLY,
+      run: (_args, ctx) => viaLink(async (link) => ok(json(await link.request({ op: 'state' }, ctx.signal))))(),
+    },
+    {
+      name: 'read_buffer',
+      title: 'Read a buffer',
+      description: 'The text of a file open in TeXforge’s window as the user sees it now, unsaved changes included, with its version (give it to edit_buffer). Default: the file in front. Optionally a range of lines.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          file: { type: 'string', maxLength: 1024, description: 'An open file, relative to the project folder (default the one in front).' },
+          from_line: { type: 'integer', minimum: 1, maximum: 10_000_000, description: 'First line (1-based; default 1).' },
+          to_line: { type: 'integer', minimum: 1, maximum: 10_000_000, description: `Last line (default: ${MAX_LINES} lines on).` },
+          line_numbers: { type: 'boolean', description: 'Number the lines (default true).' },
+        },
+        additionalProperties: false,
+      },
+      annotations: READ_ONLY,
+      run: (args, ctx) =>
+        viaLink(async (link) => {
+          const file = args.file !== undefined ? (await ws.resolve(args.file as string)).id : undefined;
+          const b = (await link.request({ op: 'read', ...(file !== undefined ? { file } : {}) }, ctx.signal)) as { file: string; version: number; unsaved: boolean; text: string };
+          return numbered(b.file, b.text, args, ` (version ${b.version}${b.unsaved ? ', unsaved changes' : ''})`);
+        })(),
+    },
+    {
+      name: 'edit_buffer',
+      title: 'Edit a buffer',
+      description:
+        'Replaces text in a file open in TeXforge’s window: each replacement gives the exact text it replaces (old, which must occur once in the buffer, or give the line it begins on) and the new text. All of them are made together as one step the user can take back with Edit → Undo, and highlighted for a moment. Refused, with nothing changed, if the text a replacement replaces is no longer there as it was at the version given: read the buffer again then. Nothing is saved: the user saves. To add text, replace a nearby line with itself plus the new text.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          file: { type: 'string', maxLength: 1024, description: 'An open file, relative to the project folder.' },
+          version: VERSION,
+          edits: {
+            type: 'array',
+            minItems: 1,
+            maxItems: LIVE_MAX_EDITS,
+            items: {
+              type: 'object',
+              properties: {
+                old: { type: 'string', minLength: 1, maxLength: LIVE_MAX_TEXT, description: 'The exact text replaced (as read_buffer gave it, without line numbers).' },
+                new: { type: 'string', maxLength: LIVE_MAX_TEXT, description: 'The text put in its place.' },
+                line: { type: 'integer', minimum: 1, maximum: 10_000_000, description: 'The line old begins on, at the version given (needed when old occurs more than once).' },
+              },
+              required: ['old', 'new'],
+              additionalProperties: false,
+            },
+          },
+          timeout_seconds: EDIT_WAIT,
+        },
+        required: ['file', 'version', 'edits'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      run: (args, ctx) =>
+        viaLink(async (link) => {
+          const { id } = await ws.resolve(args.file as string);
+          const edits = (args.edits as Array<{ old: string; new: string; line?: number }>).map((e) => ({ old: e.old, new: e.new, ...(e.line !== undefined ? { line: e.line } : {}) }));
+          return edited(await link.request({ op: 'edit', file: id, version: args.version as number, edits, timeoutMs: waitOf(args) }, ctx.signal, waitOf(args)));
+        })(),
+    },
+    {
+      name: 'insert_at_cursor',
+      title: 'Insert at the cursor',
+      description: 'Inserts text at the cursor of the file in front in TeXforge’s window (where the user’s cursor is; a selection is left as it is and the text goes at its end), as one Undo step, highlighted for a moment. With version, refused if the buffer changed since. Nothing is saved.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', minLength: 1, maxLength: LIVE_MAX_TEXT, description: 'The text to insert.' },
+          file: { type: 'string', maxLength: 1024, description: 'The file you expect to be in front: refused if another is.' },
+          version: { ...VERSION, description: 'The front buffer’s version you read: refused if it changed since (the cursor may have moved).' },
+          timeout_seconds: EDIT_WAIT,
+        },
+        required: ['text'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      run: (args, ctx) =>
+        viaLink(async (link) => {
+          const file = args.file !== undefined ? (await ws.resolve(args.file as string)).id : undefined;
+          return edited(await link.request({ op: 'insert', text: args.text as string, ...(file !== undefined ? { file } : {}), ...(args.version !== undefined ? { version: args.version as number } : {}), timeoutMs: waitOf(args) }, ctx.signal, waitOf(args)));
+        })(),
+    },
+    {
+      name: 'replace_selection',
+      title: 'Replace the selection',
+      description: 'Replaces the text the user has selected in the file in front in TeXforge’s window, as one Undo step. expected must be the selected text as editor_state gave it: refused if the selection is now something else.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', maxLength: LIVE_MAX_TEXT, description: 'The text put in place of the selection.' },
+          expected: { type: 'string', minLength: 1, maxLength: LIVE_MAX_TEXT, description: 'The selected text, as editor_state gave it.' },
+          file: { type: 'string', maxLength: 1024, description: 'The file you expect to be in front.' },
+          version: VERSION,
+          timeout_seconds: EDIT_WAIT,
+        },
+        required: ['text', 'expected'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      run: (args, ctx) =>
+        viaLink(async (link) => {
+          const file = args.file !== undefined ? (await ws.resolve(args.file as string)).id : undefined;
+          return edited(await link.request({ op: 'replace-selection', text: args.text as string, expected: args.expected as string, ...(file !== undefined ? { file } : {}), ...(args.version !== undefined ? { version: args.version as number } : {}), timeoutMs: waitOf(args) }, ctx.signal, waitOf(args)));
+        })(),
+    },
+  ];
 }
 
 const round = (v: number): number => Math.round(v * 10) / 10;
@@ -657,7 +1023,7 @@ async function texFile(ws: Workspace, name: string, ctx: ToolContext): Promise<{
 }
 
 /** ChkTeX's hints for a project file, with the user's lint settings and the project's .chktexrc. */
-async function chktexHints(ws: Workspace, lint: () => ChktexService, file: string): Promise<unknown> {
+async function chktexHints(ws: Workspace, lint: () => ChktexService, file: string, view: DocView): Promise<unknown> {
   const { abs, id } = await ws.resolve(file);
   const allowed = ws.allowed();
   if (!allowed.lint.chktex) return { file: id, note: 'The lint is turned off in TeXforge’s settings (Settings → Lint).' };
@@ -666,7 +1032,10 @@ async function chktexHints(ws: Workspace, lint: () => ChktexService, file: strin
   const st = await fs.promises.stat(abs);
   if (st.size > 8 << 20) return { file: id, note: 'The file is too long for the lint.' };
   const list = parseWarningList(allowed.lint.warnings) ?? { off: [], on: [] };
-  const result = await service.check(`mcp:${id}`, { text: await fs.promises.readFile(abs, 'utf8'), rc: await projectRc(ws.root), options: warningOptions(list) });
+  // the buffer's text when the window typesets (unsaved changes included), else the disk's
+  const source = view.live ? await view.text(id) : await fs.promises.readFile(abs, 'utf8');
+  if (source === null) return { file: id, note: 'The file cannot be read.' };
+  const result = await service.check(`mcp:${id}`, { text: source, rc: await projectRc(ws.root), options: warningOptions(list) });
   if (!result.ok) return { file: id, note: `ChkTeX did not finish: ${result.message}` };
   return { file: id, hints: result.out.warnings.slice(0, 200).map((w) => ({ line: w.line, column: w.column, code: w.code, kind: w.kind, message: w.message })), ...(result.out.warnings.length > 200 ? { left_out: result.out.warnings.length - 200 } : {}), ...(result.out.notes.length ? { notes: result.out.notes } : {}) };
 }
@@ -677,9 +1046,9 @@ interface Places {
 }
 
 /** Where each label (or citation key) is defined and referenced in the sources the document read (comments left out). */
-async function keyPlaces(ws: Workspace, doc: DocSession, main: FileId, kind: KeySite['kind'], given?: Array<{ file: FileId; text: string }>): Promise<Map<string, Places>> {
+async function keyPlaces(ws: Workspace, view: DocView, kind: KeySite['kind'], given?: Array<{ file: FileId; text: string }>): Promise<Map<string, Places>> {
   const out = new Map<string, Places>();
-  for (const { file, text: t } of given ?? (await sourcesOf(ws, doc, main))) {
+  for (const { file, text: t } of given ?? (await sourcesOf(ws, view))) {
     for (const s of keySites(t, file)) {
       if (s.kind !== kind || s.comment) continue;
       let p = out.get(s.key);
@@ -752,11 +1121,22 @@ function snippetName(dir: string, exists: (f: string) => boolean): FileId {
 
 let snippetVersion = 0;
 
-async function renderSnippet(ws: Workspace, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const { main, engine, info } = await ws.document(args.document as string | undefined);
   if (engine === 'context') return toolError('The document is ConTeXt: render_snippet needs a LaTeX preamble.');
   const { abs } = await ws.resolve(main);
-  const source = await fs.promises.readFile(abs, 'utf8');
+  // the preamble as the window has it (unsaved changes included) when the main file is open there
+  let source: string | null = null;
+  const link = await liveLink(o);
+  if (link) {
+    try {
+      const b = (await link.request({ op: 'read', file: main }, ctx.signal)) as { text?: unknown };
+      if (typeof b.text === 'string') source = b.text;
+    } catch {
+      // not open in the window
+    }
+  }
+  source ??= await fs.promises.readFile(abs, 'utf8');
   const begin = /^([^%\n]*?)\\begin\s*\{document\}/m.exec(source);
   if (!begin || texFacts(source).kind !== 'latex') return toolError(`${main} has no LaTeX preamble (\\documentclass … \\begin{document}).`);
   const preamble = source.slice(0, begin.index + begin[1]!.length);

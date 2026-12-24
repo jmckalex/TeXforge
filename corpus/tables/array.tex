@@ -1,0 +1,52 @@
+% The array package: m{} and b{}, >{} and <{}, !{}, w{}{}, \newcolumntype with and without an
+% argument, a column whose declaration redefines \\ (rows end with \tabularnewline), and the
+% array environment in mathematics.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{array}
+\newcolumntype{C}{>{\centering\arraybackslash}p{2cm}}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{L}{>{$}l<{$}}
+\begin{document}
+\section{Middle and bottom}
+\begin{tabular}{m{3cm}b{3cm}}
+A cell aligned on its middle, over a few lines of text. & A cell aligned on its bottom. \\
+\end{tabular}
+
+\section{Before and after}
+\begin{tabular}{>{\bfseries}l<{:}r}
+Mass & 12 \\
+Charge & 3 \\
+\end{tabular}
+
+\section{Separators}
+\begin{tabular}{r!{\,--\,}l}
+1990 & 1995 \\
+2001 & 2004 \\
+\end{tabular}
+
+\section{Fixed widths}
+\begin{tabular}{w{l}{2cm}w{r}{1.5cm}}
+left & right \\
+\end{tabular}
+
+\section{Types of one's own}
+\begin{tabular}{CP{3cm}L}
+Centred & Ragged, in a column given its width & x^2 \\
+Again & More & \frac{1}{2} \\
+\end{tabular}
+
+\section{A declaration that keeps \texttt{\textbackslash\textbackslash}}
+\begin{tabular}{l>{\raggedright}p{4cm}}
+Name & A first line\\a second line \tabularnewline
+Other & One line only \tabularnewline
+\end{tabular}
+
+\section{Mathematics}
+\[
+\left(\begin{array}{cc|c}
+1 & 0 & a \\
+0 & 1 & b
+\end{array}\right)
+\]
+\end{document}

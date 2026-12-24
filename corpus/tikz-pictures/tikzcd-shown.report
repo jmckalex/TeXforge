@@ -1,0 +1,88 @@
+picture 1 (tikzcd), line 11: a block, commutative diagram, 2 × 2: 4 cells, 4 arrows: inside a macro's definition: typeset where the macro is used
+  relative; separator \&
+      11 cell  1-1    1
+      11 arrow 1-1 → 1-2    shown    \arrow[r]
+      11 arrow 1-1 → 2-1    shown    \arrow[d]
+      11 cell  1-2    1
+      11 arrow 1-2 → 2-2    shown    \arrow[d]
+      11 cell  2-1    1
+      11 arrow 2-1 → 2-2    shown    \arrow[r]
+      11 cell  2-2    1
+picture 2 (tikzcd), line 20: commutative diagram, 2 × 2: 4 cells, 2 arrows, 1 editable, 1 shown; the run drew 3 more
+  in \[ … \]; relative
+  shown: an arrow here is made by a command (\iso)
+      21 cell  1-1    A \iso
+      21 arrow 1-1 → 2-1    shown    \arrow[d, "g"']  [an arrow here is made by a command (\iso)]
+      21 cell  1-2    B
+      21 arrow 1-2 → 2-2    editable \arrow[d, "h"]
+      22 cell  2-1    C \iso
+      22 cell  2-2    D \iso[u, bend right=60]
+picture 3 (tikzcd), line 28: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      29 cell  1-1    \cat{C}
+      29 arrow 1-1 → 1-2    editable \arrow[r, "F"]
+      29 arrow 1-1 → 2-1    editable \arrow[d, "U"']
+      29 cell  1-2    \cat{D}
+      29 arrow 1-2 → 2-2    editable \arrow[d, "V"]
+      30 cell  2-1    \cat{E}
+      30 arrow 2-1 → 2-2    editable \arrow[r, "G"']
+      30 cell  2-2    \cat{F}
+picture 4 (tikzcd), line 36: a block, commutative diagram, 2 × 1: 2 cells, 1 arrow: its cells are not the ones its text shows: the run made 4 cells where the text has none (1-2, 1-3, 2-2, 2-3): commands in its cells (\threeterms)
+  in \[ … \]; relative
+      37 cell  1-1    \threeterms{A}{B}{C}
+      38 cell  2-1    \threeterms{A'}{B'}{C'}
+      38 arrow 2-1 → 1-1    shown    \arrow[u]
+picture 5 (tikzcd), line 44: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+  labels shown: the run made 1 label where none were read (keys the editor does not know: iso, mono); the run made 1 label where none were read (keys the editor does not know: iso)
+      45 cell  1-1    A
+      45 arrow 1-1 → 1-2    editable \arrow[r, mono]
+      45 arrow 1-1 → 2-1    editable \arrow[d, iso]  [labels shown: the run made 1 label where none were read (keys the editor does not know: iso)]
+      45 cell  1-2    B
+      45 arrow 1-2 → 2-2    editable \arrow[d, iso, mono]  [labels shown: the run made 1 label where none were read (keys the editor does not know: iso, mono)]
+      46 cell  2-1    C
+      46 arrow 2-1 → 2-2    editable \arrow[r, mono]
+      46 cell  2-2    D
+picture 6 (tikzcd), line 53: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      54 cell  1-1    K
+      54 arrow 1-1 → 1-2    editable \arrow[r, tail]
+      54 arrow 1-1 → 2-1    editable \arrow[d, two heads]
+      54 cell  1-2    L
+      54 arrow 1-2 → 2-2    editable \arrow[d, hook]
+      55 cell  2-1    M
+      55 arrow 2-1 → 2-2    editable \arrow[r, maps to]
+      55 cell  2-2    N
+picture 7 (tikzcd), line 61: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      65 cell  1-1    |[alias=A]| A
+      65 arrow 1-1 → 1-2    editable \arrow[r]
+      65 arrow 1-1 → 2-1    editable \arrow[d]
+      65 cell  1-2    |[alias=B]| B
+      65 arrow 1-2 → 2-2    editable \arrow[d]
+      66 cell  2-1    C
+      66 arrow 2-1 → 2-2    editable \arrow[r]
+      66 cell  2-2    D
+picture 8 (tikzcd), line 72: commutative diagram, 2 × 3: 6 cells, 6 arrows, 6 editable
+  in \[ … \]; relative
+      73 cell  1-1    \ker a
+      73 arrow 1-1 → 1-2    editable \arrow[r]
+      73 cell  1-2    \ker b
+      73 arrow 1-2 → 1-3    editable \arrow[r]
+      73 arrow 1-2 → 2-2    editable \arrow[d, phantom, ""{coordinate, name=mid}]
+      74 cell  1-3    \ker c
+      74 arrow 1-3 → 2-1    editable \arrow[dll, "\partial"', rounded corners, to path={ (\tikzt…
+      77 cell  2-1    \operatorname{coker} a
+      77 arrow 2-1 → 2-2    editable \arrow[r]
+      77 cell  2-2    \operatorname{coker} b
+      77 arrow 2-2 → 2-3    editable \arrow[r]
+      77 cell  2-3    \operatorname{coker} c
+picture 9 (tikzcd), line 83: commutative diagram, 2 × 2: 2 cells, 3 arrows, 3 editable
+  in \[ … \]; relative
+      84 cell  1-1    A
+      84 arrow 1-1 → 2-2    editable \arrow[dr, controls={+(2,0.3) and +(-0.5,1.2)}, "c"]
+      85 arrow 1-1 → 2-2    editable \arrow[dr, dashed, to path={-| (\tikztotarget)}]
+      86 cell  2-2    B
+      86 arrow 2-2 → 2-2    editable \arrow[loop right, "e"]
+
+9 commutative diagrams (2 as blocks); 34 cells, 32 arrows: 26 editable, 6 shown; labels shown on 2; the run drew 3 more

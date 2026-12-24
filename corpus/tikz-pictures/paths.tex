@@ -1,0 +1,82 @@
+% Plain paths: lines, polylines, closed shapes, grids, circles, ellipses, arcs, curves,
+% relative and polar coordinates, units. A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\begin{document}
+\section{Lines}
+A triangle and a frame.
+
+\begin{tikzpicture}
+  \draw (0,0) -- (3,0) -- (1.5,2) -- cycle;
+  \draw[thick] (4,0) rectangle (6,2);
+  \draw[red, dashed] (0,-0.5) -- (6,-0.5);
+\end{tikzpicture}
+
+\section{A grid}
+\begin{tikzpicture}[line cap=round]
+  \draw[gray!40, very thin] (0,0) grid (5,3);
+  \draw[step=0.5, gray!20] (0,0) grid (5,3);
+  \draw[->] (0,0) -- (5.4,0);
+  \draw[->] (0,0) -- (0,3.4);
+  \draw[blue, thick] (0,0) -- (1,1) -- (2,1) -- (3,2) -- (4,2) -- (5,3);
+\end{tikzpicture}
+
+\section{Round things}
+\begin{tikzpicture}
+  \draw (0,0) circle (1);
+  \draw (3,0) circle [radius=0.5];
+  \draw (6,0) ellipse (1.2 and 0.6);
+  \draw[fill=gray!30] (0,0) circle (2pt);
+  \draw (8,0) arc (0:120:1);
+  \draw (9,-1) arc [start angle=-90, end angle=90, radius=1];
+\end{tikzpicture}
+
+\section{Curves}
+\begin{tikzpicture}
+  \draw (0,0) .. controls (1,2) and (2,2) .. (3,0);
+  \draw[green!50!black] (4,0) .. controls (5,1) .. (6,0);
+  \draw (0,-1) .. controls +(1,1) and +(-1,1) .. (3,-1);
+  \draw (4,-1) to[out=90, in=180] (6,0.5);
+\end{tikzpicture}
+
+\section{Relative steps}
+A staircase written in steps.
+
+\begin{tikzpicture}
+  \draw (0,0) -- ++(1,0) -- ++(0,1) -- ++(1,0) -- ++(0,1) -- ++(1,0);
+  \draw[orange] (4,0) -- +(1,0) -- +(1,1) -- +(0,1) -- cycle;
+  \draw (7,0) -- ++(30:1.5) -- ++(120:1) -- cycle;
+\end{tikzpicture}
+
+\section{Units}
+\begin{tikzpicture}
+  \draw (0cm,0cm) -- (2cm,1cm);
+  \draw (30mm,0mm) -- (50mm,10mm) -- (60mm,0mm);
+  \draw (200pt,0pt) rectangle (260pt,20pt);
+  \draw (0,-1) -- (1cm,-1);
+\end{tikzpicture}
+
+\section{Corners}
+\begin{tikzpicture}[rounded corners=3pt]
+  \draw (0,0) -| (2,1) -| (4,0);
+  \draw (5,0) |- (6,1) |- (7,2);
+  \draw[sharp corners] (0,2) -- (1,3) -- (2,2);
+\end{tikzpicture}
+
+\section{Polar}
+\begin{tikzpicture}
+  \draw (0:1) -- (72:1) -- (144:1) -- (216:1) -- (288:1) -- cycle;
+  \draw[red] (0,0) -- (45:2cm);
+  \draw (3,0) -- (3,1) -- (60:4);
+\end{tikzpicture}
+
+\section{Labels on curves, and curves TeX computes}
+\begin{tikzpicture}
+  \node (B) at (2,1) {$B$};
+  \node (C) at (4,3) {$C$};
+  \draw[->, thick] (B) .. controls (3.4,1.6) and (2.6,2.4) .. node[right] {$q$} (C);
+  \draw (0,0) .. node {a} controls (1,1) and (2,1) .. node[above] {b} coordinate (k) (3,0);
+  \draw (0,-1) -- coordinate (m) (1,-1) -- node[below] {x} (2,-1);
+  \draw (4,0) sin (5,1) cos (6,0);
+\end{tikzpicture}
+\end{document}

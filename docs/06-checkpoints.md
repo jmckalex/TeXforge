@@ -218,6 +218,16 @@ made zeros first. Without that, a checkpoint adopted from saved typesetting
 the instance ran garbage. `nonzeroRuns` gives the pages that may hold
 anything, for a search that should not touch the rest.
 
+**Into another session** (2026-12-22, `22-tikz-editor.md` §8 "Stage 7, as
+built"). A picture session opens from a checkpoint of its paper's session:
+the paper's host side is read into the new host as a saved session is
+(`persist/state.ts` `captureFork`, in memory), the journal's invalidation of
+the picture's own files picks the latest checkpoint that stands (and whose
+`.aux` was not injected), and it is copied into the new instance (`fresh`)
+and at once taken in the new session's store with `takeKnown`, a keyframe
+read only over the source's `nonzeroRuns`, so the instance's untouched pages
+stay out of the resident memory. The paper's store is only read.
+
 ## 5. Which checkpoints exist
 
 | Kind | Taken | Kept |
