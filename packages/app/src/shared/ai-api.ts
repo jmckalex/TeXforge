@@ -32,6 +32,12 @@ export interface AiModel {
   efforts?: AiEffort[];
   /** Whether it reads pictures, where the server says so. */
   pictures?: boolean;
+  /**
+   * Of a model of Claude Code's, once the program has listed it: every name it takes for this
+   * row's model, its full name first ('' for Claude Code's own choice), where `id` alone is not
+   * all of them. A favorite is saved by the first and known by any.
+   */
+  names?: string[];
 }
 
 export type AiState =

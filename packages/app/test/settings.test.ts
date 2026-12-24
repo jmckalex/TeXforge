@@ -393,7 +393,7 @@ describe('writes under way (a quit waits for them, main.ts)', () => {
 });
 
 describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
-  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '' };
+  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [] };
 
   it('are off and empty by default, and listed in the file', async () => {
     expect(defaultUserSettings().ai).toEqual(NONE);
@@ -473,7 +473,7 @@ describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
     const view = (ai: object, found: () => { address: string } | null = omlx) => rendererView(sanitizeUserSettings({ ai }).settings, found).ai;
     // Claude Code's rows under their plain names: the program has told nothing here
     const claudeModels = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
-    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', claudeEffort: '', where: '', claudeModels });
+    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', claudeEffort: '', favorites: [], where: '', claudeModels });
     expect(view({ claudeModel: 'claude-opus-4-1' }).claudeModels[2]).toEqual({ id: 'claude-opus-4-1', label: 'Opus 4.1' });
     expect(view({ address: 'http://127.0.0.1:8002/v1' }).where).toBe('On this Mac');
     expect(view({ address: 'http://localhost:1234' }).where).toBe('On this Mac');

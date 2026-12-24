@@ -2,11 +2,12 @@
  * The AI side bar's conversation (docs/24-ai-side-bar.md), without the DOM: what was asked and
  * answered, the events of the running turn, its tool calls and the lines that show them,
  * stopping, errors and new conversations; and what else the side bar decides, about its model
- * menu, its keys, the line above the input and scrolling. side-bar.ts draws it.
+ * menu and its favorites, its keys, the line above the input and scrolling. side-bar.ts draws it.
  */
 
 import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiModel, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
 import { effortChoices, effortInForce, type AiEffort } from '../../shared/ai-effort.ts';
+import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
 import { parseMarkdown, plainText } from './markdown.ts';
 
 export interface ToolPart {
@@ -337,10 +338,13 @@ export function placeText({ file, line, selection }: { file: string | null; line
 
 export const hasModel = (choice: { backend: AiBackendId; model: string }): boolean => choice.backend !== 'openai' || choice.model !== '';
 
+/** How Claude Code's own choice is named where no version stands with it. */
+const CHOICE = 'Claude Code’s choice';
+
 /** The button that opens the model menu: what it shows, and its name for VoiceOver. */
 export function modelButton(choice: Choice): { text: string; name: string } {
   if (!hasModel(choice)) return { text: 'Choose a Model', name: 'Choose a Model' };
-  const text = choice.label || choice.model || 'Claude Code’s choice';
+  const text = choice.label || choice.model || CHOICE;
   return { text, name: `Model: ${text}` };
 }
 
@@ -432,7 +436,7 @@ export interface MenuGroup {
   /** 'Looking…', or why there is nothing to choose. */
   note: string | null;
   command: string | null;
-  models: Array<{ id: string; label: string; loaded: boolean; current: boolean }>;
+  models: Array<{ id: string; label: string; loaded: boolean; current: boolean; names?: string[] }>;
   checkAgain: boolean;
 }
 
@@ -447,8 +451,70 @@ export function menuGroup(backend: AiBackendId, state: AiState | null, choice: {
   if (backend === 'openai') group.where = state.where;
   const listed = backend === 'claude-code' && claudeModels.length ? claudeModels : state.models;
   if (!listed.length) return { ...group, note: 'No chat models.', checkAgain: true };
-  const models = listed.map((m) => ({ id: m.id, label: m.label, loaded: m.loaded === true, current: choice.backend === backend && choice.model === m.id }));
+  const models = listed.map((m) => ({ id: m.id, label: m.label, loaded: m.loaded === true, current: choice.backend === backend && choice.model === m.id, ...(m.names ? { names: m.names } : {}) }));
   return { ...group, models };
+}
+
+// ---------------------------------------------------------------------------- the favorites
+
+/** The favorites that are this row's model, saved by its `id` or any other name of the model. */
+export function favoritesOf(favorites: readonly AiFavorite[], backend: AiBackendId, row: Pick<AiModel, 'id' | 'names'>): AiFavorite[] {
+  const names = [row.id, ...(row.names ?? [])];
+  return favorites.filter((f) => f.backend === backend && names.includes(f.model));
+}
+
+/**
+ * The favorites after a click on a row's star: without the model if it is one, else with it at
+ * the end, by its full name where that is known, Claude Code's own choice without a version.
+ */
+export function toggleRow(favorites: readonly AiFavorite[], backend: AiBackendId, row: Pick<AiModel, 'id' | 'label' | 'names'>): AiFavorite[] {
+  const held = favoritesOf(favorites, backend, row);
+  if (held.length) return held.reduce((list, one) => toggleFavorite(list, one), [...favorites]);
+  const model = row.names?.[0] ?? row.id;
+  return toggleFavorite(favorites, { backend, model, label: model === '' ? CHOICE : row.label });
+}
+
+/** A row of the Favorites group: a favorite, as its own group shows it now. */
+export interface FavoriteRow {
+  favorite: AiFavorite;
+  /** What choosing it takes: its row's in its own group, else the name saved. */
+  id: string;
+  label: string;
+  /** Where it runs: 'Claude Code', or what the server's group says. */
+  where: string;
+  loaded: boolean;
+  current: boolean;
+  /** Why it cannot be chosen now; null: it can. */
+  why: string | null;
+}
+
+/**
+ * The rows of the Favorites group, there at once and in the favorites' order: until a kind has
+ * answered, its favorites have the names saved with them and can be chosen. `claudeModels`: as for
+ * menuGroup(). `serverPlace`: where the model server's text goes, '' while none is set up.
+ */
+export function favoriteRows(favorites: readonly AiFavorite[], state: (backend: AiBackendId) => AiState | null, choice: { backend: AiBackendId; model: string }, claudeModels: readonly AiModel[], serverPlace: string): FavoriteRow[] {
+  return favorites.map((favorite) => {
+    const { backend, model } = favorite;
+    const answer = state(backend);
+    const listed: readonly AiModel[] = backend === 'claude-code' && claudeModels.length ? claudeModels : answer?.ready ? answer.models : [];
+    const found = listed.find((m) => m.id === model) ?? listed.find((m) => m.names?.includes(model));
+    // Claude Code's rows are a list once the program has said what they are; until then they are
+    // plain names, which leave out nothing that it takes
+    const known = backend === 'openai' ? answer?.ready === true : listed.some((m) => m.efforts !== undefined);
+    let why: string | null = null;
+    if (answer && !answer.ready) why = answer.message;
+    else if (answer && known && !found) why = `Not in ${backend === 'openai' ? 'the server’s' : 'Claude Code’s'} list now.`;
+    return {
+      favorite,
+      id: found?.id ?? model,
+      label: (known ? found?.label : undefined) ?? (favorite.label || model || CHOICE),
+      where: backend === 'claude-code' ? 'Claude Code' : (answer?.ready ? answer.where : serverPlace) || 'Model server',
+      loaded: found?.loaded === true,
+      current: choice.backend === backend && (choice.model === model || choice.model === found?.id),
+      why,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------- keys and scrolling

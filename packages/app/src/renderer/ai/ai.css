@@ -441,9 +441,10 @@
 
 /* ---------------------------------------------------------------- the model menu */
 
-/* one width, so that the popover stays in the window while the answers arrive */
+/* one width, so that the popover stays in the window while the answers arrive: room for a
+   favorite's name, where it runs, and its star */
 .ai-menu {
-  width: 300px;
+  width: 330px;
   outline: none;
 }
 
@@ -501,4 +502,69 @@
   flex: none;
   font-size: 11px;
   color: var(--muted);
+}
+
+/* a scroll bar that takes room has it from the start, so that the stars do not move as rows come */
+.tb-popover:has(> .ai-menu:not(.ai-efforts)) {
+  scrollbar-gutter: stable;
+}
+
+/* a model's row and its star: two items side by side */
+.ai-menu-line {
+  display: flex;
+  align-items: stretch;
+}
+
+/* (little room before the star, which has its own: a favorite's name is not cut off for it) */
+.ai-menu .ai-menu-line > .ai-menu-row {
+  flex: 1;
+  min-width: 0;
+  padding-right: 2px;
+}
+
+/* where a favorite runs */
+.ai-menu-runs {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* an outline, dim until its row is pointed at or has the keyboard; filled, in the accent color */
+.ai-menu-star {
+  flex: none;
+  display: flex;
+  width: 26px;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* all of the star's place, for its tooltip */
+.ai-menu-mark {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ai-menu-line:hover .ai-menu-star,
+.ai-menu-line:focus-within .ai-menu-star {
+  color: var(--fg);
+}
+
+.ai-menu .ai-menu-line .ai-menu-star[aria-checked='true'] {
+  color: var(--accent);
+}
+
+.ai-menu-star[aria-checked='true'] path {
+  fill: currentColor;
+}
+
+.ai-menu-star:hover,
+.ai-menu-star:focus {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: none;
 }
