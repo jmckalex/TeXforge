@@ -290,6 +290,13 @@ export function registerAi(o: {
   });
   const backendOf = (id: AiBackendId): AiBackend => (id === 'claude-code' ? claude : openai);
 
+  /** Who answers the next message: the backend, its server's origin ('' for Claude Code) and the model. */
+  function chosen(): { backend: AiBackend; origin: string; model: string } {
+    const { ai } = settings.get();
+    const backend = backendOf(ai.backend);
+    return { backend, origin: backend === openai ? nextOrigin() : '', model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model };
+  }
+
   // ------------------------------------------------ a turn
 
   const live = (turn: Turn): boolean => running.get(turn.window) === turn;
@@ -341,10 +348,9 @@ export function registerAi(o: {
       out.event({ type: 'error', turn: message.turn, message: `Your message is too long (more than ${AI_LIMITS.message.toLocaleString('en-US')} characters); send it in parts.` });
       return;
     }
-    const { ai } = settings.get();
-    const backend = backendOf(ai.backend);
+    const { backend, origin, model } = chosen();
     const conversation = `${record.id}:${message.conversation}`;
-    const { words } = remember(record, conversation, backend, backend === openai ? nextOrigin() : '');
+    const { words } = remember(record, conversation, backend, origin);
     // what was said before this message, for a model that has not heard it
     const earlier = words.block();
     words.user(message.text);
@@ -356,7 +362,7 @@ export function registerAi(o: {
         text: withContext(message.text, message.context, message.style),
         style: message.style,
         earlier,
-        model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model,
+        model,
         signal: turn.stop.signal,
         tools: AI_TOOLS,
         // the backends call only what tools names, and Claude Code only the same five
