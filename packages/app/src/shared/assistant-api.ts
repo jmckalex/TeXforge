@@ -40,6 +40,20 @@ export const LIVE_HELLO_MS = 10_000;
 export const LIVE_DIR = 'assistant';
 export const LIVE_SOCKET = 'live.sock';
 
+// ---------------------------------------------------------------- the AI side bar's own server
+
+/**
+ * The environment variable that gives the side bar's server its ticket (main/ai/tool-host.ts):
+ * the server reads it once and takes it out, and sends it with its project message, so that main
+ * knows the connection as the side bar's own (docs/23 §9).
+ */
+export const SIDE_BAR_TICKET_ENV = 'TEXFORGE_SIDE_BAR';
+/** What the side bar's connection is called, in the status bar and in the question. */
+export const SIDE_BAR_NAME = 'AI side bar';
+
+/** Whether the side bar's model may work in a window now, and if not, why, for the user (main/assistant/server.ts `access`). */
+export type SideBarAccess = { ok: true } | { ok: false; why: 'mcp-off' | 'connect-off' | 'unavailable' | 'denied' | 'not-asked'; words: string };
+
 // ---------------------------------------------------------------- MCP server → main
 
 /** The first message after the handshake (main/assistant/auth.ts): which project, and who asks. */
@@ -49,6 +63,8 @@ export interface LiveProject {
   root: string;
   /** What the assistant calls itself (its MCP clientInfo), shown in the question and the indicator. */
   client: { name: string; version: string };
+  /** The side bar's server only: the ticket main made for it (`ticketFor`), good for one connection. */
+  ticket?: string;
 }
 
 export interface LiveEdit {
@@ -76,7 +92,7 @@ export type LiveRequest = LiveOp & { type: 'request'; id: number };
 
 // ---------------------------------------------------------------- main → MCP server
 
-export type RefusedReason = 'no-window' | 'denied' | 'protocol' | 'turned-off' | 'unavailable';
+export type RefusedReason = 'no-window' | 'denied' | 'protocol' | 'turned-off' | 'unavailable' | 'ticket';
 export type ByeReason = 'disconnected' | 'turned-off' | 'window-closed' | 'quit' | 'withdrawn' | 'protocol';
 
 export type LiveReply =
@@ -88,8 +104,8 @@ export type LiveReply =
 
 // ---------------------------------------------------------------- main ↔ the project window
 
-/** Main → the window: a request to answer with `assistant.answer(nonce, …)`. `review`: the user's "review first". */
-export type AssistantRequest = LiveOp & { nonce: string; review: boolean };
+/** Main → the window: a request to answer with `assistant.answer(nonce, …)`. `review`: the user's "review first"; `sideBar`: the AI side bar's own. */
+export type AssistantRequest = LiveOp & { nonce: string; review: boolean; sideBar?: true };
 
 export type AssistantAnswer = { ok: true; result: unknown } | { ok: false; error: string };
 
@@ -132,13 +148,15 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; message: string }
 /** The first message after the handshake, checked. */
 export function checkProject(raw: unknown): Checked<LiveProject> {
   if (!isObj(raw) || raw.type !== 'project') return { ok: false, message: 'the first message after the handshake must say which project' };
-  const bad = extra(raw, ['root', 'client']);
+  const bad = extra(raw, ['root', 'client', 'ticket']);
   if (bad) return { ok: false, message: `unknown field ${JSON.stringify(bad.slice(0, 40))}` };
   if (!text(raw.root, 4096) || !/^(\/|[A-Za-z]:[\\/])/.test(raw.root)) return { ok: false, message: 'root must be an absolute path' };
   const c = raw.client;
   if (!isObj(c) || extra(c, ['name', 'version']) || !text(c.name, 200) || !text(c.version, 100)) return { ok: false, message: 'client must have a name and a version' };
+  const t = raw.ticket;
+  if (t !== undefined && !(typeof t === 'string' && /^[0-9a-f]{64}$/.test(t))) return { ok: false, message: 'ticket must be 64 hexadecimal digits' };
   const name = cleanClientText(c.name, 60) || 'An AI assistant';
-  return { ok: true, value: { type: 'project', root: raw.root, client: { name, version: cleanClientText(c.version, 30) } } };
+  return { ok: true, value: { type: 'project', root: raw.root, client: { name, version: cleanClientText(c.version, 30) }, ...(t !== undefined ? { ticket: t } : {}) } };
 }
 
 /** A request after the hello, checked field by field. */

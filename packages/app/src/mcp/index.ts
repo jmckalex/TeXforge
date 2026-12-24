@@ -17,6 +17,7 @@ import path from 'node:path';
 import { defaultDataDirOf, developmentResources, resourcesIn, type SessionResources } from '@texforge/core';
 
 import { coreDataDir } from '../main/data-dir.ts';
+import { SIDE_BAR_TICKET_ENV } from '../shared/assistant-api.ts';
 import { MCP_OFF, mcpTurnedOff } from './enabled.ts';
 import { LineReader } from './jsonrpc.ts';
 import { LiveLink } from './live.ts';
@@ -41,6 +42,8 @@ export interface RunOptions {
   tools: ToolsOptions;
   /** The running TeXforge's data folder, where it says where it listens for an assistant (stage B); null: no link. */
   liveDataDir: string | null;
+  /** The AI side bar's server: its ticket, sent over the link (docs/23 §9). */
+  ticket?: string | null;
   input: NodeJS.ReadableStream;
   /** Writes one line of protocol (the real standard output). */
   write: (line: string) => void;
@@ -66,7 +69,7 @@ export async function runServer(o: RunOptions): Promise<void> {
     }
   }
   // the open window, when TeXforge runs with its setting on and the project allows it (live.ts)
-  const live = ws && o.liveDataDir ? new LiveLink({ dataDir: o.liveDataDir, root: ws.root, log: o.log }) : null;
+  const live = ws && o.liveDataDir ? new LiveLink({ dataDir: o.liveDataDir, root: ws.root, log: o.log, ticket: o.ticket ?? null }) : null;
   const server = new McpServer({
     info: o.info,
     instructions: ws ? INSTRUCTIONS : MCP_OFF,
@@ -95,6 +98,16 @@ export async function runServer(o: RunOptions): Promise<void> {
   o.input.on('close', end);
   o.input.on('error', end);
   if (ws) o.log(`serving ${ws.root} (data ${o.dataDir}${o.userData ? `, settings ${o.userData}` : ''})`);
+}
+
+/**
+ * The ticket of the AI side bar's server (main/ai/tool-host.ts), taken out of the environment, so
+ * that nothing the server starts has it.
+ */
+export function takeSideBarTicket(env: NodeJS.ProcessEnv): string | null {
+  const ticket = env[SIDE_BAR_TICKET_ENV] || null;
+  delete env[SIDE_BAR_TICKET_ENV];
+  return ticket;
 }
 
 /** Keeps standard output for the protocol: whatever else writes there is sent to standard error. Returns the protocol's writer. */
@@ -162,6 +175,7 @@ export async function mcp(argv: string[]): Promise<number> {
     return 2;
   }
   const write = claimStdout();
+  const ticket = takeSideBarTicket(process.env);
   const dataDir = defaultDataDirOf(process.env);
   let appCommand: string[] | null = null;
   try {
@@ -180,6 +194,7 @@ export async function mcp(argv: string[]): Promise<number> {
       userData,
       dataDir,
       liveDataDir: appData,
+      ticket,
       resources: a.resources ? resourcesIn(a.resources, dataDir) : developmentResources(),
       info: { name: 'texforge', title: 'TeXforge', version: 'development' },
       tools: {

@@ -216,6 +216,10 @@ the app's other caches.
   limit, the endpoint file's contents and modes, the profile check with Windows paths as
   strings and by real path, main's end with a raw client, Disconnect forgetting the answer, the
   MCP server's link against a stand-in main and an impostor), `npm run e2e:mcp-live`.
+- The side bar's host and connection (§9): `packages/app/test/ai-tool-host.test.ts` (a stand-in
+  server that misbehaves; `tf mcp` on a made-up project), the ticket, the question and the
+  listener in `assistant-live.test.ts`, and in `npm run e2e:mcp-live` the app's binary as the
+  side bar's server, reading and editing the open buffer.
 - On Windows (2026-12-22, Windows 11 on Arm in a VM, the arm64 zip, by hand with a driver
   script): the window's link through `texforge-mcp.cmd` and through `TeXforge.exe` with
   `TEXFORGE_MCP=1` (read, insert at the cursor, one Undo in the window removes it), a client
@@ -301,7 +305,7 @@ endpoint: macOS, Linux <dataDir>/assistant/live.sock; Windows \\.\pipe\texforge-
 - **The project message**: the server connects at the first tool call that needs the window,
   and after the handshake sends `{type:'project', root, client:{name, version}}` (root: the
   project's real path; client: MCP `clientInfo` from `initialize`, "An AI assistant" without
-  one), within 10 s of connecting. Main finds the
+  one; the side bar's server adds its `ticket`, §9), within 10 s of connecting. Main finds the
   window that has that project open (none: `refused`, and the tools work as stage A), looks up
   the project's answer (`main/assistant/grants.ts`, `<userData>/assistant-grants.json`, mode
   0600, keyed by `projectKey`, never inside the project), and asks the first time in its own
@@ -435,4 +439,42 @@ one that reads none for 30 s, or would have more than 128 MiB waiting, is closed
 connection is closed. The client's name is cleaned of control and direction characters and cut
 to 60 characters before main's dialog or the indicator shows it. The window's answers are taken
 only from the window the connection belongs to, by nonce.
+
+## 9. The side bar's own connection
+
+The AI side bar's tools are this server's. Main starts it for a window's project
+(`main/ai/tool-host.ts`, `serverCommand`): the app's own program with `TEXFORGE_MCP=1` and
+`--project <root>`, as `texforge-mcp` does, with only the environment it needs (no key that
+TeXforge's own environment may hold; PATH without what is relative or lies in the project).
+The host speaks the handshake revision (2025-11-25) over the standard streams: it starts the
+server at the first use, lists its tools and passes calls on (`notifications/cancelled` for one
+that is stopped). It ends it by closing its input, with SIGTERM after 2 s and SIGKILL 5 s later.
+A server that ends by itself is started again at the next use, at most three times a minute; one
+that writes what is not the protocol, or answers no ping after a stopped call (a loop in TeX),
+is ended.
+
+**The ticket.** Main makes 32 random bytes for a window's project
+(`AssistantServer.ticketFor`) and gives them to the server as `TEXFORGE_SIDE_BAR`. The server
+takes them out of its environment and sends them in its project message (`ticket`, 64 hex
+digits, checked like the other fields). A connection with a good ticket for that window's
+project is the side bar's: it is “AI side bar” in the status bar and in the question, and each
+of its `assistant-request` events has `sideBar: true` (the window does nothing with it yet). A
+ticket is good for one connection. A connection that is refused for another reason (Don't Allow,
+the setting turned off while the question was up) leaves it good, so that the server's next try
+is told that reason again. A new one takes the window's earlier one back, and those of a window
+that closes or shows another project go. A wrong or used ticket is refused (`refused`, reason
+`ticket`). A connection without one is another assistant's, whatever it calls itself. The ticket
+names a connection; it guards nothing that the key does not (§8.2).
+
+**The question** is the project's, with one answer for the side bar and for other assistants
+(`grants.ts`). For the side bar it says what the side bar can read and do, and that what it
+reads goes to the model chosen there. `consent(record)` asks it before the side bar's first
+message; `access(record)` says whether the side bar's model may work in a window now and, if
+not, why.
+
+**Ending.** After a `bye` for Disconnect or a withdrawn answer the server does not connect
+again in its process, and after any other end of its connection its ticket is spent.
+`onDisconnected` tells main of a Disconnect, of a withdrawn answer, and whenever main ends the
+side bar's connection for another reason, so that the side bar's host is closed and the next use
+starts a new server with a new ticket.
 
