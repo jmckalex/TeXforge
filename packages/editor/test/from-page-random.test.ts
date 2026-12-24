@@ -607,12 +607,14 @@ function drags(sample: Sample, r: Rand, n: number): Drag[] {
   return out;
 }
 
-async function run(hard: boolean, docs: number, each: number): Promise<{ total: number; exact: number; lines: number; none: number; elsewhere: number; wrong: Map<string, number> }> {
+async function run(hard: boolean, docs: number, each: number): Promise<{ total: number; exact: number; lines: number; none: number; elsewhere: number; said: number; wrong: Map<string, number> }> {
   let total = 0;
   let exact = 0;
   let lines = 0;
   let none = 0;
   let elsewhere = 0;
+  // exact selections of which something would be said besides
+  let said = 0;
   const wrong = new Map<string, number>();
   for (let d = 0; d < docs; d++) {
     // (a busy machine: the test runner's messages get through between documents)
@@ -629,14 +631,16 @@ async function run(hard: boolean, docs: number, each: number): Promise<{ total: 
       }
       if (found.kind === 'lines') lines++;
       else if (found.from < drag.allowed[0] || found.to > drag.allowed[1]) elsewhere++;
-      if (found.kind === 'words' && found.from === drag.want[0] && found.to === drag.want[1]) exact++;
-      else {
+      if (found.kind === 'words' && found.from === drag.want[0] && found.to === drag.want[1]) {
+        exact++;
+        if (found.cutsNote) said++;
+      } else {
         const key = `${found.kind}: ${found.from !== drag.want[0] ? drag.kinds[0] : '='} … ${found.to !== drag.want[1] ? drag.kinds[1] : '='}`;
         wrong.set(key, (wrong.get(key) ?? 0) + 1);
       }
     }
   }
-  return { total, exact, lines, none, elsewhere, wrong };
+  return { total, exact, lines, none, elsewhere, said, wrong };
 }
 
 describe('random drags', () => {
@@ -646,6 +650,8 @@ describe('random drags', () => {
     console.log([...res.wrong].sort((a, b) => b[1] - a[1]).slice(0, 12));
     expect(res.total).toBe(2000);
     expect(res.elsewhere).toBe(0);
+    // (nothing is said after an exact selection in ordinary text)
+    expect(res.said).toBe(0);
     expect(res.exact / res.total).toBeGreaterThanOrEqual(0.99);
   }, 300_000);
 
