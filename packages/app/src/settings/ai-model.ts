@@ -84,7 +84,7 @@ export class AiPartModel {
   readonly #drafts = new Map<AiTextField, Draft>();
   /** Why main refused what is typed, by field. */
   readonly #errors = new Map<AiTextField, string>();
-  readonly #checks: Record<AiBackendId, Check> = { openai: unasked(), 'claude-code': unasked() };
+  readonly #checks: Record<AiBackendId, Check> = { openai: unasked(), 'claude-code': unasked(), claude: unasked() };
   #keyReport: AiReport | null = null;
   #copied: ReturnType<typeof setTimeout> | null = null;
 

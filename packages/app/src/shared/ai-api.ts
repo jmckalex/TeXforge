@@ -4,7 +4,7 @@
  */
 import type { AiEffort } from './ai-effort.ts';
 
-export type AiBackendId = 'openai' | 'claude-code';
+export type AiBackendId = 'openai' | 'claude-code' | 'claude';
 export type AiToolName = 'read_file' | 'list_files' | 'edit_file' | 'insert_at_cursor' | 'problems';
 
 /** Read in the window at the moment a message is sent (renderer/ai/context.ts). */
@@ -30,6 +30,8 @@ export interface AiModel {
   loaded?: boolean;
   /** Of a model of Claude Code's: the levels of effort it takes; missing while they are not known. */
   efforts?: AiEffort[];
+  /** Whether it reads pictures, where the server says so. */
+  pictures?: boolean;
 }
 
 export type AiState =

@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import type { AiToolAnswer } from '../src/shared/ai-tool-set.ts';
+
 const electron = vi.hoisted(() => ({
   app: {
     getPath: vi.fn((_name: string) => '/home/u/TeXforge'),
@@ -30,6 +32,9 @@ const { linkToWindow, openLiveMcp } = await import('../src/main/ai/live-mcp.ts')
 const { AI_TOOLS } = await import('../src/shared/ai-tools.ts');
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 const HOLDER = fileURLToPath(new URL('./fixtures/hold-tools.mjs', import.meta.url));
+
+/** A tool's answer in words. */
+const answered = (text: string, ok = true): AiToolAnswer => ({ ok, content: [{ type: 'text', text }] });
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -167,7 +172,7 @@ async function connect(socket: string): Promise<net.Socket> {
 }
 
 describe.runIf(onUnix)('openLiveMcp', () => {
-  const run = vi.fn(async (name: string, _args: Record<string, unknown>) => ({ ok: true, text: `ran ${name}` }));
+  const run = vi.fn(async (name: string, _args: Record<string, unknown>): Promise<AiToolAnswer> => answered(`ran ${name}`));
   const open = async () => {
     const live = await openLiveMcp({ version: '1.2.3', run, log: () => undefined });
     cleanups.push(() => live.close());
@@ -221,13 +226,17 @@ describe.runIf(onUnix)('openLiveMcp', () => {
     run.mockClear();
     expect(await client.call('read_file', { path: 'main.tex', from_line: 2 })).toEqual({ content: [{ type: 'text', text: 'ran read_file' }] });
     expect(run).toHaveBeenLastCalledWith('read_file', { path: 'main.tex', from_line: 2 });
-    run.mockResolvedValueOnce({ ok: false, text: 'old_text is not in main.tex.' });
+    run.mockResolvedValueOnce(answered('old_text is not in main.tex.', false));
     expect(await client.call('edit_file', { path: 'main.tex', old_text: 'a', new_text: 'b' })).toEqual({ content: [{ type: 'text', text: 'old_text is not in main.tex.' }], isError: true });
     run.mockClear();
     expect((await client.call('edit_file', { path: 'main.tex' })).isError).toBe(true);
     expect(run).not.toHaveBeenCalled();
     // only these five tools are there
     expect((await client.request('tools/call', { name: 'write_file', arguments: {} })).error.message).toMatch(/Unknown tool/);
+    // a picture goes on to the program as the answer has it
+    const picture: AiToolAnswer['content'] = [{ type: 'text', text: 'page 2' }, { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }];
+    run.mockResolvedValueOnce({ ok: true, content: picture });
+    expect(await client.call('problems', {})).toEqual({ content: picture });
   });
 
   test('takes one connection, then no other', async () => {
@@ -335,7 +344,7 @@ describe('what Claude Code starts to reach the window', () => {
 });
 
 describe.runIf(onMac)('nc between Claude Code and the window', () => {
-  const run = vi.fn(async (name: string, _args: Record<string, unknown>) => ({ ok: true, text: `ran ${name}` }));
+  const run = vi.fn(async (name: string, _args: Record<string, unknown>): Promise<AiToolAnswer> => answered(`ran ${name}`));
   const open = async (answer: Parameters<typeof openLiveMcp>[0]['run'] = run) => {
     const live = await openLiveMcp({ version: '1.2.3', run: answer, log: () => undefined });
     cleanups.push(() => live.close());
@@ -413,7 +422,7 @@ describe.runIf(onMac)('nc between Claude Code and the window', () => {
 
   test('a line of 1 MB with letters outside ASCII, each way and both at once: nothing lost, doubled or stuck', { timeout: 30_000 }, async () => {
     // the answer is made of what arrived, so that it shows both ways
-    const live = await open(async (_name, a) => ({ ok: true, text: `${String(a['new_text'])}${String(a['old_text'])}` }));
+    const live = await open(async (_name, a) => answered(`${String(a['new_text'])}${String(a['old_text'])}`));
     const nc = startNc(live.socket);
     await nc.client.initialize();
     const calls = Array.from({ length: 4 }, (_, n) => ({ path: 'main.tex', old_text: long(`${n}a`), new_text: long(`${n}b`) }));

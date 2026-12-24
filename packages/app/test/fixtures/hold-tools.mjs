@@ -2,6 +2,6 @@
 // kills it: opens the socket as main does, prints its path and waits.
 import { openLiveMcp } from '../../src/main/ai/live-mcp.ts';
 
-const live = await openLiveMcp({ version: '0', run: async () => ({ ok: true, text: 'ran' }), log: () => undefined });
+const live = await openLiveMcp({ version: '0', run: async () => ({ ok: true, content: [{ type: 'text', text: 'ran' }] }), log: () => undefined });
 process.stdout.write(`${live.socket}\n`);
 setInterval(() => undefined, 1000);

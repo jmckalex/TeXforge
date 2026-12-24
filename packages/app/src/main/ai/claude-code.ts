@@ -17,7 +17,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { LineReader } from '../../mcp/jsonrpc.ts';
-import type { AiLimit, AiState, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiLimit, AiState, AiToolName } from '../../shared/ai-api.ts';
+import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { isWithin } from '../paths.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
@@ -62,7 +63,7 @@ const KILL_MS = 5000;
 /** What is kept of the program's error output, for the message if it ends unexpectedly (bytes). */
 const ERROR_BYTES = 4096;
 
-const NOT_ANSWERING: AiToolResult = { ok: false, text: 'No answer is running, so nothing was done.' };
+const NOT_ANSWERING: AiToolAnswer = { ok: false, content: [{ type: 'text', text: 'No answer is running, so nothing was done.' }] };
 
 const stopped = (): AiError => new AiError('Stopped.');
 const signedOut = (): AiError => new AiError('Claude Code is signed out.', 'claude auth login');
@@ -189,7 +190,7 @@ interface Listener {
   line(line: string): void;
   /** A line is longer than LONGEST_LINE_BYTES. */
   oversize(): void;
-  tool(name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult>;
+  tool(name: AiToolName, args: Record<string, unknown>): Promise<AiToolAnswer>;
   /** The process has ended: why, in words. */
   closed(why: string): void;
 }

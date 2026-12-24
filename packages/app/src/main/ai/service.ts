@@ -20,6 +20,8 @@ import path from 'node:path';
 import { app, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent, type Session } from 'electron';
 
 import { AI_INVOKE, AI_LIMITS, AI_SEND, type AiBackendId, type AiContext, type AiEvent, type AiMessage, type AiState, type AiToolName, type AiToolResult } from '../../shared/ai-api.ts';
+import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
+import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { holdQuit } from '../quit-hold.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
@@ -57,6 +59,8 @@ const PARTITION = 'texforge-ai';
 const STOPPED: AiToolResult = { ok: false, text: STOPPED_BY_USER };
 const LATE: AiToolResult = { ok: false, text: 'TeXforge did not answer within 60 seconds, so it is not known whether this was done; read the file before you try again.' };
 const UNREADABLE: AiToolResult = { ok: false, text: 'TeXforge’s answer could not be read, so it is not known whether this was done; read the file before you try again.' };
+/** A window's result of a tool, as the models' backends take it. */
+const answerOf = ({ ok, text }: AiToolResult): AiToolAnswer => ({ ok, content: [{ type: 'text', text }] });
 
 // ---------------------------------------------------------------- what a window sends
 
@@ -268,7 +272,7 @@ export function registerAi(o: {
 
   // ------------------------------------------------ the backends
 
-  const openai = createOpenAiBackend({ fetch: fetchFromServer as typeof globalThis.fetch, config: server, use });
+  const openai = createOpenAiBackend({ id: 'openai', fetch: fetchFromServer as typeof globalThis.fetch, config: server, use });
   // the temporary folder, so that none of the user's AGENTS.md files lies above it
   const workDir = path.join(app.getPath('temp'), 'texforge-claude');
   const claude = createClaudeBackend({
@@ -354,7 +358,9 @@ export function registerAi(o: {
         earlier,
         model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model,
         signal: turn.stop.signal,
-        tool: (name, args) => ask(turn, name, args),
+        tools: AI_TOOLS,
+        // the backends call only what tools names, and Claude Code only the same five
+        tool: async (name, args) => answerOf(await ask(turn, name as AiToolName, args)),
         onText: (text) => {
           if (!live(turn)) return;
           turn.answered ||= /\S/.test(text);
