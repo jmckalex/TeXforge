@@ -222,6 +222,9 @@ export class LiveLink {
 
   /** One request to the window; its result, or a LiveError with the window's words. */
   request(op: LiveOp, signal?: AbortSignal, waitMs = 30_000): Promise<unknown> {
+    // a call cancelled while its tool was still finding its file sends nothing: the window would
+    // take it for the next answer's
+    if (signal?.aborted) return Promise.reject(new LiveError('Cancelled.'));
     const socket = this.#socket;
     if (this.#state !== 'live' || !socket) return Promise.reject(new LiveError(`Not connected to TeXforge’s window: ${this.#why}.`));
     const id = ++this.#next;

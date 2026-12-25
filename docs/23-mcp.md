@@ -87,7 +87,8 @@ symbolic link that leads out are refused, whatever the user's `outsideFiles` (th
 is set to `confine` for the process). The listing is the side bar's (`listProjectFiles`).
 
 What the project is allowed is read as the window reads it, never written: `settings.json`
-(`outsideFiles`, the lint), `outside-grants.json` (the paths granted for the project), the
+(`outsideFiles`, the lint, and the document the window showed last, `projectMain`, which in a
+folder of several papers is the main one), `outside-grants.json` (the paths granted for the project), the
 programs grant (texdist `FileGrantStore`). `loadProject` gives the main document, the engine
 and the build settings; `serverBuild` then takes away what would write into the project or
 start a program: figures in memory, full shell escape typeset as restricted, the installed
@@ -123,7 +124,8 @@ way, so the assistant can tell the user what is wrong rather than report a faile
 `render_snippet`: a session whose main file is a buffer named `texforge-mcp-snippet.tex`
 beside the main document (a name the project does not have; never written), holding the
 document's preamble, `\pagestyle{empty}` and the snippet. The page's ink is cropped; error
-lines are counted in the snippet.
+lines are counted in the snippet. For the side bar's server under its own rules it reads less
+than the document may (§9, docs/27 §3).
 
 ## 4. The tools (`mcp/tools.ts`)
 
@@ -171,7 +173,8 @@ listener of any kind is added; the switches give nothing that `open -a TeXforge 
   needs (`needs: 'outside-file'`) is reported, never granted. Typesetting (each tool that
   typesets, `render_snippet` included) therefore reads files outside the project as the window's
   would: under the default `outsideFiles: allow`, any the user's account can read; with `ask`,
-  only those allowed.
+  only those allowed. (The `render_snippet` of the side bar's server under the side bar's own
+  rules reads only what its model may, docs/27 §3.)
 - No program installed on the computer is started (see `serverBuild`); `package_docs` reads
   texdoc's database without running texdoc (`nodeHost({ allowRun: false })`).
 - The sessions reach the shared caches only through their own view (`OverlayDisk`); the
@@ -341,7 +344,10 @@ endpoint: macOS, Linux <dataDir>/assistant/live.sock; Windows \\.\pipe\texforge-
     permissions, which stage A's `serverBuild` never uses (`AssistantServer.#reviewIn`, read at
     each request and in the question);
   - `doc`: the shown document's status, page count, diagnostics (lines mapped to the buffers
-    now) and structure, after waiting for a run newer than the last change when asked;
+    now) and structure, after waiting for a run newer than the last change when asked; and for a
+    paper in a subfolder the files outside its folder that it read with unsaved changes
+    (`as_saved`: the typesetting reads those as they are saved, docs/03 "A document in a
+    subfolder"), which `typeset_by` then names;
   - `page`: the page's message and the shared objects it needs from the session's snapshot
     (asked for if missing); the MCP server assembles the page (`livePagePdf`) and draws it
     with MuPDF as in stage A;
@@ -472,12 +478,18 @@ that closes or shows another project go. A wrong or used ticket is refused (`ref
 `ticket`). A connection without one is another assistant's, whatever it calls itself. The ticket
 names a connection; it guards nothing that the key does not (§8.2).
 
+**The rules.** While the side bar's own rules hold (`ai.tools` is `own`), the server is also given
+`TEXFORGE_SIDE_BAR_OWN=1`, which it reads once and takes out of its environment like the ticket: its
+`render_snippet` then reads no more than the model may itself (docs/27 §3). A server started under
+other rules than the next answer's is ended and a new one started.
+
 **The question** is the project's, with one answer for the side bar and for other assistants
 (`grants.ts`). For the side bar it says what the side bar can read and do, and that what it
 reads goes to the model chosen there. `consent(record)` asks it before the side bar's first
 message; `access(record)` says whether the side bar's model may work in a window now and, if
 not, why, in the words the side bar shows; `allow(record)` is the button beside them, which takes
-back a Don't Allow and asks again. `onAccess` tells main's side bar when access may have changed
+back a Don't Allow and asks again, at most three times a minute for a window (past that it asks and
+changes nothing). `onAccess` tells main's side bar when access may have changed
 (a setting, an answer, the connection).
 
 **Ending.** After a `bye` for Disconnect or a withdrawn answer the server does not connect

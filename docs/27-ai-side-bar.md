@@ -146,19 +146,30 @@ with that of a tab opened by the
 other form, so that no second buffer of the file comes to be; two files that differ in the form
 alone are both named. Refused for editing: a file or folder whose name begins with a
 dot (`.texforge.toml` decides what may run), a `latexmkrc`, a file that is not `.tex`, `.bib` or
-text, a file reached through a link (where it leads is not known in the window), and a change that
+text, a file reached through a link (where it leads is not known in the window; main refuses such
+a name before the call goes on, also for a link that stays in the project: the server follows it
+before the window sees the name, and the edit would land in a second buffer), and a change that
 adds something that runs programs (`\write18`, `\ShellEscape`, a piped `\input` or `\openin`,
 `os.execute`, `io.popen`, expl3's shell commands), counted with comments removed too, so that
 uncommenting one is adding it. These are the usual spellings; what the engine may run at all is
 the project's shell escape (docs/11 §4).
 
-What TeX reads while it typesets is not the tools' doing: by default a document may read any file
-the user can (docs/03 "Files outside the project", `outsideFiles: allow`), and an error message
-can quote it, which `diagnostics` passes on. The same holds for `render_snippet`, whose TeX the
-model writes: it can make TeX read a file that the reading rules keep from the model, and show it
-in a picture, as for any assistant of the server (docs/23 §5). That rule stands; the help tells the
-user to set **Files outside a project** to **Only those you allow** for a document he does not
-trust. Without
+What TeX reads while it typesets the document is not the tools' doing: by default a document may
+read any file the user can (docs/03 "Files outside the project", `outsideFiles: allow`), and an
+error message can quote it, which `diagnostics` passes on. That rule stands: what `typeset`,
+`diagnostics`, `page_image`, `outline`, `labels` and `citations` tell of the files the document
+itself reads, the model sees, hidden or outside too, as the user sees them on the pages; the help
+tells the user to set **Files outside a project** to **Only those you allow** for a document he does
+not trust. LaTeX that the model tries out is the model's own reading. Under the side bar's own rules
+the TeX of `render_snippet`, the document's preamble included, reads only the TeX installation,
+TeXforge's own files, of the project what `read_file` gives, and of the files outside the project
+only those the user has allowed for it (`outside-grants.json`, as with `outsideFiles: ask`),
+whatever the setting says. Any other file is for TeX not there, and a hidden document's preamble is
+not used. The server learns whose rules hold from its environment at its start (`serverCommand`),
+and gives the snippet's session a view of its own (`mcp/own-reading.ts`, core's
+`SessionOptions.outsideAccess`), which asks `own-rules.ts`'s rule about a name of the project
+(`main/ai/own-names.ts`). Under TeXforge's MCP server's rules, and for every other assistant,
+`render_snippet` reads what the document may (docs/23 §5). Without
 the permission to run programs a document cannot put what it read into a file `read_file` gives:
 TeX's writes, and its shell escape's, stay in memory (docs/05 §3, docs/10 §6), and the one write
 into a project folder, TikZ's figures (`.pdf`, `.dpth`, `.md5`; docs/19 §6), is of kinds it
@@ -414,8 +425,10 @@ as MCP pictures (§5). A picture from a tool goes to an endpoint like this:
   more than 64 tool calls is refused ("The model called too many tools at once."). One event of
   the stream may have 8 MB. Of an error's body 64 KB are read, and of a list of models 4 MB.
 - **The history** is kept in main, for one server: at another origin it begins anew, with the words
-  so far (§6). Above 400,000 characters the oldest turns are dropped, and what
-  is left then begins with the line "[The beginning of this conversation was left out.]". Every turn
+  so far (§6). Above 400,000 characters the oldest turns are dropped, down to 300,000 (a server
+  keeps what it has read only while the front of a request is the same, so the front must not move
+  with every message), and what is left then begins with the line
+  "[The beginning of this conversation was left out.]". Every turn
   in it ends with words of the assistant, because some templates refuse roles that do not alternate.
   Where the model did not end with some, the history alone (not the window) gets them: after Stop
   "Stopped by the user.", after a limit "The answer was cut off at its limit.", after a failure or an

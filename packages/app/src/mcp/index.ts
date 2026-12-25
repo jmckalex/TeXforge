@@ -17,7 +17,7 @@ import path from 'node:path';
 import { defaultDataDirOf, developmentResources, resourcesIn, type SessionResources } from '@texforge/core';
 
 import { coreDataDir } from '../main/data-dir.ts';
-import { SIDE_BAR_TICKET_ENV } from '../shared/assistant-api.ts';
+import { SIDE_BAR_OWN_ENV, SIDE_BAR_TICKET_ENV } from '../shared/assistant-api.ts';
 import { MCP_OFF, mcpTurnedOff } from './enabled.ts';
 import { LineReader } from './jsonrpc.ts';
 import { LiveLink } from './live.ts';
@@ -110,6 +110,13 @@ export function takeSideBarTicket(env: NodeJS.ProcessEnv): string | null {
   return ticket;
 }
 
+/** Whether the AI side bar's own reading rules hold for this server, taken out of the environment as the ticket is. */
+export function takeSideBarOwn(env: NodeJS.ProcessEnv): boolean {
+  const own = env[SIDE_BAR_OWN_ENV] === '1';
+  delete env[SIDE_BAR_OWN_ENV];
+  return own;
+}
+
 /** Keeps standard output for the protocol: whatever else writes there is sent to standard error. Returns the protocol's writer. */
 export function claimStdout(): (line: string) => void {
   const out = process.stdout;
@@ -176,6 +183,7 @@ export async function mcp(argv: string[]): Promise<number> {
   }
   const write = claimStdout();
   const ticket = takeSideBarTicket(process.env);
+  const own = takeSideBarOwn(process.env);
   const dataDir = defaultDataDirOf(process.env);
   let appCommand: string[] | null = null;
   try {
@@ -201,6 +209,7 @@ export async function mcp(argv: string[]): Promise<number> {
         appCommand,
         chktex: { dir: process.env.TEXFORGE_CHKTEX_DIR || path.join(repo, 'engines', 'dist'), workerFile: path.join(repo, 'packages', 'app', 'src', 'main', 'assist', 'chktex-worker.ts') },
         docTree: process.env.TEXFORGE_DOC_TREE ?? null,
+        own,
       },
       input: process.stdin,
       write,

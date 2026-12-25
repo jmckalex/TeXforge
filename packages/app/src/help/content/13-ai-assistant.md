@@ -86,7 +86,7 @@ The AI side bar’s AI is asked about in the same way, before your first message
 - see the open tabs, which one is in front, which have unsaved changes, the cursor and the selection;
 - read a tab’s text as it is now, unsaved changes included;
 - replace text in an open tab, insert text at the cursor, or replace the selection. The new text appears at once and is highlighted for a moment. Each edit is **one step of [[Edit → Undo]]**, however many places it changes;
-- typeset through the window, as your own typing does: the pages, errors and SyncTeX it sees are those of the text in the tabs.
+- typeset through the window, as your own typing does: the pages, errors and SyncTeX it sees are those of the text in the tabs (but a paper in a subfolder reads a file outside its folder as it is saved, and the assistant is told which).
 
 An edit is made only where the text is still as the assistant read it. If you have changed that place since, the edit is refused and the assistant must read again; your typing is never overwritten.
 

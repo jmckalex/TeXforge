@@ -6,7 +6,7 @@
  * (`Session.diskChanged`), so that an answer is about the files as they are now.
  */
 
-import { createSession, PaperSession, sync as syncSearch, type Session, type SessionResources } from '@texforge/core';
+import { createSession, PaperSession, sync as syncSearch, type Session, type SessionResources, type vfs } from '@texforge/core';
 import { assemblePage, MissingObjectError, ResourceStore, type PdfObjectsOutput } from '@texforge/preview';
 import type { BuildSettings, Diagnostic, DocumentEngine, FileId, Page, PdfObject, SessionMessage, Status, Structure } from '@texforge/protocol';
 
@@ -18,6 +18,8 @@ export interface DocOptions {
   resources: SessionResources;
   /** The session's cache folder: TeXforge's own (never the project). */
   cacheDir: string;
+  /** What this session may read, when it is more than the build settings say (own-reading.ts). */
+  outsideAccess?: typeof vfs.OutsideAccess;
   log?: (line: string) => void;
 }
 
@@ -58,7 +60,7 @@ export class DocSession {
     this.session = new PaperSession<Session>(
       { emit: (m) => this.#receive(m), cacheDir: o.cacheDir },
       // TikZ's figures are made before the run goes on, as `tf` does: a settled page has its pictures.
-      (context, paper) => createSession(context, { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 }, ...(paper ? { paper } : {}) }),
+      (context, paper) => createSession(context, { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 }, ...(paper ? { paper } : {}), ...(o.outsideAccess ? { outsideAccess: o.outsideAccess } : {}) }),
     );
     this.session.receive({ type: 'open', root: o.root, main: o.main, engine: o.engine, settings: o.build });
   }

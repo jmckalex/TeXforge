@@ -377,7 +377,7 @@ export function registerAi(o: {
   const sideBar = createSideBarTools({
     assistant: o.assistant,
     windows,
-    command: (root, ticket) => serverCommand({ app: itself, root, ticket, env: process.env }),
+    command: (root, ticket, own) => serverCommand({ app: itself, root, ticket, env: process.env, own }),
     version: o.version,
     log: (line) => console.log(`texforge: ${line}`),
     lost,

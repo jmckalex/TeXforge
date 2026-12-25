@@ -14,7 +14,8 @@
  *   the setting turned off there is no socket and no endpoint file, and a new server works as in
  *   stage A. The AI side bar's own server (docs/23 §9), which main starts with a ticket for its
  *   answer, is “AI side bar” in the window, is asked about in words of its own, reads the unsaved
- *   buffer and edits it as one Undo step.
+ *   buffer and edits it as one Undo step. With a paper in a subfolder, `typeset` names a shared
+ *   file whose unsaved changes it did not take (a second app, on that folder).
  *
  *   npm run e2e:mcp-live -w @texforge/app          (builds first)
  */
@@ -71,11 +72,11 @@ class Relay {
   stderr = '';
   readonly exited: Promise<number | null>;
 
-  constructor() {
-    this.child = spawn(process.execPath, ['--no-warnings', TF, 'mcp', '--project', proj, '--user-data', a.userData], {
+  constructor(at: { proj: string; userData: string } = { proj, userData: a.userData }) {
+    this.child = spawn(process.execPath, ['--no-warnings', TF, 'mcp', '--project', at.proj, '--user-data', at.userData], {
       cwd: REPO,
       stdio: 'pipe',
-      env: { ...process.env, TEXFORGE_USER_DATA: a.userData, TEXFORGE_DATA_DIR: a.userData },
+      env: { ...process.env, TEXFORGE_USER_DATA: at.userData, TEXFORGE_DATA_DIR: at.userData },
     });
     let buf = '';
     this.child.stdout.setEncoding('utf8');
@@ -410,5 +411,55 @@ test('the AI side bar’s own server, which main starts with a ticket: named in 
   } finally {
     model.closeAllConnections();
     model.close();
+  }
+});
+
+test('a paper in a subfolder: typeset names a shared file whose unsaved changes it did not take, and takes them once saved', async () => {
+  const folder = path.join(tmp, 'all');
+  const files: Record<string, string> = {
+    'papers/one/main.tex': '\\documentclass{article}\n\\begin{document}\nThe paper.\n\n\\input{../../shared/common}\n\\end{document}\n',
+    'shared/common.tex': 'Shared words.\n\nA \\nosuchmacro{} here.\n',
+  };
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
+    await writeFile(path.join(folder, name), content);
+  }
+  const b = await App.launch({ userData: path.join(tmp, 'u2'), args: ['--use-mock-keychain'], warmFormats: true, settings: { editor: { autosave: 'off' }, assistant: { connect: true } } });
+  let other: Relay | null = null;
+  try {
+    await b.answer('assistant', 0); // Allow
+    await b.path('open-folder', folder);
+    await b.clickMenu('open-folder');
+    await b.page.getByTestId('file-entry').or(b.page.getByTestId('folder-entry')).first().waitFor({ state: 'attached', timeout: 60_000 });
+    other = new Relay({ proj: folder, userData: b.userData });
+    await other.start();
+    for (const name of ['papers/one/main.tex', 'shared/common.tex']) {
+      await other.ok('open_in_app', { file: name });
+      await waitUntil(`${name} shown`, async () => (await probe(b.page, (ed) => ed.file()).catch(() => null)) === name, 30_000);
+    }
+    const words = 'TeXforge’s window: the open buffers, unsaved changes included';
+    const first = await other.ok('typeset', { timeout_seconds: 300 });
+    assert.equal(first.document, 'papers/one/main.tex');
+    assert.equal(first.errors, 1);
+    assert.equal(first.typeset_by, words);
+
+    const read = await other.call('read_buffer', { file: 'shared/common.tex' });
+    const version = Number(/version (\d+)/.exec(read.text)![1]);
+    const done = await other.ok('edit_buffer', { file: 'shared/common.tex', version, edits: [{ old: 'A \\nosuchmacro{} here.', new: 'A repaired line here.' }] });
+    assert.equal(done.outcome, 'applied');
+    for (const tool of ['typeset', 'diagnostics']) {
+      const unsaved = await other.ok(tool, { timeout_seconds: 300 });
+      assert.equal(unsaved.errors, 1, `${tool}: the shared file as it is saved`);
+      assert.equal(unsaved.typeset_by, `${words}, but shared/common.tex as it is saved: it lies outside the document’s folder, so its unsaved changes are typeset once the user saves it`);
+    }
+
+    await b.clickMenu('save-all');
+    await waitUntil('typeset from the saved file', async () => (await other!.ok('typeset', { timeout_seconds: 300 })).errors === 0, 120_000);
+    assert.equal((await other.ok('typeset', { timeout_seconds: 300 })).typeset_by, words);
+    await other.end();
+    other = null;
+  } finally {
+    other?.child.kill();
+    await b.close().catch(() => undefined);
   }
 });

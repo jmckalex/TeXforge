@@ -116,10 +116,12 @@ function setup(access: SideBarAccess = { ok: true }) {
     return record;
   };
   const lost = vi.fn();
+  /** The rules each server was started under. */
+  const rules: boolean[] = [];
   const tools = createSideBarTools({
     assistant,
     windows: windows as never,
-    command: (root, ticket) => ({ command: 'texforge', args: ['--project', root], env: { TICKET: ticket, ROOT: root } }),
+    command: (root, ticket, own) => (rules.push(own), { command: 'texforge', args: ['--project', root], env: { TICKET: ticket, ROOT: root } }),
     version: '9.9.9',
     log: () => undefined,
     lost,
@@ -128,7 +130,7 @@ function setup(access: SideBarAccess = { ok: true }) {
   const change = (): void => changed.forEach((f) => f());
   const reaccess = (): void => accessed.forEach((f) => f());
   const disconnect = (record: WindowRecord | null, root?: string): void => disconnected.forEach((f) => f(record, root));
-  return { tools, assistant, hosts, window, records, windows, sent, lost, state, change, reaccess, disconnect };
+  return { tools, assistant, hosts, window, records, windows, sent, lost, state, change, reaccess, disconnect, rules };
 }
 
 const never = new AbortController().signal;
@@ -193,14 +195,33 @@ describe('the tools of an answer', () => {
     }
     expect(Object.keys(OWN_NOTES).sort()).toEqual(['edit_buffer', 'insert_at_cursor', 'read_buffer', 'replace_selection']);
     own.done();
-    const plain = await m.tools.forAnswer(w, false, never);
-    expect(plain.specs).toEqual(SPECS);
+    await m.tools.forAnswer(w, true, never);
     await m.tools.forAnswer(v, true, never);
     expect(m.hosts).toHaveLength(2);
     expect(m.hosts.map((h) => h.started)).toEqual([[{ TICKET: 'ticket-1', ROOT: paper }], [{ TICKET: 'ticket-2', ROOT: other }]]);
     // a restart of the server asks for a new ticket
     m.hosts[0]!.command();
     expect(m.assistant.ticketFor).toHaveBeenCalledTimes(3);
+  });
+
+  it('come from a server started under the rules of the answer: other rules end it and start one that knows them', async () => {
+    const m = setup();
+    const w = m.window();
+    (await m.tools.forAnswer(w, true, never)).done();
+    (await m.tools.forAnswer(w, true, never)).done();
+    expect(m.hosts).toHaveLength(1);
+    // the setting goes to TeXforge’s MCP server’s rules: no notes, and a server without the side bar’s
+    const plain = await m.tools.forAnswer(w, false, never);
+    expect(plain.specs).toEqual(SPECS);
+    expect([m.hosts.length, m.hosts[0]!.closed]).toEqual([2, 1]);
+    plain.done();
+    // and back
+    (await m.tools.forAnswer(w, true, never)).done();
+    expect([m.hosts.length, m.hosts[1]!.closed]).toEqual([3, 1]);
+    expect(m.rules).toEqual([true, false, true]);
+    // a server started again keeps the rules it began with
+    m.hosts[2]!.command();
+    expect(m.rules).toEqual([true, false, true, true]);
   });
 
   it('rejects with the host’s words if the server cannot be started', async () => {

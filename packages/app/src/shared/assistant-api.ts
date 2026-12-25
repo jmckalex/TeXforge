@@ -48,6 +48,11 @@ export const LIVE_SOCKET = 'live.sock';
  * knows the connection as the side bar's own (docs/23 §9).
  */
 export const SIDE_BAR_TICKET_ENV = 'TEXFORGE_SIDE_BAR';
+/**
+ * Set to '1' for a side bar's server started while the side bar's own rules hold (`ai.tools` is
+ * `own`): a snippet then reads no more than the model may (docs/27 §3). Read once, and taken out.
+ */
+export const SIDE_BAR_OWN_ENV = 'TEXFORGE_SIDE_BAR_OWN';
 /** What the side bar's connection is called, in the status bar and in the question. */
 export const SIDE_BAR_NAME = 'AI side bar';
 

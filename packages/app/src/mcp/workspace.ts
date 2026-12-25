@@ -23,6 +23,7 @@ import type { FileEntry, ProjectInfo } from '../shared/api.ts';
 import { engineForFile, texFacts } from '../shared/standalone.ts';
 import { engineScanner } from '../main/engine-scan.ts';
 import { listProjectFiles } from '../main/files.ts';
+import { withNeeds } from '../main/main-file.ts';
 import { PathRefused, resolveInside, resolveRoot, setLinkPolicy, toFileId } from '../main/paths.ts';
 import { loadProject } from '../main/project.ts';
 import { DocSession, docKey, type Outcome } from './doc-session.ts';
@@ -64,30 +65,37 @@ function readJson(file: string): Record<string, unknown> | null {
   }
 }
 
+/** The document the window showed last in the project at `root` (settings.json `projectMain`, main/settings.ts), if any. */
+function rememberedMain(userData: string | null, root: string): FileId | undefined {
+  const main = userData ? (readJson(path.join(userData, 'settings.json'))?.projectMain as Record<string, unknown> | undefined)?.[root] : undefined;
+  return typeof main === 'string' ? main : undefined;
+}
+
 /** The settings and grants of `userData` for the project at `root` (read only; main/outside.ts and programs.ts write them). */
 export function readAllowed(userData: string | null, root: string): Allowed {
   if (!userData) return { outside: 'any', programs: false, lint: { chktex: true, warnings: '' } };
   const settings = readJson(path.join(userData, 'settings.json')) ?? {};
   const lint = (settings.lint ?? {}) as Record<string, unknown>;
-  let outside: string[] | 'any' = 'any';
-  if (settings.outsideFiles === 'ask') {
-    const grants = readJson(path.join(userData, 'outside-grants.json'));
-    const list = (grants?.projects as Record<string, unknown> | undefined)?.[projectKey(root)];
-    const paths = new Set<string>();
-    if (Array.isArray(list)) {
-      for (const g of list as Array<Record<string, unknown>>) {
-        if (!g || typeof g.path !== 'string' || !path.isAbsolute(g.path) || (g.kind !== 'file' && g.kind !== 'folder')) continue;
-        paths.add(g.path);
-        if (typeof g.real === 'string' && path.isAbsolute(g.real)) paths.add(g.real);
-      }
-    }
-    outside = [...paths];
-  }
   return {
-    outside,
+    outside: settings.outsideFiles === 'ask' ? grantedOutside(userData, root) : 'any',
     programs: new FileGrantStore(userData).isGranted(root),
     lint: { chktex: lint.chktex !== false, warnings: typeof lint.warnings === 'string' ? lint.warnings : '' },
   };
+}
+
+/** The files and folders outside the project the user has allowed it, whatever `outsideFiles` says (none without `userData`). */
+export function grantedOutside(userData: string | null, root: string): string[] {
+  const grants = userData ? readJson(path.join(userData, 'outside-grants.json')) : null;
+  const list = (grants?.projects as Record<string, unknown> | undefined)?.[projectKey(root)];
+  const paths = new Set<string>();
+  if (Array.isArray(list)) {
+    for (const g of list as Array<Record<string, unknown>>) {
+      if (!g || typeof g.path !== 'string' || !path.isAbsolute(g.path) || (g.kind !== 'file' && g.kind !== 'folder')) continue;
+      paths.add(g.path);
+      if (typeof g.real === 'string' && path.isAbsolute(g.real)) paths.add(g.real);
+    }
+  }
+  return [...paths];
 }
 
 /**
@@ -147,7 +155,8 @@ export class Workspace {
   /** The project as the window would open it now (re-read every time: `.texforge.toml` may have changed). */
   async project(): Promise<ProjectInfo> {
     const allowed = this.allowed();
-    return loadProject(this.root, { programs: () => allowed.programs, outside: () => allowed.outside, figures: () => false });
+    // (with the document the window showed last: a tool that names none then works on that one)
+    return loadProject(this.root, { programs: () => allowed.programs, outside: () => allowed.outside, figures: () => false, remembered: (root) => rememberedMain(this.options.userData, root) });
   }
 
   /** The project's files: the window's file list (dot folders left out; links that lead out not listed). */
@@ -209,7 +218,9 @@ export class Workspace {
         engine = info.engine;
         engineSource = info.engineSource;
       } else {
-        const choice = engineForFile(facts, info.askedEngines, id);
+        // (with what its class and packages need, read from its own folder, as for the main one)
+        const read = await withNeeds(facts, id, (doc, loads) => engineScanner.needs(this.root, doc, loads));
+        const choice = engineForFile(read, info.askedEngines, id);
         main = id;
         engine = facts.kind === 'context' ? 'context' : choice.engine;
         engineSource = facts.kind === 'context' ? 'context' : choice.source;

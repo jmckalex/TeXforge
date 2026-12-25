@@ -105,6 +105,8 @@ function shownOf(name: string, answer: AiToolAnswer): AiToolResult {
 interface Server {
   record: WindowRecord;
   root: string;
+  /** The side bar's own rules it was started under: what its snippets may read is fixed then. */
+  own: boolean;
   host: ToolHost;
   /** The answers using it now; with none, the timer that ends it. */
   answers: number;
@@ -114,8 +116,8 @@ interface Server {
 export function createSideBarTools(o: {
   assistant: SideBarAssistant;
   windows: Pick<WindowManager, 'all' | 'send' | 'onChanged'>;
-  /** What starts the server for a project, with the ticket for its connection (`serverCommand`). */
-  command: (root: string, ticket: string) => { command: string; args: string[]; env: Record<string, string> };
+  /** What starts the server for a project, with the ticket for its connection and the rules it keeps (`serverCommand`). */
+  command: (root: string, ticket: string, own: boolean) => { command: string; args: string[]; env: Record<string, string> };
   version: string;
   log(line: string): void;
   /** The window's permission or project is gone: an answer of it that works in the project is to end. */
@@ -141,23 +143,23 @@ export function createSideBarTools(o: {
     void s.host.ended().then(() => hosts.delete(s.host));
   }
 
-  function serverOf(record: WindowRecord): Server {
+  function serverOf(record: WindowRecord, own: boolean): Server {
     const root = record.project?.root;
     if (root === undefined) throw new Error('This window has no project open.');
     const known = servers.get(record.id);
-    if (known && known.root === root) return known;
+    if (known && known.root === root && known.own === own) return known;
     end(record.id);
     const host = (o.createHost ?? createToolHost)({
       command: () => {
         // the ticket is for this window and project: a server started again gets a new one
         if (record.project?.root !== root) throw new Error('This window shows another project now.');
-        return o.command(root, assistant.ticketFor(record));
+        return o.command(root, assistant.ticketFor(record), own);
       },
       client: { name: SIDE_BAR_NAME, version: o.version },
       log: o.log,
     });
     hosts.add(host);
-    const s: Server = { record, root, host, answers: 0, idle: null };
+    const s: Server = { record, root, own, host, answers: 0, idle: null };
     servers.set(record.id, s);
     if (!watched.has(record)) {
       watched.add(record);
@@ -185,7 +187,7 @@ export function createSideBarTools(o: {
   }
 
   async function forAnswer(record: WindowRecord, own: boolean, signal: AbortSignal): Promise<AnswerTools> {
-    const s = serverOf(record);
+    const s = serverOf(record, own);
     s.answers++;
     if (s.idle) clearTimeout(s.idle);
     s.idle = null;

@@ -1044,7 +1044,7 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     const side = consentQuestion('논문', 'AI side bar', false, true);
     expect(side.message).toBe('Allow the AI side bar to work in “논문”?');
     expect(side.detail).toBe(
-      'If you allow it, the AI side bar can read the files of this project and those open in this window, including changes you have not saved, see where the cursor and the selection are, ' +
+      'If you allow it, the AI side bar can read the files of this project and those open in this window, including changes you have not saved, and what its documents read when they are typeset, see where the cursor and the selection are, ' +
         'typeset the project and look at its pages, and edit the text in the editor. What it reads goes to the model chosen in the side bar, and with it to whoever runs that model.\n\n' +
         'Each edit appears at once and is one step of Edit → Undo. It cannot save, close, rename, delete or create files, or change settings or permissions. While it is connected the window says so, with Disconnect.\n\n' +
         'TeXforge remembers your answer for this project folder, and it also counts for other AI assistants that connect to this window. You can withdraw it in Project Settings.',
@@ -1165,6 +1165,55 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     expect(await allow()).toMatchObject({ ok: false, why: 'connect-off' });
     expect(m.grants.answer(m.a.project!.root)).toBe('deny');
     expect(asked).toHaveLength(3);
+  });
+
+  it('asks for the button three times a minute at most in one window, and then changes nothing', async () => {
+    const m = await sideBarMain('deny');
+    let asked = 0;
+    seams.texforgePromptSeam = () => {
+      asked++;
+      return 1;
+    };
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(5_000_000);
+    try {
+      for (let i = 0; i < 7; i++) expect(await m.server.allow(m.a as never), `call ${i}`).toMatchObject({ ok: false, why: 'denied' });
+      expect(asked).toBe(3);
+      expect(m.grants.answer(m.a.project!.root)).toBe('deny');
+      // the other window has three of its own
+      await m.server.allow(m.b as never);
+      expect(asked).toBe(4);
+      // the question before a message is asked as before
+      m.grants.forget(m.a.project!.root);
+      expect(await m.server.consent(m.a as never)).toBe('deny');
+      expect(asked).toBe(5);
+      clock.mockReturnValue(5_000_000 + 59_999);
+      await m.server.allow(m.a as never);
+      expect(asked).toBe(5);
+      clock.mockReturnValue(5_000_000 + 60_000);
+      await m.server.allow(m.a as never);
+      expect(asked).toBe(6);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('counts no call that joins a question already up', async () => {
+    const m = await sideBarMain(null);
+    const answers: Array<(n: number) => void> = [];
+    seams.texforgePromptSeam = () => new Promise<number>((r) => answers.push(r));
+    const calls = Array.from({ length: 6 }, () => m.server.allow(m.a as never));
+    for (let i = 0; i < 100 && answers.length === 0; i++) await tick(10);
+    expect(answers).toHaveLength(1);
+    answers[0]!(1);
+    for (const c of calls) expect(await c).toMatchObject({ ok: false, why: 'denied' });
+    // two more questions in the same minute
+    let more = 0;
+    seams.texforgePromptSeam = () => {
+      more++;
+      return 1;
+    };
+    for (let i = 0; i < 4; i++) await m.server.allow(m.a as never);
+    expect(more).toBe(2);
   });
 
   it('says when the side bar’s access may have changed: a setting, an answer given or withdrawn, the connection', async () => {
@@ -1304,6 +1353,136 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
       turnOff();
     }
   });
+
+  it('lets no edit of a stopped answer arrive, also with the next message sent at once', async () => {
+    const data = path.join(dir, 'd');
+    const proj = fs.mkdtempSync(path.join(dir, 'p-'));
+    fs.writeFileSync(path.join(proj, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n가나다.\n\\end{document}\n');
+    const record = { project: { root: proj, name: 'paper' }, win: { isDestroyed: () => false, webContents: { on: () => undefined } } };
+    const { server, grants, sent, turnOff } = makeMain(data, { record });
+    grants.set(proj, 'allow', 'Test');
+    let running = { turn: 'turn-1', own: true };
+    server.sideBarAnswers(() => running);
+    await server.start();
+    const env = { ...process.env, TEXFORGE_USER_DATA: data };
+    const host = createToolHost({
+      command: () => serverCommand({ app: { command: process.execPath, args: ['--no-warnings', TF, 'mcp'] }, root: proj, ticket: server.ticketFor(record as never), env, own: true }),
+      client: { name: 'AI side bar', version: 'test' },
+      log: () => undefined,
+    });
+    const requests = () => sent.filter((s) => s.event === 'assistant-request').map((s) => s.payload);
+    try {
+      // the first answer reads the buffer: the server is connected from here on
+      const read = host.call('read_buffer', {});
+      read.catch(() => undefined);
+      for (let i = 0; i < 3000 && requests().length === 0; i++) await tick(10);
+      ipc.get('assistant:answer')!({ sender: {}, senderFrame: { url: '' } }, requests()[0]!.nonce, { ok: true, result: { file: 'main.tex', version: 1, unsaved: false, shown: true, text: '가나다.\n', lines: 1 } });
+      await read;
+      // it edits, and the user sends the next message while the call is on its way: the answer is
+      // stopped and the next one runs at once
+      const stop = new AbortController();
+      const edit = host.call('edit_buffer', { file: 'main.tex', version: 1, edits: [{ old: '가나다', new: 'STALE' }] }, stop.signal);
+      edit.catch(() => undefined);
+      await new Promise((r) => setImmediate(r));
+      stop.abort();
+      running = { turn: 'turn-2', own: true };
+      await expect(edit).rejects.toMatchObject({ name: 'AbortError' });
+      await tick(3000);
+      expect(requests().filter((r) => r.op === 'edit')).toEqual([]);
+    } finally {
+      host.close();
+      await host.ended();
+      turnOff();
+    }
+  });
+
+  it('says which open files the window typeset as they are saved: those outside the document’s folder', async () => {
+    const data = path.join(dir, 'd');
+    const proj = fs.mkdtempSync(path.join(dir, 'p-'));
+    fs.mkdirSync(path.join(proj, 'papers', 'one'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'papers', 'one', 'main.tex'), '\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n');
+    const record = { project: { root: proj, name: 'papers' }, win: { isDestroyed: () => false, webContents: { on: () => undefined } } };
+    const { server, grants, sent, turnOff } = makeMain(data, { record });
+    grants.set(proj, 'allow', 'Test');
+    server.sideBarAnswers(() => ({ turn: 'turn-1', own: true }));
+    await server.start();
+    const host = createToolHost({
+      command: () => serverCommand({ app: { command: process.execPath, args: ['--no-warnings', TF, 'mcp'] }, root: proj, ticket: server.ticketFor(record as never), env: { ...process.env, TEXFORGE_USER_DATA: data }, own: true }),
+      client: { name: 'AI side bar', version: 'test' },
+      log: () => undefined,
+    });
+    let asSaved: string[] | undefined;
+    let seen = 0;
+    const window = setInterval(() => {
+      const requests = sent.filter((s) => s.event === 'assistant-request').map((s) => s.payload);
+      for (; seen < requests.length; seen++) {
+        const r = requests[seen]!;
+        const doc = { document: 'papers/one/main.tex', engine: 'pdflatex', outcome: 'settled', pages: 1, diagnostics: [], structure: null, ...(asSaved ? { as_saved: asSaved } : {}) };
+        ipc.get('assistant:answer')!({ sender: {}, senderFrame: { url: '' } }, r.nonce, r.op === 'doc' ? { ok: true, result: doc } : { ok: false, error: 'not here' });
+      }
+    }, 5);
+    /** What `typeset` and `diagnostics` both say typeset the document. */
+    const by = async (files: string[] | undefined): Promise<string> => {
+      asSaved = files;
+      const said = [];
+      for (const tool of ['typeset', 'diagnostics']) {
+        const [first] = (await host.call(tool, {})).content;
+        said.push((JSON.parse((first as { text: string }).text) as { typeset_by: string }).typeset_by);
+      }
+      expect(said[1]).toBe(said[0]);
+      return said[0]!;
+    };
+    const words = 'TeXforge’s window: the open buffers, unsaved changes included';
+    try {
+      expect(await by(undefined)).toBe(words);
+      expect(await by(['shared/common.tex'])).toBe(`${words}, but shared/common.tex as it is saved: it lies outside the document’s folder, so its unsaved changes are typeset once the user saves it`);
+      expect(await by(['shared/common.tex', 'shared/refs.bib'])).toBe(`${words}, but shared/common.tex and shared/refs.bib as they are saved: they lie outside the document’s folder, so their unsaved changes are typeset once the user saves them`);
+      expect(await by(['a.sty', 'shared/공통.tex', 'b.bib'])).toBe(`${words}, but a.sty, shared/공통.tex, and b.bib as they are saved: they lie outside the document’s folder, so their unsaved changes are typeset once the user saves them`);
+    } finally {
+      clearInterval(window);
+      host.close();
+      await host.ended();
+      turnOff();
+    }
+  });
+
+  it('tries LaTeX out with the preamble of the window’s document, also when the project’s main one is another', async () => {
+    const data = path.join(dir, 'd');
+    const proj = fs.mkdtempSync(path.join(dir, 'p-'));
+    // a folder of two papers, of which only the second has \paperword
+    for (const [name, preamble] of [['one', ''], ['two', '\\newcommand{\\paperword}{TWO 둘}\n']] as const) {
+      fs.mkdirSync(path.join(proj, 'papers', name), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'papers', name, 'main.tex'), `% !TeX program = lualatex\n\\documentclass{article}\n${preamble}\\begin{document}\nx\n\\end{document}\n`);
+    }
+    const record = { project: { root: proj, name: 'papers' }, win: { isDestroyed: () => false, webContents: { on: () => undefined } } };
+    const { server, grants, sent, turnOff } = makeMain(data, { record });
+    grants.set(proj, 'allow', 'Test');
+    server.sideBarAnswers(() => ({ turn: 'turn-1', own: true }));
+    await server.start();
+    const host = createToolHost({
+      command: () => serverCommand({ app: { command: process.execPath, args: ['--no-warnings', TF, 'mcp'] }, root: proj, ticket: server.ticketFor(record as never), env: { ...process.env, TEXFORGE_USER_DATA: data }, own: true }),
+      client: { name: 'AI side bar', version: 'test' },
+      log: () => undefined,
+    });
+    // the window shows the second paper, and answers as requests come
+    let seen = 0;
+    const window = setInterval(() => {
+      const requests = sent.filter((s) => s.event === 'assistant-request').map((s) => s.payload);
+      for (; seen < requests.length; seen++) {
+        const r = requests[seen]!;
+        ipc.get('assistant:answer')!({ sender: {}, senderFrame: { url: '' } }, r.nonce, r.op === 'doc' ? { ok: true, result: { document: 'papers/two/main.tex', outcome: 'settled' } } : { ok: false, error: 'not open' });
+      }
+    }, 5);
+    try {
+      const drawn = await host.call('render_snippet', { latex: '\\paperword' });
+      expect(drawn.content.map((c) => (c.type === 'text' ? c.text : c.type))).toEqual(['image', expect.stringContaining('"errors": []')]);
+    } finally {
+      clearInterval(window);
+      host.close();
+      await host.ended();
+      turnOff();
+    }
+  }, 240_000);
 });
 
 // ---------------------------------------------------------------- the MCP server's side
@@ -1396,6 +1575,24 @@ describe('the MCP server’s link to the window', () => {
     expect(await link.ensure(2000)).toBe(false);
     expect(link.why).toMatch(/not private/);
     await new Promise((r2) => server.close(r2));
+  });
+  it('writes nothing of a call that was cancelled before it got here', async () => {
+    const data = path.join(dir, 'd');
+    const asked: unknown[] = [];
+    const { server } = await fakeMain(data, (m, send) => {
+      if (m.type === 'project') send({ type: 'welcome', protocol: LIVE_PROTOCOL, project: 'paper', review: false });
+      else if (m.type === 'request') (asked.push(m.op), send({ type: 'answer', id: m.id, ok: true, result: {} }));
+    });
+    const link = new LiveLink({ dataDir: data, root: dir, log: () => undefined });
+    expect(await link.ensure(2000)).toBe(true);
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(link.request({ op: 'edit', file: 'main.tex', version: 3, edits: [{ old: '가나다', new: 'STALE' }] }, stopped.signal)).rejects.toThrow('Cancelled.');
+    // (a later one reaches main, and is all it has seen)
+    await link.request({ op: 'state' }, new AbortController().signal);
+    expect(asked).toEqual(['state']);
+    link.close();
+    await new Promise((r) => server.close(r));
   });
   it('takes no for an answer, and never comes back after Disconnect', async () => {
     const data = path.join(dir, 'd');

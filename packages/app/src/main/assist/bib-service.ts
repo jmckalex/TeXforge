@@ -40,7 +40,8 @@ const MAX_NAMES = 64;
  */
 export const MAX_WATCHED_PER_WINDOW = 16;
 
-type Found = { path: string; stamp: string; size: number } | { status: 'missing' | 'refused' | 'error'; message: string; path: string | null };
+/** `lexical`: the path the name was found by (`path`: where it leads). */
+type Found = { path: string; lexical: string; stamp: string; size: number } | { status: 'missing' | 'refused' | 'error'; message: string; path: string | null };
 
 export class BibService {
   readonly #workerFile: string | null;
@@ -144,7 +145,7 @@ export class BibService {
           return { status: 'refused', path: lexical, message: 'outside the project, and not among the files you allowed it to read' };
         }
         if (st.size > MAX_BYTES) return { status: 'error', path: real, message: `larger than ${MAX_BYTES / 1048576} MB` };
-        return { path: real, stamp: `${st.mtimeMs}:${st.size}`, size: st.size };
+        return { path: real, lexical, stamp: `${st.mtimeMs}:${st.size}`, size: st.size };
       }
     }
     return { status: 'missing', path: null, message: 'not found beside the main file or in the project' };

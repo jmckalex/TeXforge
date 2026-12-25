@@ -11,7 +11,7 @@ import path from 'node:path';
 
 import { developmentResources, resourcesIn } from '@texforge/core';
 
-import { claimStdout, parseArgs, runServer, takeSideBarTicket } from './index.ts';
+import { claimStdout, parseArgs, runServer, takeSideBarOwn, takeSideBarTicket } from './index.ts';
 
 export interface AppRunOptions {
   /** process.argv, less the executable (and in development the app's folder). */
@@ -65,7 +65,7 @@ export async function runInApp(o: AppRunOptions): Promise<number> {
       ticket: takeSideBarTicket(process.env),
       resources: o.resourcesDir ? resourcesIn(o.resourcesDir, o.dataDir) : developmentResources(),
       info: { name: 'texforge', title: 'TeXforge', version: o.version },
-      tools: { appCommand: o.appCommand, chktex: { dir: o.chktexDir, workerFile: path.join(o.outDir, 'chktex-worker.cjs') } },
+      tools: { appCommand: o.appCommand, chktex: { dir: o.chktexDir, workerFile: path.join(o.outDir, 'chktex-worker.cjs') }, own: takeSideBarOwn(process.env) },
       input: serverInput(),
       write,
       log: (line) => process.stderr.write(`texforge-mcp: ${line}\n`),
