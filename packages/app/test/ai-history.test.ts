@@ -34,6 +34,16 @@ describe('a history over its limit', () => {
     }
   });
 
+  it('keeps the exchange before the current turn while the two fit, however long it is', () => {
+    const history = [turn(100_000, 'a'), turn(310_000, 'b'), turn(1_000, 'n')];
+    expect(trim(history, chars)).toBe(true);
+    expect([history.length, size(history)]).toEqual([2, 311_000]);
+    // it goes when they do not
+    history.push(turn(95_000, 'm'));
+    expect(trim(history, chars)).toBe(true);
+    expect([history.length, size(history)]).toEqual([2, 96_000]);
+  });
+
   it('never drops the current turn, however long it is', () => {
     const history = [...turns(3, 100_000), turn(500_000, 'n')];
     expect(trim(history, chars)).toBe(true);

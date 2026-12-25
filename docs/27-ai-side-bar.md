@@ -33,6 +33,7 @@ What holds it together:
 | `app/src/main/ai/side-bar-tools.ts`, `own-rules.ts` | The tools of each window (§3): one server a window, the permission, what a call gives the model and the side bar; and what may be read while its own rules hold |
 | `app/src/main/ai/tool-host.ts` | The tools' server: started, spoken to and ended (docs/23 §9) |
 | `app/src/main/ai/backend.ts` | `AiBackend`, what a backend of any kind is to the service |
+| `app/src/main/ai/backend-list.ts`, `app/src/shared/ai-backends.ts` | The list of who can answer (§8): read and checked, old settings brought up to date, entries added, changed and removed; and what main, the side bar and Settings all go by: the limits, the names, whether an entry can answer |
 | `app/src/main/ai/openai.ts`, `sse.ts` | OpenAI-compatible servers |
 | `app/src/main/ai/anthropic.ts` | Claude at an endpoint (§4a) |
 | `app/src/main/ai/endpoint.ts`, `app/src/shared/ai-tool-set.ts` | What the two clients of an endpoint share (limits, errors, tool calls, pictures); a tool and its answer |
@@ -60,7 +61,7 @@ relay, `settings.ts` and the Settings window have `ai`, and a project's saved vi
    cursor and the selection under the turn's ID for the editing tools (§3), and sends the message
    with the turn's ID, the conversation's ID and the APA 7th switch.
 2. Main checks IDs, types and sizes (`readMessage`), stops the window's running answer, and starts
-   a turn of the backend that answers (`ai.backend`, §2). A window has one conversation: a message with a new ID
+   a turn of the backend that answers (`ai.backend`, §8). A window has one conversation: a message with a new ID
    makes main forget the one before it, as New Conversation does. Main keeps its words (the
    user's, the answers, a line for each edit that the window makes, and how an answer ended that
    failed or was stopped) and hands them to each turn (§6). With another entry than last
@@ -447,7 +448,8 @@ as MCP pictures (§5). A picture from a tool goes to an endpoint like this:
 - **The history** is kept in main, for one server: at another origin it begins anew, with the words
   so far (§6). Above 400,000 characters the oldest turns are dropped, down to 300,000 (a server
   keeps what it has read only while the front of a request is the same, so the front must not move
-  with every message), and what is left then begins with the line
+  with every message; the last exchange stays, though, as long as it and the new message are not
+  over the limit by themselves), and what is left then begins with the line
   "[The beginning of this conversation was left out.]". Every turn
   in it ends with words of the assistant, because some templates refuse roles that do not alternate.
   Where the model did not end with some, the history alone (not the window) gets them: after Stop
@@ -694,7 +696,7 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   the version, takes the line when the others do not fit beside it. The menu's rows arrive after
   it opens and the button may stand low, so this popover is placed again whenever its size changes
   (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
-  room, no higher than that room, so that it scrolls. After a click in it, a new placing keeps the
+  room, no higher than that room, so that it scrolls. After a star is clicked, a new placing keeps the
   keyboard's row in view only if it was: the menu does not go back to it from where the user has
   scrolled. The toolbar's popovers are placed once, as before.
 - **Favorites** (`shared/ai-favorites.ts`, `ai.favorites`). Every model's row in the menu has a star

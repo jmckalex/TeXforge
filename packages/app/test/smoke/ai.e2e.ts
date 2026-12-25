@@ -2347,8 +2347,8 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
     }
   });
 
-  // A click on a star can widen the menu (a favorite's row is longer), which places it again: it
-  // then went back to the row with the keyboard, and the row under the pointer moved
+  // Should the menu's size change after a star is clicked, it is placed again: it then went back to
+  // the row with the keyboard, and the row under the pointer moved
   test('opened with the keyboard, a star clicked further down, the menu stays where it is when its size then changes', async () => {
     const usual = server.models;
     const model = (i: number): string => `local-model-${String(i).padStart(2, '0')}`;

@@ -149,6 +149,16 @@ describe('a snippet under the side bar’s own rules', () => {
     keptBack(await snippet(own, input(files)), 'I', files);
   }, 240_000);
 
+  it('is told which file outside the project it does not read, and of no way to allow it', async () => {
+    usual();
+    const out = await snippet(own, '\\input{../outside.txt}');
+    expect(out).toContain(`${tmp}/outside.txt is outside the project folder, and a snippet does not read it under the side bar’s own rules; leave it out or tell the user.`);
+    expect(out).not.toContain('Allow This File');
+    // a hidden file is for TeX not there, and nothing more is said of it
+    expect(await snippet(own, '\\input{.env}')).not.toContain('a snippet does not read it');
+    expect(await snippet(mcp, '\\input{../outside.txt}')).not.toContain('a snippet does not read it');
+  }, 240_000);
+
   it('nor with \\includegraphics', async () => {
     const files = ['.figs/secret.png', '../outside.png', `${tmp}/outside.png`, 'link-out.png', 'linked/pic.png', `${home}/.made-up-ssh/pic.png`];
     const out = await snippet(own, pictures(files));

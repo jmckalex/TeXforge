@@ -252,9 +252,11 @@ describe('the snippet’s session', () => {
         for (const to of ['.env', secret]) {
           fs.rmSync(notes);
           fs.symlinkSync(to, notes);
-          expect(await said(peek), to).toBe('NOTFOUND');
+          // (of a file outside the project it is told that it is kept back, of a hidden one nothing)
+          const kept = to === secret ? `${secret} is outside the project folder, and a snippet does not read it under the side bar’s own rules; leave it out or tell the user.,NOTFOUND` : 'NOTFOUND';
+          expect(await said(peek), to).toBe(kept);
           // and in another text
-          expect(await said(`${peek} `), to).toBe('NOTFOUND');
+          expect(await said(`${peek} `), to).toBe(kept);
           fs.rmSync(notes);
           write(notes, 'made-up-notes-5523\n');
           expect(await said(peek)).toContain('SEEN made-up-notes-5523');

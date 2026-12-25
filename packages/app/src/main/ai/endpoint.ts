@@ -141,13 +141,18 @@ export async function callTool(call: { name: string; args: string }, turn: AiTur
   }
 }
 
-/** Drop whole turns, the oldest first, once the conversation is too long (down to `TRIMMED`); never the current one. Says whether any went. */
+/**
+ * Drop whole turns, the oldest first, once the conversation is too long: down to `TRIMMED`, but the
+ * exchange before the current one goes only if the two are over the limit by themselves. Never the
+ * current one. Says whether any went.
+ */
 export function trim<T>(turns: T[][], chars: (message: T) => number): boolean {
   const size = (turn: T[]): number => turn.reduce((n, m) => n + chars(m), 0);
   let total = turns.reduce((n, turn) => n + size(turn), 0);
   if (total <= MAX_HISTORY) return false;
   const had = turns.length;
-  while (turns.length > 1 && total > TRIMMED) total -= size(turns.shift()!);
+  while (turns.length > 2 && total > TRIMMED) total -= size(turns.shift()!);
+  while (turns.length > 1 && total > MAX_HISTORY) total -= size(turns.shift()!);
   return turns.length < had;
 }
 
