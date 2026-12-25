@@ -9,12 +9,15 @@ import { clear, h } from './dom.ts';
 
 export interface NoticeAction {
   label: string;
-  run(): void;
+  /** `byKeyboard`: pressed with a key, not clicked. */
+  run(byKeyboard?: boolean): void;
   /** The action closes the notice (default true). */
   closes?: boolean;
   testId?: string;
   /** The default action, drawn in the accent colour. */
   primary?: boolean;
+  /** A click leaves the keyboard where it is, such as in the AI side bar's input. */
+  keepsKeyboard?: boolean;
 }
 
 /** A line of a notice with its own buttons (several files, each with its own Allow or Remove). */
@@ -66,9 +69,10 @@ export class Notices {
       h('button', {
         class: a.primary ? 'notice-action primary' : 'notice-action',
         'data-testid': a.testId ?? 'notice-action',
-        onclick: () => {
+        onmousedown: a.keepsKeyboard && ((e) => e.preventDefault()),
+        onclick: (e) => {
           if (a.closes !== false) this.close(n.id);
-          a.run();
+          a.run((e as MouseEvent).detail === 0);
         },
       }, a.label);
     for (const a of n.actions ?? []) el.append(button(a));

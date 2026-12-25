@@ -173,7 +173,7 @@ function open() {
     version,
     /** The last notice shown, and what its button `label` does. */
     notice: (): Notice => notices.at(-1)!,
-    press: (label: string): void => notices.at(-1)!.actions!.find((a) => a.label === label)!.run(),
+    press: (label: string, byKeyboard = false): void => notices.at(-1)!.actions!.find((a) => a.label === label)!.run(byKeyboard),
     buttons: (): string[] => notices.at(-1)!.actions!.map((a) => a.label),
     suggestion: (file = 'main.tex') => pane.outsideState(file)!.state.field(outsideSuggestion, false) ?? null,
     text: (file = 'main.tex') => pane.textOf(file)!,
@@ -305,7 +305,9 @@ describe('the review of the side bar’s edits', () => {
     w.connect('AI side bar', 'Claude Code');
     const second = w.edit('main.tex', 'Three', 'Drei', 'another');
     expect(value(await w.answer(first))).toEqual({ file: 'main.tex', outcome: 'withdrawn: a newer suggestion took its place' });
-    await vi.waitFor(() => expect(w.notices).toHaveLength(2));
+    await vi.waitFor(() => expect(w.notices).toHaveLength(3));
+    // the user is told that the side bar's is gone
+    expect(w.notices[1]).toMatchObject({ id: 'assistant-replaced', text: 'A newer suggestion has replaced the one in main.tex. Nothing was changed there.', timeoutMs: 15_000 });
     // named after the assistant that is not the side bar
     expect(w.notice().text).toBe('Claude Code suggests an edit in main.tex.');
     // another assistant's stays at the side bar's Stop
@@ -451,15 +453,18 @@ describe('the tab of a waiting suggestion', () => {
 });
 
 describe('the keyboard after Accept or Reject', () => {
-  it('is in the editor', async () => {
+  it('goes to the editor when the button was pressed with a key, and stays where it is after a click', async () => {
     for (const from of ['own', 'mcp'] as const) {
       for (const button of ['Accept', 'Reject']) {
-        const w = open();
-        const focus = vi.spyOn(w.pane, 'focus');
-        w.edit('main.tex', 'two', 'zwei', from);
-        await vi.waitFor(() => expect(w.notices).toHaveLength(1));
-        w.press(button);
-        expect(focus, `${from} ${button}`).toHaveBeenCalledTimes(1);
+        for (const byKeyboard of [true, false]) {
+          const w = open();
+          const focus = vi.spyOn(w.pane, 'focus');
+          w.edit('main.tex', 'two', 'zwei', from);
+          await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+          expect(w.notice().actions!.map((a) => a.keepsKeyboard)).toEqual([true, true, true]);
+          w.press(button, byKeyboard);
+          expect(focus, `${from} ${button} ${byKeyboard ? 'with a key' : 'clicked'}`).toHaveBeenCalledTimes(byKeyboard ? 1 : 0);
+        }
       }
     }
   });

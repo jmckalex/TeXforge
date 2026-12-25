@@ -246,6 +246,7 @@ describe('the tools of the AI side bar', () => {
     await writeFile(path.join(proj, 'main.tex'), MAIN);
     await writeFile(path.join(proj, 'appendix.tex'), APPENDIX);
     await writeFile(path.join(proj, 'notes.tex'), NOTES);
+    await writeFile(path.join(proj, 'empty.tex'), '');
     await writeFile(path.join(proj, '.latexmkrc'), '# the-words-of-the-hidden-file\n');
     await mkdir(path.join(tmp, 'outside'));
     await writeFile(path.join(tmp, 'outside', 'key.txt'), 'the-words-of-a-secret\n');
@@ -371,8 +372,13 @@ describe('the tools of the AI side bar', () => {
     assert.equal(await p.getByTestId('ai-thinking').last().isVisible(), false, 'no Thinking… while it is the user’s turn');
     assert.ok((await p.locator('[data-suggest-delete]').count()) > 0, 'shown in the editor');
     assert.equal(await text(p), MAIN);
+    // the user goes on writing in the side bar: a click on Accept leaves the keyboard there
+    await p.getByTestId('ai-input').click();
+    await p.keyboard.type('Then the');
     await p.getByTestId('assistant-accept').click();
+    await p.keyboard.type(' next one');
     await answered(p, 'Proposed.');
+    assert.equal(await p.getByTestId('ai-input').inputValue(), 'Then the next one');
     assert.equal(await text(p), MAIN.replace('twise', 'twice'));
     assert.deepEqual(await toolLines(p), ['Edited main.tex, line 5Show']);
     assert.equal(JSON.parse(told(server.chats.at(-1)!).at(-1)!)['outcome'], 'accepted by the user');
@@ -473,6 +479,24 @@ describe('the tools of the AI side bar', () => {
     assert.equal(await text(p), MAIN);
     await on.setChecked(true);
     await setSwitch(app, 'reviewEdits', false);
+  });
+
+  test('a file with no text yet is filled by an empty old, behind the one on screen; one with text refuses it', async () => {
+    const app = a!;
+    const p = app.page;
+    await p.getByTestId('ai-new').click();
+    server.replies.push(edit('empty.tex', ['', 'The first line.\n']), edit('empty.tex', ['', 'Another start.\n']), says('Begun.'));
+    await say(p, 'Begin the empty file.');
+    await answered(p, 'Begun.');
+    assert.equal(await front(p), 'main.tex');
+    const [first, second] = told(server.chats.at(-1)!).slice(-2) as [string, string];
+    assert.equal(JSON.parse(first)['outcome'], 'applied', first);
+    assert.match(second, /old is empty, which is only for a file that has no text yet\. Give the exact text to replace\./);
+    await tab(p, 'empty.tex');
+    assert.equal(await text(p), 'The first line.\n');
+    await undo(p);
+    await waitUntil('empty again', async () => (await text(p)) === '');
+    await tab(p, 'main.tex');
   });
 
   test('an edit of several replacements in a file that is not open: opened behind, and one ⌘Z takes the whole back', async () => {

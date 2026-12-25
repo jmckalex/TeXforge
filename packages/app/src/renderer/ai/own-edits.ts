@@ -780,13 +780,16 @@ function holdStretches(host: OwnHost, path: FileId, stretches: ReadonlyArray<Fou
       const out: Found[] = [];
       for (const h of held) {
         const at = host.editor.heldPlace(h.name);
-        if (at === null || at.changedBy !== undefined) return null;
+        if (at === null) return null;
         if (h.whole) {
           if (text.trim() !== '') return null;
           out.push({ from: 0, to: text.length, insert: h.insert });
           continue;
         }
-        if (h.old !== '' && flat(text.slice(at.from, at.to)) !== flat(h.old)) return null;
+        const there = text.slice(at.from, at.to);
+        // (changed by the user and put back, as with an undo, a stretch reads as it did)
+        if (at.changedBy !== undefined && (h.old === '' || there !== h.old)) return null;
+        if (h.old !== '' && flat(there) !== flat(h.old)) return null;
         // what stands now from the character before it to the stretch, and from it to the one behind
         // (where that character is gone, all that stands there)
         const beside = (name: string): { from: number; to: number } | null => {

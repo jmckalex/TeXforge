@@ -219,7 +219,8 @@ export function checkLiveRequest(raw: unknown): Checked<LiveRequest> & { id?: nu
         if (!isObj(e)) return fail(`edits[${i}] must be an object`);
         const bad = Object.keys(e).find((k) => k !== 'old' && k !== 'new' && k !== 'line');
         if (bad) return fail(`edits[${i}] has an unknown field ${JSON.stringify(bad.slice(0, 40))}`);
-        if (!text(e.old, LIVE_MAX_TEXT) || e.old.length === 0) return fail(`edits[${i}].old must be the text to replace (1 to ${LIVE_MAX_TEXT} characters)`);
+        // (empty: the first text of a file that has none, which the window judges)
+        if (!text(e.old, LIVE_MAX_TEXT)) return fail(`edits[${i}].old must be the text to replace (at most ${LIVE_MAX_TEXT} characters)`);
         if (!text(e.new, LIVE_MAX_TEXT)) return fail(`edits[${i}].new must be text of at most ${LIVE_MAX_TEXT} characters`);
         if (e.line !== undefined && !whole(e.line, 1, 10_000_000)) return fail(`edits[${i}].line must be a line number`);
         edits.push({ old: e.old, new: e.new, ...(e.line !== undefined ? { line: e.line as number } : {}) });

@@ -179,6 +179,30 @@ describe('Accept after the user typed into what the suggestion is about', () => 
     expect(w.now()).toBe(expected);
   });
 
+  const PUT_BACK = 'We measured trust in 40 people.\nIt was high.\n';
+  it.each([
+    ['edit_buffer', edit('trust in 40 people', 'trust in 42 people'), 'We measured trust in 42 people.\nIt was high.\n'],
+    ['replace_selection', { op: 'replace-selection', expected: 'We measured trust in 40 people.', text: 'We measured trust in 42 people.' }, 'We measured trust in 42 people.\nIt was high.\n'],
+  ])('is made where the user changed the text and put it back: %s', async (_name, call, expected) => {
+    const { undo } = await import('@codemirror/commands');
+    const at = PUT_BACK.indexOf('40');
+    const backs: Array<[string, (w: ReturnType<typeof open>) => void]> = [
+      ['with Undo', (w) => void undo({ state: w.pane.view!.state, dispatch: (tr) => w.pane.view!.dispatch(tr) })],
+      ['by deleting it', (w) => w.user(at, at + 1, '')],
+    ];
+    for (const [how, back] of backs) {
+      const w = open(PUT_BACK, 0, PUT_BACK.indexOf('\n'));
+      expect(await w.ask(call)).toBe(true);
+      w.user(at, at, 'x');
+      expect(w.now()).toBe(PUT_BACK.replace('40', 'x40'));
+      back(w);
+      expect(w.now(), how).toBe(PUT_BACK);
+      const a = await w.accept();
+      expect(a.ok, `${how}: ${JSON.stringify(a)}`).toBe(true);
+      expect(w.now(), how).toBe(expected);
+    }
+  });
+
   const WRAPPED = 'We asked the pupils about the\nharbour and the tides and the\nmoon in two waves.\n';
   it.each([
     ['replace_selection', { op: 'replace-selection', expected: 'harbour and the tides and the\nmoon', text: 'harbour, the tides, and the moon' }, 'harbour, the tides, and the moon'],

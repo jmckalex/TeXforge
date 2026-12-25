@@ -160,6 +160,17 @@ export class AssistantLink {
     else p.moved(now);
   }
 
+  /**
+   * A newer suggestion takes the place of the one that waits. If that was the side bar's, the user
+   * is told: its line in the conversation may be long gone by, and says only that it was suggested.
+   */
+  #makeRoom(): void {
+    const p = this.#pending;
+    if (!p) return;
+    p.decide('replaced');
+    if (p.turn !== undefined) this.#h.notice({ id: 'assistant-replaced', tone: 'info', text: `A newer suggestion has replaced the one in ${p.file}. Nothing was changed there.`, timeoutMs: 15_000 });
+  }
+
   /** Accept changed nothing: the user is told why, in a notice that goes by itself. */
   #notMade(text: string): void {
     this.#h.notice({ id: 'assistant-not-made', tone: 'warning', text, timeoutMs: 15_000 });
@@ -304,7 +315,7 @@ export class AssistantLink {
 
   /** "Review first": the edit shown as a suggestion; made only on Accept, and only if the text it replaces is still there. */
   async #review(ed: AssistantEditor, file: FileId, changes: OutsideChange[], timeoutMs: number, turn: string | undefined): Promise<Answer> {
-    this.#pending?.decide('replaced');
+    this.#makeRoom();
     const id = ++this.#suggestionId;
     // for the side bar, whose line in the conversation says that the edit waits
     const tell = (waits: FileId | null): void => {
@@ -341,7 +352,7 @@ export class AssistantLink {
     ed.suggest(file, { id, changes: changes.map((c) => ({ from: c.from, to: c.to, insert: c.insert })) });
     tell(file);
     let made: Array<{ from: number; to: number }> = [];
-    const accept = (): void => {
+    const accept = (byKeyboard?: boolean): void => {
       const p = this.#pending;
       if (!p || p.id !== id) return;
       const st = ed.outsideState(now);
@@ -357,12 +368,12 @@ export class AssistantLink {
         made = out.ranges;
         p.decide('accepted');
       }
-      ed.focus?.();
+      if (byKeyboard) ed.focus?.();
     };
-    const reject = (): void => {
+    const reject = (byKeyboard?: boolean): void => {
       if (this.#pending?.id !== id) return;
       this.#pending.decide('rejected');
-      ed.focus?.();
+      if (byKeyboard) ed.focus?.();
     };
     // (shown anew, its file comes to the front, scrolled to it)
     const show = (): void => {
@@ -389,7 +400,7 @@ export class AssistantLink {
    * side bar's way. The file on screen stays; Show brings the suggestion's.
    */
   #propose(ed: AssistantEditor, side: OwnSide, turn: string, p: Proposal, timeoutMs: number): Promise<Decision> {
-    this.#pending?.decide('replaced');
+    this.#makeRoom();
     const id = ++this.#suggestionId;
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -427,7 +438,7 @@ export class AssistantLink {
         const s = ed.outsideState(file)?.state.field(outsideSuggestion, false);
         return s?.id === id ? s : null;
       };
-      const accept = (): void => {
+      const accept = (byKeyboard?: boolean): void => {
         if (this.#pending?.id !== id) return;
         const made = shown() ? p.accept() : 'changed';
         // (the editor cannot take them now: the suggestion stays for another try)
@@ -439,12 +450,12 @@ export class AssistantLink {
           this.#notMade(PROGRAM_NOW);
           end({ how: 'refused', words: made.refused });
         } else end({ how: 'accepted', made });
-        ed.focus?.();
+        if (byKeyboard) ed.focus?.();
       };
-      const reject = (): void => {
+      const reject = (byKeyboard?: boolean): void => {
         if (this.#pending?.id !== id) return;
         end({ how: 'rejected' });
-        ed.focus?.();
+        if (byKeyboard) ed.focus?.();
       };
       const show = (): void => {
         const s = shown();
@@ -460,8 +471,12 @@ export class AssistantLink {
     });
   }
 
-  /** The notice of a suggestion: Accept, Reject, and for the side bar's `show`, which brings its file to the front. */
-  #askAbout(sideBar: boolean, file: FileId, accept: () => void, reject: () => void, show?: () => void): void {
+  /**
+   * The notice of a suggestion: Accept, Reject, and for the side bar's `show`, which brings its file
+   * to the front. Accept or Reject pressed with a key puts the keyboard into the editor, since the
+   * button goes with the notice; a click leaves it where the user is writing.
+   */
+  #askAbout(sideBar: boolean, file: FileId, accept: (byKeyboard?: boolean) => void, reject: (byKeyboard?: boolean) => void, show?: () => void): void {
     // (a request that is not the side bar's is another assistant's)
     const who = sideBar ? `The ${SIDE_BAR_NAME}` : (this.#clients.find((c) => c !== SIDE_BAR_NAME) ?? 'The assistant');
     this.#h.notice({
@@ -471,9 +486,9 @@ export class AssistantLink {
       detail: 'Shown in the editor: struck-through text goes, the green text comes in.',
       sticky: true,
       actions: [
-        { label: 'Accept', run: accept, closes: false, testId: 'assistant-accept' },
-        { label: 'Reject', run: reject, closes: false, testId: 'assistant-reject' },
-        ...(show ? [{ label: 'Show', run: show, closes: false, testId: 'assistant-show' }] : []),
+        { label: 'Accept', run: accept, closes: false, keepsKeyboard: true, testId: 'assistant-accept' },
+        { label: 'Reject', run: reject, closes: false, keepsKeyboard: true, testId: 'assistant-reject' },
+        ...(show ? [{ label: 'Show', run: show, closes: false, keepsKeyboard: true, testId: 'assistant-show' }] : []),
       ],
     });
   }

@@ -158,7 +158,9 @@ describe('requests', () => {
     expect(checkLiveRequest(req({ op: 'edit', file: 'm.tex', version: 1, edits: many })).ok).toBe(false);
     expect(checkLiveRequest(req({ op: 'edit', file: 'm.tex', version: 1, edits: [] })).ok).toBe(false);
     expect(checkLiveRequest(req({ op: 'edit', file: 'm.tex', edits: [{ old: 'a', new: 'b' }] })).ok).toBe(false);
-    expect(checkLiveRequest(req({ op: 'edit', file: 'm.tex', version: 1, edits: [{ old: '', new: 'b' }] })).ok).toBe(false);
+    // an empty old reaches the window, which takes it only for a file that has no text yet
+    expect(checkLiveRequest(req({ op: 'edit', file: 'm.tex', version: 1, edits: [{ old: '', new: 'b' }] })).ok).toBe(true);
+    expect(checkLiveRequest(req({ op: 'edit', file: 'm.tex', version: 1, edits: [{ old: 'x'.repeat(LIVE_MAX_TEXT + 1), new: 'b' }] })).ok).toBe(false);
     expect(checkLiveRequest(req({ op: 'insert', text: 'x'.repeat(LIVE_MAX_TEXT + 1) })).ok).toBe(false);
     expect(checkLiveRequest(req({ op: 'doc', timeoutMs: 10_000_000 })).ok).toBe(false);
     expect(checkLiveRequest(req({ op: 'inverse', page: 0, x: Number.NaN, y: 0 })).ok).toBe(false);
