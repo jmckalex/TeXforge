@@ -396,9 +396,12 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
     const tab = s.getByTestId('section-tab-ai');
     await tab.click();
     assert.equal((await tab.innerText()).trim(), 'AI Side Bar');
-    await s.getByTestId('setting-ai.backend').waitFor({ state: 'visible' });
-    assert.equal(await s.getByTestId('setting-ai.backend').inputValue(), 'claude-code');
-    assert.equal(await s.getByTestId('setting-ai.claudePath').inputValue(), path.join(tmp, 'bin', 'claude'));
+    // the settings of before the list, which this app was started with, are in the list now
+    const entry = s.getByTestId('ai-entry-claude-code');
+    await entry.getByTestId('ai-in-use').waitFor({ state: 'visible' });
+    await entry.getByTestId('ai-settings').click();
+    await entry.getByTestId('setting-ai.path').waitFor({ state: 'visible' });
+    assert.equal(await entry.getByTestId('setting-ai.path').inputValue(), path.join(tmp, 'bin', 'claude'));
     await closeWindow(a!, 'settings.html');
   });
 
