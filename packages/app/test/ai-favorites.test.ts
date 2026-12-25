@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeRows, type ClaudeModel } from '../src/main/ai/claude-models.ts';
 import { applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, UserSettingsStore } from '../src/main/settings.ts';
 import { favoriteRows, favoritesOf, toggleRow, type FavoriteRow } from '../src/renderer/ai/conversation.ts';
-import type { AiBackendId, AiModel, AiState } from '../src/shared/ai-api.ts';
+import type { AiBackendId, AiBackendView, AiModel, AiState } from '../src/shared/ai-api.ts';
 import { AI_EFFORTS } from '../src/shared/ai-effort.ts';
 import { isFavorite, MAX_FAVORITES, readFavorites, toggleFavorite, type AiFavorite } from '../src/shared/ai-favorites.ts';
 
@@ -90,40 +90,44 @@ describe('the list as it is read', () => {
 
 describe('the favorites in the settings (ai.favorites)', () => {
   const list = [server('qwen3-30b'), OWN, claude('claude-fable-5-2', 'Fable 5.2')];
+  /** A list of backends with a server of the ID 'openai', as a file from before the list gives. */
+  const backends = [
+    { id: 'claude-code', kind: 'claude-code', on: true, name: '', address: '', omlx: false, path: '' },
+    { id: 'openai', kind: 'openai', on: true, name: '', address: 'http://127.0.0.1:1234/v1', omlx: false, path: '' },
+  ];
   let dir = '';
   beforeEach(async () => void (dir = await mkdtemp(path.join(os.tmpdir(), 'texforge-favorites-'))));
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
   it('are none at first, and a window is told of them', () => {
     expect(defaultUserSettings().ai.favorites).toEqual([]);
-    expect(rendererView(defaultUserSettings(), () => null).ai.favorites).toEqual([]);
-    const s = sanitizeUserSettings({ ai: { favorites: list } });
+    expect(rendererView(defaultUserSettings()).ai.favorites).toEqual([]);
+    const s = sanitizeUserSettings({ ai: { backends, favorites: list } });
     expect(s.problems).toEqual([]);
-    expect(rendererView(s.settings, () => null).ai.favorites).toEqual(list);
+    expect(rendererView(s.settings).ai.favorites).toEqual(list);
   });
 
   it('keep the good entries of a file that has something wrong in them, and name the setting', () => {
     const { settings, problems } = sanitizeUserSettings({ ai: { model: 'kept', favorites: [list[0], { backend: 'openai', model: '', label: 'a server’s model needs a name' }, list[1], claude('--dangerously-skip-permissions', 'x'), { backend: 'codex', model: 'a', label: 'no such kind' }, list[2], list[0]] } });
     expect(settings.ai.favorites).toEqual(list);
-    expect(settings.ai.model).toBe('kept');
+    expect(settings.ai.models).toEqual({ openai: 'kept' });
     expect(problems).toEqual(['ai.favorites']);
-    // the names are checked as ai.model and ai.claudeModel are: only Claude Code's may not look like an option
+    // the names are checked as ai.models are: only Claude Code's may not look like an option
     expect(sanitizeUserSettings({ ai: { favorites: [server('-odd-name')] } })).toMatchObject({ settings: { ai: { favorites: [server('-odd-name')] } }, problems: [] });
     expect(sanitizeUserSettings({ ai: { favorites: 'all of them' } })).toMatchObject({ settings: { ai: { favorites: [] } }, problems: ['ai.favorites'] });
   });
 
   it('are changed by a window’s patch as the model is, and checked', () => {
-    const s = defaultUserSettings();
-    s.ai.model = 'kept';
+    const s = sanitizeUserSettings({ ai: { backends, models: { openai: 'kept' } } }).settings;
     expect(applyRendererPatch(s, { ai: { favorites: list } })).toEqual([]);
-    expect(s.ai).toMatchObject({ model: 'kept', backend: 'openai', favorites: list });
+    expect(s.ai).toMatchObject({ models: { openai: 'kept' }, backend: '', favorites: list });
     expect(applyRendererPatch(s, { ai: { favorites: [server('b'), claude('', 'Claude Code’s choice'), server('')] } } as never)).toEqual(['ai.favorites']);
     expect(s.ai.favorites).toEqual([server('b'), OWN]);
     // what is no list changes nothing
     expect(applyRendererPatch(s, { ai: { favorites: {} } } as never)).toEqual(['ai.favorites']);
     expect(s.ai.favorites).toEqual([server('b'), OWN]);
     // a patch without them leaves them
-    expect(applyRendererPatch(s, { ai: { model: 'other' } })).toEqual([]);
+    expect(applyRendererPatch(s, { ai: { models: { openai: 'other' } } })).toEqual([]);
     expect(s.ai.favorites).toEqual([server('b'), OWN]);
     // and the last one can be taken out
     expect(applyRendererPatch(s, { ai: { favorites: [] } })).toEqual([]);
@@ -131,9 +135,10 @@ describe('the favorites in the settings (ai.favorites)', () => {
   });
 
   it('are written to settings.json and read back', async () => {
+    const file = path.join(dir, 'settings.json');
+    await writeFile(file, JSON.stringify({ version: 1, ai: { backends } }));
     const store = await UserSettingsStore.load(dir);
     await store.update((s) => void applyRendererPatch(s, { ai: { favorites: list } }));
-    const file = path.join(dir, 'settings.json');
     expect((JSON.parse(await readFile(file, 'utf8')) as { ai: { favorites: unknown } }).ai.favorites).toEqual(list);
     const again = await UserSettingsStore.load(dir);
     expect(again.get().ai.favorites).toEqual(list);
@@ -167,34 +172,37 @@ describe('the rows of the Favorites group', () => {
   const listed = serverReady('studio.local', { id: 'gemma-4', label: 'gemma-4', loaded: false }, { id: 'qwen3-30b', label: 'qwen3-30b', loaded: true });
   const states = (openai: AiState | null, cc: AiState | null) => (backend: AiBackendId): AiState | null => (backend === 'openai' ? openai : cc);
   const shown = (rows: FavoriteRow[]): string[] => rows.map((r) => `${r.current ? '✓ ' : ''}${r.label} | ${r.where}${r.loaded ? ' | loaded' : ''}${r.why ? ` | ${r.why}` : ''}`);
+  /** The entries that are on, as main tells a window of them: Claude Code, and a server. */
+  const on = (rows: AiModel[], name = 'oMLX', where = 'On this Mac'): AiBackendView[] => [
+    { id: 'claude-code', kind: 'claude-code', name: 'Claude Code', where: 'Anthropic, through Claude Code', models: rows },
+    { id: 'openai', kind: 'openai', name, where, models: [] },
+  ];
 
   it('are there before any list, with the names saved with them', () => {
-    const rows = favoriteRows(favorites, states(null, null), choice, claudeRows(null, ''), 'On this Mac');
-    expect(shown(rows)).toEqual(['Claude Code’s choice | Claude Code', 'qwen3-30b | On this Mac', 'Fable 5.2 | Claude Code', '✓ gemma-4 | On this Mac']);
+    const rows = favoriteRows(favorites, states(null, null), choice, on(claudeRows(null, '')));
+    expect(shown(rows)).toEqual(['Claude Code’s choice | Claude Code', 'qwen3-30b | oMLX', 'Fable 5.2 | Claude Code', '✓ gemma-4 | oMLX']);
     // and can be chosen at once
     expect(rows.map((r) => [r.favorite.backend, r.id])).toEqual([['claude-code', ''], ['openai', 'qwen3-30b'], ['claude-code', 'claude-fable-5-2'], ['openai', 'gemma-4']]);
-    // with no server set up, a server’s model says what its group says
-    expect(favoriteRows([server('a')], states(null, null), choice, [], '')[0]!.where).toBe('Model server');
   });
 
   it('take the names their groups show once the lists are there, and the server’s loaded mark', () => {
-    const rows = favoriteRows(favorites, states(listed, claudeReady), choice, claudeRows(LISTED, ''), 'On this Mac');
+    const rows = favoriteRows(favorites, states(listed, claudeReady), choice, on(claudeRows(LISTED, ''), 'studio.local', 'studio.local'));
     expect(shown(rows)).toEqual(['Claude Code’s choice (Opus 5.5) | Claude Code', 'qwen3-30b | studio.local | loaded', 'Fable 5.2 | Claude Code', '✓ gemma-4 | studio.local']);
     // a server may name a model otherwise than by its ID
     const named = serverReady('On this Mac', { id: 'qwen3-30b', label: 'Qwen3 30B', loaded: false });
-    expect(favoriteRows([server('qwen3-30b')], states(named, claudeReady), choice, [], 'On this Mac')[0]!.label).toBe('Qwen3 30B');
+    expect(favoriteRows([server('qwen3-30b')], states(named, claudeReady), choice, on([]))[0]!.label).toBe('Qwen3 30B');
   });
 
-  it('stay, and say why, when their kind of model is not ready', () => {
+  it('stay, and say why, when their entry is not ready', () => {
     const down: AiState = { backend: 'openai', ready: false, message: 'oMLX does not answer. Is it running?' };
     const out: AiState = { backend: 'claude-code', ready: false, message: 'Claude Code is not signed in with a Claude plan.' };
-    expect(shown(favoriteRows(favorites, states(down, claudeReady), choice, claudeRows(LISTED, ''), 'On this Mac'))).toEqual([
+    expect(shown(favoriteRows(favorites, states(down, claudeReady), choice, on(claudeRows(LISTED, ''))))).toEqual([
       'Claude Code’s choice (Opus 5.5) | Claude Code',
-      'qwen3-30b | On this Mac | oMLX does not answer. Is it running?',
+      'qwen3-30b | oMLX | oMLX does not answer. Is it running?',
       'Fable 5.2 | Claude Code',
-      '✓ gemma-4 | On this Mac | oMLX does not answer. Is it running?',
+      '✓ gemma-4 | oMLX | oMLX does not answer. Is it running?',
     ]);
-    const rows = favoriteRows(favorites, states(null, out), choice, claudeRows(null, ''), 'On this Mac');
+    const rows = favoriteRows(favorites, states(null, out), choice, on(claudeRows(null, '')));
     expect(rows.map((r) => r.why)).toEqual(['Claude Code is not signed in with a Claude plan.', null, 'Claude Code is not signed in with a Claude plan.', null]);
     expect(rows.map((r) => r.label)).toEqual(['Claude Code’s choice', 'qwen3-30b', 'Fable 5.2', 'gemma-4']);
   });
@@ -202,28 +210,44 @@ describe('the rows of the Favorites group', () => {
   it('stay, and say why, when their list has come without them', () => {
     const without = serverReady('On this Mac', { id: 'gemma-4', label: 'gemma-4', loaded: false });
     const gone = [server('qwen3-30b'), claude('claude-opus-4-1', 'Opus 4.1')];
-    expect(favoriteRows(gone, states(without, claudeReady), choice, claudeRows(LISTED, ''), 'On this Mac').map((r) => r.why)).toEqual(['Not in the server’s list now.', 'Not in Claude Code’s list now.']);
+    expect(favoriteRows(gone, states(without, claudeReady), choice, on(claudeRows(LISTED, ''))).map((r) => r.why)).toEqual(['Not in the server’s list now.', 'Not in Claude Code’s list now.']);
     // a server without a chat model has listed none
-    expect(favoriteRows(gone.slice(0, 1), states(serverReady('On this Mac'), claudeReady), choice, [], 'On this Mac')[0]!.why).toBe('Not in the server’s list now.');
+    expect(favoriteRows(gone.slice(0, 1), states(serverReady('On this Mac'), claudeReady), choice, on([]))[0]!.why).toBe('Not in the server’s list now.');
     // the program that has not listed its models shows plain names, which are no list: the model can be chosen
-    const plain = favoriteRows(gone.slice(1), states(null, claudeReady), choice, claudeRows(null, ''), '')[0]!;
+    const plain = favoriteRows(gone.slice(1), states(null, claudeReady), choice, on(claudeRows(null, '')))[0]!;
     expect([plain.label, plain.why, plain.id]).toEqual(['Opus 4.1', null, 'claude-opus-4-1']);
+  });
+
+  it('of an entry that is off stay, dim; those of Anthropic’s own endpoint say what it costs', () => {
+    const rows = favoriteRows([server('a'), claude('', 'Claude Code’s choice')], states(listed, claudeReady), choice, on([]).slice(0, 1));
+    expect(shown(rows)).toEqual(['a | Off | Turned off in Settings.', 'Claude Code’s choice | Claude Code']);
+    expect(rows[0]).toMatchObject({ id: 'a', current: false });
+    const endpoint: AiBackendView = { id: 'claude-1', kind: 'claude', name: 'api.anthropic.com', where: 'api.anthropic.com', models: [] };
+    const answer: AiState = { backend: 'claude-1', ready: true, where: 'api.anthropic.com', models: [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }] };
+    const paid: AiFavorite[] = [{ backend: 'claude-1', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' }, { backend: 'claude-1', model: 'claude-old', label: 'Old' }];
+    const state = (): AiState => answer;
+    expect(shown(favoriteRows(paid, state, { backend: 'claude-1', model: 'claude-opus-5-5' }, [endpoint]))).toEqual([
+      '✓ Claude Opus 5.5 | api.anthropic.com, billed as API use',
+      'Old | api.anthropic.com, billed as API use | Not in the server’s list now.',
+    ]);
+    // a server without a list leaves out nothing
+    expect(favoriteRows(paid.slice(1), () => ({ ...answer, models: [] }), choice, [endpoint])[0]!.why).toBeNull();
   });
 
   it('are the rows of their groups under any name the program has for the model', () => {
     // saved as `opus` while that was the model in use; now another is, and its row has the full name
     const opus = claude('opus', 'Opus 5.5');
-    const [row] = favoriteRows([opus], states(null, claudeReady), { backend: 'claude-code', model: '' }, claudeRows(LISTED, ''), '');
+    const [row] = favoriteRows([opus], states(null, claudeReady), { backend: 'claude-code', model: '' }, on(claudeRows(LISTED, '')));
     expect(row).toMatchObject({ id: 'claude-opus-5-5', label: 'Opus 5.5', why: null, current: false });
     // the other way round: the row of the model in use has the short name, which choosing the favorite takes too
-    const [fable] = favoriteRows([claude('claude-fable-5-1', 'Fable 5.1')], states(null, claudeReady), { backend: 'claude-code', model: 'fable' }, claudeRows(LISTED, 'fable'), '');
+    const [fable] = favoriteRows([claude('claude-fable-5-1', 'Fable 5.1')], states(null, claudeReady), { backend: 'claude-code', model: 'fable' }, on(claudeRows(LISTED, 'fable')));
     expect(fable).toMatchObject({ id: 'fable', label: 'Fable 5.1', why: null, current: true });
     // the same name of the other kind is not the model in use
-    expect(favoriteRows([server('fable')], states(null, null), { backend: 'claude-code', model: 'fable' }, [], '')[0]!.current).toBe(false);
+    expect(favoriteRows([server('fable')], states(null, null), { backend: 'claude-code', model: 'fable' }, on([]))[0]!.current).toBe(false);
   });
 
   it('show a name even where the file has an empty one', () => {
-    expect(favoriteRows([claude('', ''), server('q', '')], states(null, null), choice, [], '').map((r) => r.label)).toEqual(['Claude Code’s choice', 'q']);
+    expect(favoriteRows([claude('', ''), server('q', '')], states(null, null), choice, on([])).map((r) => r.label)).toEqual(['Claude Code’s choice', 'q']);
   });
 });
 

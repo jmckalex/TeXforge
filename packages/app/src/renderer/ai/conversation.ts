@@ -6,7 +6,8 @@
  * scrolling. side-bar.ts draws it.
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiModel, AiState, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiBackendView, AiContext, AiEvent, AiKind, AiLimit, AiModel, AiState, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import { groupName, runsAt } from '../../shared/ai-backends.ts';
 import type { SideBarAccess } from '../../shared/assistant-api.ts';
 import { effortChoices, effortInForce, type AiEffort } from '../../shared/ai-effort.ts';
 import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
@@ -41,10 +42,12 @@ export interface Exchange {
 
 /** The model in use; an empty `model` is Claude Code's own choice, or no model for a server. */
 export interface Choice {
+  /** The entry of Settings' list that answers, and its kind; '' and null while nobody does. */
   backend: AiBackendId;
+  kind: AiKind | null;
   model: string;
   label: string;
-  /** For Claude Code: the effort chosen ('': the model's own), and the levels the model takes, once they are known. */
+  /** For Claude Code and a Claude endpoint: the effort chosen ('': the model's own), and the levels the model takes, once they are known. */
   effort?: AiEffort | '';
   efforts?: readonly AiEffort[] | undefined;
 }
@@ -94,7 +97,7 @@ export class Conversation {
   #running: Exchange | null = null;
   /** What Claude Code last said about the plan's limits. It is about the account, not a conversation. */
   #limit: AiLimit | null = null;
-  /** Whether the running turn went to a server, whose answer ends that warning. */
+  /** Whether the running turn went to a server or an endpoint, whose answer ends that warning. */
   #toServer = false;
 
   constructor(deps: ConversationDeps, view: ConversationView) {
@@ -136,7 +139,7 @@ export class Conversation {
     if (!hasModel(this.#deps.choice())) return 'no-model';
     const turn = this.#newId();
     const exchange: Exchange = { turn, words: text, parts: [], thinking: true, since: Date.now(), outcome: null };
-    this.#toServer = this.#deps.choice().backend === 'openai';
+    this.#toServer = this.#deps.choice().kind !== 'claude-code';
     this.#exchanges.push(exchange);
     this.#running = exchange;
     this.#view.changed(exchange);
@@ -427,7 +430,7 @@ export function placeText({ file, line, selection }: { file: string | null; line
 
 // ---------------------------------------------------------------------------- the model
 
-export const hasModel = (choice: { backend: AiBackendId; model: string }): boolean => choice.backend !== 'openai' || choice.model !== '';
+export const hasModel = (choice: { kind: AiKind | null; model: string }): boolean => choice.kind === 'claude-code' || (choice.kind !== null && choice.model !== '');
 
 /** How Claude Code's own choice is named where no version stands with it. */
 const CHOICE = 'Claude Code’s choice';
@@ -439,12 +442,17 @@ export function modelButton(choice: Choice): { text: string; name: string } {
   return { text, name: `Model: ${text}` };
 }
 
-/** The level at which Claude Code's model works, with the choice made. */
+/** The level at which the model works, with the choice made. */
 const effortNow = (choice: Choice): AiEffort | '' => effortInForce(choice.effort ?? '', choice.efforts);
 
-/** The button of Claude Code's effort: what it shows, and its name for VoiceOver; null with a server, and with a model that takes no level. */
+/**
+ * The button of the effort: what it shows, and its name for VoiceOver; null with a server, and with
+ * a model that takes no level. A Claude endpoint's levels are known once the menu has listed its
+ * models: until then it has the button only with a level chosen.
+ */
 export function effortButton(choice: Choice): { text: string; name: string } | null {
-  if (choice.backend !== 'claude-code' || choice.efforts?.length === 0) return null;
+  if (!hasModel(choice) || choice.kind === 'openai' || choice.efforts?.length === 0) return null;
+  if (choice.kind === 'claude' && !choice.efforts && !choice.effort) return null;
   const now = effortNow(choice);
   const text = effortChoices(choice.efforts).find((c) => c.id === now)!.label;
   return { text, name: `Effort: ${text}` };
@@ -484,19 +492,21 @@ export function accessLine(access: SideBarAccess | null): AccessLine | null {
   }
 }
 
-/** In the menu's order: Claude Code's models do not lie below a long list of the server's. */
-export const BACKENDS: readonly AiBackendId[] = ['claude-code', 'openai'];
-/** So long the kind below waits for the one above it, whose rows would push its own away from the pointer. */
+/** So long a group waits for those above it, whose rows would push its own away from the pointer. */
 const HOLD_MS = 1500;
 
-/** The answers to the model menu's questions: each backend is asked on its own. */
+/** The answers to the model menu's questions: each entry of Settings' list that is on is asked on its own. */
 export class ModelMenu {
   readonly #ai: Pick<AiApi, 'state'>;
   readonly #changed: (backend: AiBackendId) => void;
   readonly #states = new Map<AiBackendId, AiState>();
   /** The question whose answer is wanted. */
   readonly #asked = new Map<AiBackendId, Promise<AiState>>();
-  /** Runs while the kind below waits. */
+  /** What the last list of each entry said of its models, also after the menu closes. */
+  readonly #lists = new Map<AiBackendId, readonly AiModel[]>();
+  /** The entries of the open menu, in its order. */
+  #order: readonly AiBackendId[] = [];
+  /** Runs while a group may have to wait. */
   #hold: ReturnType<typeof setTimeout> | undefined;
 
   constructor(ai: Pick<AiApi, 'state'>, changed: (backend: AiBackendId) => void) {
@@ -504,9 +514,10 @@ export class ModelMenu {
     this.#changed = changed;
   }
 
-  open(): void {
+  open(backends: readonly AiBackendId[]): void {
+    this.#order = backends;
     this.#hold = setTimeout(() => this.#release(), HOLD_MS);
-    for (const backend of BACKENDS) this.check(backend);
+    for (const backend of backends) this.check(backend);
   }
 
   check(backend: AiBackendId): void {
@@ -519,35 +530,49 @@ export class ModelMenu {
       .then((state) => {
         if (this.#asked.get(backend) !== question) return;
         this.#states.set(backend, state);
+        if (state.ready) this.#lists.set(backend, state.models);
         this.#changed(backend);
-        if (backend === BACKENDS[0]) this.#release();
+        if (this.#hold === undefined) return;
+        // those below may have waited for this one only
+        for (const below of this.#order.slice(this.#order.indexOf(backend) + 1)) this.#changed(below);
+        if (this.#order.every((b) => this.#states.has(b))) this.#stopHold();
       });
+  }
+
+  #stopHold(): void {
+    clearTimeout(this.#hold);
+    this.#hold = undefined;
   }
 
   #release(): void {
     if (this.#hold === undefined) return;
-    clearTimeout(this.#hold);
-    this.#hold = undefined;
-    for (const backend of BACKENDS.slice(1)) this.#changed(backend);
+    this.#stopHold();
+    for (const backend of this.#order) this.#changed(backend);
   }
 
   /** The menu is closed: answers still to come are not wanted. */
   close(): void {
-    clearTimeout(this.#hold);
-    this.#hold = undefined;
+    this.#stopHold();
     this.#asked.clear();
     this.#states.clear();
   }
 
-  /** null: no answer yet, or it waits for the kind above. */
+  /** null: no answer yet, or a group above waits for one, for HOLD_MS at the most. */
   state(backend: AiBackendId): AiState | null {
-    return this.#hold !== undefined && backend !== BACKENDS[0] ? null : (this.#states.get(backend) ?? null);
+    const above = this.#order.slice(0, Math.max(0, this.#order.indexOf(backend)));
+    if (this.#hold !== undefined && above.some((b) => !this.#states.has(b))) return null;
+    return this.#states.get(backend) ?? null;
+  }
+
+  /** What the last list said of an entry's model. */
+  listed(backend: AiBackendId, model: string): AiModel | undefined {
+    return this.#lists.get(backend)?.find((m) => m.id === model);
   }
 }
 
 export interface MenuGroup {
-  title: 'Model server' | 'Runs the Claude Code program';
-  /** Where a server's text goes. */
+  /** The group's title and what stands beside it (shared/ai-backends.ts). */
+  title: string;
   where: string | null;
   /** 'Looking…', or why there is nothing to choose. */
   note: string | null;
@@ -557,18 +582,24 @@ export interface MenuGroup {
 }
 
 /**
- * `claudeModels`: Claude Code's rows as main names them now, with their versions once the program
- * has told them; they stand for those of the check, which may have come before.
+ * The group of an entry that is on. Claude Code's rows are those main names now (`view.models`),
+ * with their versions once the program has told them: they stand for those of the check, which may
+ * have come before. `named`: the model that Settings name for the entry, offered where its server
+ * has no list of models.
  */
-export function menuGroup(backend: AiBackendId, state: AiState | null, choice: { backend: AiBackendId; model: string }, claudeModels: readonly AiModel[] = []): MenuGroup {
-  const group: MenuGroup = { title: backend === 'openai' ? 'Model server' : 'Runs the Claude Code program', where: null, note: null, command: null, models: [], checkAgain: false };
+export function menuGroup(view: AiBackendView, state: AiState | null, choice: { backend: AiBackendId; model: string }, named = ''): MenuGroup {
+  const { title, beside } = groupName(view);
+  const group: MenuGroup = { title, where: beside, note: null, command: null, models: [], checkAgain: false };
+  const rows = (listed: readonly AiModel[]): MenuGroup['models'] =>
+    listed.map((m) => ({ id: m.id, label: m.label, loaded: m.loaded === true, current: choice.backend === view.id && choice.model === m.id, ...(m.names ? { names: m.names } : {}) }));
+  const own = named ? [{ id: named, label: named }] : [];
   if (!state) return { ...group, note: 'Looking…' };
-  if (!state.ready) return { ...group, note: state.message, command: state.command ?? null, checkAgain: true };
-  if (backend === 'openai') group.where = state.where;
-  const listed = backend === 'claude-code' && claudeModels.length ? claudeModels : state.models;
+  // a server without a list: an OpenAI one is not ready then (openai.ts), an endpoint is (anthropic.ts)
+  if (!state.ready) return { ...group, note: state.message, command: state.command ?? null, checkAgain: true, models: state.noList ? rows(own) : [] };
+  let listed: readonly AiModel[] = view.kind === 'claude-code' && view.models.length ? view.models : state.models;
+  if (!listed.length && view.kind === 'claude') listed = own;
   if (!listed.length) return { ...group, note: 'No chat models.', checkAgain: true };
-  const models = listed.map((m) => ({ id: m.id, label: m.label, loaded: m.loaded === true, current: choice.backend === backend && choice.model === m.id, ...(m.names ? { names: m.names } : {}) }));
-  return { ...group, models };
+  return { ...group, models: rows(listed) };
 }
 
 // ---------------------------------------------------------------------------- the favorites
@@ -596,7 +627,7 @@ export interface FavoriteRow {
   /** What choosing it takes: its row's in its own group, else the name saved. */
   id: string;
   label: string;
-  /** Where it runs: 'Claude Code', or what the server's group says. */
+  /** Where it runs: its entry's name, or that it is off. */
   where: string;
   loaded: boolean;
   current: boolean;
@@ -605,27 +636,31 @@ export interface FavoriteRow {
 }
 
 /**
- * The rows of the Favorites group, there at once and in the favorites' order: until a kind has
- * answered, its favorites have the names saved with them and can be chosen. `claudeModels`: as for
- * menuGroup(). `serverPlace`: where the model server's text goes, '' while none is set up.
+ * The rows of the Favorites group, there at once and in the favorites' order: until an entry has
+ * answered, its favorites have the names saved with them and can be chosen. `backends`: the entries
+ * that are on; a favorite of another, which is off, stays, and cannot be chosen.
  */
-export function favoriteRows(favorites: readonly AiFavorite[], state: (backend: AiBackendId) => AiState | null, choice: { backend: AiBackendId; model: string }, claudeModels: readonly AiModel[], serverPlace: string): FavoriteRow[] {
+export function favoriteRows(favorites: readonly AiFavorite[], state: (backend: AiBackendId) => AiState | null, choice: { backend: AiBackendId; model: string }, backends: readonly AiBackendView[]): FavoriteRow[] {
   return favorites.map((favorite) => {
     const { backend, model } = favorite;
+    const saved = favorite.label || model || CHOICE;
+    const view = backends.find((b) => b.id === backend);
+    if (!view) return { favorite, id: model, label: saved, where: 'Off', loaded: false, current: false, why: 'Turned off in Settings.' };
+    const server = view.kind !== 'claude-code';
     const answer = state(backend);
-    const listed: readonly AiModel[] = backend === 'claude-code' && claudeModels.length ? claudeModels : answer?.ready ? answer.models : [];
+    const listed: readonly AiModel[] = !server && view.models.length ? view.models : answer?.ready ? answer.models : [];
     const found = listed.find((m) => m.id === model) ?? listed.find((m) => m.names?.includes(model));
     // Claude Code's rows are a list once the program has said what they are; until then they are
-    // plain names, which leave out nothing that it takes
-    const known = backend === 'openai' ? answer?.ready === true : listed.some((m) => m.efforts !== undefined);
+    // plain names, which leave out nothing that it takes; an endpoint without a list has none either
+    const known = server ? answer?.ready === true && !(view.kind === 'claude' && listed.length === 0) : listed.some((m) => m.efforts !== undefined);
     let why: string | null = null;
     if (answer && !answer.ready) why = answer.message;
-    else if (answer && known && !found) why = `Not in ${backend === 'openai' ? 'the server’s' : 'Claude Code’s'} list now.`;
+    else if (answer && known && !found) why = `Not in ${server ? 'the server’s' : 'Claude Code’s'} list now.`;
     return {
       favorite,
       id: found?.id ?? model,
-      label: (known ? found?.label : undefined) ?? (favorite.label || model || CHOICE),
-      where: backend === 'claude-code' ? 'Claude Code' : (answer?.ready ? answer.where : serverPlace) || 'Model server',
+      label: (known ? found?.label : undefined) ?? saved,
+      where: runsAt(view),
       loaded: found?.loaded === true,
       current: choice.backend === backend && (choice.model === model || choice.model === found?.id),
       why,

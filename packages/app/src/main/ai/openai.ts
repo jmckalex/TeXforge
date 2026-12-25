@@ -87,6 +87,9 @@ interface Status {
   model_type?: unknown;
 }
 
+/** Names that say a model does not chat, for a list that says no type, as OpenAI's own. */
+const NOT_CHAT = /(?:^|[^a-z])(?:embedding|whisper|dall-e|moderation|rerank|transcribe|realtime|image|tts(?![a-z])|sora(?![a-z]))/i;
+
 /** The chat models of /models, marked and narrowed by /models/status, the loaded ones first. */
 function chatModels(list: unknown, status: unknown): AiModel[] | null {
   const listed = (list as { data?: unknown } | null | undefined)?.data;
@@ -102,6 +105,7 @@ function chatModels(list: unknown, status: unknown): AiModel[] | null {
     const s = known.get(m.id);
     const type = s?.model_type ?? m.model_type;
     if (s?.is_helper === true || s?.is_hidden === true || (typeof type === 'string' && type !== 'llm' && type !== 'vlm')) continue;
+    if (typeof type !== 'string' && NOT_CHAT.test(m.id)) continue;
     models.push({ id: m.id, label: m.id, ...(s ? { loaded: s.loaded === true } : {}), ...(type === 'llm' || type === 'vlm' ? { pictures: type === 'vlm' } : {}) });
   }
   return models.sort((a, b) => Number(b.loaded ?? false) - Number(a.loaded ?? false));
@@ -229,6 +233,8 @@ export function createOpenAiBackend(o: {
   const refused = new Set<string>();
   /** The models whose list was asked for before their first picture. */
   const asked = new Set<string>();
+  /** Those that take max_completion_tokens and no max_tokens, as OpenAI's newer models. */
+  const newer = new Set<string>();
 
   const inUse = (s: Server): (() => void) | undefined => o.use?.(new URL(s.address).origin);
 
@@ -287,9 +293,18 @@ export function createOpenAiBackend(o: {
       if (read.chars > MAX_ANSWER_CHARS) throw tooLong();
     };
     const tools = turn.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: withoutMaxLength(t.schema) } }));
-    // without tools neither field: some servers refuse an empty list
-    const body = JSON.stringify({ model, messages: history, stream: true, ...(tools.length > 0 ? { tools, tool_choice: 'auto' } : {}), max_tokens: MAX_TOKENS });
-    const response = await request(s, '/chat/completions', { body, signal }, `The server at ${s.host} does not have the model ${model}.`);
+    const key = `${s.address}\n${model}`;
+    const send = (limit: 'max_tokens' | 'max_completion_tokens'): Promise<Response> => {
+      // without tools neither field: some servers refuse an empty list
+      const body = JSON.stringify({ model, messages: history, stream: true, ...(tools.length > 0 ? { tools, tool_choice: 'auto' } : {}), [limit]: MAX_TOKENS });
+      return request(s, '/chat/completions', { body, signal }, `The server at ${s.host} does not have the model ${model}.`);
+    };
+    const response = await send(newer.has(key) ? 'max_completion_tokens' : 'max_tokens').catch((e: unknown) => {
+      // OpenAI's newer models refuse max_tokens, naming the field they take instead
+      if (newer.has(key) || !(e instanceof Refused && e.status === 400 && e.message.includes('max_completion_tokens'))) throw e;
+      newer.add(key);
+      return send('max_completion_tokens');
+    });
     const lost = `The connection to ${s.host} was lost.`;
     if (response.headers.get('content-type')?.includes('application/json')) {
       const { text } = await readUpTo(response, MAX_ERROR_BYTES);
@@ -412,8 +427,10 @@ export function createOpenAiBackend(o: {
     id: o.id,
 
     async state(): Promise<AiState> {
+      let omlx = false;
       try {
         const s = server();
+        omlx = s.omlx;
         const release = inUse(s);
         try {
           return { backend: o.id, ready: true, models: await listModels(s), where: placeOf(s.address) };
@@ -421,7 +438,8 @@ export function createOpenAiBackend(o: {
           release?.();
         }
       } catch (e) {
-        if (e instanceof AiError) return { backend: o.id, ready: false, message: e.message };
+        // without a list the menu offers the model that Settings name (renderer/ai/conversation.ts)
+        if (e instanceof AiError) return { backend: o.id, ready: false, message: e.message, ...(e instanceof Refused && e.status === 404 && !omlx ? { noList: true as const } : {}) };
         throw e;
       }
     },

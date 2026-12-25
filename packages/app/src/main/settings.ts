@@ -13,18 +13,18 @@ import path from 'node:path';
 import type { FileId } from '@texforge/protocol';
 import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
 import { parseWarningList } from '@texforge/editor/lint';
-import type { AiBackendId, AiToolsChoice } from '../shared/ai-api.ts';
-import { AI_EFFORTS, type AiEffort } from '../shared/ai-effort.ts';
-import { readFavorites, type AiFavorite } from '../shared/ai-favorites.ts';
+import type { AiBackendEntry, AiBackendId, AiToolsChoice } from '../shared/ai-api.ts';
+import type { AiEffort } from '../shared/ai-effort.ts';
+import type { AiFavorite } from '../shared/ai-favorites.ts';
 import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import type { ThemeKind } from '../shared/color-theme.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
 import { DEFAULT_PLACES, FRONT_PLACES, PANELS, PLACES, ROWS_SHARE } from '../shared/panels.ts';
-import { checkAddress, placeOf } from './ai/address.ts';
-import { knownRows } from './ai/claude-models.ts';
-import { readOmlx } from './ai/omlx.ts';
+import { backendViews, defaultBackends, mergeChoices, OLD_AI_FIELDS, readBackends, upgradeAi } from './ai/backend-list.ts';
 import { atomicWrite } from './files.ts';
+
+export { AI_ADDRESS_MAX, AI_MODEL_MAX, AI_PATH_MAX } from './ai/backend-list.ts';
 
 /**
  * Rights once kept in the user settings; none is now. Running programs is kept by main's grant
@@ -50,14 +50,26 @@ export interface UserBibSettings extends BibSettings {
 export interface UserSettings extends Omit<RendererSettings, 'ai'> {
   version: 1;
   /**
-   * The AI side bar (docs/27-ai-side-bar.md). A window's settings patch can change `backend`,
-   * `model`, `claudeModel`, `claudeEffort` and `favorites` only: `omlx`, `address` and
-   * `claudePath`, which say where the text goes and which program runs, change in the Settings
-   * window or in the file (`mergeRenderer` leaves them out). The windows are given `where` in
-   * their place (`rendererView`). No key is here: main keeps them (main/ai/key-store.ts), and
-   * oMLX keeps its own (main/ai/omlx.ts).
+   * The AI side bar (docs/27-ai-side-bar.md): the list of backends (main/ai/backend-list.ts), who
+   * answers, and the models, efforts and favorites chosen. A window's settings patch can change
+   * `backend`, `models`, `efforts` and `favorites` only: the list, which says where the text goes
+   * and which program runs, and `tools` and `apa7Switch` change in the Settings window or in the
+   * file (`mergeRenderer` leaves them out). The windows are given views of the entries in its place
+   * (`rendererView`). No key is here: main keeps them (main/ai/key-store.ts), and oMLX keeps its
+   * own (main/ai/omlx.ts).
    */
-  ai: { backend: AiBackendId; omlx: boolean; address: string; model: string; claudeModel: string; claudeEffort: AiEffort | ''; claudePath: string; favorites: AiFavorite[]; tools: AiToolsChoice };
+  ai: {
+    backends: AiBackendEntry[];
+    /** Who answers; '' for nobody. */
+    backend: AiBackendId;
+    /** The model chosen for each entry. */
+    models: Record<AiBackendId, string>;
+    efforts: Record<AiBackendId, AiEffort>;
+    favorites: AiFavorite[];
+    tools: AiToolsChoice;
+    /** Whether the side bar shows its APA 7th switch. */
+    apa7Switch: boolean;
+  };
   /**
    * The windows' `ui`, with one setting that only main reads: `colorTheme`, the ID of the VS Code
    * colour theme in use (main/themes/), '' for none. While that theme is installed, its light or
@@ -171,8 +183,8 @@ export function defaultUserSettings(): UserSettings {
     bib: { checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: DEFAULT_KEY_PATTERN, keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false },
     // the lint: ChkTeX's warnings as hints, on (shared/api.ts LintSettings says why); its warnings as ChkTeX and the project's .chktexrc have them
     lint: { chktex: true, warnings: '' },
-    // the AI side bar: no server is set up until the user names one or turns oMLX on
-    ai: { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [], tools: 'own' },
+    // the AI side bar: Claude Code, and oMLX off; nobody answers until a model is chosen
+    ai: { backends: defaultBackends(), backend: '', models: {}, efforts: {}, favorites: [], tools: 'own', apa7Switch: true },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -194,10 +206,9 @@ const oneOf = <T extends string>(v: unknown, values: readonly T[]): v is T => ty
 const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 
 const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search', 'notes'];
-const AI_BACKENDS: readonly AiBackendId[] = ['openai', 'claude-code'];
 
 /** The windows' part as the settings hold it: `ai` without what rendererView() works out. */
-type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<AiSettings, 'backend' | 'model' | 'claudeModel' | 'claudeEffort' | 'favorites'> };
+type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<UserSettings['ai'], 'backends' | 'backend' | 'models' | 'efforts' | 'favorites'> };
 
 /**
  * Where the side bars' panels are (shared/panels.ts). `panelPlaces` and `frontPanels` are read
@@ -323,23 +334,11 @@ function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
     if (li.chktex !== undefined) typeof li.chktex === 'boolean' ? (dst.lint = { ...dst.lint, chktex: li.chktex }) : problems.push('lint.chktex');
     if (li.warnings !== undefined) typeof li.warnings === 'string' && li.warnings.length <= 300 && parseWarningList(li.warnings) !== null ? (dst.lint = { ...dst.lint, warnings: li.warnings.trim() }) : problems.push('lint.warnings');
   }
-  // the AI side bar: who answers, and with which model; where the server is and which program runs
-  // are main's (sanitizeUserSettings)
+  // the AI side bar: who answers, and with which model; the list of backends, which says where the
+  // text goes and which program runs, is main's (sanitizeUserSettings)
   const ai = src.ai;
   if (ai !== undefined && !isObj(ai)) problems.push('ai');
-  if (isObj(ai)) {
-    if (ai.backend !== undefined) oneOf(ai.backend, AI_BACKENDS) ? (dst.ai.backend = ai.backend) : problems.push('ai.backend');
-    if (ai.model !== undefined) modelName(ai.model) ? (dst.ai.model = ai.model.trim()) : problems.push('ai.model');
-    // one that begins with "-" would be read by Claude Code as an option of its own
-    if (ai.claudeModel !== undefined) modelName(ai.claudeModel) && !ai.claudeModel.trim().startsWith('-') ? (dst.ai.claudeModel = ai.claudeModel.trim()) : problems.push('ai.claudeModel');
-    if (ai.claudeEffort !== undefined) oneOf(ai.claudeEffort, ['', ...AI_EFFORTS] as const) ? (dst.ai.claudeEffort = ai.claudeEffort) : problems.push('ai.claudeEffort');
-    // of a list with something wrong in it, the good entries are kept
-    if (ai.favorites !== undefined) {
-      const good = readFavorites(ai.favorites, favoriteFits);
-      if (Array.isArray(ai.favorites)) dst.ai.favorites = good;
-      if (!Array.isArray(ai.favorites) || good.length < ai.favorites.length) problems.push('ai.favorites');
-    }
-  }
+  if (isObj(ai)) mergeChoices(dst.ai, ai, problems);
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
   if (src.keys !== undefined) {
@@ -372,38 +371,6 @@ function fontFamily(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 200 && !/[;{}<>\\]/.test(v);
 }
 
-/** A model's name, a server's address and a program's path, in characters at most. */
-export const AI_MODEL_MAX = 200;
-export const AI_ADDRESS_MAX = 500;
-export const AI_PATH_MAX = 1024;
-
-/** A model's name: printable characters, at most AI_MODEL_MAX. */
-function modelName(v: unknown): v is string {
-  return typeof v === 'string' && v.length <= AI_MODEL_MAX && !/[\p{C}\p{Zl}\p{Zp}]/u.test(v);
-}
-
-/**
- * What a favorite has to be for its kind: a server's model needs a name; Claude Code's '' is its
- * own choice, and a name that begins with "-" would be read as an option, as for `ai.claudeModel`.
- */
-function favoriteFits({ backend, model }: AiFavorite): boolean {
-  if (!AI_BACKENDS.includes(backend)) return false;
-  return backend === 'openai' ? model !== '' : !model.startsWith('-');
-}
-
-/** A server's address as it is kept: '' or what checkAddress() makes of it; null when refused. */
-function aiAddress(v: unknown): string | null {
-  if (typeof v !== 'string' || v.length > AI_ADDRESS_MAX) return null;
-  if (v.trim() === '') return '';
-  const checked = checkAddress(v);
-  return checked.ok && checked.address.length <= AI_ADDRESS_MAX ? checked.address : null;
-}
-
-/** `ai.claudePath`: '' (TeXforge looks for the program) or a full path. */
-function programPath(v: unknown): v is string {
-  return typeof v === 'string' && v.length <= AI_PATH_MAX && !/\p{Cc}/u.test(v) && (v.trim() === '' || path.isAbsolute(v.trim()));
-}
-
 /** The characters of a colour theme's ID ('' is none). Whether it is installed is the theme store's to say. */
 function colorThemeId(v: unknown): v is string {
   return typeof v === 'string' && v.length <= COLOR_THEME_ID_MAX && /^[a-z0-9._/-]*$/.test(v);
@@ -414,7 +381,11 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   const s = defaultUserSettings();
   const problems: string[] = [];
   if (!isObj(raw)) return { settings: s, problems: raw === undefined ? [] : ['not an object'] };
-  mergeRenderer(s, raw, problems);
+  // the AI side bar's list of backends first, which who answers and the choices are checked
+  // against; a file from before the list is made into one
+  const from = isObj(raw.ai) && raw.ai.backends === undefined ? { ...raw, ai: upgradeAi(raw.ai, problems) } : raw;
+  if (isObj(from.ai)) s.ai.backends = readBackends(from.ai.backends, problems) ?? s.ai.backends;
+  mergeRenderer(s, from, problems);
   if (isObj(raw.tree) && raw.tree.choice !== undefined) {
     oneOf(raw.tree.choice, ['auto', 'texlive', 'builtin'] as const) ? (s.tree.choice = raw.tree.choice) : problems.push('tree.choice');
   }
@@ -437,17 +408,11 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   }
   const ru = raw.ui;
   if (isObj(ru) && ru.colorTheme !== undefined) colorThemeId(ru.colorTheme) ? (s.ui.colorTheme = ru.colorTheme) : problems.push('ui.colorTheme');
-  // main only too: where the model server is (and so where the text goes), and which program runs
-  const ra = raw.ai;
+  // main only too: the side bar's tools, and its APA 7th switch (the list is read above)
+  const ra = from.ai;
   if (isObj(ra)) {
-    if (ra.omlx !== undefined) typeof ra.omlx === 'boolean' ? (s.ai.omlx = ra.omlx) : problems.push('ai.omlx');
-    if (ra.address !== undefined) {
-      const address = aiAddress(ra.address);
-      if (address === null) problems.push('ai.address');
-      else s.ai.address = address;
-    }
-    if (ra.claudePath !== undefined) programPath(ra.claudePath) ? (s.ai.claudePath = ra.claudePath.trim()) : problems.push('ai.claudePath');
     if (ra.tools !== undefined) oneOf(ra.tools, ['own', 'mcp'] as const) ? (s.ai.tools = ra.tools) : problems.push('ai.tools');
+    if (ra.apa7Switch !== undefined) typeof ra.apa7Switch === 'boolean' ? (s.ai.apa7Switch = ra.apa7Switch) : problems.push('ai.apa7Switch');
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
@@ -545,20 +510,17 @@ export function assistantConnects(s: Readonly<UserSettings>): boolean {
 
 /**
  * What a window is given: `ui.theme` is what it puts in `data-theme`, so the theme's kind while
- * one is in use. Of `ai`, what it may change, and `where` (oMLX's own file is read for it only
- * while its switch is on).
+ * one is in use. Of `ai`, what it may change, and views of the backends that are on and set up,
+ * without their addresses and paths.
  */
-export function rendererView(s: UserSettings, omlx: () => { address: string } | null = readOmlx): RendererSettings {
+export function rendererView(s: UserSettings): RendererSettings {
   const { colorTheme: _main, ...ui } = s.ui;
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...ui, theme: appearanceOf(s) }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}), ai: aiView(s.ai, omlx) };
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...ui, theme: appearanceOf(s) }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}), ai: aiView(s.ai) };
 }
 
-/**
- * The windows' part of `ai`. `where` is the model server's place, whatever answers: 'On this Mac',
- * its host's name, or '' while none is set up (a window says itself where Claude Code sends).
- */
-function aiView({ backend, omlx: useOmlx, address, model, claudeModel, claudeEffort, favorites }: UserSettings['ai'], omlx: () => { address: string } | null): AiSettings {
-  return { backend, model, claudeModel, claudeEffort, favorites: favorites.map((f) => ({ ...f })), where: placeOf(useOmlx ? (omlx()?.address ?? '') : address), claudeModels: knownRows(claudeModel) };
+/** The windows' part of `ai`. */
+function aiView({ backends, backend, models, efforts, favorites, apa7Switch }: UserSettings['ai']): AiSettings {
+  return { backend, backends: backendViews(backends, models), models: { ...models }, efforts: { ...efforts }, favorites: favorites.map((f) => ({ ...f })), apa7Switch };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */
@@ -592,6 +554,8 @@ export function settingsToWrite(raw: unknown, s: Readonly<UserSettings>): Record
     return out;
   };
   const out = merge(raw, structuredClone(s) as unknown as Record<string, unknown>, '');
+  // the AI side bar's fields from before its list of backends: read into it, not written any more
+  if (isObj(out.ai)) for (const k of OLD_AI_FIELDS) delete out.ai[k];
   // "off", soft wrap's name before 0.7.2, stays as written while the mode is still soft
   const held = isObj(raw) && isObj(raw.editor) && isObj(raw.editor.wrap) ? raw.editor.wrap.mode : undefined;
   if (held === 'off' && s.editor.wrap.mode === 'soft') ((out.editor as Record<string, unknown>).wrap as Record<string, unknown>).mode = 'off';

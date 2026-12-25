@@ -240,15 +240,15 @@ to do more than typeset.
   editor's included. An answer that names another extension than the one asked
   for installs nothing. Headless the seam `texforgeMarketplaceSeam` answers, or
   it is offline. The window's page asks main and never touches the network.
-  *As built, the AI side bar* (docs/27): requests to the model server set in
-  Settings, only when the user sends a message, opens the side bar's model menu
+  *As built, the AI side bar* (docs/27): requests to the servers of Settings'
+  list, only when the user sends a message, opens the side bar's model menu
   or presses Check there, from an in-memory session of its own (`texforge-ai`:
   no cookies, no cache) whose `webRequest` lock lets through the origins of the
   answers that are running and of the request being made, and nothing else;
   `https` anywhere, plain `http` only to this Mac, private networks and
-  Tailscale, redirects refused. With Claude Code chosen, the installed program
-  connects to Anthropic itself, under the user's own sign-in; TeXforge starts it
-  on those same three occasions.
+  Tailscale, redirects refused. Claude Code, while its entry is on, connects to
+  Anthropic itself, under the user's own sign-in; TeXforge starts it on those
+  same three occasions.
 
 As built (M6):
 
@@ -668,11 +668,13 @@ As built (M6):
 - **The AI side bar** (docs/27): `ui.aiBar` (on or not) and
   `ui.aiBarWidth` (the right side bar's width, 240–700, default 340; its left
   edge is dragged as the left one's right edge).
-  `ai` holds who answers (`backend`: `openai` or `claude-code`), the server
-  (`omlx`, `address`, `model`), Claude Code (`claudeModel`, `claudeEffort`,
-  `claudePath`) and the favorite models (`favorites`); a window can change
-  `backend`, `model`, `claudeModel`, `claudeEffort` and `favorites` only, and
-  is told `where` the text goes, not the address. Server keys are
+  `ai` holds the list of backends (`backends`, at most 20: Claude Code, oMLX,
+  OpenAI and Claude endpoints, each on or off), who answers (`backend`, an
+  entry's ID, or '' for nobody), each entry's model and effort (`models`,
+  `efforts`), the favorite models (`favorites`), whose rules the tools follow
+  (`tools`) and whether the APA 7th switch is shown (`apa7Switch`); a window
+  can change `backend`, `models`, `efforts` and `favorites` only, and is told
+  `where` each entry's text goes, not the addresses. Server keys are
   in `ai-keys.json` beside `settings.json`, encrypted with `safeStorage`
   (in memory when headless). The APA 7th switch is kept for each project,
   as `ai.style` of its view (`project-view.json`, §5e).

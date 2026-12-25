@@ -16,9 +16,11 @@
  * first of several. The part is told again whenever the store or the setting changes.
  *
  * Its AI Side Bar part (docs/27-ai-side-bar.md) sets `ai` of settings.json, but for the form,
- * which leaves it out. Main reads beside it, from files alone, where oMLX answers and whether a
- * key is saved for the server; a key goes to main to be kept and never comes back. Only Check asks
- * a server or starts a program. The part is told again whenever the settings change.
+ * which leaves it out: the list of backends (each added, changed or removed by its ID, removing
+ * after a question), who answers, the side bar's tools and its APA 7th switch. Main reads beside
+ * it, from files alone, where oMLX answers and whether a key is saved for each server; a key goes
+ * to main to be kept and never comes back. Only Check asks a server or starts a program. The part
+ * is told again whenever the settings change.
  *
  * Security (docs/11 §3): sandboxed and context-isolated, its own minimal preload
  * (preload/settings-preload.ts), served from texforge://app under the same CSP. Its IPC is answered
@@ -30,7 +32,8 @@ import { access } from 'node:fs/promises';
 
 import { BrowserWindow, clipboard, ipcMain, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
-import type { AiBackendId, AiState } from '../shared/ai-api.ts';
+import type { AiBackendEntry, AiBackendId, AiState } from '../shared/ai-api.ts';
+import { AI_BACKENDS_MAX, canAdd, entryName, newEntry, type AiAddKind } from '../shared/ai-backends.ts';
 import { APP_ORIGIN } from '../shared/api.ts';
 import {
   AI_KEY_MAX,
@@ -52,11 +55,11 @@ import {
   type ThemeSearchResult,
   type ThemesState,
 } from '../shared/settings-window-api.ts';
-import { placeOf } from './ai/address.ts';
+import { partEntries, removeEntry, serverAddress, setEntry, whatGoes } from './ai/backend-list.ts';
 import { knownRows } from './ai/claude-models.ts';
 import type { HelpWindow } from './help.ts';
-import { pickOpen } from './prompt.ts';
-import { applySetting, checkAiSetting, checkSetting, settingsForm } from './settings-form.ts';
+import { ask, pickOpen } from './prompt.ts';
+import { applySetting, checkAiEntry, checkAiSetting, checkSetting, settingsForm } from './settings-form.ts';
 import type { UserSettingsStore } from './settings.ts';
 import { extensionIdValid } from './themes/marketplace-rules.ts';
 import type { Marketplace } from './themes/marketplace.ts';
@@ -102,6 +105,8 @@ export interface SettingsWindowOptions {
 }
 
 const NO_THEMES = 'TeXforge could not load its themes, so it cannot install or use one. Quit TeXforge and open it again.';
+/** What the AI Side Bar part's button Add offers. */
+const ADD_KINDS: readonly AiAddKind[] = ['claude-code', 'omlx', 'openai', 'claude'];
 const NOT_INSTALLED: ThemeResult = { ok: false, message: 'That theme is not installed.' };
 const UNREADABLE: ThemeResult = { ok: false, message: 'TeXforge could not read this theme. Install it again.' };
 
@@ -179,8 +184,11 @@ export class SettingsWindow {
     // the AI Side Bar part
     handle(SETTINGS_INVOKE.ai, () => this.#aiState());
     handle(SETTINGS_INVOKE.setAi, (field, value) => this.#setAi(field, value));
-    handle(SETTINGS_INVOKE.setAiKey, (address, key) => this.#setAiKey(address, key));
-    handle(SETTINGS_INVOKE.checkAi, (backend) => this.#checkAi(backend));
+    handle(SETTINGS_INVOKE.setAiEntry, (id, field, value) => this.#setAiEntry(id, field, value));
+    handle(SETTINGS_INVOKE.addAi, (kind) => this.#addAi(kind));
+    handle(SETTINGS_INVOKE.removeAi, (id) => this.#removeAi(id));
+    handle(SETTINGS_INVOKE.setAiKey, (id, server, key) => this.#setAiKey(id, server, key));
+    handle(SETTINGS_INVOKE.checkAi, (id) => this.#checkAi(id));
     handle(SETTINGS_INVOKE.copyAiCommand, () => this.#copyCommand());
     // whatever changed the settings (this window, a menu, the file by hand), the form follows
     options.settings.onChange(() => {
@@ -381,11 +389,10 @@ export class SettingsWindow {
 
   /** The side bar's settings, with what main reads beside them: files only, so nothing is sent. */
   #aiState(): AiPartState {
-    const { backend, omlx, address, model, claudeModel, claudeEffort, claudePath, tools } = this.#o.settings.get().ai;
+    const ai = this.#o.settings.get().ai;
     const omlxAddress = this.#o.ai?.omlx()?.address ?? null;
-    const keySaved = address !== '' && (this.#o.ai?.hasKey(address) ?? false);
-    const where = backend === 'claude-code' ? 'Anthropic, through Claude Code' : placeOf(omlx ? (omlxAddress ?? '') : address);
-    return { backend, omlx, address, model, claudeModel, claudeEffort, claudePath, tools, omlxAddress, keySaved, where, claudeModels: knownRows(claudeModel) };
+    const entries = partEntries(ai, omlxAddress, (server) => this.#o.ai?.hasKey(server) ?? false);
+    return { entries, backend: ai.backend, tools: ai.tools, apa7Switch: ai.apa7Switch, omlxAddress, claudeModels: knownRows(ai.models['claude-code'] ?? '') };
   }
 
   /** The AI side bar's part may show something else than before (Claude Code has listed its models). */
@@ -403,32 +410,86 @@ export class SettingsWindow {
     if (this.window() && this.#section === AI_SECTION) this.#o.ai?.look();
   }
 
+  #entry(id: unknown): AiBackendEntry | undefined {
+    return this.#o.settings.get().ai.backends.find((b) => b.id === id);
+  }
+
   async #setAi(field: unknown, value: unknown): Promise<AiSetResult> {
-    const checked = checkAiSetting(field, value);
+    const checked = checkAiSetting(field, value, this.#o.settings.get().ai);
     if (!checked.ok) return checked;
     await this.#o.settings.update((s) => applySetting(s, checked.id, checked.value));
     return { ok: true, state: this.#aiState() };
   }
 
-  /** A key is kept only for the server the settings name, and goes to no window again. */
-  #setAiKey(address: unknown, key: unknown): AiSetResult {
+  async #setAiEntry(id: unknown, field: unknown, value: unknown): Promise<AiSetResult> {
+    const checked = checkAiEntry(this.#o.settings.get().ai, id, field, value);
+    if (!checked.ok) return checked;
+    await this.#o.settings.update((s) => setEntry(s.ai, checked.id, checked.field, checked.value));
+    return { ok: true, state: this.#aiState() };
+  }
+
+  /** Add: the new entry is on, with nothing filled in. */
+  async #addAi(kind: unknown): Promise<AiSetResult> {
+    if (!(ADD_KINDS as readonly unknown[]).includes(kind)) return { ok: false, message: 'This setting is not changed here.' };
+    const list = this.#o.settings.get().ai.backends;
+    if (!canAdd(kind as AiAddKind, list)) return { ok: false, message: list.length >= AI_BACKENDS_MAX ? `The list holds at most ${AI_BACKENDS_MAX} backends.` : 'It is in the list already.' };
+    const entry = newEntry(kind as AiAddKind, list);
+    await this.#o.settings.update((s) => void (s.ai.backends = [...s.ai.backends, entry]));
+    return { ok: true, state: this.#aiState(), added: entry.id };
+  }
+
+  /** Remove an entry, after a question that says what goes with it; Cancel is the default. */
+  async #removeAi(id: unknown): Promise<AiSetResult> {
+    const entry = this.#entry(id);
+    if (!entry) return { ok: false, message: 'This backend is not in the list any more.' };
+    const hasKey = (server: string): boolean => this.#o.ai?.hasKey(server) ?? false;
+    const { key, favorites } = whatGoes(this.#o.settings.get().ai, entry.id, hasKey);
+    const goes = ['the entry', ...(key ? [`the key saved for ${new URL(key).host}`] : []), ...(favorites ? [favorites === 1 ? 'its favorite model' : `its ${favorites} favorite models`] : [])];
+    const answer = await ask(this.#o.headless, 'ai-remove', this.window(), {
+      type: 'warning',
+      message: `Remove ${entryName(entry)} from the list?`,
+      detail: `This removes ${new Intl.ListFormat('en-US').format(goes)}.`,
+      buttons: ['Remove', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (answer !== 0) return { ok: true, state: this.#aiState() };
+    // (the list may have changed while the question was asked)
+    const server = whatGoes(this.#o.settings.get().ai, entry.id, hasKey).key;
+    if (server) {
+      try {
+        this.#o.ai!.setKey(server, '');
+      } catch (err) {
+        return { ok: false, message: sentence(err, 'Could not remove the key.') };
+      }
+    }
+    await this.#o.settings.update((s) => removeEntry(s.ai, entry.id));
+    return { ok: true, state: this.#aiState() };
+  }
+
+  /** A key is kept only for an entry's server, which the page names as it shows it, and goes to no window again. */
+  #setAiKey(id: unknown, server: unknown, key: unknown): AiSetResult {
     const ai = this.#o.ai;
     if (!ai) return { ok: false, message: 'TeXforge cannot keep a key here.' };
-    const server = this.#o.settings.get().ai.address;
-    if (!server || address !== server) return { ok: false, message: 'That is not the server in the settings.' };
+    const entry = this.#entry(id);
+    const held = entry ? serverAddress(entry) : '';
+    if (!held || server !== held) return { ok: false, message: 'That is not the server in the settings.' };
     const clean = typeof key === 'string' ? key.trim() : null;
     // it goes in a request's header: printable ASCII
     if (clean === null || clean.length > AI_KEY_MAX || !/^[\x20-\x7e]*$/.test(clean)) return { ok: false, message: `A key can have at most ${AI_KEY_MAX} characters, all of them plain printable ones.` };
     try {
-      ai.setKey(server, clean);
+      ai.setKey(held, clean);
     } catch (err) {
       return { ok: false, message: sentence(err, 'Could not save the key.') };
     }
     return { ok: true, state: this.#aiState() };
   }
 
-  async #checkAi(backend: unknown): Promise<AiState> {
-    if (backend !== 'openai' && backend !== 'claude-code') return { backend: 'openai', ready: false, message: 'TeXforge cannot check that.' };
+  /** Check an entry, on or off. */
+  async #checkAi(id: unknown): Promise<AiState> {
+    const entry = this.#entry(id);
+    const backend = typeof id === 'string' ? id : '';
+    if (!entry) return { backend, ready: false, message: 'TeXforge cannot check that.' };
     const ai = this.#o.ai;
     if (!ai) return { backend, ready: false, message: 'TeXforge cannot check that here.' };
     let state: AiState;
@@ -437,7 +498,7 @@ export class SettingsWindow {
     } catch {
       state = { backend, ready: false, message: 'The check failed.' }; // an error's words could quote a request, the key in it
     }
-    if (backend === 'claude-code') this.#command = state.ready ? '' : (state.command ?? '');
+    if (entry.kind === 'claude-code') this.#command = state.ready ? '' : (state.command ?? '');
     return state;
   }
 

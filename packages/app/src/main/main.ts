@@ -268,7 +268,7 @@ if (isMcpLaunch(process.env)) {
       help,
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
       themes: { store: themes, marketplace },
-      ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => keys.set(address, key), omlx: () => readOmlx(), look: ai.look },
+      ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => (keys.set(address, key), ai.keyChanged(address)), omlx: () => readOmlx(), look: ai.look },
       assistant: { words: () => assistantServer.words(), onChange: (f) => assistantServer.onStatus(f) },
     });
     const projectSettings = new ProjectSettingsManager({

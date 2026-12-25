@@ -2,9 +2,10 @@
 
 A panel of a side bar, on the right of the window unless it is moved (docs/11 §5 "Panels"). It
 knows the file on screen, the cursor and the selection,
-answers questions about the project, and edits its files. Two kinds of model answer: a server that
-speaks OpenAI's API (first oMLX on this Mac), or the Claude Code program installed on this
-computer. A switch makes the model follow APA Style, 7th edition. The user's page is the help's
+answers questions about the project, and edits its files. Its models come from the list of backends
+in Settings (§8): servers that speak OpenAI's API (oMLX on this Mac among them), servers that speak
+Anthropic's Messages API, and the Claude Code program installed on this computer. A switch makes
+the model follow APA Style, 7th edition. The user's page is the help's
 "The AI side bar" (`packages/app/src/help/content/13-ai-side-bar.md`). Its tools are those of
 TeXforge's MCP server (`23-mcp.md`), which main starts for the window's project; assistants
 running outside TeXforge use the same server.
@@ -386,11 +387,11 @@ as MCP pictures (§5). A picture from a tool goes to an endpoint like this:
 - **The address** (`address.ts`): `https` anywhere; `http` only to this Mac, private networks,
   `.local`, Tailscale (`100.64/10`, `.ts.net`). A pasted `…/chat/completions` or `…/models` is cut
   back, and `/v1` is added to a bare origin. User names, queries and fragments are refused.
-- **Address and key** come from oMLX's `~/.omlx/settings.json` while `ai.omlx` is on
-  (`omlx.ts`), else from `ai.address` and the key store, read anew for each message. While `ai.omlx`
-  is on, the rows for both are hidden in Settings, so the errors that would send the user there say
-  "oMLX does not answer. Is it running?", "oMLX refused the key from its own settings." and "oMLX
-  sent no list of models."
+- **Address and key** of the oMLX entry (§8) come from oMLX's `~/.omlx/settings.json`
+  (`omlx.ts`), those of an OpenAI endpoint from the entry's `address` and the key store, read anew
+  for each message. The oMLX entry has no rows for them in Settings, so the errors that would send
+  the user there say "oMLX does not answer. Is it running?", "oMLX refused the key from its own
+  settings." and "oMLX sent no list of models."
 - **The session:** requests go through an in-memory session of its own (`texforge-ai`), without
   cookies, whose `webRequest` lock allows the origins of the answers now running and of the request
   being made, and nothing else. Chromium's network stack, not Node's `fetch`, which gives up after
@@ -398,8 +399,12 @@ as MCP pictures (§5). A picture from a tool goes to an endpoint like this:
   Each request has an abort signal of its own, aborted when TeXforge is done with it, because
   `net.fetch` ends a request only through its signal.
 - **The protocol:** `GET /models` (5 seconds), with oMLX's `/models/status` for the loaded ones
-  and the kind of each (an `llm` reads no pictures, §3); `POST /chat/completions`, streamed,
-  `max_tokens` 16,384. The calls of a
+  and the kind of each (an `llm` reads no pictures, §3); of a list that names no kinds, as
+  OpenAI's own, the names that say a model does not chat (embeddings, speech, pictures and the
+  like) are left out. An endpoint without the list (404) is not ready, and the model menu offers
+  the model that Settings name for it. `POST /chat/completions`, streamed, `max_tokens` 16,384; a
+  server that refuses `max_tokens` and names `max_completion_tokens`, as OpenAI's newer models
+  do, is asked again with that, and so is that address and model from then on. The calls of a
   reply are run and the model asked again, at most 25 rounds. A piece of a call with another ID
   than the call of its number begins a new call, because some servers number every call 0.
   `maxLength` is left out of the schemas sent, because llama.cpp makes a grammar of a long one and
@@ -422,11 +427,13 @@ as MCP pictures (§5). A picture from a tool goes to an endpoint like this:
 ## 4a. Claude at an endpoint
 
 `anthropic.ts` speaks Anthropic's Messages API, at Anthropic's own address
-(`https://api.anthropic.com`, used while the address is empty) or at a gateway's. Nothing in the
-window chooses it yet. It keeps the promises of the client above: nothing is sent before a message
-or a check, no message to the user holds the key, redirects are refused, one answer runs at a time,
-Stop ends the request at once and leaves a history that is still valid, and the limits are the
-same. What the two share is in `endpoint.ts`.
+(`https://api.anthropic.com`, used while the address is empty) or at a gateway's. A Claude
+endpoint of Settings' list (§8) uses it. What it answers is billed as API use, to the account of
+the key and not to a Claude plan, so beside Anthropic's own host the model menu, the favorites and
+the line under the model button say "billed as API use". It keeps the promises of the client above: nothing is sent before a
+message or a check, no message to the user holds the key, redirects are refused, one answer runs
+at a time, Stop ends the request at once and leaves a history that is still valid, and the limits
+are the same. What the two share is in `endpoint.ts`.
 
 - **The address** is checked as any server's is (`address.ts`), and may end in `/v1` or
   `/v1/messages`. Requests carry `x-api-key` and `anthropic-version: 2026-10-21`; to any address
@@ -464,11 +471,11 @@ same. What the two share is in `endpoint.ts`.
 
 ## 5. Claude Code
 
-- **The program:** `ai.claudePath`, else `claude` in `PATH` (passing over folders that lie in an
-  open project), `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. Its `--help` must list
-  every option used ("too old": `claude update`), and `claude auth status` must say signed in with
-  a Claude plan (`claude auth login`). Signing in happens in Terminal: TeXforge offers no login and
-  reads and keeps no token.
+- **The program:** the Claude Code entry's `path` (§8), else `claude` in `PATH` (passing over
+  folders that lie in an open project), `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
+  Its `--help` must list every option used ("too old": `claude update`), and `claude auth status`
+  must say signed in with a Claude plan (`claude auth login`). Signing in happens in Terminal:
+  TeXforge offers no login and reads and keeps no token.
 - **Only the plan, never an API key:** TeXforge accepts only a sign-in of which it knows that it is
   a Claude plan, and refuses everything else before anything is sent. Claude Code would take a key
   or another provider before the plan, with `-p` without asking, so no start of the program
@@ -508,11 +515,11 @@ same. What the two share is in `endpoint.ts`.
   (`ai:look`, `AiDock`) when it is seen (its panel in front, in a side bar that is shown) and
   Claude Code answers, and main does the same while the Settings window shows its AI Side Bar part
   (`settings-window.ts`: the part shown, or a setting changed while it is). Main looks only while
-  `ai.backend` is Claude Code (`service.ts` `look`), once for each program while the app runs,
-  also if it finds no plan sign-in, and says nothing; the menu and Check say why. A side bar open
-  as a project opens asks only after the window has asked for its first typesetting, so that the
-  start is not slower. The check waits for the list, so that the rows come once, with all versions.
-  A program (path, size and change time of the file) is asked once while the app runs.
+  the entry that answers is Claude Code (`service.ts` `look`), once for each program while the app
+  runs, also if it finds no plan sign-in, and says nothing; the menu and Check say why. A side bar
+  open as a project opens asks only after the window has asked for its first typesetting, so that
+  the start is not slower. The check waits for the list, so that the rows come once, with all
+  versions. A program (path, size and change time of the file) is asked once while the app runs.
   One that answers with an error or without models, or not within 5 s, is ended and leaves the
   plain names, without a message; the next check asks it again.
 - **That answer also names the account**, with its e-mail address and organization. Of each model
@@ -528,15 +535,16 @@ same. What the two share is in `endpoint.ts`.
   short name takes the row of the model it stands for, one that has no row gets its own, at the end,
   and no two rows name one model. Before the list is there the rows have their family's name alone.
   No version is written down in the code. Main works the rows out (`knownRows`) for the windows'
-  settings (`ai.claudeModels`) and the Settings window; when a list comes, the windows get the app
-  event `claude-models`.
-- **Effort** (`shared/ai-effort.ts`): `ai.claudeEffort`, empty for the model's own level, or `low`,
-  `medium`, `high`, `xhigh`, `max`, given to the program as `--effort`. A model takes the levels its
-  entry in the list names (`supportedEffortLevels`); while they are not known all are offered, and a
-  model with none has no button. The level is kept when the model is changed: a model that does not
-  take it works at the next one below that it takes, as Claude Code does it, and the button and
-  Settings show that one (`effortInForce`). The program takes `CLAUDE_CODE_EFFORT_LEVEL` before
-  `--effort`, so a conversation's process does not get that variable when a level is chosen here.
+  settings (the Claude Code entry's `models`) and the Settings window; when a list comes, the
+  windows get the app event `claude-models`.
+- **Effort** (`shared/ai-effort.ts`): `ai.efforts`, by entry, none for the model's own level, or
+  `low`, `medium`, `high`, `xhigh`, `max`, given to the program as `--effort`. A model takes the
+  levels its entry in the list names (`supportedEffortLevels`); while they are not known all are
+  offered, and a model with none has no button. The level is kept when the model is changed: a
+  model that does not take it works at the next one below that it takes, as Claude Code does it,
+  and the button and Settings show that one (`effortInForce`). The program takes
+  `CLAUDE_CODE_EFFORT_LEVEL` before `--effort`, so a conversation's process does not get that
+  variable when a level is chosen here.
 - **A process per conversation**, and so one per window at most: `claude -p` with JSON lines in and
   out, in `texforge-claude` in the temporary folder. It is empty, and it lies outside the home
   folder, so that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
@@ -631,18 +639,25 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   width back); the right side bar is 240 to 700 px (`ui.aiBarWidth`), a left one with the AI
   panel at least 240 px, never more than half the window. `ui.aiBar` in `settings.json` says
   whether it is on.
-- The model menu lists Claude Code's models under "Runs the Claude Code program", its own choice as
-  "Claude Code’s choice", each with its version (§5), and then the server's (loaded ones first)
-  under "Model server", whose list can be long. The server's rows come with Claude Code's, or 1.5 s
-  after the menu was opened (`ModelMenu`), so that these do not push them away from the pointer.
-  Rows that get other names while the menu is open are filled anew, so that nothing jumps and the
-  keyboard stays on the model it was on. A kind that is not ready says why, with its command,
-  **Copy Command** and **Check Again**. Beside the button, while Claude Code answers, stands that of
-  its effort ("Effort: Default", in a narrow bar the level alone), with a menu of the levels the
-  model takes. Under them stands where the text goes: "On this Mac", the server's host, or
-  "Anthropic, through Claude Code". A long model name is cut on the button, whose title has it
-  whole; one of Claude Code's, which ends in the version, takes the line when the others do not fit
-  beside it. The menu's rows arrive after
+- The model menu lists the favorites, then a group for each entry of Settings' list (§8) that is
+  on, in the list's order (`shared/ai-backends.ts`, `groupName`): Claude Code's models under
+  "Runs the Claude Code program", its own choice as "Claude Code’s choice", each with its version
+  (§5); oMLX's under "oMLX" with "On this Mac" beside; an endpoint's under the user's name for it
+  with its host beside, or under its host alone; beside Anthropic's own host stands "billed as API
+  use". A server's rows have the loaded models first, and its list can be long. Each entry is
+  asked on its own as the menu opens, and a group waits for those above it, 1.5 s at most in all
+  (`ModelMenu`), so that their rows do not push it away from the pointer. A model of any group can
+  be chosen at any message (§2). Rows that get other names while the menu is open are filled anew,
+  so that nothing jumps and the keyboard stays on the model it was on. A group that is not ready
+  says why, with its command, **Copy Command** and **Check Again**. An OpenAI endpoint without an
+  address has no group. While nobody is chosen, the button says "Choose a Model", and Return in the
+  input opens the menu.
+  Beside the button, while Claude Code answers, or a Claude endpoint whose model takes levels,
+  stands that of its effort ("Effort: Default", in a narrow bar the level alone), with a menu of
+  the levels the model takes. Under them stands where the text goes: "On this Mac", the server's
+  host (Anthropic's own with "billed as API use"), or "Anthropic, through Claude Code". A long
+  model name is cut on the button, whose title has it whole; one of Claude Code's, which ends in
+  the version, takes the line when the others do not fit beside it. The menu's rows arrive after
   it opens and the button may stand low, so this popover is placed again whenever its size changes
   (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
   room, no higher than that room, so that it scrolls. The toolbar's popovers are placed once, as
@@ -652,14 +667,16 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   "Remove …"), and the favorite models stand in a group of their own, "Favorites", at the top of the
   menu, in the order they were added; without one there is no group. A click on a star changes the
   list and nothing else: no model is chosen and the menu stays open. A row there shows the name its
-  own group shows and where it runs ("Claude Code", or the server's place), and choosing it does
-  what choosing that row does (`favoriteRows` in `renderer/ai/conversation.ts`).
+  own group shows and where it runs (the entry's name, with "billed as API use" beside Anthropic's
+  own host), and choosing it does what choosing that row does (`favoriteRows` in
+  `renderer/ai/conversation.ts`).
   - The group is there as soon as the menu opens, with the names saved with the favorites, and
     its rows do not move as the lists come in: where the menu opens above its button and grows
     upward, it takes its whole height at once (`keepTop`), so that with few models there is room
     left under them.
-  - A favorite whose kind is not ready, or whose list is without it, stays, dim, and says why in
-    its title; choosing it does nothing, and its star takes it out.
+  - A favorite whose entry is off or not ready, or whose list is without it, stays, dim, and says
+    why in its title; choosing it does nothing, and its star takes it out. Those of an entry that
+    is removed from the list go with it.
   - Claude Code's own choice is saved without a version, another model by its full name once the
     program has listed it, and found by any name the program has for it (a row's `names`): the row
     of the model in use may have the short one (`opus`).
@@ -685,7 +702,8 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
 - In a colour theme the bar's text takes the editor's foreground or the side bar's own, whichever
   reads better on the side bar (`--text-side`, `shared/color-theme.ts`).
 - The APA 7th switch is kept for each project, off in a new one, as `ai.style` of the project's view
-  (`SessionView`, `project-view.json`).
+  (`SessionView`, `project-view.json`). With `ai.apa7Switch` off (§8) it is hidden and no style is
+  sent, whatever a project had saved; on again, each project has its own choice back.
 - **The line about access** (`accessLine` in `conversation.ts`): above the input, where the line
   about a limit of the plan stands, while the model may not work in the project: main's words and
   one button, **Open Settings** (at AI Assistant) where MCP support or the connection is off,
@@ -706,34 +724,67 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
 
 ## 8. Settings and keys
 
-`ai` in `settings.json`: `backend` (`openai`, `claude-code`), `omlx`, `address`, `model`,
-`claudeModel`, `claudeEffort`, `claudePath`, `favorites`. A window's settings patch can change
-`backend`, `model`, `claudeModel`, `claudeEffort` and `favorites` only; where the text goes and
-which program runs change in the Settings window (its
-**AI Side Bar** part) or in the file. A window is given `where` in place of the address. Keys are in
-`ai-keys.json` beside `settings.json` (mode 0600), encrypted with Electron's `safeStorage` (on a
-Mac with a secret in the Keychain, which macOS may ask about), per server; they never go to a
-window or a log. On Linux without a keyring (safeStorage's `basic_text`, a password every copy of
-Chromium knows) no key is saved. Headless, the store stays in memory, so that no test touches the
-Keychain.
+`ai` in `settings.json` holds the list of backends and the choices for them:
 
-`favorites` is a list of `{backend, model, label}`, at most 50 and empty at first: `model` as the
-kind takes it ('' for Claude Code's own choice), `label` the name shown until the list is there. It
-is checked entry by entry (`readFavorites`): a wrong one, or a second one for the same model, is
-left out and reported, the others are kept. It is changed as a whole, and a window shows its own
-list until main has answered its last write of it, so that stars clicked quickly lose none.
+- `backends`, at most 20 entries `{id, kind, on, name, address, omlx, path}` (`AiBackendEntry`):
+  `kind` is `claude-code`, `openai` or `claude`; an empty `name` is worked out from the entry;
+  an empty `address` is Anthropic's own for a Claude endpoint and none yet for an OpenAI one;
+  `omlx` marks the OpenAI entry that takes its address and key from oMLX's settings; `path` is
+  Claude Code's program. Claude Code is there once (ID `claude-code`) and oMLX once (`omlx`, or
+  `openai` in a file upgraded from before the list); others are `openai-1`, `claude-1` and so on,
+  the lowest free number. A new user has Claude Code, on, and oMLX, off.
+- `backend`, the ID of the entry that answers, or '' for nobody (a new user, until a model is
+  chosen).
+- `models` and `efforts`, by entry ID; `favorites`; `tools` (`own` or `mcp`); and `apa7Switch`,
+  true at first.
 
-In the Settings window, text still being typed in Address, Model or Program's path is taken when the
-window closes or TeXforge quits (a quit waits, at most 2 seconds, until `settings.json` is written:
-`holdQuit` in `main.ts`); the result of the server's Check scrolls into view; Check comes before
-Copy Command in the order of Tab; and Remove is off while the address is refused.
+`main/ai/backend-list.ts` checks each entry as the file is read (`readEntry`): one with a wrong ID,
+kind or address is left out and reported, the others are kept; another wrong field has its
+default. `upgradeAi` makes the list from a file without `backends` (`omlx`, `address`, `model`,
+`claudeModel`, `claudeEffort`, `claudePath`): Claude Code, on, with its path; then the server set
+up before, on, with the ID `openai`, so that favorites and conversations keep it, else the
+ready-made oMLX, off. Models, effort, who answers and favorites stay what they were. The old
+fields are not written any more.
+
+A window's settings patch can change `backend`, `models`, `efforts` and `favorites` only, for IDs
+of the list (`mergeChoices`); where the text goes and which program runs change in the Settings
+window (its **AI Side Bar** part) or in the file. A window is told `backends` as `{id, kind, name,
+where, models}`, only the entries that are on and have somewhere to go (`backendViews`), and no
+address, path or key.
+
+`service.ts` makes a backend for each entry at its first use (`backendOf`) and throws it away when
+the entry goes, is switched off or sends elsewhere, or its key changes; a message to another entry
+than the last one is told the conversation so far (§6). Keys are in `ai-keys.json` beside
+`settings.json` (mode 0600), encrypted with Electron's `safeStorage` (on a Mac with a secret in the
+Keychain, which macOS may ask about), by the server's address, Anthropic's own for a Claude
+endpoint without one; they never go to a window or a log. On Linux without a keyring
+(safeStorage's `basic_text`, a password every copy of Chromium knows) no key is saved. Headless,
+the store stays in memory, so that no test touches the Keychain.
+
+`favorites` is a list of `{backend, model, label}`, at most 50 and empty at first: `backend` an
+entry's ID, `model` as its kind takes it ('' for Claude Code's own choice), `label` the name shown
+until the list is there. It is checked entry by entry (`readFavorites`): a wrong one, a second one
+for the same model, or one of no entry of the list is left out and reported, the others are kept.
+It is changed as a whole, and a window shows its own list until main has answered its last write of
+it, so that stars clicked quickly lose none.
+
+The Settings window's part (`settings/ai-part.ts`, without a page `ai-model.ts`) has the list **Who
+answers**, a row per entry with its switch and a button that unfolds its settings, one at a time;
+**Add** (Claude Code and oMLX only while they are not listed, two kinds of endpoint); **Remove**,
+which main asks about first, naming what goes with the entry (its key, if no other entry uses that
+address, and its favorites); and below, **Tools** and **Show the APA 7th Switch**. Text still being
+typed in Name, Address, Model or Program's path is taken when the window closes or TeXforge quits (a
+quit waits, at most 2 seconds, until `settings.json` is written: `holdQuit` in `main.ts`); the
+result of a Check scrolls into view; Check comes before Copy Command in the order of Tab; and Remove
+of a key is off while the address is refused. A check of an entry that is off is asked of a backend
+made for it alone and thrown away.
 
 ## 9. Tests
 
 - Unit (`packages/app/test/`): `ai-service`, `ai-openai`, `ai-anthropic` (against a stand-in server
   whose events are the documentation's), `ai-sse`, `ai-claude` (with the stand-in
   program `fixtures/fake-claude.mjs`, whose header lists its switches), `ai-claude-models`,
-  `ai-favorites`, `ai-live-mcp`, `ai-tool-host`, `ai-side-bar-tools`, `ai-own-rules`,
+  `ai-favorites`, `ai-backends`, `ai-live-mcp`, `ai-tool-host`, `ai-side-bar-tools`, `ai-own-rules`,
   `ai-own-edits`, `ai-own-review` (the window link's review), `ai-changes`, `ai-places`,
   `ai-conversation`, `ai-context`, `ai-prompt`, `ai-markdown`, `ai-address`, `ai-omlx`,
   `ai-key-store`, `ai-settings-page`, `ai-settings-window`, and `ai` in `settings` and

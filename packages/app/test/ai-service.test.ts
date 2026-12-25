@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AiBackendId, AiContext, AiEvent, AiMessage } from '../src/shared/ai-api.ts';
+import type { AiBackendEntry, AiBackendId, AiContext, AiEvent, AiKind, AiMessage, AiToolsChoice } from '../src/shared/ai-api.ts';
 import type { AiToolAnswer, AiToolSpec } from '../src/shared/ai-tool-set.ts';
 import type { SideBarAccess, SideBarRequest } from '../src/shared/assistant-api.ts';
 import type { AiTurn } from '../src/main/ai/backend.ts';
@@ -41,7 +41,9 @@ const mocks = vi.hoisted(() => ({
   listeners: new Map<string, (event: unknown, ...args: unknown[]) => void>(),
   app: new Map<string, Array<(event: { preventDefault(): void }) => void>>(),
   quit: null as unknown as ReturnType<typeof vi.fn>,
+  /** The backend made last for each entry, and every one made, in order. */
   backends: {} as Record<string, unknown>,
+  made: [] as unknown[],
   omlx: null as { address: string; key: string } | null,
   omlxReads: 0,
   temp: '',
@@ -136,10 +138,12 @@ const fake = (id: AiBackendId, options: unknown): Fake => {
     look: vi.fn(async () => undefined),
   };
   mocks.backends[id] = backend;
+  mocks.made.push(backend);
   return backend;
 };
 
-vi.mock('../src/main/ai/openai.ts', () => ({ createOpenAiBackend: (o: unknown) => fake('openai', o) }));
+vi.mock('../src/main/ai/openai.ts', () => ({ createOpenAiBackend: (o: { id: string }) => fake(o.id, o) }));
+vi.mock('../src/main/ai/anthropic.ts', () => ({ ANTHROPIC_ADDRESS: 'https://api.anthropic.com', createAnthropicBackend: (o: { id: string }) => fake(o.id, o) }));
 vi.mock('../src/main/ai/claude-code.ts', () => ({ createClaudeBackend: (o: unknown) => fake('claude-code', o) }));
 vi.mock('../src/main/ai/omlx.ts', () => ({
   readOmlx: () => {
@@ -154,8 +158,10 @@ const { withContext, withoutProject } = await import('../src/main/ai/prompt.ts')
 const { OWN_NOTES } = await import('../src/shared/ai-tools.ts');
 const { AiError } = await import('../src/main/ai/backend.ts');
 
+const made = (): Fake[] => mocks.made as Fake[];
 const openai = (): Fake => mocks.backends['openai'] as Fake;
 const claude = (): Fake => mocks.backends['claude-code'] as Fake;
+const of = (id: string): Fake => mocks.backends[id] as Fake;
 
 // ---------------------------------------------------------------- windows, settings, keys
 
@@ -219,13 +225,40 @@ function makeAssistant() {
 }
 let assistant = makeAssistant();
 
-const settings = {
-  ai: { backend: 'openai' as AiBackendId, omlx: false, address: 'http://127.0.0.1:8002/v1', model: 'the-model', claudeModel: 'opus', claudeEffort: 'high', claudePath: '/bin/claude', tools: 'own' as 'own' | 'mcp' },
+const entry = (id: string, kind: AiKind, more: Partial<AiBackendEntry> = {}): AiBackendEntry => ({ id, kind, on: true, name: '', address: '', omlx: false, path: '', ...more });
+/** Claude Code, a model server that answers, and three more entries. */
+const freshAi = () => ({
+  backends: [
+    entry('claude-code', 'claude-code', { path: '/bin/claude' }),
+    entry('openai', 'openai', { address: 'http://127.0.0.1:8002/v1' }),
+    entry('openai-1', 'openai', { address: 'https://llm.example.org/v1' }),
+    entry('claude-1', 'claude'),
+    entry('claude-2', 'claude', { on: false, address: 'https://gateway.example.com/v1' }),
+  ],
+  backend: 'openai',
+  models: { openai: 'the-model', 'openai-1': 'other-model', 'claude-code': 'opus', 'claude-1': 'claude-opus-5-5' } as Record<string, string>,
+  efforts: { 'claude-code': 'high', 'claude-1': 'low' } as Record<string, string>,
+  tools: 'own' as AiToolsChoice,
+});
+const settings = { ai: freshAi() };
+const listeners = new Set<(s: unknown) => void>();
+const store = {
+  get: () => settings,
+  onChange: (fn: (s: unknown) => void) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
 };
+/** A change in the Settings window or the file: the store tells of it. */
+function change(edit: (ai: ReturnType<typeof freshAi>) => void): void {
+  edit(settings.ai);
+  for (const fn of listeners) fn(settings);
+}
+const listed = (id: string): AiBackendEntry => settings.ai.backends.find((b) => b.id === id)!;
 const keys = { has: vi.fn(() => true), get: vi.fn((address: string) => `key of ${address}`), set: vi.fn() };
 
 function register(over: { openSettings?: (part?: 'assistant') => void; modelsChanged?: () => void } = {}) {
-  return registerAi({ windows: windows as never, settings: { get: () => settings } as never, keys, version: '9.9.9', assistant: assistant as never, ...over });
+  return registerAi({ windows: windows as never, settings: store as never, keys, version: '9.9.9', assistant: assistant as never, ...over });
 }
 
 const from = (w: FakeWindow) => ({ sender: w.contents, senderFrame: { url: 'texforge://app/index.html' } });
@@ -252,6 +285,7 @@ beforeEach(() => {
   mocks.app.clear();
   mocks.quit = vi.fn();
   mocks.backends = {};
+  mocks.made.length = 0;
   mocks.omlx = null;
   mocks.omlxReads = 0;
   mocks.temp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-ai-service-'));
@@ -266,11 +300,9 @@ beforeEach(() => {
   accessSent.length = 0;
   records.clear();
   changed.length = 0;
+  listeners.clear();
   keys.get.mockClear();
-  settings.ai.backend = 'openai';
-  settings.ai.omlx = false;
-  settings.ai.address = 'http://127.0.0.1:8002/v1';
-  settings.ai.tools = 'own';
+  settings.ai = freshAi();
 });
 
 afterEach(() => {
@@ -281,15 +313,12 @@ afterEach(() => {
 // ---------------------------------------------------------------- the tests
 
 describe('before a message or the model menu', () => {
-  it('nothing is read, sent or started', () => {
+  it('nothing is read, sent, made or started', () => {
     register();
     expect(mocks.partitions).toEqual([]);
     expect(mocks.omlxReads).toBe(0);
     expect(keys.get).not.toHaveBeenCalled();
-    for (const b of [openai(), claude()]) {
-      expect(b.state).not.toHaveBeenCalled();
-      expect(b.run).not.toHaveBeenCalled();
-    }
+    expect(made()).toEqual([]);
   });
 });
 
@@ -308,12 +337,20 @@ describe('what a window may ask', () => {
     expect(openai().forget).not.toHaveBeenCalled();
   });
 
-  it('state: the backend asked for', async () => {
+  it('state: the entry asked for, if it is on; main’s own Check may ask one that is off', async () => {
     const service = register();
     const w = makeWindow();
     await expect(invoke(w, AI_INVOKE.state, 'claude-code')).resolves.toMatchObject({ backend: 'claude-code' });
+    await expect(invoke(w, AI_INVOKE.state, 'claude-1')).resolves.toMatchObject({ backend: 'claude-1' });
     await expect(service.state('openai')).resolves.toMatchObject({ backend: 'openai' });
-    await expect(invoke(w, AI_INVOKE.state, 'gemini')).rejects.toThrow(/refused/);
+    for (const bad of ['gemini', 'claude-2', 'openai-9', '', 7, null]) await expect(invoke(w, AI_INVOKE.state, bad), String(bad)).rejects.toThrow(/refused/);
+    expect(mocks.backends['claude-2']).toBeUndefined();
+    // the Settings window checks an entry that is off with a backend that goes at once
+    await expect(service.state('claude-2')).resolves.toMatchObject({ backend: 'claude-2' });
+    expect(of('claude-2').dispose).toHaveBeenCalled();
+    await service.state('claude-2');
+    expect(made().filter((b) => b.id === 'claude-2')).toHaveLength(2);
+    await expect(service.state('openai-9')).resolves.toMatchObject({ ready: false, message: 'This backend was removed from the list in Settings.' });
   });
 
   it('a message goes to the model of Settings with the editor’s state in front', async () => {
@@ -352,21 +389,21 @@ describe('what a window may ask', () => {
       { ...message(), context: { ...context, engine: null } },
     ];
     for (const raw of bad) await expect(invoke(w, AI_INVOKE.send, raw), JSON.stringify(raw)?.slice(0, 80)).rejects.toThrow(/refused/);
-    expect(openai().runs).toEqual([]);
+    expect(made()).toEqual([]);
   });
 
   it('a window without a project is refused', async () => {
     register();
     const w = makeWindow(null);
     await expect(invoke(w, AI_INVOKE.send, message())).rejects.toThrow(/refused/);
-    expect(openai().runs).toEqual([]);
+    expect(made()).toEqual([]);
   });
 
   it('a message too long is answered with why, and nothing is sent', async () => {
     register();
     const w = makeWindow();
     await invoke(w, AI_INVOKE.send, message({ text: 'x'.repeat(AI_LIMITS.message + 1) }));
-    expect(openai().runs).toEqual([]);
+    expect(made()).toEqual([]);
     expect(heard(w)).toEqual([{ type: 'error', turn: 't1', message: expect.stringContaining('too long') }]);
   });
 
@@ -398,16 +435,18 @@ describe('the quiet look for Claude Code’s models', () => {
     const stranger = { sender: new EventEmitter(), senderFrame: { url: 'https://example.org/' } };
     send(w, AI_SEND.look);
     service.look();
-    expect(claude().look).not.toHaveBeenCalled(); // a model server is chosen
+    expect(mocks.backends['claude-code']).toBeUndefined(); // a model server is chosen
     settings.ai.backend = 'claude-code';
     mocks.listeners.get(AI_SEND.look)!(stranger);
-    expect(claude().look).not.toHaveBeenCalled();
+    expect(mocks.backends['claude-code']).toBeUndefined();
     send(w, AI_SEND.look);
     service.look();
     expect(claude().look).toHaveBeenCalledTimes(2);
     expect(claude().state).not.toHaveBeenCalled();
     expect(events).toEqual([]);
-    settings.ai.backend = 'openai';
+    change((ai) => (ai.backends[0]!.on = false));
+    service.look();
+    expect(claude().look).toHaveBeenCalledTimes(2); // turned off, it is not started
   });
 });
 
@@ -415,7 +454,9 @@ describe('Claude Code’s models listed', () => {
   it('every window is given the rows for the model set, and the Settings window is told', () => {
     const told = vi.fn();
     broadcasts.length = 0;
-    register({ modelsChanged: told });
+    const service = register({ modelsChanged: told });
+    settings.ai.backend = 'claude-code';
+    service.look();
     expect(broadcasts).toEqual([]);
     (claude().options as { modelsChanged(): void }).modelsChanged();
     expect(broadcasts).toEqual([['claude-models', [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }]]]);
@@ -693,10 +734,9 @@ describe('the words of a conversation', () => {
     const w = makeWindow();
     (await ask(w, {})).done('done');
     await tick();
-    settings.ai.model = 'another-model';
+    settings.ai.models['openai'] = 'another-model';
     await ask(w, { turn: 't2' });
     expect(openai().forget).not.toHaveBeenCalled();
-    settings.ai.model = 'the-model';
   });
 
   it('move with a switch of the kind of model: the old one forgets the conversation', async () => {
@@ -723,7 +763,7 @@ describe('the words of a conversation', () => {
     expect(claude().forget.mock.calls).toHaveLength(1);
   });
 
-  it('move with the server’s address to another origin: the last server’s history goes, and the new one gets the words alone', async () => {
+  it('move to another server with the words alone, and to oMLX’s new port too', async () => {
     register();
     const w = makeWindow();
     const first = await ask(w, { text: 'What is in refs.bib?' });
@@ -731,31 +771,35 @@ describe('the words of a conversation', () => {
     first.turn.onText('Two entries.');
     first.done('done');
     await tick();
-    settings.ai.address = 'http://127.0.0.1:8002/elsewhere/v1'; // the same server
-    const second = await ask(w, { turn: 't2', text: 'And?' });
-    expect(openai().forget).not.toHaveBeenCalled();
-    second.turn.onText('Both books.');
+    const before = openai();
+    change((ai) => (ai.backends[1]!.address = 'http://192.168.1.5:8000/v1'));
+    expect(before.dispose).toHaveBeenCalled();
+    const second = await ask(w, { turn: 't2', text: 'Next' });
+    expect(openai()).not.toBe(before);
+    expect(second.turn.earlier).toBe(block('User: What is in refs.bib?', 'Assistant: Two entries.'));
     second.done('done');
     await tick();
-    settings.ai.address = 'http://192.168.1.5:8000/v1';
-    const third = await ask(w, { turn: 't3', text: 'Next' });
-    expect(openai().forget.mock.calls).toEqual([[first.turn.conversation]]);
-    expect(third.turn.earlier).toBe(block('User: What is in refs.bib?', 'Assistant: Two entries.', 'User: And?', 'Assistant: Both books.'));
-    third.done('done');
-    await tick();
-    // oMLX’s own address is another server too
-    settings.ai.omlx = true;
+    // oMLX’s own address is in its settings, which change without TeXforge's
+    change((ai) => (ai.backends[1] = entry('openai', 'openai', { omlx: true })));
     mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
+    (await ask(w, { turn: 't3' })).done('done');
+    await tick();
+    const local = openai();
     (await ask(w, { turn: 't4' })).done('done');
     await tick();
-    expect(openai().forget).toHaveBeenCalledTimes(2);
-    // no server set up: nothing is asked anywhere, and the history stays where it was
-    mocks.omlx = null;
+    expect(local.forget).not.toHaveBeenCalled();
+    mocks.omlx = { address: 'http://127.0.0.1:9123/v1', key: 'omlx-key' };
     (await ask(w, { turn: 't5' })).done('done');
     await tick();
-    mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
-    await ask(w, { turn: 't6' });
-    expect(openai().forget).toHaveBeenCalledTimes(2);
+    expect(local.forget).toHaveBeenCalledTimes(1);
+    expect(openai()).toBe(local);
+    // no server set up: nothing is asked anywhere, and the history stays where it was
+    mocks.omlx = null;
+    (await ask(w, { turn: 't6' })).done('done');
+    await tick();
+    mocks.omlx = { address: 'http://127.0.0.1:9123/v1', key: 'omlx-key' };
+    await ask(w, { turn: 't7' });
+    expect(local.forget).toHaveBeenCalledTimes(1);
   });
 
   it('say of a message that got no full answer what a server’s history says: it failed, or was stopped', async () => {
@@ -838,12 +882,13 @@ describe('the words of a conversation', () => {
 });
 
 describe('the model server', () => {
-  it('is Settings’ address with its saved key, or oMLX’s own while its switch is on', () => {
+  it('is Settings’ address with its saved key, or oMLX’s own while its switch is on', async () => {
     register();
+    await invoke(makeWindow(), AI_INVOKE.state, 'openai');
     const config = openai().options.config as () => { address: string; key: string; model: string; omlx: boolean };
     expect(config()).toEqual({ address: 'http://127.0.0.1:8002/v1', key: 'key of http://127.0.0.1:8002/v1', model: 'the-model', omlx: false });
     expect(mocks.omlxReads).toBe(0);
-    settings.ai.omlx = true;
+    listed('openai').omlx = true;
     mocks.omlx = { address: 'http://127.0.0.1:8123/v1', key: 'omlx-key' };
     expect(config()).toEqual({ address: 'http://127.0.0.1:8123/v1', key: 'omlx-key', model: 'the-model', omlx: true });
     mocks.omlx = null;
@@ -853,6 +898,7 @@ describe('the model server', () => {
 
   it('is asked through a session of its own, in memory, without cookies, and only at the origins in use', async () => {
     register();
+    await invoke(makeWindow(), AI_INVOKE.state, 'openai');
     const { config, fetch: aiFetch, use } = openai().options as { config: () => unknown; fetch: typeof fetch; use: (origin: string) => () => void };
     config();
     await aiFetch('http://127.0.0.1:8002/v1/models', { method: 'GET', redirect: 'error' });
@@ -872,7 +918,7 @@ describe('the model server', () => {
       expect(allowed(url), url).toBe(false);
     }
     // the address changes while that answer runs, and another window asks the new one
-    settings.ai.address = 'http://127.0.0.1:9000/v1';
+    listed('openai').address = 'http://127.0.0.1:9000/v1';
     config();
     const asked = use('http://127.0.0.1:9000');
     const same = use('http://127.0.0.1:8002');
@@ -884,13 +930,13 @@ describe('the model server', () => {
     expect([allowed(chat), allowed('http://127.0.0.1:9000/v1/models')]).toEqual([false, true]);
     asked();
     expect(allowed('http://127.0.0.1:9000/v1/models')).toBe(false);
-    settings.ai.address = 'http://127.0.0.1:8002/v1';
   });
 });
 
 describe('Claude Code', () => {
-  it('reaches the tools through nc on a Mac, else through this app itself, and runs in a folder of its own in the temporary folder', () => {
-    register();
+  it('reaches the tools through nc on a Mac, else through this app itself, and runs in a folder of its own in the temporary folder', async () => {
+    let service = register();
+    await service.state('claude-code');
     const reach = (): unknown => (claude().options.link as (socket: string) => unknown)('/t/mcp.sock');
     const itself = { command: process.execPath, args: ['/the/app', '--connect', '/t/mcp.sock'], env: { TEXFORGE_MCP: '1' } };
     expect(reach()).toEqual(process.platform === 'darwin' ? { command: '/usr/bin/nc', args: ['-U', '/t/mcp.sock'], env: {} } : itself);
@@ -898,7 +944,8 @@ describe('Claude Code', () => {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { value: 'linux' });
     try {
-      register();
+      service = register();
+      await service.state('claude-code');
     } finally {
       Object.defineProperty(process, 'platform', platform);
     }
@@ -908,8 +955,8 @@ describe('Claude Code', () => {
     expect(claude().options.version).toBe('9.9.9');
   });
 
-  it('is told the folders of the open projects, as they are when it looks for the program', () => {
-    register();
+  it('is told the folders of the open projects, as they are when it looks for the program', async () => {
+    await register().state('claude-code');
     expect(claude().options.projects()).toEqual([]);
     makeWindow('/papers/one');
     makeWindow(null);
@@ -918,7 +965,9 @@ describe('Claude Code', () => {
   });
 
   it('quitting waits until its processes have ended, and removes its folder', async () => {
-    register();
+    const service = register();
+    await service.state('claude-code');
+    await service.state('openai');
     const workDir = path.join(mocks.temp, 'texforge-claude');
     fs.mkdirSync(workDir);
     let over = (): void => undefined;
@@ -955,6 +1004,24 @@ describe('Claude Code', () => {
     expect(mocks.quit).toHaveBeenCalled();
   });
 
+  it('turned off while its processes end, quitting waits for them too', async () => {
+    const service = register();
+    await service.state('claude-code');
+    const old = claude();
+    let over = (): void => undefined;
+    old.busy.mockReturnValue(true);
+    old.ended.mockReturnValue(new Promise<void>((r) => (over = r)));
+    change((ai) => (ai.backends[0]!.on = false));
+    expect(old.dispose).toHaveBeenCalled();
+    const quitting = { preventDefault: vi.fn() };
+    for (const fn of mocks.app.get('will-quit') ?? []) fn(quitting);
+    expect(quitting.preventDefault).toHaveBeenCalled();
+    old.busy.mockReturnValue(false);
+    over();
+    await tick();
+    expect(mocks.quit).toHaveBeenCalled();
+  });
+
   it('a folder that is not empty is left', () => {
     register();
     const workDir = path.join(mocks.temp, 'texforge-claude');
@@ -965,11 +1032,107 @@ describe('Claude Code', () => {
   });
 });
 
+describe('the entries of Settings’ list', () => {
+  const block = (...lines: string[]): string => ['<earlier>', ...lines, '</earlier>', ''].join('\n');
+  /** Sends a message and returns the turn that main made of it, by the entry that answers. */
+  async function ask(w: FakeWindow, id: string, over: Partial<AiMessage>): Promise<Running> {
+    settings.ai.backend = id;
+    await invoke(w, AI_INVOKE.send, message(over));
+    return of(id).runs.at(-1)!;
+  }
+
+  it('each has a backend of its own; a message to another entry than the last one is told what was said', async () => {
+    register();
+    const w = makeWindow();
+    const said: string[] = [];
+    for (const [i, id] of ['claude-code', 'openai-1', 'claude-1', 'openai', 'openai-1'].entries()) {
+      const run = await ask(w, id, { turn: `t${i}`, text: `Question ${i}` });
+      expect(run.turn.model, id).toBe(settings.ai.models[id]);
+      expect(run.turn.earlier, id).toBe(i === 0 ? '' : block(...said));
+      run.turn.onText(`Answer ${i}`);
+      run.done('done');
+      await tick();
+      said.push(`User: Question ${i}`, `Assistant: Answer ${i}`);
+    }
+    // made once each; the one asked before forgets the conversation as the next takes it over
+    expect(made().map((b) => b.id)).toEqual(['claude-code', 'openai-1', 'claude-1', 'openai']);
+    expect(of('claude-1').forget).toHaveBeenCalledTimes(1);
+    expect(of('openai-1').forget).toHaveBeenCalledTimes(1);
+  });
+
+  it('a Claude endpoint gets Anthropic’s address or its own, its key, model and effort, and the same session', async () => {
+    register();
+    const w = makeWindow();
+    await invoke(w, AI_INVOKE.state, 'claude-1');
+    await invoke(w, AI_INVOKE.state, 'openai-1');
+    const config = of('claude-1').options.config as () => unknown;
+    expect(config()).toEqual({ address: 'https://api.anthropic.com/v1', key: 'key of https://api.anthropic.com/v1', model: 'claude-opus-5-5', effort: 'low' });
+    listed('claude-1').address = 'https://gateway.example.com/v1';
+    expect(config()).toEqual({ address: 'https://gateway.example.com/v1', key: 'key of https://gateway.example.com/v1', model: 'claude-opus-5-5', effort: 'low' });
+    expect((of('openai-1').options.config as () => unknown)()).toEqual({ address: 'https://llm.example.org/v1', key: 'key of https://llm.example.org/v1', model: 'other-model', omlx: false });
+    expect(of('claude-1').options.use).toBe(of('openai-1').options.use);
+    expect(of('claude-1').options.fetch).toBe(of('openai-1').options.fetch);
+  });
+
+  it('nobody chosen, or the one chosen off: the message gets the reason, and nothing is asked', async () => {
+    register();
+    const w = makeWindow();
+    for (const [i, backend] of ['', 'claude-2', 'openai-9'].entries()) {
+      settings.ai.backend = backend;
+      await invoke(w, AI_INVOKE.send, message({ turn: `t${i}` }));
+      await tick();
+    }
+    const choose = 'Choose a model first, in the menu at the top of the side bar.';
+    expect(heard(w)).toEqual([
+      { type: 'error', turn: 't0', message: choose },
+      { type: 'error', turn: 't1', message: 'gateway.example.com is turned off in Settings. Choose another model in the menu at the top of the side bar.' },
+      { type: 'error', turn: 't2', message: choose },
+    ]);
+    expect(made()).toEqual([]);
+  });
+
+  it('turned off, removed or given another address or key, a backend goes, its answer stops, and the next message is told what was said', async () => {
+    const service = register();
+    const w = makeWindow();
+    const first = await ask(w, 'claude-1', { text: 'Question' });
+    first.turn.onText('Half an');
+    const before = of('claude-1');
+    change((ai) => (ai.backends[3]!.on = false));
+    expect(before.dispose).toHaveBeenCalled();
+    expect(first.turn.signal.aborted).toBe(true);
+    expect(heard(w).at(-1)).toEqual({ type: 'end', turn: 't1', how: 'stopped' });
+    change((ai) => (ai.backends[3]!.on = true));
+    const second = await ask(w, 'claude-1', { turn: 't2', text: 'Again' });
+    expect(of('claude-1')).not.toBe(before);
+    expect(second.turn.earlier).toBe(block('User: Question', 'Assistant: Half an', 'Assistant: Stopped by the user.'));
+    second.done('done');
+    await tick();
+    // a change that leaves it where it sends keeps it: its name, the others, who answers
+    const kept = of('claude-1');
+    change((ai) => {
+      ai.backends[3]!.name = 'Work';
+      ai.backends[1]!.on = false;
+      ai.backend = 'claude-code';
+    });
+    expect(kept.dispose).not.toHaveBeenCalled();
+    // a new key of its server, and not one of another's
+    service.keyChanged('https://llm.example.org/v1');
+    expect(kept.dispose).not.toHaveBeenCalled();
+    service.keyChanged('https://api.anthropic.com/v1');
+    expect(kept.dispose).toHaveBeenCalled();
+    await service.state('openai-1');
+    const server = of('openai-1');
+    change((ai) => ai.backends.splice(2, 1));
+    expect(server.dispose).toHaveBeenCalled();
+  });
+});
+
 describe('dispose', () => {
   it('stops every answer, ends the tools’ servers and the backends', async () => {
     const service = register();
     const w = makeWindow();
     await invoke(w, AI_INVOKE.send, message());
+    await service.state('claude-code');
     service.dispose();
     expect(openai().runs[0]!.turn.signal.aborted).toBe(true);
     expect(mocks.hosts[0]!.close).toHaveBeenCalled();

@@ -20,7 +20,7 @@ import type { AssistApi, SpellingApi } from './assist-api.ts';
 import type { BibToolsApi } from './bib-tools-api.ts';
 import type { RenameApi } from './rename-api.ts';
 import type { BibFetchApi } from './bib-fetch-api.ts';
-import type { AiApi, AiBackendId, AiEvent, AiModel } from './ai-api.ts';
+import type { AiApi, AiBackendId, AiBackendView, AiEvent, AiModel } from './ai-api.ts';
 import type { AiEffort } from './ai-effort.ts';
 import type { AiFavorite } from './ai-favorites.ts';
 import type { FrontPlace, PanelId, Place } from './panels.ts';
@@ -369,25 +369,20 @@ export interface RendererSettings {
   ai: AiSettings;
 }
 
-/** What a window knows of the AI settings; the server's address and key stay in main. */
+/** What a window knows of the AI settings; the servers' addresses and keys and the programs' paths stay in main. */
 export interface AiSettings {
-  /** Which kind of model answers. */
+  /** Who answers, by its ID in the list of Settings; '' for nobody. */
   backend: AiBackendId;
-  /** The model on the server; '': none chosen yet. */
-  model: string;
-  /** Claude Code's model; '': its own choice. */
-  claudeModel: string;
-  /** How much effort Claude Code has the model make; '': the model's own level. */
-  claudeEffort: AiEffort | '';
+  /** The entries of the list that are on and set up, in its order. Main works them out; what a window sends for them is ignored. */
+  backends: AiBackendView[];
+  /** The model chosen for each entry; none: for Claude Code its own choice, for a server not chosen yet. */
+  models: Record<AiBackendId, string>;
+  /** How much effort each entry has its model make; none: the model's own level. */
+  efforts: Record<AiBackendId, AiEffort>;
   /** The favorite models of the side bar, in the order they were added (shared/ai-favorites.ts). */
   favorites: AiFavorite[];
-  /** Where the text goes with the backend 'openai': 'On this Mac', a host name, or '' while no server is set up. Main works it out; what a window sends for it is ignored. */
-  where: string;
-  /**
-   * The rows for Claude Code's models, with the versions once the program has told them; one of
-   * them stands for `claudeModel`. Main works them out; what a window sends for them is ignored.
-   */
-  claudeModels: AiModel[];
+  /** Whether the side bar shows its APA 7th switch; without it no APA 7th rules are sent. */
+  apa7Switch: boolean;
 }
 
 /**
@@ -617,7 +612,7 @@ export interface AppEvents {
   ai: AiEvent;
   /** Whether the AI side bar's model may work in this window's project has changed. */
   'ai-access': SideBarAccess;
-  /** Claude Code has listed its models: `ai.claudeModels` of the settings are these now. */
+  /** Claude Code has listed its models: the `models` of its entry in `ai.backends` of the settings are these now. */
   'claude-models': AiModel[];
   /**
    * A picture window's Apply (main/picture-window.ts, docs/22 §2.4): replace the editor's link

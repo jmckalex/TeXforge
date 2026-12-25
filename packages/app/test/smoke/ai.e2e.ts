@@ -37,7 +37,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { EditorProbe } from '@texforge/editor';
 import { projectKey } from '@texforge/texdist';
-import type { Page } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 
 import { SYSTEM_PROMPT } from '../../src/main/ai/prompt.ts';
 import { alive, App, REPO, sleep, strays, waitUntil } from './harness.ts';
@@ -165,6 +165,10 @@ let bin = '';
 let home = '';
 let claudeLog = '';
 const server = new ModelServer();
+/** A server's entry without a name is called by its host, in the menu and in Favorites. */
+const hostOf = (url = server.url): string => new URL(url).host;
+/** The model menu's titles with Claude Code and the test's server. */
+const titles = (): string[] => ['Runs the Claude Code program', `${hostOf()}On this Mac`];
 
 before(async () => {
   // short names: a socket's path (the data folder's assistant/live.sock) has at most 103 bytes
@@ -412,7 +416,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const rows = app.page.getByTestId('ai-menu-model');
     await waitUntil('the models, Claude Code’s with their versions', async () => (await rows.count()) === VERSIONS.length + 2 && !(await app.page.getByTestId('ai-menu').textContent())!.includes('Looking'));
     assert.deepEqual(await rows.allTextContents(), [...VERSIONS, 'tiny-chatloaded', 'big-chat']);
-    assert.deepEqual(await app.page.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', 'Model serverOn this Mac']);
+    assert.deepEqual(await app.page.locator('.ai-menu-title').allTextContents(), titles());
     assert.deepEqual(server.requests.map((r) => r.url).sort(), ['/v1/models', '/v1/models/status']);
     const runs = (await noted()).filter((e) => e['args']).map((e) => (e['args'] as string[]).join(' '));
     assert.deepEqual(runs, ['--help', 'auth status', '-p --input-format stream-json --output-format stream-json --verbose --restricted --strict-mcp-config --mcp-config {"mcpServers":{}} --tools  --disable-slash-commands --no-session-persistence']);
@@ -422,7 +426,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await rows.filter({ hasText: 'tiny-chat' }).click();
     await waitUntil('the button', async () => (await app.page.getByTestId('ai-model').textContent()) === 'tiny-chat▾');
     assert.equal(await app.page.getByTestId('ai-menu').count(), 0, 'the menu is closed');
-    await waitUntil('the choice saved', async () => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { model: string } }).ai.model === 'tiny-chat');
+    await waitUntil('the choice saved', async () => (await savedModel(userData, 'openai')) === 'tiny-chat');
     assert.match((await app.page.getByTestId('ai-empty').textContent())!, /Ask about the document/);
   });
 
@@ -990,10 +994,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await opus.click();
     await waitUntil('the button', async () => (await app.page.getByTestId('ai-model').textContent()) === 'Opus 5.5▾');
     assert.match((await app.page.getByTestId('ai-where').textContent())!, /Anthropic, through Claude Code$/);
-    await waitUntil('the choice saved', async () => {
-      const { ai } = JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: { backend: string; claudeModel: string } };
-      return ai.backend === 'claude-code' && ai.claudeModel === 'claude-opus-5-5';
-    });
+    await waitUntil('the choice saved', async () => (await savedAi(userData))['backend'] === 'claude-code' && (await savedClaudeModel(userData)) === 'claude-opus-5-5');
     await app.page.getByTestId('ai-new').click();
     const chats = server.chats.length;
     await say(app, 'Fix the typo !edit');
@@ -1119,6 +1120,21 @@ async function openSettings(app: App): Promise<Page> {
 }
 
 const savedAi = async (userData: string): Promise<Record<string, unknown>> => (JSON.parse(await readFile(path.join(userData, 'settings.json'), 'utf8')) as { ai: Record<string, unknown> }).ai;
+/** The model or the level of effort saved for the entry `id`, '' where there is none. */
+const savedFor = async (userData: string, field: 'models' | 'efforts', id: string): Promise<unknown> => ((await savedAi(userData))[field] as Record<string, unknown> | undefined)?.[id] ?? '';
+const savedModel = (userData: string, id: string): Promise<unknown> => savedFor(userData, 'models', id);
+/** The entry `id` of the saved list, once the file has one. */
+const savedEntry = async (userData: string, id: string): Promise<Record<string, unknown> | undefined> => ((await savedAi(userData))['backends'] as Array<Record<string, unknown>> | undefined)?.find((b) => b['id'] === id);
+
+/** The row of the entry `id` in Settings, its settings unfolded. */
+async function unfolded(s: Page, id: string): Promise<Locator> {
+  const entry = s.getByTestId(`ai-entry-${id}`);
+  await entry.getByTestId('ai-settings').click();
+  await entry.getByTestId('ai-details').waitFor();
+  return entry;
+}
+
+const closeSettings = (app: App): Promise<void> => app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
 
 describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
   test('what is being typed is written when the window is closed by its red button', async () => {
@@ -1126,19 +1142,18 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
     const app = await launch(userData, settings({ ai: { model: 'tiny-chat' } }));
     try {
       let s = await openSettings(app);
-      await s.getByTestId('setting-ai.model').fill('typed-then-closed');
+      await (await unfolded(s, 'openai')).getByTestId('setting-ai.model').fill('typed-then-closed');
       // as the red button does
-      await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
-      await waitUntil('the model written', async () => (await savedAi(userData))['model'] === 'typed-then-closed');
+      await closeSettings(app);
+      await waitUntil('the model written', async () => (await savedModel(userData, 'openai')) === 'typed-then-closed');
       s = await openSettings(app);
-      await s.getByTestId('setting-ai.address').fill('http://127.0.0.1:9/v1');
-      await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
-      await waitUntil('the address written', async () => (await savedAi(userData))['address'] === 'http://127.0.0.1:9/v1');
+      await (await unfolded(s, 'openai')).getByTestId('setting-ai.address').fill('http://127.0.0.1:9/v1');
+      await closeSettings(app);
+      await waitUntil('the address written', async () => (await savedEntry(userData, 'openai'))?.['address'] === 'http://127.0.0.1:9/v1');
       s = await openSettings(app);
-      await s.getByTestId('setting-ai.backend').selectOption('claude-code');
-      await s.getByTestId('setting-ai.claudePath').fill('/typed/then/closed');
-      await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.close());
-      await waitUntil('the path written', async () => (await savedAi(userData))['claudePath'] === '/typed/then/closed');
+      await (await unfolded(s, 'claude-code')).getByTestId('setting-ai.path').fill('/typed/then/closed');
+      await closeSettings(app);
+      await waitUntil('the path written', async () => (await savedEntry(userData, 'claude-code'))?.['path'] === '/typed/then/closed');
     } finally {
       await app.close().catch(() => undefined);
     }
@@ -1150,10 +1165,10 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
     const app = await launch(userData, settings({ ai: { model: 'tiny-chat' } }));
     try {
       const s = await openSettings(app);
-      await s.getByTestId('setting-ai.address').fill('http://127.0.0.1:9/v1');
+      await (await unfolded(s, 'openai')).getByTestId('setting-ai.address').fill('http://127.0.0.1:9/v1');
       await app.app.evaluate(({ app }) => app.quit()).catch(() => undefined);
       await waitUntil('the app has quit', () => !alive(app.mainPid!), 30_000);
-      assert.equal((await savedAi(userData))['address'], 'http://127.0.0.1:9/v1');
+      assert.equal((await savedEntry(userData, 'openai'))?.['address'], 'http://127.0.0.1:9/v1');
     } finally {
       await app.close().catch(() => undefined);
     }
@@ -1165,31 +1180,304 @@ describe('the AI Side Bar part of Settings', { skip: PICTURES !== '' }, () => {
     const app = await launch(userData, settings({ ai: { address: 'http://127.0.0.1:9/v1' } }), { FAKE_CLAUDE_AUTH: 'out' });
     try {
       const s = await openSettings(app);
-      await s.getByTestId('ai-check-server').click();
-      const result = s.getByTestId('ai-check-server-status');
+      const local = await unfolded(s, 'openai');
+      await local.getByTestId('ai-check').click();
+      const result = local.getByTestId('ai-check-status');
       await waitUntil('the result', async () => (await result.textContent())!.includes('does not answer'));
       // (main ends above the footer: a result below its end is not seen, although in the window)
       const below = await result.evaluate((el) => el.getBoundingClientRect().bottom - el.closest('main')!.getBoundingClientRect().bottom);
       assert.ok(below <= 0.5, `${below} px of the result lie below the part of the window that shows it`);
 
-      const remove = s.getByTestId('ai-key-remove');
-      await s.getByTestId('ai-key').fill('a-test-key');
-      await s.getByTestId('ai-key-save').click();
+      const remove = local.getByTestId('ai-key-remove');
+      await local.getByTestId('ai-key').fill('a-test-key');
+      await local.getByTestId('ai-key-save').click();
       await waitUntil('Remove usable', async () => (await remove.getAttribute('aria-disabled')) === 'false');
-      await s.getByTestId('setting-ai.address').fill('http://example.com/v1');
-      await s.getByTestId('setting-ai.address').press('Enter');
-      await waitUntil('the address refused', () => s.getByTestId('error-ai.address').isVisible());
+      await local.getByTestId('setting-ai.address').fill('http://example.com/v1');
+      await local.getByTestId('setting-ai.address').press('Enter');
+      await waitUntil('the address refused', () => local.getByTestId('error-ai.address').isVisible());
       assert.equal(await remove.getAttribute('aria-disabled'), 'true');
-      await s.getByTestId('setting-ai.address').press('Escape');
+      await local.getByTestId('setting-ai.address').press('Escape');
 
-      await s.getByTestId('setting-ai.backend').selectOption('claude-code');
-      await s.getByTestId('ai-check-claude').click();
-      await waitUntil('signed out', () => s.getByTestId('ai-claude-command').isVisible());
-      await s.getByTestId('ai-check-claude').focus();
+      const claude = await unfolded(s, 'claude-code');
+      await claude.getByTestId('ai-check').click();
+      await waitUntil('signed out', () => claude.getByTestId('ai-claude-command').isVisible());
+      await claude.getByTestId('ai-check').focus();
       await s.keyboard.press('Tab');
       assert.equal(await s.evaluate(() => (document.activeElement as HTMLElement).dataset['testid']), 'ai-claude-copy');
     } finally {
       await app.close().catch(() => undefined);
+    }
+  });
+});
+
+// ---------------------------------------------------------------- several backends at once
+
+/** A stand-in for a server of Anthropic's Messages API, with one model that takes levels of effort. */
+class ClaudeServer {
+  url = '';
+  readonly requests: Array<{ url: string; headers: IncomingHttpHeaders; body: any }> = [];
+  /** What the next messages are answered with. */
+  readonly answers: string[] = [];
+  readonly #server = http.createServer((req, res) => void this.#answer(req, res));
+
+  async listen(): Promise<void> {
+    await new Promise<void>((done) => this.#server.listen(0, '127.0.0.1', done));
+    this.url = `http://127.0.0.1:${(this.#server.address() as { port: number }).port}`;
+  }
+
+  async close(): Promise<void> {
+    this.#server.closeAllConnections();
+    await new Promise((done) => this.#server.close(done));
+  }
+
+  get messages(): ClaudeServer['requests'] {
+    return this.requests.filter((r) => r.url === '/v1/messages');
+  }
+
+  async #answer(req: http.IncomingMessage, res: ServerResponse): Promise<void> {
+    let raw = '';
+    req.setEncoding('utf8');
+    for await (const piece of req) raw += piece as string;
+    this.requests.push({ url: req.url ?? '', headers: req.headers, body: raw ? JSON.parse(raw) : null });
+    if (req.url?.startsWith('/v1/models')) {
+      const level = { supported: true };
+      const capabilities = { effort: { supported: true, low: level, medium: level, high: level }, thinking: { types: { adaptive: level } } };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'claude-test-1', display_name: 'Claude Test 1', capabilities }], has_more: false }));
+      return;
+    }
+    const events = [
+      { type: 'message_start', message: { role: 'assistant', content: [] } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: this.answers.shift() ?? 'The test has nothing to answer.' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+      { type: 'message_stop' },
+    ];
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''));
+  }
+}
+
+const entry = (id: string, kind: 'claude-code' | 'openai' | 'claude', more: Record<string, unknown> = {}): Record<string, unknown> => ({ id, kind, on: true, name: '', address: '', omlx: false, path: '', ...more });
+
+/** A project of its own, the bar open, and a settings file that has the list. */
+async function withList(name: string, ai: Record<string, unknown>): Promise<{ a: App; userData: string; project: string }> {
+  const project = path.join(tmp, name, 'paper');
+  const userData = path.join(tmp, name, 'user-data');
+  await mkdir(project, { recursive: true });
+  await writeFile(path.join(project, 'main.tex'), MAIN);
+  const a = await launch(userData, { ...settings({ ui: { aiBar: true } }), ai });
+  await openProject(a, project);
+  return { a, userData, project };
+}
+
+/** The words of the last request's last message to an OpenAI server. */
+const lastWords = (chats: Asked[]): string => String(chats.at(-1)!.body.messages.at(-1).content);
+
+async function choose(a: App, id: string, model: string, label: string): Promise<void> {
+  await a.page.getByTestId('ai-model').click();
+  await a.page.getByTestId(`ai-menu-${id}`).locator(`[data-model="${model}"]`).click();
+  await labelled(a, label);
+}
+
+async function ask(a: App, words: string, reply: string): Promise<void> {
+  await say(a, words);
+  await answered(a, reply);
+}
+
+describe('several backends at once', { skip: PICTURES !== '' }, () => {
+  test('Claude Code, two servers and a Claude server in one menu; a message to each in one conversation, the later ones told what was said', async (t) => {
+    const second = new ModelServer();
+    second.models = [{ id: 'other-chat', loaded: false }];
+    const claude = new ClaudeServer();
+    await second.listen();
+    await claude.listen();
+    t.after(() => Promise.all([second.close(), claude.close()]));
+    const { a } = await withList('several', {
+      backends: [
+        entry('claude-code', 'claude-code', { path: path.join(bin, 'claude') }),
+        entry('omlx', 'openai', { on: false, omlx: true }),
+        entry('openai-1', 'openai', { address: server.url }),
+        entry('openai-2', 'openai', { name: '집 서버', address: second.url }),
+        entry('claude-1', 'claude', { address: claude.url }),
+      ],
+      backend: '',
+    });
+    try {
+      const p = a.page;
+      await labelled(a, 'Choose a Model'); // nobody answers until a model is chosen
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 4);
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', `${hostOf()}On this Mac`, '집 서버On this Mac', `${hostOf(claude.url)}On this Mac`]);
+      await input(a).press('Escape');
+
+      await choose(a, 'openai-1', 'tiny-chat', 'tiny-chat');
+      server.replies.push(says('One.'));
+      await ask(a, 'First question', 'One.');
+
+      await choose(a, 'openai-2', 'other-chat', 'other-chat');
+      second.replies.push(says('Two.'));
+      await ask(a, 'Second question', 'Two.');
+      assert.ok(lastWords(second.chats).includes('<earlier>\nUser: First question\nAssistant: One.\n</earlier>\n'), lastWords(second.chats));
+
+      // a Claude endpoint, whose model takes levels of effort
+      await choose(a, 'claude-1', 'claude-test-1', 'Claude Test 1');
+      await p.getByTestId('ai-effort').click();
+      await p.getByTestId('ai-effort-level').filter({ hasText: 'High' }).click();
+      claude.answers.push('Three.');
+      await ask(a, 'Third question', 'Three.');
+      const sent = claude.messages.at(-1)!;
+      assert.equal(sent.body.model, 'claude-test-1');
+      assert.deepEqual(sent.body.output_config, { effort: 'high' });
+      assert.equal(sent.headers['x-api-key'], undefined, 'no key was saved');
+      assert.match(sent.body.messages[0].content[0].text, /User: First question\nAssistant: One\.\nUser: Second question\nAssistant: Two\./);
+
+      const from = (await noted()).length;
+      await choose(a, 'claude-code', 'claude-opus-5-5', 'Opus 5.5');
+      await ask(a, 'Fourth question', 'Hello wörld.');
+      const given = String((await noted()).slice(from).find((e) => e['message'])!['message'].message.content[0].text);
+      assert.ok(given.includes('User: Third question\nAssistant: Three.\n</earlier>\n'), given);
+
+      // back to the first server, which is told what was said since it was asked
+      await choose(a, 'openai-1', 'tiny-chat', 'tiny-chat');
+      server.replies.push(says('Five.'));
+      await ask(a, 'Fifth question', 'Five.');
+      assert.ok(lastWords(server.chats).includes('User: Fourth question\nAssistant: Hello wörld.\n</earlier>\n'), lastWords(server.chats));
+      assert.equal(server.chats.at(-1)!.headers['authorization'], undefined);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('an endpoint added in Settings, named, given a key, checked and turned off; the open side bar follows; after a new start it is there; removed after a question', async (t) => {
+    const second = new ModelServer();
+    second.models = [{ id: 'other-chat', loaded: false }];
+    await second.listen();
+    t.after(() => second.close());
+    const { a, userData, project } = await withList('added', { backends: [entry('claude-code', 'claude-code', { path: path.join(bin, 'claude') }), entry('openai-1', 'openai', { address: server.url })], backend: 'openai-1', models: { 'openai-1': 'tiny-chat' } });
+    const host = new URL(second.url).host;
+    try {
+      const p = a.page;
+      const s = await openSettings(a);
+      await s.getByTestId('ai-add').click();
+      assert.deepEqual(await s.getByRole('menuitem').allTextContents(), ['Claude Code on This Computer', 'oMLX on This Mac', 'OpenAI Endpoint', 'Claude Endpoint']);
+      assert.equal(await s.getByTestId('ai-add-claude-code').getAttribute('aria-disabled'), 'true', 'Claude Code is there once');
+      await s.getByTestId('ai-add-openai').click();
+      const added = s.getByTestId('ai-entry-openai-2');
+      await waitUntil('the keyboard in the name', () => added.getByTestId('setting-ai.name').evaluate((el) => el === document.activeElement));
+      await s.keyboard.type('Lab');
+      await s.keyboard.press('Tab');
+      await s.keyboard.type(second.url);
+      await s.keyboard.press('Tab');
+      await s.keyboard.type('made-up-key');
+      await s.keyboard.press('Enter');
+      await waitUntil('the key saved', async () => (await added.getByTestId('ai-key-status').textContent()) === 'A key is saved for this server.');
+      await added.getByTestId('ai-check').click();
+      await waitUntil('the models', async () => (await added.getByTestId('ai-check-status').textContent()) === '1 model.');
+      assert.ok(second.requests.length > 0 && second.requests.every((r) => r.headers['authorization'] === 'Bearer made-up-key'));
+      await added.getByTestId('ai-model-list').selectOption('other-chat');
+      await waitUntil('saved', async () => (await savedModel(userData, 'openai-2')) === 'other-chat' && (await savedEntry(userData, 'openai-2'))?.['name'] === 'Lab');
+      assert.ok(!(await readFile(path.join(userData, 'settings.json'), 'utf8')).includes('made-up-key'));
+
+      // the open window has it
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 3);
+      assert.equal((await p.locator('.ai-menu-title').allTextContents()).at(-1), 'LabOn this Mac');
+      await starOf(p, 'openai-2', 'other-chat').click();
+      await p.getByTestId('ai-menu-openai-2').locator('[data-model="other-chat"]').click();
+      await labelled(a, 'other-chat');
+      await added.getByTestId('ai-in-use').waitFor();
+
+      // off: it leaves the menu, and its favorite says so
+      await added.getByTestId('ai-on').click();
+      await labelled(a, 'Choose a Model');
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 2);
+      assert.equal(await p.getByTestId('ai-menu-openai-2').count(), 0);
+      assert.deepEqual(await favoritesShown(p), ['other-chat | Off (dim: Turned off in Settings.)']);
+      await input(a).press('Escape');
+      await added.getByTestId('ai-on').click();
+      await labelled(a, 'other-chat');
+
+      // Remove asks first; Cancel, the default, keeps it
+      await added.getByTestId('ai-remove').click();
+      await waitUntil('asked', async () => (await a.prompts()).some((q) => q.purpose === 'ai-remove'));
+      const [asked] = (await a.prompts()).filter((q) => q.purpose === 'ai-remove');
+      assert.deepEqual([asked!.message, asked!.detail, asked!.buttons, asked!.defaultId], ['Remove Lab from the list?', `This removes the entry, the key saved for ${host}, and its favorite model.`, ['Remove', 'Cancel'], 1]);
+      await sleep(300);
+      assert.equal(await added.count(), 1);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+
+    // after a new start (headless, keys are kept only in memory)
+    const again = await launch(userData);
+    try {
+      await openProject(again, project);
+      const p = again.page;
+      await labelled(again, 'other-chat');
+      const s = await openSettings(again);
+      const added = await unfolded(s, 'openai-2');
+      assert.deepEqual(await Promise.all(['setting-ai.name', 'setting-ai.address', 'setting-ai.model'].map((id) => added.getByTestId(id).inputValue())), ['Lab', second.url, 'other-chat']);
+      await again.answer('ai-remove', 0);
+      await added.getByTestId('ai-remove').click();
+      await waitUntil('gone', async () => (await s.getByTestId('ai-entry-openai-2').count()) === 0);
+      assert.equal((await again.prompts()).at(-1)!.detail, 'This removes the entry and its favorite model.');
+      await waitUntil('written', async () => (await savedEntry(userData, 'openai-2')) === undefined && (await savedFavorites(userData)).length === 0);
+      await labelled(again, 'Choose a Model');
+      await p.getByTestId('ai-model').click();
+      await listsIn(p, VERSIONS.length + 2);
+      assert.equal(await p.getByTestId('ai-menu-openai-2').count(), 0);
+      assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0);
+    } finally {
+      await again.close().catch(() => undefined);
+    }
+  });
+
+  test('the APA 7th switch hidden in Settings: no style is sent; shown again, the project’s own choice is back', async () => {
+    const { a } = await withList('apa', { backends: [entry('openai-1', 'openai', { address: server.url })], backend: 'openai-1', models: { 'openai-1': 'tiny-chat' } });
+    try {
+      const apa = a.page.getByTestId('ai-apa7');
+      await apa.click();
+      server.replies.push(says('With it.'));
+      await ask(a, 'One', 'With it.');
+      assert.ok(lastWords(server.chats).includes('<style name="APA 7th">'));
+
+      const s = await openSettings(a);
+      await s.getByTestId('setting-ai.apa7Switch').click();
+      await waitUntil('the switch gone', async () => !(await apa.isVisible()));
+      server.replies.push(says('Without it.'));
+      await ask(a, 'Two', 'Without it.');
+      // (the system prompt names the block itself, so the messages of the user are what is looked at)
+      assert.ok(!server.chats.at(-1)!.body.messages.some((m: { role: string; content: string }) => m.role === 'user' && m.content.includes('<style')));
+
+      await s.getByTestId('setting-ai.apa7Switch').click();
+      await waitUntil('the switch back', () => apa.isVisible());
+      assert.equal(await apa.getAttribute('aria-checked'), 'true');
+      server.replies.push(says('With it again.'));
+      await ask(a, 'Three', 'With it again.');
+      assert.ok(lastWords(server.chats).includes('<style name="APA 7th">'));
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  test('a settings file from before the list opens as it was', async () => {
+    const { a } = await withProject('upgrade', { backend: 'openai', model: 'tiny-chat', claudeModel: 'claude-opus-4-6', claudeEffort: 'high' }, {}, { aiBar: true });
+    try {
+      await labelled(a, 'tiny-chat');
+      const s = await openSettings(a);
+      assert.deepEqual(await s.locator('.ai-entry > .row .label').allTextContents(), ['Claude Code', hostOf()]);
+      assert.deepEqual(await s.getByTestId('ai-on').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).checked)), [true, true]);
+      await s.getByTestId('ai-entry-openai').getByTestId('ai-in-use').waitFor();
+      const claude = await unfolded(s, 'claude-code');
+      await waitUntil('its model', async () => (await claude.getByTestId('setting-ai.model').inputValue()) === 'claude-opus-4-6');
+      assert.equal(await claude.getByTestId('setting-ai.effort').inputValue(), 'high');
+      const local = await unfolded(s, 'openai');
+      assert.deepEqual(await Promise.all(['setting-ai.address', 'setting-ai.model'].map((id) => local.getByTestId(id).inputValue())), [server.url, 'tiny-chat']);
+    } finally {
+      await a.close().catch(() => undefined);
     }
   });
 });
@@ -1201,7 +1489,7 @@ const NAMES = ['Claude Code’s choice', 'Fable', 'Opus', 'Sonnet'];
 const VERSIONS = ['Claude Code’s choice (Opus 5.5)', 'Fable 5.2', 'Fable 5.1', 'Opus 5.5', 'Opus 4.8', 'Opus 4.6', 'Sonnet 5.5'];
 /** How often the stand-in has been asked for its models. */
 const asked = async (): Promise<number> => (await noted()).filter((e) => e['control']).length;
-const savedClaudeModel = async (userData: string): Promise<unknown> => (await savedAi(userData))['claudeModel'];
+const savedClaudeModel = (userData: string): Promise<unknown> => savedModel(userData, 'claude-code');
 
 /** A project with one document, in a window of its own. */
 async function withProject(name: string, ai: Record<string, unknown>, env: Record<string, string> = {}, ui: Record<string, unknown> = {}, args: string[] = []): Promise<{ a: App; userData: string }> {
@@ -1238,7 +1526,8 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       await sleep(500);
       assert.deepEqual(await startsSince(from), LOOK, 'shown again: nothing more runs');
       const s = await openSettings(a);
-      await waitUntil('the versions in Settings, without Check', async () => (await s.getByTestId('setting-ai.claudeModel').locator('option').allTextContents()).join() === VERSIONS.join());
+      const claude = await unfolded(s, 'claude-code');
+      await waitUntil('the versions in Settings, without Check', async () => (await claude.getByTestId('setting-ai.model').locator('option').allTextContents()).join() === VERSIONS.join());
       await sleep(300);
       assert.deepEqual(await startsSince(from), LOOK);
       assert.deepEqual((await noted()).slice(from).filter((e) => e['message']), [], 'nothing was sent to a model');
@@ -1323,7 +1612,7 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     }
   });
 
-  test('a model server chosen: nothing is started until Claude Code is chosen in Settings', async () => {
+  test('a model server chosen: nothing is started until Claude Code answers, as a choice in another window makes it', async () => {
     const from = (await noted()).length;
     const { a } = await withProject('versions-server', { backend: 'openai' });
     try {
@@ -1331,8 +1620,10 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       const s = await openSettings(a);
       await sleep(1000);
       assert.deepEqual(await startsSince(from), [], 'a model server: nothing runs');
-      await s.getByTestId('setting-ai.backend').selectOption('claude-code');
+      // main tells every window
+      await a.page.evaluate(() => (window as unknown as { texforge: { settings: { set(patch: object): Promise<unknown> } } }).texforge.settings.set({ ai: { backend: 'claude-code' } }));
       await labelled(a, VERSIONS[0]!);
+      await s.getByTestId('ai-entry-claude-code').getByTestId('ai-in-use').waitFor();
       await sleep(300);
       assert.deepEqual(await startsSince(from), LOOK, 'asked once, though the bar and the part both show it');
     } finally {
@@ -1351,9 +1642,9 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       await s.getByTestId('section-tab-ai').waitFor();
       await sleep(1000);
       assert.deepEqual(await startsSince(from), [], 'another part shown: nothing runs');
-      const select = s.getByTestId('setting-ai.claudeModel');
-      const options = (): Promise<string[]> => select.locator('option').allTextContents();
       await s.getByTestId('section-tab-ai').click();
+      const select = (await unfolded(s, 'claude-code')).getByTestId('setting-ai.model');
+      const options = (): Promise<string[]> => select.locator('option').allTextContents();
       await waitUntil('the names', async () => (await options()).join() === NAMES.join());
       await select.locator('option').evaluateAll((els) => els.forEach((e, i) => ((e as HTMLElement & { was?: number }).was = i)));
       await waitUntil('the versions, without Check', async () => (await options()).join() === VERSIONS.join(), 15_000);
@@ -1414,7 +1705,7 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
 
       // Settings has the same, without asking again
       const s = await openSettings(a);
-      const select = s.getByTestId('setting-ai.claudeModel');
+      const select = (await unfolded(s, 'claude-code')).getByTestId('setting-ai.model');
       await waitUntil('the versions in Settings', async () => (await select.locator('option').allTextContents()).join() === VERSIONS.join());
       assert.equal(await select.inputValue(), 'claude-fable-5-2');
       assert.equal(await asked(), before + 1, 'asked once');
@@ -1487,7 +1778,7 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       assert.deepEqual(await levels.allTextContents(), ['✓Default', 'Low', 'Medium', 'High', 'Extra High', 'Max']);
       await levels.filter({ hasText: 'Extra High' }).click();
       await shows('Extra High');
-      await waitUntil('the level saved', async () => (await savedAi(userData))['claudeEffort'] === 'xhigh');
+      await waitUntil('the level saved', async () => (await savedFor(userData, 'efforts', 'claude-code')) === 'xhigh');
       await ask('Hello', 1);
       assert.deepEqual(await started(), [['--model', 'claude-fable-5-2', '--effort', 'xhigh']]);
 
@@ -1512,11 +1803,11 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
       await input(a).press('Escape');
       await choose('claude-sonnet-5-5');
       await shows('Extra High');
-      assert.equal((await savedAi(userData))['claudeEffort'], 'xhigh');
+      assert.equal(await savedFor(userData, 'efforts', 'claude-code'), 'xhigh');
 
       // Settings has the same, and what is chosen there is on the button at once
       const s = await openSettings(a);
-      const select = s.getByTestId('setting-ai.claudeEffort');
+      const select = (await unfolded(s, 'claude-code')).getByTestId('setting-ai.effort');
       assert.deepEqual(await select.locator('option').allTextContents(), ['Default', 'Low', 'Medium', 'High', 'Extra High', 'Max']);
       assert.equal(await select.inputValue(), 'xhigh');
       await select.selectOption('low');
@@ -1654,7 +1945,7 @@ describe('the model menu where the AI panel stands low', { skip: PICTURES !== ''
   test('opened with the keyboard, the model in use keeps it and stays in view; Escape gives it back', async () => {
     serve(30);
     await put({ place: 'right-bottom', share: 0.95, window: [1400, 850] });
-    await set({ ai: { model: model(25) } });
+    await set({ ai: { models: { openai: model(25) } } });
     await labelled(a!, model(25));
     await a!.page.getByTestId('ai-model').focus();
     await a!.page.keyboard.press('Enter');
@@ -1704,8 +1995,8 @@ const OPUS = claudeFavorite('claude-opus-5-5', 'Opus 5.5');
 const OWN_CHOICE = claudeFavorite('', 'Claude Code’s choice');
 
 /** A model's row in its own group, and the star beside it. */
-const rowOf = (p: Page, backend: 'openai' | 'claude-code', model: string) => p.getByTestId(`ai-menu-${backend}`).locator(`[data-testid="ai-menu-model"][data-model="${model}"]`);
-const starOf = (p: Page, backend: 'openai' | 'claude-code', model: string) => rowOf(p, backend, model).locator('xpath=following-sibling::*[1]');
+const rowOf = (p: Page, backend: string, model: string) => p.getByTestId(`ai-menu-${backend}`).locator(`[data-testid="ai-menu-model"][data-model="${model}"]`);
+const starOf = (p: Page, backend: string, model: string) => rowOf(p, backend, model).locator('xpath=following-sibling::*[1]');
 /** The star of the favorite's row in the Favorites group. */
 const favoriteStar = (p: Page, model: string) => p.getByTestId('ai-menu-favorites').locator(`[data-testid="ai-menu-favorite"][data-model="${model}"]`).locator('xpath=following-sibling::*[1]');
 
@@ -1724,6 +2015,8 @@ const favoritePlaces = (p: Page): Promise<number[][]> =>
 
 /** The menu is open and both groups have their rows: `n` models in all. */
 const listsIn = (p: Page, n: number): Promise<void> => waitUntil(`${n} models`, async () => (await p.getByTestId('ai-menu-model').count()) === n && !(await p.getByTestId('ai-menu').textContent())!.includes('Looking'), 20_000);
+/** The popover has been placed for the rows that came last, a frame or two after them: until then it can still go to the keyboard's row under a test that scrolls it. */
+const placed = (p: Page): Promise<void> => p.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
 
 /** What VoiceOver is told of the menu's items: role, name, whether checked, dim, and any description. */
 async function spokenItems(p: Page): Promise<string[]> {
@@ -1747,7 +2040,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       await p.getByTestId('ai-model').click();
       await listsIn(p, VERSIONS.length + 2);
       assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0, 'without a favorite, no group');
-      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', 'Model serverOn this Mac']);
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), titles());
       const stars = p.getByTestId('ai-menu-star');
       assert.equal(await stars.count(), VERSIONS.length + 2, 'a star for each model');
       assert.deepEqual(await stars.evaluateAll((els) => els.map((e) => e.getAttribute('aria-checked'))), Array(VERSIONS.length + 2).fill('false'));
@@ -1767,19 +2060,19 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code']);
       await starOf(p, 'openai', 'tiny-chat').click();
       await starOf(p, 'claude-code', '').click();
-      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', '✓ | tiny-chat | On this Mac | loaded', 'Claude Code’s choice (Opus 5.5) | Claude Code']);
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', `✓ | tiny-chat | ${hostOf()} | loaded`, 'Claude Code’s choice (Opus 5.5) | Claude Code']);
       // the longest of Claude Code's names fits beside where it runs
       assert.deepEqual(await p.getByTestId('ai-menu-favorite').locator('.ai-menu-label').evaluateAll((labels) => labels.filter((l) => l.scrollWidth > l.clientWidth).map((l) => l.textContent)), []);
       assert.equal(await p.getByTestId('ai-menu').count(), 1);
       assert.equal(await p.getByTestId('ai-model').textContent(), 'tiny-chat▾');
-      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Favorites', 'Runs the Claude Code program', 'Model serverOn this Mac']);
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Favorites', ...titles()]);
       // each stays in its own group, its star filled, and the model in use is checked in both
       assert.equal(await starOf(p, 'claude-code', 'claude-opus-5-5').getAttribute('aria-checked'), 'true');
       assert.equal(await rowOf(p, 'openai', 'tiny-chat').getAttribute('aria-current'), 'true');
       assert.equal(await p.getByTestId('ai-menu-model').count(), VERSIONS.length + 2);
       await waitUntil('the three saved', async () => (await savedFavorites(userData)).length === 3);
       assert.deepEqual(await savedFavorites(userData), [OPUS, serverFavorite('tiny-chat'), OWN_CHOICE]);
-      assert.deepEqual([(await savedAi(userData))['backend'], (await savedAi(userData))['model'], (await savedAi(userData))['claudeModel']], ['openai', 'tiny-chat', '']);
+      assert.deepEqual([(await savedAi(userData))['backend'], await savedModel(userData, 'openai'), await savedClaudeModel(userData)], ['openai', 'tiny-chat', '']);
       // the row and its star are two items, the star checked or not
       const spoken = await spokenItems(p);
       for (const item of [
@@ -1802,7 +2095,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       const button = p.getByTestId('ai-model');
       await button.click();
       // at once, with the names saved; a row chosen at once
-      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', '✓ | tiny-chat | On this Mac', 'Claude Code’s choice | Claude Code']);
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', `✓ | tiny-chat | ${hostOf()}`, 'Claude Code’s choice | Claude Code']);
       assert.equal(await p.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').textContent(), 'Looking…');
       await p.getByTestId('ai-menu-favorite').nth(2).click();
       assert.equal(await p.getByTestId('ai-menu').count(), 0, 'the menu is closed');
@@ -1814,7 +2107,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       assert.equal(await p.getByTestId('ai-menu-claude-code').locator('.ai-menu-note').textContent(), 'Looking…');
       const before = await favoritePlaces(p);
       await listsIn(p, VERSIONS.length + 2);
-      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', 'tiny-chat | On this Mac | loaded', '✓ | Claude Code’s choice (Opus 5.5) | Claude Code']);
+      assert.deepEqual(await favoritesShown(p), ['Opus 5.5 | Claude Code', `tiny-chat | ${hostOf()} | loaded`, '✓ | Claude Code’s choice (Opus 5.5) | Claude Code']);
       assert.deepEqual(await favoritePlaces(p), before);
 
       // choosing a favorite does what choosing its row does
@@ -1825,7 +2118,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       await p.getByTestId('ai-menu-favorite').nth(1).click();
       await waitUntil('tiny-chat on the button', async () => (await button.textContent()) === 'tiny-chat▾');
       await waitUntil('saved', async () => (await savedAi(userData))['backend'] === 'openai');
-      assert.equal((await savedAi(userData))['model'], 'tiny-chat');
+      assert.equal(await savedModel(userData, 'openai'), 'tiny-chat');
       assert.equal(await savedClaudeModel(userData), 'claude-opus-5-5', 'the other kind keeps its model');
     } finally {
       await again.close().catch(() => undefined);
@@ -1839,12 +2132,12 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       await p.getByTestId('ai-model').click();
       await listsIn(p, VERSIONS.length + 2);
       await starOf(p, 'claude-code', 'claude-opus-5-5').click();
-      assert.deepEqual(await favoritesShown(p), ['✓ | tiny-chat | On this Mac | loaded']);
+      assert.deepEqual(await favoritesShown(p), [`✓ | tiny-chat | ${hostOf()} | loaded`]);
       assert.equal(await starOf(p, 'claude-code', 'claude-opus-5-5').getAttribute('aria-checked'), 'false');
       await favoriteStar(p, 'tiny-chat').click();
       assert.equal(await p.getByTestId('ai-menu-favorites').count(), 0);
       assert.equal(await starOf(p, 'openai', 'tiny-chat').getAttribute('aria-checked'), 'false');
-      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), ['Runs the Claude Code program', 'Model serverOn this Mac']);
+      assert.deepEqual(await p.locator('.ai-menu-title').allTextContents(), titles());
       assert.equal(await p.getByTestId('ai-menu').count(), 1, 'the menu is still open');
       await waitUntil('none saved', async () => (await savedFavorites(userData)).length === 0);
       assert.equal(await p.getByTestId('ai-model').textContent(), 'tiny-chat▾');
@@ -1867,11 +2160,11 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       const gone = 'Not in the server’s list now.';
       const unlisted = 'Not in Claude Code’s list now.';
       // (saved as `opus`, it is the row of Opus 5.5)
-      assert.deepEqual(await favoritesShown(p), ['tiny-chat | On this Mac | loaded', `gone-chat | On this Mac (dim: ${gone})`, `Opus 4.1 | Claude Code (dim: ${unlisted})`, 'Opus 5.5 | Claude Code']);
+      assert.deepEqual(await favoritesShown(p), [`tiny-chat | ${hostOf(own.url)} | loaded`, `gone-chat | ${hostOf(own.url)} (dim: ${gone})`, `Opus 4.1 | Claude Code (dim: ${unlisted})`, 'Opus 5.5 | Claude Code']);
       assert.equal(await starOf(p, 'claude-code', 'claude-opus-5-5').getAttribute('aria-checked'), 'true');
       const spoken = await spokenItems(p);
-      assert.ok(spoken.includes(`menuitem: gone-chat On this Mac (dim: ${gone})`), spoken.join('\n'));
-      const choice = async (): Promise<unknown[]> => [(await savedAi(userData))['backend'], (await savedAi(userData))['model'], (await savedAi(userData))['claudeModel']];
+      assert.ok(spoken.includes(`menuitem: gone-chat ${hostOf(own.url)} (dim: ${gone})`), spoken.join('\n'));
+      const choice = async (): Promise<unknown[]> => [(await savedAi(userData))['backend'], await savedModel(userData, 'openai'), await savedClaudeModel(userData)];
       const was = await choice();
       await p.getByTestId('ai-menu-favorite').nth(1).click({ force: true });
       await p.getByTestId('ai-menu-favorite').nth(2).click({ force: true });
@@ -1888,7 +2181,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       const why = `The server at ${new URL(own.url).host} does not answer.`;
       await waitUntil('the server’s group says why', async () => (await p.getByTestId('ai-menu-openai').locator('.ai-menu-note').textContent()) === why, 20_000);
       await waitUntil('the list of Claude Code', async () => (await p.getByTestId('ai-menu-claude-code').getByTestId('ai-menu-model').count()) === VERSIONS.length);
-      assert.deepEqual(await favoritesShown(p), [`tiny-chat | On this Mac (dim: ${why})`, `gone-chat | On this Mac (dim: ${why})`, 'Opus 5.5 | Claude Code']);
+      assert.deepEqual(await favoritesShown(p), [`tiny-chat | ${hostOf(own.url)} (dim: ${why})`, `gone-chat | ${hostOf(own.url)} (dim: ${why})`, 'Opus 5.5 | Claude Code']);
       await p.getByTestId('ai-menu-favorite').nth(0).click({ force: true });
       await sleep(300);
       assert.equal(await p.getByTestId('ai-menu').count(), 1);
@@ -2013,6 +2306,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
           await p.keyboard.press('Enter');
         } else await p.getByTestId('ai-model').click();
         await listsIn(p, VERSIONS.length + 30);
+        await placed(p);
         await rowOf(p, 'openai', model(15)).evaluate((el) => el.scrollIntoView({ block: 'center' }));
         assert.ok((await scrolled()) > 100, 'the menu is scrolled');
         const where = keyboard ? 'opened with the keyboard' : 'opened with the mouse';
@@ -2048,12 +2342,13 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       await p.getByTestId('ai-model').focus();
       await p.keyboard.press('Enter');
       await listsIn(p, VERSIONS.length + 30);
+      await placed(p);
       assert.ok((await popover.evaluate((el) => el.scrollTop)) > 100, 'the menu has gone to the model in use');
       await popover.evaluate((el) => void (el.scrollTop = 0));
       const at = (await favoriteStar(p, model(2)).boundingBox())!;
       await p.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
       await sleep(200);
-      assert.deepEqual(await favoritesShown(p), [`${model(3)} | On this Mac`]);
+      assert.deepEqual(await favoritesShown(p), [`${model(3)} | ${hostOf()}`]);
       assert.equal(await popover.evaluate((el) => el.scrollTop), 0);
     } finally {
       server.models = usual;
@@ -2098,6 +2393,9 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       const first = a.page;
       const second = a.app.windows().find((w) => w !== first)!;
       await second.getByTestId('ai-side-bar').waitFor({ timeout: 60_000 });
+      // (a window still opening its project can lose a menu clicked open; as for the APA 7th switch)
+      await waitUntil('its file', async () => (await probe(second, (ed) => ed.file()).catch(() => null)) === 'main.tex', 60_000);
+      await sleep(500);
       for (const p of [first, second]) {
         await p.getByTestId('ai-model').click();
         await listsIn(p, VERSIONS.length + 2);
@@ -2106,10 +2404,10 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
         for (const p of [first, second]) await waitUntil(`${expected.join(', ')} in both`, async () => (await favoritesShown(p)).join() === expected.join(), 10_000);
       };
       await starOf(second, 'openai', 'big-chat').click();
-      await both(['big-chat | On this Mac']);
+      await both([`big-chat | ${hostOf()}`]);
       assert.equal(await starOf(first, 'openai', 'big-chat').getAttribute('aria-checked'), 'true');
       await starOf(first, 'claude-code', 'claude-opus-5-5').click();
-      await both(['big-chat | On this Mac', 'Opus 5.5 | Claude Code']);
+      await both([`big-chat | ${hostOf()}`, 'Opus 5.5 | Claude Code']);
       await favoriteStar(second, 'big-chat').click();
       await both(['Opus 5.5 | Claude Code']);
       assert.equal(await starOf(first, 'openai', 'big-chat').getAttribute('aria-checked'), 'false');
@@ -2142,7 +2440,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       await starOf(p, 'claude-code', 'claude-opus-5-5').click();
       await sleep(1500);
       assert.deepEqual(await savedFavorites(userData), [serverFavorite('tiny-chat'), serverFavorite('big-chat'), OPUS]);
-      assert.deepEqual(await favoritesShown(p), ['✓ | tiny-chat | On this Mac | loaded', 'big-chat | On this Mac', 'Opus 5.5 | Claude Code']);
+      assert.deepEqual(await favoritesShown(p), [`✓ | tiny-chat | ${hostOf()} | loaded`, `big-chat | ${hostOf()}`, 'Opus 5.5 | Claude Code']);
     } finally {
       await a.close().catch(() => undefined);
     }
@@ -2227,6 +2525,87 @@ describe('pictures of the favorite models', { skip: PICTURES === '' || THEMES.le
         } finally {
           await a.close().catch(() => undefined);
         }
+      }
+    });
+});
+
+// The list of backends: the part of Settings with four entries, one unfolded and the Add menu, and
+// the model menu with their four groups and favorites at a side bar of 552 px: TEXFORGE_AI_PICTURES
+// with the themes' files.
+describe('pictures of the list of backends', { skip: PICTURES === '' || THEMES.length === 0 }, () => {
+  const looks = [{ name: 'light', file: '' }, ...THEMES.map((file) => ({ name: path.basename(file).replace(/(\.theme[^.]*)?\.(vsix|json)$|-color-theme\.json$/, ''), file }))];
+  const usual = server.models;
+  after(() => void (server.models = usual));
+
+  for (const look of looks)
+    test(look.name, { timeout: 600_000 }, async (t) => {
+      const out = path.resolve(PICTURES);
+      await mkdir(out, { recursive: true });
+      server.models = [{ id: 'gpt-oss-120b', loaded: false }, { id: 'Devstral-Small-2-24B-4bit', loaded: false }];
+      const omlx = new ModelServer(); // oMLX's stand-in, named in an oMLX settings file of the run's own HOME
+      const claude = new ClaudeServer();
+      omlx.models = [{ id: 'Qwen3.5-35B-A3B-4bit', loaded: true }, { id: 'gemma-4-26b-a4b-it-4bit', loaded: false }];
+      await omlx.listen();
+      await claude.listen();
+      await mkdir(path.join(home, '.omlx'), { recursive: true });
+      await writeFile(path.join(home, '.omlx', 'settings.json'), JSON.stringify({ server: { host: '127.0.0.1', port: Number(new URL(omlx.url).port) } }));
+      t.after(() => Promise.all([omlx.close(), claude.close(), rm(path.join(home, '.omlx'), { recursive: true, force: true })]));
+      const userData = path.join(tmp, `list-pictures-${look.name}`, 'user-data');
+      const project = path.join(tmp, `list-pictures-${look.name}`, 'paper');
+      await mkdir(project, { recursive: true });
+      await writeFile(path.join(project, 'main.tex'), MAIN);
+      const favorites = [OWN_CHOICE, { backend: 'claude-1', model: 'claude-test-1', label: 'Claude Test 1' }, { backend: 'omlx', model: 'Qwen3.5-35B-A3B-4bit', label: 'Qwen3.5-35B-A3B-4bit' }, { backend: 'openai-1', model: 'removed-model-7b-4bit', label: 'removed-model-7b-4bit' }];
+      const backends = [
+        entry('claude-code', 'claude-code', { path: path.join(bin, 'claude') }),
+        entry('omlx', 'openai', { omlx: true }),
+        entry('openai-1', 'openai', { name: '집 서버', address: server.url }),
+        entry('claude-1', 'claude', { address: claude.url }),
+      ];
+      const a = await launch(userData, { ...settings({ ui: { aiBar: true, aiBarWidth: 552 } }), ai: { backends, backend: 'claude-1', models: { 'claude-1': 'claude-test-1' }, favorites } }, {}, ['--force-device-scale-factor=2']);
+      try {
+        const p = a.page;
+        await p.emulateMedia({ colorScheme: null });
+        await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 900));
+        await openProject(a, project);
+        await settledAfter(a, -1);
+        if (look.file) await installTheme(a, userData, look.file);
+        await waitUntil('Settings closed', () => !a.app.windows().some((w) => w.url().endsWith('/settings.html') && !w.isClosed()));
+
+        const s = await openSettings(a);
+        await s.emulateMedia({ colorScheme: null });
+        await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/settings.html'))!.setContentSize(900, 1500));
+        const shootSettings = async (name: string): Promise<void> => {
+          await s.mouse.move(2, 2);
+          await sleep(500);
+          await writeFile(path.join(out, `list-${look.name}-${name}.png`), await s.screenshot({ scale: 'device', animations: 'disabled' }));
+        };
+        const local = await unfolded(s, 'omlx');
+        // (nothing is asked of a server before this is known to be the stand-in)
+        assert.equal(await local.getByTestId('ai-omlx-found').textContent(), `Address found: ${omlx.url}`);
+        await shootSettings('settings-omlx');
+        await unfolded(s, 'claude-code');
+        await shootSettings('settings-claude-code');
+        await unfolded(s, 'claude-1');
+        await shootSettings('settings-claude-endpoint');
+        await s.getByTestId('ai-entry-claude-1').getByTestId('ai-settings').click();
+        await s.getByTestId('ai-add').click();
+        await shootSettings('settings-add');
+        await closeSettings(a);
+
+        const shoot = async (name: string): Promise<void> => {
+          await p.mouse.move(2, 2);
+          await sleep(500);
+          await writeFile(path.join(out, `list-${look.name}-${name}.png`), await p.screenshot({ scale: 'device', animations: 'disabled' }));
+        };
+        await shoot('bar');
+        await p.getByTestId('ai-model').click();
+        await listsIn(p, VERSIONS.length + 5);
+        await placed(p);
+        await shoot('menu');
+        await p.getByTestId('ai-side-bar').getByTestId('popover').evaluate((el) => void (el.scrollTop = el.scrollHeight));
+        await shoot('menu-end');
+      } finally {
+        await a.close().catch(() => undefined);
       }
     });
 });

@@ -3,9 +3,9 @@
  * API of shared/settings-window-api.ts, and nothing else. The page can name a setting and a value,
  * one of the window's buttons (Clear, for saved typesetting), for colour themes the words of a
  * Marketplace search and the ID of an extension or theme, and for the AI side bar one of its
- * settings and a value, a key to keep for the server named in the settings, and which kind of
- * model to check; main checks them (main/settings-window.ts). Bundled to out/settings-preload.cjs;
- * it may require only 'electron'.
+ * settings and a value, an entry of its list of backends by ID with a field and a value, one to add
+ * or remove, a key to keep for an entry's server, and which entry to check; main checks them
+ * (main/settings-window.ts). Bundled to out/settings-preload.cjs; it may require only 'electron'.
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
@@ -59,8 +59,11 @@ const api: SettingsWindowApi = {
   },
   ai: () => ipcRenderer.invoke(SETTINGS_INVOKE.ai),
   setAi: (field, v) => ipcRenderer.invoke(SETTINGS_INVOKE.setAi, word(field, 20), value(v)),
-  setAiKey: (address, key) => ipcRenderer.invoke(SETTINGS_INVOKE.setAiKey, word(address, SETTING_VALUE_MAX), keyWord(key)),
-  checkAi: (backend) => ipcRenderer.invoke(SETTINGS_INVOKE.checkAi, word(backend, 20)),
+  setAiEntry: (id, field, v) => ipcRenderer.invoke(SETTINGS_INVOKE.setAiEntry, word(id, 40), word(field, 20), value(v)),
+  addAi: (kind) => ipcRenderer.invoke(SETTINGS_INVOKE.addAi, word(kind, 20)),
+  removeAi: (id) => ipcRenderer.invoke(SETTINGS_INVOKE.removeAi, word(id, 40)),
+  setAiKey: (id, server, key) => ipcRenderer.invoke(SETTINGS_INVOKE.setAiKey, word(id, 40), word(server, SETTING_VALUE_MAX), keyWord(key)),
+  checkAi: (id) => ipcRenderer.invoke(SETTINGS_INVOKE.checkAi, word(id, 40)),
   copyAiCommand: () => ipcRenderer.invoke(SETTINGS_INVOKE.copyAiCommand),
   onAi: (listener) => {
     ipcRenderer.on(SETTINGS_EVENT.ai, (_e, state: AiPartState) => listener(state));

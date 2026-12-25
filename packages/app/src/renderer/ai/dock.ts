@@ -10,6 +10,8 @@ import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { TexEditorPane } from '@texforge/editor';
 import type { EditorState, TransactionSpec } from '@codemirror/state';
 import type { AiBackendId, AiContext } from '../../shared/ai-api.ts';
+import { sentTo } from '../../shared/ai-backends.ts';
+import type { AiEffort } from '../../shared/ai-effort.ts';
 import type { AiFavorite } from '../../shared/ai-favorites.ts';
 import type { AiSettings, FileEntry, FileRead, RendererSettings, TexforgeApi } from '../../shared/api.ts';
 import { panelSeen } from '../../shared/panels.ts';
@@ -51,7 +53,7 @@ export interface AiWindow {
   /** The settings in force now. */
   settings(): RendererSettings;
   /** The model or the effort chosen here: in force at once, and saved. */
-  setAi(patch: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel' | 'claudeEffort'>>): void;
+  setAi(patch: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'models' | 'efforts'>>): void;
   /** The favorite models, changed by a star in the model menu: in force at once, and saved. */
   setFavorites(favorites: AiFavorite[]): void;
   /** The project shown, or null. */
@@ -152,7 +154,8 @@ export class AiDock {
    */
   #lookForModels(): void {
     const { ui, ai } = this.#win.settings();
-    const claude = this.#ready && this.#bar !== null && !this.#bar.element.hidden && panelSeen(ui, 'ai') && ai.backend === 'claude-code';
+    const answers = ai.backends.some((b) => b.id === ai.backend && b.kind === 'claude-code');
+    const claude = this.#ready && this.#bar !== null && !this.#bar.element.hidden && panelSeen(ui, 'ai') && answers;
     if (claude && !this.#claude) this.#win.api.ai.look();
     this.#claude = claude;
   }
@@ -199,21 +202,27 @@ export class AiDock {
       // by the version of the text the lines are of: what was typed above since moves them
       reveal: (file, fromLine, _toLine, version) => win.reveal(file, fromLine, version),
       choice: () => {
-        const { backend, model, claudeModel, claudeEffort, claudeModels, where } = win.settings().ai;
-        if (backend === 'claude-code') {
-          const row = claudeModels.find((m) => m.id === claudeModel);
-          return { backend, model: claudeModel, label: row?.label ?? claudeModel, effort: claudeEffort, efforts: row?.efforts, where: 'Anthropic, through Claude Code' };
-        }
-        return { backend, model, label: model, where };
+        const { backend, backends, models, efforts } = win.settings().ai;
+        const entry = backends.find((b) => b.id === backend);
+        if (!entry) return { backend: '', kind: null, model: '', label: '', where: '' };
+        const { id, kind, where } = entry;
+        const model = models[id] ?? '';
+        const row = entry.models.find((m) => m.id === model);
+        return { backend: id, kind, model, label: row?.label ?? model, effort: efforts[id] ?? '', efforts: row?.efforts, where: sentTo(where) };
       },
-      claudeModels: () => win.settings().ai.claudeModels,
-      choose: ({ backend, model }: { backend: AiBackendId; model: string }) => win.setAi({ backend, ...(backend === 'claude-code' ? { claudeModel: model } : { model }) }),
-      chooseEffort: (claudeEffort) => win.setAi({ backend: 'claude-code', claudeEffort }),
+      backends: () => win.settings().ai.backends,
+      modelOf: (backend) => win.settings().ai.models[backend] ?? '',
+      choose: ({ backend, model }: { backend: AiBackendId; model: string }) => win.setAi({ backend, models: { [backend]: model } }),
+      chooseEffort: (effort) => {
+        const { backend } = win.settings().ai;
+        win.setAi({ backend, efforts: { [backend]: effort } as Record<AiBackendId, AiEffort> });
+      },
       favorites: () => win.settings().ai.favorites,
       setFavorites: (favorites) => win.setFavorites(favorites),
-      serverPlace: () => win.settings().ai.where,
-      apa7: () => win.apa7(),
+      // hidden in Settings, the switch counts for nothing: the project keeps its choice
+      apa7: () => win.settings().ai.apa7Switch && win.apa7(),
       setApa7: (on) => win.setApa7(on),
+      apa7Shown: () => win.settings().ai.apa7Switch,
       copy: (text) => void copyText(text),
       openSettings: (part) => api.ai.openSettings(part),
       focusEditor: () => editor.focus(),

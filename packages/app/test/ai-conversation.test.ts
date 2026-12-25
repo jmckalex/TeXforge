@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { accessLine, atEnd, Conversation, effortButton, effortRows, emptyText, hasModel, keyAction, limitChanges, limitText, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Choice, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
-import type { AiBackendId, AiContext, AiLimit, AiMessage, AiState, AiToolResult } from '../src/shared/ai-api.ts';
+import type { AiBackendId, AiBackendView, AiContext, AiKind, AiLimit, AiMessage, AiState, AiToolResult } from '../src/shared/ai-api.ts';
 import type { SideBarAccess } from '../src/shared/assistant-api.ts';
 import { AI_EFFORTS, effortInForce } from '../src/shared/ai-effort.ts';
 
@@ -20,7 +20,7 @@ function setup() {
   const log: string[] = [];
   const sent: AiMessage[] = [];
   const announced: string[] = [];
-  const choice = { backend: 'openai' as AiBackendId, model: 'qwen', label: 'qwen', where: 'On this Mac' };
+  const choice = { backend: 'openai' as AiBackendId, kind: 'openai' as AiKind | null, model: 'qwen', label: 'qwen', where: 'On this Mac' };
   const style = { apa7: false };
   let ids = 0;
   const ai = {
@@ -112,9 +112,15 @@ describe('sending a message', () => {
     const t = setup();
     t.choice.model = '';
     expect(t.conversation.send('one')).toBe('no-model');
+    // nobody chosen, or the one chosen is off: no kind
+    Object.assign(t.choice, { backend: '', kind: null, model: 'left over' });
+    expect(t.conversation.send('one')).toBe('no-model');
+    // a Claude endpoint needs a model, as a server does
+    Object.assign(t.choice, { backend: 'claude-1', kind: 'claude', model: '' });
+    expect(t.conversation.send('one')).toBe('no-model');
     expect(t.log).toEqual([]);
     expect(t.conversation.exchanges).toHaveLength(0);
-    t.choice.backend = 'claude-code';
+    Object.assign(t.choice, { backend: 'claude-code', kind: 'claude-code', model: '' });
     expect(t.conversation.send('one')).toBe('sent');
   });
 
@@ -596,14 +602,18 @@ describe('the line about the place', () => {
 
 describe('the model in use', () => {
   it('names the button, and says what to do while none is chosen', () => {
-    const openai = { backend: 'openai', model: 'qwen', label: 'Qwen 3' } as const;
+    const openai = { backend: 'openai', kind: 'openai', model: 'qwen', label: 'Qwen 3' } as const;
     expect(hasModel(openai)).toBe(true);
     expect(modelButton(openai)).toEqual({ text: 'Qwen 3', name: 'Model: Qwen 3' });
     expect(modelButton({ ...openai, label: '' }).text).toBe('qwen');
-    const none = { backend: 'openai', model: '', label: '' } as const;
+    const none = { backend: 'openai', kind: 'openai', model: '', label: '' } as const;
     expect(hasModel(none)).toBe(false);
     expect(modelButton(none)).toEqual({ text: 'Choose a Model', name: 'Choose a Model' });
-    const claude = { backend: 'claude-code', model: '', label: 'Claude Code’s choice' } as const;
+    const nobody = { backend: '', kind: null, model: '', label: '' } as const;
+    expect(hasModel(nobody)).toBe(false);
+    expect(modelButton(nobody).text).toBe('Choose a Model');
+    expect(hasModel({ kind: 'claude', model: '' })).toBe(false);
+    const claude = { backend: 'claude-code', kind: 'claude-code', model: '', label: 'Claude Code’s choice' } as const;
     expect(hasModel(claude)).toBe(true);
     expect(modelButton(claude).text).toBe('Claude Code’s choice');
     expect(modelButton({ ...claude, label: '' }).text).toBe('Claude Code’s choice');
@@ -612,7 +622,7 @@ describe('the model in use', () => {
 
 describe('the effort', () => {
   const ALL = [...AI_EFFORTS];
-  const claude: Choice = { backend: 'claude-code', model: 'claude-opus-5-5', label: 'Opus 5.5', effort: '', efforts: ALL };
+  const claude: Choice = { backend: 'claude-code', kind: 'claude-code', model: 'claude-opus-5-5', label: 'Opus 5.5', effort: '', efforts: ALL };
   const labels = (choice: Choice): string[] => effortRows(choice).map((r) => `${r.current ? '✓ ' : ''}${r.label}`);
 
   it('has a button that says the level, and a menu of those the model takes', () => {
@@ -636,7 +646,19 @@ describe('the effort', () => {
     for (const efforts of [undefined, ALL]) expect(effortRows({ ...claude, effort: 'max', efforts }).filter((r) => r.current).map((r) => r.id)).toEqual(['max']);
     expect(labels({ ...claude, efforts: undefined })).toHaveLength(6);
     expect(effortButton({ ...claude, effort: 'max', efforts: [] })).toBeNull();
-    expect(effortButton({ backend: 'openai', model: 'qwen', label: 'Qwen 3' })).toBeNull();
+    expect(effortButton({ backend: 'openai', kind: 'openai', model: 'qwen', label: 'Qwen 3' })).toBeNull();
+    expect(effortButton({ backend: '', kind: null, model: '', label: '' })).toBeNull();
+  });
+
+  it('of a Claude endpoint: with a model that takes levels, or with one chosen while they are not known', () => {
+    const endpoint: Choice = { backend: 'claude-1', kind: 'claude', model: 'claude-opus-5-5', label: 'Claude Opus 5.5', effort: '', efforts: ['low', 'high'] };
+    expect(effortButton(endpoint)).toEqual({ text: 'Default', name: 'Effort: Default' });
+    expect(effortButton({ ...endpoint, effort: 'max' })!.text).toBe('High');
+    expect(effortButton({ ...endpoint, efforts: [] })).toBeNull();
+    // before its list has come, nothing says it takes levels, unless one is chosen already
+    expect(effortButton({ ...endpoint, efforts: undefined })).toBeNull();
+    expect(effortButton({ ...endpoint, efforts: undefined, effort: 'low' })).toEqual({ text: 'Low', name: 'Effort: Low' });
+    expect(effortButton({ ...endpoint, model: '', label: '' })).toBeNull();
   });
 });
 
@@ -720,7 +742,7 @@ describe('the model menu', () => {
   it('asks nothing until it opens, then both, each on its own', async () => {
     const { asked, changed, models } = menu();
     expect(asked).toHaveLength(0);
-    models.open();
+    models.open(['claude-code', 'openai']);
     expect(asked.map((a) => a.backend)).toEqual(['claude-code', 'openai']);
     expect(models.state('openai')).toBeNull();
     asked[0]!.answer(claude);
@@ -738,7 +760,7 @@ describe('the model menu', () => {
     vi.useFakeTimers();
     try {
       const { asked, changed, models } = menu();
-      models.open();
+      models.open(['claude-code', 'openai']);
       asked[1]!.answer(ready);
       await vi.advanceTimersByTimeAsync(1499);
       expect(models.state('openai')).toBeNull();
@@ -753,18 +775,18 @@ describe('the model menu', () => {
       expect(models.state('openai')).toBe(ready);
       models.close();
       // a program that does not answer
-      models.open();
+      models.open(['claude-code', 'openai']);
       asked[4]!.answer(ready);
       await vi.advanceTimersByTimeAsync(1499);
       expect(models.state('openai')).toBeNull();
       changed.length = 0;
       await vi.advanceTimersByTimeAsync(1);
-      expect(changed).toEqual(['openai']);
+      expect(changed).toEqual(['claude-code', 'openai']);
       expect(models.state('openai')).toBe(ready);
       expect(models.state('claude-code')).toBeNull();
       // closed while one waits: nothing comes of it later
       models.close();
-      models.open();
+      models.open(['claude-code', 'openai']);
       models.close();
       changed.length = 0;
       await vi.advanceTimersByTimeAsync(5000);
@@ -774,14 +796,71 @@ describe('the model menu', () => {
     }
   });
 
+  it('of four entries, each waits for all those above it, 1.5 s at the most in all', async () => {
+    vi.useFakeTimers();
+    try {
+      const { asked, changed, models } = menu();
+      const list = ['claude-code', 'omlx', 'openai-1', 'claude-1'];
+      models.open(list);
+      expect(asked.map((a) => a.backend)).toEqual(list);
+      const shown = (): boolean[] => list.map((id) => models.state(id) !== null);
+      const answer = async (i: number): Promise<void> => {
+        asked[i]!.answer({ ...ready, backend: list[i]! });
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      changed.length = 0;
+      await answer(2);
+      expect(shown()).toEqual([false, false, false, false]); // two above it are still looking
+      await answer(0);
+      expect(shown()).toEqual([true, false, false, false]);
+      changed.length = 0;
+      await answer(1);
+      expect(shown()).toEqual([true, true, true, false]); // openai-1's comes with it
+      expect(changed).toEqual(['omlx', 'openai-1', 'claude-1']); // those below are drawn again
+      await answer(3);
+      expect(shown()).toEqual([true, true, true, true]);
+      models.close();
+      // the last comes first, the others late: after 1.5 s from the opening, what has come is shown
+      models.open(list);
+      asked[7]!.answer(ready);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(shown()).toEqual([false, false, false, false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(shown()).toEqual([false, false, false, true]);
+      asked[5]!.answer(ready);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shown()).toEqual([false, true, false, true]); // nothing holds it back now
+      models.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps what the lists said of a model after it closes', async () => {
+    const { asked, models } = menu();
+    models.open(['claude-1']);
+    asked[0]!.answer({ backend: 'claude-1', ready: true, where: 'api.anthropic.com', models: [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'high'] }] });
+    await settle();
+    models.close();
+    expect(models.listed('claude-1', 'claude-opus-5-5')).toEqual({ id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'high'] });
+    expect(models.listed('claude-1', 'gone')).toBeUndefined();
+    expect(models.listed('claude-2', 'claude-opus-5-5')).toBeUndefined();
+    // a check that fails says nothing about the models, and leaves what was known
+    models.open(['claude-1']);
+    asked[1]!.answer({ backend: 'claude-1', ready: false, message: 'Enter your Claude API key in Settings.' });
+    await settle();
+    models.close();
+    expect(models.listed('claude-1', 'claude-opus-5-5')?.label).toBe('Claude Opus 5.5');
+  });
+
   it('asks again on Check Again, and drops answers to earlier questions', async () => {
     const { asked, changed, models } = menu();
-    models.open();
+    models.open(['claude-code', 'openai']);
     models.close();
     asked[1]!.answer(ready);
     await settle();
     expect(models.state('openai')).toBeNull();
-    models.open();
+    models.open(['claude-code', 'openai']);
     asked[2]!.answer(claude);
     await settle();
     models.check('openai');
@@ -799,7 +878,7 @@ describe('the model menu', () => {
 
   it('takes a question that fails for a backend that is not ready', async () => {
     const { asked, models } = menu();
-    models.open();
+    models.open(['claude-code', 'openai']);
     asked[0]!.fail(new Error('No handler for ai-state.'));
     await settle();
     expect(models.state('claude-code')).toEqual({ backend: 'claude-code', ready: false, message: 'No handler for ai-state.' });
@@ -809,13 +888,19 @@ describe('the model menu', () => {
     models.close();
   });
 
+  const view = (id: string, kind: AiKind, name: string, where: string, models: AiBackendView['models'] = []): AiBackendView => ({ id, kind, name, where, models });
+  const oMlx = view('openai', 'openai', 'oMLX', 'On this Mac');
+  const claudeCode = view('claude-code', 'claude-code', 'Claude Code', 'Anthropic, through Claude Code');
+  const cc = (models: AiBackendView['models']): AiBackendView => ({ ...claudeCode, models });
+
   it('shows Looking… until there is an answer', () => {
-    expect(menuGroup('openai', null, { backend: 'openai', model: 'a' })).toEqual({ title: 'Model server', where: null, note: 'Looking…', command: null, models: [], checkAgain: false });
+    expect(menuGroup(oMlx, null, { backend: 'openai', model: 'a' })).toEqual({ title: 'oMLX', where: 'On this Mac', note: 'Looking…', command: null, models: [], checkAgain: false });
+    expect(menuGroup(claudeCode, null, { backend: 'openai', model: 'a' })).toMatchObject({ title: 'Runs the Claude Code program', where: null, note: 'Looking…' });
   });
 
   it('lists the models, the loaded and the one in use marked', () => {
-    expect(menuGroup('openai', ready, { backend: 'openai', model: 'b' })).toEqual({
-      title: 'Model server',
+    expect(menuGroup(oMlx, ready, { backend: 'openai', model: 'b' })).toEqual({
+      title: 'oMLX',
       where: 'On this Mac',
       note: null,
       command: null,
@@ -825,26 +910,29 @@ describe('the model menu', () => {
       ],
       checkAgain: false,
     });
-    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: '' })).toMatchObject({ title: 'Runs the Claude Code program', where: null, models: [{ id: '', current: true, loaded: false }] });
+    expect(menuGroup(claudeCode, claude, { backend: 'claude-code', model: '' })).toMatchObject({ title: 'Runs the Claude Code program', where: null, models: [{ id: '', current: true, loaded: false }] });
     // the same ID on the other side is not in use
-    expect(menuGroup('claude-code', claude, { backend: 'openai', model: '' }).models[0]!.current).toBe(false);
+    expect(menuGroup(claudeCode, claude, { backend: 'openai', model: '' }).models[0]!.current).toBe(false);
+    // an endpoint: the user’s name and its host, and what Anthropic’s own costs
+    const answer: AiState = { backend: 'claude-1', ready: true, where: 'api.anthropic.com', models: [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }] };
+    expect(menuGroup(view('claude-1', 'claude', 'api.anthropic.com', 'api.anthropic.com'), answer, { backend: 'claude-1', model: 'claude-opus-5-5' })).toMatchObject({ title: 'api.anthropic.com', where: 'billed as API use', models: [{ id: 'claude-opus-5-5', current: true }] });
+    expect(menuGroup(view('openai-1', 'openai', '집 서버', 'llm.example.org'), ready, { backend: 'claude-1', model: 'a' })).toMatchObject({ title: '집 서버', where: 'llm.example.org' });
   });
 
   it('Claude Code’s rows are those main names now, with their versions, once it is ready', () => {
     const named = [{ id: '', label: 'Claude Code’s choice (Opus 5.5)' }, { id: 'claude-fable-5-2', label: 'Fable 5.2' }];
-    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: 'claude-fable-5-2' }, named).models).toEqual([
+    expect(menuGroup(cc(named), claude, { backend: 'claude-code', model: 'claude-fable-5-2' }).models).toEqual([
       { id: '', label: 'Claude Code’s choice (Opus 5.5)', loaded: false, current: false },
       { id: 'claude-fable-5-2', label: 'Fable 5.2', loaded: false, current: true },
     ]);
-    // without them, those of the check; the server’s group takes none
-    expect(menuGroup('claude-code', claude, { backend: 'claude-code', model: '' }, []).models.map((m) => m.label)).toEqual(['Claude Code’s choice']);
-    expect(menuGroup('openai', ready, { backend: 'openai', model: 'a' }, named).models.map((m) => m.id)).toEqual(['a', 'b']);
-    expect(menuGroup('claude-code', null, { backend: 'claude-code', model: '' }, named).models).toEqual([]);
-    expect(menuGroup('claude-code', { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.' }, { backend: 'claude-code', model: '' }, named).models).toEqual([]);
+    // without them, those of the check
+    expect(menuGroup(cc([]), claude, { backend: 'claude-code', model: '' }).models.map((m) => m.label)).toEqual(['Claude Code’s choice']);
+    expect(menuGroup(cc(named), null, { backend: 'claude-code', model: '' }).models).toEqual([]);
+    expect(menuGroup(cc(named), { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.' }, { backend: 'claude-code', model: '' }).models).toEqual([]);
   });
 
   it('says why a group is not ready, with its command and Check Again', () => {
-    expect(menuGroup('claude-code', { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.', command: 'claude auth login' }, { backend: 'openai', model: 'a' })).toEqual({
+    expect(menuGroup(claudeCode, { backend: 'claude-code', ready: false, message: 'Claude Code is signed out.', command: 'claude auth login' }, { backend: 'openai', model: 'a' })).toEqual({
       title: 'Runs the Claude Code program',
       where: null,
       note: 'Claude Code is signed out.',
@@ -852,7 +940,21 @@ describe('the model menu', () => {
       models: [],
       checkAgain: true,
     });
-    expect(menuGroup('openai', { backend: 'openai', ready: true, where: 'On this Mac', models: [] }, { backend: 'openai', model: '' })).toMatchObject({ note: 'No chat models.', checkAgain: true });
+    expect(menuGroup(oMlx, { backend: 'openai', ready: true, where: 'On this Mac', models: [] }, { backend: 'openai', model: '' }, 'kept')).toMatchObject({ note: 'No chat models.', models: [], checkAgain: true });
+  });
+
+  it('a server without a list of models offers the one that Settings name', () => {
+    // a Claude endpoint is ready then (anthropic.ts), an OpenAI one says why it has no list
+    const endpoint = view('claude-1', 'claude', 'gateway.example.com', 'gateway.example.com');
+    const empty: AiState = { backend: 'claude-1', ready: true, where: 'gateway.example.com', models: [] };
+    expect(menuGroup(endpoint, empty, { backend: 'claude-1', model: 'claude-x' }, 'claude-x')).toMatchObject({ note: null, models: [{ id: 'claude-x', label: 'claude-x', current: true }], checkAgain: false });
+    expect(menuGroup(endpoint, empty, { backend: '', model: '' })).toMatchObject({ note: 'No chat models.', models: [] });
+    const message = 'The server at llm.example.org has no list of models at this address; check the address in Settings.';
+    const server = view('openai-1', 'openai', 'llm.example.org', 'llm.example.org');
+    expect(menuGroup(server, { backend: 'openai-1', ready: false, message, noList: true }, { backend: '', model: '' }, 'gpt-x')).toMatchObject({ note: message, models: [{ id: 'gpt-x', label: 'gpt-x' }], checkAgain: true });
+    // another trouble offers nothing, and neither does a server without a list and without a name
+    expect(menuGroup(server, { backend: 'openai-1', ready: false, message: 'The server at llm.example.org does not answer.' }, { backend: '', model: '' }, 'gpt-x').models).toEqual([]);
+    expect(menuGroup(server, { backend: 'openai-1', ready: false, message, noList: true }, { backend: '', model: '' }).models).toEqual([]);
   });
 });
 
@@ -883,7 +985,7 @@ describe('the line about a limit of the plan', () => {
     const t = setup();
     const limited = vi.fn();
     Object.assign(t.view, { limited });
-    t.choice.backend = 'claude-code';
+    Object.assign(t.choice, { backend: 'claude-code', kind: 'claude-code' });
     t.conversation.send('one');
     t.conversation.receive({ type: 'limit', turn: 'an older turn', limit: weekly });
     expect(limited).toHaveBeenCalledTimes(1);
@@ -903,6 +1005,15 @@ describe('the line about a limit of the plan', () => {
     t.error('No connection.');
     expect(t.conversation.limit).toEqual(weekly); // it has not answered
     t.conversation.send('two');
+    t.say('Here.');
+    expect(t.conversation.limit).toBeNull();
+  });
+
+  it('goes when a Claude endpoint answers too: by its kind, not by its ID', () => {
+    const t = setup();
+    Object.assign(t.choice, { backend: 'claude-1', kind: 'claude', model: 'claude-opus-5-5' });
+    t.conversation.receive({ type: 'limit', turn: 'x', limit: weekly });
+    t.conversation.send('one');
     t.say('Here.');
     expect(t.conversation.limit).toBeNull();
   });

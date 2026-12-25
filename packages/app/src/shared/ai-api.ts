@@ -7,7 +7,35 @@
 import type { AiEffort } from './ai-effort.ts';
 import type { SideBarAccess } from './assistant-api.ts';
 
-export type AiBackendId = 'openai' | 'claude-code' | 'claude';
+/** The kinds of model that can answer: Claude Code, a server that speaks OpenAI's API, one that speaks Anthropic's. */
+export type AiKind = 'claude-code' | 'openai' | 'claude';
+/** One entry of Settings' list of backends, by an ID that is its own for good ('claude-code', 'omlx', 'openai-1', …). */
+export type AiBackendId = string;
+/** An entry of that list, as settings.json holds it (`ai.backends`). */
+export interface AiBackendEntry {
+  id: AiBackendId;
+  kind: AiKind;
+  on: boolean;
+  /** The user's own name for it; '': one worked out from the entry. */
+  name: string;
+  /** A server's address; '': Anthropic's own for a Claude endpoint, none yet for an OpenAI one. */
+  address: string;
+  /** An OpenAI entry whose address and key come from oMLX's own settings. */
+  omlx: boolean;
+  /** Claude Code's program; '': TeXforge looks for it. */
+  path: string;
+}
+/** What a window is told of an entry that is on and set up: no address, path or key. */
+export interface AiBackendView {
+  id: AiBackendId;
+  kind: AiKind;
+  /** The user's name for it; else 'Claude Code', 'oMLX', or the server's host. */
+  name: string;
+  /** Where its text goes: 'On this Mac', a host name, or 'Anthropic, through Claude Code'. */
+  where: string;
+  /** Claude Code's rows as main names them now; empty for a server, which the menu asks. */
+  models: AiModel[];
+}
 /** Whose rules the tools of the side bar's AI follow: the side bar's own on top of the original's ('own'), or those of TeXforge's MCP server as other assistants have it ('mcp'). */
 export type AiToolsChoice = 'own' | 'mcp';
 
@@ -46,7 +74,8 @@ export interface AiModel {
 
 export type AiState =
   | { backend: AiBackendId; ready: true; models: AiModel[]; where: string }
-  | { backend: AiBackendId; ready: false; message: string; command?: string };
+  /** `noList`: the server has no list of models. */
+  | { backend: AiBackendId; ready: false; message: string; command?: string; noList?: boolean };
 
 export interface AiToolCall {
   id: string;
