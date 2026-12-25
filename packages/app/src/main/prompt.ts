@@ -11,7 +11,7 @@
 
 import { dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 
-export type PromptPurpose = 'close' | 'message' | 'link' | 'trust-programs' | 'trust-outside' | 'update' | 'trash' | 'rename-outside' | 'picture-close' | 'table-close' | 'assistant';
+export type PromptPurpose = 'close' | 'message' | 'link' | 'trust-programs' | 'trust-outside' | 'update' | 'trash' | 'rename-outside' | 'picture-close' | 'table-close' | 'assistant' | 'ai-remove';
 
 export interface PromptOptions {
   type: 'none' | 'info' | 'error' | 'question' | 'warning';

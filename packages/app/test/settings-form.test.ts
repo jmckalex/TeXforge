@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { SETTINGS_DOC } from '../src/help/settings-doc.ts';
-import { applySetting, checkAiSetting, checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
+import { applySetting, checkAiEntry, checkAiSetting, checkSetting, helpPieces, NOT_IN_WINDOW, settingFields, settingMessage, settingsForm } from '../src/main/settings-form.ts';
 import { defaultUserSettings, settingsToWrite, UserSettingsStore } from '../src/main/settings.ts';
 import type { FormField } from '../src/shared/settings-window-api.ts';
 
@@ -168,7 +168,13 @@ describe('the Settings window’s form', () => {
 });
 
 describe('the AI side bar’s settings in the window', () => {
-  const AI_PATHS = ['ai.backend', 'ai.omlx', 'ai.address', 'ai.model', 'ai.claudeModel', 'ai.claudeEffort', 'ai.claudePath'];
+  const AI_PATHS = ['ai.backends', 'ai.backend', 'ai.models', 'ai.efforts', 'ai.favorites', 'ai.tools', 'ai.apa7Switch', 'ai.omlx', 'ai.address', 'ai.model', 'ai.claudeModel', 'ai.claudeEffort', 'ai.claudePath'];
+  /** Settings with a list of Claude Code, oMLX and a server. */
+  const ai = () => {
+    const s = defaultUserSettings();
+    s.ai.backends.push({ id: 'openai-1', kind: 'openai', on: true, name: '', address: '', omlx: false, path: '' });
+    return s.ai;
+  };
 
   it('has the side bar’s switch and width in Window, and leaves the rest to the AI Side Bar part', () => {
     const model = settingsForm(defaultUserSettings());
@@ -180,34 +186,51 @@ describe('the AI side bar’s settings in the window', () => {
     expect(checkSetting('ui.aiBarWidth', '800')).toEqual({ ok: false, message: 'Enter a number from 240 to 700.' });
   });
 
-  it('checks what that part sends as settings.json is checked, and says why a value is refused', () => {
-    expect(checkAiSetting('backend', 'claude-code')).toEqual({ ok: true, id: 'ai.backend', value: 'claude-code' });
-    expect(checkAiSetting('omlx', true)).toEqual({ ok: true, id: 'ai.omlx', value: true });
-    expect(checkAiSetting('address', ' http://127.0.0.1:8002 ')).toEqual({ ok: true, id: 'ai.address', value: 'http://127.0.0.1:8002/v1' });
-    expect(checkAiSetting('address', '')).toEqual({ ok: true, id: 'ai.address', value: '' });
-    expect(checkAiSetting('model', ' qwen ')).toEqual({ ok: true, id: 'ai.model', value: 'qwen' });
-    expect(checkAiSetting('claudeModel', '')).toEqual({ ok: true, id: 'ai.claudeModel', value: '' });
-    for (const level of ['', 'xhigh']) expect(checkAiSetting('claudeEffort', level)).toEqual({ ok: true, id: 'ai.claudeEffort', value: level });
-    expect(checkAiSetting('claudePath', '/opt/homebrew/bin/claude')).toEqual({ ok: true, id: 'ai.claudePath', value: '/opt/homebrew/bin/claude' });
+  it('checks who answers, the tools and the APA 7th switch as settings.json is checked', () => {
+    expect(checkAiSetting('backend', 'openai-1', ai())).toEqual({ ok: true, id: 'ai.backend', value: 'openai-1' });
+    expect(checkAiSetting('backend', '', ai())).toEqual({ ok: true, id: 'ai.backend', value: '' });
+    expect(checkAiSetting('tools', 'mcp', ai())).toEqual({ ok: true, id: 'ai.tools', value: 'mcp' });
+    expect(checkAiSetting('apa7Switch', false, ai())).toEqual({ ok: true, id: 'ai.apa7Switch', value: false });
     const why = (field: string, value: unknown): string => {
-      const r = checkAiSetting(field, value);
+      const r = checkAiSetting(field, value, ai());
+      return r.ok ? `taken: ${String(r.value)}` : r.message;
+    };
+    expect(why('backend', 'openai-2')).toBe('Choose a backend that is in the list.');
+    expect(why('tools', 'theirs')).toBe('Choose the side bar’s own tools or TeXforge’s MCP server.');
+    expect(why('apa7Switch', 'yes')).toBe('This is on or off.');
+    for (const field of ['backend', 'tools', 'apa7Switch']) expect(checkAiSetting(field, undefined, ai()).ok, field).toBe(false);
+    for (const field of ['ai.backend', 'backends', 'models', 'address', 'ui.theme', 'keys', '__proto__', 'constructor', 7, null]) {
+      expect(checkAiSetting(field, 'x', ai()), String(field)).toEqual({ ok: false, message: 'This setting is not changed here.' });
+    }
+  });
+
+  it('checks a field of an entry of the list likewise, and says why a value is refused', () => {
+    const list = ai();
+    const before = structuredClone(list);
+    expect(checkAiEntry(list, 'openai-1', 'address', ' http://127.0.0.1:8002 ')).toEqual({ ok: true, id: 'openai-1', field: 'address', value: 'http://127.0.0.1:8002/v1' });
+    expect(checkAiEntry(list, 'openai-1', 'name', ' 집 ')).toEqual({ ok: true, id: 'openai-1', field: 'name', value: '집' });
+    expect(checkAiEntry(list, 'openai-1', 'model', ' -q ')).toEqual({ ok: true, id: 'openai-1', field: 'model', value: '-q' });
+    expect(checkAiEntry(list, 'claude-code', 'path', ' /opt/homebrew/bin/claude ')).toEqual({ ok: true, id: 'claude-code', field: 'path', value: '/opt/homebrew/bin/claude' });
+    expect(checkAiEntry(list, 'claude-code', 'effort', 'xhigh')).toEqual({ ok: true, id: 'claude-code', field: 'effort', value: 'xhigh' });
+    expect(checkAiEntry(list, 'omlx', 'on', true)).toEqual({ ok: true, id: 'omlx', field: 'on', value: true });
+    expect(list).toEqual(before); // nothing changes until it is written
+    const why = (id: string, field: string, value: unknown): string => {
+      const r = checkAiEntry(list, id, field, value);
       return r.ok ? `taken: ${String(r.value)}` : r.message;
     };
     // the address: checkAddress()'s own sentence
-    expect(why('address', 'http://example.com/v1')).toBe('Use https:// for example.com: plain http:// is only for this Mac, private networks and Tailscale.');
-    expect(why('address', 'not an address')).toBe('That is not a server address; one looks like http://127.0.0.1:8002/v1.');
-    expect(why('address', `https://example.com/${'a'.repeat(500)}`)).toBe('An address can have at most 500 characters.');
-    expect(why('address', null)).toBe('Enter the server’s address as text.');
-    expect(why('model', 'a'.repeat(201))).toBe('A model’s name can have at most 200 characters, all of them printable.');
-    expect(why('claudeModel', '-p')).toBe('A model’s name can have at most 200 printable characters, and cannot begin with “-”.');
-    expect(why('claudeEffort', 'ultra')).toBe('Choose one of the levels, or Default.');
-    expect(why('claudePath', 'claude')).toBe('Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.');
-    expect(why('backend', 'codex')).toBe('Choose a model server or Claude Code on this computer.');
-    expect(why('omlx', 'yes')).toBe('This is on or off.');
-    for (const field of ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudeEffort', 'claudePath']) expect(checkAiSetting(field, undefined).ok, field).toBe(false);
-    for (const field of ['ai.model', 'ui.theme', 'keys', 'where', '__proto__', 'constructor', 7, null]) {
-      expect(checkAiSetting(field, 'x'), String(field)).toEqual({ ok: false, message: 'This setting is not changed here.' });
-    }
+    expect(why('openai-1', 'address', 'http://example.com/v1')).toBe('Use https:// for example.com: plain http:// is only for this Mac, private networks and Tailscale.');
+    expect(why('openai-1', 'address', 'not an address')).toBe('That is not a server address; one looks like http://127.0.0.1:8002/v1.');
+    expect(why('openai-1', 'address', `https://example.com/${'a'.repeat(500)}`)).toBe('An address can have at most 500 characters.');
+    expect(why('openai-1', 'address', null)).toBe('Enter the server’s address as text.');
+    expect(why('openai-1', 'name', 'n'.repeat(101))).toBe('A name can have at most 100 characters, all of them printable.');
+    expect(why('openai-1', 'model', 'a'.repeat(201))).toBe('A model’s name can have at most 200 characters, all of them printable.');
+    expect(why('claude-code', 'model', '-p')).toBe('A model’s name can have at most 200 printable characters, and cannot begin with “-”.');
+    expect(why('claude-code', 'effort', 'ultra')).toBe('Choose one of the levels, or Default.');
+    expect(why('claude-code', 'path', 'claude')).toBe('Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.');
+    expect(why('claude-code', 'on', 1)).toBe('This is on or off.');
+    expect(why('openai-9', 'on', true)).toBe('This backend is not in the list any more.');
+    expect(why('openai-1', 'effort', 'low')).toBe('This setting is not changed here.');
   });
 });
 

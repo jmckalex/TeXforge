@@ -961,6 +961,12 @@ describe('state: the models', () => {
     expect(await why({ address: 'http://127.0.0.1:1/v1' })).toBe('The server at 127.0.0.1:1 does not answer.');
   });
 
+  test('not ready for want of a list says so, for the menu to offer the model that Settings name', async () => {
+    answers = [json(404, ''), json(401, '')];
+    expect(await backend().state()).toEqual({ backend: 'openai', ready: false, message: `The server at ${host()} has no list of models at this address; check the address in Settings.`, noList: true });
+    expect(await backend().state()).not.toHaveProperty('noList');
+  });
+
   test('not ready: no answer within 5 seconds', async () => {
     otherwise = () => {};
     const started = Date.now();
@@ -1216,5 +1222,84 @@ describe('pictures from tools', () => {
     expect(received[1]?.body.messages).toHaveLength(4);
     expect(received[2]?.body.messages.map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool', 'user']);
     expect(received[2]?.body.messages[1].content).toBe(`${LEFT_OUT}\n\nHello`);
+  });
+});
+
+// ------------------------------------------------------------------ OpenAI's own server
+
+/** The words with which OpenAI's newer models refuse max_tokens. */
+const NOT_MAX_TOKENS = "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.";
+/** Which field of the two a request had, and its number. */
+const limits = (): unknown[] => received.map((r) => [r.body.model, r.body.max_tokens, r.body.max_completion_tokens]);
+
+describe('a model that takes max_completion_tokens and no max_tokens', () => {
+  const refused = json(400, { error: { message: NOT_MAX_TOKENS, type: 'invalid_request_error', param: 'max_tokens', code: 'unsupported_parameter' } });
+
+  test('is asked once more with that name, and then with it at once', async () => {
+    answers = [refused, says('One'), says('Two'), says('Three')];
+    const b = backend();
+    const one = turn();
+    expect(await b.run(one.t)).toBe('done');
+    expect(one.heard).toEqual(['One']);
+    await b.run(turn({ text: 'Again' }).t);
+    await b.run(turn({ text: 'Else', model: 'another-model' }).t); // remembered for that model only
+    expect(limits()).toEqual([
+      ['test-model', 16384, undefined],
+      ['test-model', undefined, 16384],
+      ['test-model', undefined, 16384],
+      ['another-model', 16384, undefined],
+    ]);
+    // the request sent once more is the same otherwise
+    const { max_tokens: _old, ...first } = received[0]!.body;
+    const { max_completion_tokens: _new, ...second } = received[1]!.body;
+    expect(second).toEqual(first);
+  });
+
+  test('is remembered for the model at its address', async () => {
+    let port = address;
+    const b = createOpenAiBackend({ id: 'openai-1', fetch: globalThis.fetch, config: () => ({ address: port, key: '', model: 'test-model' }) });
+    answers = [refused, says('a'), says('b')];
+    await b.run(turn().t);
+    port = address.replace('127.0.0.1', 'localhost'); // the same model at another address
+    await b.run(turn({ conversation: 'c2' }).t);
+    expect(limits().at(-1)).toEqual(['test-model', 16384, undefined]);
+  });
+
+  test('that refuses again is not asked a third time, and its words are shown', async () => {
+    answers = [refused, refused];
+    expect(await failure(backend().run(turn().t))).toBe(NOT_MAX_TOKENS);
+    expect(received).toHaveLength(2);
+  });
+
+  test.each([
+    ['another refusal of the request', 400, "Unsupported parameter: 'tools'"],
+    ['another status', 422, NOT_MAX_TOKENS],
+    ['a server’s own trouble', 500, NOT_MAX_TOKENS],
+  ])('%s is not sent again', async (_what, status, message) => {
+    answers = [json(status, { error: { message } })];
+    expect(await failure(backend().run(turn().t))).toBe(message);
+    expect(received).toHaveLength(1);
+  });
+});
+
+describe('a list of models that says no kinds, as OpenAI’s own', () => {
+  const ids = (list: string[], types: Record<string, string> = {}): Answer => (res, r) =>
+    (r.url === '/v1/models' ? json(200, { object: 'list', data: list.map((id) => ({ id, object: 'model', ...(types[id] ? { model_type: types[id] } : {}) })) }) : json(404, ''))(res, r);
+  const listed = async (): Promise<string[]> => {
+    const s = await backend().state();
+    return s.ready ? s.models.map((m) => m.id) : [s.message];
+  };
+
+  test('leaves out the names that say they do not chat', async () => {
+    otherwise = ids([
+      'gpt-6', 'text-embedding-3-large', 'whisper-1', 'tts-1-hd', 'dall-e-3', 'omni-moderation-latest', 'bge-reranker-v2-m3', 'gpt-4o-transcribe', 'gpt-realtime-mini',
+      'gpt-image-1', 'sora-2', 'Qwen3-Coder', 'EXAONE-3.5-한국어', 'kitts-chat', 'sorato-7b', 'qwen2.5:14b', 'Nomic-Embedding-v2', 'Embedding', 'gpt-6-tts',
+    ]);
+    expect(await listed()).toEqual(['gpt-6', 'Qwen3-Coder', 'EXAONE-3.5-한국어', 'kitts-chat', 'sorato-7b', 'qwen2.5:14b']);
+  });
+
+  test('keeps a name of that kind where the list says it chats', async () => {
+    otherwise = ids(['my-image-reader', 'my-image-maker', 'realtime-notes'], { 'my-image-reader': 'vlm', 'realtime-notes': 'llm' });
+    expect(await listed()).toEqual(['my-image-reader', 'realtime-notes']);
   });
 });

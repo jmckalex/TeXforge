@@ -6,13 +6,13 @@
  * untrusted: it goes into text nodes only (markdown.ts reads it, and makes no HTML and no links).
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiModel, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiBackendView, AiContext, AiEvent, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
 import type { AiEffort } from '../../shared/ai-effort.ts';
 import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
 import { icon } from '../toolbar-icons.ts';
-import { atEnd, BACKENDS, Conversation, effortButton, effortRows, emptyText, endNote, favoriteRows, favoritesOf, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toggleRow, toolLine, type Choice, type Exchange, type FavoriteRow, type MenuGroup, type ToolPart } from './conversation.ts';
+import { atEnd, Conversation, effortButton, effortRows, emptyText, endNote, favoriteRows, favoritesOf, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toggleRow, toolLine, type Choice, type Exchange, type FavoriteRow, type MenuGroup, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
@@ -28,20 +28,26 @@ export interface AiSideBarDeps {
   /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
   run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
   reveal(file: string, fromLine: number, toLine: number, version?: number): void;
-  /** The model in use, its name for the user, the effort, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
+  /**
+   * The model in use: the entry that answers and its kind ('' and null while nobody does), its name
+   * for the user, the effort, and where the text goes ('On this Mac', a host name, 'Anthropic,
+   * through Claude Code'). An empty model of a server or an endpoint: none chosen yet.
+   */
   choice(): Choice & { where: string };
-  /** Claude Code's rows as they are named now (main works them out): the menu shows these. */
-  claudeModels(): readonly AiModel[];
+  /** The entries of Settings' list that are on and set up, in its order: a group of the menu each. */
+  backends(): readonly AiBackendView[];
+  /** The model that Settings name for an entry; '': none. */
+  modelOf(backend: AiBackendId): string;
   choose(c: { backend: AiBackendId; model: string }): void;
   /** The favorite models, in the order they were added (shared/ai-favorites.ts). */
   favorites(): readonly AiFavorite[];
   setFavorites(favorites: AiFavorite[]): void;
-  /** Where the model server's text goes, as its group says it; '' while none is set up. */
-  serverPlace(): string;
-  /** Claude Code's effort; '': the model's own. */
+  /** The effort of the entry that answers; '': the model's own. */
   chooseEffort(effort: AiEffort | ''): void;
   apa7(): boolean;
   setApa7(on: boolean): void;
+  /** Whether Settings show the APA 7th switch. */
+  apa7Shown(): boolean;
   copy(text: string): void;
   openSettings(): void;
   focusEditor(): void;
@@ -247,6 +253,9 @@ export class AiSideBar {
     this.#models = new ModelMenu(deps.ai, (backend) => {
       this.#drawFavorites();
       this.#drawGroup(backend);
+      // an endpoint's list names the model in use and says which levels it takes
+      const choice = this.#choice();
+      if (choice.kind === 'claude' && choice.backend === backend) this.#drawModel(choice);
     });
 
     this.#modelButton = button(
@@ -305,9 +314,32 @@ export class AiSideBar {
     this.#place.title = text;
   }
 
+  /** The model in use, with what the menu's lists have said of an endpoint's: its name and levels. */
+  #choice(): Choice & { where: string } {
+    const choice = this.#deps.choice();
+    const listed = choice.kind === 'claude' ? this.#models.listed(choice.backend, choice.model) : undefined;
+    return listed ? { ...choice, label: listed.label, efforts: listed.efforts } : choice;
+  }
+
   /** The choice of model or the APA 7th switch changed elsewhere. */
   settingsChanged(): void {
-    const choice = this.#deps.choice();
+    // the menu's groups are those of the entries there were when it opened
+    const entries = this.#deps.backends().map((b) => b.id);
+    if (this.#menu && [...this.#menu.groups.keys()].join() !== entries.join()) this.#popover.close(false);
+    const choice = this.#choice();
+    this.#drawModel(choice);
+    this.#where.textContent = choice.where;
+    this.#whereLine.hidden = !choice.where;
+    this.#apa7.setAttribute('aria-checked', String(this.#deps.apa7()));
+    this.#apa7.hidden = !this.#deps.apa7Shown();
+    this.#emptyText.textContent = emptyText(hasModel(choice));
+    this.#emptySettings.hidden = hasModel(choice);
+    this.#drawFavorites();
+    for (const backend of entries) this.#drawGroup(backend);
+  }
+
+  /** The buttons of the model and the effort. */
+  #drawModel(choice: Choice): void {
     const { text, name } = modelButton(choice);
     this.#modelName.textContent = text;
     this.#modelButton.dataset['backend'] = choice.backend;
@@ -321,13 +353,6 @@ export class AiSideBar {
       this.#effortButton.setAttribute('aria-label', effort.name);
     } else if (this.#efforts) this.#popover.close(false); // its button has gone
     this.#drawEfforts();
-    this.#where.textContent = choice.where;
-    this.#whereLine.hidden = !choice.where;
-    this.#apa7.setAttribute('aria-checked', String(this.#deps.apa7()));
-    this.#emptyText.textContent = emptyText(hasModel(choice));
-    this.#emptySettings.hidden = hasModel(choice);
-    this.#drawFavorites();
-    for (const backend of BACKENDS) this.#drawGroup(backend);
   }
 
   /** Another project is open: a running answer stops and a new conversation begins. */
@@ -440,7 +465,8 @@ export class AiSideBar {
 
   #openMenu(keyboard: boolean): void {
     if (this.#popover.anchor === this.#modelButton) return this.#popover.close(true);
-    const groups = new Map(BACKENDS.map((backend) => [backend, h('div', { class: 'ai-menu-group', role: 'group', 'data-testid': `ai-menu-${backend}` })]));
+    const entries = this.#deps.backends().map((b) => b.id);
+    const groups = new Map(entries.map((backend) => [backend, h('div', { class: 'ai-menu-group', role: 'group', 'data-testid': `ai-menu-${backend}` })]));
     const favorites = h('div', { class: 'ai-menu-group', role: 'group', 'aria-label': 'Favorites', 'data-testid': 'ai-menu-favorites' }, h('div', { class: 'ai-menu-title', 'aria-hidden': 'true' }, h('span', {}, 'Favorites')));
     const settings = menuRow('ai-menu-settings', () => {
       this.#popover.close(false);
@@ -467,9 +493,9 @@ export class AiSideBar {
       // on the model in use, if that is a favorite (with none chosen, the menu's first); else the
       // menu holds the keyboard until there is a model to stand on
       const rows = [...favorites.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-      (rows.find((row) => row.hasAttribute('aria-current')) ?? (hasModel(this.#deps.choice()) ? undefined : rows[0]) ?? element).focus();
+      (rows.find((row) => row.hasAttribute('aria-current')) ?? (hasModel(this.#choice()) ? undefined : rows[0]) ?? element).focus();
     }
-    this.#models.open();
+    this.#models.open(entries);
   }
 
   /**
@@ -480,7 +506,7 @@ export class AiSideBar {
   #drawFavorites(): void {
     if (!this.#menu) return;
     const { element, favorites: group } = this.#menu;
-    const rows = favoriteRows(this.#deps.favorites(), (backend) => this.#models.state(backend), this.#deps.choice(), this.#deps.claudeModels(), this.#deps.serverPlace());
+    const rows = favoriteRows(this.#deps.favorites(), (backend) => this.#models.state(backend), this.#choice(), this.#deps.backends());
     const keys = rows.map(({ favorite }) => JSON.stringify([favorite.backend, favorite.model]));
     const lines = [...group.querySelectorAll<HTMLElement>('.ai-menu-line')];
     const held = lines.findIndex((line) => line.contains(document.activeElement));
@@ -535,10 +561,11 @@ export class AiSideBar {
 
   #drawGroup(backend: AiBackendId): void {
     const group = this.#menu?.groups.get(backend);
-    if (!this.#menu || !group) return;
+    const entry = this.#deps.backends().find((b) => b.id === backend);
+    if (!this.#menu || !group || !entry) return;
     const menu = this.#menu.element;
-    const choice = this.#deps.choice();
-    const view = menuGroup(backend, this.#models.state(backend), choice, this.#deps.claudeModels());
+    const choice = this.#choice();
+    const view = menuGroup(entry, this.#models.state(backend), choice, this.#deps.modelOf(backend));
     // the same group with other names, as when Claude Code's versions come in: its rows stay and
     // are filled anew, so that nothing jumps and the keyboard stays on its row
     const shape = JSON.stringify([view.title, view.where, view.note, view.command, view.checkAgain]);
@@ -577,7 +604,7 @@ export class AiSideBar {
     // the keyboard goes to the model in use or, with none chosen, to the menu's first
     if (document.activeElement !== menu) return;
     const current = rows.find((row) => row.hasAttribute('aria-current'));
-    (current ?? (backend === BACKENDS[0] && !hasModel(choice) ? rows[0] : undefined))?.focus();
+    (current ?? (backend === this.#menu.groups.keys().next().value && !hasModel(choice) ? rows[0] : undefined))?.focus();
   }
 
   /** A model's row, in a line with its star. */
@@ -636,7 +663,7 @@ export class AiSideBar {
   }
 
   #effortRows(): HTMLElement[] {
-    return effortRows(this.#deps.choice()).map(({ id, label, current }) => {
+    return effortRows(this.#choice()).map(({ id, label, current }) => {
       const row = menuRow('ai-effort-level', () => this.#chooseEffort(id), h('span', { class: 'ai-menu-check', 'aria-hidden': 'true' }, current ? '✓' : ''), h('span', { class: 'ai-menu-label' }, label));
       row.dataset['effort'] = id;
       if (current) row.setAttribute('aria-current', 'true');

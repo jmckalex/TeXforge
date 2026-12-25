@@ -369,8 +369,9 @@ export class Shell {
     });
     this.#api.on('settings', (s) => this.#applySettings(s));
     // Claude Code has listed its models: their names with the versions; nothing else changes
-    this.#api.on('claude-models', (claudeModels) => {
-      this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, claudeModels } };
+    this.#api.on('claude-models', (models) => {
+      const { ai } = this.#settings;
+      this.#settings = { ...this.#settings, ai: { ...ai, backends: ai.backends.map((b) => (b.kind === 'claude-code' ? { ...b, models } : b)) } };
       this.#ai?.settingsChanged();
     });
     this.#api.on('files-changed', (c) => void this.#filesChanged(c.paths, c.listing));
@@ -594,8 +595,9 @@ export class Shell {
   }
 
   /** The AI side bar's choice of model or effort: in force at once, and saved. */
-  #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'model' | 'claudeModel' | 'claudeEffort'>>): void {
-    this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, ...ai } };
+  #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'models' | 'efforts'>>): void {
+    const was = this.#settings.ai;
+    this.#settings = { ...this.#settings, ai: { ...was, backend: ai.backend, models: { ...was.models, ...ai.models }, efforts: { ...was.efforts, ...ai.efforts } } };
     void this.#api.settings.set({ ai });
   }
 

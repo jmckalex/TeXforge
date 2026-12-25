@@ -431,16 +431,91 @@ button[aria-disabled='true'] {
   color: var(--error);
 }
 
-/* the AI Side Bar part (ai-part.ts) */
+/* the AI Side Bar part (ai-part.ts): the list Who answers, an entry's settings under its row */
 .ai-part [hidden] {
   display: none;
 }
 .ai-part .intro {
   margin: 0 2px 8px;
 }
-.ai-part > .group ~ .group,
-.ai-part > .ai-claude {
-  margin-top: 10px;
+.ai-part h3 {
+  margin: 14px 2px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ai-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-entry + .ai-entry {
+  border-top: 1px solid var(--line);
+}
+.ai-entry > .row .control {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.ai-entry > .row .label {
+  overflow-wrap: anywhere;
+}
+.ai-entry .in-use {
+  margin-left: 8px;
+}
+.ai-unfold::after {
+  content: ' ▸';
+}
+.ai-unfold[aria-expanded='true']::after {
+  content: ' ▾';
+}
+/* set in from its row, so that it is seen to belong to it */
+.ai-details {
+  margin-left: 12px;
+  border-top: 1px solid var(--line);
+  border-left: 2px solid var(--line);
+}
+.ai-note {
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.ai-note + .row {
+  border-top: 1px solid var(--line);
+}
+.ai-add {
+  position: relative;
+  display: inline-block;
+  margin-top: 8px;
+}
+.ai-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1;
+  padding: 4px;
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  background: var(--group);
+  box-shadow: 0 8px 24px var(--shadow, rgb(0 0 0 / 22%));
+  white-space: nowrap;
+}
+.ai-menu [role='menuitem'] {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.ai-menu [role='menuitem']:focus,
+.ai-menu [role='menuitem']:not([aria-disabled='true']):hover {
+  background: var(--selection);
+  color: oklch(from var(--selection) clamp(0, (0.65 - l) * 1000, 1) 0 0 / 1);
+  outline: none;
+}
+.ai-more {
+  margin-top: 14px;
 }
 .ai-part input[type='password'] {
   width: 220px;
@@ -486,8 +561,4 @@ button[aria-disabled='true'] {
   font: 11px var(--mono);
   overflow-wrap: anywhere;
   user-select: all;
-}
-.ai-where {
-  margin: 10px 2px 0;
-  line-height: 1.4;
 }

@@ -4,7 +4,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { effectiveBuild, parseProjectToml } from '../src/main/project-settings.ts';
 import { appearanceOf, applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, setColorThemeKinds, UserSettingsStore } from '../src/main/settings.ts';
@@ -393,7 +393,12 @@ describe('writes under way (a quit waits for them, main.ts)', () => {
 });
 
 describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
-  const NONE = { backend: 'openai', omlx: false, address: '', model: '', claudeModel: '', claudeEffort: '', claudePath: '', favorites: [], tools: 'own' };
+  const entry = (id: string, kind: string, more: object = {}) => ({ id, kind, on: true, name: '', address: '', omlx: false, path: '', ...more });
+  const CLAUDE_CODE = entry('claude-code', 'claude-code');
+  const SERVER = entry('openai', 'openai', { address: 'http://127.0.0.1:1234/v1' });
+  const NONE = { backends: [CLAUDE_CODE, entry('omlx', 'openai', { on: false, omlx: true })], backend: '', models: {}, efforts: {}, favorites: [], tools: 'own', apa7Switch: true };
+  /** Settings with a list of Claude Code and a server. */
+  const listed = (ai: object = {}) => sanitizeUserSettings({ ai: { backends: [CLAUDE_CODE, SERVER], ...ai } });
 
   it('are off and empty by default, and listed in the file', async () => {
     expect(defaultUserSettings().ai).toEqual(NONE);
@@ -415,84 +420,91 @@ describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
     expect(sanitizeUserSettings({ ui: { aiBar: 'yes' } }).problems).toEqual(['ui.aiBar']);
   });
 
-  it('take who answers, the oMLX switch and models of 200 printable characters at most', () => {
-    const ok = sanitizeUserSettings({ ai: { backend: 'claude-code', omlx: true, model: ' Qwen3-Coder-30B ', claudeModel: 'claude-opus-4-1' } });
+  it('take who answers, and models of 200 printable characters at most and efforts for its entries', () => {
+    const ok = listed({ backend: 'claude-code', models: { openai: ' Qwen3-Coder-30B ', 'claude-code': 'claude-opus-4-1' } });
     expect(ok.problems).toEqual([]);
-    expect(ok.settings.ai).toEqual({ ...NONE, backend: 'claude-code', omlx: true, model: 'Qwen3-Coder-30B', claudeModel: 'claude-opus-4-1' });
+    expect(ok.settings.ai).toEqual({ ...NONE, backends: [CLAUDE_CODE, SERVER], backend: 'claude-code', models: { openai: 'Qwen3-Coder-30B', 'claude-code': 'claude-opus-4-1' } });
     const long = 'm'.repeat(200);
-    expect(sanitizeUserSettings({ ai: { model: long, claudeModel: long } }).settings.ai).toMatchObject({ model: long, claudeModel: long });
+    expect(listed({ models: { openai: long, 'claude-code': long } }).settings.ai.models).toEqual({ openai: long, 'claude-code': long });
     for (const bad of ['m'.repeat(201), 'a\nb', 'a\u0000b', 'a\u2028b', 'a\u202eb', 7, null]) {
-      expect(sanitizeUserSettings({ ai: { model: bad, claudeModel: bad } }).problems, JSON.stringify(bad)).toEqual(['ai.model', 'ai.claudeModel']);
+      expect(listed({ models: { openai: bad, 'claude-code': bad } }).problems, JSON.stringify(bad)).toEqual(['ai.models']);
     }
     // Claude Code would read it as an option of its own
-    expect(sanitizeUserSettings({ ai: { claudeModel: ' --dangerously-skip-permissions' } }).problems).toEqual(['ai.claudeModel']);
-    for (const level of ['', 'low', 'medium', 'high', 'xhigh', 'max']) expect(sanitizeUserSettings({ ai: { claudeEffort: level } })).toMatchObject({ settings: { ai: { claudeEffort: level } }, problems: [] });
-    for (const bad of ['ultra', 'High', ' low', '--model', 7, null]) expect(sanitizeUserSettings({ ai: { claudeEffort: bad } }), String(bad)).toMatchObject({ settings: { ai: { claudeEffort: '' } }, problems: ['ai.claudeEffort'] });
-    expect(sanitizeUserSettings({ ai: { backend: 'codex', omlx: 1 } }).problems).toEqual(['ai.backend', 'ai.omlx']);
+    expect(listed({ models: { 'claude-code': ' --dangerously-skip-permissions' } }).problems).toEqual(['ai.models']);
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) expect(listed({ efforts: { 'claude-code': level } })).toMatchObject({ settings: { ai: { efforts: { 'claude-code': level } } }, problems: [] });
+    expect(listed({ efforts: { 'claude-code': '' } })).toMatchObject({ settings: { ai: { efforts: {} } }, problems: [] });
+    for (const bad of ['ultra', 'High', ' low', '--model', 7, null]) expect(listed({ efforts: { 'claude-code': bad } }), String(bad)).toMatchObject({ settings: { ai: { efforts: {} } }, problems: ['ai.efforts'] });
+    expect(listed({ backend: 'codex', tools: 'theirs', apa7Switch: 1 }).problems).toEqual(['ai.backend', 'ai.tools', 'ai.apa7Switch']);
+    // as a file from before the list has them
+    expect(sanitizeUserSettings({ ai: { backend: 'codex', omlx: 1 } }).problems).toEqual(['ai.omlx', 'ai.backend']);
     expect(sanitizeUserSettings({ ai: 'openai' }).problems).toEqual(['ai']);
   });
 
   it('keep an address as checkAddress() gives it, and refuse what it refuses', () => {
-    expect(sanitizeUserSettings({ ai: { address: ' http://LocalHost:1234 ' } }).settings.ai.address).toBe('http://localhost:1234/v1');
-    expect(sanitizeUserSettings({ ai: { address: 'http://127.0.0.1:8002/v1/chat/completions' } }).settings.ai.address).toBe('http://127.0.0.1:8002/v1');
-    expect(sanitizeUserSettings({ ai: { address: '  ' } })).toMatchObject({ settings: { ai: { address: '' } }, problems: [] });
+    const at = (address: unknown) => sanitizeUserSettings({ ai: { backends: [{ ...SERVER, address }] } });
+    expect(at(' http://LocalHost:1234 ').settings.ai.backends[0]!.address).toBe('http://localhost:1234/v1');
+    expect(at('http://127.0.0.1:8002/v1/chat/completions').settings.ai.backends[0]!.address).toBe('http://127.0.0.1:8002/v1');
+    expect(at('  ')).toMatchObject({ settings: { ai: { backends: [{ address: '' }] } }, problems: [] });
     const longest = `https://example.com/${'a'.repeat(480)}`;
-    expect(sanitizeUserSettings({ ai: { address: longest } }).settings.ai.address).toBe(longest);
-    for (const bad of ['example.com', 'http://example.com/v1', 'https://me:secret@example.com/v1', 'https://example.com/v1?key=x', `${longest}a`, 7, null]) {
-      const { settings, problems } = sanitizeUserSettings({ ai: { address: bad } });
-      expect(settings.ai.address, String(bad)).toBe('');
-      expect(problems, String(bad)).toEqual(['ai.address']);
+    expect(at(longest).settings.ai.backends[0]!.address).toBe(longest);
+    for (const bad of ['example.com', 'http://example.com/v1', 'https://me:secret@example.com/v1', 'https://example.com/v1?key=x', `${longest}a`, 7]) {
+      const { settings, problems } = at(bad);
+      expect(settings.ai.backends, String(bad)).toEqual([]);
+      expect(problems, String(bad)).toEqual(['ai.backends[0]']);
     }
+    // as a file from before the list has it
+    expect(sanitizeUserSettings({ ai: { address: 'example.com' } }).problems).toEqual(['ai.address']);
   });
 
   it('take the program’s path only as a full one', () => {
-    expect(sanitizeUserSettings({ ai: { claudePath: ' /opt/homebrew/bin/claude ' } }).settings.ai.claudePath).toBe('/opt/homebrew/bin/claude');
-    expect(sanitizeUserSettings({ ai: { claudePath: `/${'a'.repeat(1023)}` } }).problems).toEqual([]);
+    const at = (path: unknown) => sanitizeUserSettings({ ai: { backends: [{ ...CLAUDE_CODE, path }] } });
+    expect(at(' /opt/homebrew/bin/claude ').settings.ai.backends[0]!.path).toBe('/opt/homebrew/bin/claude');
+    expect(at(`/${'a'.repeat(1023)}`).problems).toEqual([]);
     for (const bad of ['claude', './claude', '~/bin/claude', '/usr/bin/claude\nrm', `/${'a'.repeat(1024)}`, 7, null]) {
-      const { settings, problems } = sanitizeUserSettings({ ai: { claudePath: bad } });
-      expect(settings.ai.claudePath, String(bad)).toBe('');
-      expect(problems, String(bad)).toEqual(['ai.claudePath']);
+      const { settings, problems } = at(bad);
+      expect(settings.ai.backends[0]!.path, String(bad)).toBe('');
+      expect(problems, String(bad)).toEqual(['ai.backends[0].path']);
     }
   });
 
   it('let a project window open the bar and choose who answers, the model and the effort, and nothing else of ai', () => {
-    const s = defaultUserSettings();
-    const patch = { ui: { aiBar: true, aiBarWidth: 500 }, ai: { backend: 'claude-code', model: 'x', claudeModel: 'opus', claudeEffort: 'high', omlx: true, address: 'https://elsewhere.example/v1', claudePath: '/tmp/other', where: 'On this Mac' } };
+    const s = listed().settings;
+    const patch = {
+      ui: { aiBar: true, aiBarWidth: 500 },
+      ai: { backend: 'claude-code', models: { openai: 'x', 'claude-code': 'opus' }, efforts: { 'claude-code': 'high' }, backends: [], tools: 'mcp', apa7Switch: false, omlx: true, address: 'https://elsewhere.example/v1', claudePath: '/tmp/other' },
+    };
     expect(applyRendererPatch(s, patch as never)).toEqual([]);
     expect(s.ui).toMatchObject({ aiBar: true, aiBarWidth: 500 });
-    expect(s.ai).toEqual({ ...NONE, backend: 'claude-code', model: 'x', claudeModel: 'opus', claudeEffort: 'high' });
+    expect(s.ai).toEqual({ ...NONE, backends: [CLAUDE_CODE, SERVER], backend: 'claude-code', models: { openai: 'x', 'claude-code': 'opus' }, efforts: { 'claude-code': 'high' } });
     // what a window is given and saves back changes nothing that is main's
     const mine = sanitizeUserSettings({ ai: { omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' } }).settings;
-    applyRendererPatch(mine, { ai: rendererView(mine, () => null).ai });
-    expect(mine.ai).toEqual({ ...NONE, omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' });
-    expect(applyRendererPatch(s, { ai: { backend: 'other', model: 'a\nb', claudeEffort: 'ultra' } } as never)).toEqual(['ai.backend', 'ai.model', 'ai.claudeEffort']);
+    const before = structuredClone(mine.ai);
+    applyRendererPatch(mine, { ai: rendererView(mine).ai } as never);
+    expect(mine.ai).toEqual(before);
+    expect(applyRendererPatch(s, { ai: { backend: 'other', models: { openai: 'a\nb' }, efforts: { 'claude-code': 'ultra' } } } as never)).toEqual(['ai.backend', 'ai.models', 'ai.efforts']);
   });
 
-  it('tell the windows where the server’s text goes, and nothing of its address, its key or the program', () => {
-    const omlx = vi.fn(() => ({ address: 'http://127.0.0.1:8002/v1', key: 'sk-made-up' }));
-    const view = (ai: object, found: () => { address: string } | null = omlx) => rendererView(sanitizeUserSettings({ ai }).settings, found).ai;
+  it('tell the windows where each server’s text goes, and nothing of its address, its key or the program', () => {
+    const view = (ai: object) => rendererView(sanitizeUserSettings({ ai }).settings).ai;
     // Claude Code's rows under their plain names: the program has told nothing here
-    const claudeModels = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
-    expect(view({})).toEqual({ backend: 'openai', model: '', claudeModel: '', claudeEffort: '', favorites: [], where: '', claudeModels });
-    expect(view({ claudeModel: 'claude-opus-4-1' }).claudeModels[2]).toEqual({ id: 'claude-opus-4-1', label: 'Opus 4.1' });
-    expect(view({ address: 'http://127.0.0.1:8002/v1' }).where).toBe('On this Mac');
-    expect(view({ address: 'http://localhost:1234' }).where).toBe('On this Mac');
-    expect(view({ address: 'https://api.example.com/v1' }).where).toBe('api.example.com');
-    expect(view({ address: 'http://studio.tail1234.ts.net:8002' }).where).toBe('studio.tail1234.ts.net');
-    expect(omlx).not.toHaveBeenCalled(); // oMLX's file is read only while its switch is on
-    // oMLX: its own address, not the one typed
-    expect(view({ omlx: true, address: 'https://api.example.com/v1' }).where).toBe('On this Mac');
-    expect(view({ omlx: true }, () => null).where).toBe('');
-    // the server's place whatever answers: that Claude Code's text goes to Anthropic, the window says itself
-    expect(view({ backend: 'claude-code', address: 'https://api.example.com/v1' }).where).toBe('api.example.com');
-    const s = sanitizeUserSettings({ ai: { omlx: true, claudePath: '/usr/local/bin/claude' } }).settings;
-    expect(JSON.stringify(rendererView(s, omlx))).not.toMatch(/sk-made-up|8002|usr\/local/);
+    const models = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
+    expect(view({})).toEqual({ backend: '', backends: [{ id: 'claude-code', kind: 'claude-code', name: 'Claude Code', where: 'Anthropic, through Claude Code', models }], models: {}, efforts: {}, favorites: [], apa7Switch: true });
+    expect(view({ claudeModel: 'claude-opus-4-1' }).backends[0]!.models[2]).toEqual({ id: 'claude-opus-4-1', label: 'Opus 4.1' });
+    const where = (address: string): string => view({ backends: [{ ...SERVER, address }] }).backends[0]!.where;
+    expect(where('http://127.0.0.1:8002/v1')).toBe('On this Mac');
+    expect(where('http://localhost:1234')).toBe('On this Mac');
+    expect(where('https://api.example.com/v1')).toBe('api.example.com');
+    expect(where('http://studio.tail1234.ts.net:8002')).toBe('studio.tail1234.ts.net');
+    // oMLX is on this Mac, whatever was typed before it was turned on; its own file is not read for this
+    expect(view({ omlx: true, address: 'https://api.example.com/v1' }).backends[1]).toMatchObject({ name: 'oMLX', where: 'On this Mac' });
+    const s = sanitizeUserSettings({ ai: { omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' } }).settings;
+    expect(JSON.stringify(rendererView(s))).not.toMatch(/8002|usr\/local/);
   });
 
   it('complete a file that lacks one of them, and keep what ai does not know', async () => {
     const file = path.join(dir, 'settings.json');
     const old = defaultUserSettings() as unknown as { ai: Record<string, unknown> };
-    delete old.ai.claudePath;
+    delete old.ai.tools;
     old.ai.temperature = 0.2;
     await writeFile(file, JSON.stringify(old, null, 2) + '\n');
     const s = await UserSettingsStore.load(dir);

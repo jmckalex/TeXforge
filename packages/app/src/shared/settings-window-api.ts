@@ -11,7 +11,8 @@
  * beside the control.
  */
 
-import type { AiBackendId, AiModel, AiState, AiToolsChoice } from './ai-api.ts';
+import type { AiBackendId, AiKind, AiModel, AiState, AiToolsChoice } from './ai-api.ts';
+import type { AiAddKind } from './ai-backends.ts';
 import type { AiEffort } from './ai-effort.ts';
 
 /** A piece of a setting's help text: words, `code`, a menu path, or a link into the help. */
@@ -134,32 +135,53 @@ export const AI_SECTION = 'ai';
 /** The longest key a page may hand main; an address and a model's name have limits of their own. */
 export const AI_KEY_MAX = 4096;
 
-/** A setting of the side bar that the part changes: `ai.<field>` of settings.json. */
-export const AI_PART_FIELDS = ['backend', 'omlx', 'address', 'model', 'claudeModel', 'claudeEffort', 'claudePath', 'tools'] as const;
+/** A setting of the side bar that the part changes and that is no entry's: `ai.<field>` of settings.json. */
+export const AI_PART_FIELDS = ['backend', 'tools', 'apa7Switch'] as const;
 export type AiPartField = (typeof AI_PART_FIELDS)[number];
+/** What the part changes of one entry of `ai.backends`: its switch and words, and the model and effort chosen for it. */
+export const AI_ENTRY_FIELDS = ['on', 'name', 'address', 'path', 'model', 'effort'] as const;
+export type AiEntryField = (typeof AI_ENTRY_FIELDS)[number];
+
+/** An entry of the list of backends as the part shows it, on or off. No key. */
+export interface AiPartEntry {
+  id: AiBackendId;
+  kind: AiKind;
+  omlx: boolean;
+  on: boolean;
+  /** The user's own name for it; '' for one worked out. */
+  name: string;
+  /** What it is called (shared/ai-backends.ts entryName). */
+  title: string;
+  address: string;
+  /** Claude Code's program; '' where TeXforge looks for it. */
+  path: string;
+  /** The model and the effort chosen for it; '' for none. */
+  model: string;
+  effort: AiEffort | '';
+  /** Where its text goes: 'On this Mac', a host name or 'Anthropic, through Claude Code'; '' while it has no server. */
+  where: string;
+  /** The server whose key it sends; '' for none (oMLX keeps its own, Claude Code has none). */
+  server: string;
+  /** Whether a key is saved for `server`. */
+  keySaved: boolean;
+}
 
 /** What the part shows: the side bar's settings, and what main reads beside them. No key. */
 export interface AiPartState {
+  entries: AiPartEntry[];
+  /** Who answers; '' for nobody. */
   backend: AiBackendId;
-  omlx: boolean;
-  address: string;
-  model: string;
-  claudeModel: string;
-  claudeEffort: AiEffort | '';
-  claudePath: string;
   tools: AiToolsChoice;
+  /** Whether the side bar shows its APA 7th switch. */
+  apa7Switch: boolean;
   /** oMLX's address on this Mac, from oMLX's own settings; null when it is not set up. */
   omlxAddress: string | null;
-  /** Whether a key is saved for `address`. */
-  keySaved: boolean;
-  /** Where the text goes: 'On this Mac', a host name or 'Anthropic, through Claude Code'; '' while no server is set up. */
-  where: string;
   /** Claude Code's models as the side bar's menu has them, with their versions once it has told them. */
   claudeModels: AiModel[];
 }
 
-/** A change made: what is set now; or why it was not. */
-export type AiSetResult = { ok: true; state: AiPartState } | { ok: false; message: string };
+/** A change made: what is set now, and the ID of an entry added; or why it was not. */
+export type AiSetResult = { ok: true; state: AiPartState; added?: AiBackendId } | { ok: false; message: string };
 
 export interface SettingsWindowApi {
   state(): Promise<SettingsWindowState>;
@@ -196,10 +218,16 @@ export interface SettingsWindowApi {
   ai(): Promise<AiPartState>;
   /** Change one of the AI side bar's settings, checked in main as settings.json is. */
   setAi(field: AiPartField, value: string | boolean): Promise<AiSetResult>;
-  /** Save the key of the server at `address`, the one the settings name; '' removes it. */
-  setAiKey(address: string, key: string): Promise<AiSetResult>;
-  /** Check: ask the model server for its models, or whether Claude Code is installed and signed in. */
-  checkAi(backend: AiBackendId): Promise<AiState>;
+  /** Change a field of the entry `id` of the list of backends, checked in main as settings.json is. */
+  setAiEntry(id: AiBackendId, field: AiEntryField, value: string | boolean): Promise<AiSetResult>;
+  /** Add an entry to the list, as the button Add does: the result's `added` is its ID. */
+  addAi(kind: AiAddKind): Promise<AiSetResult>;
+  /** Remove an entry after main's question; the list stays as it was if the user cancels. */
+  removeAi(id: AiBackendId): Promise<AiSetResult>;
+  /** Save the key of the entry `id`, whose server is `server`; '' removes it. */
+  setAiKey(id: AiBackendId, server: string, key: string): Promise<AiSetResult>;
+  /** Check: ask the entry's server for its models, or whether Claude Code is installed and signed in. */
+  checkAi(id: AiBackendId): Promise<AiState>;
   /** Copy the command the last check of Claude Code gave; false if it gave none. */
   copyAiCommand(): Promise<boolean>;
   /** The AI side bar's settings, or what main reads beside them, changed. */
@@ -218,6 +246,9 @@ export const SETTINGS_INVOKE = {
   removeTheme: 'settings-window:remove-theme',
   ai: 'settings-window:ai',
   setAi: 'settings-window:set-ai',
+  setAiEntry: 'settings-window:set-ai-entry',
+  addAi: 'settings-window:add-ai',
+  removeAi: 'settings-window:remove-ai',
   setAiKey: 'settings-window:set-ai-key',
   checkAi: 'settings-window:check-ai',
   copyAiCommand: 'settings-window:copy-ai-command',

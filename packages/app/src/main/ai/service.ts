@@ -19,15 +19,19 @@ import path from 'node:path';
 
 import { app, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent, type Session } from 'electron';
 
-import { AI_INVOKE, AI_LIMITS, AI_SEND, type AiBackendId, type AiContext, type AiEvent, type AiMessage, type AiState, type AiToolName, type AiToolResult } from '../../shared/ai-api.ts';
+import { AI_INVOKE, AI_LIMITS, AI_SEND, type AiBackendEntry, type AiBackendId, type AiContext, type AiEvent, type AiMessage, type AiState, type AiToolName, type AiToolResult } from '../../shared/ai-api.ts';
+import { entryName } from '../../shared/ai-backends.ts';
+import type { AiEffort } from '../../shared/ai-effort.ts';
 import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
 import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { holdQuit } from '../quit-hold.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
 import { checkAddress } from './address.ts';
+import { createAnthropicBackend } from './anthropic.ts';
 import { AiError, type AiBackend } from './backend.ts';
-import { createClaudeBackend } from './claude-code.ts';
+import { serverAddress } from './backend-list.ts';
+import { createClaudeBackend, type ClaudeBackend } from './claude-code.ts';
 import { knownRows } from './claude-models.ts';
 import type { KeyStore } from './key-store.ts';
 import { linkToWindow } from './live-mcp.ts';
@@ -36,13 +40,15 @@ import { createOpenAiBackend } from './openai.ts';
 import { FAILED, STOPPED_BY_USER, Transcript, withContext } from './prompt.ts';
 
 export interface AiService {
-  /** What the model menu, and Settings' Check, show: asks the server, or starts Claude Code. */
+  /** What the model menu, and Settings' Check, show for an entry of the list: asks its server, or starts Claude Code. */
   state(backend: AiBackendId): Promise<AiState>;
   /**
    * The side bar or the Settings part is shown: with Claude Code chosen, has its models named with
    * their versions, once for each program and quietly; nothing with a model server.
    */
   look(): void;
+  /** A server's key changed: the backends that send with it are thrown away. */
+  keyChanged(address: string): void;
   /** Stop every answer and end every process of the models. */
   dispose(): void;
 }
@@ -55,6 +61,8 @@ const TEXT_GAP_MS = 33;
 const QUIT_MS = 6000;
 /** The model server's own session: in memory, without cookies. */
 const PARTITION = 'texforge-ai';
+/** What an entry that is not in Settings' list any more says. */
+const REMOVED = 'This backend was removed from the list in Settings.';
 
 const STOPPED: AiToolResult = { ok: false, text: STOPPED_BY_USER };
 const LATE: AiToolResult = { ok: false, text: 'TeXforge did not answer within 60 seconds, so it is not known whether this was done; read the file before you try again.' };
@@ -216,7 +224,7 @@ export function registerAi(o: {
   const sent = new Map<string, Sent>();
   let calls = 0;
 
-  // ------------------------------------------------ the model server
+  // ------------------------------------------------ the model servers
 
   /** The origins of the running answers and of the requests being made, counted: the session asks no other. */
   const inUse = new Map<string, number>();
@@ -235,26 +243,29 @@ export function registerAi(o: {
     };
   }
 
-  /** Where the next message goes, and with which key: read anew for each message. */
-  function server(): { address: string; key: string; model: string; omlx: boolean } {
-    const ai = settings.get().ai;
-    let address = ai.address;
+  /** An entry of Settings' list of backends, as it is now. */
+  const listed = (id: AiBackendId): AiBackendEntry | undefined => settings.get().ai.backends.find((b) => b.id === id);
+
+  /** Where an entry's next message goes, and with which key: read anew for each message. */
+  function server(id: AiBackendId): { address: string; key: string; model: string; omlx: boolean } {
+    const entry = listed(id);
+    if (!entry) throw new AiError(REMOVED);
+    let address = serverAddress(entry);
     let key = '';
-    if (ai.omlx) {
+    if (entry.omlx) {
       const omlx = readOmlx();
-      if (!omlx) throw new AiError('oMLX is not set up on this Mac. Turn oMLX off in Settings and enter your server’s address.');
+      if (!omlx) throw new AiError('oMLX is not set up on this Mac. Turn it off in Settings, or add your server there as an OpenAI endpoint.');
       ({ address, key } = omlx);
     } else {
       const checked = checkAddress(address);
       if (checked.ok) key = keys.get(checked.address);
     }
-    return { address, key, model: ai.model, omlx: ai.omlx };
+    return { address, key, model: settings.get().ai.models[id] ?? '', omlx: entry.omlx };
   }
 
-  /** The origin of the server that the next message goes to; '' if none is set up. */
-  function nextOrigin(): string {
-    const ai = settings.get().ai;
-    const checked = checkAddress(ai.omlx ? (readOmlx()?.address ?? '') : ai.address);
+  /** The origin of the server that the next message to an entry goes to; '' if none is set up. */
+  function nextOrigin(entry: AiBackendEntry): string {
+    const checked = checkAddress(entry.omlx ? (readOmlx()?.address ?? '') : serverAddress(entry));
     return checked.ok ? new URL(checked.address).origin : '';
   }
 
@@ -272,29 +283,105 @@ export function registerAi(o: {
 
   // ------------------------------------------------ the backends
 
-  const openai = createOpenAiBackend({ id: 'openai', fetch: fetchFromServer as typeof globalThis.fetch, config: server, use });
   // the temporary folder, so that none of the user's AGENTS.md files lies above it
   const workDir = path.join(app.getPath('temp'), 'texforge-claude');
-  const claude = createClaudeBackend({
-    // nc on a Mac, else the app's own binary with --connect (live-mcp.ts, mcp-mode.ts)
-    link: linkToWindow({ platform: process.platform, app: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] } }),
-    workDir,
-    version: o.version,
-    config: () => ({ path: settings.get().ai.claudePath, model: settings.get().ai.claudeModel, effort: settings.get().ai.claudeEffort }),
-    projects: () => windows.all().flatMap((r) => (r.project ? [r.project.root] : [])),
-    // the program has listed its models: every window names them with their versions now
-    modelsChanged: () => {
-      windows.broadcast('claude-models', knownRows(settings.get().ai.claudeModel));
-      o.modelsChanged?.();
-    },
+  // nc on a Mac, else the app's own binary with --connect (live-mcp.ts, mcp-mode.ts)
+  const link = linkToWindow({ platform: process.platform, app: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] } });
+
+  /** The backends made, by their entry's ID, each with where its text went when it was made. */
+  const made = new Map<AiBackendId, { backend: AiBackend; to: string }>();
+  /** Claude Code's backends thrown away whose processes have not ended: quitting waits for them too. */
+  const ending = new Set<ClaudeBackend>();
+  const claudes = (): ClaudeBackend[] => [...ending, ...[...made.values()].flatMap(({ backend }) => (backend.id === 'claude-code' ? [backend as ClaudeBackend] : []))];
+  /** Claude Code as quitting waits for it. */
+  const claude = { busy: (): boolean => claudes().some((c) => c.busy()), ended: (): Promise<unknown> => Promise.all(claudes().map((c) => c.ended())) };
+
+  /** Where an entry's text goes; an entry that sends elsewhere now needs a new backend. */
+  const goesTo = ({ kind, address, omlx }: AiBackendEntry): string => `${kind}\n${omlx ? 'omlx' : address}`;
+
+  /** A new backend for an entry: nothing is read, sent or started until it is asked. */
+  function make(entry: AiBackendEntry): AiBackend {
+    const { id, kind } = entry;
+    if (kind === 'claude-code') {
+      return createClaudeBackend({
+        link,
+        workDir,
+        version: o.version,
+        config: () => ({ path: listed(id)?.path ?? '', model: settings.get().ai.models[id] ?? '', effort: settings.get().ai.efforts[id] ?? '' }),
+        projects: () => windows.all().flatMap((r) => (r.project ? [r.project.root] : [])),
+        // the program has listed its models: every window names them with their versions now
+        modelsChanged: () => {
+          windows.broadcast('claude-models', knownRows(settings.get().ai.models[id] ?? ''));
+          o.modelsChanged?.();
+        },
+      });
+    }
+    const fetch = fetchFromServer as typeof globalThis.fetch;
+    if (kind === 'openai') return createOpenAiBackend({ id, fetch, config: () => server(id), use });
+    const config = (): { address: string; key: string; model: string; effort: AiEffort | '' } => {
+      const { address, key, model } = server(id);
+      return { address, key, model, effort: settings.get().ai.efforts[id] ?? '' };
+    };
+    return createAnthropicBackend({ id, fetch, config, use });
+  }
+
+  /** The entry's backend, made at its first use. */
+  function backendOf(entry: AiBackendEntry): AiBackend {
+    const to = goesTo(entry);
+    const had = made.get(entry.id);
+    if (had?.to === to) return had.backend;
+    throwAway(entry.id);
+    const backend = make(entry);
+    made.set(entry.id, { backend, to });
+    return backend;
+  }
+
+  /** Ends a backend; Claude Code's processes are waited for when TeXforge quits. */
+  function dismiss(backend: AiBackend): void {
+    backend.dispose();
+    if (backend.id !== 'claude-code') return;
+    const ended = backend as ClaudeBackend;
+    if (!ended.busy()) return;
+    ending.add(ended);
+    void ended.ended().then(() => ending.delete(ended));
+  }
+
+  /** The entry's backend goes, and an answer of it that is running stops. */
+  function throwAway(id: AiBackendId): void {
+    const had = made.get(id);
+    if (!had) return;
+    made.delete(id);
+    for (const window of [...running.keys()]) if (told.get(window)?.backend === had.backend) stop(window);
+    dismiss(had.backend);
+  }
+
+  // an entry that is gone, turned off or sends elsewhere now loses its backend (a new key: keyChanged)
+  settings.onChange(() => {
+    for (const [id, { to }] of [...made]) {
+      const entry = listed(id);
+      if (!entry?.on || goesTo(entry) !== to) throwAway(id);
+    }
   });
-  const backendOf = (id: AiBackendId): AiBackend => (id === 'claude-code' ? claude : openai);
+
+  function keyChanged(address: string): void {
+    for (const id of [...made.keys()]) {
+      const entry = listed(id);
+      if (address && entry && serverAddress(entry) === address) throwAway(id);
+    }
+  }
+
+  /** Answers a message with why nobody does: none is chosen, or the chosen one is off. */
+  const nobody = (why: string): AiBackend => ({ id: '', state: async () => ({ backend: '', ready: false, message: why }), run: () => Promise.reject(new AiError(why)), forget: () => undefined, dispose: () => undefined });
 
   /** Who answers the next message: the backend, its server's origin ('' for Claude Code) and the model. */
   function chosen(): { backend: AiBackend; origin: string; model: string } {
     const { ai } = settings.get();
-    const backend = backendOf(ai.backend);
-    return { backend, origin: backend === openai ? nextOrigin() : '', model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model };
+    const entry = listed(ai.backend);
+    if (!entry?.on) {
+      const why = entry ? `${entryName(entry)} is turned off in Settings. Choose another model in the menu at the top of the side bar.` : 'Choose a model first, in the menu at the top of the side bar.';
+      return { backend: nobody(why), origin: '', model: '' };
+    }
+    return { backend: backendOf(entry), origin: entry.kind === 'claude-code' ? '' : nextOrigin(entry), model: ai.models[entry.id] ?? '' };
   }
 
   // ------------------------------------------------ a turn
@@ -460,14 +547,27 @@ export function registerAi(o: {
     });
   };
 
-  const state = (backend: AiBackendId): Promise<AiState> => backendOf(backend).state();
+  /** The state of an entry; one that is off is asked for Settings' Check only, and thrown away at once. */
+  async function state(id: AiBackendId): Promise<AiState> {
+    const entry = listed(id);
+    if (!entry) return { backend: id, ready: false, message: REMOVED };
+    if (entry.on) return backendOf(entry).state();
+    const backend = make(entry);
+    try {
+      return await backend.state();
+    } finally {
+      dismiss(backend);
+    }
+  }
+
   /** Claude Code is started for its models' names only while it is the one that answers. */
   const look = (): void => {
-    if (settings.get().ai.backend === 'claude-code') void claude.look();
+    const entry = listed(settings.get().ai.backend);
+    if (entry?.on && entry.kind === 'claude-code') void (backendOf(entry) as ClaudeBackend).look();
   };
 
   handle(AI_INVOKE.state, (_record, backend) => {
-    if (backend !== 'openai' && backend !== 'claude-code') throw new Error('refused: unknown kind of model');
+    if (typeof backend !== 'string' || !listed(backend)?.on) throw new Error('refused: no backend of this ID is switched on');
     return state(backend);
   });
   handle(AI_INVOKE.send, (record, raw) => {
@@ -499,8 +599,7 @@ export function registerAi(o: {
 
   function dispose(): void {
     for (const window of new Set([...running.keys(), ...told.keys()])) drop(window);
-    claude.dispose();
-    openai.dispose();
+    for (const id of [...made.keys()]) throwAway(id);
   }
 
   // no process may be left behind: SIGTERM first, then wait until they have ended
@@ -514,5 +613,5 @@ export function registerAi(o: {
     }
   });
 
-  return { state, look, dispose };
+  return { state, look, keyChanged, dispose };
 }

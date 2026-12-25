@@ -12,17 +12,19 @@
 
 import { SETTINGS_DOC, type SettingDoc } from '../help/settings-doc.ts';
 import { switchView } from './assist/commands.ts';
-import { AI_PART_FIELDS, type AiPartField, type Choice, type FormControl, type FormField, type FormModel, type FormSection, type HelpPiece, type SetResult } from '../shared/settings-window-api.ts';
+import { AI_PART_FIELDS, type AiEntryField, type AiPartField, type Choice, type FormControl, type FormField, type FormModel, type FormSection, type HelpPiece, type SetResult } from '../shared/settings-window-api.ts';
+import type { AiBackendEntry, AiBackendId } from '../shared/ai-api.ts';
+import { AI_NAME_MAX } from '../shared/ai-backends.ts';
 import { checkAddress } from './ai/address.ts';
 import { keyPatternMessage, keyPatternNote } from './bib-key-settings.ts';
 import { AI_ADDRESS_MAX, AI_MODEL_MAX, defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
 
 /**
  * Settings the form leaves out: changed elsewhere (the colour theme in the Themes part, the AI
- * side bar's model in the AI Side Bar part, the panels' places by moving the panels), or read by
- * nothing yet.
+ * side bar's list and choices in the AI Side Bar part, the panels' places by moving the panels), or
+ * read by nothing yet.
  */
-export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme', 'ui.panelPlaces', ...AI_PART_FIELDS.map((f) => `ai.${f}`)]);
+export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme', 'ui.panelPlaces', ...Object.keys(defaultUserSettings().ai).map((k) => `ai.${k}`)]);
 
 /** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
 const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
@@ -269,25 +271,26 @@ export function checkSetting(id: string, raw: unknown): { ok: true; value: unkno
   return { ok: true, value: valueAt(settings, id) };
 }
 
-/** Why a value the AI Side Bar part sends for `ai.<field>` is refused, in words for it. */
-function aiMessage(field: AiPartField, value: unknown): string {
+/** Why a value the AI Side Bar part sends is refused, in words for it. */
+function aiMessage(field: AiPartField | AiEntryField, value: unknown, claudeCode = false): string {
   switch (field) {
     case 'backend':
-      return 'Choose a model server or Claude Code on this computer.';
-    case 'omlx':
+      return 'Choose a backend that is in the list.';
+    case 'on':
+    case 'apa7Switch':
       return 'This is on or off.';
+    case 'name':
+      return `A name can have at most ${AI_NAME_MAX} characters, all of them printable.`;
     case 'address': {
       if (typeof value !== 'string') return 'Enter the server’s address as text.';
       const checked = checkAddress(value);
       return checked.ok ? `An address can have at most ${AI_ADDRESS_MAX} characters.` : checked.message;
     }
     case 'model':
-      return `A model’s name can have at most ${AI_MODEL_MAX} characters, all of them printable.`;
-    case 'claudeModel':
-      return `A model’s name can have at most ${AI_MODEL_MAX} printable characters, and cannot begin with “-”.`;
-    case 'claudeEffort':
+      return claudeCode ? `A model’s name can have at most ${AI_MODEL_MAX} printable characters, and cannot begin with “-”.` : `A model’s name can have at most ${AI_MODEL_MAX} characters, all of them printable.`;
+    case 'effort':
       return 'Choose one of the levels, or Default.';
-    case 'claudePath':
+    case 'path':
       return 'Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.';
     case 'tools':
       return 'Choose the side bar’s own tools or TeXforge’s MCP server.';
@@ -295,17 +298,43 @@ function aiMessage(field: AiPartField, value: unknown): string {
 }
 
 /**
- * Check a value from the AI Side Bar part for `ai.<field>` as settings.json is checked when read:
- * the setting and the value to write (an address as checkAddress() gives it), or why not.
+ * Check a value from the AI Side Bar part for `ai.<field>` as settings.json is checked when read,
+ * against the settings as they are (`ai`): the setting and the value to write, or why not.
  */
-export function checkAiSetting(field: unknown, value: unknown): { ok: true; id: string; value: unknown } | { ok: false; message: string } {
+export function checkAiSetting(field: unknown, value: unknown, ai: UserSettings['ai']): { ok: true; id: string; value: unknown } | { ok: false; message: string } {
   if (!(AI_PART_FIELDS as readonly unknown[]).includes(field)) return { ok: false, message: 'This setting is not changed here.' };
   const name = field as AiPartField;
   const id = `ai.${name}`;
-  const { settings, problems } = sanitizeUserSettings(objectWith(id, value));
+  const { settings, problems } = sanitizeUserSettings({ ai: { ...ai, [name]: value } });
   // no value at all is not checked by reading it: it would be the default's
   if (value === undefined || problems.includes(id)) return { ok: false, message: aiMessage(name, value) };
   return { ok: true, id, value: valueAt(settings, id) };
+}
+
+/** The fields of an entry that the part changes, by the entry's kind (oMLX names its own address). */
+const fieldsOfEntry = ({ kind, omlx }: AiBackendEntry): readonly AiEntryField[] =>
+  kind === 'claude-code' ? ['on', 'path', 'model', 'effort'] : omlx ? ['on', 'model'] : kind === 'claude' ? ['on', 'name', 'address', 'model', 'effort'] : ['on', 'name', 'address', 'model'];
+
+/**
+ * Check a value from the AI Side Bar part for a field of the entry `id` of `ai.backends`, or for
+ * the model or effort chosen for it, as settings.json is checked when read: what to write, or why
+ * not.
+ */
+export function checkAiEntry(ai: UserSettings['ai'], id: unknown, field: unknown, value: unknown): { ok: true; id: AiBackendId; field: AiEntryField; value: string | boolean } | { ok: false; message: string } {
+  const entry = ai.backends.find((b) => b.id === id);
+  if (!entry) return { ok: false, message: 'This backend is not in the list any more.' };
+  if (!(fieldsOfEntry(entry) as readonly unknown[]).includes(field)) return { ok: false, message: 'This setting is not changed here.' };
+  const name = field as AiEntryField;
+  // the setting as a file would have it with this value, the rest as it is
+  const choice = name === 'model' ? 'models' : name === 'effort' ? 'efforts' : null;
+  const changed = choice ? { ...ai, [choice]: { ...ai[choice], [entry.id]: value } } : { ...ai, backends: ai.backends.map((b) => (b === entry ? { ...b, [name]: value } : b)) };
+  const { settings, problems } = sanitizeUserSettings({ ai: changed });
+  const i = ai.backends.indexOf(entry);
+  if (value === undefined || value === null || problems.includes(choice ? `ai.${choice}` : `ai.backends[${i}]`) || problems.includes(`ai.backends[${i}].${name}`)) {
+    return { ok: false, message: aiMessage(name, value, entry.kind === 'claude-code') };
+  }
+  const read = choice ? (settings.ai[choice][entry.id] ?? '') : settings.ai.backends.find((b) => b.id === entry.id)![name as 'on' | 'name' | 'address' | 'path'];
+  return { ok: true, id: entry.id, field: name, value: read };
 }
 
 /** Apply a checked value to the settings (a store's `update`). */
