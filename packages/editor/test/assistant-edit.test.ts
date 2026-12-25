@@ -112,6 +112,14 @@ describe('outsideEditSpec', () => {
     s = s.update({ changes: { from: 0, insert: 'ab' } }).state;
     expect(s.field(outsideSuggestion)!.changes[0]).toEqual({ from: 2, to: 8, insert: 'X' });
   });
+
+  it('keeps a change marked before in front of what is typed at it, as a held cursor is', () => {
+    const b = buffer(DOC);
+    const at = DOC.indexOf('After.');
+    let s = b.state.update({ effects: suggestOutside.of({ id: 2, changes: [{ from: at, to: at, insert: 'New', before: true }, { from: at, to: at, insert: 'Old' }] }) }).state;
+    s = s.update({ changes: { from: at, insert: 'typed ' } }).state;
+    expect(s.field(outsideSuggestion)!.changes).toEqual([{ from: at, to: at, insert: 'New', before: true }, { from: at + 6, to: at + 6, insert: 'Old' }]);
+  });
 });
 
 describe('at the cursor and the selection', () => {

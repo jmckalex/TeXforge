@@ -4,8 +4,9 @@
  * an empty folder of TeXforge's own, so that no project file can configure it, and without the
  * user's own instruction files. One JSON line goes in for each message and the answer comes out
  * as lines (claude-stream.ts); a new process is first given the conversation so far, which main
- * keeps. TeXforge's five tools, on a private socket (live-mcp.ts, which also says what the program
- * starts to reach it), are the only tools it has.
+ * keeps. The tools of the answer (TeXforge's MCP server's, side-bar-tools.ts), on a private socket
+ * (live-mcp.ts, which also says what the program starts to reach it), are the only tools it has;
+ * with none, it starts without a server. Another list of tools needs another process.
  * Signing in happens in Terminal, through Claude Code's own sign-in: nothing here reads, stores or
  * passes on a Claude token. Only the user's Claude plan pays: no start gets a key or another
  * provider from TeXforge's environment (startEnv), and a sign-in that is billed as API use is
@@ -17,9 +18,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { LineReader } from '../../mcp/jsonrpc.ts';
-import type { AiLimit, AiState, AiToolName } from '../../shared/ai-api.ts';
-import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
-import { AI_TOOLS } from '../../shared/ai-tools.ts';
+import type { AiLimit, AiState } from '../../shared/ai-api.ts';
+import type { AiToolAnswer, AiToolSpec } from '../../shared/ai-tool-set.ts';
 import { isWithin } from '../paths.ts';
 import { AiError, MAX_ANSWER_CHARS, tooLong, type AiBackend, type AiTurn } from './backend.ts';
 import { keepModels, knownRows, readModelList, type ClaudeModel } from './claude-models.ts';
@@ -45,6 +45,15 @@ const MODELS_MS = 5000;
  * and an older one still attaches nothing from outside workDir, because it runs with --restricted.
  */
 const WITHOUT_INSTRUCTIONS = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' };
+
+/**
+ * Added too, for the tools. A call can take long (an edit that waits for the user's review), so it
+ * is not to be moved to the background. And a page's picture is large: pictures count against
+ * MAX_MCP_OUTPUT_TOKENS, while a tool's words have a limit of their own (live-mcp.ts).
+ */
+const FOR_THE_TOOLS = { MAX_MCP_OUTPUT_TOKENS: '200000', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0' };
+/** The longest a call may take, as the server's entry says: the server waits up to 10 minutes for a review. */
+const TOOL_CALL_MS = 30 * 60_000;
 
 /** The longest each check of the program may take. */
 const CHECK_MS = 10_000;
@@ -79,11 +88,11 @@ const asAiError = (e: unknown): AiError => (e instanceof AiError ? e : new AiErr
 /** The process ended before it said anything about a message. */
 class Unheard extends AiError {}
 
-export function claudeArgs(o: { mcpConfig: string; systemPrompt: string; model: string; effort: string }): string[] {
+export function claudeArgs(o: { mcpConfig: string; systemPrompt: string; model: string; effort: string; tools: readonly string[] }): string[] {
   return [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--restricted', '--strict-mcp-config', '--mcp-config', o.mcpConfig,
-    '--tools', '', '--allowedTools', AI_TOOLS.map((t) => `mcp__texforge__${t.name}`).join(','),
+    '--tools', '', ...(o.tools.length > 0 ? ['--allowedTools', o.tools.map((name) => `mcp__texforge__${name}`).join(',')] : []),
     '--permission-prompts', 'none', '--disable-slash-commands', '--no-session-persistence',
     '--system-prompt', o.systemPrompt,
     ...(o.model ? ['--model', o.model] : []),
@@ -190,17 +199,23 @@ interface Listener {
   line(line: string): void;
   /** A line is longer than LONGEST_LINE_BYTES. */
   oversize(): void;
-  tool(name: AiToolName, args: Record<string, unknown>): Promise<AiToolAnswer>;
+  tool(name: string, args: Record<string, unknown>): Promise<AiToolAnswer>;
   /** The process has ended: why, in words. */
   closed(why: string): void;
 }
 
-/** One `claude` process of a conversation, with the socket of its tools. */
+/** What a process is started with: its model and effort, and its tools (as JSON). */
+interface Asked {
+  model: string;
+  effort: string;
+  tools: string;
+}
+
+/** One `claude` process of a conversation, with the socket of its tools, if it has any. */
 class Session {
   readonly #child: ChildProcessWithoutNullStreams;
-  readonly #live: LiveMcp;
-  readonly #model: string;
-  readonly #effort: string;
+  readonly #live: LiveMcp | null;
+  readonly #asked: Asked;
   /** The program it was started from, as findClaude gave it. */
   readonly #program: string;
   /** The answer being written, or the stop being waited for. */
@@ -214,11 +229,10 @@ class Session {
   #errors: Buffer = Buffer.alloc(0);
   #failure = '';
 
-  constructor(child: ChildProcessWithoutNullStreams, live: LiveMcp, asked: { model: string; effort: string }, program: string) {
+  constructor(child: ChildProcessWithoutNullStreams, live: LiveMcp | null, asked: Asked, program: string) {
     this.#child = child;
     this.#live = live;
-    this.#model = asked.model;
-    this.#effort = asked.effort;
+    this.#asked = asked;
     this.#program = program;
     const reader = new LineReader(
       (line) => this.listener?.line(line),
@@ -241,25 +255,31 @@ class Session {
     });
     child.on('close', (code, signal) => {
       reader.end();
-      this.#live.close();
+      this.#live?.close();
       const listener = this.listener;
       this.listener = null;
       listener?.closed(this.#why(code, signal));
     });
   }
 
+  /** Whether it was started with tools. */
+  get hasTools(): boolean {
+    return this.#live !== null;
+  }
+
   /** Whether the tools' server it was given is connected. */
   get connected(): boolean {
-    return this.#live.connected;
+    return this.#live?.connected ?? false;
   }
 
   get #running(): boolean {
     return !this.#failure && this.#child.exitCode === null && this.#child.signalCode === null;
   }
 
-  /** Whether the next message can go to this process: the same model and effort, and the same program. */
-  takes(asked: { model: string; effort: string }, program: string): boolean {
-    return !this.#spent && this.#running && this.#model === asked.model && this.#effort === asked.effort && this.#program === program && this.connected;
+  /** Whether the next message can go to this process: the same model, effort and tools, and the same program. */
+  takes(asked: Asked, program: string): boolean {
+    const same = this.#asked.model === asked.model && this.#asked.effort === asked.effort && this.#asked.tools === asked.tools;
+    return !this.#spent && this.#running && same && this.#program === program && (!this.hasTools || this.connected);
   }
 
   write(text: string): void {
@@ -304,7 +324,7 @@ class Session {
   /** Ends the process and removes its socket. */
   end(): void {
     this.listener = null;
-    this.#live.close();
+    this.#live?.close();
     this.#child.stdin.end();
     this.#terminate();
   }
@@ -374,8 +394,9 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
           }
           // the first line names a key that would pay, though auth status named a plan
           else if (paidByKey(line)) fail(noPlan(), true);
-          // the first line says whether the tools' server could be started, and a call of a tool needs it
-          else if (serverFailed(line, 'texforge') || (callsServer(line, 'texforge') && !session.connected)) fail(new AiError("Claude Code could not start TeXforge's tools."), true);
+          // the first line says whether the tools' server could be started, and a call of a tool needs
+          // it (a process without tools has none, and a call that the model makes up goes nowhere)
+          else if (serverFailed(line, 'texforge') || (session.hasTools && callsServer(line, 'texforge') && !session.connected)) fail(new AiError("Claude Code could not start TeXforge's tools."), true);
         } catch (e) {
           fail(asAiError(e), true);
         }
@@ -511,7 +532,7 @@ export function createClaudeBackend(o: {
       const help = await ask(program, ['--help'], childEnv);
       if (help.code !== 0) throw new AiError(`Claude Code could not be run: claude --help ended with exit code ${help.code}.${said(help.errors)}`);
       const listed = listedOptions(help.out);
-      const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any', effort: 'any' }).filter((a) => a.startsWith('-'));
+      const needed = claudeArgs({ mcpConfig: '', systemPrompt: '', model: 'any', effort: 'any', tools: ['any'] }).filter((a) => a.startsWith('-'));
       if (!needed.every((a) => listed.has(a))) throw new AiError('This Claude Code is too old.', 'claude update');
       passed.add(stamp);
     }
@@ -614,25 +635,31 @@ export function createClaudeBackend(o: {
   }
 
   /** A new process with the socket of its tools; if `stop` comes meanwhile, nothing is left of either. */
-  async function open({ program, childEnv }: { program: string; childEnv: NodeJS.ProcessEnv }, asked: { model: string; effort: string }, stop: AbortSignal): Promise<Session> {
+  async function open({ program, childEnv }: { program: string; childEnv: NodeJS.ProcessEnv }, asked: Asked, tools: readonly AiToolSpec[], stop: AbortSignal): Promise<Session> {
     let session: Session | null = null;
-    const live = await openLiveMcp({
-      version: o.version,
-      run: async (name, args) => session?.listener?.tool(name, args) ?? NOT_ANSWERING,
-      log: (line) => {
-        if (!line.startsWith('initialize: ')) console.warn(`texforge ai: ${line}`);
-      },
-    });
+    // no tools: no socket, and the program starts without a server
+    const live =
+      tools.length === 0
+        ? null
+        : await openLiveMcp({
+            version: o.version,
+            tools,
+            run: async (name, args) => session?.listener?.tool(name, args) ?? NOT_ANSWERING,
+            log: (line) => {
+              if (!line.startsWith('initialize: ')) console.warn(`texforge ai: ${line}`);
+            },
+          });
     try {
       if (stop.aborted) throw stopped();
-      const server = { ...o.link(live.socket), alwaysLoad: true }; // the first turn waits until the tools are there
-      const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: { texforge: server } }), systemPrompt: SYSTEM_PROMPT, ...asked });
+      // alwaysLoad: the first turn waits until the tools are there
+      const servers = live ? { texforge: { ...o.link(live.socket), alwaysLoad: true, timeout: TOOL_CALL_MS } } : {};
+      const args = claudeArgs({ mcpConfig: JSON.stringify({ mcpServers: servers }), systemPrompt: SYSTEM_PROMPT, model: asked.model, effort: asked.effort, tools: tools.map((t) => t.name) });
       // a level named in the environment would count before the one chosen here
       const { CLAUDE_CODE_EFFORT_LEVEL: _level, ...rest } = childEnv;
-      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...(asked.effort ? rest : childEnv), ...WITHOUT_INSTRUCTIONS } })), live, asked, program);
+      session = new Session(tracked(start(program, args, { cwd: o.workDir, env: { ...(asked.effort ? rest : childEnv), ...WITHOUT_INSTRUCTIONS, ...FOR_THE_TOOLS } })), live, asked, program);
       return session;
     } catch (e) {
-      live.close();
+      live?.close();
       throw e;
     }
   }
@@ -646,7 +673,7 @@ export function createClaudeBackend(o: {
   /** The answer to a turn, from the conversation's process or a new one. */
   async function answer(c: Conversation, turn: AiTurn, stop: AbortSignal): Promise<'done'> {
     const { model, effort } = o.config();
-    const asked = { model: turn.model || model, effort };
+    const asked = { model: turn.model || model, effort, tools: JSON.stringify(turn.tools) };
     for (let again = false; ; again = true) {
       await c.session?.stopping;
       if (stop.aborted) throw stopped();
@@ -660,11 +687,12 @@ export function createClaudeBackend(o: {
         throw e;
       }
       if (stop.aborted) throw stopped();
-      // another model, effort or program than it was started with, or a style that is off now: a
-      // new one. From here to send() nothing is awaited, so a process that has ended by now is not taken.
+      // another model, effort, program or list of tools than it was started with, or a style that
+      // is off now: a new one. From here to send() nothing is awaited, so a process that has ended
+      // by now is not taken.
       if (c.session && (!c.session.takes(asked, ready.program) || (c.session.styled && turn.style === null))) endSession(c);
       const used = c.session;
-      const session = used ?? (await open(ready, asked, stop));
+      const session = used ?? (await open(ready, asked, turn.tools, stop));
       c.session = session;
       try {
         // a new process is told what the conversation was

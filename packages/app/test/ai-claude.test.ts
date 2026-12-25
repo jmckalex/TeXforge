@@ -15,9 +15,11 @@ import { keepModels, knownRows } from '../src/main/ai/claude-models.ts';
 import { callsServer, readClaudeLine, serverFailed } from '../src/main/ai/claude-stream.ts';
 import { linkToWindow } from '../src/main/ai/live-mcp.ts';
 import { SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
+import { makeTools } from '../src/mcp/tools.ts';
+import type { Workspace } from '../src/mcp/workspace.ts';
 import type { AiContext, AiLimit, AiState } from '../src/shared/ai-api.ts';
-import type { AiToolAnswer } from '../src/shared/ai-tool-set.ts';
-import { AI_TOOLS } from '../src/shared/ai-tools.ts';
+import type { AiToolAnswer, AiToolSpec } from '../src/shared/ai-tool-set.ts';
+import { AI_TOOLS } from './fixtures/five-tools.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 /** The tests with the real /usr/bin/nc run on Macs only. */
@@ -715,8 +717,9 @@ unix('an answer', () => {
     expect(session!.options.cwd).toBe(t.workDir);
     const notes = t.notes();
     expect(notes.find((n) => n.args?.includes('-p'))).toMatchObject({ cwd: fs.realpathSync(t.workDir), marker: 'handed on' });
-    // alwaysLoad: with input as stream-json, this is what makes the first turn wait for the tools
-    expect(notes.find((n) => n.server)!.server).toEqual({ ...link(socketOf(session!.args)), alwaysLoad: true });
+    // alwaysLoad: with input as stream-json, this is what makes the first turn wait for the tools;
+    // timeout: a call may wait for the user's review
+    expect(notes.find((n) => n.server)!.server).toEqual({ ...link(socketOf(session!.args)), alwaysLoad: true, timeout: 1_800_000 });
     expect(path.basename(path.dirname(socketOf(session!.args)))).toMatch(/^texforge-ai-/);
     expect(notes.find((n) => n.tools)!.tools).toEqual(['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems']);
     expect(notes.flatMap((n) => n.opened ?? [])).toEqual(['server/discover']); // as the real program opens
@@ -736,8 +739,9 @@ unix('an answer', () => {
     const t = setup({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }); // a user who has auto memory forced on
     const before = { ...t.env };
     await t.backend.run(turn('Hi'));
-    // CLAUDE_CODE_DISABLE_FILE_MENTIONS: an @path in the document is no file to attach
-    expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' });
+    // CLAUDE_CODE_DISABLE_FILE_MENTIONS: an @path in the document is no file to attach; the two of the
+    // tools: a page's picture is not too much, and a call that takes long stays in the answer
+    expect(t.sessions()[0]!.options.env).toEqual({ ...before, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1', MAX_MCP_OUTPUT_TOKENS: '200000', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0' });
     expect(t.notes().find((n) => n.args?.includes('-p'))!.memoryOff).toEqual(['1', '1']);
     // a check is no conversation and gets no such flags, and TeXforge's own environment stays
     for (const s of t.started) if (!s.args.includes('--system-prompt')) expect(s.options.env).toEqual(before);
@@ -760,11 +764,14 @@ unix('an answer', () => {
     expect(t.sessions().map((s) => s.options.env!['CLAUDE_CODE_EFFORT_LEVEL'])).toEqual([undefined, 'low']);
   });
 
-  test('claudeArgs: the model and the effort only when one is chosen', () => {
-    const some = { mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: '', effort: '' };
+  test('claudeArgs: the model and the effort only when one is chosen, and tools only when there are some', () => {
+    const some = { mcpConfig: '{"mcpServers":{}}', systemPrompt: 'Be brief.', model: '', effort: '', tools: ['read_file'] };
     const none = claudeArgs(some);
     expect(none.slice(9, 11)).toEqual(['--mcp-config', '{"mcpServers":{}}']);
     expect(none.slice(-2)).toEqual(['--system-prompt', 'Be brief.']);
+    expect(none[none.indexOf('--allowedTools') + 1]).toBe('mcp__texforge__read_file');
+    expect(claudeArgs({ ...some, tools: [] })).not.toContain('--allowedTools');
+    expect(claudeArgs({ ...some, tools: [] })).toEqual(none.filter((a) => a !== '--allowedTools' && a !== 'mcp__texforge__read_file'));
     expect(claudeArgs({ ...some, model: 'sonnet' })).toEqual([...none, '--model', 'sonnet']);
     expect(claudeArgs({ ...some, effort: 'xhigh' })).toEqual([...none, '--effort', 'xhigh']);
     expect(claudeArgs({ ...some, model: 'sonnet', effort: 'low' })).toEqual([...none, '--model', 'sonnet', '--effort', 'low']);
@@ -1327,7 +1334,7 @@ unix('the end of a process', () => {
     expect(await t.backend.run(one)).toBe('done');
     expect(one.got.calls).toEqual([['edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' }]]);
     const socket = socketOf(t.sessions()[0]!.args);
-    expect(t.notes().find((n) => n.server)!.server).toEqual({ command: '/usr/bin/nc', args: ['-U', socket], env: {}, alwaysLoad: true });
+    expect(t.notes().find((n) => n.server)!.server).toEqual({ command: '/usr/bin/nc', args: ['-U', socket], env: {}, alwaysLoad: true, timeout: 1_800_000 });
     const pid = t.notes().find((n) => n.relay)!.relay!;
     expect(process.kill(pid, 0)).toBe(true);
     t.backend.forget('one');
@@ -1389,6 +1396,67 @@ unix('the end of a process', () => {
     t.backend.dispose();
     expect(await t.backend.state()).toMatchObject({ ready: false });
     expect(t.started).toEqual([]);
+  });
+});
+
+unix('the tools of the answer', () => {
+  /** The twenty tools as TeXforge's MCP server lists them. */
+  const served: AiToolSpec[] = makeTools({} as Workspace, { appCommand: null, chktex: { dir: null, workerFile: null } }).map((t) => ({ name: t.name, title: t.title, description: t.description, schema: t.inputSchema, readOnly: t.annotations.readOnlyHint }));
+
+  test('all of them are offered and allowed, with time for a review and room for a page’s picture', async () => {
+    const t = setup();
+    await t.backend.run(turn('Hello', { tools: served }));
+    const [session] = t.sessions();
+    const names = served.map((s) => s.name);
+    expect(names).toHaveLength(20);
+    expect(session!.args[session!.args.indexOf('--allowedTools') + 1]).toBe(names.map((n) => `mcp__texforge__${n}`).join(','));
+    expect(t.notes().find((n) => n.tools)!.tools).toEqual(names);
+    expect(t.notes().find((n) => n.server)!.server).toMatchObject({ alwaysLoad: true, timeout: 1_800_000 });
+    expect(session!.options.env).toMatchObject({ MAX_MCP_OUTPUT_TOKENS: '200000', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0' });
+  });
+
+  test('none: the program starts without a server, a socket or an allowed tool, and keeps its process', async () => {
+    const t = setup();
+    const one = turn('Answer from my words.', { tools: [] });
+    expect(await t.backend.run(one)).toBe('done');
+    const [session] = t.sessions();
+    expect(session!.args).not.toContain('--allowedTools');
+    expect(session!.args[session!.args.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}');
+    expect(session!.args[session!.args.indexOf('--tools') + 1]).toBe('');
+    expect(t.sockets()).toEqual([]);
+    expect(one.got.text).toBe('Hello wörld.');
+    await t.backend.run(turn('Once more.', { tools: [] }));
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  test('a call the model makes up where it has none does not end the answer', async () => {
+    const t = setup();
+    const one = turn('Read it anyway. !read', { tools: [] });
+    expect(await t.backend.run(one)).toBe('done');
+    expect(one.got.text).toBe('Refused: No such tool');
+    expect(one.got.calls).toEqual([]);
+  });
+
+  test('another list, or none, needs a new process that is told what was said; the same list keeps it', async () => {
+    const t = setup();
+    const say = (words: string, tools: readonly AiToolSpec[]) => t.backend.run(turn(words, { tools, earlier: SO_FAR }));
+    await say('One', served);
+    await say('Two', served.map((s) => ({ ...s })));
+    expect(t.sessions()).toHaveLength(1);
+    // the side bar's own notes leave the descriptions when the setting is changed to TeXforge's MCP server
+    await say('Three', served.map((s) => (s.name === 'edit_buffer' ? { ...s, description: `${s.description} A note.` } : s)));
+    await say('Four', []);
+    await say('Five', served.slice(0, 2));
+    expect(t.sessions()).toHaveLength(4);
+    expect(t.messages()).toEqual([SO_FAR + 'One', 'Two', `${SO_FAR}Three`, `${SO_FAR}Four`, `${SO_FAR}Five`]);
+    for (const s of t.sessions().slice(0, -1)) await ended(s.child);
+  });
+
+  test('a picture a tool draws goes on to the program as a picture', async () => {
+    const t = setup();
+    const content: AiToolAnswer['content'] = [{ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }, { type: 'text', text: '2쪽, 100 dpi' }];
+    await t.backend.run(turn('Look at it. !read', { tool: async () => ({ ok: true, content }) }));
+    expect(t.notes().find((n) => n.tool)!.answer).toEqual({ content });
   });
 });
 

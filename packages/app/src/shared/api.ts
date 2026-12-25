@@ -9,7 +9,7 @@ import type { ScriptsApi } from './scripts-api.ts';
 import type { DocsOpened } from './docs-api.ts';
 import type { PictureApplyResult, PictureDataFile, PictureDataRead, PictureOpened, PictureOpenRequest, PictureWrap } from './picture-api.ts';
 import type { TableApplyResult, TableOpened, TableOpenRequest } from './table-api.ts';
-import type { AssistantAnswer, AssistantRequest, AssistantState } from './assistant-api.ts';
+import type { AssistantAnswer, AssistantRequest, AssistantState, SideBarAccess } from './assistant-api.ts';
 import type { TexFilesApi } from './tex-files-api.ts';
 import type { BuildSettings, DocumentEngine as EngineName, FileId } from '@texforge/protocol';
 import type { NewColour, PreambleStyleIntent } from '@texforge/tikz';
@@ -615,6 +615,8 @@ export interface AppEvents {
   'snippets-changed': null;
   /** What the model says and asks, for the AI side bar (shared/ai-api.ts; main/ai/service.ts). */
   ai: AiEvent;
+  /** Whether the AI side bar's model may work in this window's project has changed. */
+  'ai-access': SideBarAccess;
   /** Claude Code has listed its models: `ai.claudeModels` of the settings are these now. */
   'claude-models': AiModel[];
   /**

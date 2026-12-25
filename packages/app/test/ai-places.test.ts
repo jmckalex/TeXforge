@@ -8,9 +8,9 @@
  * but goes behind a footnote added by itself (with more added behind the footnote, either is
  * right; a word that gets an ending and a footnote at once may keep the cursor before both); a
  * selection keeps its atoms. Each sample is changed
- * by edit_file, and by insert_at_cursor on a selection and at a cursor, on the real editor pane,
- * some in files with CRLF line ends or a byte order mark. (As in ai-changes.test.ts, Node has no
- * document, so the view is stood in for.)
+ * by edit_buffer, and by replace_selection on a selection and insert_at_cursor at a cursor, on the
+ * real editor pane, some in files with CRLF line ends or a byte order mark. (As in
+ * ai-changes.test.ts, Node has no document, so the view is stood in for.)
  */
 
 import { undo } from '@codemirror/commands';
@@ -21,7 +21,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { applyByteEdits } from '../../editor/src/adapter.ts';
 import { encodeText, type TextFormat } from '../../editor/src/bytes.ts';
 import { TexEditorPane } from '../../editor/src/pane.ts';
-import { runTool, type ToolHost } from '../src/renderer/ai/tools.ts';
+import { insertPlace, ownRequest, type OwnHost, type OwnRequest } from '../src/renderer/ai/own-edits.ts';
+import type { LiveOp } from '../src/shared/assistant-api.ts';
 
 vi.mock('@codemirror/view', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@codemirror/view')>();
@@ -523,12 +524,21 @@ function open(path: string, text: string, format: TextFormat) {
   });
   pane.mount(element());
   pane.open({ path, text, format, stamp: { mtimeMs: 1, size: text.length }, roundTrips: true }, true);
-  const host: ToolHost = {
+  const host: OwnHost = {
     files: () => [{ path, size: text.length, kind: path.endsWith('.bib') ? 'bib' : 'tex' }],
+    openFiles: () => pane.tabs(),
+    front: () => pane.active,
     text: async (file) => pane.textOf(file),
+    openText: (file) => pane.textOf(file),
     openQuietly: async () => true,
+    buffer: (file) => pane.outsideState(file),
     editor: pane,
-    diagnostics: () => [],
+    stopped: () => false,
+  };
+  /** One request of the model's in the answer 'turn': whether it was done, and its words. */
+  const ask = async (op: LiveOp): Promise<{ ok: boolean; text: string }> => {
+    const a = await ownRequest(host, { ...op, nonce: 'n', review: false, sideBar: { turn: 'turn', own: true } } as OwnRequest, 'turn', () => new Promise(() => {}));
+    return a.ok ? { ok: true, text: '' } : { ok: false, text: a.error };
   };
   const view = () => pane.view!;
   return {
@@ -538,8 +548,15 @@ function open(path: string, text: string, format: TextFormat) {
     select: (list: ReadonlyArray<{ anchor: number; head: number }>) => view().dispatch({ selection: EditorSelection.create(list.map((r) => EditorSelection.range(r.anchor, r.head))), userEvent: 'select' }),
     ranges: (): string[] => view().state.selection.ranges.map((r) => `${r.anchor}-${r.head}`),
     undo: () => undo({ state: view().state, dispatch: (tr) => view().dispatch(tr) }),
-    edit: (old_text: string, new_text: string) => runTool(host, { id: '1', name: 'edit_file', args: { path, old_text, new_text } }, 'turn'),
-    insert: (words: string) => runTool(host, { id: '2', name: 'insert_at_cursor', args: { text: words } }, 'turn'),
+    /** The places held for a message, as the window holds them (dock.ts). */
+    hold: (): void => {
+      pane.holdPlace('turn');
+      pane.holdPlace(insertPlace('turn'), true);
+    },
+    edit: (old: string, fresh: string) => ask({ op: 'edit', file: path, version: pane.outsideState(path)!.version, edits: [{ old, new: fresh }] }),
+    insert: (words: string) => ask({ op: 'insert', text: words }),
+    /** The selection held for the message, replaced. */
+    replace: (words: string) => ask({ op: 'replace-selection', text: words, expected: pane.heldPlace('turn')!.selected }),
   };
 }
 type Open = ReturnType<typeof open>;
@@ -623,14 +640,14 @@ describe('the measure of places: what a model does to a paper', () => {
         for (const p of list) looked[`${tool}: ${p.what}`] = (looked[`${tool}: ${p.what}`] ?? 0) + 1;
       };
 
-      // edit_file: the user's cursors and selections
+      // edit_buffer: the user's cursors and selections
       for (const group of groups(places)) {
-        tally('edit_file', group);
-        for (const [p, got] of await wrongAfter(w, group, () => w.edit(oldText, newText), now)) note('edit_file', p.what, `${p.anchor}-${p.head}`, got, p.right);
+        tally('edit_buffer', group);
+        for (const [p, got] of await wrongAfter(w, group, () => w.edit(oldText, newText), now)) note('edit_buffer', p.what, `${p.anchor}-${p.head}`, got, p.right);
       }
       expect(w.holds(was), 'the bytes after Undo').toBe(true);
 
-      // edit_file: held places, some of each kind
+      // edit_buffer: held places, some of each kind
       const held = (['before a word', 'behind a word', 'behind a sentence', 'sentence selected', 'word selected'] as const).flatMap((what) => {
         const list = places.filter((p) => p.what === what);
         return list.length ? [list[random(list.length)]!] : [];
@@ -644,12 +661,12 @@ describe('the measure of places: what a model does to a paper', () => {
         const there = w.pane.heldPlace(`held ${k}`)!;
         const got = `${there.from}-${there.to}`;
         const right = p.right.map((r) => r.split('-').map(Number).sort((x, y) => x - y).join('-'));
-        looked[`held after edit_file: ${p.what}`] = (looked[`held after edit_file: ${p.what}`] ?? 0) + 1;
-        if (!right.includes(got) || (there.from !== there.to && there.selected !== now.slice(there.from, there.to))) note('held after edit_file', p.what, `${p.anchor}-${p.head}`, got, right);
+        looked[`held after edit_buffer: ${p.what}`] = (looked[`held after edit_buffer: ${p.what}`] ?? 0) + 1;
+        if (!right.includes(got) || (there.from !== there.to && there.selected !== now.slice(there.from, there.to))) note('held after edit_buffer', p.what, `${p.anchor}-${p.head}`, got, right);
       }
       w.undo();
 
-      // insert_at_cursor on a selection: the same change, the selection rewritten
+      // replace_selection: the same change, the selection rewritten
       const lead = (s: string): string => s.slice(0, s.length - s.trimStart().length);
       const trail = (s: string): string => s.slice(s.trimEnd().length);
       // (else the white space of the selection is kept, and the text is not new_text as it stands)
@@ -659,9 +676,9 @@ describe('the measure of places: what a model does to a paper', () => {
         const rewrite = () => {
           const mine = w.ranges();
           w.select([{ anchor: from, head: to }]);
-          w.pane.holdPlace('turn');
+          w.hold();
           w.select(mine.map((r) => ({ anchor: Number(r.split('-')[0]), head: Number(r.split('-')[1]) })));
-          return w.insert(newText);
+          return w.replace(newText);
         };
         // a selection that is the replaced one, or encloses it, takes all of the new text
         const enclosing = (p: Place): Place => {
@@ -676,19 +693,21 @@ describe('the measure of places: what a model does to a paper', () => {
           return { ...p, right };
         };
         for (const group of groups(places)) {
-          tally('insert on a selection', group);
-          for (const [p, got] of await wrongAfter(w, group.map(enclosing), rewrite, now)) note('insert on a selection', p.what, `${p.anchor}-${p.head}`, got, p.right);
+          tally('replace a selection', group);
+          for (const [p, got] of await wrongAfter(w, group.map(enclosing), rewrite, now)) note('replace a selection', p.what, `${p.anchor}-${p.head}`, got, p.right);
         }
         // the replaced selection itself, in either direction
         const own: Place = { what: 'sentence selected', anchor: from, head: to, right: [`${from}-${end}`] };
         const reversed: Place = { ...own, anchor: to, head: from, right: [`${end}-${from}`] };
-        for (const p of [own, reversed]) for (const [, got] of await wrongAfter(w, [p], rewrite, now)) note('insert on a selection', 'the replaced selection', `${from}-${to}`, got, p.right);
-        // and the held place is then empty behind the new text
+        for (const p of [own, reversed]) for (const [, got] of await wrongAfter(w, [p], rewrite, now)) note('replace a selection', 'the replaced selection', `${from}-${to}`, got, p.right);
+        // and the held places are then empty behind the new text
         w.select([{ anchor: from, head: to }]);
-        w.pane.holdPlace('turn');
-        expect((await w.insert(newText)).ok).toBe(true);
-        const there = w.pane.heldPlace('turn')!;
-        if (there.from !== end || there.to !== end) note('insert on a selection', 'the filled place', `${from}-${to}`, `${there.from}-${there.to}`, [`${end}-${end}`]);
+        w.hold();
+        expect((await w.replace(newText)).ok).toBe(true);
+        for (const name of ['turn', insertPlace('turn')]) {
+          const there = w.pane.heldPlace(name)!;
+          if (there.from !== end || there.to !== end) note('replace a selection', 'the filled place', `${from}-${to}`, `${there.from}-${there.to}`, [`${end}-${end}`]);
+        }
         w.undo();
       }
 
@@ -719,12 +738,12 @@ describe('the measure of places: what a model does to a paper', () => {
         const fill = () => {
           const mine = w.ranges();
           w.select([spot]);
-          w.pane.holdPlace('turn');
+          w.hold();
           w.select(mine.map((r) => ({ anchor: Number(r.split('-')[0]), head: Number(r.split('-')[1]) })));
           return w.insert(first);
         };
         const tries = [typed, ...carried.filter((p) => p.anchor === p.head)];
-        const result = (w.select([spot]), w.pane.holdPlace('turn'), await w.insert(first));
+        const result = (w.select([spot]), w.hold(), await w.insert(first));
         if (!result.ok) {
           refused.push(`seed ${seed}: ${JSON.stringify(first)} at ${JSON.stringify(was.slice(Math.max(0, there - 20), there))}: ${result.text}`);
         } else {
@@ -738,9 +757,9 @@ describe('the measure of places: what a model does to a paper', () => {
           }
           // the place is behind what was put in, and the next text follows it
           w.select([spot]);
-          w.pane.holdPlace('turn');
+          w.hold();
           expect((await w.insert(first)).ok).toBe(true);
-          const filled = w.pane.heldPlace('turn')!;
+          const filled = w.pane.heldPlace(insertPlace('turn'))!;
           if (filled.from !== there + first.length || filled.to !== filled.from) note('insert at a cursor', 'the filled place', `${there}-${there}`, `${filled.from}-${filled.to}`, [typed.right[0]!]);
           w.select([{ anchor: filled.from, head: filled.from }]);
           const again = await w.insert(second);
@@ -748,7 +767,7 @@ describe('the measure of places: what a model does to a paper', () => {
           else {
             const both = was.slice(0, there) + first + second + was.slice(there);
             const end = there + first.length + second.length;
-            const last = w.pane.heldPlace('turn')!;
+            const last = w.pane.heldPlace(insertPlace('turn'))!;
             if (w.text() !== both || !w.holds(both) || last.from !== end || w.ranges()[0] !== `${end}-${end}`) note('insert at a cursor', 'the second text', `${there}-${there}`, w.ranges()[0]!, [`${end}-${end}`]);
           }
           while (w.text() !== was) w.undo();
@@ -758,8 +777,8 @@ describe('the measure of places: what a model does to a paper', () => {
       w.pane.dispose();
     }
     const sum = (kind: string): number => Object.entries(looked).reduce((n, [key, value]) => n + (key.startsWith(kind) ? value : 0), 0);
-    console.log(`the measure of places: ${edits} edits by edit_file (seeds up to ${seed}), ${selections} by insert_at_cursor on a selection, ${cursors} at a cursor, ${((performance.now() - started) / 1000).toFixed(1)} s`);
-    console.log(`places looked at: edit_file ${sum('edit_file')}, held after it ${sum('held')}, insert on a selection ${sum('insert on')}, insert at a cursor ${sum('insert at')}`);
+    console.log(`the measure of places: ${edits} edits by edit_buffer (seeds up to ${seed}), ${selections} by replace_selection, ${cursors} by insert_at_cursor at a cursor, ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    console.log(`places looked at: edit_buffer ${sum('edit_buffer')}, held after it ${sum('held')}, replace a selection ${sum('replace a')}, insert at a cursor ${sum('insert at')}`);
     console.log(`wrong: ${wrong.length} ${JSON.stringify(count)}; set apart: seeds ${[...apartSeen].join(', ')}; refused: ${refused.length}`);
     expect(refused.slice(0, 5)).toEqual([]);
     expect(wrong.slice(0, 8)).toEqual([]);
@@ -767,7 +786,7 @@ describe('the measure of places: what a model does to a paper', () => {
     expect([...apartSeen]).toEqual(Object.keys(SET_APART).map(Number));
     // every kind of change was made
     expect([...operations].sort()).toHaveLength(30);
-    expect(sum('edit_file')).toBeGreaterThan(20_000);
+    expect(sum('edit_buffer')).toBeGreaterThan(20_000);
     expect(selections).toBeGreaterThan(300);
     expect(cursors).toBeGreaterThan(200);
   }, 300_000);

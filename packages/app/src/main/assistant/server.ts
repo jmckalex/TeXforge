@@ -28,7 +28,8 @@
  *
  * The AI side bar's own MCP server (main/ai/tool-host.ts, docs/23 §9) connects the same way, with
  * a ticket main made for its window (`ticketFor`): it is named “AI side bar”, and its requests
- * are marked.
+ * are marked with the answer of the side bar that runs (`sideBarAnswers`); while none runs they
+ * are refused, and reach no window.
  */
 
 import crypto from 'node:crypto';
@@ -45,6 +46,7 @@ import {
   checkAnswer,
   checkLiveRequest,
   checkProject,
+  editMade,
   LIVE_HELLO_MS,
   LIVE_MAX_IN,
   LIVE_MAX_IN_FLIGHT,
@@ -59,6 +61,7 @@ import {
   type LiveRequest,
   type RefusedReason,
   type SideBarAccess,
+  type SideBarRequest,
 } from '../../shared/assistant-api.ts';
 import { LineReader } from '../../mcp/jsonrpc.ts';
 import { resolveInside, toFileId } from '../paths.ts';
@@ -142,6 +145,8 @@ interface Waiting {
   id: number;
   record: WindowRecord;
   timer: ReturnType<typeof setTimeout>;
+  /** Of the side bar's request: the answer it was part of. */
+  turn?: string;
 }
 
 /**
@@ -178,6 +183,9 @@ export class AssistantServer {
   /** The side bar's tickets that have made no connection yet (docs/23 §9). */
   readonly #tickets = new Map<string, Ticket>();
   readonly #disconnected = new Set<(record: WindowRecord | null, root: string | undefined) => void>();
+  /** Which answer of the side bar runs in a window (`sideBarAnswers`). */
+  #answerIn: (record: WindowRecord) => SideBarRequest | null = () => null;
+  readonly #edits = new Set<(record: WindowRecord, turn: string, edit: NonNullable<ReturnType<typeof editMade>>) => void>();
   readonly #waiting = new Map<string, Waiting>();
   readonly #watched = new WeakSet<WindowRecord>();
   #stopped = false;
@@ -266,14 +274,15 @@ export class AssistantServer {
   /** Whether the side bar's model may work in this window now, and if not, why. */
   access(record: WindowRecord): SideBarAccess {
     const no = (why: Exclude<SideBarAccess, { ok: true }>['why'], words: string): SideBarAccess => ({ ok: false, why, words });
+    const unseen = 'The AI answers without seeing your project';
     const s = this.#o.settings.get().assistant;
-    if (!s.mcp) return no('mcp-off', 'MCP support is turned off: turn on “Let AI assistants use TeXforge’s MCP server” under AI Assistant in Settings.');
-    if (!s.connect) return no('connect-off', 'The AI side bar works through TeXforge’s connection for assistants: turn on “Let an AI assistant connect to the window” under AI Assistant in Settings.');
-    if (this.#status.state === 'unavailable') return no('unavailable', `TeXforge cannot connect assistants to its windows now: ${this.#status.why}.`);
-    if (!record.project || record.win.isDestroyed()) return no('unavailable', 'This window has no project open.');
+    if (!s.mcp) return no('mcp-off', `${unseen}, because MCP support is turned off in Settings (AI Assistant).`);
+    if (!s.connect) return no('connect-off', `${unseen}. To let it read and edit, turn on “Let an AI assistant connect to the window” in Settings (AI Assistant).`);
+    if (this.#status.state === 'unavailable') return no('unavailable', `${unseen}: ${this.#status.why}.`);
+    if (!record.project || record.win.isDestroyed()) return no('unavailable', `${unseen}: this window has no project open.`);
     const answer = this.#o.grants.answer(record.project.root);
-    if (answer === 'deny') return no('denied', 'You chose Don’t Allow for this project; to be asked again, use Forget the Answer under Programs and Files in Project Settings.');
-    if (answer === null) return no('not-asked', 'TeXforge has not asked you yet whether the AI side bar may work in this project.');
+    if (answer === 'deny') return no('denied', 'The AI answers without seeing this project, because you chose Don’t Allow.');
+    if (answer === null) return no('not-asked', 'With your next message TeXforge asks whether the AI may work in this project.');
     return { ok: true };
   }
 
@@ -287,6 +296,35 @@ export class AssistantServer {
     if (a.why === 'denied') return 'deny';
     if (a.why !== 'not-asked' || !record.project) return null;
     return this.#consent(record, record.project.root, SIDE_BAR_NAME, true);
+  }
+
+  /**
+   * The button in the side bar's line: the project's question, also after a Don't Allow, which is
+   * taken back first. While the side bar cannot connect for another reason, nothing changes.
+   */
+  async allow(record: WindowRecord): Promise<SideBarAccess> {
+    const a = this.access(record);
+    if (a.ok || (a.why !== 'denied' && a.why !== 'not-asked')) return a;
+    if (a.why === 'denied') this.#o.grants.forget(record.project!.root);
+    await this.consent(record);
+    return this.access(record);
+  }
+
+  /** Which answer of the side bar runs in a window: its requests are marked with it, and refused while none runs. */
+  sideBarAnswers(f: (record: WindowRecord) => SideBarRequest | null): void {
+    this.#answerIn = f;
+  }
+
+  /** Told of each edit a window has made for the side bar, with the answer that asked for it. */
+  onSideBarEdit(f: (record: WindowRecord, turn: string, edit: NonNullable<ReturnType<typeof editMade>>) => void): void {
+    this.#edits.add(f);
+  }
+
+  /** Told when the side bar's access may have changed: a setting, an answer, the connection. */
+  onAccess(f: () => void): void {
+    this.#o.settings.onChange(() => f());
+    this.#o.grants.onChange(f);
+    this.onStatus(f);
   }
 
   /**
@@ -664,6 +702,9 @@ export class AssistantServer {
     if (!record || record.win.isDestroyed() || !record.project) return this.#bye(conn, 'window-closed');
     if (conn.inFlight.size >= LIVE_MAX_IN_FLIGHT) return this.#write(conn, { type: 'answer', id: r.id, ok: false, error: `More than ${LIVE_MAX_IN_FLIGHT} requests at once.` });
     const { type: _t, id, ...op } = r;
+    // the side bar's connection serves the answer that runs: none, and nothing reaches the window
+    const answer = conn.sideBar ? this.#answerIn(record) : null;
+    if (conn.sideBar && !answer) return this.#write(conn, { type: 'answer', id, ok: false, error: 'Stopped by the user.' });
     if (op.op === 'open') {
       // shown as File → Open shows it, at the line; the path checked inside the project by real path
       try {
@@ -679,8 +720,8 @@ export class AssistantServer {
     const wait = ('timeoutMs' in op && op.timeoutMs !== undefined ? op.timeoutMs : ANSWER_DEFAULT_MS) + ANSWER_GRACE_MS;
     const timer = setTimeout(() => this.#settle(nonce, { ok: false, error: 'The window did not answer in time.' }), wait);
     conn.inFlight.add(nonce);
-    this.#waiting.set(nonce, { conn, id, record, timer });
-    this.#o.windows.send(record, 'assistant-request', { ...op, nonce, review: this.#reviewIn(record), ...(conn.sideBar ? { sideBar: true } : {}) });
+    this.#waiting.set(nonce, { conn, id, record, timer, ...(answer ? { turn: answer.turn } : {}) });
+    this.#o.windows.send(record, 'assistant-request', { ...op, nonce, review: this.#reviewIn(record), ...(answer ? { sideBar: { turn: answer.turn, own: answer.own } } : {}) });
   }
 
   #settle(nonce: string, a: WindowAnswer): void {
@@ -689,6 +730,9 @@ export class AssistantServer {
     this.#waiting.delete(nonce);
     clearTimeout(w.timer);
     w.conn.inFlight.delete(nonce);
+    // the side bar is told of its edit even when the call that asked for it is over
+    const edit = w.turn !== undefined && a.ok ? editMade(a.result) : null;
+    if (edit) for (const f of this.#edits) f(w.record, w.turn!, edit);
     if (w.conn.state !== 'live') return;
     this.#write(w.conn, a.ok ? { type: 'answer', id: w.id, ok: true, result: a.result } : { type: 'answer', id: w.id, ok: false, error: a.error });
   }

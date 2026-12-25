@@ -1,17 +1,20 @@
 /**
  * The AI side bar's side of main (docs/27-ai-side-bar.md): `window.texforge.ai`
  * (shared/ai-api.ts). A message starts a turn of the window's conversation with the kind of model
- * in Settings. What the model says and which tools it calls go back to the window as `ai` events,
- * and the window, which has the text and the editor, carries the calls out and answers.
+ * in Settings. Its tools are those of TeXforge's MCP server, run for the window's project
+ * (side-bar-tools.ts), if the user allows the model to work in it; else it gets no tools and
+ * nothing of the project. What the model says and which tools it calls go to the window as `ai`
+ * events.
  *
  * Main checks all that a window says. One answer runs at a time in each window. Stop, a new
  * message, a reload, closing the window and another project end it; the last three also drop the
  * window's conversation, of which it has one: a message with a new ID drops the one before. Main
- * keeps its words, so that another kind of model, a server at another address or a new process of
- * Claude Code can be told what was said. Nothing of a document is sent before a message. No server
- * is asked and no program started before a message, the model menu or Check, but for one quiet look:
- * while Claude Code answers, the side bar or its part of Settings shown has it name its models'
- * versions (look). Quitting waits until Claude Code's processes have ended.
+ * keeps its words, so that another kind of model, a server at another address, a new process of
+ * Claude Code or a model that has to forget the project can be told what was said. Nothing of a
+ * document is sent before a message. No server is asked and no program started before a message,
+ * the model menu or Check, but for one quiet look: while Claude Code answers, the side bar or its
+ * part of Settings shown has it name its models' versions (look). Quitting waits until Claude
+ * Code's processes and the tools' servers have ended.
  */
 
 import { rmdirSync } from 'node:fs';
@@ -19,9 +22,8 @@ import path from 'node:path';
 
 import { app, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent, type Session } from 'electron';
 
-import { AI_INVOKE, AI_LIMITS, AI_SEND, type AiBackendId, type AiContext, type AiEvent, type AiMessage, type AiState, type AiToolName, type AiToolResult } from '../../shared/ai-api.ts';
+import { AI_INVOKE, AI_LIMITS, AI_SEND, type AiBackendId, type AiContext, type AiEvent, type AiMessage, type AiState } from '../../shared/ai-api.ts';
 import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
-import { AI_TOOLS } from '../../shared/ai-tools.ts';
 import { holdQuit } from '../quit-hold.ts';
 import type { UserSettingsStore } from '../settings.ts';
 import type { WindowManager, WindowRecord } from '../windows.ts';
@@ -33,7 +35,9 @@ import type { KeyStore } from './key-store.ts';
 import { linkToWindow } from './live-mcp.ts';
 import { readOmlx } from './omlx.ts';
 import { createOpenAiBackend } from './openai.ts';
-import { FAILED, STOPPED_BY_USER, Transcript, withContext } from './prompt.ts';
+import { FAILED, STOPPED_BY_USER, Transcript, withContext, withoutProject } from './prompt.ts';
+import { createSideBarTools, shortened, type AnswerTools, type SideBarAssistant } from './side-bar-tools.ts';
+import { serverCommand } from './tool-host.ts';
 
 export interface AiService {
   /** What the model menu, and Settings' Check, show: asks the server, or starts Claude Code. */
@@ -43,24 +47,18 @@ export interface AiService {
    * their versions, once for each program and quietly; nothing with a model server.
    */
   look(): void;
-  /** Stop every answer and end every process of the models. */
+  /** Stop every answer and end every process of the models and of their tools. */
   dispose(): void;
 }
 
-/** A tool call that the window has not answered by then gets an error. */
-export const TOOL_TIMEOUT_MS = 60_000;
 /** The least time between two pieces of an answer's text: at most about 30 events a second. */
 const TEXT_GAP_MS = 33;
-/** The longest quitting waits for Claude Code's processes (its backend kills them after 5 s). */
-const QUIT_MS = 6000;
+/** The longest quitting waits for the processes: Claude Code's are killed after 5 s, a tools' server after 7 s. */
+const QUIT_MS = 9000;
 /** The model server's own session: in memory, without cookies. */
 const PARTITION = 'texforge-ai';
 
-const STOPPED: AiToolResult = { ok: false, text: STOPPED_BY_USER };
-const LATE: AiToolResult = { ok: false, text: 'TeXforge did not answer within 60 seconds, so it is not known whether this was done; read the file before you try again.' };
-const UNREADABLE: AiToolResult = { ok: false, text: 'TeXforge’s answer could not be read, so it is not known whether this was done; read the file before you try again.' };
-/** A window's result of a tool, as the models' backends take it. */
-const answerOf = ({ ok, text }: AiToolResult): AiToolAnswer => ({ ok, content: [{ type: 'text', text }] });
+const refused = (text: string): AiToolAnswer => ({ ok: false, content: [{ type: 'text', text }] });
 
 // ---------------------------------------------------------------- what a window sends
 
@@ -95,18 +93,6 @@ function readMessage(raw: unknown): AiMessage | null {
   if (!isId(turn) || !isId(conversation) || typeof text !== 'string' || (style !== null && style !== 'apa7')) return null;
   const context = readContext(raw['context']);
   return context && { turn, conversation, text, context, style };
-}
-
-/** The window's answer to a tool call; null if it is not one. */
-function readResult(raw: unknown): AiToolResult | null {
-  if (!isObj(raw)) return null;
-  const { ok, text, edit } = raw;
-  if (typeof ok !== 'boolean' || !isText(text, AI_LIMITS.result)) return null;
-  if (edit === undefined) return { ok, text };
-  if (!isObj(edit)) return null;
-  const { file, fromLine, toLine } = edit;
-  if (!isText(file, AI_LIMITS.path) || !isWhole(fromLine, 1) || !isWhole(toLine, fromLine)) return null;
-  return { ok, text, edit: { file, fromLine, toLine } };
 }
 
 // ---------------------------------------------------------------- what a window is sent
@@ -170,20 +156,17 @@ interface Turn {
   conversation: string;
   words: Transcript;
   stop: AbortController;
-  /** The tool calls the model waits for, by ID. */
-  calls: Map<string, (result: AiToolResult) => void>;
+  /** Whether the side bar's own rules hold for its tools (`ai.tools`), and whether it has them. */
+  own: boolean;
+  works: boolean;
+  /** Aborts its tool calls, and the calls under way, by ID. */
+  calls: AbortController;
+  pending: Set<string>;
+  /** Gives up the window's tools' server, once it has one. */
+  done?: () => void;
   out: Outgoing;
   /** Whether the model has said a word or called a tool. */
   answered: boolean;
-}
-
-/** A tool call that a window was sent and has not answered. */
-interface Sent {
-  window: number;
-  turn: string;
-  words: Transcript;
-  /** Gives the model the result; only the first one counts. */
-  answer: (result: AiToolResult) => void;
 }
 
 /** A window's conversation (it has one): its project, who was asked last, and what was said. */
@@ -196,6 +179,9 @@ interface Conversation {
   /** The origin of the server that was asked last; '' if none was. */
   origin: string;
   words: Transcript;
+  /** Its turns, and whether the backend's history holds what the model read of the project. */
+  turns: Set<string>;
+  seen: boolean;
 }
 
 export function registerAi(o: {
@@ -203,8 +189,10 @@ export function registerAi(o: {
   settings: UserSettingsStore;
   keys: KeyStore;
   version: string;
-  /** The Settings window, at its AI Side Bar part (main.ts). */
-  openSettings?: () => void;
+  /** The connection for assistants (main/assistant/server.ts): the projects' permission and the side bar's link. */
+  assistant: SideBarAssistant;
+  /** The Settings window, at its AI Side Bar part, or at AI Assistant (main.ts). */
+  openSettings?: (part?: 'assistant') => void;
   /** Claude Code's models have other names now: for the Settings window, if it is open. */
   modelsChanged?: () => void;
 }): AiService {
@@ -212,8 +200,6 @@ export function registerAi(o: {
   const running = new Map<number, Turn>();
   const told = new Map<number, Conversation>();
   const watched = new WeakSet<WindowRecord>();
-  /** By call ID. */
-  const sent = new Map<string, Sent>();
   let calls = 0;
 
   // ------------------------------------------------ the model server
@@ -297,9 +283,40 @@ export function registerAi(o: {
     return { backend, origin: backend === openai ? nextOrigin() : '', model: ai.backend === 'claude-code' ? ai.claudeModel : ai.model };
   }
 
+  // ------------------------------------------------ the tools and the permission
+
+  // the app's own MCP server, started as texforge-mcp starts it (tool-host.ts)
+  const itself = { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] };
+  const sideBar = createSideBarTools({
+    assistant: o.assistant,
+    windows,
+    command: (root, ticket) => serverCommand({ app: itself, root, ticket, env: process.env }),
+    version: o.version,
+    log: (line) => console.log(`texforge: ${line}`),
+    lost,
+  });
+  // the window's requests of the side bar's connection are marked with the answer that runs
+  o.assistant.sideBarAnswers((record) => {
+    const turn = running.get(record.id);
+    return turn?.works ? { turn: turn.id, own: turn.own } : null;
+  });
+  // an edit the window made for an answer is part of its conversation, also when the answer is over
+  o.assistant.onSideBarEdit((record, turnId, edit) => {
+    const known = told.get(record.id);
+    if (known?.turns.has(turnId)) known.words.edit(edit);
+  });
+
   // ------------------------------------------------ a turn
 
   const live = (turn: Turn): boolean => running.get(turn.window) === turn;
+
+  /** The calls still under way are over: the tools' server is told, and the window, in `why`. */
+  function abandon(turn: Turn, why: string): void {
+    turn.calls.abort();
+    for (const id of turn.pending) turn.out.event({ type: 'tool-result', turn: turn.id, id, result: { ok: false, text: why } });
+    turn.pending.clear();
+    turn.done?.();
+  }
 
   /** Stop the window's answer, if one is running. */
   function stop(window: number): void {
@@ -308,7 +325,7 @@ export function registerAi(o: {
     running.delete(window);
     turn.words.ended(STOPPED_BY_USER);
     turn.stop.abort();
-    for (const answer of [...turn.calls.values()]) answer(STOPPED);
+    abandon(turn, STOPPED_BY_USER);
     turn.out.event({ type: 'end', turn: turn.id, how: 'stopped' });
   }
 
@@ -318,26 +335,72 @@ export function registerAi(o: {
     running.delete(turn.window);
     // marked in the conversation's words: an answer that failed, or ended without a word or a call
     if (event.type === 'error' || !turn.answered) turn.words.ended(FAILED);
-    for (const answer of [...turn.calls.values()]) answer(STOPPED);
+    abandon(turn, FAILED);
     turn.out.event(event);
   }
 
-  /** A tool call of the model: the window carries it out. */
-  function ask(turn: Turn, name: AiToolName, args: Record<string, unknown>): Promise<AiToolResult> {
-    if (!live(turn)) return Promise.resolve(STOPPED);
+  /** The model forgets a conversation in which it read the project: the next message tells it the words alone. */
+  function forgetRead(window: number): void {
+    const known = told.get(window);
+    if (!known?.seen) return;
+    known.seen = false;
+    known.backend.forget(known.id);
+  }
+
+  /** The permission for a window's project is gone: an answer that works in it ends. */
+  function lost(record: WindowRecord): void {
+    // (the window shows another project by now: its conversation goes altogether)
+    if (told.has(record.id) && told.get(record.id)!.root !== record.project?.root) return drop(record.id);
+    if (running.get(record.id)?.works) stop(record.id);
+    forgetRead(record.id);
+  }
+
+  /** A tool call of the model: the tools' server makes it, and the window hears when it begins and ends. */
+  async function call(turn: Turn, tools: AnswerTools | null, name: string, args: Record<string, unknown>): Promise<AiToolAnswer> {
+    if (!live(turn)) return refused(STOPPED_BY_USER);
+    if (!tools) return refused('You have no tools for this project: answer from the user’s words.');
     const id = `call-${++calls}`;
     turn.answered = true;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => answer(LATE), TOOL_TIMEOUT_MS);
-      const answer = (result: AiToolResult): void => {
-        clearTimeout(timer);
-        turn.calls.delete(id);
-        resolve(result);
-      };
-      turn.calls.set(id, answer);
-      sent.set(id, { window: turn.window, turn: turn.id, words: turn.words, answer });
-      turn.words.pause();
-      turn.out.event({ type: 'tool', turn: turn.id, call: { id, name, args } });
+    turn.words.pause();
+    turn.pending.add(id);
+    turn.out.event({ type: 'tool', turn: turn.id, call: { id, name, args: shortened(args) as Record<string, unknown> } });
+    const { model, shown } = await tools.call(name, args, turn.calls.signal);
+    if (!turn.pending.delete(id)) return refused(STOPPED_BY_USER);
+    turn.out.event({ type: 'tool-result', turn: turn.id, id, result: shown });
+    return model;
+  }
+
+  /** The permission, then the tools, then the model. What it returns after Stop is not heard. */
+  async function answer(turn: Turn, record: WindowRecord, known: Conversation, message: AiMessage, to: { backend: AiBackend; model: string; earlier: string }): Promise<'done' | 'limit'> {
+    turn.works = await sideBar.permit(record, turn.stop.signal);
+    if (!live(turn)) return 'done';
+    if (!turn.works) forgetRead(record.id);
+    const tools = turn.works ? await sideBar.forAnswer(record, turn.own, turn.stop.signal) : null;
+    turn.done = tools?.done;
+    if (!live(turn)) {
+      tools?.done();
+      return 'done';
+    }
+    if (tools) known.seen = true;
+    return to.backend.run({
+      conversation: turn.conversation,
+      text: tools ? withContext(message.text, message.context, message.style) : withoutProject(message.text, message.style),
+      style: message.style,
+      earlier: to.earlier,
+      model: to.model,
+      signal: turn.stop.signal,
+      tools: tools?.specs ?? [],
+      tool: (name, args) => call(turn, tools, name, args),
+      onText: (text) => {
+        if (!live(turn)) return;
+        turn.answered ||= /\S/.test(text);
+        turn.words.say(text);
+        turn.out.text(text);
+      },
+      onThinking: () => void (live(turn) && turn.out.thinking()),
+      onNote: (note) => void (live(turn) && turn.out.event({ type: 'note', turn: turn.id, text: note })),
+      // about the account, not the answer: it goes on also after a stop
+      onLimit: (limit) => turn.out.event({ type: 'limit', turn: turn.id, limit }),
     });
   }
 
@@ -350,40 +413,21 @@ export function registerAi(o: {
     }
     const { backend, origin, model } = chosen();
     const conversation = `${record.id}:${message.conversation}`;
-    const { words } = remember(record, conversation, backend, origin);
+    const known = remember(record, conversation, backend, origin);
+    const { words } = known;
+    known.turns.add(message.turn);
     // what was said before this message, for a model that has not heard it
     const earlier = words.block();
     words.user(message.text);
-    const turn: Turn = { window: record.id, id: message.turn, conversation, words, stop: new AbortController(), calls: new Map(), out, answered: false };
+    const turn: Turn = { window: record.id, id: message.turn, conversation, words, stop: new AbortController(), own: settings.get().ai.tools === 'own', works: false, calls: new AbortController(), pending: new Set(), out, answered: false };
     running.set(record.id, turn);
-    void backend
-      .run({
-        conversation,
-        text: withContext(message.text, message.context, message.style),
-        style: message.style,
-        earlier,
-        model,
-        signal: turn.stop.signal,
-        tools: AI_TOOLS,
-        // the backends call only what tools names, and Claude Code only the same five
-        tool: async (name, args) => answerOf(await ask(turn, name as AiToolName, args)),
-        onText: (text) => {
-          if (!live(turn)) return;
-          turn.answered ||= /\S/.test(text);
-          words.say(text);
-          out.text(text);
-        },
-        onThinking: () => void (live(turn) && out.thinking()),
-        // about the account, not the answer: it goes on also after a stop
-        onLimit: (limit) => out.event({ type: 'limit', turn: turn.id, limit }),
-      })
-      .then(
-        (how) => finish(turn, { type: 'end', turn: turn.id, how }),
-        (e: unknown) => {
-          const command = e instanceof AiError ? e.command : undefined;
-          finish(turn, { type: 'error', turn: turn.id, message: e instanceof Error ? e.message : String(e), ...(command ? { command } : {}) });
-        },
-      );
+    void answer(turn, record, known, message, { backend, model, earlier }).then(
+      (how) => finish(turn, { type: 'end', turn: turn.id, how }),
+      (e: unknown) => {
+        const command = e instanceof AiError ? e.command : undefined;
+        finish(turn, { type: 'error', turn: turn.id, message: e instanceof Error ? e.message : String(e), ...(command ? { command } : {}) });
+      },
+    );
   }
 
   // ------------------------------------------------ windows and their conversations
@@ -394,7 +438,6 @@ export function registerAi(o: {
     const had = told.get(window);
     told.delete(window);
     had?.backend.forget(had.id);
-    for (const [id, call] of sent) if (call.window === window) sent.delete(id);
   }
 
   /**
@@ -408,10 +451,11 @@ export function registerAi(o: {
     let known = told.get(record.id);
     if (known?.id !== id) {
       known?.backend.forget(known.id);
-      told.set(record.id, (known = { root: record.project!.root, id, backend, origin, words: new Transcript() }));
+      told.set(record.id, (known = { root: record.project!.root, id, backend, origin, words: new Transcript(), turns: new Set(), seen: false }));
     } else if (known.backend !== backend || (origin && origin !== known.origin)) {
       known.backend.forget(id);
       known.backend = backend;
+      known.seen = false;
     }
     if (origin) known.origin = origin;
     if (!watched.has(record)) {
@@ -470,6 +514,8 @@ export function registerAi(o: {
     if (backend !== 'openai' && backend !== 'claude-code') throw new Error('refused: unknown kind of model');
     return state(backend);
   });
+  handle(AI_INVOKE.access, (record) => sideBar.access(record));
+  handle(AI_INVOKE.allow, (record) => sideBar.allow(record));
   handle(AI_INVOKE.send, (record, raw) => {
     const message = readMessage(raw);
     if (!message) throw new Error('refused: not a message of the AI side bar');
@@ -477,35 +523,27 @@ export function registerAi(o: {
     checkProject(record);
     start(record, message);
   });
-  on(AI_SEND.toolResult, (record, turnId, callId, raw) => {
-    const call = typeof callId === 'string' ? sent.get(callId) : undefined;
-    if (!call || call.window !== record.id || call.turn !== turnId) return;
-    sent.delete(callId as string);
-    const result = readResult(raw) ?? UNREADABLE;
-    // an edit the window made is part of the conversation, also if the answer is over meanwhile
-    if (result.ok && result.edit) call.words.edit(result.edit);
-    call.answer(result);
-  });
   on(AI_SEND.stop, (record, turnId) => {
     if (running.get(record.id)?.id === turnId) stop(record.id);
   });
   on(AI_SEND.forget, (record, conversation) => {
     if (isId(conversation)) forget(record.id, conversation);
   });
-  on(AI_SEND.openSettings, () => o.openSettings?.());
+  on(AI_SEND.openSettings, (_record, part) => o.openSettings?.(part === 'assistant' ? 'assistant' : undefined));
   on(AI_SEND.look, () => look());
 
   // ------------------------------------------------ quitting
 
   function dispose(): void {
     for (const window of new Set([...running.keys(), ...told.keys()])) drop(window);
+    sideBar.dispose();
     claude.dispose();
     openai.dispose();
   }
 
   // no process may be left behind: SIGTERM first, then wait until they have ended
   app.on('will-quit', dispose);
-  holdQuit(app, { busy: () => claude.busy(), idle: () => claude.ended(), maxMs: QUIT_MS });
+  holdQuit(app, { busy: () => claude.busy() || sideBar.busy(), idle: () => Promise.all([claude.ended(), sideBar.ended()]).then(() => undefined), maxMs: QUIT_MS });
   app.on('quit', () => {
     try {
       rmdirSync(workDir); // only if it is empty, as it is left

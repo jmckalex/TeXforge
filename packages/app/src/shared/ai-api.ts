@@ -1,13 +1,15 @@
 /**
- * The AI side bar (docs/27-ai-side-bar.md): what a window and main say to each other. The window
- * has the text, the cursor and the editor, so it runs the tools; main talks to the model.
+ * The AI side bar (docs/27-ai-side-bar.md): what a window and main say to each other. Main talks
+ * to the model and passes its calls to TeXforge's MCP server (main/ai/side-bar-tools.ts), which
+ * reaches the window's text, cursor and editor through the connection for assistants
+ * (shared/assistant-api.ts).
  */
 import type { AiEffort } from './ai-effort.ts';
+import type { SideBarAccess } from './assistant-api.ts';
 
 export type AiBackendId = 'openai' | 'claude-code' | 'claude';
 /** Whose rules the tools of the side bar's AI follow: the side bar's own on top of the original's ('own'), or those of TeXforge's MCP server as other assistants have it ('mcp'). */
 export type AiToolsChoice = 'own' | 'mcp';
-export type AiToolName = 'read_file' | 'list_files' | 'edit_file' | 'insert_at_cursor' | 'problems';
 
 /** Read in the window at the moment a message is sent (renderer/ai/context.ts). */
 export interface AiContext {
@@ -48,12 +50,19 @@ export type AiState =
 
 export interface AiToolCall {
   id: string;
-  name: AiToolName;
+  /** The tool's name, as the tools' server has it. */
+  name: string;
+  /** Its arguments, for the side bar's line only: texts longer than 300 characters are cut. */
   args: Record<string, unknown>;
 }
 
 export interface AiToolResult {
   ok: boolean;
+  /**
+   * Why not, in the model's words, at most 2000 characters; if ok, '' or, for an edit, what became
+   * of it ('applied', 'accepted by the user', 'rejected by the user: nothing was changed', …: the
+   * outcome of renderer/assistant-link.ts).
+   */
   text: string;
   edit?: { file: string; fromLine: number; toLine: number; version?: number };
 }
@@ -71,7 +80,12 @@ export interface AiLimit {
 export type AiEvent =
   | { type: 'text'; turn: string; text: string }
   | { type: 'thinking'; turn: string }
+  /** A call of a tool begins. */
   | { type: 'tool'; turn: string; call: AiToolCall }
+  /** The call `id` is over. */
+  | { type: 'tool-result'; turn: string; id: string; result: AiToolResult }
+  /** A sentence the user should know about this answer. */
+  | { type: 'note'; turn: string; text: string }
   | { type: 'end'; turn: string; how: 'done' | 'stopped' | 'limit' }
   | { type: 'error'; turn: string; message: string; command?: string }
   /**
@@ -89,15 +103,21 @@ export interface AiMessage {
   style: 'apa7' | null;
 }
 
-/** `window.texforge.ai`. Events come as the app event `ai`. */
+/**
+ * `window.texforge.ai`. Events come as the app event `ai`; whether the model may work in the
+ * window's project comes as the app event `ai-access` when it changes.
+ */
 export interface AiApi {
   state(backend: AiBackendId): Promise<AiState>;
   send(message: AiMessage): Promise<void>;
-  toolResult(turn: string, callId: string, result: AiToolResult): void;
   stop(turn: string): void;
   forget(conversation: string): void;
-  /** The Settings window, at its AI Side Bar part. */
-  openSettings(): void;
+  /** Whether the model may work in this window's project now, and if not, why. Asks nobody. */
+  access(): Promise<SideBarAccess>;
+  /** The button in the side bar's line: main asks the project's question, also after a Don't Allow. */
+  allow(): Promise<SideBarAccess>;
+  /** The Settings window, at its AI Side Bar part, or at AI Assistant. */
+  openSettings(part?: 'assistant'): void;
   /**
    * The side bar is shown with Claude Code: main has the program name its models' versions, once
    * for each program and quietly (docs/27 §5). Nothing with a model server.
@@ -115,12 +135,10 @@ export const AI_LIMITS = {
   openFiles: 200,
   /** A file's path, and the engine's name. */
   path: 1024,
-  /** A tool's answer; the longest is a list of 500 files with long paths. */
-  result: 600_000,
 } as const;
 
 /** `ipcRenderer.invoke` channels. */
-export const AI_INVOKE = { state: 'ai:state', send: 'ai:send' } as const;
+export const AI_INVOKE = { state: 'ai:state', send: 'ai:send', access: 'ai:access', allow: 'ai:allow' } as const;
 
 /** `ipcRenderer.send` channels (no reply). */
-export const AI_SEND = { toolResult: 'ai:tool-result', stop: 'ai:stop', forget: 'ai:forget', openSettings: 'ai:open-settings', look: 'ai:look' } as const;
+export const AI_SEND = { stop: 'ai:stop', forget: 'ai:forget', openSettings: 'ai:open-settings', look: 'ai:look' } as const;

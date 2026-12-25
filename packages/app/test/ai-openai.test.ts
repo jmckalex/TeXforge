@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import { AiError, type AiTurn } from '../src/main/ai/backend.ts';
 import { createOpenAiBackend } from '../src/main/ai/openai.ts';
 import { LEFT_OUT, SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
-import { AI_TOOLS } from '../src/shared/ai-tools.ts';
+import { AI_TOOLS } from './fixtures/five-tools.ts';
 import type { AiContext } from '../src/shared/ai-api.ts';
 import type { AiToolAnswer, AiToolContent, AiToolSpec } from '../src/shared/ai-tool-set.ts';
 import { checkSchema } from '../src/mcp/schema.ts';

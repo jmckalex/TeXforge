@@ -134,7 +134,7 @@ describe('the selection', () => {
     const c = readContext({ ...source(`|${long}`), from: 0, to: long.length });
     expect(c.selection!.text.length).toBeLessThanOrEqual(20_000);
     expect(c.selection!.text.startsWith('word word ')).toBe(true);
-    expect(c.selection!.text).toMatch(/\n\[cut: the selection has 50000 characters and only the first 19800 are shown; insert_at_cursor would replace all of it\]$/);
+    expect(c.selection!.text).toMatch(/\n\[cut: the selection has 50000 characters and only the first 19800 are shown; replace_selection would replace all of it\]$/);
     const whole = 'x'.repeat(20_000);
     expect(readContext({ ...source(`|${whole}`), from: 0, to: whole.length }).selection!.text).toBe(whole);
   });

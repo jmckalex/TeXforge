@@ -16,7 +16,7 @@ import { LEFT_OUT, SYSTEM_PROMPT, withContext } from '../src/main/ai/prompt.ts';
 import type { AiContext } from '../src/shared/ai-api.ts';
 import type { AiEffort } from '../src/shared/ai-effort.ts';
 import type { AiToolAnswer, AiToolContent, AiToolSpec } from '../src/shared/ai-tool-set.ts';
-import { AI_TOOLS } from '../src/shared/ai-tools.ts';
+import { AI_TOOLS } from './fixtures/five-tools.ts';
 
 // ------------------------------------------------------------------ the server
 

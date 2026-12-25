@@ -1,22 +1,22 @@
 /**
  * The AI side bar's place in the window (docs/27-ai-side-bar.md): made at its first showing, in the
  * AI panel of the side bars (side-bars.ts, which moves it from place to place and gives it its
- * width); and what it needs of the window (the tools' host, what the model is told, the model in
- * use), made from the few things the shell hands over (shell.ts). A window that never shows it has
- * no bar at all.
+ * width); and what it needs of the window (what the model is told, the model in use, and what its
+ * own rules for editing need, own-edits.ts), made from the few things the shell hands over
+ * (shell.ts). A window that never shows it has no bar at all.
  */
 
 import type { Diagnostic, FileId } from '@texforge/protocol';
 import type { TexEditorPane } from '@texforge/editor';
-import type { EditorState } from '@codemirror/state';
-import type { AiBackendId, AiContext, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { EditorState, TransactionSpec } from '@codemirror/state';
+import type { AiBackendId, AiContext } from '../../shared/ai-api.ts';
 import type { AiFavorite } from '../../shared/ai-favorites.ts';
 import type { AiSettings, FileEntry, FileRead, RendererSettings, TexforgeApi } from '../../shared/api.ts';
 import { panelSeen } from '../../shared/panels.ts';
 import { h } from '../dom.ts';
 import { readContext } from './context.ts';
+import { insertPlace, type OwnHost, type OwnSide } from './own-edits.ts';
 import { AiSideBar, type AiSideBarDeps } from './side-bar.ts';
-import { runTool, type ToolHost } from './tools.ts';
 
 /** What the side bar uses of the editor pane (packages/editor's TexEditorPane has it all). */
 export interface AiEditor {
@@ -28,9 +28,10 @@ export interface AiEditor {
   open(file: FileRead, show?: boolean): void;
   focus(): void;
   held(d: Diagnostic): boolean;
-  lineNow(file: FileId, line: number, version: number | undefined): number;
   applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null;
-  holdPlace(name: string): { file: FileId; from: number; to: number } | null;
+  applyOutside(file: FileId, spec: TransactionSpec, flash?: ReadonlyArray<{ from: number; to: number }>): boolean;
+  outsideState(file: FileId): { version: number; dirty: boolean; lineNow(line: number, version: number): number | null } | null;
+  holdPlace(name: string, end?: boolean): { file: FileId; from: number; to: number } | null;
   heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user'; filled?: { from: number; to: number } } | null;
   busyWith(file: FileId): 'composing' | 'command' | null;
   undoOrRedo(step: 'undo' | 'redo'): boolean;
@@ -66,6 +67,8 @@ export interface AiWindow {
   reveal(file: FileId, line: number, version?: number): void;
   /** Show a file, opening it if it has no tab; the keyboard stays where it is. */
   show(file: FileId): void;
+  /** Take away an edit of the side bar's that waits for the user (assistant-link.ts). */
+  withdraw(): void;
   /** The project's APA 7th switch. */
   apa7(): boolean;
   setApa7(on: boolean): void;
@@ -159,6 +162,12 @@ export class AiDock {
     this.#bar?.projectChanged();
   }
 
+  /** The side bar's part in the requests of its own server (assistant-link.ts); null while there is no bar. */
+  own(): OwnSide | null {
+    const bar = this.#bar;
+    return bar && { host: (turn) => this.#host(bar, turn), reviewing: (turn, file) => bar.reviewing(turn, file) };
+  }
+
   // -------------------------------------------------------------- what the bar asks the window
 
   #deps(): AiSideBarDeps {
@@ -167,6 +176,7 @@ export class AiDock {
     return {
       ai: api.ai,
       onEvent: (fn) => api.on('ai', fn),
+      onAccess: (fn) => api.on('ai-access', fn),
       place: () => {
         const { file, state } = this.#shown();
         if (!state) return { file: null, line: 1, selection: null };
@@ -180,8 +190,12 @@ export class AiDock {
         return { file, line, selection: { fromLine, toLine, words } };
       },
       context: () => this.#context(),
-      hold: (turn) => void editor.holdPlace(turn),
-      run: (call, turn, stopped) => this.#run(call, turn, stopped),
+      // what is selected, which replace_selection replaces, and its end, where insert_at_cursor goes
+      hold: (turn) => {
+        editor.holdPlace(turn);
+        editor.holdPlace(insertPlace(turn), true);
+      },
+      withdraw: () => win.withdraw(),
       // by the version of the text the lines are of: what was typed above since moves them
       reveal: (file, fromLine, _toLine, version) => win.reveal(file, fromLine, version),
       choice: () => {
@@ -201,7 +215,7 @@ export class AiDock {
       apa7: () => win.apa7(),
       setApa7: (on) => win.setApa7(on),
       copy: (text) => void copyText(text),
-      openSettings: () => api.ai.openSettings(),
+      openSettings: (part) => api.ai.openSettings(part),
       focusEditor: () => editor.focus(),
       showFile: (file) => {
         // (not if it was renamed or deleted since it was edited)
@@ -237,14 +251,17 @@ export class AiDock {
     });
   }
 
-  /** A tool call of the model, carried out here; nothing is edited once `stopped`. */
-  #run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult> {
+  /** What the side bar's own rules need of the window, for a request of the answer `turn`. */
+  #host(bar: AiSideBar, turn: string): OwnHost {
     const win = this.#win;
     const { api, editor } = win;
-    const host: ToolHost = {
+    return {
       files: () => win.files(),
+      openFiles: () => editor.tabs(),
+      front: () => editor.active,
       // with the changes not saved yet, for an open file
       text: async (file) => editor.textOf(file) ?? (await api.fs.read(file).then((r) => r.text, () => null)),
+      openText: (file) => editor.textOf(file),
       openQuietly: async (file) => {
         if (editor.tabs().includes(file)) return true;
         try {
@@ -255,19 +272,15 @@ export class AiDock {
         win.opened(file);
         return true;
       },
+      buffer: (file) => editor.outsideState(file),
       editor: {
-        applyEdit: (file, changes, fills) => (stopped() ? null : editor.applyEdit(file, changes, fills)),
+        applyEdit: (file, changes, fills) => editor.applyEdit(file, changes, fills),
         heldPlace: (name) => editor.heldPlace(name),
         busyWith: (file) => editor.busyWith(file),
       },
-      openFiles: () => editor.tabs(),
-      diagnostics: () =>
-        win
-          .problems()
-          .filter((d) => !editor.held(d))
-          .map((d) => (d.file && d.line !== undefined ? { ...d, line: editor.lineNow(d.file, d.line, d.version) } : d)),
-      stopped,
+      // as an edit of an assistant's is marked, and scrolled to where its file is on screen
+      highlight: (file, ranges) => void editor.applyOutside(file, {}, ranges),
+      stopped: () => !bar.runs(turn),
     };
-    return runTool(host, call, turn);
   }
 }

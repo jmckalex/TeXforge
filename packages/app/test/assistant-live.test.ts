@@ -450,9 +450,10 @@ describe('the user’s profile (Windows)', () => {
 /** A main with no windows: the handshake, then the project message (refused: no window). */
 function makeMain(data: string, o: { platform?: NodeJS.Platform; home?: string; userData?: string; authMs?: number; stallMs?: number; record?: unknown; records?: unknown[] } = {}) {
   const logs: string[] = [];
-  let listener: ((s: { assistant: { mcp: boolean; connect: boolean; reviewEdits: boolean } }) => void) | null = null;
+  const listeners: Array<(s: { assistant: { mcp: boolean; connect: boolean; reviewEdits: boolean } }) => void> = [];
   const value = { assistant: { mcp: true, connect: true, reviewEdits: false } };
-  const settings = { get: () => value, onChange: (f: typeof listener) => (listener = f) };
+  const settings = { get: () => value, onChange: (f: (typeof listeners)[number]) => listeners.push(f) };
+  const listener = (s: typeof value): void => listeners.forEach((f) => f(s));
   const sent: Array<{ record: unknown; event: string; payload: Record<string, unknown> }> = [];
   const open = o.records ?? (o.record ? [o.record] : []);
   let changed: () => void = () => undefined;
@@ -473,12 +474,12 @@ function makeMain(data: string, o: { platform?: NodeJS.Platform; home?: string; 
   });
   const turnOff = (): void => {
     value.assistant.connect = false;
-    listener?.(value);
+    listener(value);
   };
   /** MCP support on or off (the window's own setting left as it is). */
   const setMcp = (on: boolean): void => {
     value.assistant.mcp = on;
-    listener?.(value);
+    listener(value);
   };
   return { server, logs, turnOff, setMcp, grants, sent, windows: { open, changed: () => changed() } };
 }
@@ -904,11 +905,15 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     if (answer) for (const w of [a, b]) m.grants.set(w.project!.root, answer, 'Test');
     const told: Array<[unknown, string | undefined]> = [];
     m.server.onDisconnected((record, root) => told.push([record, root]));
+    // the answer that runs in a window, as the side bar says it (service.ts)
+    let running: { turn: string; own: boolean } | null = { turn: 'turn-1', own: true };
+    m.server.sideBarAnswers(() => running);
+    const answering = (now: typeof running): void => void (running = now);
     await m.server.start();
     const connect = (w: Win, more: { ticket?: string; name?: string } = {}) => liveClient(data, w.project!.root, more);
     const ticket = (w: Win): string => m.server.ticketFor(w as never);
     const clients = (w: Win): string[] => m.server.clientsOf(w as never);
-    return { ...m, data, a, b, told, connect, ticket, clients };
+    return { ...m, data, a, b, told, connect, ticket, clients, answering };
   }
 
   it('takes a ticket once, for the window and project it was made for, and calls that connection “AI side bar”', async () => {
@@ -960,7 +965,7 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     m.turnOff();
   });
 
-  it('marks each request of the side bar’s connection with sideBar, and no other’s', async () => {
+  it('marks each request of the side bar’s connection with the answer that runs, and no other’s', async () => {
     const m = await sideBarMain();
     const side = await m.connect(m.a, { ticket: m.ticket(m.a) });
     const other = await m.connect(m.a, { name: 'Claude Code' });
@@ -969,10 +974,61 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     await side.until(() => requests().length === 1);
     other.send(req({ op: 'read' }, 1));
     await side.until(() => requests().length === 2);
+    m.answering({ turn: '둘째', own: false });
     side.send(req({ op: 'insert', text: '둘째 문장' }, 2));
     await side.until(() => requests().length === 3);
-    expect(requests().map((r) => r.sideBar)).toEqual([true, undefined, true]);
+    expect(requests().map((r) => r.sideBar)).toEqual([{ turn: 'turn-1', own: true }, undefined, { turn: '둘째', own: false }]);
     expect('sideBar' in requests()[1]!).toBe(false);
+    m.turnOff();
+  });
+
+  it('refuses what the side bar’s connection asks while no answer runs, and sends the window nothing', async () => {
+    const m = await sideBarMain();
+    const side = await m.connect(m.a, { ticket: m.ticket(m.a) });
+    const other = await m.connect(m.a, { name: 'Claude Code' });
+    fs.writeFileSync(path.join(m.a.project!.root, 'main.tex'), 'x');
+    m.answering(null);
+    side.send(req({ op: 'insert', text: 'after the stop' }, 1));
+    side.send(req({ op: 'open', file: 'main.tex' }, 2));
+    await side.until(() => side.lines.length === 5);
+    expect(side.lines.slice(3)).toEqual([
+      { type: 'answer', id: 1, ok: false, error: 'Stopped by the user.' },
+      { type: 'answer', id: 2, ok: false, error: 'Stopped by the user.' },
+    ]);
+    expect(m.sent.filter((s) => s.event === 'assistant-request' || s.event === 'reveal-file')).toEqual([]);
+    // another assistant is not the side bar
+    other.send(req({ op: 'read' }, 1));
+    await side.until(() => m.sent.some((s) => s.event === 'assistant-request'));
+    m.turnOff();
+  });
+
+  it('tells of each edit the window made for the side bar, also after the answer is over, and of no other’s', async () => {
+    const m = await sideBarMain();
+    const edits: unknown[] = [];
+    m.server.onSideBarEdit((record, turn, edit) => void edits.push([record === (m.a as never), turn, edit]));
+    const side = await m.connect(m.a, { ticket: m.ticket(m.a) });
+    const other = await m.connect(m.a, { name: 'Claude Code' });
+    const requests = () => m.sent.filter((s) => s.event === 'assistant-request').map((s) => s.payload);
+    const answer = (i: number, result: unknown): void => ipc.get('assistant:answer')!({ sender: {}, senderFrame: { url: '' } }, requests()[i]!.nonce, { ok: true, result });
+    const ask = async (client: typeof side, id: number): Promise<void> => {
+      const before = requests().length;
+      client.send(req({ op: 'insert', text: 'x' }, id));
+      await client.until(() => requests().length > before);
+    };
+    await ask(side, 1);
+    m.answering(null); // stopped meanwhile: what the window still does is told all the same
+    answer(0, { file: 'main.tex', outcome: 'applied', version: 2, unsaved: true, lines: [{ from: 3, to: 4 }] });
+    m.answering({ turn: 'turn-2', own: false });
+    await ask(side, 2);
+    answer(1, { file: 'main.tex', outcome: 'rejected by the user: nothing was changed' });
+    await ask(other, 1);
+    answer(2, { file: 'main.tex', outcome: 'applied', version: 3, lines: [{ from: 1, to: 1 }] });
+    await ask(side, 3);
+    answer(3, { file: '장.tex', outcome: 'accepted by the user', version: 9, lines: [{ from: 8, to: 8 }, { from: 2, to: 2 }] });
+    expect(edits).toEqual([
+      [true, 'turn-1', { file: 'main.tex', fromLine: 3, toLine: 4, version: 2 }],
+      [true, 'turn-2', { file: '장.tex', fromLine: 2, toLine: 8, version: 9 }],
+    ]);
     m.turnOff();
   });
 
@@ -1050,7 +1106,7 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     m.turnOff();
   });
 
-  it('says whether the side bar’s AI may work in a window, and why not in one sentence', async () => {
+  it('says whether the side bar’s AI may work in a window, and why not in words for the side bar’s line', async () => {
     const m = await sideBarMain(null);
     let asked = 0;
     seams.texforgePromptSeam = () => {
@@ -1058,33 +1114,82 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
       return 0;
     };
     const access = (w: Win = m.a) => m.server.access(w as never);
-    const no = (why: string, words: RegExp) => {
-      const got = access();
-      expect(got).toMatchObject({ ok: false, why });
-      const said = (got as { words: string }).words;
-      expect(said).toMatch(words);
-      expect(said.endsWith('.'), said).toBe(true);
-      expect(said.indexOf('. '), said).toBe(-1);
-    };
-    no('not-asked', /not asked you/);
+    const no = (why: string, words: string) => expect(access()).toEqual({ ok: false, why, words });
+    no('not-asked', 'With your next message TeXforge asks whether the AI may work in this project.');
     m.grants.set(m.a.project!.root, 'deny', 'x');
-    no('denied', /Don’t Allow.*Project Settings/);
+    no('denied', 'The AI answers without seeing this project, because you chose Don’t Allow.');
     expect(await m.server.consent(m.a as never)).toBe('deny');
     m.grants.set(m.a.project!.root, 'allow', 'x');
     expect(access()).toEqual({ ok: true });
     const none = { project: null, win: m.a.win };
-    expect(m.server.access(none as never)).toMatchObject({ ok: false, why: 'unavailable', words: expect.stringMatching(/no project/) });
+    expect(m.server.access(none as never)).toEqual({ ok: false, why: 'unavailable', words: 'The AI answers without seeing your project: this window has no project open.' });
     m.setMcp(false);
-    no('mcp-off', /MCP support is turned off.*“Let AI assistants use TeXforge’s MCP server”/);
+    no('mcp-off', 'The AI answers without seeing your project, because MCP support is turned off in Settings (AI Assistant).');
     m.setMcp(true);
     m.turnOff();
-    no('connect-off', /“Let an AI assistant connect to the window”/);
+    no('connect-off', 'The AI answers without seeing your project. To let it read and edit, turn on “Let an AI assistant connect to the window” in Settings (AI Assistant).');
     expect(asked).toBe(0);
     // no question while it cannot connect: nothing is kept either
     m.grants.forget(m.a.project!.root);
     expect(await m.server.consent(m.a as never)).toBeNull();
     expect(asked).toBe(0);
     expect(m.grants.answer(m.a.project!.root)).toBeNull();
+  });
+
+  it('asks again for the side bar’s button: a Don’t Allow is taken back and asked anew, and nothing else changes', async () => {
+    const m = await sideBarMain('deny');
+    const asked: string[] = [];
+    let button = 1;
+    seams.texforgePromptSeam = (_purpose, options) => {
+      asked.push(options.message);
+      return button;
+    };
+    const allow = () => m.server.allow(m.a as never);
+    expect(await allow()).toMatchObject({ ok: false, why: 'denied' });
+    expect(asked).toEqual(['Allow the AI side bar to work in “논문”?']);
+    button = 0;
+    expect(await allow()).toEqual({ ok: true });
+    expect(m.grants.answer(m.a.project!.root)).toBe('allow');
+    expect(await allow()).toEqual({ ok: true }); // allowed already: no question
+    expect(asked).toHaveLength(2);
+    // nobody asked yet: the question
+    m.grants.forget(m.a.project!.root);
+    expect(await allow()).toEqual({ ok: true });
+    expect(asked).toHaveLength(3);
+    // while MCP support or the connection is off nothing is asked, and a No stays
+    m.grants.set(m.a.project!.root, 'deny', 'x');
+    m.setMcp(false);
+    expect(await allow()).toMatchObject({ ok: false, why: 'mcp-off' });
+    m.setMcp(true);
+    m.turnOff();
+    expect(await allow()).toMatchObject({ ok: false, why: 'connect-off' });
+    expect(m.grants.answer(m.a.project!.root)).toBe('deny');
+    expect(asked).toHaveLength(3);
+  });
+
+  it('says when the side bar’s access may have changed: a setting, an answer given or withdrawn, the connection', async () => {
+    const m = await sideBarMain(null);
+    let times = 0;
+    m.server.onAccess(() => void times++);
+    const changes = async (what: string, f: () => void): Promise<void> => {
+      const before = times;
+      f();
+      await tick(30);
+      expect(times, what).toBeGreaterThan(before);
+    };
+    await changes('an answer', () => m.grants.set(m.a.project!.root, 'allow', 'x'));
+    await changes('an answer forgotten', () => void m.grants.forget(m.a.project!.root));
+    await changes('MCP support off', () => m.setMcp(false));
+    await changes('MCP support on', () => m.setMcp(true));
+    await changes('the connection off', () => m.turnOff());
+    // also when the connection turns out to be unavailable
+    const long = makeMain(path.join(dir, 'd'.repeat(120)));
+    let told = 0;
+    long.server.onAccess(() => void told++);
+    await long.server.start();
+    expect(long.server.status.state).toBe('unavailable');
+    expect(told).toBeGreaterThan(0);
+    long.server.stop();
   });
 
   it('says that the side bar cannot connect while main cannot listen', async () => {
@@ -1094,7 +1199,7 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     grants.set(w.project!.root, 'allow', 'x');
     await server.start();
     expect(server.status.state).toBe('unavailable');
-    expect(server.access(w as never)).toMatchObject({ ok: false, why: 'unavailable', words: expect.stringMatching(/too long for a socket/) });
+    expect(server.access(w as never)).toMatchObject({ ok: false, why: 'unavailable', words: expect.stringMatching(/^The AI answers without seeing your project: the data folder’s path is too long for a socket.*\.$/) });
     server.stop();
   });
 
@@ -1174,6 +1279,7 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
     const record = { project: { root: proj, name: 'paper' }, win: { isDestroyed: () => false, webContents: { on: () => undefined } } };
     const { server, grants, sent, turnOff } = makeMain(data, { record });
     grants.set(proj, 'allow', 'Test');
+    server.sideBarAnswers(() => ({ turn: 'turn-9', own: true }));
     await server.start();
     const env = { ...process.env, TEXFORGE_USER_DATA: data };
     const host = createToolHost({
@@ -1186,7 +1292,7 @@ describe('the side bar’s own connection (docs/23 §9)', () => {
       reading.catch(() => undefined); // awaited below; not left unhandled if a check before fails
       const requests = () => sent.filter((s) => s.event === 'assistant-request').map((s) => s.payload);
       for (let i = 0; i < 3000 && requests().length === 0; i++) await tick(10);
-      expect(requests()[0]).toMatchObject({ op: 'read', sideBar: true });
+      expect(requests()[0]).toMatchObject({ op: 'read', sideBar: { turn: 'turn-9', own: true } });
       expect(server.clientsOf(record as never)).toEqual(['AI side bar']);
       ipc.get('assistant:answer')!({ sender: {}, senderFrame: { url: '' } }, requests()[0]!.nonce, { ok: false, error: 'the stand-in window says no' });
       const answer = await reading;

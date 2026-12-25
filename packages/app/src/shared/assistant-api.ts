@@ -51,8 +51,17 @@ export const SIDE_BAR_TICKET_ENV = 'TEXFORGE_SIDE_BAR';
 /** What the side bar's connection is called, in the status bar and in the question. */
 export const SIDE_BAR_NAME = 'AI side bar';
 
-/** Whether the side bar's model may work in a window now, and if not, why, for the user (main/assistant/server.ts `access`). */
+/**
+ * Whether the side bar's model may work in a window now, and if not, why, in words for the line in
+ * the side bar (main/assistant/server.ts `access`).
+ */
 export type SideBarAccess = { ok: true } | { ok: false; why: 'mcp-off' | 'connect-off' | 'unavailable' | 'denied' | 'not-asked'; words: string };
+
+/** Of a request of the side bar's: the answer that runs in the window, and whether its own rules hold (`ai.tools` is `own`). */
+export interface SideBarRequest {
+  turn: string;
+  own: boolean;
+}
 
 // ---------------------------------------------------------------- MCP server → main
 
@@ -105,9 +114,24 @@ export type LiveReply =
 // ---------------------------------------------------------------- main ↔ the project window
 
 /** Main → the window: a request to answer with `assistant.answer(nonce, …)`. `review`: the user's "review first"; `sideBar`: the AI side bar's own. */
-export type AssistantRequest = LiveOp & { nonce: string; review: boolean; sideBar?: true };
+export type AssistantRequest = LiveOp & { nonce: string; review: boolean; sideBar?: SideBarRequest };
 
 export type AssistantAnswer = { ok: true; result: unknown } | { ok: false; error: string };
+
+/**
+ * The edit of a window's answer to `edit`, `insert` or `replace-selection`, if it changed
+ * something: its first to its last changed line. The other outcomes (rejected, still waiting, …)
+ * changed nothing.
+ */
+export function editMade(result: unknown): { file: string; fromLine: number; toLine: number; version?: number } | null {
+  if (!isObj(result) || (result['outcome'] !== 'applied' && result['outcome'] !== 'accepted by the user')) return null;
+  const { file, lines, version } = result;
+  if (typeof file !== 'string' || !Array.isArray(lines)) return null;
+  const at = (key: 'from' | 'to'): number[] => lines.map((l: unknown) => (isObj(l) ? l[key] : undefined)).filter((n): n is number => whole(n, 1, Number.MAX_SAFE_INTEGER));
+  const [from, to] = [at('from'), at('to')];
+  if (from.length === 0 || to.length === 0) return null;
+  return { file, fromLine: Math.min(...from), toLine: Math.max(...to), ...(whole(version, 0, Number.MAX_SAFE_INTEGER) ? { version: version as number } : {}) };
+}
 
 /** Main → the window: the assistants connected to it now (none: the indicator goes). */
 export interface AssistantState {

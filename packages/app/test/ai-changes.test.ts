@@ -1,8 +1,8 @@
 /**
- * An edit of the AI side bar's split into its changes (renderer/ai/changes.ts), and through the
- * tools (renderer/ai/tools.ts) on the real editor pane: the cursor, the selection and the held
- * place in words the edit leaves stay with them. As in the editor's ai-edit.test.ts, Node has no
- * document, so the view is stood in for.
+ * An edit of the AI side bar's split into its changes (renderer/ai/changes.ts), and through its own
+ * rules for editing (renderer/ai/own-edits.ts) on the real editor pane: the cursor, the selection
+ * and the held places in words the edit leaves stay with them. As in the editor's ai-edit.test.ts,
+ * Node has no document, so the view is stood in for.
  */
 
 import { undo } from '@codemirror/commands';
@@ -15,7 +15,8 @@ import { aiTintedLines } from '../../editor/src/ai-place.ts';
 import { encodeText, type TextFormat } from '../../editor/src/bytes.ts';
 import { TexEditorPane } from '../../editor/src/pane.ts';
 import { changesOf, type Change } from '../src/renderer/ai/changes.ts';
-import { runTool, type ToolHost } from '../src/renderer/ai/tools.ts';
+import { insertPlace, ownRequest, type OwnHost, type OwnRequest } from '../src/renderer/ai/own-edits.ts';
+import type { LiveOp } from '../src/shared/assistant-api.ts';
 
 vi.mock('@codemirror/view', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@codemirror/view')>();
@@ -83,12 +84,21 @@ function open(text: string) {
   panes.push(pane);
   pane.mount(element());
   pane.open({ path: 'main.tex', text, format: UTF8, stamp: { mtimeMs: 1, size: text.length }, roundTrips: true }, true);
-  const host: ToolHost = {
+  const host: OwnHost = {
     files: () => [{ path: 'main.tex', size: text.length, kind: 'tex' }],
+    openFiles: () => pane.tabs(),
+    front: () => pane.active,
     text: async (file) => pane.textOf(file),
+    openText: (file) => pane.textOf(file),
     openQuietly: async () => true,
+    buffer: (file) => pane.outsideState(file),
     editor: pane,
-    diagnostics: () => [],
+    stopped: () => false,
+  };
+  /** One request of the model's in the answer 'turn': whether it was done, and its words or result. */
+  const ask = async (op: LiveOp): Promise<{ ok: boolean; text: string; result: { outcome?: string; lines?: Array<{ from: number; to: number }>; now_reads?: string } }> => {
+    const a = await ownRequest(host, { ...op, nonce: 'n', review: false, sideBar: { turn: 'turn', own: true } } as OwnRequest, 'turn', () => new Promise(() => {}));
+    return a.ok ? { ok: true, text: '', result: a.result as { outcome: string } } : { ok: false, text: a.error, result: {} };
   };
   const view = () => pane.view!;
   const at = (words: string): number => pane.textOf('main.tex')!.indexOf(words);
@@ -111,8 +121,15 @@ function open(text: string) {
     type: (words: string) => view().dispatch(view().state.replaceSelection(words), { userEvent: 'input.type' }),
     tinted: () => aiTintedLines(view().state),
     undo: () => undo({ state: view().state, dispatch: (tr) => view().dispatch(tr) }),
-    edit: (old_text: string, new_text: string) => runTool(host, { id: '1', name: 'edit_file', args: { path: 'main.tex', old_text, new_text } }, 'turn'),
-    insert: (words: string) => runTool(host, { id: '2', name: 'insert_at_cursor', args: { text: words } }, 'turn'),
+    /** The places held for a message, as the window holds them (dock.ts). */
+    hold: (): void => {
+      pane.holdPlace('turn');
+      pane.holdPlace(insertPlace('turn'), true);
+    },
+    edit: (old: string, fresh: string) => ask({ op: 'edit', file: 'main.tex', version: pane.outsideState('main.tex')!.version, edits: [{ old, new: fresh }] }),
+    insert: (words: string) => ask({ op: 'insert', text: words }),
+    /** The selection held for the message, replaced. */
+    replace: (words: string) => ask({ op: 'replace-selection', text: words, expected: pane.heldPlace('turn')!.selected }),
   };
 }
 
@@ -287,9 +304,9 @@ describe('an edit’s changes', () => {
   });
 });
 
-// ---------------------------------------------------------------- through the tools
+// ---------------------------------------------------------------- through the rules
 
-describe('edit_file in the editor', () => {
+describe('edit_buffer in the editor', () => {
   const TEXT = 'We recruted 120 students. They answered twice. The resuls were stable.\n';
   const OLD = TEXT.trimEnd();
   const NEW = 'We recruited 120 students. They answered twice. The results were stable.';
@@ -298,7 +315,7 @@ describe('edit_file in the editor', () => {
   it('leaves the cursor and the held place where they were: insert_at_cursor then inserts there', async () => {
     const w = open(TEXT);
     w.select(w.at(' The resuls'));
-    w.pane.holdPlace('turn');
+    w.hold();
     expect((await w.edit(OLD, NEW)).ok).toBe(true);
     expect(w.text()).toBe(FIXED);
     expect(w.selection()).toEqual(['twice.', '', ' The r']);
@@ -328,14 +345,14 @@ describe('edit_file in the editor', () => {
   it('refuses insert_at_cursor after its own change took in the held cursor', async () => {
     const w = open('We like teh club a lot.\n');
     w.select('We like te'.length);
-    w.pane.holdPlace('turn');
+    w.hold();
     expect((await w.edit('teh club', 'the club')).ok).toBe(true);
-    expect(await w.insert(' very much')).toEqual({ ok: false, text: 'Your own edit has changed the text at the cursor since, so read those lines again and use edit_file.' });
+    expect(await w.insert(' very much')).toMatchObject({ ok: false, text: 'Your own edit has changed the text at the cursor since, so read those lines again and use edit_buffer.' });
     expect(w.text()).toBe('We like the club a lot.\n');
     // a change beside the cursor, not over it, is no such thing
     const beside = open('We like teh club a lot.\n');
     beside.select('We like '.length);
-    beside.pane.holdPlace('turn');
+    beside.hold();
     await beside.edit('teh club', 'the club');
     expect((await beside.insert('all of ')).ok).toBe(true);
     expect(beside.text()).toBe('We like all of the club a lot.\n');
@@ -344,10 +361,10 @@ describe('edit_file in the editor', () => {
   it('is one undo step that gives back the bytes, tints the lines of each change and names the first to the last', async () => {
     const old = 'One recruted.\nTwo stays.\nThree resuls.\nFour.\n';
     const w = open(old);
-    const result = await w.edit('recruted.\nTwo stays.\nThree resuls', 'recruited.\nTwo stays.\nThree results');
-    expect(result.edit).toMatchObject({ file: 'main.tex', fromLine: 1, toLine: 3 });
+    const { result } = await w.edit('recruted.\nTwo stays.\nThree resuls', 'recruited.\nTwo stays.\nThree results');
+    expect(result.lines).toEqual([{ from: 1, to: 1 }, { from: 3, to: 3 }]);
     expect(w.tinted()).toEqual([1, 3]);
-    expect(result.text).toBe('Edited main.tex; lines 1 to 3 now read:\n     1| One recruited.\n     2| Two stays.\n     3| Three results.');
+    expect(result.now_reads).toBe('     1| One recruited.\n      …\n     3| Three results.');
     w.undo();
     expect(w.text()).toBe(old);
     expect(w.session()).toBe(old);
@@ -394,12 +411,12 @@ describe('edit_file in the editor', () => {
     }
   });
 
-  it('so insert_at_cursor, which rewrites that selected sentence then, leaves the added one', async () => {
+  it('so replace_selection, which rewrites that selected sentence then, leaves the added one', async () => {
     const w = open('We measured trust. Loyalty rose.\n');
     w.select(0, 'We measured trust.'.length);
-    w.pane.holdPlace('turn');
+    w.hold();
     await w.edit('We measured trust. Loyalty rose.', 'We measured loyalty. It was high. Loyalty rose.');
-    expect((await w.insert('We measured commitment.')).ok).toBe(true);
+    expect((await w.replace('We measured commitment.')).ok).toBe(true);
     expect(w.text()).toBe('We measured commitment. It was high. Loyalty rose.\n');
   });
 
@@ -464,14 +481,14 @@ describe('edit_file in the editor', () => {
   it('keeps the held place before a word that the edit gives a beginning', async () => {
     const w = open('We like trust a lot.\n');
     w.select('We like '.length);
-    w.pane.holdPlace('turn');
+    w.hold();
     await w.edit('trust a', 'distrust a');
     expect((await w.insert('the ')).ok).toBe(true);
     expect(w.text()).toBe('We like the distrust a lot.\n');
     // what insert_at_cursor itself puts there is still followed by its next text
     const two = open('의 신뢰\n');
     two.select('의 '.length);
-    two.pane.holdPlace('turn');
+    two.hold();
     await two.insert('조직');
     await two.insert('에 대한 ');
     expect(two.text()).toBe('의 조직에 대한 신뢰\n');
@@ -531,18 +548,18 @@ describe('edit_file in the editor', () => {
     for (const [was, now, stays] of [...BESIDE, ...WRAPPED, ...HARDER]) expect(await after(was, now, stays), `${was} → ${now}`).toEqual(kept(now, stays));
   });
 
-  it('and insert_at_cursor replaces what the user selected, not what the edit just added', async () => {
+  it('and replace_selection replaces what the user selected, not what the edit just added', async () => {
     const sentence = open('We measured trust. It was high.\n');
     sentence.select(0, 'We measured trust.'.length);
-    sentence.pane.holdPlace('turn');
+    sentence.hold();
     expect((await sentence.edit('We measured trust. It was high.', 'We recruited 120 students. We measured trust. It was high.')).ok).toBe(true);
-    expect((await sentence.insert('We then measured their trust.')).ok).toBe(true);
+    expect((await sentence.replace('We then measured their trust.')).ok).toBe(true);
     expect(sentence.text()).toBe('We recruited 120 students. We then measured their trust. It was high.\n');
     const cited = open('As shown \\cite{b}.\n');
     cited.select(cited.at('\\cite{b}'), cited.at('\\cite{b}') + '\\cite{b}'.length);
-    cited.pane.holdPlace('turn');
+    cited.hold();
     expect((await cited.edit('shown \\cite{b}', 'shown \\cite{a} \\cite{b}')).ok).toBe(true);
-    expect((await cited.insert('\\citep{b}')).ok).toBe(true);
+    expect((await cited.replace('\\citep{b}')).ok).toBe(true);
     expect(cited.text()).toBe('As shown \\cite{a} \\citep{b}.\n');
   });
 
@@ -564,7 +581,7 @@ describe('edit_file in the editor', () => {
   it('leaves the held place behind the paragraph it stands behind when a paragraph is added there', async () => {
     const w = open('The survey.\n\nResults.\n');
     w.select('The survey.'.length);
-    w.pane.holdPlace('turn');
+    w.hold();
     expect((await w.edit('The survey.\n\nResults.', 'The survey.\n\nWhat comes next.\n\nResults.')).ok).toBe(true);
     expect((await w.insert(' It was short.')).ok).toBe(true);
     expect(w.text()).toBe('The survey. It was short.\n\nWhat comes next.\n\nResults.\n');
@@ -581,7 +598,7 @@ describe('edit_file in the editor', () => {
 
 // Samples whose truth is known by how they are made, never taken from the comparison: every word,
 // command and sentence is a piece of its own, with a number. They are changed (words, commands
-// and sentences added, taken away, written anew; two sentences exchanged) and edit_file makes
+// and sentences added, taken away, written anew; two sentences exchanged) and edit_buffer makes
 // the change, with the user's cursor before and behind each piece that stays, and a selection of it.
 
 /** A fixed sequence of numbers below `n` (Park and Miller). */
@@ -834,7 +851,7 @@ interface Miss {
   at: [number, number];
 }
 
-describe('the measure: samples changed by edit_file', () => {
+describe('the measure: samples changed by edit_buffer', () => {
   it('gives the new text, one Undo the old one, and keeps every place in what stays', async () => {
     const random = numbers(20261223);
     const wrong: string[] = [];
@@ -846,7 +863,7 @@ describe('the measure: samples changed by edit_file', () => {
       if (!made) continue;
       edits++;
       const { was, now, oldText, newText, stay, anew, twins, shared, readings } = made;
-      // what edit_file changes
+      // what edit_buffer changes
       const at = was.indexOf(oldText);
       const changes = changesOf(at, oldText, newText, was.slice(Math.max(0, at - 2), at), was.slice(at + oldText.length, at + oldText.length + 3));
       /** Whether one that begins like `sentence` kept its opening in its place. */
@@ -915,19 +932,19 @@ describe('the measure: samples changed by edit_file', () => {
   }, 300_000);
 });
 
-describe('insert_at_cursor after the hard wrap has broken the selected lines anew', () => {
+describe('replace_selection after the hard wrap has broken the selected lines anew', () => {
   it('replaces what stands there now', async () => {
     const w = open('We asked the students twice about it.\n');
     w.pane.setProjectWrap({ mode: 'fill', column: 30 });
     const selected = 'the students twice';
     w.select(w.at(selected), w.at(selected) + selected.length);
-    w.pane.holdPlace('turn');
+    w.hold();
     // the user types earlier in the paragraph while the model works
     w.select(2);
     w.type(' then');
     const held = w.pane.heldPlace('turn')!;
     expect(w.text().slice(held.from, held.to)).toBe('the students\ntwice');
-    expect(await w.insert('the pupils once')).toMatchObject({ ok: true });
+    expect(await w.replace('the pupils once')).toMatchObject({ ok: true });
     expect(w.text()).toBe('We then asked the pupils once about it.\n');
   });
 });

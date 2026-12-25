@@ -1,32 +1,36 @@
 /**
  * The AI side bar, on the right of the window (docs/27-ai-side-bar.md): the model's button and its
  * menu, with the favorite models on top and a star on every model, New Conversation, the
- * conversation, the APA 7th switch and the input. What it shows and what a key does are decided in
- * conversation.ts; here it is drawn, and clicks and keys are passed on. What a model writes is
- * untrusted: it goes into text nodes only (markdown.ts reads it, and makes no HTML and no links).
+ * conversation, the line about access, the APA 7th switch and the input. What it shows and what a
+ * key does are decided in conversation.ts; here it is drawn, and clicks and keys are passed on.
+ * What a model writes is untrusted: it goes into text nodes only (markdown.ts reads it, and makes
+ * no HTML and no links).
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiModel, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiContext, AiEvent, AiModel } from '../../shared/ai-api.ts';
 import type { AiEffort } from '../../shared/ai-effort.ts';
 import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
+import type { SideBarAccess } from '../../shared/assistant-api.ts';
 import { append, clear, h } from '../dom.ts';
 import { Popover } from '../popover.ts';
 import { icon } from '../toolbar-icons.ts';
-import { atEnd, BACKENDS, Conversation, effortButton, effortRows, emptyText, endNote, favoriteRows, favoritesOf, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toggleRow, toolLine, type Choice, type Exchange, type FavoriteRow, type MenuGroup, type ToolPart } from './conversation.ts';
+import { accessLine, atEnd, BACKENDS, Conversation, effortButton, effortRows, emptyText, endNote, favoriteRows, favoritesOf, hasModel, keyAction, limitChanges, limitText, lineRange, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toggleRow, toolLine, type AccessLine, type Choice, type Exchange, type FavoriteRow, type MenuGroup, type ToolPart } from './conversation.ts';
 import { parseMarkdown, type Block, type Inline, type ListItem } from './markdown.ts';
 import './ai.css';
 
 export interface AiSideBarDeps {
   ai: AiApi;
   onEvent(fn: (e: AiEvent) => void): () => void;
+  /** Whether the model may work in this window's project, as main says whenever that changes. */
+  onAccess(fn: (access: SideBarAccess) => void): () => void;
   /** Where the cursor is, for the line above the input. Cheap. */
   place(): { file: string | null; line: number; selection: { fromLine: number; toLine: number; words: number } | null };
   /** Everything the model is told, read at the moment a message is sent. */
   context(): AiContext;
-  /** Remember the cursor's place for this turn: insert_at_cursor goes there. Called just before a message is sent. */
+  /** Remember the selection, or the cursor, for this turn, for the model's edits there. Called just before a message is sent. */
   hold(turn: string): void;
-  /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
-  run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
+  /** Take away an edit of the side bar's that waits for the user: at Stop, and with a new conversation. */
+  withdraw(): void;
   reveal(file: string, fromLine: number, toLine: number, version?: number): void;
   /** The model in use, its name for the user, the effort, and where the text goes ('On this Mac', a host name, 'Anthropic, through Claude Code'). An empty model with the backend openai: none chosen yet. */
   choice(): Choice & { where: string };
@@ -43,7 +47,7 @@ export interface AiSideBarDeps {
   apa7(): boolean;
   setApa7(on: boolean): void;
   copy(text: string): void;
-  openSettings(): void;
+  openSettings(part?: 'assistant'): void;
   focusEditor(): void;
   /** Show a file of the project, the keyboard staying where it is; nothing if there is no such file any more. */
   showFile(file: string): void;
@@ -217,6 +221,13 @@ export class AiSideBar {
   /** The line above the input about a limit of the plan; hidden without one. */
   readonly #limit = h('div', { class: 'ai-limit', 'data-testid': 'ai-limit' });
   #limitTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The line above the input while the model may not work in the project; hidden while it may. */
+  readonly #accessLine = h('div', { class: 'ai-access', 'data-testid': 'ai-access' });
+  /** Whether it may, as main says; null until main has said. */
+  #access: SideBarAccess | null = null;
+  /** The line as it is drawn, and what was last announced of it. */
+  #accessDrawn = 'null';
+  #accessSaid: HTMLElement | null = null;
   /** What was last announced about an answer. */
   #said: HTMLElement | null = null;
   readonly #drawn = new Map<Exchange, Drawn>();
@@ -224,6 +235,7 @@ export class AiSideBar {
   readonly #changed = new Set<Exchange>();
   readonly #resized: ResizeObserver;
   readonly #unsubscribe: () => void;
+  readonly #unsubscribeAccess: () => void;
   #frame = 0;
   /** The conversation is at its end, and stays there as it grows. */
   #follow = true;
@@ -280,11 +292,18 @@ export class AiSideBar {
     this.#input = h('textarea', { class: 'ai-input', rows: 1, 'aria-label': 'Message', placeholder: 'Ask or say what to change', 'data-testid': 'ai-input', oninput: () => this.#drawSend() });
     this.#send = button({ class: 'ai-button ai-send', 'data-testid': 'ai-send', onclick: (e) => this.#sendOrStop(e as MouseEvent) });
     this.#limit.hidden = true;
-    const foot = h('div', { class: 'ai-foot' }, h('div', { class: 'ai-foot-row' }, this.#place, this.#apa7), this.#limit, h('div', { class: 'ai-compose' }, this.#input, this.#send));
+    this.#accessLine.hidden = true;
+    const foot = h('div', { class: 'ai-foot' }, h('div', { class: 'ai-foot-row' }, this.#place, this.#apa7), this.#accessLine, this.#limit, h('div', { class: 'ai-compose' }, this.#input, this.#send));
 
     this.element = h('aside', { class: 'ai-side-bar', 'aria-label': 'AI side bar', 'data-testid': 'ai-side-bar' }, head, this.#transcript, foot, this.#announcer, this.#popover.element);
     this.element.addEventListener('keydown', (e) => this.#key(e));
     this.#unsubscribe = deps.onEvent((event) => this.#conversation.receive(event));
+    this.#unsubscribeAccess = deps.onAccess((access) => this.#setAccess(access));
+    // (an event that came first is the newer)
+    void deps.ai.access().then(
+      (access) => void (this.#access ?? this.#setAccess(access)),
+      () => {},
+    );
     // the input grows, or the window or the side bar changes: the end stays in view
     this.#resized = new ResizeObserver(() => {
       this.#size = sizeOf(this.#transcript);
@@ -324,7 +343,7 @@ export class AiSideBar {
     this.#where.textContent = choice.where;
     this.#whereLine.hidden = !choice.where;
     this.#apa7.setAttribute('aria-checked', String(this.#deps.apa7()));
-    this.#emptyText.textContent = emptyText(hasModel(choice));
+    this.#emptyText.textContent = emptyText(hasModel(choice), this.#access);
     this.#emptySettings.hidden = hasModel(choice);
     this.#drawFavorites();
     for (const backend of BACKENDS) this.#drawGroup(backend);
@@ -334,6 +353,16 @@ export class AiSideBar {
   projectChanged(): void {
     this.#popover.close(false);
     this.#conversation.reset();
+  }
+
+  /** Whether the answer `turn` runs: once it does not, nothing is edited for it. */
+  runs(turn: string): boolean {
+    return this.#conversation.runs(turn);
+  }
+
+  /** An edit of the answer `turn` waits in `file` for the user to accept or reject, or no longer does (null). */
+  reviewing(turn: string, file: string | null): void {
+    this.#conversation.reviewing(turn, file);
   }
 
   focusInput(): void {
@@ -347,6 +376,7 @@ export class AiSideBar {
 
   dispose(): void {
     this.#unsubscribe();
+    this.#unsubscribeAccess();
     clearTimeout(this.#limitTimer);
     this.#popover.close(false);
     this.#conversation.dispose();
@@ -660,6 +690,39 @@ export class AiSideBar {
     this.settingsChanged();
   }
 
+  // -------------------------------------------------------------- the line about access
+
+  /** Whether the model may work in the project: the line above the input, and the empty conversation's words. */
+  #setAccess(access: SideBarAccess): void {
+    this.#access = access;
+    this.#emptyText.textContent = emptyText(hasModel(this.#deps.choice()), access);
+    const line = accessLine(access);
+    const drawn = JSON.stringify(line);
+    if (drawn === this.#accessDrawn) return;
+    this.#accessDrawn = drawn;
+    // its button may have the keyboard, and goes
+    const held = this.#accessLine.contains(document.activeElement);
+    clear(this.#accessLine);
+    this.#accessSaid?.remove();
+    this.#accessSaid = null;
+    this.#accessLine.hidden = line === null;
+    if (line) {
+      append(this.#accessLine, line.words, line.button && ' ', line.button && this.#accessButton(line.button));
+      // said once, as it comes
+      append(this.#announcer, (this.#accessSaid = h('p', {}, line.words)));
+    }
+    if (held) this.#input.focus();
+  }
+
+  /** Open Settings, or have main ask the project's question. */
+  #accessButton({ label, does }: NonNullable<AccessLine['button']>): HTMLElement {
+    const run = (): void => {
+      if (does === 'settings') this.#deps.openSettings('assistant');
+      else void this.#deps.ai.allow().then((access) => this.#setAccess(access), () => {});
+    };
+    return button({ class: 'ai-button ai-small', 'data-testid': 'ai-access-button', onclick: run }, label);
+  }
+
   // -------------------------------------------------------------- the conversation
 
   /** Text arrives in many small pieces: it is drawn once a frame. */
@@ -751,12 +814,15 @@ export class AiSideBar {
     exchange.parts.forEach((part, i) => {
       let piece = drawn.pieces[i];
       if (!piece) {
-        const element = h('div', part.kind === 'text' ? { class: 'ai-text' } : { class: 'ai-tool', 'data-testid': 'ai-tool' });
+        const element =
+          part.kind === 'text' ? h('div', { class: 'ai-text' }) : part.kind === 'note' ? h('p', { class: 'ai-note', 'data-testid': 'ai-note' }) : h('div', { class: 'ai-tool', 'data-testid': 'ai-tool' });
         piece = { element, key: '', blocks: [] };
         drawn.pieces.push(piece);
         drawn.parts.append(element);
       }
       if (part.kind === 'text') this.#drawText(piece, part.text);
+      // a note does not change
+      else if (part.kind === 'note') piece.element.textContent = part.text;
       else this.#drawTool(piece, part);
     });
     this.#drawThinking(drawn, exchange);
@@ -829,7 +895,7 @@ export class AiSideBar {
   }
 
   #drawTool(piece: Piece, part: ToolPart): void {
-    const line = toolLine(part.call, part.result);
+    const line = toolLine(part.call, part.result, part.review);
     const key = JSON.stringify(line);
     if (piece.key === key) return;
     piece.key = key;

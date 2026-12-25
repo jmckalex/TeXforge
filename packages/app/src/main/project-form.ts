@@ -284,7 +284,7 @@ function permissionNotes(input: ProjectFormInput): NonNullable<FormSection['note
               : a.mcp === false
                 ? 'Assistants cannot use TeXforge: MCP support is off in your settings.'
                 : 'Assistants cannot connect to windows: your setting is off.',
-      help: helpPieces('An assistant that uses TeXforge’s MCP server may connect to the window only if your setting lets it ([[TeXforge → Settings…]], AI Assistant) and you answer Allow to TeXforge’s question for this project. Forget the Answer withdraws the answer: an assistant connected now is disconnected, and TeXforge asks again next time ([An assistant in the window](#ai-assistant-window)).'),
+      help: helpPieces('An assistant that uses TeXforge’s MCP server may connect to the window only if your setting lets it ([[TeXforge → Settings…]], AI Assistant) and you answer Allow to TeXforge’s question for this project. Forget the Answer withdraws the answer: an assistant connected now is disconnected, and TeXforge asks again next time ([An assistant in the window](#ai-assistant-window)). The AI side bar works by the same setting and the same answer.'),
       ...(a.answer !== null ? { action: FORGET_ASSISTANT } : {}),
     });
   }

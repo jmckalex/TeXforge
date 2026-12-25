@@ -3,14 +3,16 @@
  * OpenAI-compatible server and the stand-in for Claude Code (fixtures/fake-claude.mjs), which
  * starts what TeXforge names for its tools as the real program does (nc on a Mac, else TeXforge
  * with --connect). Nothing leaves this Mac, the real program is never started, and HOME is a folder
- * of the run's own.
+ * of the run's own. The tools are those of TeXforge's MCP server, which main starts for the window:
+ * here the connection is on and the project is allowed (settings and launch below); what happens
+ * without that is in ai-tools.e2e.ts.
  *
  *   before a message or the model menu no request goes out and no program runs; the menu command
- *   opens the bar; a message carries the editor's state, the system prompt and the five tools, and
- *   the APA 7th block only with the switch on; an edit changes the source, is typeset and undone in
- *   one step; insert_at_cursor goes where the cursor was; Stop closes the connection and nothing
- *   is edited after it; the same edit through the stand-in program and the link; closing the
- *   window leaves no process, socket or folder; the width, the bar and the switch are kept.
+ *   opens the bar; a message carries the editor's state, the system prompt and the server's tools,
+ *   and the APA 7th block only with the switch on; an edit changes the source, is typeset and
+ *   undone in one step; insert_at_cursor goes where the cursor was; Stop closes the connection and
+ *   nothing is edited after it; the same edit through the stand-in program and the link; closing
+ *   the window leaves no process, socket or folder; the width, the bar and the switch are kept.
  *
  *   npm run e2e:ai -w @texforge/app          (builds first)
  *
@@ -24,6 +26,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import http, { type IncomingHttpHeaders, type ServerResponse } from 'node:http';
@@ -42,7 +45,8 @@ const PICTURES = process.env.TEXFORGE_AI_PICTURES ?? '';
 /** TEXFORGE_AI_PICTURES_THEMES: theme files to take the pictures in instead, separated like PATH. */
 const THEMES = (process.env.TEXFORGE_AI_PICTURES_THEMES ?? '').split(path.delimiter).filter(Boolean);
 const FAKE = fileURLToPath(new URL('../fixtures/fake-claude.mjs', import.meta.url));
-const TOOL_NAMES = ['read_file', 'list_files', 'edit_file', 'insert_at_cursor', 'problems'];
+/** The tools of TeXforge's MCP server, in its order. */
+const TOOL_NAMES = ['project_info', 'list_files', 'read_file', 'typeset', 'diagnostics', 'page_image', 'source_to_page', 'page_to_source', 'outline', 'labels', 'citations', 'render_snippet', 'package_docs', 'list_tabs', 'open_in_app', 'editor_state', 'read_buffer', 'edit_buffer', 'insert_at_cursor', 'replace_selection'];
 
 const MAIN = `\\documentclass{article}
 \\begin{document}
@@ -87,6 +91,9 @@ const calls = (name: string, args: object, words = ''): Reply => (res) => {
   res.write(chunk({}, 'tool_calls'));
   res.end('data: [DONE]\n\n');
 };
+
+/** A call that replaces `old` once in `file`. */
+const edit = (file: string, old: string, fresh: string, words = ''): Reply => calls('edit_buffer', { file, version: 0, edits: [{ old, new: fresh }] }, words);
 
 class ModelServer {
   url = '';
@@ -178,22 +185,26 @@ after(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-/** The settings the app starts with: the test's server, and the stand-in as Claude Code. */
+/** The settings the app starts with: the test's server, the stand-in as Claude Code, and assistants may connect to the window. */
 const settings = (more: { ai?: Record<string, unknown>; ui?: Record<string, unknown> } = {}): Record<string, unknown> => ({
   editor: { autosave: 'off', spellcheck: false, wrap: { mode: 'off', column: 80 } },
   ui: { theme: 'light', ...more.ui },
   ai: { backend: 'openai', omlx: false, address: server.url, model: '', claudeModel: '', claudePath: path.join(bin, 'claude'), ...more.ai },
+  assistant: { connect: true },
 });
 
-/** The app with PATH and HOME of the run's own, so that no other program and none of the user's files are found. */
-function launch(userData: string, start?: Record<string, unknown>, env: Record<string, string> = {}, args: string[] = []): Promise<App> {
-  return App.launch({
+/** The app with PATH and HOME of the run's own, so that no other program and none of the user's files are found; the project's question is answered with Allow. */
+async function launch(userData: string, start?: Record<string, unknown>, env: Record<string, string> = {}, args: string[] = []): Promise<App> {
+  const app = await App.launch({
     userData,
     ...(start ? { settings: start } : {}),
     warmFormats: true,
-    args,
+    // (a key typed in Settings is kept without the Mac's keychain)
+    args: ['--use-mock-keychain', ...args],
     env: { PATH: [bin, '/usr/bin', '/bin'].join(path.delimiter), HOME: home, FAKE_CLAUDE_LOG: claudeLog, FAKE_CLAUDE_MCP: 'spawn', ...env },
   });
+  await app.answer('assistant', 0);
+  return app;
 }
 
 /** What the stand-in noted: a line for each start, message, signal and tool answer. */
@@ -272,6 +283,15 @@ async function undo(a: App): Promise<void> {
 async function undoAll(a: App): Promise<void> {
   for (let i = 0; i < 8 && (await text(a)) !== MAIN; i++) await undo(a);
   assert.equal(await text(a), MAIN);
+}
+
+/** The processes of the tools' servers for the project `dir`: TeXforge itself, run as its MCP server. */
+function toolServers(dir: string): number[] {
+  try {
+    return execFileSync('pgrep', ['-f', '--', `--project ${dir}`], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
 }
 
 /** Rename a file in the file list: `name` is typed over the part before the extension. */
@@ -359,6 +379,9 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await sleep(500);
     assert.deepEqual(server.requests, []);
     assert.equal(existsSync(claudeLog), false);
+    // nobody has been asked about the project, and no server of the tools runs
+    assert.deepEqual(await app.prompts(), []);
+    assert.deepEqual(toolServers(proj), []);
   });
 
   test('the model menu asks the server and Claude Code, and the model chosen is kept', async () => {
@@ -402,13 +425,15 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     }
   });
 
-  test('a message carries the editor’s state, the system prompt and the five tools; APA 7th only when on', async () => {
+  test('a message carries the editor’s state, the system prompt and the server’s tools; APA 7th only when on', async () => {
     const app = a!;
     await select(app, 4, 'all members');
     await waitUntil('the selection above the input', async () => (await app.page.getByTestId('ai-place').textContent()) === 'main.tex, line 4, 2 words selected');
     server.replies.push(says('It reads well.'));
     await say(app, 'Is this clear?');
     await answered(app, 'It reads well.');
+    // the project’s question, before the first message, once
+    assert.deepEqual((await app.prompts()).map((p) => [p.purpose, p.message]), [['assistant', 'Allow the AI side bar to work in “proj”?']]);
     const first = server.chats.at(-1)!;
     assert.equal(first.headers['authorization'], undefined, 'no key was saved');
     assert.equal(first.headers['cookie'], undefined);
@@ -442,14 +467,16 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const bytes = await readFile(main);
     await app.page.getByTestId('ai-new').click();
     const before = (await phase(app)).epoch;
-    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' }, 'Fixing it. '), says('I corrected the typo.'));
+    server.replies.push(edit('main.tex', 'teh club', 'the club', 'Fixing it. '), says('I corrected the typo.'));
     await say(app, 'Fix the typo.');
     await answered(app, 'I corrected the typo.');
     assert.equal(await text(app), MAIN.replace('teh', 'the'));
     assert.equal((await app.page.getByTestId('ai-tool').textContent())!, 'Edited main.tex, line 4Show');
     const told = server.chats.at(-1)!.body.messages.find((m: any) => m.role === 'tool');
-    assert.equal(told.tool_call_id, 'call_edit_file');
-    assert.match(told.content, /^Edited main\.tex; line 4 now reads:\n/);
+    assert.equal(told.tool_call_id, 'call_edit_buffer');
+    const result = JSON.parse(told.content) as Record<string, unknown>;
+    assert.deepEqual([result['file'], result['outcome'], result['unsaved'], result['lines']], ['main.tex', 'applied', true, [{ from: 4, to: 4 }]], told.content);
+    assert.match(String(result['now_reads']), /\b4\| The survey was sent to all members of the club\./);
     await settledAfter(app, before);
     await saved(app, main, MAIN.replace('teh', 'the'));
 
@@ -463,7 +490,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const app = a!;
     const bytes = await readFile(main);
     await app.page.getByTestId('ai-new').click();
-    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' }), says('Fixed.'));
+    server.replies.push(edit('main.tex', 'teh club', 'the club'), says('Fixed.'));
     await say(app, 'Fix the typo.');
     await answered(app, 'Fixed.');
     const fixed = MAIN.replace('teh', 'the');
@@ -487,7 +514,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await waitUntil('undone again', async () => (await text(app)) === MAIN);
 
     // an edit in a file that is not on screen: the first press shows it, the next undoes it
-    server.replies.push(calls('edit_file', { path: 'notes.tex', old_text: 'teh', new_text: 'the' }), says('Fixed there too.'));
+    server.replies.push(edit('notes.tex', 'teh', 'the'), says('Fixed there too.'));
     await say(app, 'And in the notes.');
     await answered(app, 'Fixed there too.');
     assert.equal(await probe(app.page, (ed) => ed.file()), 'main.tex');
@@ -504,7 +531,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
   test('⌘Z in the side bar does nothing when the file of the last edit has been renamed', async () => {
     const app = a!;
     await app.page.getByTestId('ai-new').click();
-    server.replies.push(calls('edit_file', { path: 'notes.tex', old_text: 'teh', new_text: 'the' }), says('Fixed.'));
+    server.replies.push(edit('notes.tex', 'teh', 'the'), says('Fixed.'));
     await say(app, 'Fix the notes.');
     await answered(app, 'Fixed.');
     // something of the user's own in the file on screen, which the press must leave alone
@@ -539,7 +566,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await say(app, 'Fix the typo.');
     const again = app.page.getByTestId('ai-retry');
     await again.waitFor({ timeout: 60_000 });
-    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' }), says('Fixed now.'));
+    server.replies.push(edit('main.tex', 'teh club', 'the club'), says('Fixed now.'));
     // the button has the keyboard, as after Tab: a click with the mouse takes it away with it
     await again.focus();
     await again.click();
@@ -629,7 +656,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await app.page.getByTestId('editor-text').locator('.cm-line').filter({ hasText: 'Most of them answered' }).click({ clickCount: 3 });
     // the line with its line break, which the model's text does not end with
     assert.equal(await probe(app.page, (ed) => ed.text().slice(ed.selection().anchor, ed.selection().head)), 'Most of them answered within a week.\n');
-    server.replies.push(calls('insert_at_cursor', { text: 'Most answered within a week.' }), says('Tightened.'));
+    server.replies.push(calls('replace_selection', { text: 'Most answered within a week.' }), says('Tightened.'));
     await say(app, 'Tighten this.');
     await answered(app, 'Tightened.');
     const tight = MAIN.replace('Most of them answered within a week.', 'Most answered within a week.');
@@ -661,7 +688,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const two = await paragraph(cited);
     await app.page.getByTestId('ai-new').click();
     await select(app, 10, '\\cite{two}');
-    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: cited, new_text: cited.replace('\\cite{one} ', '') }), says('Removed.'));
+    server.replies.push(edit('main.tex', cited, cited.replace('\\cite{one} ', '')), says('Removed.'));
     await say(app, 'Take the first citation away.');
     await answered(app, 'Removed.');
     assert.equal(await content(), two.replace('\\cite{one} ', ''));
@@ -676,7 +703,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const three = await paragraph(`${first} ${second}`);
     await app.page.getByTestId('ai-new').click();
     await probe(app.page, (ed) => ed.select(ed.text().indexOf('re then checked')));
-    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: `${first} ${second}`, new_text: second }), says('Taken out.'));
+    server.replies.push(edit('main.tex', `${first} ${second}`, second), says('Taken out.'));
     await say(app, 'Take the first sentence away.');
     await answered(app, 'Taken out.');
     assert.equal(await content(), three.replace(`${first} `, ''));
@@ -689,7 +716,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
   test('Show goes to the changed line after typing above it, and a Copy button is named as it reads', async () => {
     const app = a!;
     await app.page.getByTestId('ai-new').click();
-    server.replies.push(calls('edit_file', { path: 'main.tex', old_text: 'by hand', new_text: 'twice, by hand' }), says('Changed. A line for you:\n\n```latex\n\\newpage\n```\n'));
+    server.replies.push(edit('main.tex', 'by hand', 'twice, by hand'), says('Changed. A line for you:\n\n```latex\n\\newpage\n```\n'));
     await say(app, 'Say that we counted twice.');
     await answered(app, 'newpage');
     await probe(app.page, (ed) => ed.select(ed.pos(3, 1)));
@@ -729,7 +756,9 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
       await answered(app, 'I may not read it.');
       const told = server.chats.at(-1)!.body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content as string);
       assert.equal(told[0], 'linked.txt is a link to a file outside the project or to a hidden one, so the side bar does not read it; tell the user.');
-      assert.match(told[1]!, /^linked\.txt \(a link the side bar does not follow\)$/m);
+      // the server’s list leaves out a link that leads out of the project
+      const listed = (JSON.parse(told[1]!) as { files: Array<{ path: string }> }).files.map((f) => f.path);
+      assert.ok(listed.includes('main.tex') && !listed.includes('linked.txt'), told[1]);
       assert.ok(!server.chats.some((c) => JSON.stringify(c.body).includes('the-words-of-a-secret')));
     } finally {
       await rm(linked);
@@ -776,7 +805,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     server.replies.push(
       async (res, asked) => {
         await gate;
-        await calls('insert_at_cursor', { text: 'every member' })(res, asked);
+        await calls('replace_selection', { text: 'every member' })(res, asked);
       },
       says('Done.'),
     );
@@ -805,7 +834,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
       server.replies.push(
         async (res, asked) => {
           await gate;
-          await calls('edit_file', { path: 'main.tex', old_text: 'teh club', new_text: 'the club' })(res, asked);
+          await edit('main.tex', 'teh club', 'the club')(res, asked);
         },
         says(words),
       );
@@ -903,11 +932,14 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await waitUntil('Stopped', async () => (await app.page.getByTestId('ai-end').last().textContent()) === 'Stopped.');
     assert.equal(await send(app).textContent(), 'Send');
     const tools = await app.page.getByTestId('ai-tool').count();
-    // a call main had already sent when Stop was pressed arrives now
+    // a call main had already sent when Stop was pressed arrives now: the line that shows it, and the
+    // request to the window that would carry it out
     const late = await app.app.evaluate(({ BrowserWindow }) => {
       const events = (globalThis as unknown as { __aiEvents: Array<{ type: string; turn: string }> }).__aiEvents;
       const turn = events.find((e) => e.type === 'end')!.turn;
-      BrowserWindow.getAllWindows()[0]!.webContents.send('app:event', 'ai', { type: 'tool', turn, call: { id: 'call-late', name: 'edit_file', args: { path: 'main.tex', old_text: 'teh club', new_text: 'the club' } } });
+      const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+      contents.send('app:event', 'ai', { type: 'tool', turn, call: { id: 'call-late', name: 'edit_buffer', args: { file: 'main.tex' } } });
+      contents.send('app:event', 'assistant-request', { nonce: 'call-late', review: false, op: 'edit', file: 'main.tex', version: 0, edits: [{ old: 'teh club', new: 'the club' }], sideBar: { turn, own: true } });
       return turn;
     });
     assert.ok(late);
@@ -943,10 +975,11 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await app.page.getByTestId('ai-new').click();
     const chats = server.chats.length;
     await say(app, 'Fix the typo !edit');
-    await answered(app, 'Done: Edited main.tex');
+    await answered(app, 'Done: {');
     assert.equal(await text(app), MAIN.replace('teh', 'the'));
     assert.equal(await app.page.getByTestId('ai-tool').textContent(), 'Edited main.tex, line 4Show');
     assert.equal(server.chats.length, chats, 'the server is not asked');
+    assert.ok(toolServers(proj).length > 0, 'the server of the tools runs');
 
     const log = await noted();
     const run = log.find((e) => (e['args'] as string[] | undefined)?.includes('--system-prompt'))!;
@@ -1020,6 +1053,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
       assert.equal(existsSync(path.dirname(used)), false, `${path.dirname(used)} is left`);
     }
     await waitUntil('no helper of the app left', () => strays(userData).length === 0, 10_000);
+    await waitUntil('no server of the tools left', () => toolServers(proj).length === 0, 10_000);
     const left = (await readdir(os.tmpdir())).filter((n) => /^texforge-(ai|claude|mcp-app)\b/.test(n) && !tempBefore.has(n) && n !== path.basename(tmp));
     assert.deepEqual(left, []);
   });
@@ -2251,7 +2285,7 @@ describe('pictures of the AI side bar', { skip: PICTURES === '' || THEMES.length
     };
     const fixIt = async (): Promise<void> => {
       await select(a, 27, 'a well-maed book');
-      await asked('Fix the typo here, and list anything else you would change.', [calls('edit_file', { path: 'main.tex', old_text: TYPO[1], new_text: TYPO[0] }, 'Let me fix it. '), says(FIXED)], 'Section~');
+      await asked('Fix the typo here, and list anything else you would change.', [edit('main.tex', TYPO[1], TYPO[0], 'Let me fix it. '), says(FIXED)], 'Section~');
     };
     const undoEdit = async (): Promise<void> => {
       await undo(a);
@@ -2501,8 +2535,8 @@ describe('pictures of the AI side bar in colour themes', { skip: PICTURES === ''
       // an edit made, one refused, and an answer with a list, a table and code
       await select(a, 27, 'a well-maed book');
       server.replies.push(
-        calls('edit_file', { path: 'main.tex', old_text: TYPO[1], new_text: TYPO[0] }, 'Let me fix it. '),
-        calls('edit_file', { path: 'main.tex', old_text: 'words that are not in the file', new_text: 'x' }),
+        edit('main.tex', TYPO[1], TYPO[0], 'Let me fix it. '),
+        edit('main.tex', 'words that are not in the file', 'x'),
         says(GALLERY_ANSWER),
       );
       await say(a, 'Fix the typo, and show the two ways to cite in a short table.');

@@ -4,7 +4,7 @@ An AI assistant that edits your files, such as Claude Code or Claude Desktop, ca
 
 By itself, the assistant changes your files with its own tools; TeXforge typesets what is on disk and reports back, and nothing in TeXforge’s window changes unless the assistant asks it to show a file. If you let it, the assistant can also **work in the project’s open window**: read what you see there, unsaved text included, and edit it as you watch, each edit one step of Undo ([An assistant in the window](#ai-assistant-window)).
 
-This is about programs outside TeXforge. For asking and editing inside TeXforge’s own window, see [The AI side bar](#ai-side-bar).
+This is about programs outside TeXforge. For asking and editing inside TeXforge’s own window, see [The AI side bar](#ai-side-bar). The side bar’s AI works through the same server and the same connection, so what this page says about turning them on and off, about the question for each project and about reviewing edits holds for it too.
 
 ## Setting it up {#ai-assistant-setup}
 
@@ -75,9 +75,11 @@ With your permission, the assistant connects to TeXforge’s open window for the
 
 **Asking once per project.** The first time an assistant connects to a project’s window, TeXforge asks whether to allow it, naming the assistant and saying what it could do. The answer is kept for the project, Allow or Don’t Allow. **Disconnect**, in the window, withdraws it (below). So does [[Project → Project Settings…]], *Programs and Files*, *AI assistant*, **Forget the Answer**: an assistant connected now is disconnected, and TeXforge asks again next time.
 
+The AI side bar’s AI is asked about in the same way, before your first message in the project, and the one answer counts for both: after **Allow** neither is asked about again, and after **Don’t Allow** the side bar’s AI answers from your words alone, without seeing the project.
+
 ![The status bar while an assistant is connected: its name, and Disconnect.](assistant)
 
-**While it is connected**, the status bar says so, with the assistant’s name. **Disconnect** lets it go at once, and forgets the project’s Allow: the assistant works on the files on disk from then on, and the next time an assistant, any assistant, connects to this project, TeXforge asks again. An assistant that simply stops (you quit it, or it ends its session) does not lose the Allow.
+**While it is connected**, the status bar says so, with the assistant’s name (the side bar’s AI is *AI side bar*). **Disconnect** lets it go at once, and forgets the project’s Allow: the assistant works on the files on disk from then on, and the next time an assistant, any assistant, connects to this project, TeXforge asks again. An assistant that simply stops (you quit it, or it ends its session) does not lose the Allow. Disconnect also stops an answer of the side bar that is running.
 
 **What it can do there:**
 
@@ -88,7 +90,7 @@ With your permission, the assistant connects to TeXforge’s open window for the
 
 An edit is made only where the text is still as the assistant read it. If you have changed that place since, the edit is refused and the assistant must read again; your typing is never overwritten.
 
-**Review first.** With **Review an assistant’s edits first** on (Settings, *AI Assistant*), an edit is shown in the editor as a suggestion, the text it takes away struck through and the text it brings in green, with **Accept** and **Reject**. Nothing changes until you accept. In a project you have allowed to run programs ([Programs](#programs)), every edit is shown this way, whatever the setting, since the window typesets the tabs with the project’s own permissions.
+**Review first.** With **Review an assistant’s edits first** on (Settings, *AI Assistant*), an edit is shown in the editor as a suggestion, the text it takes away struck through and the text it brings in green, with **Accept** and **Reject**. Nothing changes until you accept. In a project you have allowed to run programs ([Programs](#programs)), every edit is shown this way, whatever the setting, since the window typesets the tabs with the project’s own permissions. The same holds for the edits of the AI side bar.
 
 **What it cannot do there:** save, close, rename, delete or create a file, or change a setting or a permission. Its edits are in the tab, unsaved, like your own typing: you save them (or your autosave setting does, as it would for your typing), or undo them.
 
@@ -108,8 +110,10 @@ An edit is made only where the text is still as the assistant read it. If you ha
 
 To keep every assistant outside TeXforge from using it, turn off [[TeXforge → Settings…]], *AI Assistant*, **Let AI assistants use TeXforge’s MCP server** (it is on until you turn it off). The server then opens no project and offers the assistant no tools, only a note that MCP support is off; a server already running refuses every tool from then on; and TeXforge stops listening for assistants, so one connected to a window is disconnected, whatever **Let an AI assistant connect to the window** says. The assistant’s own set-up is left as it is (`claude mcp remove texforge` takes the server out of Claude Code altogether). After turning the setting on again, restart the server in the assistant (in Claude Code, `/mcp`, then reconnect texforge), or restart the assistant.
 
+The switch turns the AI side bar’s tools off too: its AI still answers, from your words alone, and sees and edits nothing of the project until you turn it on again.
+
 ## Privacy {#ai-assistant-privacy}
 
-The MCP server sends nothing anywhere: it talks only to the assistant that started it, through that program’s standard input and output, and to TeXforge’s window through the private connection described above; neither listens on a network port. But what the server answers goes to the assistant, and so to the company that runs the assistant’s model: file text, pages as pictures, the errors and the log. Use it on projects whose contents you are content to share with that company.
+The MCP server sends nothing anywhere: it talks only to the assistant that started it, through that program’s standard input and output, and to TeXforge’s window through the private connection described above; neither listens on a network port. But what the server answers goes to the assistant, and so to the company that runs the assistant’s model: file text, pages as pictures, the errors and the log. Use it on projects whose contents you are content to share with that company. For the AI side bar, TeXforge starts the server itself and passes its answers to the model chosen in the side bar ([What is sent, and where](#ai-bar-privacy)).
 
 The server shares TeXforge’s data folder with the app (the formats and font caches TeXforge makes once), and reads your settings, your permissions for the project and the window’s list of tabs. It changes none of them. The answer you give for a project is kept by TeXforge, beside your settings, not in the project.

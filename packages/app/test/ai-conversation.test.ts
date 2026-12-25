@@ -6,8 +6,9 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { atEnd, Conversation, effortButton, effortRows, emptyText, hasModel, keyAction, limitChanges, limitText, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Choice, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
-import type { AiBackendId, AiContext, AiLimit, AiMessage, AiState, AiToolCall, AiToolName, AiToolResult } from '../src/shared/ai-api.ts';
+import { accessLine, atEnd, Conversation, effortButton, effortRows, emptyText, hasModel, keyAction, limitChanges, limitText, menuGroup, modelButton, ModelMenu, placeText, thinkingSeconds, toolLine, type Choice, type ConversationDeps, type Exchange, type KeyPress } from '../src/renderer/ai/conversation.ts';
+import type { AiBackendId, AiContext, AiLimit, AiMessage, AiState, AiToolResult } from '../src/shared/ai-api.ts';
+import type { SideBarAccess } from '../src/shared/assistant-api.ts';
 import { AI_EFFORTS, effortInForce } from '../src/shared/ai-effort.ts';
 
 const CONTEXT: AiContext = { file: 'main.tex', line: 3, column: 1, selection: null, around: '', section: null, openFiles: ['main.tex'], mainFile: 'main.tex', engine: 'pdflatex', errors: 0 };
@@ -15,18 +16,9 @@ const CONTEXT: AiContext = { file: 'main.tex', line: 3, column: 1, selection: nu
 /** Lets the promises that are resolved be heard. */
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
-interface Run {
-  call: AiToolCall;
-  turn: string;
-  done(result: AiToolResult): void;
-  fail(error: Error): void;
-}
-
 function setup() {
   const log: string[] = [];
   const sent: AiMessage[] = [];
-  const results: Array<[string, string, AiToolResult]> = [];
-  const runs: Run[] = [];
   const announced: string[] = [];
   const choice = { backend: 'openai' as AiBackendId, model: 'qwen', label: 'qwen', where: 'On this Mac' };
   const style = { apa7: false };
@@ -38,9 +30,10 @@ function setup() {
       sent.push(message);
       return Promise.resolve();
     }),
-    toolResult: vi.fn((turn: string, callId: string, result: AiToolResult) => void results.push([turn, callId, result])),
     stop: vi.fn((turn: string) => void log.push(`stop ${turn}`)),
     forget: vi.fn((conversation: string) => void log.push(`forget ${conversation}`)),
+    access: vi.fn<() => Promise<SideBarAccess>>(),
+    allow: vi.fn<() => Promise<SideBarAccess>>(),
     openSettings: vi.fn(),
     look: vi.fn(),
   };
@@ -48,7 +41,7 @@ function setup() {
     ai,
     context: vi.fn(() => CONTEXT),
     hold: vi.fn((turn: string) => void log.push(`hold ${turn}`)),
-    run: vi.fn((call: AiToolCall, turn: string, _stopped: () => boolean) => new Promise<AiToolResult>((done, fail) => runs.push({ call, turn, done, fail }))),
+    withdraw: vi.fn(() => void log.push('withdraw')),
     choice: () => choice,
     apa7: () => style.apa7,
     newId: () => `id-${++ids}`,
@@ -63,8 +56,6 @@ function setup() {
     view,
     log,
     sent,
-    results,
-    runs,
     announced,
     choice,
     style,
@@ -72,17 +63,19 @@ function setup() {
     last: (): Exchange => conversation.exchanges.at(-1)!,
     say: (text: string, of = turn()) => conversation.receive({ type: 'text', turn: of, text }),
     think: (of = turn()) => conversation.receive({ type: 'thinking', turn: of }),
-    call: (id: string, name: AiToolName, args: Record<string, unknown> = {}, of = turn()) => conversation.receive({ type: 'tool', turn: of, call: { id, name, args } }),
+    call: (id: string, name: string, args: Record<string, unknown> = {}, of = turn()) => conversation.receive({ type: 'tool', turn: of, call: { id, name, args } }),
+    result: (id: string, result: AiToolResult, of = turn()) => conversation.receive({ type: 'tool-result', turn: of, id, result }),
+    note: (text: string, of = turn()) => conversation.receive({ type: 'note', turn: of, text }),
     end: (how: 'done' | 'stopped' | 'limit' = 'done', of = turn()) => conversation.receive({ type: 'end', turn: of, how }),
     error: (message: string, command?: string, of = turn()) => conversation.receive({ type: 'error', turn: of, message, ...(command ? { command } : {}) }),
   };
 }
 
-/** An answer: its text, and in their places its tool calls as their lines. */
-const shape = (x: Exchange): string[] => x.parts.map((p) => (p.kind === 'text' ? p.text : `[${toolLine(p.call, p.result).text}]`));
+/** An answer: its text, and in their places its notes and its tool calls as their lines. */
+const shape = (x: Exchange): string[] => x.parts.map((p) => (p.kind === 'text' ? p.text : p.kind === 'note' ? `(${p.text})` : `[${toolLine(p.call, p.result, p.review).text}]`));
 
-const edit = (fromLine: number, toLine = fromLine): AiToolResult => ({ ok: true, text: 'Done.', edit: { file: 'main.tex', fromLine, toLine } });
-const STOPPED = { ok: false, text: 'Stopped by the user.' };
+const edit = (fromLine: number, toLine = fromLine): AiToolResult => ({ ok: true, text: 'applied', edit: { file: 'main.tex', fromLine, toLine } });
+const read: AiToolResult = { ok: true, text: '' };
 
 describe('sending a message', () => {
   it('holds the cursor’s place and sends the words with the context and the style', () => {
@@ -212,118 +205,102 @@ describe('an answer', () => {
 });
 
 describe('tool calls', () => {
-  it('runs a call, gives main the result, and keeps the text around it apart', async () => {
+  it('are shown as main tells of them, the text around each kept apart', () => {
     const t = setup();
     t.conversation.send('one');
     t.say('I look.');
-    t.call('c1', 'read_file', { path: 'main.tex' });
-    expect(t.runs).toHaveLength(1);
-    expect(t.runs[0]).toMatchObject({ call: { id: 'c1', name: 'read_file', args: { path: 'main.tex' } }, turn: 'id-2' });
+    t.call('c1', 'read_buffer', { file: 'main.tex' });
     expect(t.last().thinking).toBe(true);
     expect(shape(t.last())).toEqual(['I look.', '[Reading main.tex…]']);
-    t.runs[0]!.done({ ok: true, text: '1  x' });
-    await settle();
-    expect(t.results).toEqual([['id-2', 'c1', { ok: true, text: '1  x' }]]);
+    t.view.changed.mockClear();
+    t.result('c1', read);
+    expect(t.view.changed).toHaveBeenCalledWith(t.last());
     t.say('Found it.');
     expect(shape(t.last())).toEqual(['I look.', '[Read main.tex]', 'Found it.']);
   });
 
-  it('shows two edits of one answer, each in its place', async () => {
+  it('shows two edits of one answer, each in its place, and each result at its call', () => {
     const t = setup();
     t.conversation.send('one');
-    t.call('c1', 'edit_file', { path: 'main.tex', old_text: 'a', new_text: 'b' });
-    t.runs[0]!.done(edit(241, 243));
-    await settle();
+    t.call('c1', 'edit_buffer', { file: 'main.tex' });
+    t.result('c1', edit(241, 243));
     t.say('And the next.');
     t.call('c2', 'insert_at_cursor', { text: 'c' });
-    t.runs[1]!.done(edit(250));
-    await settle();
+    t.call('c3', 'typeset');
+    t.result('c3', read);
+    t.result('c2', edit(250));
+    // of a call it does not know, nothing
+    t.result('c9', edit(1));
     t.end();
-    expect(shape(t.last())).toEqual(['[Edited main.tex, lines 241 to 243]', 'And the next.', '[Edited main.tex, line 250]']);
-    expect(t.results.map(([, id, r]) => [id, r.ok])).toEqual([['c1', true], ['c2', true]]);
-    expect(t.announced).toEqual(['Edited main.tex, lines 241 to 243.\nAnd the next.\nEdited main.tex, line 250.']);
+    expect(shape(t.last())).toEqual(['[Edited main.tex, lines 241 to 243]', 'And the next.', '[Edited main.tex, line 250]', '[Typeset the document]']);
+    expect(t.announced).toEqual(['Edited main.tex, lines 241 to 243.\nAnd the next.\nEdited main.tex, line 250.\nTypeset the document.']);
   });
 
-  it('gives a tool that fails its message as the result', async () => {
+  it('that are still running when the answer ends are shown as stopped or failed; a result that comes then is told', () => {
     const t = setup();
     t.conversation.send('one');
-    t.call('c1', 'edit_file', { path: 'a.sty' });
-    t.runs[0]!.fail(new Error('a.sty is read-only.'));
-    t.deps.run.mockImplementationOnce(() => {
-      throw new Error('No editor.');
-    });
-    t.call('c2', 'list_files');
-    await settle();
-    expect(t.results).toEqual([
-      ['id-2', 'c1', { ok: false, text: 'a.sty is read-only.' }],
-      ['id-2', 'c2', { ok: false, text: 'No editor.' }],
-    ]);
-    expect(shape(t.last())).toEqual(['[An edit was refused]', '[Could not look at the project’s files]']);
-  });
-});
-
-describe('stopping', () => {
-  it('tells main and takes no more from the turn', () => {
-    const t = setup();
-    t.conversation.send('one');
-    t.say('Half');
+    t.call('c1', 'edit_buffer', { file: 'main.tex' });
+    t.call('c2', 'page_image', { page: 3 });
     t.conversation.stop();
-    expect(t.log).toContain('stop id-2');
-    expect(t.last().outcome).toEqual({ how: 'stopped' });
-    expect(t.last().thinking).toBe(false);
-    expect(t.conversation.running).toBe(false);
-    t.say(' and more');
-    t.think();
-    t.end('done');
-    t.error('late');
-    expect(shape(t.last())).toEqual(['Half']);
-    expect(t.last().outcome).toEqual({ how: 'stopped' });
-    expect(t.announced).toEqual(['Half\nStopped.']);
-    t.conversation.stop();
-    expect(t.ai.stop).toHaveBeenCalledTimes(1);
-  });
-
-  it('answers a call that comes after it without carrying it out', () => {
-    const t = setup();
-    t.conversation.send('one');
-    t.conversation.stop();
-    t.call('c1', 'edit_file', { path: 'main.tex' });
-    expect(t.deps.run).not.toHaveBeenCalled();
-    expect(t.results).toEqual([['id-2', 'c1', STOPPED]]);
-    expect(t.last().parts).toEqual([]);
-  });
-
-  it('still records a call that was running', async () => {
-    const t = setup();
-    t.conversation.send('one');
-    t.call('c1', 'edit_file', { path: 'main.tex' });
-    t.conversation.stop();
+    expect(shape(t.last())).toEqual(['[Editing main.tex: stopped]', '[Looking at page 3: stopped]']);
+    expect(t.announced).toEqual(['Editing main.tex: stopped.\nLooking at page 3: stopped.\nStopped.']);
+    // the edit was made just before: main says so then
     t.view.changed.mockClear();
-    t.runs[0]!.done(edit(3));
-    await settle();
-    expect(shape(t.last())).toEqual(['[Edited main.tex, line 3]']);
+    t.result('c1', edit(3));
+    expect(shape(t.last())).toEqual(['[Edited main.tex, line 3]', '[Looking at page 3: stopped]']);
     expect(t.view.changed).toHaveBeenCalledWith(t.last());
-    expect(t.results).toEqual([['id-2', 'c1', edit(3)]]);
-    expect(t.announced).toHaveLength(1);
+
+    t.conversation.send('two');
+    t.call('c3', 'read_file', { path: 'a.tex' });
+    t.error('The server is gone.');
+    expect(shape(t.last())).toEqual(['[Could not read a.tex]']);
+    const part = t.last().parts[0]!;
+    expect(part.kind === 'tool' && toolLine(part.call, part.result).title).toBe('The answer ended before this was done.');
   });
 
-  it('tells a call that is running that it was stopped, or that the conversation is new', () => {
+  it('show each note once, as a line of its own, also in what is announced', () => {
     const t = setup();
     t.conversation.send('one');
-    t.call('c1', 'edit_file', { path: 'main.tex' });
-    const first = t.deps.run.mock.calls[0]![2];
-    expect(first()).toBe(false);
-    t.conversation.stop();
-    expect(first()).toBe(true);
+    t.note('This model cannot read pictures, so it was not shown the page.');
+    t.say('I cannot see it.');
+    t.note('This model cannot read pictures, so it was not shown the page.');
+    t.note('Another thing.');
+    t.note('');
+    t.end();
+    expect(shape(t.last())).toEqual(['(This model cannot read pictures, so it was not shown the page.)', 'I cannot see it.', '(Another thing.)']);
+    expect(t.announced).toEqual(['This model cannot read pictures, so it was not shown the page.\nI cannot see it.\nAnother thing.']);
+    // the next answer's note is its own
     t.conversation.send('two');
-    t.call('c2', 'edit_file', { path: 'main.tex' });
-    const second = t.deps.run.mock.calls[1]![2];
-    expect([first(), second()]).toEqual([true, false]);
-    t.conversation.reset();
-    expect(second()).toBe(true);
+    t.note('Another thing.');
+    expect(shape(t.last())).toEqual(['(Another thing.)']);
   });
 
-  it('changes nothing with the events of an old turn, and answers its calls', () => {
+  it('says that an edit waits while its review is up, and what became of it', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.call('c1', 'read_buffer', { file: 'main.tex' });
+    t.result('c1', read);
+    // a call that edits nothing does not wait
+    t.conversation.reviewing(t.turn(), 'main.tex');
+    expect(shape(t.last())).toEqual(['[Read main.tex]']);
+    t.call('c2', 'insert_at_cursor', { text: 'x' });
+    t.view.changed.mockClear();
+    t.conversation.reviewing(t.turn(), 'sections/method.tex');
+    expect(shape(t.last())[1]).toBe('[Waiting for you to accept or reject an edit in sections/method.tex]');
+    expect(t.view.changed).toHaveBeenCalledWith(t.last());
+    t.conversation.reviewing(t.turn(), null);
+    expect(shape(t.last())[1]).toBe('[Inserting at the cursor…]');
+    t.conversation.reviewing(t.turn(), 'sections/method.tex');
+    t.conversation.reviewing(t.turn(), null);
+    t.result('c2', { ok: true, text: 'rejected by the user: nothing was changed' });
+    expect(shape(t.last())[1]).toBe('[You rejected an edit in sections/method.tex]');
+    // another turn's review is not this one's
+    t.call('c3', 'edit_buffer', { file: 'main.tex' });
+    t.conversation.reviewing('other', 'main.tex');
+    expect(shape(t.last())[2]).toBe('[Editing main.tex…]');
+  });
+
+  it('are not shown for a turn that does not run', () => {
     const t = setup();
     t.conversation.send('one');
     const first = t.turn();
@@ -332,13 +309,53 @@ describe('stopping', () => {
     t.say('x', first);
     t.think(first);
     t.call('c9', 'read_file', { path: 'main.tex' }, first);
+    t.note('late', first);
     t.end('done', first);
     t.error('late', undefined, first);
     expect(t.conversation.exchanges[0]!.parts).toEqual([]);
     expect(t.last().parts).toEqual([]);
     expect(t.conversation.running).toBe(true);
-    expect(t.deps.run).not.toHaveBeenCalled();
-    expect(t.results).toEqual([[first, 'c9', STOPPED]]);
+  });
+});
+
+describe('stopping', () => {
+  it('tells main, takes its suggestion away and takes no more from the turn', () => {
+    const t = setup();
+    t.conversation.send('one');
+    t.say('Half');
+    t.conversation.stop();
+    expect(t.log.slice(-2)).toEqual(['withdraw', 'stop id-2']);
+    expect(t.last().outcome).toEqual({ how: 'stopped' });
+    expect(t.last().thinking).toBe(false);
+    expect(t.conversation.running).toBe(false);
+    t.say(' and more');
+    t.think();
+    t.call('c1', 'edit_buffer', { file: 'main.tex' });
+    t.note('late');
+    t.end('done');
+    t.error('late');
+    expect(shape(t.last())).toEqual(['Half']);
+    expect(t.last().outcome).toEqual({ how: 'stopped' });
+    expect(t.announced).toEqual(['Half\nStopped.']);
+    t.conversation.stop();
+    expect(t.ai.stop).toHaveBeenCalledTimes(1);
+    expect(t.deps.withdraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('is known to the window, which edits nothing for a turn that runs no more', () => {
+    const t = setup();
+    expect(t.conversation.runs('id-2')).toBe(false);
+    t.conversation.send('one');
+    expect([t.conversation.runs('id-2'), t.conversation.runs('id-1')]).toEqual([true, false]);
+    t.conversation.stop();
+    expect(t.conversation.runs('id-2')).toBe(false);
+    t.conversation.send('two');
+    expect([t.conversation.runs('id-2'), t.conversation.runs('id-3')]).toEqual([false, true]);
+    t.conversation.reset();
+    expect(t.conversation.runs('id-3')).toBe(false);
+    t.conversation.send('three');
+    t.end();
+    expect(t.conversation.runs(t.turn())).toBe(false);
   });
 });
 
@@ -396,39 +413,33 @@ describe('an error', () => {
 });
 
 describe('a new conversation', () => {
-  it('stops the running answer, forgets the old one and starts with a new ID', async () => {
+  it('stops the running answer, takes its suggestion away, forgets the old one and starts with a new ID', () => {
     const t = setup();
     t.conversation.send('one');
-    t.call('c1', 'edit_file', { path: 'main.tex' });
+    t.call('c1', 'edit_buffer', { file: 'main.tex' });
     t.conversation.reset();
-    expect(t.log.slice(-2)).toEqual(['stop id-2', 'forget id-1']);
+    expect(t.log.slice(-3)).toEqual(['withdraw', 'stop id-2', 'forget id-1']);
     expect(t.conversation.exchanges).toEqual([]);
     expect(t.conversation.running).toBe(false);
     expect(t.view.cleared).toHaveBeenCalledTimes(1);
     expect(t.announced).toEqual([]);
-    // the old turn: nothing more of it, but main does not wait for its calls
+    // the old turn: nothing more of it
     t.say('late', 'id-2');
-    t.call('c2', 'edit_file', {}, 'id-2');
     t.view.changed.mockClear();
-    t.runs[0]!.done(edit(3));
-    await settle();
+    t.result('c1', edit(3), 'id-2');
     expect(t.view.changed).not.toHaveBeenCalled();
-    expect(t.results).toEqual([
-      ['id-2', 'c2', STOPPED],
-      ['id-2', 'c1', edit(3)],
-    ]);
     t.conversation.send('two');
     expect(t.sent[1]).toMatchObject({ conversation: 'id-3', turn: 'id-4' });
     expect(t.conversation.exchanges).toHaveLength(1);
   });
 
-  it('forgets the one before, running or not', () => {
+  it('forgets the one before, running or not, and takes away a suggestion that waits', () => {
     const t = setup();
     t.conversation.send('one');
     t.end();
     t.conversation.reset();
     expect(t.ai.stop).not.toHaveBeenCalled();
-    expect(t.log.at(-1)).toBe('forget id-1');
+    expect(t.log.slice(-2)).toEqual(['withdraw', 'forget id-1']);
   });
 
   it('is forgotten, and its answer stopped, when the side bar goes', () => {
@@ -438,27 +449,26 @@ describe('a new conversation', () => {
     expect(t.log.slice(-2)).toEqual(['stop id-2', 'forget id-1']);
     expect(t.view.cleared).not.toHaveBeenCalled();
   });
-  it('knows the file of the last edit of the conversation that was made', async () => {
+  it('knows the file of the last edit of the conversation that was made', () => {
     const t = setup();
     expect(t.conversation.lastEditedFile).toBeNull();
     t.conversation.send('one');
-    t.call('c1', 'edit_file', { path: 'other.tex' });
-    t.runs[0]!.done({ ok: true, text: 'Done.', edit: { file: 'other.tex', fromLine: 1, toLine: 1 } });
-    await settle();
+    t.call('c1', 'edit_buffer', { file: 'other.tex' });
+    t.result('c1', { ok: true, text: 'applied', edit: { file: 'other.tex', fromLine: 1, toLine: 1 } });
     expect(t.conversation.lastEditedFile).toBe('other.tex');
-    // neither a refused edit nor a reading is one
-    t.call('c2', 'edit_file', { path: 'main.tex' });
-    t.call('c3', 'read_file', { path: 'main.tex' });
-    t.runs[1]!.done({ ok: false, text: 'No.' });
-    t.runs[2]!.done({ ok: true, text: '…' });
-    await settle();
+    // neither a refused edit nor a reading nor a rejected one is one
+    t.call('c2', 'edit_buffer', { file: 'main.tex' });
+    t.call('c3', 'read_buffer', { file: 'main.tex' });
+    t.result('c2', { ok: false, text: 'No.' });
+    t.result('c3', read);
+    t.call('c5', 'edit_buffer', { file: 'main.tex' });
+    t.result('c5', { ok: true, text: 'rejected by the user: nothing was changed' });
     expect(t.conversation.lastEditedFile).toBe('other.tex');
     t.end();
     t.conversation.send('two');
     expect(t.conversation.lastEditedFile).toBe('other.tex');
     t.call('c4', 'insert_at_cursor');
-    t.runs[3]!.done(edit(2));
-    await settle();
+    t.result('c4', edit(2));
     expect(t.conversation.lastEditedFile).toBe('main.tex');
     t.conversation.reset();
     expect(t.conversation.lastEditedFile).toBeNull();
@@ -466,31 +476,100 @@ describe('a new conversation', () => {
 });
 
 describe('the line of a tool call', () => {
-  const line = (name: AiToolName, args: Record<string, unknown>, result: AiToolResult | null) => toolLine({ id: 'c', name, args }, result);
-  const ok: AiToolResult = { ok: true, text: '…' };
+  const line = (name: string, args: Record<string, unknown>, result: AiToolResult | null) => toolLine({ id: 'c', name, args }, result);
+  const ok: AiToolResult = { ok: true, text: '' };
   const no: AiToolResult = { ok: false, text: 'There is no such file.' };
+  const stopped: AiToolResult = { ok: false, text: 'Stopped by the user.' };
 
+  // every tool of the server's twenty
   it.each([
-    ['read_file', { path: 'main.tex' }, ['Reading main.tex…', 'Read main.tex', 'Could not read main.tex']],
-    ['read_file', {}, ['Reading a file…', 'Read a file', 'Could not read a file']],
-    ['list_files', {}, ['Looking at the project’s files…', 'Looked at the project’s files', 'Could not look at the project’s files']],
-    ['problems', {}, ['Looking at the problems…', 'Looked at the problems', 'Could not look at the problems']],
-    ['edit_file', { path: 'main.tex' }, ['Editing main.tex…', 'Edited main.tex', 'An edit was refused']],
-    ['insert_at_cursor', { text: 'x' }, ['Editing…', 'Edited the file', 'An edit was refused']],
-  ] as const)('%s', (name, args, [running, done, failed]) => {
+    ['project_info', {}, ['Looking at the project…', 'Looked at the project', 'Could not look at the project', 'Looking at the project: stopped']],
+    ['list_files', {}, ['Looking at the project’s files…', 'Looked at the project’s files', 'Could not look at the project’s files', 'Looking at the project’s files: stopped']],
+    ['list_files', { folder: 'figures' }, ['Looking at the files in figures…', 'Looked at the files in figures', 'Could not look at the files in figures', 'Looking at the files in figures: stopped']],
+    ['read_file', { path: 'main.tex' }, ['Reading main.tex…', 'Read main.tex', 'Could not read main.tex', 'Reading main.tex: stopped']],
+    ['read_file', { tex_file: 'siunitx.sty' }, ['Reading siunitx.sty…', 'Read siunitx.sty', 'Could not read siunitx.sty', 'Reading siunitx.sty: stopped']],
+    ['read_file', {}, ['Reading a file…', 'Read a file', 'Could not read a file', 'Reading a file: stopped']],
+    ['typeset', {}, ['Typesetting…', 'Typeset the document', 'Could not typeset the document', 'Typesetting: stopped']],
+    ['diagnostics', {}, ['Looking at the errors and warnings…', 'Looked at the errors and warnings', 'Could not look at the errors and warnings', 'Looking at the errors and warnings: stopped']],
+    ['page_image', { page: 3 }, ['Looking at page 3…', 'Looked at page 3', 'Could not look at page 3', 'Looking at page 3: stopped']],
+    ['source_to_page', { file: 'intro.tex', line: 12 }, ['Finding line 12 of intro.tex on the pages…', 'Found line 12 of intro.tex on the pages', 'Could not find line 12 of intro.tex on the pages', 'Finding line 12 of intro.tex on the pages: stopped']],
+    ['page_to_source', { page: 2, x: 1, y: 2 }, ['Finding the source of a place on page 2…', 'Found the source of a place on page 2', 'Could not find the source of a place on page 2', 'Finding the source of a place on page 2: stopped']],
+    ['outline', {}, ['Looking at the headings…', 'Looked at the headings', 'Could not look at the headings', 'Looking at the headings: stopped']],
+    ['labels', {}, ['Looking at the labels…', 'Looked at the labels', 'Could not look at the labels', 'Looking at the labels: stopped']],
+    ['citations', {}, ['Looking at the citations…', 'Looked at the citations', 'Could not look at the citations', 'Looking at the citations: stopped']],
+    ['render_snippet', { latex: '$x$' }, ['Trying out a piece of LaTeX…', 'Tried out a piece of LaTeX', 'Could not try out a piece of LaTeX', 'Trying out a piece of LaTeX: stopped']],
+    ['package_docs', { package: 'siunitx' }, ['Looking up the package siunitx…', 'Looked up the package siunitx', 'Could not look up the package siunitx', 'Looking up the package siunitx: stopped']],
+    ['list_tabs', {}, ['Looking at the open tabs…', 'Looked at the open tabs', 'Could not look at the open tabs', 'Looking at the open tabs: stopped']],
+    ['open_in_app', { file: 'intro.tex' }, ['Opening intro.tex…', 'Opened intro.tex', 'Could not open intro.tex', 'Opening intro.tex: stopped']],
+    ['editor_state', {}, ['Looking at the editor…', 'Looked at the editor', 'Could not look at the editor', 'Looking at the editor: stopped']],
+    ['read_buffer', { file: '서론.tex' }, ['Reading 서론.tex…', 'Read 서론.tex', 'Could not read 서론.tex', 'Reading 서론.tex: stopped']],
+    ['read_buffer', {}, ['Reading the file in front…', 'Read the file in front', 'Could not read the file in front', 'Reading the file in front: stopped']],
+    ['edit_buffer', { file: 'main.tex' }, ['Editing main.tex…', 'Edited main.tex', 'An edit was refused', 'Editing main.tex: stopped']],
+    ['insert_at_cursor', { text: 'x' }, ['Inserting at the cursor…', 'Inserted at the cursor', 'An edit was refused', 'Inserting at the cursor: stopped']],
+    ['replace_selection', { text: 'x', expected: 'y' }, ['Replacing the selection…', 'Replaced the selection', 'An edit was refused', 'Replacing the selection: stopped']],
+    // one that is not known: its name
+    ['web_search', { q: 'x' }, ['web_search…', 'web_search', 'web_search failed', 'web_search: stopped']],
+  ] as const)('%s', (name, args, [running, done, failed, halted]) => {
     expect(line(name, args, null)).toEqual({ text: running, title: null, show: null });
     expect(line(name, args, ok)).toEqual({ text: done, title: null, show: null });
     expect(line(name, args, no)).toEqual({ text: failed, title: 'There is no such file.', show: null });
+    expect(line(name, args, stopped)).toEqual({ text: halted, title: null, show: null });
   });
 
   it('names the lines an edit changed, and offers to show them', () => {
-    expect(line('edit_file', { path: 'main.tex' }, edit(241, 243))).toEqual({ text: 'Edited main.tex, lines 241 to 243', title: null, show: { file: 'main.tex', fromLine: 241, toLine: 243 } });
+    expect(line('edit_buffer', { file: 'main.tex' }, edit(241, 243))).toEqual({ text: 'Edited main.tex, lines 241 to 243', title: null, show: { file: 'main.tex', fromLine: 241, toLine: 243 } });
     expect(line('insert_at_cursor', {}, edit(241))).toEqual({ text: 'Edited main.tex, line 241', title: null, show: { file: 'main.tex', fromLine: 241, toLine: 241 } });
   });
 
-  it('takes no path that is no text', () => {
+  it('says what became of an edit that changed nothing', () => {
+    const became = (text: string, args: Record<string, unknown> = { file: 'main.tex' }) => line('edit_buffer', args, { ok: true, text }).text;
+    expect(became('rejected by the user: nothing was changed')).toBe('You rejected an edit in main.tex');
+    expect(became('rejected by the user: nothing was changed', {})).toBe('You rejected an edit');
+    expect(became('still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted')).toBe('Suggested an edit in main.tex, not yet accepted or rejected');
+    expect(became('withdrawn: a newer suggestion took its place')).toBe('An edit in main.tex was replaced by a newer one');
+    expect(became('accepted by the user')).toBe('Edited main.tex');
+    expect(became('applied', {})).toBe('Edited the file');
+    // only edits have outcomes: a note of another tool's is not one
+    expect(line('typeset', {}, { ok: true, text: 'rejected' }).text).toBe('Typeset the document');
+  });
+
+  it('takes no argument that is not what it should be', () => {
     expect(line('read_file', { path: 7 }, ok).text).toBe('Read a file');
     expect(line('read_file', { path: '' }, ok).text).toBe('Read a file');
+    expect(line('page_image', { page: 'two' }, ok).text).toBe('Looked at a page');
+    expect(line('page_image', { page: '12' }, ok).text).toBe('Looked at page 12');
+    expect(line('package_docs', {}, ok).text).toBe('Looked up a package');
+    expect(line('source_to_page', { file: 'a.tex' }, ok).text).toBe('Found a.tex on the pages');
+    expect(line('source_to_page', {}, ok).text).toBe('Found a line on the pages');
+  });
+});
+
+describe('the line about permission', () => {
+  const access = (why: 'mcp-off' | 'connect-off' | 'unavailable' | 'denied' | 'not-asked'): SideBarAccess => ({ ok: false, why, words: `words for ${why}` });
+
+  it.each([
+    ['mcp-off', { label: 'Open Settings', does: 'settings' }],
+    ['connect-off', { label: 'Open Settings', does: 'settings' }],
+    ['not-asked', { label: 'Allow…', does: 'allow' }],
+    ['denied', { label: 'Ask Again…', does: 'allow' }],
+    ['unavailable', null],
+  ] as const)('%s: main’s words and one button', (why, button) => {
+    expect(accessLine(access(why))).toEqual({ words: `words for ${why}`, button });
+  });
+
+  it('is not there while the model may work in the project, or before main has said', () => {
+    expect(accessLine({ ok: true })).toBeNull();
+    expect(accessLine(null)).toBeNull();
+  });
+
+  it('the words of an empty conversation promise reading and editing only while it may', () => {
+    const words = 'Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.';
+    expect(emptyText(true, { ok: true })).toBe(words);
+    for (const why of ['mcp-off', 'connect-off', 'unavailable', 'denied'] as const) expect(emptyText(true, access(why)), why).toBe('Ask a question. The model answers from your words alone, without seeing your project.');
+    // nothing is promised before main has said, or while it is still to ask
+    for (const a of [null, access('not-asked')]) expect(emptyText(true, a)).toBe('Ask about the document, or say what to change.');
+    expect(emptyText(false, { ok: true })).toBe('Choose a model in the menu above, or set up a server in Settings.');
+    expect(emptyText(false, access('denied'))).toBe('Choose a model in the menu above, or set up a server in Settings.');
   });
 });
 
@@ -520,8 +599,6 @@ describe('the model in use', () => {
     expect(hasModel(claude)).toBe(true);
     expect(modelButton(claude).text).toBe('Claude Code’s choice');
     expect(modelButton({ ...claude, label: '' }).text).toBe('Claude Code’s choice');
-    expect(emptyText(true)).toBe('Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.');
-    expect(emptyText(false)).toBe('Choose a model in the menu above, or set up a server in Settings.');
   });
 });
 

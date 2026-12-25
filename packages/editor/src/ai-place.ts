@@ -107,13 +107,14 @@ function reachesInto(changes: ChangeDesc, r: AiRange): boolean {
   return out;
 }
 
-/** A place through an edit of the side bar's. */
-function afterAiEdit(r: AiPlace, tr: Transaction): AiPlace {
+/** A place through an edit of the side bar's. `selectionEnd`: that of a held selection it fills, or -1. */
+function afterAiEdit(r: AiPlace, tr: Transaction, selectionEnd: number): AiPlace {
   const at = moved(r, tr.changes);
   if (r.selected === '') {
     // a cursor goes behind what is put in at it only where it stood in front of what follows
-    // (`aiAhead`); else it stays in front, as CodeMirror carries it
-    if (tr.annotation(aiAhead)?.has(r.from)) {
+    // (`aiAhead`), or was held at the end of the selection that is replaced, whose new text takes
+    // in what is added there; else it stays in front, as CodeMirror carries it
+    if (tr.annotation(aiAhead)?.has(r.from) || r.from === selectionEnd) {
       const past = tr.changes.mapPos(r.from, 1);
       return { ...at, from: past, to: past };
     }
@@ -176,7 +177,9 @@ const placesField = StateField.define<ReadonlyMap<string, AiPlace>>({
     if (tr.docChanged && places.size > 0) {
       const ai = tr.isUserEvent(AI_EVENT);
       const fills = tr.annotation(aiFills);
-      out = new Map([...places].map(([name, r]) => [name, !ai ? afterOtherChange(r, tr) : name === fills ? afterFill(r, tr) : afterAiEdit(r, tr)]));
+      const filled = fills === undefined ? undefined : places.get(fills);
+      const end = filled && filled.from < filled.to ? filled.to : -1;
+      out = new Map([...places].map(([name, r]) => [name, !ai ? afterOtherChange(r, tr) : name === fills ? afterFill(r, tr) : afterAiEdit(r, tr, end)]));
     }
     for (const e of tr.effects) {
       if (e.is(holdAiPlace)) {

@@ -366,6 +366,7 @@ export class Shell {
       nextId: () => this.#nextId++,
       changeEpoch: () => this.#epochAtChange,
       readFile: (file) => this.#api.fs.read(file),
+      sideBar: () => this.#ai?.own() ?? null,
     });
     this.#api.on('settings', (s) => this.#applySettings(s));
     // Claude Code has listed its models: their names with the versions; nothing else changes
@@ -590,6 +591,7 @@ export class Shell {
         this.#apa7 = on;
         this.#viewKeeper.changed();
       },
+      withdraw: () => this.#assistant?.withdraw(),
     });
   }
 

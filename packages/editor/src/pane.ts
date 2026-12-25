@@ -1378,12 +1378,12 @@ export class TexEditorPane {
     return true;
   }
 
-  /** Show a suggestion in an open file (null: none), and that file, scrolled to it. False if the file is not open. */
-  suggest(file: FileId, s: Suggestion | null): boolean {
+  /** Show a suggestion in an open file (null: none), and that file, scrolled to it; `quietly`: the file on screen stays. False if the file is not open. */
+  suggest(file: FileId, s: Suggestion | null, quietly = false): boolean {
     this.#stash();
     const e = this.#entries.get(file);
     if (!e) return false;
-    if (s && file !== this.#active) this.show(file);
+    if (s && file !== this.#active && !quietly) this.show(file);
     const now = this.#entries.get(file)!;
     const scroll = s && file === this.#active && this.#view && s.changes[0] ? [EditorView.scrollIntoView(s.changes[0].from, { y: 'nearest', yMargin: 40 })] : [];
     this.#apply(file, now, { effects: [suggestOutside.of(s), ...scroll] });
@@ -1733,16 +1733,17 @@ export class TexEditorPane {
   }
 
   /**
-   * Remember the selection of the file on screen under `name`; edits of that file carry it along,
-   * while another is on screen too. The newest places are kept (`AI_PLACES`). Null with no
-   * project file on screen.
+   * Remember the selection of the file on screen under `name`, or with `end` the cursor at its end
+   * (where insert_at_cursor puts its text); edits of that file carry it along, while another is on
+   * screen too. The newest places are kept (`AI_PLACES`). Null with no project file on screen.
    */
-  holdPlace(name: string): { file: FileId; from: number; to: number } | null {
+  holdPlace(name: string, end = false): { file: FileId; from: number; to: number } | null {
     this.#stash();
     const file = this.#active;
     const e = file === null ? undefined : this.#entries.get(file);
     if (file === null || !e) return null;
-    const { from, to } = e.state.selection.main;
+    const { to } = e.state.selection.main;
+    const from = end ? to : e.state.selection.main.from;
     this.#aiPlaces = [...this.#aiPlaces.filter((n) => n !== name), name];
     const old = this.#aiPlaces.splice(0, Math.max(0, this.#aiPlaces.length - AI_PLACES));
     // the oldest go, and a name is held in one file only

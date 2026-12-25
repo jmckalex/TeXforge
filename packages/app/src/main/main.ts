@@ -203,9 +203,17 @@ if (isMcpLaunch(process.env)) {
       requestTrust(wm, settings, record, kind);
     let helpWindow: HelpWindow | null = null;
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
+    // An AI assistant connected to a project's window (docs/23 §8): a user-only socket (a named pipe on
+    // Windows) and a key in the data folder, while the setting is on. The AI side bar works through it too.
+    const assistantGrants = new AssistantGrants(path.dirname(settings.file));
+    const assistantServer = new AssistantServer({ windows: wm, settings, grants: assistantGrants, dataDir, userData, headless: launch.headless, log: (line) => console.log(`texforge: ${line}`) });
+    assistant = assistantServer;
+    // tests (e2e:mcp-live): where the socket and the endpoint file are, whether it listens, and a
+    // ticket for the AI side bar's server of the window with a project (docs/23 §9)
+    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status, ticket: (root: string) => assistantServer.ticketFor(wm.all().find((r) => r.project?.root === root)!) };
     // the AI side bar (docs/27-ai-side-bar.md): the models' side; server keys, encrypted, beside settings.json
     const keys = createKeyStore({ file: path.join(path.dirname(settings.file), 'ai-keys.json'), headless: launch.headless, safeStorage });
-    const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), openSettings: () => settingsWindow.open(AI_SECTION), modelsChanged: () => settingsWindow.aiChanged() });
+    const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), assistant: assistantServer, openSettings: (part) => settingsWindow.open(part ?? AI_SECTION), modelsChanged: () => settingsWindow.aiChanged() });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
     const assist = registerAssist({
       windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir,
@@ -252,14 +260,6 @@ if (isMcpLaunch(process.env)) {
     new TexFilesManager({ windows: wm });
     const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
-    // An AI assistant connected to a project's window (docs/23 §8): a user-only socket (a named pipe on
-    // Windows) and a key in the data folder, while the setting is on
-    const assistantGrants = new AssistantGrants(path.dirname(settings.file));
-    const assistantServer = new AssistantServer({ windows: wm, settings, grants: assistantGrants, dataDir, userData, headless: launch.headless, log: (line) => console.log(`texforge: ${line}`) });
-    assistant = assistantServer;
-    // tests (e2e:mcp-live): where the socket and the endpoint file are, whether it listens, and a
-    // ticket for the AI side bar's server of the window with a project (docs/23 §9)
-    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status, ticket: (root: string) => assistantServer.ticketFor(wm.all().find((r) => r.project?.root === root)!) };
     const settingsWindow = new SettingsWindow({
       settings,
       preload: path.join(__dirname, 'settings-preload.cjs'),

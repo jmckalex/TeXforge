@@ -272,6 +272,18 @@
   margin: 0 0 4px;
 }
 
+/* main's words while the model may not work in the project, the button among them: four lines at
+   most in a side bar of 260 px */
+.ai-access {
+  margin: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ai-access .ai-button {
+  line-height: 1.35;
+}
+
 .ai-error {
   padding: 2px 8px;
   border-left: 4px solid var(--error);

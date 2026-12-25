@@ -288,7 +288,7 @@ async function viaWindow(f: () => Promise<ToolResult>): Promise<ToolResult> {
 }
 
 /** Numbered lines of a text, from_line/to_line as read_file takes them, capped. */
-function numbered(name: string, source: string, args: Record<string, unknown>, head = ''): ToolResult {
+export function numbered(name: string, source: string, args: Record<string, unknown>, head = ''): ToolResult {
   const lines = source.split(/\r\n|\n|\r/);
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
   const from = (args.from_line as number | undefined) ?? 1;

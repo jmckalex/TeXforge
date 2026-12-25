@@ -1,11 +1,13 @@
 /**
  * The AI side bar's conversation (docs/27-ai-side-bar.md), without the DOM: what was asked and
- * answered, the events of the running turn, its tool calls and the lines that show them,
- * stopping, errors and new conversations; and what else the side bar decides, about its model
- * menu and its favorites, its keys, the line above the input and scrolling. side-bar.ts draws it.
+ * answered, the events of the running turn, its tool calls and the lines that show them (main
+ * carries the calls out), stopping, errors and new conversations; and what else the side bar
+ * decides, about its model menu and its favorites, its keys, the lines above the input and
+ * scrolling. side-bar.ts draws it.
  */
 
-import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiModel, AiState, AiToolCall, AiToolName, AiToolResult } from '../../shared/ai-api.ts';
+import type { AiApi, AiBackendId, AiContext, AiEvent, AiLimit, AiModel, AiState, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
+import type { SideBarAccess } from '../../shared/assistant-api.ts';
 import { effortChoices, effortInForce, type AiEffort } from '../../shared/ai-effort.ts';
 import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
 import { parseMarkdown, plainText } from './markdown.ts';
@@ -13,12 +15,14 @@ import { parseMarkdown, plainText } from './markdown.ts';
 export interface ToolPart {
   kind: 'tool';
   call: AiToolCall;
-  /** null while it is carried out. */
+  /** null while main carries it out. */
   result: AiToolResult | null;
+  /** The file its edit was shown in for review; `waiting` while the user has not decided. */
+  review?: { file: string; waiting: boolean };
 }
 
-/** A piece of an answer: the text before and after a tool call are pieces of their own. */
-export type Part = { kind: 'text'; text: string } | ToolPart;
+/** A piece of an answer: the text before and after a tool call are pieces of their own; a note is main's. */
+export type Part = { kind: 'text'; text: string } | { kind: 'note'; text: string } | ToolPart;
 
 export type Outcome = { how: 'done' | 'stopped' | 'limit' } | { how: 'error'; message: string; command?: string };
 
@@ -49,8 +53,8 @@ export interface ConversationDeps {
   ai: AiApi;
   context(): AiContext;
   hold(turn: string): void;
-  /** Carry out a call; `stopped`: whether the turn is over by now, after which nothing is edited. */
-  run(call: AiToolCall, turn: string, stopped: () => boolean): Promise<AiToolResult>;
+  /** Take away an edit of the side bar's that waits for the user: at Stop, and with a new conversation. */
+  withdraw?(): void;
   choice(): Choice;
   apa7(): boolean;
   /** Turn and conversation IDs: crypto.randomUUID(), unless a test says otherwise. */
@@ -71,7 +75,13 @@ export interface ConversationView {
 /** What became of a message: `busy`, an answer is still running. */
 export type Sent = 'sent' | 'empty' | 'busy' | 'no-model';
 
-const STOPPED: AiToolResult = { ok: false, text: 'Stopped by the user.' };
+/** What main says of a call that Stop ended (main/ai/prompt.ts). */
+const STOPPED = 'Stopped by the user.';
+/** Of a call still running when the answer ended otherwise. */
+const UNFINISHED = 'The answer ended before this was done.';
+
+/** The tools that change a file. */
+const EDITS: ReadonlySet<string> = new Set(['edit_buffer', 'insert_at_cursor', 'replace_selection']);
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -157,6 +167,7 @@ export class Conversation {
   stop(): void {
     const running = this.#running;
     if (!running) return;
+    this.#deps.withdraw?.();
     this.#finish(running, { how: 'stopped' });
     this.#deps.ai.stop(running.turn);
   }
@@ -174,6 +185,7 @@ export class Conversation {
 
   /** Stops a running answer, has main forget the conversation, and drops it here. */
   #abandon(): void {
+    this.#deps.withdraw?.();
     const running = this.#running;
     this.#running = null;
     this.#exchanges = [];
@@ -181,14 +193,28 @@ export class Conversation {
     this.#deps.ai.forget(this.#id);
   }
 
+  /** Whether the answer `turn` runs: once it does not, nothing is edited for it. */
+  runs(turn: string): boolean {
+    return this.#running?.turn === turn;
+  }
+
+  /** An edit of the answer `turn` is shown in `file` for the user to accept or reject, or no longer is (null). */
+  reviewing(turn: string, file: string | null): void {
+    const x = this.#exchanges.find((e) => e.turn === turn);
+    // the call it is of: the last one that edits and is not over
+    const part = x?.parts.findLast((p): p is ToolPart => p.kind === 'tool' && p.result === null && EDITS.has(p.call.name));
+    if (!x || !part) return;
+    if (file !== null) part.review = { file, waiting: true };
+    else if (part.review) part.review = { ...part.review, waiting: false };
+    this.#view.changed(x);
+  }
+
   receive(event: AiEvent): void {
     if (event.type === 'limit') return this.#warn(event.limit);
+    // also of an answer that has ended: an edit may have been made just before Stop
+    if (event.type === 'tool-result') return this.#result(event.turn, event.id, event.result);
     const running = this.#running;
-    if (!running || event.turn !== running.turn) {
-      // main waits for a result, so it gets one; the call is not carried out
-      if (event.type === 'tool') this.#deps.ai.toolResult(event.turn, event.call.id, STOPPED);
-      return;
-    }
+    if (!running || event.turn !== running.turn) return;
     if (this.#toServer && event.type !== 'end' && event.type !== 'error') this.#warn(null);
     if (event.type === 'end') return this.#finish(running, { how: event.how });
     if (event.type === 'error') return this.#finish(running, { how: 'error', message: event.message, ...(event.command ? { command: event.command } : {}) });
@@ -202,36 +228,36 @@ export class Conversation {
       if (last?.kind === 'text') last.text += event.text;
       else running.parts.push({ kind: 'text', text: event.text });
       if (/\S/.test(event.text)) running.thinking = false;
+    } else if (event.type === 'note') {
+      // once in an answer
+      if (!event.text || running.parts.some((p) => p.kind === 'note' && p.text === event.text)) return;
+      running.parts.push({ kind: 'note', text: event.text });
     } else {
-      const part: ToolPart = { kind: 'tool', call: event.call, result: null };
-      running.parts.push(part);
+      running.parts.push({ kind: 'tool', call: event.call, result: null });
       running.thinking = true;
       running.since = Date.now();
-      this.#carryOut(running, part);
     }
     this.#view.changed(running);
   }
 
-  /** A call once begun is finished and recorded, also if the answer is stopped meanwhile. */
-  #carryOut(exchange: Exchange, part: ToolPart): void {
-    let run: Promise<AiToolResult>;
-    try {
-      run = this.#deps.run(part.call, exchange.turn, () => this.#running !== exchange);
-    } catch (e) {
-      run = Promise.reject(e);
-    }
-    void run
-      .catch((e: unknown): AiToolResult => ({ ok: false, text: why(e) }))
-      .then((result) => {
-        part.result = result;
-        this.#deps.ai.toolResult(exchange.turn, part.call.id, result);
-        if (this.#exchanges.includes(exchange)) this.#view.changed(exchange);
-      });
+  /** A call is over, as main tells it. */
+  #result(turn: string, id: string, result: AiToolResult): void {
+    const x = this.#exchanges.find((e) => e.turn === turn);
+    // (a server may number its calls anew in each step of one answer)
+    const of = (p: Part): p is ToolPart => p.kind === 'tool' && p.call.id === id;
+    const part = x?.parts.findLast((p): p is ToolPart => of(p) && p.result === null) ?? x?.parts.findLast(of);
+    if (!x || !part) return;
+    part.result = result;
+    if (part.review) part.review = { ...part.review, waiting: false };
+    this.#view.changed(x);
   }
 
   #finish(exchange: Exchange, outcome: Outcome): void {
     exchange.outcome = outcome;
     exchange.thinking = false;
+    // a call that is still running is over with its answer, until main says otherwise
+    const left: AiToolResult = { ok: false, text: outcome.how === 'stopped' ? STOPPED : UNFINISHED };
+    for (const p of exchange.parts) if (p.kind === 'tool' && !p.result) p.result = left;
     this.#running = null;
     this.#view.changed(exchange);
     this.#view.finished(announcement(exchange));
@@ -242,7 +268,8 @@ export class Conversation {
 function announcement({ parts, outcome }: Exchange): string {
   const said = parts.map((p) => {
     if (p.kind === 'text') return plainText(parseMarkdown(p.text));
-    return p.result ? `${toolLine(p.call, p.result).text}.` : '';
+    if (p.kind === 'note') return p.text;
+    return p.result ? `${toolLine(p.call, p.result, p.review).text}.` : '';
   });
   const note = outcome && endNote(outcome);
   const command = outcome?.how === 'error' && outcome.command ? `Command: ${outcome.command}` : '';
@@ -261,24 +288,83 @@ export interface ToolLine {
 
 export const lineRange = (fromLine: number, toLine: number): string => (fromLine === toLine ? `line ${fromLine}` : `lines ${fromLine} to ${toLine}`);
 
-export function toolLine(call: AiToolCall, result: AiToolResult | null): ToolLine {
-  const path = typeof call.args.path === 'string' ? call.args.path : '';
-  const file = path || 'a file';
-  const editing: [string, string, string] = [path ? `Editing ${path}…` : 'Editing…', path ? `Edited ${path}` : 'Edited the file', 'An edit was refused'];
-  /** While it runs; done; not done. */
-  const words: Record<AiToolName, [string, string, string]> = {
-    read_file: [`Reading ${file}…`, `Read ${file}`, `Could not read ${file}`],
-    list_files: ['Looking at the project’s files…', 'Looked at the project’s files', 'Could not look at the project’s files'],
-    problems: ['Looking at the problems…', 'Looked at the problems', 'Could not look at the problems'],
-    edit_file: editing,
-    insert_at_cursor: editing,
-  };
-  const [running, done, failed] = words[call.name];
-  if (!result) return { text: running, title: null, show: null };
-  if (!result.ok) return { text: failed, title: result.text, show: null };
+/** What a call's line says while it runs, when it is done and when it failed: for each tool of TeXforge's MCP server (mcp/tools.ts). */
+function wordsOf(name: string, args: Record<string, unknown>): [running: string, done: string, failed: string] {
+  const text = (key: string): string => (typeof args[key] === 'string' ? (args[key] as string) : '');
+  const number = (key: string): number | null => (Number.isInteger(Number(args[key])) && Number(args[key]) > 0 ? Number(args[key]) : null);
+  const looking = (what: string): [string, string, string] => [`Looking at ${what}…`, `Looked at ${what}`, `Could not look at ${what}`];
+  const editing = (running: string, done: string): [string, string, string] => [running, done, 'An edit was refused'];
+  switch (name) {
+    case 'project_info':
+      return looking('the project');
+    case 'list_files':
+      return looking(text('folder') ? `the files in ${text('folder')}` : 'the project’s files');
+    case 'read_file':
+    case 'read_buffer': {
+      const file = text('path') || text('tex_file') || text('file') || (name === 'read_file' ? 'a file' : 'the file in front');
+      return [`Reading ${file}…`, `Read ${file}`, `Could not read ${file}`];
+    }
+    case 'typeset':
+      return ['Typesetting…', 'Typeset the document', 'Could not typeset the document'];
+    case 'diagnostics':
+      return looking('the errors and warnings');
+    case 'page_image':
+      return looking(number('page') === null ? 'a page' : `page ${number('page')}`);
+    case 'source_to_page': {
+      const [file, line] = [text('file'), number('line')];
+      const what = file && line !== null ? `line ${line} of ${file}` : file || 'a line';
+      return [`Finding ${what} on the pages…`, `Found ${what} on the pages`, `Could not find ${what} on the pages`];
+    }
+    case 'page_to_source': {
+      const what = `the source of a place on ${number('page') === null ? 'a page' : `page ${number('page')}`}`;
+      return [`Finding ${what}…`, `Found ${what}`, `Could not find ${what}`];
+    }
+    case 'outline':
+      return looking('the headings');
+    case 'labels':
+      return looking('the labels');
+    case 'citations':
+      return looking('the citations');
+    case 'render_snippet':
+      return ['Trying out a piece of LaTeX…', 'Tried out a piece of LaTeX', 'Could not try out a piece of LaTeX'];
+    case 'package_docs': {
+      const what = text('package') ? `the package ${text('package')}` : 'a package';
+      return [`Looking up ${what}…`, `Looked up ${what}`, `Could not look up ${what}`];
+    }
+    case 'list_tabs':
+      return looking('the open tabs');
+    case 'open_in_app': {
+      const file = text('file') || 'a file';
+      return [`Opening ${file}…`, `Opened ${file}`, `Could not open ${file}`];
+    }
+    case 'editor_state':
+      return looking('the editor');
+    case 'edit_buffer':
+      return editing(text('file') ? `Editing ${text('file')}…` : 'Editing…', text('file') ? `Edited ${text('file')}` : 'Edited the file');
+    case 'insert_at_cursor':
+      return editing('Inserting at the cursor…', 'Inserted at the cursor');
+    case 'replace_selection':
+      return editing('Replacing the selection…', 'Replaced the selection');
+    default:
+      return [`${name}…`, name, `${name} failed`];
+  }
+}
+
+export function toolLine(call: AiToolCall, result: AiToolResult | null, review?: ToolPart['review']): ToolLine {
+  const [running, done, failed] = wordsOf(call.name, call.args);
+  const line = (text: string, title: string | null = null): ToolLine => ({ text, title, show: null });
+  const edits = EDITS.has(call.name);
+  if (!result) return line(edits && review?.waiting ? `Waiting for you to accept or reject an edit in ${review.file}` : running);
+  if (!result.ok) return result.text === STOPPED ? line(`${running.replace(/…$/, '')}: stopped`) : line(failed, result.text);
   const { edit } = result;
-  if (!edit) return { text: done, title: null, show: null };
-  return { text: `Edited ${edit.file}, ${lineRange(edit.fromLine, edit.toLine)}`, title: null, show: edit };
+  if (edit) return { text: `Edited ${edit.file}, ${lineRange(edit.fromLine, edit.toLine)}`, title: null, show: edit };
+  // what became of an edit that changed nothing, as the window's answer words it (assistant-link.ts)
+  const file = review?.file ?? (typeof call.args['file'] === 'string' ? call.args['file'] : '');
+  const inFile = file ? ` in ${file}` : '';
+  if (edits && result.text.startsWith('rejected')) return line(`You rejected an edit${inFile}`);
+  if (edits && result.text.startsWith('still waiting')) return line(`Suggested an edit${inFile}, not yet accepted or rejected`);
+  if (edits && result.text.startsWith('withdrawn')) return line(`An edit${inFile} was replaced by a newer one`);
+  return line(done);
 }
 
 /** After this long the seconds are counted behind Thinking… (ms). */
@@ -362,11 +448,36 @@ export function effortButton(choice: Choice): { text: string; name: string } | n
 /** The rows of its menu, the level at which the model works marked. */
 export const effortRows = (choice: Choice): Array<{ id: AiEffort | ''; label: string; current: boolean }> => effortChoices(choice.efforts).map((c) => ({ ...c, current: c.id === effortNow(choice) }));
 
-/** What stands in the conversation before the first message. */
-export const emptyText = (chosen: boolean): string =>
-  chosen
-    ? 'Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.'
-    : 'Choose a model in the menu above, or set up a server in Settings.';
+/** What stands in the conversation before the first message; reading and editing are promised only while the model may (`access`). */
+export function emptyText(chosen: boolean, access: SideBarAccess | null): string {
+  if (!chosen) return 'Choose a model in the menu above, or set up a server in Settings.';
+  if (access?.ok) return 'Ask about the document, or say what to change. The model sees the lines around the cursor and can read and edit the project’s files.';
+  // not yet known, or main is still to ask
+  if (!access || access.why === 'not-asked') return 'Ask about the document, or say what to change.';
+  return 'Ask a question. The model answers from your words alone, without seeing your project.';
+}
+
+/** The line above the input while the model may not work in the project: main's words and one button. */
+export interface AccessLine {
+  words: string;
+  button: { label: 'Open Settings' | 'Allow…' | 'Ask Again…'; does: 'settings' | 'allow' } | null;
+}
+
+export function accessLine(access: SideBarAccess | null): AccessLine | null {
+  if (!access || access.ok) return null;
+  const { words } = access;
+  switch (access.why) {
+    case 'mcp-off':
+    case 'connect-off':
+      return { words, button: { label: 'Open Settings', does: 'settings' } };
+    case 'not-asked':
+      return { words, button: { label: 'Allow…', does: 'allow' } };
+    case 'denied':
+      return { words, button: { label: 'Ask Again…', does: 'allow' } };
+    case 'unavailable':
+      return { words, button: null };
+  }
+}
 
 /** In the menu's order: Claude Code's models do not lie below a long list of the server's. */
 export const BACKENDS: readonly AiBackendId[] = ['claude-code', 'openai'];

@@ -82,7 +82,8 @@ export const outsideFlash = StateField.define<DecorationSet>({
 export interface Suggestion {
   /** The pane's number for it. */
   id: number;
-  changes: ReadonlyArray<{ from: number; to: number; insert: string }>;
+  /** `before`: an insertion that stays in front of what is typed at it, as the side bar's held cursor does (ai-place.ts). */
+  changes: ReadonlyArray<{ from: number; to: number; insert: string; before?: true }>;
 }
 
 /** Show a suggestion (one per buffer: a new one replaces the old), or none. */
@@ -116,7 +117,15 @@ export const outsideSuggestion = StateField.define<Suggestion | null>({
   create: () => null,
   update(s, tr) {
     let out = s;
-    if (out && tr.docChanged) out = { id: out.id, changes: out.changes.map((c) => ({ from: tr.changes.mapPos(c.from, 1), to: Math.max(tr.changes.mapPos(c.from, 1), tr.changes.mapPos(c.to, -1)), insert: c.insert })) };
+    if (out && tr.docChanged) {
+      out = {
+        id: out.id,
+        changes: out.changes.map((c) => {
+          const from = tr.changes.mapPos(c.from, c.before ? -1 : 1);
+          return { ...c, from, to: Math.max(from, tr.changes.mapPos(c.to, -1)) };
+        }),
+      };
+    }
     for (const e of tr.effects) if (e.is(suggestOutside)) out = e.value;
     return out;
   },

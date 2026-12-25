@@ -50,9 +50,9 @@ AI assistant (MCP)" (`packages/app/src/help/content/13-ai-assistant.md`).
   standard streams and that Unix socket. Claude Code starts it so, from the MCP configuration
   `main/ai/claude-code.ts` gives it, on other systems than a Mac, and on a Mac without
   `/usr/bin/nc`; on a Mac it is otherwise `nc -U <socket>` (`linkToWindow` in
-  `main/ai/live-mcp.ts`, docs/27 §5). At the other end the open TeXforge offers the side bar's five
-  tools (`live-mcp.ts`, `shared/ai-tools.ts`). The relay quits when either side closes. Checked by
-  `packages/app/test/ai-live-mcp.test.ts`, Electron mocked.
+  `main/ai/live-mcp.ts`, docs/27 §5). At the other end the open TeXforge offers the tools of the
+  side bar's answer: this server's, which main runs itself (§9) and passes on. The relay quits
+  when either side closes. Checked by `packages/app/test/ai-live-mcp.test.ts`, Electron mocked.
 
 ## 2. The protocol (`mcp/jsonrpc.ts`, `mcp/server.ts`)
 
@@ -217,7 +217,8 @@ the app's other caches.
   strings and by real path, main's end with a raw client, Disconnect forgetting the answer, the
   MCP server's link against a stand-in main and an impostor), `npm run e2e:mcp-live`.
 - The side bar's host and connection (§9): `packages/app/test/ai-tool-host.test.ts` (a stand-in
-  server that misbehaves; `tf mcp` on a made-up project), the ticket, the question and the
+  server that misbehaves; `tf mcp` on a made-up project), `ai-side-bar-tools.test.ts` (one server
+  a window and when it ends, the permission, a call), the ticket, the question and the
   listener in `assistant-live.test.ts`, and in `npm run e2e:mcp-live` the app's binary as the
   side bar's server, reading and editing the open buffer.
 - On Windows (2026-12-22, Windows 11 on Arm in a VM, the arm64 zip, by hand with a driver
@@ -236,8 +237,9 @@ server into the running app, used when it is there and allowed, and stage A othe
 The `--connect` relay of §1 is not this channel, and neither is the `nc` that takes its place on a
 Mac: they serve only the Claude Code that the AI side bar starts itself, each of those processes
 with a new socket of its own (in a folder of mode 0700 under the temporary folder, one connection,
-then no listener) and the side bar's five tools. It has no setting, consent dialog, indicator or
-handshake (§8.1), and an assistant started elsewhere is not given it.
+then no listener) and the tools of its answer, which main passes on (§9). It has no setting,
+consent dialog, indicator or handshake (§8.1) of its own, and an assistant started elsewhere is
+not given it.
 
 ### 8.1 The pieces
 
@@ -458,10 +460,14 @@ is ended.
 takes them out of its environment and sends them in its project message (`ticket`, 64 hex
 digits, checked like the other fields). A connection with a good ticket for that window's
 project is the side bar's: it is “AI side bar” in the status bar and in the question, and each
-of its `assistant-request` events has `sideBar: true` (the window does nothing with it yet). A
-ticket is good for one connection. A connection that is refused for another reason (Don't Allow,
-the setting turned off while the question was up) leaves it good, so that the server's next try
-is told that reason again. A new one takes the window's earlier one back, and those of a window
+of its `assistant-request` events has `sideBar: { turn, own }`: the answer of the side bar that
+runs, and whether its own rules hold (`ai.tools`; docs/27 §3). Main asks its side bar for that
+(`sideBarAnswers`); while no answer runs in the window it answers the request “Stopped by the
+user.” itself and sends the window nothing, so that nothing is edited after a stop. It tells the
+side bar of each edit the window made for it (`onSideBarEdit`), also one made after the call was
+over. A ticket is good for one connection. A connection that is refused for another reason (Don't
+Allow, the setting turned off while the question was up) leaves it good, so that the server's next
+try is told that reason again. A new one takes the window's earlier one back, and those of a window
 that closes or shows another project go. A wrong or used ticket is refused (`refused`, reason
 `ticket`). A connection without one is another assistant's, whatever it calls itself. The ticket
 names a connection; it guards nothing that the key does not (§8.2).
@@ -470,11 +476,14 @@ names a connection; it guards nothing that the key does not (§8.2).
 (`grants.ts`). For the side bar it says what the side bar can read and do, and that what it
 reads goes to the model chosen there. `consent(record)` asks it before the side bar's first
 message; `access(record)` says whether the side bar's model may work in a window now and, if
-not, why.
+not, why, in the words the side bar shows; `allow(record)` is the button beside them, which takes
+back a Don't Allow and asks again. `onAccess` tells main's side bar when access may have changed
+(a setting, an answer, the connection).
 
 **Ending.** After a `bye` for Disconnect or a withdrawn answer the server does not connect
 again in its process, and after any other end of its connection its ticket is spent.
 `onDisconnected` tells main of a Disconnect, of a withdrawn answer, and whenever main ends the
 side bar's connection for another reason, so that the side bar's host is closed and the next use
-starts a new server with a new ticket.
+starts a new server with a new ticket. When else the side bar ends its server, and what it does
+with a call, is in docs/27 §3 (`main/ai/side-bar-tools.ts`).
 

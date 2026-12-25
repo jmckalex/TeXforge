@@ -175,6 +175,8 @@ describe('Project Settings…', () => {
     expect(note({ setting: false, mcp: false, answer: null }).text).toBe('Assistants cannot use TeXforge: MCP support is off in your settings.');
     expect(note({ setting: true, answer: 'allow' })).toMatchObject({ text: 'An AI assistant may connect to this project’s window.', action: { id: 'forget-assistant', label: 'Forget the Answer' } });
     expect(note({ setting: true, answer: 'deny' })).toMatchObject({ text: expect.stringMatching(/Don’t Allow/), action: { id: 'forget-assistant' } });
+    // the side bar's AI needs the same setting and answer
+    expect(JSON.stringify(note({ setting: true, answer: 'deny' }).help)).toContain('The AI side bar works by the same setting and the same answer.');
     // without the assistant facts (tests, older callers): no note
     expect(projectForm({ text: null, documents: DOCS, info, user }).model.sections.find((s) => s.id === 'permissions')!.notes!.map((n) => n.id)).toEqual(['programs', 'outside']);
   });

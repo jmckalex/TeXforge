@@ -15,7 +15,7 @@
     "dev": "node bin/dev.ts",
     "start": "node bin/build.ts && electron .",
     "smoke": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=180000 test/smoke/smoke.e2e.ts",
-    "e2e:ai": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/ai.e2e.ts",
+    "e2e:ai": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/ai.e2e.ts test/smoke/ai-tools.e2e.ts",
     "e2e:beta": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/beta.e2e.ts",
     "e2e:outside": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/outside.e2e.ts",
     "e2e:paper": "node bin/build.ts && node --test --test-concurrency=1 --test-timeout=600000 test/smoke/paper.e2e.ts",

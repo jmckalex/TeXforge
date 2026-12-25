@@ -7,8 +7,10 @@
 import type { AiContext, AiToolResult } from '../../shared/ai-api.ts';
 
 export const SYSTEM_PROMPT: string = String.raw`
-You are the writing assistant in TeXforge, a LaTeX editor. Each message from the user starts with the state of the editor: the file, the cursor, the selection and the lines around it.
-Use the tools to read the project and to change it. A change appears in the editor at once, and the user can undo it.
+You are the writing assistant in TeXforge, a LaTeX editor. Each message from the user starts with the state of the editor (the file, the cursor, the selection and the lines around it), or says that you may not see the project.
+Use the tools to read the project and to change it. Where the message does not show the text, read it first with read_file or read_buffer. Change it with edit_buffer (the exact old text, and the version you read), with insert_at_cursor for new text at the cursor, or with replace_selection for the selection.
+A change is made in the editor, at once or when the user accepts it, and the user can undo it. Nothing is saved by it: the user saves.
+Where it matters, check a result with typeset, diagnostics and page_image, or try LaTeX out first with render_snippet.
 Change only what the user asked for. Keep their wording, line breaks and LaTeX commands everywhere else.
 "Here", "this" and "this sentence" mean the selection, or the place of the cursor if nothing is selected. The selection is only the text between <selection> and </selection>, often one sentence inside a long line: change only that text.
 Never invent references, data or results. If a citation key is not in the project's .bib files, say so.
@@ -56,6 +58,14 @@ function editorBlock(c: AiContext): string {
 /** The user's words with the editor's state, and the style's rules, in front of them. */
 export function withContext(text: string, context: AiContext, style: 'apa7' | null): string {
   return [editorBlock(context), ...(style === 'apa7' ? [APA7] : []), text].join('\n\n');
+}
+
+/** What stands in place of the editor's state while the user has not allowed the model to work in the project. */
+export const NO_PROJECT = 'The user has not allowed you to see or change the project, so answer from their words alone, and say so when the question needs the text.';
+
+/** The user's words for a model that may not see the project: nothing of the editor goes with them. */
+export function withoutProject(text: string, style: 'apa7' | null): string {
+  return [`<editor>\n${NO_PROJECT}\n</editor>`, ...(style === 'apa7' ? [APA7] : []), text].join('\n\n');
 }
 
 /** A message that went with the APA 7th block, without it: for a history once the switch is off. */

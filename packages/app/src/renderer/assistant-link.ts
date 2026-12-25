@@ -11,6 +11,8 @@
  *   they replace changed since the assistant read it; made as one Undo step and highlighted a
  *   moment (outside-edit.ts, the path a picture window's Apply takes), or, with "review first",
  *   shown as a suggestion to accept or reject. Never a save, a close or a new file.
+ * - The AI side bar's own server, while Settings say the side bar's tools are its own, reads and
+ *   edits by the side bar's rules instead (ai/own-edits.ts, docs/27 §3).
  * - The window's own typesetting: the shown document's status, diagnostics and structure, a
  *   page's PDF objects (the MCP server draws the page), and SyncTeX through the window's session.
  */
@@ -23,7 +25,8 @@ import type { TransactionSpec } from '@codemirror/state';
 import type { ClientMessage, Diagnostic, FileId, Page, PdfObject, SessionMessage, Status, Structure } from '@texforge/protocol';
 
 import type { FileRead, TexforgeApi } from '../shared/api.ts';
-import type { AssistantAnswer, AssistantRequest, AssistantState } from '../shared/assistant-api.ts';
+import { SIDE_BAR_NAME, type AssistantAnswer, type AssistantRequest, type AssistantState } from '../shared/assistant-api.ts';
+import { isOwnRequest, ownRequest, type Decision, type OwnRequest, type OwnSide, type Proposal } from './ai/own-edits.ts';
 import { h } from './dom.ts';
 import { fileBytes } from './edits.ts';
 import type { Notice } from './notices.ts';
@@ -35,7 +38,7 @@ export interface AssistantEditor {
   buffers(): Array<{ file: FileId; version: number; dirty: boolean }>;
   outsideState(file: FileId): (Omit<BufferNow, 'lineNow'> & { dirty: boolean; lineNow(line: number, version: number): number | null }) | null;
   applyOutside(file: FileId, spec: TransactionSpec, flash?: ReadonlyArray<{ from: number; to: number }>): boolean;
-  suggest(file: FileId, s: { id: number; changes: ReadonlyArray<{ from: number; to: number; insert: string }> } | null): boolean;
+  suggest(file: FileId, s: { id: number; changes: ReadonlyArray<{ from: number; to: number; insert: string; before?: true }> } | null, quietly?: boolean): boolean;
   offsetOfLine(file: FileId, line: number): number | null;
   lineNow(file: FileId, line: number, version: number | undefined): number;
   readOnlyShown?(): { key: string; name: string; shown: string } | null;
@@ -59,6 +62,8 @@ export interface AssistantHost {
   /** The newest epoch when the buffers last changed (shell `#epochAtChange`). */
   changeEpoch(): number;
   readFile(file: FileId): Promise<FileRead>;
+  /** The AI side bar's part in the requests of its own server (ai/dock.ts); null while there is no side bar. */
+  sideBar?(): OwnSide | null;
 }
 
 /** The most characters of a selection said in the state. */
@@ -70,6 +75,9 @@ const MAX_DIAGNOSTICS = 500;
 type Answer = AssistantAnswer;
 const ok = (result: unknown): Answer => ({ ok: true, result });
 const no = (error: string): Answer => ({ ok: false, error });
+
+/** How a suggestion ends; `stopped`: the side bar's, taken away. */
+type Ended = 'accepted' | 'rejected' | 'changed' | 'replaced' | 'stopped';
 
 export class AssistantLink {
   readonly #h: AssistantHost;
@@ -83,8 +91,8 @@ export class AssistantLink {
   readonly #replies = new Map<number, (m: SessionMessage) => void>();
   readonly #resourceWaiters = new Set<(m: Extract<SessionMessage, { type: 'resources' }>) => void>();
   #suggestionId = 0;
-  /** The suggestion shown, waiting for Accept or Reject. */
-  #pending: { id: number; file: FileId; expects: string[]; decide(d: 'accepted' | 'rejected' | 'changed' | 'replaced'): void } | null = null;
+  /** The suggestion shown, waiting for Accept or Reject; `sideBar`: the AI side bar's. */
+  #pending: { id: number; file: FileId; expects: string[]; sideBar: boolean; decide(d: Ended): void } | null = null;
 
   constructor(host: AssistantHost) {
     this.#h = host;
@@ -104,8 +112,14 @@ export class AssistantLink {
     this.#indicator.hidden = n === 0;
     this.#indicator.setAttribute('data-clients', String(n));
     this.#label.textContent = n === 0 ? '' : n === 1 ? `${s.clients[0]} connected` : `${n} assistants connected`;
-    this.#indicator.title = n === 0 ? '' : `An AI assistant is connected to this window (${s.clients.join(', ')}): it can read the open files and edit them. Each edit is one step of Edit → Undo.`;
+    const who = n === 1 && s.clients[0] === SIDE_BAR_NAME ? `The ${SIDE_BAR_NAME} is connected to this window` : `An AI assistant is connected to this window (${s.clients.join(', ')})`;
+    this.#indicator.title = n === 0 ? '' : `${who}: it can read the open files and edit them. Each edit is one step of Edit → Undo.`;
     if (n === 0 && this.#pending) this.#pending.decide('rejected');
+  }
+
+  /** Take away a suggestion of the side bar's that waits: at Stop, a new conversation and another project. */
+  withdraw(): void {
+    if (this.#pending?.sideBar) this.#pending.decide('stopped');
   }
 
   /** A session message (before the panes see it). True when it was the answer to a question of this link's own. */
@@ -148,6 +162,8 @@ export class AssistantLink {
   async #run(r: AssistantRequest): Promise<Answer> {
     const ed = this.#editor();
     if (!ed) return no('The window’s editor is not ready.');
+    // the side bar's own rules, while Settings say its tools are its own
+    if (r.sideBar?.own && isOwnRequest(r)) return this.#own(ed, r, r.sideBar.turn);
     switch (r.op) {
       case 'state':
         return ok(this.#stateOf(ed, r.review));
@@ -161,7 +177,7 @@ export class AssistantLink {
       case 'edit': {
         const b = ed.outsideState(r.file);
         if (!b) return no(`${r.file} is not open in TeXforge’s window: open it first (open_in_app), then read it.`);
-        return this.#edit(ed, r.file, b, resolveReplacements(b, r.version, r.edits), r.review, r.timeoutMs);
+        return this.#edit(ed, r.file, b, resolveReplacements(b, r.version, r.edits), r.review, r.timeoutMs, r.sideBar?.turn);
       }
       case 'insert':
       case 'replace-selection': {
@@ -171,7 +187,7 @@ export class AssistantLink {
         const b = ed.outsideState(file);
         if (!b) return no('No file is in front in the window.');
         const res = r.op === 'insert' ? cursorInsert(b, r.text, r.version) : selectionReplace(b, r.text, r.expected, r.version);
-        return this.#edit(ed, file, b, res, r.review, r.timeoutMs);
+        return this.#edit(ed, file, b, res, r.review, r.timeoutMs, r.sideBar?.turn);
       }
       case 'doc':
         return this.#doc(r.wait === true, r.timeoutMs ?? 120_000);
@@ -218,10 +234,17 @@ export class AssistantLink {
     return out;
   }
 
-  /** Make an edit, or show it for review; the answer says what happened, in words for the assistant. */
-  async #edit(ed: AssistantEditor, file: FileId, b: NonNullable<ReturnType<AssistantEditor['outsideState']>>, res: Resolved, review: boolean, timeoutMs: number | undefined): Promise<Answer> {
+  /** The side bar's own request, by its rules (ai/own-edits.ts); its reviews are shown here. */
+  async #own(ed: AssistantEditor, r: OwnRequest, turn: string): Promise<Answer> {
+    const side = this.#h.sideBar?.();
+    if (!side) return no('Stopped by the user.');
+    return ownRequest(side.host(turn), r, turn, (p, timeoutMs) => this.#propose(ed, side, turn, p, timeoutMs));
+  }
+
+  /** Make an edit, or show it for review; the answer says what happened, in words for the assistant. `turn`: the side bar's answer it is of. */
+  async #edit(ed: AssistantEditor, file: FileId, b: NonNullable<ReturnType<AssistantEditor['outsideState']>>, res: Resolved, review: boolean, timeoutMs: number | undefined, turn: string | undefined): Promise<Answer> {
     if (!res.ok) return no(`Refused: ${res.reason}`);
-    if (review) return this.#review(ed, file, res.changes, timeoutMs ?? 300_000);
+    if (review) return this.#review(ed, file, res.changes, timeoutMs ?? 300_000, turn);
     const out = outsideEditSpec(b.state, res.changes, ASSISTANT_EDIT_EVENT);
     if (!out.ok) return no('Refused: the text changed while the edit was being made; read the buffer again.');
     if (!ed.applyOutside(file, out.spec, out.ranges)) return no(`${file} is no longer open.`);
@@ -237,13 +260,17 @@ export class AssistantLink {
   }
 
   /** "Review first": the edit shown as a suggestion; made only on Accept, and only if the text it replaces is still there. */
-  async #review(ed: AssistantEditor, file: FileId, changes: OutsideChange[], timeoutMs: number): Promise<Answer> {
+  async #review(ed: AssistantEditor, file: FileId, changes: OutsideChange[], timeoutMs: number, turn: string | undefined): Promise<Answer> {
     this.#pending?.decide('replaced');
     const id = ++this.#suggestionId;
+    // for the side bar, whose line in the conversation says that the edit waits
+    const tell = (waits: FileId | null): void => {
+      if (turn !== undefined) this.#h.sideBar?.()?.reviewing(turn, waits);
+    };
     const expects = changes.map((c) => c.expect ?? (ed.outsideState(file)?.state.sliceDoc(c.from, c.to) ?? ''));
-    const decision = new Promise<'accepted' | 'rejected' | 'changed' | 'replaced'>((resolve) => {
+    const decision = new Promise<Ended>((resolve) => {
       this.#pending = {
-        id, file, expects,
+        id, file, expects, sideBar: turn !== undefined,
         decide: (d) => {
           if (this.#pending?.id !== id) return;
           this.#pending = null;
@@ -254,6 +281,7 @@ export class AssistantLink {
       };
     });
     ed.suggest(file, { id, changes: changes.map((c) => ({ from: c.from, to: c.to, insert: c.insert })) });
+    tell(file);
     let made: Array<{ from: number; to: number }> = [];
     const accept = (): void => {
       const p = this.#pending;
@@ -268,25 +296,90 @@ export class AssistantLink {
       made = out.ranges;
       p.decide('accepted');
     };
-    this.#h.notice({
-      id: 'assistant-suggestion',
-      tone: 'info',
-      text: `${this.#clients[0] ?? 'The assistant'} suggests an edit in ${file}.`,
-      detail: 'Shown in the editor: struck-through text goes, the green text comes in.',
-      sticky: true,
-      actions: [
-        { label: 'Accept', run: accept, closes: false, testId: 'assistant-accept' },
-        { label: 'Reject', run: () => this.#pending?.id === id && this.#pending.decide('rejected'), closes: false, testId: 'assistant-reject' },
-      ],
-    });
+    this.#askAbout(turn !== undefined, file, accept, () => this.#pending?.id === id && this.#pending.decide('rejected'));
     let timer: ReturnType<typeof setTimeout> | null = null;
     const d = await Promise.race([decision, new Promise<'waiting'>((r) => (timer = setTimeout(() => r('waiting'), timeoutMs)))]);
     if (timer) clearTimeout(timer);
+    tell(null);
     if (d === 'accepted') return ok({ ...(this.#made(ed, file, made, 'accepted by the user') as object) });
     if (d === 'waiting') return ok({ file, outcome: 'still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted' });
     if (d === 'changed') return no('The user accepted, but the text the edit replaces had changed meanwhile, so nothing was made; read the buffer again.');
     if (d === 'replaced') return ok({ file, outcome: 'withdrawn: a newer suggestion took its place' });
     return ok({ file, outcome: 'rejected by the user: nothing was changed' });
+  }
+
+  /**
+   * The side bar's own edit shown for review (ai/own-edits.ts `Proposal`): made on Accept, in the
+   * side bar's way. The file on screen stays; Show brings the suggestion's.
+   */
+  #propose(ed: AssistantEditor, side: OwnSide, turn: string, p: Proposal, timeoutMs: number): Promise<Decision> {
+    this.#pending?.decide('replaced');
+    const id = ++this.#suggestionId;
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const answer = (d: Decision): void => {
+        clearTimeout(timer);
+        side.reviewing(turn, null);
+        resolve(d);
+      };
+      const end = (d: Decision): void => {
+        if (this.#pending?.id !== id) return;
+        this.#pending = null;
+        ed.suggest(p.file, null);
+        this.#h.closeNotice('assistant-suggestion');
+        answer(d);
+      };
+      this.#pending = {
+        id, file: p.file, expects: [], sideBar: true,
+        decide: (how) => {
+          if (how !== 'accepted') end({ how });
+        },
+      };
+      if (!ed.suggest(p.file, { id, changes: p.changes }, true)) return end({ how: 'changed' });
+      side.reviewing(turn, p.file);
+      // where its changes are now: typing moves them
+      const shown = () => {
+        const s = ed.outsideState(p.file)?.state.field(outsideSuggestion, false);
+        return s?.id === id ? s : null;
+      };
+      const accept = (): void => {
+        if (this.#pending?.id !== id) return;
+        const s = shown();
+        if (!s) return end({ how: 'changed' });
+        const made = p.accept(s.changes.map(({ from, to }) => ({ from, to })));
+        // (the editor cannot take them now: the suggestion stays for another try)
+        if (made === 'busy') return;
+        if (made === 'changed') end({ how: 'changed' });
+        else if ('refused' in made) end({ how: 'refused', words: made.refused });
+        else end({ how: 'accepted', made });
+      };
+      const show = (): void => {
+        const s = shown();
+        // (shown anew, its file comes to the front, scrolled to it)
+        if (s) ed.suggest(p.file, s);
+      };
+      this.#askAbout(true, p.file, accept, () => end({ how: 'rejected' }), p.file === ed.active ? undefined : show);
+      // not decided in time, the request is answered and the suggestion stays
+      timer = setTimeout(() => answer({ how: 'waiting' }), timeoutMs);
+    });
+  }
+
+  /** The notice of a suggestion: Accept, Reject, and `show` where its file is not the one in front. */
+  #askAbout(sideBar: boolean, file: FileId, accept: () => void, reject: () => void, show?: () => void): void {
+    // (a request that is not the side bar's is another assistant's)
+    const who = sideBar ? `The ${SIDE_BAR_NAME}` : (this.#clients.find((c) => c !== SIDE_BAR_NAME) ?? 'The assistant');
+    this.#h.notice({
+      id: 'assistant-suggestion',
+      tone: 'info',
+      text: `${who} suggests an edit in ${file}.`,
+      detail: 'Shown in the editor: struck-through text goes, the green text comes in.',
+      sticky: true,
+      actions: [
+        { label: 'Accept', run: accept, closes: false, testId: 'assistant-accept' },
+        { label: 'Reject', run: reject, closes: false, testId: 'assistant-reject' },
+        ...(show ? [{ label: 'Show', run: show, closes: false, testId: 'assistant-show' }] : []),
+      ],
+    });
   }
 
   // ---------------------------------------------------------------- the window's typesetting

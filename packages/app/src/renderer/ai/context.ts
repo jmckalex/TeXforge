@@ -137,7 +137,7 @@ export function readContext(source: ContextSource): AiContext {
     let selected = text.slice(from, to);
     if (selected.length > SELECTION_CHARS) {
       const kept = clip(selected, SELECTION_CHARS - 200);
-      selected = `${kept}\n[cut: the selection has ${selected.length} characters and only the first ${kept.length} are shown; insert_at_cursor would replace all of it]`;
+      selected = `${kept}\n[cut: the selection has ${selected.length} characters and only the first ${kept.length} are shown; replace_selection would replace all of it]`;
     }
     // a selection that ends with a line break does not take the line after it
     selection = { fromLine: lineOf(text, from), toLine: lineOf(text, text[to - 1] === '\n' ? to - 1 : to), text: selected };

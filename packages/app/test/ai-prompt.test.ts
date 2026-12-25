@@ -3,9 +3,11 @@
  * editor's state in front of the user's words, which text from the document cannot close.
  */
 
+import fs from 'node:fs';
+
 import { describe, expect, test } from 'vitest';
 
-import { APA7, LEFT_OUT, SYSTEM_PROMPT, Transcript, withContext } from '../src/main/ai/prompt.ts';
+import { APA7, LEFT_OUT, NO_PROJECT, SYSTEM_PROMPT, Transcript, withContext, withoutProject, withoutStyle } from '../src/main/ai/prompt.ts';
 import type { AiContext } from '../src/shared/ai-api.ts';
 
 const CONTEXT: AiContext = {
@@ -38,11 +40,19 @@ selected: only the text in <selection>, from line 241 to line 243
 describe('what the model is told', () => {
   test('the system prompt', () => {
     const lines = SYSTEM_PROMPT.split('\n');
-    expect(lines).toHaveLength(7);
+    expect(lines).toHaveLength(9);
     expect(lines[0]).toMatch(/^You are the writing assistant in TeXforge, a LaTeX editor\./);
-    expect(lines[3]).toBe('"Here", "this" and "this sentence" mean the selection, or the place of the cursor if nothing is selected. The selection is only the text between <selection> and </selection>, often one sentence inside a long line: change only that text.');
-    expect(lines[5]).toBe('A message can carry a <style> block. Follow it for that message.');
-    expect(lines[6]).toMatch(/without repeating the text\.$/);
+    expect(lines[0]).toContain('or says that you may not see the project');
+    expect(lines[5]).toBe('"Here", "this" and "this sentence" mean the selection, or the place of the cursor if nothing is selected. The selection is only the text between <selection> and </selection>, often one sentence inside a long line: change only that text.');
+    expect(lines[7]).toBe('A message can carry a <style> block. Follow it for that message.');
+    expect(lines[8]).toMatch(/without repeating the text\.$/);
+    expect(SYSTEM_PROMPT).toContain('Nothing is saved');
+    // how to edit and how to check, by the names the tools' server has
+    const served = [...fs.readFileSync(new URL('../src/mcp/tools.ts', import.meta.url), 'utf8').matchAll(/^\s+name: '([a-z_]+)',/gm)].map((m) => m[1]);
+    for (const tool of ['read_file', 'read_buffer', 'edit_buffer', 'insert_at_cursor', 'replace_selection', 'typeset', 'diagnostics', 'page_image', 'render_snippet']) {
+      expect(served, tool).toContain(tool);
+      expect(SYSTEM_PROMPT, tool).toContain(tool);
+    }
   });
 
   test('the APA 7th block, backslashes and all', () => {
@@ -63,6 +73,15 @@ describe('the editor’s state in front of the user’s words', () => {
 
   test('with the style: the APA 7th block between the two', () => {
     expect(withContext('Tighten this.', CONTEXT, 'apa7')).toBe(`${EDITOR}\n\n${APA7}\n\nTighten this.`);
+  });
+
+  test('without the project: one sentence in place of the state, and the style’s rules as ever', () => {
+    expect(withoutProject('What is a moderator?', null)).toBe(`<editor>\n${NO_PROJECT}\n</editor>\n\nWhat is a moderator?`);
+    expect(withoutProject('조절변수?', 'apa7')).toBe(`<editor>\n${NO_PROJECT}\n</editor>\n\n${APA7}\n\n조절변수?`);
+    // once the switch is off the rules leave a history, from this message too
+    expect(withoutStyle(withoutProject('x', 'apa7'))).toBe(withoutProject('x', null));
+    expect(NO_PROJECT).toMatch(/has not allowed you to see or change the project/);
+    expect(NO_PROJECT.split('. ')).toHaveLength(1);
   });
 
   test('fields without a value are left out', () => {

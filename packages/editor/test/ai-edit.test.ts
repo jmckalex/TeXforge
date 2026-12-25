@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyByteEdits } from '../src/adapter.ts';
 import { AI_PLACES, AI_TINT_MS, aiTintedLines } from '../src/ai-place.ts';
 import { encodeText, type TextFormat } from '../src/bytes.ts';
+import { outsideSuggestion } from '../src/outside-edit.ts';
 import { TexEditorPane, type FileRead } from '../src/pane.ts';
 import { beginOneStep, endOneStep } from '../src/snippets/one-step.ts';
 
@@ -409,6 +410,16 @@ describe('held places', () => {
     expect(open({ 'main.tex': TEXT }, false).pane.holdPlace('d')).toBeNull();
   });
 
+  it('hold, with `end`, the cursor at the end of the selection, where insert_at_cursor puts its text', () => {
+    const w = open();
+    w.select(7, 4);
+    expect(w.pane.holdPlace('a', true)).toEqual({ file: 'main.tex', from: 7, to: 7 });
+    w.select(9);
+    expect(w.pane.holdPlace('b', true)).toEqual({ file: 'main.tex', from: 9, to: 9 });
+    w.type(0, 'zero ');
+    expect(w.pane.heldPlace('a')).toEqual({ file: 'main.tex', from: 12, to: 12, selected: '' });
+  });
+
   it('move with what is typed before them, behind them and over them', () => {
     const w = open();
     // (the typed text stays as typed: the refill has a test of its own below)
@@ -744,6 +755,19 @@ describe('held places', () => {
     expect(w.pane.heldPlace('p1')).toBeNull();
     expect(w.pane.heldPlace('p3')).not.toBeNull();
     expect(w.pane.view!.state.doc.toString()).toBe(TEXT);
+  });
+});
+
+describe('a suggestion', () => {
+  it('shows its file, unless it is made quietly', () => {
+    const w = open({ 'main.tex': TEXT, 'b.tex': 'x\n' });
+    w.pane.show('b.tex');
+    const suggestion = { id: 1, changes: [{ from: 0, to: 3, insert: '1' }] };
+    expect(w.pane.suggest('main.tex', suggestion, true)).toBe(true);
+    expect(w.pane.active).toBe('b.tex');
+    expect(w.pane.outsideState('main.tex')!.state.field(outsideSuggestion)).toEqual(suggestion);
+    expect(w.pane.suggest('main.tex', suggestion)).toBe(true);
+    expect(w.pane.active).toBe('main.tex');
   });
 });
 

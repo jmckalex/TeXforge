@@ -1,7 +1,8 @@
-// The link between Claude Code and an open window (docs/27-ai-side-bar.md): a private socket that
-// serves TeXforge's five tools (main/ai/live-mcp.ts), and what passes lines to it: on a Mac the
+// The link between Claude Code and main (docs/27-ai-side-bar.md): a private socket that serves the
+// tools of one answer (main/ai/live-mcp.ts), and what passes lines to it: on a Mac the
 // real /usr/bin/nc (these tests run on Macs only), elsewhere TeXforge started with --connect
-// (main/mcp-mode.ts). Electron is stood in for: the relay runs in the test.
+// (main/mcp-mode.ts). Electron is stood in for: the relay runs in the test. The five tools of
+// fixtures/five-tools.ts stand for a list of tools.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import type { AiToolAnswer } from '../src/shared/ai-tool-set.ts';
+import type { AiToolAnswer, AiToolSpec } from '../src/shared/ai-tool-set.ts';
 
 const electron = vi.hoisted(() => ({
   app: {
@@ -29,7 +30,7 @@ vi.mock('electron', () => electron);
 
 const { relayTarget, startMcpMode, startRelay } = await import('../src/main/mcp-mode.ts');
 const { linkToWindow, openLiveMcp } = await import('../src/main/ai/live-mcp.ts');
-const { AI_TOOLS } = await import('../src/shared/ai-tools.ts');
+const { AI_TOOLS } = await import('./fixtures/five-tools.ts');
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 const HOLDER = fileURLToPath(new URL('./fixtures/hold-tools.mjs', import.meta.url));
 
@@ -174,7 +175,7 @@ async function connect(socket: string): Promise<net.Socket> {
 describe.runIf(onUnix)('openLiveMcp', () => {
   const run = vi.fn(async (name: string, _args: Record<string, unknown>): Promise<AiToolAnswer> => answered(`ran ${name}`));
   const open = async () => {
-    const live = await openLiveMcp({ version: '1.2.3', run, log: () => undefined });
+    const live = await openLiveMcp({ version: '1.2.3', tools: AI_TOOLS, run, log: () => undefined });
     cleanups.push(() => live.close());
     return live;
   };
@@ -204,7 +205,7 @@ describe.runIf(onUnix)('openLiveMcp', () => {
     }
   });
 
-  test("offers TeXforge's five tools, each marked as read only or not", async () => {
+  test('offers the tools it was given, each marked as read only or not', async () => {
     const live = await open();
     const s = await connect(live.socket);
     const client = mcpClient(s, s);
@@ -216,6 +217,24 @@ describe.runIf(onUnix)('openLiveMcp', () => {
     }
     // Claude Code writes a longer result to a file, which it cannot read without tools of its own
     for (const t of tools) expect(t._meta).toEqual({ 'anthropic/maxResultSizeChars': 500_000 });
+  });
+
+  test('another list of tools is served as it is, and only it', async () => {
+    const two: AiToolSpec[] = [
+      { name: 'page_image', title: 'Page', description: '쪽을 그림으로 보여 줍니다.', schema: { type: 'object', properties: { page: { type: 'integer' } }, additionalProperties: false }, readOnly: true },
+      { name: 'edit_buffer', title: 'Edit', description: 'Change a buffer.', schema: { type: 'object', properties: {}, additionalProperties: false }, readOnly: false },
+    ];
+    const live = await openLiveMcp({ version: '1.2.3', tools: two, run, log: () => undefined });
+    cleanups.push(() => live.close());
+    const s = await connect(live.socket);
+    const client = mcpClient(s, s);
+    await client.initialize();
+    const { tools } = (await client.request('tools/list')).result;
+    expect(tools.map((t: any) => [t.name, t.description, t.annotations.readOnlyHint])).toEqual([['page_image', '쪽을 그림으로 보여 줍니다.', true], ['edit_buffer', 'Change a buffer.', false]]);
+    run.mockClear();
+    await client.call('page_image', { page: 3 });
+    expect(run).toHaveBeenCalledWith('page_image', { page: 3 });
+    expect((await client.request('tools/call', { name: 'read_file', arguments: {} })).error.message).toMatch(/Unknown tool/);
   });
 
   test('a call is run; ok false is a tool error with the same text; a bad argument is not run', async () => {
@@ -346,7 +365,7 @@ describe('what Claude Code starts to reach the window', () => {
 describe.runIf(onMac)('nc between Claude Code and the window', () => {
   const run = vi.fn(async (name: string, _args: Record<string, unknown>): Promise<AiToolAnswer> => answered(`ran ${name}`));
   const open = async (answer: Parameters<typeof openLiveMcp>[0]['run'] = run) => {
-    const live = await openLiveMcp({ version: '1.2.3', run: answer, log: () => undefined });
+    const live = await openLiveMcp({ version: '1.2.3', tools: AI_TOOLS, run: answer, log: () => undefined });
     cleanups.push(() => live.close());
     return live;
   };

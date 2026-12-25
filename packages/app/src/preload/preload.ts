@@ -148,10 +148,11 @@ const api: TexforgeApi = {
   ai: {
     state: (backend) => ipcRenderer.invoke(AI_INVOKE.state, backend),
     send: (message) => ipcRenderer.invoke(AI_INVOKE.send, message),
-    toolResult: (turn, callId, result) => ipcRenderer.send(AI_SEND.toolResult, turn, callId, result),
     stop: (turn) => ipcRenderer.send(AI_SEND.stop, turn),
     forget: (conversation) => ipcRenderer.send(AI_SEND.forget, conversation),
-    openSettings: () => ipcRenderer.send(AI_SEND.openSettings),
+    access: () => ipcRenderer.invoke(AI_INVOKE.access),
+    allow: () => ipcRenderer.invoke(AI_INVOKE.allow),
+    openSettings: (part) => ipcRenderer.send(AI_SEND.openSettings, part === 'assistant' ? part : undefined),
     look: () => ipcRenderer.send(AI_SEND.look),
   },
   scripts: {

@@ -183,6 +183,8 @@ const stream = (event) => ({ type: 'stream_event', event, session_id, parent_too
 const result = (is_error, text, subtype = 'success') => ({ type: 'result', subtype, is_error, result: text, session_id });
 
 let mcp = null;
+/** The tools the server has named. */
+let offered = [];
 /** The server of --mcp-config ended before it answered. */
 let unstarted = false;
 let interrupt = null;
@@ -343,7 +345,9 @@ async function answer(text) {
       break;
     case 'edit':
       await say('Editing. ');
-      await callTool('edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' });
+      // TeXforge's server's edit, or that of the five tools the unit tests give
+      if (offered.includes('edit_buffer')) await callTool('edit_buffer', { file: 'main.tex', version: 0, edits: [{ old: 'teh', new: 'the' }] });
+      else await callTool('edit_file', { path: 'main.tex', old_text: 'teh', new_text: 'the' });
       break;
     case 'read':
       await callTool('read_file', { path: 'main.tex' });
@@ -395,7 +399,8 @@ async function print() {
     mcp = env.FAKE_CLAUDE_MCP === 'spawn' ? startServer(config) : await connectTo(config.args.at(-1));
     const answered = await open();
     if (answered.result) {
-      note({ tools: (await mcp.request('tools/list', {})).result.tools.map((t) => t.name) });
+      offered = (await mcp.request('tools/list', {})).result.tools.map((t) => t.name);
+      note({ tools: offered });
     } else {
       // a server that ended before it answered: the first line of an answer says it failed
       note({ serverGone: answered });

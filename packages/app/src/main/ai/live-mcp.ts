@@ -1,10 +1,11 @@
 /**
- * The socket that TeXforge's five tools are offered on to Claude Code (docs/27-ai-side-bar.md), and
- * what Claude Code starts to reach it (linkToWindow). It is a Unix socket in a new folder that only
- * the user can read. It takes one connection and then stops listening; on that connection runs
- * TeXforge's own MCP server (mcp/server.ts) with the tools of shared/ai-tools.ts. The folder is
- * removed as soon as the connection has come, which needs the path no longer, so that none is left
- * behind however the link, Claude Code or TeXforge ends.
+ * The socket that the tools of an answer (TeXforge's MCP server, side-bar-tools.ts) are offered on
+ * to Claude Code (docs/27-ai-side-bar.md), and what Claude Code starts to reach it (linkToWindow).
+ * It is a Unix socket in a new folder that only the user can read. It takes one connection and then
+ * stops listening; on that connection runs TeXforge's own MCP server (mcp/server.ts) with the tools
+ * it was given, and each call goes back to main. The folder is removed as soon as the connection
+ * has come, which needs the path no longer, so that none is left behind however the link, Claude
+ * Code or TeXforge ends.
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -13,9 +14,7 @@ import path from 'node:path';
 
 import { LineReader } from '../../mcp/jsonrpc.ts';
 import { McpServer, type Content, type ToolDef } from '../../mcp/server.ts';
-import type { AiToolName } from '../../shared/ai-api.ts';
-import type { AiToolAnswer } from '../../shared/ai-tool-set.ts';
-import { AI_TOOLS } from '../../shared/ai-tools.ts';
+import type { AiToolAnswer, AiToolSpec } from '../../shared/ai-tool-set.ts';
 
 export interface LiveMcp {
   /** The socket's path, which is there until the one connection has come. */
@@ -54,10 +53,12 @@ function withResultLimit(line: string): string {
 
 export async function openLiveMcp(o: {
   version: string;
-  run: (name: AiToolName, args: Record<string, unknown>) => Promise<AiToolAnswer>;
+  /** The tools to offer. */
+  tools: readonly AiToolSpec[];
+  run: (name: string, args: Record<string, unknown>) => Promise<AiToolAnswer>;
   log(line: string): void;
 }): Promise<LiveMcp> {
-  const tools: ToolDef[] = AI_TOOLS.map((t) => ({
+  const tools: ToolDef[] = o.tools.map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
@@ -65,7 +66,7 @@ export async function openLiveMcp(o: {
     annotations: { readOnlyHint: t.readOnly, destructiveHint: false, idempotentHint: t.readOnly, openWorldHint: false },
     async run(args) {
       const r = await o.run(t.name, args);
-      // the server's type of a picture names PNG only, and the five tools answer in words
+      // the server's type of a picture names PNG only, and TeXforge's tools draw only PNG
       const content = r.content as Content[];
       return r.ok ? { content } : { content, isError: true };
     },
