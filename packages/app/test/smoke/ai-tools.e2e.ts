@@ -182,7 +182,13 @@ async function say(p: Page, words: string): Promise<void> {
 const answered = (p: Page, words: string, timeout = 60_000): Promise<void> =>
   waitUntil(`an answer with “${words}”`, async () => (await lastAnswer(p).textContent().catch(() => ''))!.includes(words) && (await send(p).textContent()) === 'Send', timeout);
 
-const lineSays = (p: Page, words: string): Promise<void> => waitUntil(`the line: “${words}”`, async () => (await accessLine(p).isVisible()) && (await accessLine(p).textContent())!.includes(words));
+const lineSays = async (p: Page, words: string): Promise<void> => {
+  try {
+    await waitUntil(`the line: “${words}”`, async () => (await accessLine(p).isVisible()) && (await accessLine(p).textContent())!.includes(words));
+  } catch (e) {
+    throw new Error(`${(e as Error).message}; it says “${await accessLine(p).textContent()}”, visible: ${await accessLine(p).isVisible()}`);
+  }
+};
 
 async function openProject(a: App, folder: string): Promise<void> {
   await a.path('open-folder', folder);
@@ -228,11 +234,12 @@ describe('the tools of the AI side bar', () => {
   let a: App | null = null;
 
   before(async () => {
-    tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-ai-tools-')));
+    // short names: a socket's path (the data folder's assistant/live.sock) has at most 103 bytes
+    tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tft-')));
     home = path.join(tmp, 'home');
     bin = path.join(tmp, 'bin');
     proj = path.join(tmp, 'proj');
-    userData = path.join(tmp, 'user-data');
+    userData = path.join(tmp, 'ud');
     await mkdir(home);
     await mkdir(bin);
     await mkdir(proj);
@@ -320,8 +327,8 @@ describe('the tools of the AI side bar', () => {
     await say(p, 'Say that it was every half hour.');
     await waitUntil('the request', () => server.chats.length > count);
     await p.getByTestId('assistant-disconnect').click();
-    await waitUntil('the answer over', async () => (await send(p).textContent()) === 'Send');
-    assert.equal(await p.getByTestId('ai-end').last().textContent(), 'Stopped.');
+    // (the answer is drawn a frame after the button says Send)
+    await waitUntil('Stopped', async () => (await p.getByTestId('ai-end').last().textContent()) === 'Stopped.' && (await send(p).textContent()) === 'Send');
     release();
     await sleep(700);
     assert.equal(await text(p), MAIN);
@@ -361,6 +368,7 @@ describe('the tools of the AI side bar', () => {
     assert.equal(await suggestion(p).getByTestId('notice-text').textContent(), 'The AI side bar suggests an edit in main.tex.');
     assert.equal(await p.getByTestId('assistant-show').count(), 0, 'its file is on screen');
     assert.deepEqual(await toolLines(p), ['Waiting for you to accept or reject an edit in main.tex']);
+    assert.equal(await p.getByTestId('ai-thinking').last().isVisible(), false, 'no Thinking… while it is the user’s turn');
     assert.ok((await p.locator('[data-suggest-delete]').count()) > 0, 'shown in the editor');
     assert.equal(await text(p), MAIN);
     await p.getByTestId('assistant-accept').click();
@@ -603,6 +611,8 @@ describe('the tools of the AI side bar', () => {
     a = await start();
     const mcp = await four(a.page);
     for (const answer of mcp) assert.ok(!answer.includes('side bar does not'), answer);
+    // the server's own refusal of a link that leads out stands
+    assert.match(mcp[0]!, /leads out of the project folder through a symbolic link/);
     assert.ok(mcp[1]!.includes('the-words-of-the-hidden-file'), mcp[1]);
     assert.equal(JSON.parse(mcp[2]!)['outcome'], 'applied');
     assert.equal(JSON.parse(mcp[3]!)['outcome'], 'applied');

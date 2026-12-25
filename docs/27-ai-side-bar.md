@@ -676,7 +676,8 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   editor as if the keyboard were there, and the keyboard stays in the bar. If the conversation's
   last edit was made in a file that is not on screen, that press only shows the file; if that file
   cannot be shown any more, for example because it was renamed, the press does nothing.
-- "Thinking…" counts the seconds after 5 ("Thinking… 12 s"); VoiceOver does not hear them.
+- "Thinking…" counts the seconds after 5 ("Thinking… 12 s"); VoiceOver does not hear them. It is
+  not shown while an edit waits for the user's Accept or Reject.
 - An answer is shown as far as `markdown.ts` reads it (paragraphs, headings, lists, tables, bold,
   italics, code, code blocks with Copy): no HTML and no links. A table wider than the bar scrolls
   sideways in a box of its own, which the keyboard can reach and VoiceOver can name; the bar itself
@@ -690,8 +691,9 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   one button, **Open Settings** (at AI Assistant) where MCP support or the connection is off,
   **Allow…** before anyone was asked, **Ask Again…** after Don't Allow, none where it is not
   possible. It follows the app event `ai-access`, is said to VoiceOver as it comes, and takes at
-  most four lines in a bar of 260 px. The empty conversation promises reading and editing only
-  while the model may.
+  most four lines in a bar of 260 px. In a low panel it gives way, and scrolls, after the model's
+  line and before the input and Send (`ai.css`). The empty conversation promises reading and
+  editing only while the model may.
 - **A tool call** is one line (`toolLine`), in plain words for each of the server's tools: while it
   runs, when it is done, when it failed (the reason as its title) and when Stop ended it. An edit
   says its lines, with **Show**; one that was rejected, is not yet decided or was replaced says so,

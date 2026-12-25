@@ -206,6 +206,11 @@ export class Conversation {
     if (!x || !part) return;
     if (file !== null) part.review = { file, waiting: true };
     else if (part.review) part.review = { ...part.review, waiting: false };
+    // while it waits, it is the user's turn and not the model's: no Thinking…
+    if (x === this.#running) {
+      x.thinking = file === null;
+      if (x.thinking) x.since = Date.now();
+    }
     this.#view.changed(x);
   }
 

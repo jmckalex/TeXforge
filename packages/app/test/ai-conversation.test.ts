@@ -288,7 +288,10 @@ describe('tool calls', () => {
     t.conversation.reviewing(t.turn(), 'sections/method.tex');
     expect(shape(t.last())[1]).toBe('[Waiting for you to accept or reject an edit in sections/method.tex]');
     expect(t.view.changed).toHaveBeenCalledWith(t.last());
+    // it is the user's turn: no Thinking… while the edit waits, and it begins again after
+    expect(t.last().thinking).toBe(false);
     t.conversation.reviewing(t.turn(), null);
+    expect(t.last().thinking).toBe(true);
     expect(shape(t.last())[1]).toBe('[Inserting at the cursor…]');
     t.conversation.reviewing(t.turn(), 'sections/method.tex');
     t.conversation.reviewing(t.turn(), null);
@@ -298,6 +301,11 @@ describe('tool calls', () => {
     t.call('c3', 'edit_buffer', { file: 'main.tex' });
     t.conversation.reviewing('other', 'main.tex');
     expect(shape(t.last())[2]).toBe('[Editing main.tex…]');
+    // the answer is over: a suggestion taken away then brings no Thinking… back
+    t.conversation.reviewing(t.turn(), 'main.tex');
+    t.conversation.stop();
+    t.conversation.reviewing(t.turn(), null);
+    expect(t.last().thinking).toBe(false);
   });
 
   it('are not shown for a turn that does not run', () => {

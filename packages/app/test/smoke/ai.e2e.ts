@@ -36,6 +36,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { EditorProbe } from '@texforge/editor';
+import { projectKey } from '@texforge/texdist';
 import type { Page } from 'playwright-core';
 
 import { SYSTEM_PROMPT } from '../../src/main/ai/prompt.ts';
@@ -166,7 +167,8 @@ let claudeLog = '';
 const server = new ModelServer();
 
 before(async () => {
-  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'texforge-ai-e2e-')));
+  // short names: a socket's path (the data folder's assistant/live.sock) has at most 103 bytes
+  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tfe-')));
   bin = path.join(tmp, 'bin');
   home = path.join(tmp, 'home');
   claudeLog = path.join(tmp, 'claude.jsonl');
@@ -205,6 +207,26 @@ async function launch(userData: string, start?: Record<string, unknown>, env: Re
   });
   await app.answer('assistant', 0);
   return app;
+}
+
+/**
+ * Keep the user's Allow for `projects` in the data folder, as main does after its question
+ * (assistant/grants.ts): the side bar works there without asking, and shows no line about access.
+ */
+async function allow(userData: string, ...projects: string[]): Promise<void> {
+  await mkdir(userData, { recursive: true });
+  const file = path.join(userData, 'assistant-grants.json');
+  const kept = existsSync(file) ? (JSON.parse(await readFile(file, 'utf8')) as { projects: Record<string, unknown> }).projects : {};
+  for (const project of projects) kept[projectKey(project)] = { answer: 'allow', at: new Date().toISOString() };
+  await writeFile(file, JSON.stringify({ version: 1, projects: kept }));
+}
+
+let folders = 0;
+/** A data folder of its own where `project` is allowed; its name is short, for the socket's sake. */
+async function dataFor(project: string): Promise<string> {
+  const userData = path.join(tmp, `u${++folders}`);
+  await allow(userData, project);
+  return userData;
 }
 
 /** What the stand-in noted: a line for each start, message, signal and tool answer. */
@@ -320,7 +342,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
   before(async () => {
     proj = path.join(tmp, 'proj');
     other = path.join(tmp, 'other');
-    userData = path.join(tmp, 'user-data');
+    userData = path.join(tmp, 'ud');
     main = path.join(proj, 'main.tex');
     await mkdir(proj);
     await mkdir(other);
@@ -656,7 +678,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     await app.page.getByTestId('editor-text').locator('.cm-line').filter({ hasText: 'Most of them answered' }).click({ clickCount: 3 });
     // the line with its line break, which the model's text does not end with
     assert.equal(await probe(app.page, (ed) => ed.text().slice(ed.selection().anchor, ed.selection().head)), 'Most of them answered within a week.\n');
-    server.replies.push(calls('replace_selection', { text: 'Most answered within a week.' }), says('Tightened.'));
+    server.replies.push(calls('replace_selection', { text: 'Most answered within a week.', expected: 'Most of them answered within a week.\n' }), says('Tightened.'));
     await say(app, 'Tighten this.');
     await answered(app, 'Tightened.');
     const tight = MAIN.replace('Most of them answered within a week.', 'Most answered within a week.');
@@ -805,7 +827,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     server.replies.push(
       async (res, asked) => {
         await gate;
-        await calls('replace_selection', { text: 'every member' })(res, asked);
+        await calls('replace_selection', { text: 'every member', expected: 'all members' })(res, asked);
       },
       says('Done.'),
     );
@@ -1185,9 +1207,9 @@ const savedClaudeModel = async (userData: string): Promise<unknown> => (await sa
 async function withProject(name: string, ai: Record<string, unknown>, env: Record<string, string> = {}, ui: Record<string, unknown> = {}, args: string[] = []): Promise<{ a: App; userData: string }> {
   const dir = path.join(tmp, name);
   const project = path.join(dir, 'paper');
-  const userData = path.join(dir, 'user-data');
   await mkdir(project, { recursive: true });
   await writeFile(path.join(project, 'main.tex'), MAIN);
+  const userData = await dataFor(project);
   const a = await launch(userData, settings({ ai: { backend: 'claude-code', ...ai }, ui }), env, args);
   await openProject(a, project);
   return { a, userData };
@@ -1231,7 +1253,7 @@ describe('the versions of Claude Code’s models', { skip: PICTURES !== '' }, ()
     const project = path.join(tmp, 'versions-start', 'paper');
     await mkdir(project, { recursive: true });
     await writeFile(path.join(project, 'main.tex'), MAIN);
-    const a = await launch(path.join(tmp, 'versions-start', 'user-data'), settings({ ai: { backend: 'claude-code' }, ui: { aiBar: true } }));
+    const a = await launch(await dataFor(project), settings({ ai: { backend: 'claude-code' }, ui: { aiBar: true } }));
     try {
       // the window is given its view late, so that all that comes after it waits, the typesetting too
       await a.app.evaluate(({ ipcMain }) => {
@@ -1533,7 +1555,7 @@ describe('the model menu where the AI panel stands low', { skip: PICTURES !== ''
     const project = path.join(dir, 'paper');
     await mkdir(project, { recursive: true });
     await writeFile(path.join(project, 'main.tex'), MAIN);
-    a = await launch(path.join(dir, 'user-data'), settings({ ai: { model: model(1) }, ui: { aiBar: true } }));
+    a = await launch(await dataFor(project), settings({ ai: { model: model(1) }, ui: { aiBar: true } }));
     await openProject(a, project);
   });
   after(async () => {
@@ -2069,6 +2091,7 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       const other = path.join(tmp, 'favorites-windows', 'other');
       await mkdir(other, { recursive: true });
       await writeFile(path.join(other, 'main.tex'), MAIN);
+      await allow(userData, other);
       await a.path('open-folder', other);
       await a.clickMenu('open-folder');
       await waitUntil('the second window', () => a.app.windows().length === 2);
@@ -2228,6 +2251,7 @@ describe('pictures of the AI side bar', { skip: PICTURES === '' || THEMES.length
     ];
     const taken: string[] = [];
 
+    await allow(path.join(tmp, 'pictures'), project);
     let a = await launch(path.join(tmp, 'pictures'), settings(), {}, ['--force-device-scale-factor=2']);
     t.after(() => a.close());
 
@@ -2505,7 +2529,8 @@ describe('pictures of the AI side bar in colour themes', { skip: PICTURES === ''
       await cp(path.join(REPO, 'corpus', 'article'), project, { recursive: true });
       await writeFile(path.join(project, 'main.tex'), (await readFile(path.join(project, 'main.tex'), 'utf8')).replace(TYPO[0], TYPO[1]));
       server.models = [{ id: NEMO, loaded: true }, { id: 'gemma-4-26b-a4b-it-4bit', loaded: false }, { id: 'Llama-4-Scout-17B-16E-Instruct-4bit', loaded: false }];
-      const userData = path.join(dir, 'user-data');
+      const userData = path.join(tmp, `t${looks.indexOf(look)}`);
+      await allow(userData, project);
       // the stand-in's answers warn of a limit, as the real program's do near one (for '6-limit')
       const reset = new Date(Date.now() + 4 * 86_400_000);
       reset.setHours(10, 0, 0, 0);

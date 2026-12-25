@@ -32,6 +32,7 @@ import { after, before, describe, test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { EditorProbe } from '@texforge/editor';
+import { projectKey } from '@texforge/texdist';
 import type { Page } from 'playwright-core';
 
 import { alive, App, sleep, waitUntil } from '../../test/smoke/harness.ts';
@@ -242,10 +243,15 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
     for (const dir of ['bin', 'home', 'project']) await mkdir(path.join(tmp, dir));
     await symlink(FAKE, path.join(tmp, 'bin', 'claude'));
     await symlink(process.execPath, path.join(tmp, 'bin', 'node'));
-    userData = path.join(tmp, 'user-data');
+    // (short: the path of the socket in it, assistant/live.sock, has at most 103 bytes)
+    userData = path.join(tmp, 'ud');
     main = path.join(tmp, 'project', 'main.tex');
     claudeLog = path.join(tmp, 'claude.jsonl');
     await writeFile(main, MAIN);
+    // for the side bar's tools: the project allowed, as after the app's question (assistant/grants.ts);
+    // the settings of the first start let an assistant connect to the window
+    await mkdir(userData);
+    await writeFile(path.join(userData, 'assistant-grants.json'), JSON.stringify({ version: 1, projects: { [projectKey(path.dirname(main))]: { answer: 'allow', at: new Date().toISOString() } } }));
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     before_ = await temporary(os.tmpdir());
   });
@@ -300,6 +306,7 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
       editor: { autosave: 'off', spellcheck: false, wrap: { mode: 'off', column: 80 } },
       ui: { theme: 'light' },
       ai: { backend: 'openai', omlx: false, address: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/v1`, model: 'tiny-chat', claudeModel: '', claudePath: path.join(tmp, 'bin', 'claude') },
+      assistant: { connect: true },
     });
     const info = await a.app.evaluate(({ app, BrowserWindow }) => ({
       packaged: app.isPackaged,
@@ -336,7 +343,7 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
 
     const edited = MAIN.replace(SENTENCE, 'Most answered within a week.');
     const { epoch } = await phase(app);
-    replies.push(calls('edit_file', { path: 'main.tex', old_text: SENTENCE, new_text: 'Most answered within a week.' }), says('Shorter now.'));
+    replies.push(calls('edit_buffer', { file: 'main.tex', version: 0, edits: [{ old: SENTENCE, new: 'Most answered within a week.' }] }), says('Shorter now.'));
     await probe(app.page, (ed, length: number) => ed.select(ed.pos(5, 1), ed.pos(5, 1 + length)), SENTENCE.length);
     await say(app, 'Tighten this sentence.');
     await answered(app, 'Shorter now.');

@@ -58,8 +58,8 @@
 /* ---------------------------------------------------------------- the model */
 
 .ai-head {
-  /* gives way, cut off at its own edge, before the input and Send would */
-  flex: 0 1 auto;
+  /* gives way first, cut off at its own edge, before the input and Send would */
+  flex: 0 1000 auto;
   min-height: 0;
   overflow: hidden;
   padding: 6px 8px;
@@ -273,11 +273,19 @@
 }
 
 /* main's words while the model may not work in the project, the button among them: four lines at
-   most in a side bar of 260 px */
+   most in a side bar of 260 px. In a low panel they are cut, and scroll, so that the input and Send
+   stay in view. (The padding, taken back by the margin, is room for the button's focus ring.) */
 .ai-access {
-  margin: 0 0 4px;
+  margin: -3px -3px 1px;
+  padding: 3px;
   font-size: 11px;
   line-height: 1.35;
+}
+
+.ai-foot > .ai-access {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .ai-access .ai-button {
@@ -308,9 +316,17 @@
 /* ---------------------------------------------------------------- the input */
 
 .ai-foot {
-  flex: none;
+  /* gives way after the head, and only in the line about access */
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: 4px 8px 8px;
   border-top: 1px solid var(--line);
+}
+
+.ai-foot > * {
+  flex: none;
 }
 
 .ai-foot-row {
@@ -400,6 +416,11 @@
 .ai-input:focus-visible {
   border-color: var(--accent-side, var(--accent));
   box-shadow: 0 0 0 1px var(--accent-side, var(--accent));
+}
+
+/* (the line about access takes room too) */
+.ai-foot:has(> .ai-access:not([hidden])) .ai-input {
+  max-height: min(calc(8lh + 10px), max(calc(1lh + 10px), var(--ai-height, 100vh) - 250px));
 }
 
 /* one height, with a default button's look (Send) and without (Stop) */
