@@ -8,7 +8,7 @@
  */
 
 import type { AiBackendId, AiKind, AiModel, AiState, AiToolsChoice } from '../shared/ai-api.ts';
-import { canAdd, sentTo, type AiAddKind } from '../shared/ai-backends.ts';
+import { canAdd, hasModel, isSetUp, sentTo, type AiAddKind } from '../shared/ai-backends.ts';
 import { effortChoices, effortInForce } from '../shared/ai-effort.ts';
 import type { AiEntryField, AiPartEntry, AiPartField, AiPartState, AiSetResult, Choice, SettingsWindowApi } from '../shared/settings-window-api.ts';
 
@@ -289,15 +289,16 @@ export class AiPartModel {
   }
 
   #row(e: AiPartEntry): AiRow {
-    // one without a server is not in the side bar's menu
-    const setUp = e.kind !== 'openai' || e.omlx || e.address !== '';
+    // the one that would take the next message, as the side bar's button has it: with a server
+    // (one without is not in its menu) and with a model where it needs one
+    const answers = this.#state?.backend === e.id && e.on && isSetUp(e) && hasModel(e);
     return {
       id: e.id,
       title: e.title,
       on: e.on,
       where: sentTo(e.where) || (e.omlx ? 'Not set up on this Mac.' : 'No address yet.'),
       report: this.#checkReport(e),
-      inUse: this.#state?.backend === e.id && e.on && setUp,
+      inUse: answers,
       open: this.#open === e.id,
     };
   }

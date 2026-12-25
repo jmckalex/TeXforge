@@ -42,6 +42,13 @@ export function deepActive(): HTMLElement | null {
 /** The least room above or below a button, in px, that a popover is fitted into: some four rows. */
 const ROOM_PX = 120;
 
+/** Whether all of `row` shows in `box`, which scrolls. */
+function within(box: Element, row: Element): boolean {
+  const outer = box.getBoundingClientRect();
+  const inner = row.getBoundingClientRect();
+  return inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+}
+
 export class Popover {
   readonly element: HTMLElement;
   #anchor: HTMLElement | null = null;
@@ -132,6 +139,11 @@ export class Popover {
     const el = this.element;
     const anchor = this.#anchor;
     const scrolled = el.scrollTop;
+    // the row with the keyboard, if it is to be kept in view (at the end): after the user has
+    // changed something in here, only if it was in view, so that the menu does not go back to a
+    // row he has scrolled away from, which would move what is under the pointer
+    const held = document.activeElement;
+    const keep = this.#sized !== null && held !== null && held !== el && el.contains(held) && (!this.#changed || within(el, held));
     el.style.left = '0px';
     el.style.top = '0px';
     el.style.minHeight = '';
@@ -160,8 +172,7 @@ export class Popover {
     el.style.top = `${Math.round(y)}px`;
     el.scrollTop = scrolled;
     // made lower, it must not leave the row with the keyboard out of view
-    const held = document.activeElement;
-    if (this.#sized && held && held !== el && el.contains(held)) held.scrollIntoView({ block: 'nearest' });
+    if (keep) held!.scrollIntoView({ block: 'nearest' });
   }
 
   #focusables(): HTMLElement[] {

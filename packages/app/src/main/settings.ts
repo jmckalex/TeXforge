@@ -16,6 +16,7 @@ import { parseWarningList } from '@texforge/editor/lint';
 import type { AiBackendEntry, AiBackendId, AiToolsChoice } from '../shared/ai-api.ts';
 import type { AiEffort } from '../shared/ai-effort.ts';
 import type { AiFavorite } from '../shared/ai-favorites.ts';
+import { isSetUp } from '../shared/ai-backends.ts';
 import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
 import type { ThemeKind } from '../shared/color-theme.ts';
@@ -520,7 +521,10 @@ export function rendererView(s: UserSettings): RendererSettings {
 
 /** The windows' part of `ai`. */
 function aiView({ backends, backend, models, efforts, favorites, apa7Switch }: UserSettings['ai']): AiSettings {
-  return { backend, backends: backendViews(backends, models), models: { ...models }, efforts: { ...efforts }, favorites: favorites.map((f) => ({ ...f })), apa7Switch };
+  // on, but with no address yet: not among the views, so its favorites are told why
+  const unaddressed = new Set(backends.filter((b) => b.on && !isSetUp(b)).map((b) => b.id));
+  const told = favorites.map((f) => ({ ...f, ...(unaddressed.has(f.backend) ? { noAddress: true as const } : {}) }));
+  return { backend, backends: backendViews(backends, models), models: { ...models }, efforts: { ...efforts }, favorites: told, apa7Switch };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */

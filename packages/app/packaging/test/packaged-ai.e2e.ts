@@ -413,7 +413,8 @@ describe('the side bar and a theme in the packaged app', { concurrency: false },
     assert.equal(sockets.length, 1);
     const own = await app.app.evaluate(({ app }) => app.getPath('temp'));
     const work = notes.find((note) => (note['args'] as string[] | undefined)?.includes('-p'))!['cwd'] as string;
-    assert.equal(work, path.join(await realpath(own), 'texforge-claude'), 'the stand-in ran in a folder of TeXforge’s own');
+    const pid = await app.app.evaluate(() => process.pid);
+    assert.equal(work, path.join(await realpath(own), `texforge-claude-${pid}`), 'the stand-in ran in a folder of TeXforge’s own');
     t.diagnostic(`Claude Code’s folder: ${work}; the socket was ${sockets[0]}`);
 
     await quit(app);

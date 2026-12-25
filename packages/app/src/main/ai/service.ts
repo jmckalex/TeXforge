@@ -269,8 +269,9 @@ export function registerAi(o: {
 
   // ------------------------------------------------ the backends
 
-  // the temporary folder, so that none of the user's AGENTS.md files lies above it
-  const workDir = path.join(app.getPath('temp'), 'texforge-claude');
+  // the temporary folder, so that none of the user's AGENTS.md files lies above it; one for each
+  // process, so that a TeXforge that quits takes no folder away from one that runs beside it
+  const workDir = path.join(app.getPath('temp'), `texforge-claude-${process.pid}`);
   // nc on a Mac, else the app's own binary with --connect (live-mcp.ts, mcp-mode.ts)
   const link = linkToWindow({ platform: process.platform, app: { command: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] } });
 
@@ -530,7 +531,7 @@ export function registerAi(o: {
   /**
    * The window's conversation that a message is part of, to be forgotten when the window reloads,
    * closes or changes project. A window has one: a message with a new ID ends the one before, as
-   * New Conversation does. With another kind of model than last time, or a server at another
+   * New Conversation does. With another entry than last time, or a server at another
    * origin, the old backend forgets it: the new one gets the words, and none of the contents of
    * files that the old one was given.
    */

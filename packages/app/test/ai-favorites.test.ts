@@ -218,6 +218,12 @@ describe('the rows of the Favorites group', () => {
     expect([plain.label, plain.why, plain.id]).toEqual(['Opus 4.1', null, 'claude-opus-4-1']);
   });
 
+  it('of an entry that is on and has no address say so, not that it is off', () => {
+    const unaddressed: AiFavorite = { backend: 'openai-1', model: 'gemma-4', label: '젬마 4', noAddress: true };
+    const rows = favoriteRows([unaddressed, { backend: 'openai-2', model: 'x', label: 'x' }], states(null, null), choice, on(claudeRows(null, '')));
+    expect(shown(rows)).toEqual(['젬마 4 | No address | It has no address in Settings yet.', 'x | Off | Turned off in Settings.']);
+  });
+
   it('of an entry that is off stay, dim; those of Anthropic’s own endpoint say what it costs', () => {
     const rows = favoriteRows([server('a'), claude('', 'Claude Code’s choice')], states(listed, claudeReady), choice, on([]).slice(0, 1));
     expect(shown(rows)).toEqual(['a | Off | Turned off in Settings.', 'Claude Code’s choice | Claude Code']);

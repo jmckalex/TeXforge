@@ -1008,7 +1008,7 @@ describe('the AI side bar', { skip: PICTURES !== '' }, () => {
     const run = log.find((e) => (e['args'] as string[] | undefined)?.includes('--system-prompt'))!;
     assert.equal((run['args'] as string[])[(run['args'] as string[]).indexOf('--model') + 1], 'claude-opus-5-5');
     assert.ok(!(run['args'] as string[]).includes('--effort'), 'the model’s own effort');
-    assert.match(run['cwd'] as string, /texforge-claude$/);
+    assert.equal(path.basename(run['cwd'] as string), `texforge-claude-${app.mainPid}`, 'a folder of this TeXforge’s own');
     const { server: config } = log.find((e) => e['server'])!;
     if (process.platform === 'darwin') {
       // on a Mac nc passes the lines on: no second TeXforge is started
@@ -1476,6 +1476,72 @@ describe('several backends at once', { skip: PICTURES !== '' }, () => {
       assert.equal(await claude.getByTestId('setting-ai.effort').inputValue(), 'high');
       const local = await unfolded(s, 'openai');
       assert.deepEqual(await Promise.all(['setting-ai.address', 'setting-ai.model'].map((id) => local.getByTestId(id).inputValue())), [server.url, 'tiny-chat']);
+    } finally {
+      await a.close().catch(() => undefined);
+    }
+  });
+
+  // the help's steps for oMLX, Claude Code and a Claude endpoint, as they stand
+  test('a model chosen in Settings while nobody answers makes its entry answer; the menu and Settings changed at once are both kept', async (t) => {
+    const omlx = new ModelServer(); // oMLX's stand-in, named in an oMLX settings file of the run's own HOME
+    const paid = new ClaudeServer();
+    omlx.models = [{ id: 'Qwen3.5-35B-A3B-4bit', loaded: true }];
+    await omlx.listen();
+    await paid.listen();
+    await mkdir(path.join(home, '.omlx'), { recursive: true });
+    await writeFile(path.join(home, '.omlx', 'settings.json'), JSON.stringify({ server: { host: '127.0.0.1', port: Number(new URL(omlx.url).port) } }));
+    t.after(() => Promise.all([omlx.close(), paid.close(), rm(path.join(home, '.omlx'), { recursive: true, force: true })]));
+    const { a, userData } = await withList('steps', { backends: [entry('claude-code', 'claude-code', { path: path.join(bin, 'claude') }), entry('omlx', 'openai', { omlx: true, on: false })], backend: '' });
+    try {
+      const p = a.page;
+      await labelled(a, 'Choose a Model');
+      const s = await openSettings(a);
+
+      await s.getByTestId('ai-entry-omlx').getByTestId('ai-on').click();
+      const local = await unfolded(s, 'omlx');
+      assert.equal(await local.getByTestId('ai-omlx-found').textContent(), `Address found: ${omlx.url}`);
+      assert.equal(await local.getByTestId('ai-in-use').isVisible(), false, 'nobody answers without a model');
+      await local.getByTestId('ai-check').click();
+      await waitUntil('its models', async () => (await local.getByTestId('ai-check-status').textContent()) === '1 model.');
+      await local.getByTestId('ai-model-list').selectOption('Qwen3.5-35B-A3B-4bit');
+      await labelled(a, 'Qwen3.5-35B-A3B-4bit');
+      await local.getByTestId('ai-in-use').waitFor();
+      await waitUntil('oMLX answers, saved', async () => (await savedAi(userData))['backend'] === 'omlx');
+
+      const program = await unfolded(s, 'claude-code');
+      await program.getByTestId('ai-check').click();
+      await waitUntil('signed in', async () => (await program.getByTestId('ai-check-status').textContent()) === 'Claude Code is installed and signed in.');
+      await choose(a, 'claude-code', 'claude-opus-5-5', 'Opus 5.5');
+      await program.getByTestId('ai-in-use').waitFor();
+
+      await s.getByTestId('ai-add').click();
+      await s.getByTestId('ai-add-claude').click();
+      const added = s.getByTestId('ai-entry-claude-1');
+      await added.getByTestId('setting-ai.address').fill(paid.url);
+      await added.getByTestId('setting-ai.address').press('Enter');
+      await waitUntil('the address saved', async () => !!(await savedEntry(userData, 'claude-1'))?.['address']);
+      await added.getByTestId('ai-key').fill('made-up-key');
+      await added.getByTestId('ai-key').press('Enter');
+      await waitUntil('the key saved', async () => (await added.getByTestId('ai-key-status').textContent()) === 'A key is saved for this server.');
+      await added.getByTestId('ai-check').click();
+      await waitUntil('its model', async () => (await added.getByTestId('ai-check-status').textContent()) === '1 model.');
+      await added.getByTestId('ai-model-list').selectOption('claude-test-1');
+      await waitUntil('saved', async () => (await savedModel(userData, 'claude-1')) === 'claude-test-1');
+      assert.equal((await savedAi(userData))['backend'], 'claude-code', 'somebody answers already: the model only');
+
+      // a model chosen in the menu and a name typed in Settings, at once
+      const name = added.getByTestId('setting-ai.name');
+      await name.fill('Lab');
+      await p.getByTestId('ai-model').click();
+      const row = p.getByTestId('ai-menu-claude-1').locator('[data-model="claude-test-1"]');
+      await row.waitFor();
+      await Promise.all([row.click(), name.press('Enter')]);
+      await waitUntil('both kept', async () => (await savedAi(userData))['backend'] === 'claude-1' && (await savedEntry(userData, 'claude-1'))?.['name'] === 'Lab');
+      await labelled(a, 'Claude Test 1');
+      await added.getByTestId('ai-in-use').waitFor();
+      assert.equal(await name.inputValue(), 'Lab');
+      await p.getByTestId('ai-model').click();
+      await waitUntil('the name in the menu', async () => (await p.getByTestId('ai-menu-claude-1').locator('.ai-menu-title').textContent()) === 'LabOn this Mac');
     } finally {
       await a.close().catch(() => undefined);
     }
@@ -2281,6 +2347,34 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
     }
   });
 
+  // A click on a star can widen the menu (a favorite's row is longer), which places it again: it
+  // then went back to the row with the keyboard, and the row under the pointer moved
+  test('opened with the keyboard, a star clicked further down, the menu stays where it is when its size then changes', async () => {
+    const usual = server.models;
+    const model = (i: number): string => `local-model-${String(i).padStart(2, '0')}`;
+    server.models = Array.from({ length: 30 }, (_, i) => ({ id: model(i + 1), loaded: false }));
+    const { a } = await withProject('favorites-wide', { backend: 'openai', model: model(1) }, {}, { aiBar: true });
+    try {
+      const p = a.page;
+      const popover = p.getByTestId('ai-side-bar').getByTestId('popover');
+      await p.getByTestId('ai-model').focus();
+      await p.keyboard.press('Enter');
+      await listsIn(p, VERSIONS.length + 30);
+      await placed(p);
+      await rowOf(p, 'openai', model(15)).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const at = (await starOf(p, 'openai', model(15)).boundingBox())!;
+      await p.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      await sleep(200);
+      const from = await popover.evaluate((el) => el.scrollTop);
+      await popover.evaluate((el) => void (el.style.minWidth = `${(el as HTMLElement).offsetWidth + 12}px`));
+      await placed(p);
+      assert.equal(await popover.evaluate((el) => el.scrollTop), from);
+    } finally {
+      server.models = usual;
+      await a.close().catch(() => undefined);
+    }
+  });
+
   test('the row under the pointer stays where it is when a star is clicked in a long, scrolled menu', async () => {
     const usual = server.models;
     const model = (i: number): string => `local-model-${String(i).padStart(2, '0')}`;
@@ -2345,8 +2439,8 @@ describe('favorite models', { skip: PICTURES !== '' }, () => {
       await placed(p);
       assert.ok((await popover.evaluate((el) => el.scrollTop)) > 100, 'the menu has gone to the model in use');
       await popover.evaluate((el) => void (el.scrollTop = 0));
-      const at = (await favoriteStar(p, model(2)).boundingBox())!;
-      await p.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      // (measured as it is clicked: a late redraw could have moved it)
+      await favoriteStar(p, model(2)).click();
       await sleep(200);
       assert.deepEqual(await favoritesShown(p), [`${model(3)} | ${hostOf()}`]);
       assert.equal(await popover.evaluate((el) => el.scrollTop), 0);

@@ -13,10 +13,10 @@ An AI program outside TeXforge can also typeset your project, look at the result
 The list **Who answers**, in [[TeXforge → Settings…]] under **AI Side Bar**, holds your backends: **Claude Code** on this computer, **oMLX** on this Mac, and as many [OpenAI endpoints](#ai-bar-server) and [Claude endpoints](#ai-bar-claude-endpoint) as you like, 20 entries in all. To begin with it has Claude Code, on, and oMLX, off. A settings file from before the list keeps what you had set up.
 
 - Each entry has a switch. Switch on as many as you like.
-- The button at the right of an entry unfolds its settings, one entry at a time. **Remove** takes it off the list, after asking: with it go its key, if no other entry uses that address, and its favorites.
+- The button at the right of an entry unfolds its settings, one entry at a time. **Remove…**, at their end, takes the entry off the list, after asking: with it go its key, if no other entry uses that address, and its favorites.
 - **Add** adds another endpoint, or Claude Code or oMLX if you have removed them.
 
-The side bar’s model menu lists the models of every backend that is on, a group for each, in the list’s order. Choose a model from any of them at any message: that backend answers from then on, and is told what was said before. The one that answers is marked **In use** in Settings. Until you choose a model, nobody answers.
+The side bar’s model menu lists the models of every backend that is on, a group for each, in the list’s order. Choose a model from any of them at any message: that backend answers from then on, and is told what was said before. The one that answers is marked **In use** in Settings. Until you choose a model, nobody answers. While nobody does, choosing a model in the settings of a backend that is on also makes that backend answer.
 
 Below the list, **Tools** chooses whose rules the AI works by: with **The side bar’s own**, it leaves linked and hidden files and commands that run programs alone, and takes care of the cursor and the spaces around an edit; with **TeXforge’s MCP server**, it works exactly as another assistant that connects to TeXforge. Under it, **Show the APA 7th Switch** shows or hides the [APA 7th](#ai-bar-apa) switch.
 
@@ -24,7 +24,7 @@ Below the list, **Tools** chooses whose rules the AI works by: with **The side b
 
 1. Start oMLX, with a model that can call tools.
 2. Open [[TeXforge → Settings…]], choose **AI Side Bar**, and switch on **oMLX** in the list **Who answers**. Unfold it to see the address found.
-3. Choose a model: open the model menu at the top of the side bar, or press **Check** in oMLX’s settings.
+3. Choose a model: in the model menu at the top of the side bar, or press **Check** in oMLX’s settings and choose one from the list.
 
 TeXforge reads oMLX’s address and key from oMLX’s own settings file, `~/.omlx/settings.json`, each time it needs them, and keeps no copy: change them in oMLX, and TeXforge follows. If you keep oMLX’s files elsewhere, add oMLX as an [OpenAI endpoint](#ai-bar-server) instead, with its address and key.
 
@@ -56,7 +56,7 @@ TeXforge can use the Claude Code program installed on your computer, on your Cla
 
 1. Install Claude Code, and sign in in Terminal with `claude auth login`, choosing your Claude plan.
 2. In [[TeXforge → Settings…]], under **AI Side Bar**, unfold **Claude Code** in the list **Who answers** (if you removed it, **Add** puts it back), see that it is switched on, and press **Check**. If the program is not found, is too old or is not signed in, it says so, with the command to run where there is one, and **Copy Command**.
-3. Choose its model if you like: Claude Code’s own choice, or any version of Fable, Opus and Sonnet that your Claude Code has, the newest first. If TeXforge does not find the program, give its full path.
+3. Choose a model in the side bar’s model menu: Claude Code’s own choice, or any version of Fable, Opus and Sonnet that your Claude Code has, the newest first; **Model** in its settings sets it too. If TeXforge does not find the program, give its full path there.
 
 Each model is named with its version, on the button, in the menu and in Settings. The versions are those your Claude Code lists: newer models can need a newer Claude Code, which `claude update` in Terminal installs. A version you choose stays chosen when a newer one comes.
 
@@ -70,7 +70,7 @@ TeXforge never offers a Claude login and never reads or stores a Claude token: y
 
 Each model in the side bar’s model menu has a star at the right end of its row. Click the star and the model is a favorite: it then also stands in a **Favorites** group at the top of the menu, in the order you added it, with where it runs (**Claude Code**, **oMLX**, or your endpoint’s name or host, with **billed as API use** beside Anthropic’s own). Click a filled star to take the model out again. A click on a star chooses no model and leaves the menu open.
 
-The Favorites group is there as soon as the menu opens, before the lists of models have come, so you can choose a favorite at once. A favorite that cannot be used now stays, dim: its backend is switched off or is not ready, or its list no longer has it. Point at it to see why. Its star still takes it out. Removing a backend from the list takes its favorites with it. Favorites are the same in every window, and the effort is not part of one. There can be 50 at most.
+The Favorites group is there as soon as the menu opens, before the lists of models have come, so you can choose a favorite at once. A favorite that cannot be used now stays, dim: its backend is switched off, has no address yet or is not ready, or its list no longer has it. Point at it to see why. Its star still takes it out. Removing a backend from the list takes its favorites with it. Favorites are the same in every window, and the effort is not part of one. There can be 50 at most.
 
 With the keyboard, Up and Down go from row to row, Right goes to a row’s star and Left back, and Return or the space bar on a star adds or removes the favorite.
 
@@ -112,9 +112,9 @@ While the **APA 7th** switch above the input is on, the model is asked to follow
 Opening the side bar or Settings sends nothing of your documents. With a model server chosen, it asks no server and starts no program.
 
 - **Showing the side bar, or its part of Settings, while Claude Code answers** starts Claude Code, if it is installed, to see whether it is signed in and which models it has, once while TeXforge runs and with no message to a model. A side bar that is open as a project opens waits until the typesetting has begun.
-- **Opening the model menu** asks the server for its list of models, and starts Claude Code, if it is installed, to see whether it is signed in and, if it has not said yet, which models it has. Nothing of your documents goes.
-- **Check** in Settings does the same for the one you chose.
+- **Opening the model menu** asks each server that is on for its list of models, and starts Claude Code, if it is on and installed, to see whether it is signed in and, if it has not said yet, which models it has. Nothing of your documents goes.
+- **Check** in a backend’s settings does the same for that backend.
 - **Sending a message** sends your words; the names of the file on screen, of the other open files and of the main file; the engine and the number of errors; the cursor’s line and column, and the line of the heading above it; the selection; up to 40 lines either side of the cursor, in whatever file is on screen; the APA 7th rules if the switch is on; and the conversation so far. While it answers, the model can ask to read parts of the project’s files and of the TeX installation’s, the list of the project’s files, its headings, labels and citations, the open tabs and the cursor, the errors and warnings, a package’s documentation, and pictures of pages and of the LaTeX it tries out: what it asks for is sent too.
 - **While the model may not work in the project**, because a switch is off or you did not allow it, a message sends only your words, the APA 7th rules if the switch is on, and the conversation so far.
 
-A message and what the model reads go to the server you set up, with its key if you saved one, or, by the Claude Code program, to Anthropic, under your own sign-in and Anthropic’s terms. Claude Code itself tells the model the e-mail address of your account. TeXforge cannot turn that off. With a server on your own computer, nothing leaves the computer. Use the side bar on a project whose contents you are content to send where it says.
+A message and what the model reads go to the server of the backend that answers, with its key if you saved one, or, by the Claude Code program, to Anthropic, under your own sign-in and Anthropic’s terms. Claude Code itself tells the model the e-mail address of your account. TeXforge cannot turn that off. With a server on your own computer, nothing leaves the computer. Use the side bar on a project whose contents you are content to send where it says.

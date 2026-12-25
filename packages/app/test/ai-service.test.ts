@@ -950,7 +950,7 @@ describe('Claude Code', () => {
       Object.defineProperty(process, 'platform', platform);
     }
     expect(reach()).toEqual(itself);
-    expect(claude().options.workDir).toBe(path.join(mocks.temp, 'texforge-claude'));
+    expect(claude().options.workDir).toBe(ownFolder());
     expect(claude().options.config()).toEqual({ path: '/bin/claude', model: 'opus', effort: 'high' });
     expect(claude().options.version).toBe('9.9.9');
   });
@@ -964,12 +964,18 @@ describe('Claude Code', () => {
     expect(claude().options.projects()).toEqual(['/papers/one', '/papers/two']);
   });
 
+  /** Claude Code's folder of this process: a TeXforge that runs beside this one has its own. */
+  const ownFolder = (): string => path.join(mocks.temp, `texforge-claude-${process.pid}`);
+
   it('quitting waits until its processes have ended, and removes its folder', async () => {
     const service = register();
     await service.state('claude-code');
     await service.state('openai');
-    const workDir = path.join(mocks.temp, 'texforge-claude');
+    const workDir = ownFolder();
     fs.mkdirSync(workDir);
+    // another TeXforge's, also an older one's, which all shared one: they stay
+    const others = [`texforge-claude-${process.pid + 1}`, 'texforge-claude'].map((name) => path.join(mocks.temp, name));
+    for (const dir of others) fs.mkdirSync(dir);
     let over = (): void => undefined;
     claude().busy.mockReturnValue(true);
     claude().ended.mockReturnValue(new Promise<void>((r) => (over = r)));
@@ -985,6 +991,7 @@ describe('Claude Code', () => {
     expect(mocks.quit).toHaveBeenCalled();
     for (const fn of mocks.app.get('quit') ?? []) fn({ preventDefault: () => undefined });
     expect(fs.existsSync(workDir)).toBe(false);
+    expect(others.filter((dir) => !fs.existsSync(dir))).toEqual([]);
   });
 
   it('quitting waits for the tools’ server too, which gets the time to be killed', async () => {
@@ -1024,7 +1031,7 @@ describe('Claude Code', () => {
 
   it('a folder that is not empty is left', () => {
     register();
-    const workDir = path.join(mocks.temp, 'texforge-claude');
+    const workDir = ownFolder();
     fs.mkdirSync(workDir);
     fs.writeFileSync(path.join(workDir, 'kept'), '');
     for (const fn of mocks.app.get('quit') ?? []) fn({ preventDefault: () => undefined });
