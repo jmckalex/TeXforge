@@ -1052,6 +1052,13 @@ button.primary {
   font-variant-numeric: tabular-nums;
 }
 
+/* A long message gives way, so that what stands right of it (an assistant's Disconnect) stays in the window; its title has it whole. */
+.sf-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .sf-core[data-state='down'] {
   color: var(--warning);
 }
