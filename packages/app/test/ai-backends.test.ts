@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { checkAddress } from '../src/main/ai/address.ts';
 import { ANTHROPIC_ADDRESS } from '../src/main/ai/anthropic.ts';
-import { defaultBackends, serverAddress } from '../src/main/ai/backend-list.ts';
+import { defaultBackends, serverAddress, setEntry, type AiChoices } from '../src/main/ai/backend-list.ts';
 import { applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, UserSettingsStore, type UserSettings } from '../src/main/settings.ts';
 import { AI_BACKENDS_MAX, canAdd, freeId, groupName, newEntry, runsAt, sentTo } from '../src/shared/ai-backends.ts';
 import type { AiBackendEntry, AiBackendView, AiKind } from '../src/shared/ai-api.ts';
@@ -351,5 +351,50 @@ describe('what the windows are told', () => {
   it('where the text goes, as the line under the model button says it', () => {
     const places = ['api.anthropic.com', 'On this Mac', 'gateway.example.com', 'api.anthropic.com.example.org', 'Anthropic, through Claude Code', ''];
     expect(places.map(sentTo)).toEqual(['api.anthropic.com, billed as API use', ...places.slice(1)]);
+  });
+
+  it('of the favorites, which are of an entry that is on and has no address', () => {
+    const favorites = [fav('openai-3', 'gemma'), fav('openai-4', 'gemma'), fav('claude-1', 'claude-opus-5-5'), fav('openai-1', 'gemma')];
+    const held = sanitizeUserSettings({ ai: { backends, favorites } }).settings;
+    expect(rendererView(held).ai.favorites).toEqual([{ ...favorites[0], noAddress: true }, ...favorites.slice(1)]);
+    // a window saves them back without it
+    applyRendererPatch(held, { ai: { favorites: rendererView(held).ai.favorites } } as never);
+    expect(held.ai.favorites).toEqual(favorites);
+  });
+});
+
+describe('a model chosen in Settings', () => {
+  const list = [CLAUDE_CODE, entry('omlx', 'openai', { omlx: true }), entry('openai-1', 'openai', { address: 'http://127.0.0.1:1234/v1' }), entry('openai-2', 'openai', { on: false, address: 'http://127.0.0.1:1235/v1' }), entry('openai-3', 'openai')];
+  const choices = (backend: string, models: Record<string, string> = {}): AiChoices => ({ backends: list, backend, models, efforts: {}, favorites: [] });
+  const chosen = (from: AiChoices, id: string, value: string): string => {
+    setEntry(from, id, 'model', value);
+    return from.backend;
+  };
+
+  it('while nobody answers makes its entry the one that does', () => {
+    // nobody: none chosen, one that is gone, off, without a model, or without an address
+    for (const nobody of [choices(''), choices('openai-9'), choices('openai-2', { 'openai-2': 'x' }), choices('omlx'), choices('openai-3', { 'openai-3': 'x' })]) {
+      expect(chosen(nobody, 'openai-1', '큐원-30B')).toBe('openai-1');
+      expect(nobody.models['openai-1']).toBe('큐원-30B');
+    }
+    // for Claude Code its own choice is one too
+    expect(chosen(choices(''), 'claude-code', '')).toBe('claude-code');
+  });
+
+  it('once somebody answers changes the model only', () => {
+    for (const somebody of [choices('claude-code'), choices('openai-1', { 'openai-1': 'gemma' }), choices('omlx', { omlx: 'gemma' })]) {
+      const was = somebody.backend;
+      expect(chosen(somebody, was === 'omlx' ? 'openai-1' : 'omlx', 'qwen')).toBe(was);
+    }
+  });
+
+  it('of an entry that is off, or taken back, makes nobody answer', () => {
+    expect(chosen(choices(''), 'openai-2', 'gemma')).toBe('');
+    expect(chosen(choices('', { 'openai-1': 'gemma' }), 'openai-1', '')).toBe('');
+    // nor does another field
+    const on = choices('');
+    setEntry(on, 'openai-1', 'name', 'Lab');
+    setEntry(on, 'claude-code', 'effort', 'high');
+    expect(on.backend).toBe('');
   });
 });

@@ -91,6 +91,7 @@ describe('what is shown', () => {
   });
 
   it('lists every entry, on or off, with where its text goes, and marks the one that answers', () => {
+    setOne('openai-1', { model: 'gemma' });
     expect(model.view().entries.map((e) => [e.id, e.title, e.on, e.where, e.inUse, e.open])).toEqual([
       ['claude-code', 'Claude Code', true, 'Anthropic, through Claude Code', false, false],
       ['omlx', 'oMLX', false, 'Not set up on this Mac.', false, false],
@@ -100,8 +101,11 @@ describe('what is shown', () => {
     set({ backend: 'omlx' });
     expect(row('omlx').inUse).toBe(false); // it is off
     setOne('omlx', { on: true });
+    expect(row('omlx').inUse).toBe(false); // nobody answers until it has a model (his old settings)
+    setOne('omlx', { model: '큐원-30B' });
     expect(row('omlx').inUse).toBe(true);
     set({ backend: 'openai-1' });
+    expect(row('openai-1').inUse).toBe(true);
     setOne('openai-1', { address: '', where: '', server: '' });
     expect(row('openai-1')).toMatchObject({ where: 'No address yet.', inUse: false });
   });

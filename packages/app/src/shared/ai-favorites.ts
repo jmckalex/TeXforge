@@ -12,6 +12,8 @@ export interface AiFavorite {
   model: string;
   /** Its name for the user when it was made a favorite, shown until its list is there. */
   label: string;
+  /** Only as a window is told it: its entry is on and has no address yet. Never saved. */
+  noAddress?: true;
 }
 
 export const MAX_FAVORITES = 50;

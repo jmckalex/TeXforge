@@ -8,7 +8,7 @@
 import path from 'node:path';
 
 import type { AiBackendEntry, AiBackendId, AiBackendView, AiKind } from '../../shared/ai-api.ts';
-import { AI_BACKENDS_MAX, AI_NAME_MAX, entryName, newEntry } from '../../shared/ai-backends.ts';
+import { AI_BACKENDS_MAX, AI_NAME_MAX, entryName, hasModel, isSetUp, newEntry } from '../../shared/ai-backends.ts';
 import { AI_EFFORTS, type AiEffort } from '../../shared/ai-effort.ts';
 import { readFavorites, type AiFavorite } from '../../shared/ai-favorites.ts';
 import type { AiEntryField, AiPartEntry } from '../../shared/settings-window-api.ts';
@@ -214,7 +214,7 @@ export function serverAddress({ kind, address, omlx }: AiBackendEntry): string {
 /** What a window is told of the entries that are on and set up. `models`: the model chosen for each. */
 export function backendViews(backends: readonly AiBackendEntry[], models: Readonly<Record<AiBackendId, string>>): AiBackendView[] {
   return backends
-    .filter((b) => b.on && (b.kind !== 'openai' || b.omlx || b.address !== ''))
+    .filter((b) => b.on && isSetUp(b))
     .map((b): AiBackendView => {
       const { id, kind } = b;
       const name = entryName(b);
@@ -256,9 +256,22 @@ export function removeEntry(ai: AiChoices, id: AiBackendId): void {
   if (ai.backend === id) ai.backend = '';
 }
 
-/** A field of an entry changes, as checkAiEntry() (settings-form.ts) made its value. */
+/** Who answers the next message, '' for nobody: the chosen entry, on, with a server, and with a model where it needs one. */
+function answering({ backends, backend, models }: AiChoices): AiBackendId {
+  const entry = backends.find((b) => b.id === backend);
+  return entry?.on && isSetUp(entry) && hasModel({ kind: entry.kind, model: models[entry.id] ?? '' }) ? entry.id : '';
+}
+
+/**
+ * A field of an entry changes, as checkAiEntry() (settings-form.ts) made its value. A model chosen
+ * while nobody answers makes its entry the one that does, if it is on.
+ */
 export function setEntry(ai: AiChoices, id: AiBackendId, field: AiEntryField, value: string | boolean): void {
-  if (field === 'model') mergeChoices(ai, { models: { [id]: value } }, []);
-  else if (field === 'effort') mergeChoices(ai, { efforts: { [id]: value } }, []);
+  if (field === 'model') {
+    const nobody = !answering(ai);
+    mergeChoices(ai, { models: { [id]: value } }, []);
+    const entry = ai.backends.find((b) => b.id === id);
+    if (nobody && entry?.on && hasModel({ kind: entry.kind, model: ai.models[id] ?? '' })) ai.backend = id;
+  } else if (field === 'effort') mergeChoices(ai, { efforts: { [id]: value } }, []);
   else ai.backends = ai.backends.map((b) => (b.id === id ? { ...b, [field]: value } : b));
 }

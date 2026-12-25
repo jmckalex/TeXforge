@@ -4,7 +4,7 @@
  * model menu. Pure.
  */
 
-import type { AiBackendEntry, AiBackendView } from './ai-api.ts';
+import type { AiBackendEntry, AiBackendView, AiKind } from './ai-api.ts';
 
 /** The most entries the list has. */
 export const AI_BACKENDS_MAX = 20;
@@ -13,6 +13,12 @@ export const AI_NAME_MAX = 100;
 
 /** What the button Add offers. */
 export type AiAddKind = 'claude-code' | 'omlx' | 'openai' | 'claude';
+
+/** Whether an entry names a server: an OpenAI endpoint without an address does not, and is not in the model menu. */
+export const isSetUp = ({ kind, address, omlx }: Pick<AiBackendEntry, 'kind' | 'address' | 'omlx'>): boolean => kind !== 'openai' || omlx || address !== '';
+
+/** Whether a message can go with this model: Claude Code has a choice of its own, a server's model needs a name; `kind` null: nobody. */
+export const hasModel = (choice: { kind: AiKind | null; model: string }): boolean => choice.kind === 'claude-code' || (choice.kind !== null && choice.model !== '');
 
 /** `openai-1`, `claude-1`, …: the lowest number that no entry has. */
 export function freeId(kind: 'openai' | 'claude', list: ReadonlyArray<Pick<AiBackendEntry, 'id'>>): string {

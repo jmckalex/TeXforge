@@ -32,7 +32,7 @@ What holds it together:
 | `app/src/main/ai/service.ts` | Main's side: IPC with sender checks, one answer per window, the permission before it, its tool calls, the words of each conversation, the model server's session, quitting |
 | `app/src/main/ai/side-bar-tools.ts`, `own-rules.ts` | The tools of each window (§3): one server a window, the permission, what a call gives the model and the side bar; and what may be read while its own rules hold |
 | `app/src/main/ai/tool-host.ts` | The tools' server: started, spoken to and ended (docs/23 §9) |
-| `app/src/main/ai/backend.ts` | `AiBackend`, what both kinds of model are to the service |
+| `app/src/main/ai/backend.ts` | `AiBackend`, what a backend of any kind is to the service |
 | `app/src/main/ai/openai.ts`, `sse.ts` | OpenAI-compatible servers |
 | `app/src/main/ai/anthropic.ts` | Claude at an endpoint (§4a) |
 | `app/src/main/ai/endpoint.ts`, `app/src/shared/ai-tool-set.ts` | What the two clients of an endpoint share (limits, errors, tool calls, pictures); a tool and its answer |
@@ -60,10 +60,10 @@ relay, `settings.ts` and the Settings window have `ai`, and a project's saved vi
    cursor and the selection under the turn's ID for the editing tools (§3), and sends the message
    with the turn's ID, the conversation's ID and the APA 7th switch.
 2. Main checks IDs, types and sizes (`readMessage`), stops the window's running answer, and starts
-   a turn of the backend that Settings name. A window has one conversation: a message with a new ID
+   a turn of the backend that answers (`ai.backend`, §2). A window has one conversation: a message with a new ID
    makes main forget the one before it, as New Conversation does. Main keeps its words (the
    user's, the answers, a line for each edit that the window makes, and how an answer ended that
-   failed or was stopped) and hands them to each turn (§6). With the other kind of model than last
+   failed or was stopped) and hands them to each turn (§6). With another entry than last
    time, or a server at another origin, the old backend forgets the conversation and the new one is
    told the words, which hold none of the contents of files that the old one was given. Another
    model of the same server keeps that server's history.
@@ -559,9 +559,10 @@ are the same. What the two share is in `endpoint.ts`.
   `CLAUDE_CODE_EFFORT_LEVEL` before `--effort`, so a conversation's process does not get that
   variable when a level is chosen here.
 - **A process per conversation**, and so one per window at most: `claude -p` with JSON lines in and
-  out, in `texforge-claude` in the temporary folder. It is empty, and it lies outside the home
-  folder, so that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and
-  `CLAUDE_CODE_DISABLE_AUTO_MEMORY` keep out the user's own instructions. On Linux the temporary
+  out, in `texforge-claude-<process number>` in the temporary folder: each TeXforge that runs has
+  its own, and removes it as it quits, so that none takes another's away. It is empty, and it lies
+  outside the home folder, so that no `AGENTS.md` above it is read; `CLAUDE_CODE_DISABLE_CLAUDE_MDS`
+  and `CLAUDE_CODE_DISABLE_AUTO_MEMORY` keep out the user's own instructions. On Linux the temporary
   folder is the shared `/tmp`, where another account can put a file above the working folder; this
   is left as it is. `--restricted`, `--strict-mcp-config`, `--tools ''` (no tools of its own) with
   only the tools of the answer allowed (`--allowedTools`; with none, no MCP server at all),
@@ -612,7 +613,7 @@ are the same. What the two share is in `endpoint.ts`.
 
 ## 6. What the model is told
 
-The system prompt (`prompt.ts`) is the same for both kinds, and the same for every message, so
+The system prompt (`prompt.ts`) is the same for every kind, and the same for every message, so
 that it can be cached: it says how to edit with the tools, how to check a result, and that nothing
 is saved. In front of each message goes an `<editor>` block with what §2 reads, or, without the
 project's permission, one sentence that the model may not see or change the project (§2); a
@@ -630,7 +631,7 @@ line); if no sectioning command stands on that line any more, no heading is name
 titles are never sent: they are what TeX wrote, so a document can put into them whatever it
 reads, from outside the project too.
 
-A model that has not heard the conversation (a new process of Claude Code, the other kind of model
+A model that has not heard the conversation (a new process of Claude Code, another entry's model
 after a switch, or a server at another address) gets an `<earlier>` block in front of the message:
 the user's words, the answers, a line for each edit, and "The answer failed." or "Stopped by the
 user." after an answer that failed, ended without a word or a call, or was stopped; at most 60,000
@@ -663,7 +664,7 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   be chosen at any message (§2). Rows that get other names while the menu is open are filled anew,
   so that nothing jumps and the keyboard stays on the model it was on. A group that is not ready
   says why, with its command, **Copy Command** and **Check Again**. An OpenAI endpoint without an
-  address has no group. While nobody is chosen, the button says "Choose a Model", and Return in the
+  address has no group. While nobody answers, the button says "Choose a Model", and Return in the
   input opens the menu.
   Beside the button, while Claude Code answers, or a Claude endpoint whose model takes levels,
   stands that of its effort ("Effort: Default", in a narrow bar the level alone), with a menu of
@@ -673,8 +674,9 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   the version, takes the line when the others do not fit beside it. The menu's rows arrive after
   it opens and the button may stand low, so this popover is placed again whenever its size changes
   (`renderer/popover.ts`, `fillsLater`): below the button if it fits, else on the side with more
-  room, no higher than that room, so that it scrolls. The toolbar's popovers are placed once, as
-  before.
+  room, no higher than that room, so that it scrolls. After a click in it, a new placing keeps the
+  keyboard's row in view only if it was: the menu does not go back to it from where the user has
+  scrolled. The toolbar's popovers are placed once, as before.
 - **Favorites** (`shared/ai-favorites.ts`, `ai.favorites`). Every model's row in the menu has a star
   at its right end, an item of its own (a `menuitemcheckbox`, "Add Opus 5.5 to Favorites" or
   "Remove …"), and the favorite models stand in a group of their own, "Favorites", at the top of the
@@ -687,9 +689,9 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
     its rows do not move as the lists come in: where the menu opens above its button and grows
     upward, it takes its whole height at once (`keepTop`), so that with few models there is room
     left under them.
-  - A favorite whose entry is off or not ready, or whose list is without it, stays, dim, and says
-    why in its title; choosing it does nothing, and its star takes it out. Those of an entry that
-    is removed from the list go with it.
+  - A favorite whose entry is off, has no address or is not ready, or whose list is without it,
+    stays, dim, and says why in its title; choosing it does nothing, and its star takes it out.
+    Those of an entry that is removed from the list go with it.
   - Claude Code's own choice is saved without a version, another model by its full name once the
     program has listed it, and found by any name the program has for it (a row's `names`): the row
     of the model in use may have the short one (`opus`).
@@ -747,7 +749,10 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   `openai` in a file upgraded from before the list); others are `openai-1`, `claude-1` and so on,
   the lowest free number. A new user has Claude Code, on, and oMLX, off.
 - `backend`, the ID of the entry that answers, or '' for nobody (a new user, until a model is
-  chosen).
+  chosen). Nobody answers either where its entry is gone, off, without an address or without a
+  model where it needs one (`hasModel`, `shared/ai-backends.ts`, which the side bar's button and
+  Settings' **In use** mark go by). While nobody does, a model chosen in Settings makes its entry
+  the one that answers, if it is on (`setEntry`); afterwards it changes that model only.
 - `models` and `efforts`, by entry ID; `favorites`; `tools` (`own` or `mcp`); and `apa7Switch`,
   true at first.
 
@@ -763,7 +768,8 @@ A window's settings patch can change `backend`, `models`, `efforts` and `favorit
 of the list (`mergeChoices`); where the text goes and which program runs change in the Settings
 window (its **AI Side Bar** part) or in the file. A window is told `backends` as `{id, kind, name,
 where, models}`, only the entries that are on and have somewhere to go (`backendViews`), and no
-address, path or key.
+address, path or key; a favorite of an entry that is on and has no address is marked `noAddress`,
+for the menu to say so.
 
 `service.ts` makes a backend for each entry at its first use (`backendOf`) and throws it away when
 the entry goes, is switched off or sends elsewhere, or its key changes; a message to another entry
@@ -808,6 +814,8 @@ made for it alone and thrown away.
   real tools' server and all: off as after an update, the permission, Disconnect, the review,
   pictures to a model that reads them and to one that does not, a file that is not open, a Korean
   syllable, one ⌘Z for a whole edit, the side bar's own rules beside `mcp`, and no process left.
+  `test/smoke/ai-kinds.e2e.ts` runs each kind of backend with the tools under both choices of them,
+  and without the permission.
   `ai.e2e.ts` covers among other things ⌘Z pressed in the bar, an edit that comes
   while a Korean syllable is being composed, words typed over the selection while the model works, a
   server's redirect, and text still being typed in Settings when its window closes or TeXforge

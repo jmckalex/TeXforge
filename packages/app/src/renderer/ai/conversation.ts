@@ -7,7 +7,7 @@
  */
 
 import type { AiApi, AiBackendId, AiBackendView, AiContext, AiEvent, AiKind, AiLimit, AiModel, AiState, AiToolCall, AiToolResult } from '../../shared/ai-api.ts';
-import { groupName, runsAt } from '../../shared/ai-backends.ts';
+import { groupName, hasModel, runsAt } from '../../shared/ai-backends.ts';
 import type { SideBarAccess } from '../../shared/assistant-api.ts';
 import { effortChoices, effortInForce, type AiEffort } from '../../shared/ai-effort.ts';
 import { toggleFavorite, type AiFavorite } from '../../shared/ai-favorites.ts';
@@ -430,7 +430,8 @@ export function placeText({ file, line, selection }: { file: string | null; line
 
 // ---------------------------------------------------------------------------- the model
 
-export const hasModel = (choice: { kind: AiKind | null; model: string }): boolean => choice.kind === 'claude-code' || (choice.kind !== null && choice.model !== '');
+/** Whether a message can go: the rule that Settings and main go by too (shared/ai-backends.ts). */
+export { hasModel };
 
 /** How Claude Code's own choice is named where no version stands with it. */
 const CHOICE = 'Claude Code’s choice';
@@ -638,14 +639,17 @@ export interface FavoriteRow {
 /**
  * The rows of the Favorites group, there at once and in the favorites' order: until an entry has
  * answered, its favorites have the names saved with them and can be chosen. `backends`: the entries
- * that are on; a favorite of another, which is off, stays, and cannot be chosen.
+ * that are on; a favorite of another, which is off or has no address yet, stays, and cannot be chosen.
  */
 export function favoriteRows(favorites: readonly AiFavorite[], state: (backend: AiBackendId) => AiState | null, choice: { backend: AiBackendId; model: string }, backends: readonly AiBackendView[]): FavoriteRow[] {
   return favorites.map((favorite) => {
     const { backend, model } = favorite;
     const saved = favorite.label || model || CHOICE;
     const view = backends.find((b) => b.id === backend);
-    if (!view) return { favorite, id: model, label: saved, where: 'Off', loaded: false, current: false, why: 'Turned off in Settings.' };
+    if (!view) {
+      const why = favorite.noAddress ? 'It has no address in Settings yet.' : 'Turned off in Settings.';
+      return { favorite, id: model, label: saved, where: favorite.noAddress ? 'No address' : 'Off', loaded: false, current: false, why };
+    }
     const server = view.kind !== 'claude-code';
     const answer = state(backend);
     const listed: readonly AiModel[] = !server && view.models.length ? view.models : answer?.ready ? answer.models : [];
