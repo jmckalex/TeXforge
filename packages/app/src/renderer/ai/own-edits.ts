@@ -38,7 +38,7 @@ export interface OwnHost {
   openQuietly(file: FileId): Promise<boolean>;
   /** An open file's version and unsaved changes, and where a line of an earlier version is now (pane.ts `outsideState`); null if it is not open. */
   buffer(file: FileId): { version: number; dirty: boolean; lineNow(line: number, version: number): number | null } | null;
-  editor: Required<Pick<EditorPane, 'applyEdit' | 'heldPlace' | 'busyWith'>>;
+  editor: Required<Pick<EditorPane, 'applyEdit' | 'heldPlace' | 'busyWith' | 'holdStretch' | 'dropPlaces'>>;
   /** Mark what was just made, for a moment, as an edit of an assistant's is (pane.ts `applyOutside`). */
   highlight?(file: FileId, ranges: ReadonlyArray<{ from: number; to: number }>): void;
   /** Whether the answer the request is part of runs no more: nothing is changed then. */
@@ -59,15 +59,17 @@ export interface Proposal {
   /** What is shown, ascending; `before`: put in at a held place, it stays in front of what is typed there. */
   changes: ReadonlyArray<{ from: number; to: number; insert: string; before?: true }>;
   /**
-   * The user accepted: make them where they are now (`now`, in the same order). What was made;
-   * words for the model if it is refused after all; 'changed' if the text they replace has
+   * The user accepted: put the new texts in place of the texts they were suggested for. What was
+   * made; words for the model if it is refused after all; 'changed' if one of those texts has
    * changed; 'busy' if the editor cannot take them now, the suggestion then staying.
    */
-  accept(now: ReadonlyArray<{ from: number; to: number }>): Made | { refused: string } | 'changed' | 'busy';
+  accept(): Made | { refused: string } | 'changed' | 'busy';
+  /** The suggestion is gone: nothing is held for it any longer. */
+  release(): void;
 }
 
 /** What became of a proposal; `waiting`: not decided in time, the suggestion stays. */
-export type Decision = { how: 'accepted'; made: Made } | { how: 'refused'; words: string } | { how: 'rejected' | 'changed' | 'replaced' | 'waiting' | 'stopped' };
+export type Decision = { how: 'accepted'; made: Made } | { how: 'refused'; words: string } | { how: 'rejected' | 'changed' | 'replaced' | 'closed' | 'waiting' | 'stopped' };
 
 /** Shows a proposal and waits for the user, `timeoutMs` at most (assistant-link.ts). */
 export type Reviewer = (p: Proposal, timeoutMs: number) => Promise<Decision>;
@@ -640,7 +642,15 @@ interface Found {
   from: number;
   to: number;
   insert: string;
+  /** The whole of a file that has no text yet (an empty old). */
+  whole?: true;
 }
+
+const NO_OLD = 'old is empty, which is only for a file that has no text yet. Give the exact text to replace.';
+
+/** The changes that put each new text in place of what is there now (changesFor). */
+const changesIn = (text: string, found: ReadonlyArray<Found>): Change[] =>
+  found.flatMap((f) => changesFor(f.from, text.slice(f.from, f.to), f.insert, text.slice(Math.max(0, f.from - 2), f.from), text.slice(f.to, f.to + 3)));
 
 /** `text` with changes made that ascend and are apart. */
 function applied(text: string, changes: ReadonlyArray<Found>): string {
@@ -655,6 +665,14 @@ function applied(text: string, changes: ReadonlyArray<Found>): string {
 
 /** Where every replacement goes in `text`, ascending, if all of them may be made; else why not. */
 function resolve(path: string, text: string, edits: readonly LiveEdit[], since: Since | null): Found[] | string {
+  // an empty old: the first text of a file that has none, all of what stands there now
+  const empty = edits.findIndex((e) => e.old === '');
+  if (empty >= 0) {
+    if (text.trim() !== '') return edits.length > 1 ? `Replacement ${empty + 1}: ${NO_OLD}` : NO_OLD;
+    if (edits.length > 1) return 'An empty old stands for the whole file, so give that one replacement only.';
+    const whole: Found = { from: 0, to: text.length, insert: edits[0]!.new, whole: true };
+    return addsProgram(path, text, whole.insert) ?? [whole];
+  }
   const found: Found[] = [];
   for (const [i, e] of edits.entries()) {
     const at = placeOfOld(path, text, e, since);
@@ -724,10 +742,76 @@ function answer(host: OwnHost, made: Made, outcome: string): AssistantAnswer {
   return ok({ file, outcome, version: buffer.version, unsaved: buffer.dirty, lines, now_reads: nowReads(text, lines) });
 }
 
+// ---------------------------------------------------------------- while a suggestion waits
+
+/** Numbers what is held for suggestions, each name its own. */
+let heldFor = 0;
+
+const flat = (s: string): string => nfc(s).trim().replace(/\s+/g, (run) => (run.split('\n').length > 2 ? run : ' '));
+
+/** Whether `left` with `right` directly behind it reads as one word or number. */
+const runTogether = (left: string, right: string): boolean =>
+  (/[\p{L}\p{M}\p{N}]$/u.test(left) && /^[\p{L}\p{M}\p{N}]/u.test(right)) || (/\p{N}$/u.test(left) && /^[.,]\p{N}/u.test(right)) || (/\p{N}[.,]$/u.test(left) && /^\p{N}/u.test(right));
+
+/**
+ * Holds what a suggestion is about while it waits: the whole of each stretch (each old of
+ * edit_buffer, the whole selection of replace_selection, the place of insert_at_cursor), and the
+ * character on each side of it. `now` is where the new texts go on Accept; null if one of the
+ * stretches no longer reads as it did (the hard wrap's line breaks aside), if the words around a
+ * place were taken away, or if something was typed at an end that a word or a number runs into.
+ */
+function holdStretches(host: OwnHost, path: FileId, stretches: ReadonlyArray<Found>): { file(): FileId | null; now(): Found[] | null; release(): void } {
+  const text = host.openText(path) ?? '';
+  const held = stretches.map((s) => {
+    const name = `review ${++heldFor}`;
+    host.editor.holdStretch(name, path, s.from, s.to);
+    if (s.from > 0) host.editor.holdStretch(`${name} before`, path, s.from - 1, s.from);
+    if (s.to < text.length) host.editor.holdStretch(`${name} after`, path, s.to, s.to + 1);
+    return { ...s, name, old: text.slice(s.from, s.to), before: text.slice(Math.max(0, s.from - 1), s.from), after: text.slice(s.to, s.to + 1) };
+  });
+  const file = (): FileId | null => host.editor.heldPlace(held[0]!.name)?.file ?? null;
+  return {
+    file,
+    release: () => host.editor.dropPlaces(held.flatMap((h) => [h.name, `${h.name} before`, `${h.name} after`])),
+    now: () => {
+      const path = file();
+      const text = path === null ? null : host.openText(path);
+      if (text === null) return null;
+      const out: Found[] = [];
+      for (const h of held) {
+        const at = host.editor.heldPlace(h.name);
+        if (at === null || at.changedBy !== undefined) return null;
+        if (h.whole) {
+          if (text.trim() !== '') return null;
+          out.push({ from: 0, to: text.length, insert: h.insert });
+          continue;
+        }
+        if (h.old !== '' && flat(text.slice(at.from, at.to)) !== flat(h.old)) return null;
+        // what stands now from the character before it to the stretch, and from it to the one behind
+        // (where that character is gone, all that stands there)
+        const beside = (name: string): { from: number; to: number } | null => {
+          const n = host.editor.heldPlace(name);
+          return n !== null && n.from < n.to ? n : null;
+        };
+        const front = text.slice(beside(`${h.name} before`)?.from ?? 0, at.from);
+        const back = text.slice(at.to, beside(`${h.name} after`)?.to ?? text.length);
+        if (front !== h.before && (runTogether(front, h.old) || runTogether(front, h.insert))) return null;
+        if (back !== h.after && (runTogether(h.old, back) || runTogether(h.insert, back))) return null;
+        out.push({ from: at.from, to: at.to, insert: h.insert });
+      }
+      return out;
+    },
+  };
+}
+
+// ---------------------------------------------------------------- made, or shown first
+
 /** Changes ready to be made: in an open file, and for a held place that they fill. */
 interface Ready {
   path: FileId;
   changes: Change[];
+  /** The whole of what the call is about, with its new texts: what a review holds. */
+  stretches: Found[];
   fills?: string;
   /** An insertion shown for review stays in front of what is typed at it, as the held place does. */
   held?: boolean;
@@ -736,26 +820,32 @@ interface Ready {
 }
 
 /** Show the changes as a suggestion and wait for the user; on Accept they are made the side bar's way. */
-async function review(host: OwnHost, { path, changes, fills, held }: Ready, propose: Reviewer, timeoutMs: number): Promise<AssistantAnswer> {
+async function review(host: OwnHost, { path, changes, stretches, fills, held }: Ready, propose: Reviewer, timeoutMs: number): Promise<AssistantAnswer> {
+  const about = holdStretches(host, path, stretches);
   const decision = await propose(
     {
       file: path,
       changes: changes.map(({ from, to, insert }) => ({ from, to, insert, ...(held && from === to ? { before: true as const } : {}) })),
       // (no look at `stopped`: a Stop takes the suggestion away, and one that waits may still be accepted)
-      accept: (now) => {
-        if (host.editor.busyWith(path) !== null) return 'busy';
-        const text = host.openText(path);
-        if (text === null) return 'changed';
-        const there = changes.map((c, i) => ({ ...c, from: now[i]!.from, to: now[i]!.to }));
-        if (there.some((c) => text.slice(c.from, c.to) !== c.expect)) return 'changed';
+      accept: () => {
+        // (the file the suggestion stands in may have another name by now)
+        const file = about.file();
+        if (file === null) return 'changed';
+        if (host.editor.busyWith(file) !== null) return 'busy';
+        const found = about.now();
+        const text = host.openText(file);
+        if (found === null || text === null) return 'changed';
         // what was typed since may make a program of the new text
-        const program = addsProgram(path, text, applied(text, there));
+        const program = addsProgram(file, text, applied(text, found));
         if (program !== null) return { refused: program };
-        const ranges = newRanges(there);
-        if (host.editor.applyEdit(path, there, fills) === null) return 'changed';
-        host.highlight?.(path, ranges);
-        return { file: path, ranges };
+        // made afresh from the text as it is: the hard wrap may have broken its lines anew
+        const again = changesIn(text, found);
+        const ranges = newRanges(again.length > 0 ? again : found);
+        if (again.length > 0 && host.editor.applyEdit(file, again, fills) === null) return 'changed';
+        host.highlight?.(file, ranges);
+        return { file, ranges };
       },
+      release: () => about.release(),
     },
     timeoutMs,
   );
@@ -770,6 +860,8 @@ async function review(host: OwnHost, { path, changes, fills, held }: Ready, prop
       return no(STOPPED);
     case 'rejected':
       return ok({ file: path, outcome: 'rejected by the user: nothing was changed' });
+    case 'closed':
+      return ok({ file: path, outcome: 'withdrawn: the user closed the file' });
     case 'replaced':
       return ok({ file: path, outcome: 'withdrawn: a newer suggestion took its place' });
     case 'waiting':
@@ -832,18 +924,24 @@ async function edit(host: OwnHost, r: Extract<OwnRequest, { op: 'edit' }>, propo
   const again = await look();
   if (typeof again === 'string') return no(again);
   const { text, found } = again;
-  const changes = found.flatMap((f) => changesFor(f.from, text.slice(f.from, f.to), f.insert, text.slice(Math.max(0, f.from - 2), f.from), text.slice(f.to, f.to + 3)));
+  const changes = changesIn(text, found);
   // none: new is what the file holds, only its letters stored in the other form
   if (changes.length === 0) return no(SAME_TEXTS);
-  return make(host, r, { path, changes, changed: `${path} changed just now, so read it again and retry.` }, propose);
+  return make(host, r, { path, changes, stretches: found, changed: `${path} changed just now, so read it again and retry.` }, propose);
 }
 
-/** Why a request that names another file than the held one is refused, or null. */
-function elsewhere(host: OwnHost, asked: FileId | undefined, held: FileId): string | null {
+/**
+ * Why a request that names another file than the held one is refused, or null. No way on leaves
+ * `file` out: the text would then land in the held place's file.
+ */
+async function elsewhere(host: OwnHost, asked: FileId | undefined, held: FileId): Promise<string | null> {
   if (asked === undefined) return null;
   const entry = lookUp(host, asked);
-  if (typeof entry !== 'string' && openAs(host, entry.path) === held) return null;
-  return `The cursor was in ${held} when the user sent the message, not in ${asked}, so leave file out, or use edit_buffer for ${asked}.`;
+  const path = typeof entry === 'string' ? null : openAs(host, entry.path);
+  if (path === held) return null;
+  const why = `The cursor was in ${held} when the user sent the message, not in ${asked}.`;
+  const text = path === null ? null : await textOf(host, path);
+  return text !== null && text.trim() === '' ? `${why} To write into ${asked}, which has no text yet, use edit_buffer with an empty old.` : `${why} To change ${asked}, use edit_buffer.`;
 }
 
 const ALREADY = 'The new text repeats what you have already put there. To change that, use edit_buffer; call insert_at_cursor again only for further text.';
@@ -853,7 +951,7 @@ async function insert(host: OwnHost, r: Extract<OwnRequest, { op: 'insert' }>, t
   const held = host.editor.heldPlace(place);
   if (held === null) return no('The file the cursor was in is not open any more, or no file was on screen, so use edit_buffer with a file and the text to replace.');
   const path = held.file;
-  const other = elsewhere(host, r.file, path);
+  const other = await elsewhere(host, r.file, path);
   if (other !== null) return no(other);
   const entry = mayNotEdit(host, path);
   if (typeof entry === 'string') return no(entry);
@@ -884,12 +982,9 @@ async function insert(host: OwnHost, r: Extract<OwnRequest, { op: 'insert' }>, t
   if ('refusal' in kept) return no(kept.refusal);
   const program = addsProgram(path, text, text.slice(0, pos) + kept.insert + text.slice(pos));
   if (program !== null) return no(program);
-  const changes = changesFor(pos, '', kept.insert, text.slice(Math.max(0, pos - 2), pos), text.slice(pos, pos + 3));
-  return make(host, r, { path, changes, fills: place, held: true, changed }, propose);
+  const stretches = [{ from: pos, to: pos, insert: kept.insert }];
+  return make(host, r, { path, changes: changesIn(text, stretches), stretches, fills: place, held: true, changed }, propose);
 }
-
-/** Two texts as the same selection: white space at the ends, the form of letters and the line breaks of a hard wrap aside. */
-const flat = (s: string): string => nfc(s).trim().replace(/\s+/g, (run) => (run.split('\n').length > 2 ? run : ' '));
 
 async function replaceSelection(host: OwnHost, r: Extract<OwnRequest, { op: 'replace-selection' }>, turn: string, propose: Reviewer): Promise<AssistantAnswer> {
   const held = host.editor.heldPlace(turn);
@@ -897,17 +992,19 @@ async function replaceSelection(host: OwnHost, r: Extract<OwnRequest, { op: 'rep
   if (held.selected === '')
     return no(
       !held.filled
-        ? 'Nothing was selected when the user sent the message, so use insert_at_cursor, or edit_buffer with the text to replace.'
+        ? 'Nothing was selected when the user sent the message. To change text that is there, use edit_buffer; use insert_at_cursor only to add new text.'
         : // (an undo has taken back what was put there)
           held.changedBy === 'user'
           ? 'The text there has been changed since, so leave those lines as they are and write your text in the answer instead.'
           : 'You have already replaced the selection. To change your text, use edit_buffer.',
     );
   const path = held.file;
-  const other = elsewhere(host, r.file, path);
+  const other = await elsewhere(host, r.file, path);
   if (other !== null) return no(other);
   const entry = mayNotEdit(host, path);
   if (typeof entry === 'string') return no(entry);
+  // (two texts are the same selection with white space at the ends, the form of letters and the
+  // line breaks of a hard wrap aside)
   const expected = unixEnds(r.expected);
   if (flat(expected) !== flat(held.selected)) {
     const shown = clip(held.selected, QUOTED_CHARS);
@@ -935,8 +1032,8 @@ async function replaceSelection(host: OwnHost, r: Extract<OwnRequest, { op: 'rep
   const program = addsProgram(path, text, text.slice(0, at.from) + kept.insert + text.slice(at.to));
   if (program !== null) return no(program);
   // the changes within the selection, so that the user's cursor and selection in it stay
-  const changes = changesFor(at.from, replaced, kept.insert, text.slice(Math.max(0, at.from - 2), at.from), text.slice(at.to, at.to + 3));
-  return make(host, r, { path, changes, fills: turn, held: true, changed }, propose);
+  const stretches = [{ from: at.from, to: at.to, insert: kept.insert }];
+  return make(host, r, { path, changes: changesIn(text, stretches), stretches, fills: turn, held: true, changed }, propose);
 }
 
 /** The tools whose requests come here, by name, for a failure of the window's own. */

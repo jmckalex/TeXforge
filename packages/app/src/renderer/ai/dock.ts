@@ -34,6 +34,8 @@ export interface AiEditor {
   applyOutside(file: FileId, spec: TransactionSpec, flash?: ReadonlyArray<{ from: number; to: number }>): boolean;
   outsideState(file: FileId): { version: number; dirty: boolean; lineNow(line: number, version: number): number | null } | null;
   holdPlace(name: string, end?: boolean): { file: FileId; from: number; to: number } | null;
+  holdStretch(name: string, file: FileId, from: number, to: number): void;
+  dropPlaces(names: readonly string[]): void;
   heldPlace(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user'; filled?: { from: number; to: number } } | null;
   busyWith(file: FileId): 'composing' | 'command' | null;
   undoOrRedo(step: 'undo' | 'redo'): boolean;
@@ -69,8 +71,8 @@ export interface AiWindow {
   reveal(file: FileId, line: number, version?: number): void;
   /** Show a file, opening it if it has no tab; the keyboard stays where it is. */
   show(file: FileId): void;
-  /** Take away an edit of the side bar's that waits for the user (assistant-link.ts). */
-  withdraw(): void;
+  /** Take away an edit of the side bar's that waits for the user (assistant-link.ts); `turn`: only one of that answer. */
+  withdraw(turn?: string): void;
   /** The project's APA 7th switch. */
   apa7(): boolean;
   setApa7(on: boolean): void;
@@ -198,7 +200,7 @@ export class AiDock {
         editor.holdPlace(turn);
         editor.holdPlace(insertPlace(turn), true);
       },
-      withdraw: () => win.withdraw(),
+      withdraw: (turn) => win.withdraw(turn),
       // by the version of the text the lines are of: what was typed above since moves them
       reveal: (file, fromLine, _toLine, version) => win.reveal(file, fromLine, version),
       choice: () => {
@@ -286,6 +288,8 @@ export class AiDock {
         applyEdit: (file, changes, fills) => editor.applyEdit(file, changes, fills),
         heldPlace: (name) => editor.heldPlace(name),
         busyWith: (file) => editor.busyWith(file),
+        holdStretch: (name, file, from, to) => editor.holdStretch(name, file, from, to),
+        dropPlaces: (names) => editor.dropPlaces(names),
       },
       // as an edit of an assistant's is marked, and scrolled to where its file is on screen
       highlight: (file, ranges) => void editor.applyOutside(file, {}, ranges),

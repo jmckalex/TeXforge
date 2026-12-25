@@ -42,6 +42,8 @@ export interface AssistantEditor {
   offsetOfLine(file: FileId, line: number): number | null;
   lineNow(file: FileId, line: number, version: number | undefined): number;
   readOnlyShown?(): { key: string; name: string; shown: string } | null;
+  /** The keyboard into the editor. */
+  focus?(): void;
 }
 
 export interface AssistantHost {
@@ -76,8 +78,25 @@ type Answer = AssistantAnswer;
 const ok = (result: unknown): Answer => ({ ok: true, result });
 const no = (error: string): Answer => ({ ok: false, error });
 
-/** How a suggestion ends; `stopped`: the side bar's, taken away. */
-type Ended = 'accepted' | 'rejected' | 'changed' | 'replaced' | 'stopped';
+/** How a suggestion ends; `stopped`: the side bar's, taken away; `closed`: its file was closed. */
+type Ended = 'accepted' | 'rejected' | 'changed' | 'replaced' | 'closed' | 'stopped';
+
+/** Why Accept changed nothing, as the user is told. */
+const NO_LONGER = (file: FileId): string => `Nothing was changed: the text in ${file} is no longer as it was when the AI suggested its edit.`;
+const PROGRAM_NOW = 'Nothing was changed: with what is there now, the edit would add a command that runs a program.';
+
+/** The suggestion shown, waiting for Accept or Reject. */
+interface Pending {
+  id: number;
+  /** The file it stands in, which Save As or a rename may change. */
+  file: FileId;
+  expects: string[];
+  /** The answer of the AI side bar it is of; undefined: another assistant's. */
+  turn: string | undefined;
+  decide(d: Ended): void;
+  /** Its file has another name now. */
+  moved(file: FileId): void;
+}
 
 export class AssistantLink {
   readonly #h: AssistantHost;
@@ -91,8 +110,7 @@ export class AssistantLink {
   readonly #replies = new Map<number, (m: SessionMessage) => void>();
   readonly #resourceWaiters = new Set<(m: Extract<SessionMessage, { type: 'resources' }>) => void>();
   #suggestionId = 0;
-  /** The suggestion shown, waiting for Accept or Reject; `sideBar`: the AI side bar's. */
-  #pending: { id: number; file: FileId; expects: string[]; sideBar: boolean; decide(d: Ended): void } | null = null;
+  #pending: Pending | null = null;
 
   constructor(host: AssistantHost) {
     this.#h = host;
@@ -104,6 +122,11 @@ export class AssistantLink {
     host.bar.append(this.#indicator);
     host.api.on('assistant-state', (s) => this.#state(s));
     host.api.on('assistant-request', (r) => void this.#answer(r));
+    // Disconnect, a withdrawn answer, a switch off: the AI may not work in the project any more,
+    // so the side bar's suggestion goes too
+    host.api.on('ai-access', (access) => {
+      if (!access.ok && this.#pending?.turn !== undefined) this.#pending.decide('rejected');
+    });
   }
 
   #state(s: AssistantState): void {
@@ -114,12 +137,32 @@ export class AssistantLink {
     this.#label.textContent = n === 0 ? '' : n === 1 ? `${s.clients[0]} connected` : `${n} assistants connected`;
     const who = n === 1 && s.clients[0] === SIDE_BAR_NAME ? `The ${SIDE_BAR_NAME} is connected to this window` : `An AI assistant is connected to this window (${s.clients.join(', ')})`;
     this.#indicator.title = n === 0 ? '' : `${who}: it can read the open files and edit them. Each edit is one step of Edit → Undo.`;
-    if (n === 0 && this.#pending) this.#pending.decide('rejected');
+    // (the side bar's stays: its server ends when it is idle, and Accept needs none)
+    if (n === 0 && this.#pending && this.#pending.turn === undefined) this.#pending.decide('rejected');
   }
 
-  /** Take away a suggestion of the side bar's that waits: at Stop, a new conversation and another project. */
-  withdraw(): void {
-    if (this.#pending?.sideBar) this.#pending.decide('stopped');
+  /**
+   * Take away a suggestion of the side bar's that waits: at a new conversation and another project,
+   * and, of the answer `turn` only, when that answer is stopped or ends with an error.
+   */
+  withdraw(turn?: string): void {
+    const p = this.#pending;
+    if (p?.turn !== undefined && (turn === undefined || p.turn === turn)) p.decide('stopped');
+  }
+
+  /** A tab was closed, or its file renamed: a suggestion there goes with it, or goes on under the new name. */
+  tabsChanged(): void {
+    const p = this.#pending;
+    const ed = p && this.#editor();
+    if (!p || !ed || ed.outsideState(p.file)) return;
+    const now = ed.tabs().find((f) => ed.outsideState(f)?.state.field(outsideSuggestion, false)?.id === p.id);
+    if (now === undefined) p.decide('closed');
+    else p.moved(now);
+  }
+
+  /** Accept changed nothing: the user is told why, in a notice that goes by itself. */
+  #notMade(text: string): void {
+    this.#h.notice({ id: 'assistant-not-made', tone: 'warning', text, timeoutMs: 15_000 });
   }
 
   /** A session message (before the panes see it). True when it was the answer to a question of this link's own. */
@@ -268,15 +311,30 @@ export class AssistantLink {
       if (turn !== undefined) this.#h.sideBar?.()?.reviewing(turn, waits);
     };
     const expects = changes.map((c) => c.expect ?? (ed.outsideState(file)?.state.sliceDoc(c.from, c.to) ?? ''));
+    // the first text of a file that had none (an empty old): made only while it still has none
+    const fills = changes[0]?.expect?.trim() === '' && changes[0].from === 0 && changes[0].to === ed.outsideState(file)?.state.doc.length;
+    // where it stands, which Save As may change
+    let now = file;
+    let waiting = true;
+    const shown = () => {
+      const s = ed.outsideState(now)?.state.field(outsideSuggestion, false);
+      return s?.id === id ? s : null;
+    };
     const decision = new Promise<Ended>((resolve) => {
       this.#pending = {
-        id, file, expects, sideBar: turn !== undefined,
+        id, file, expects, turn,
         decide: (d) => {
           if (this.#pending?.id !== id) return;
           this.#pending = null;
-          ed.suggest(file, null);
+          ed.suggest(now, null);
           this.#h.closeNotice('assistant-suggestion');
           resolve(d);
+        },
+        moved: (to) => {
+          now = to;
+          this.#pending!.file = to;
+          if (waiting) tell(to);
+          ask();
         },
       };
     });
@@ -286,26 +344,44 @@ export class AssistantLink {
     const accept = (): void => {
       const p = this.#pending;
       if (!p || p.id !== id) return;
-      const st = ed.outsideState(file);
-      const s = st?.state.field(outsideSuggestion, false);
-      if (!st || !s || s.id !== id) return p.decide('changed');
-      const out = outsideEditSpec(st.state, s.changes.map((c, i) => ({ ...c, expect: p.expects[i] })), ASSISTANT_EDIT_EVENT);
-      if (!out.ok) return p.decide('changed');
-      ed.suggest(file, null);
-      ed.applyOutside(file, out.spec, out.ranges);
-      made = out.ranges;
-      p.decide('accepted');
+      const st = ed.outsideState(now);
+      const s = shown();
+      const there = st && s && !(fills && st.state.doc.toString().trim() !== '');
+      const out = there ? outsideEditSpec(st.state, s.changes.map((c, i) => ({ ...c, expect: p.expects[i] })), ASSISTANT_EDIT_EVENT) : null;
+      if (!out?.ok) {
+        this.#notMade(NO_LONGER(now));
+        p.decide('changed');
+      } else {
+        ed.suggest(now, null);
+        ed.applyOutside(now, out.spec, out.ranges);
+        made = out.ranges;
+        p.decide('accepted');
+      }
+      ed.focus?.();
     };
-    this.#askAbout(turn !== undefined, file, accept, () => this.#pending?.id === id && this.#pending.decide('rejected'));
+    const reject = (): void => {
+      if (this.#pending?.id !== id) return;
+      this.#pending.decide('rejected');
+      ed.focus?.();
+    };
+    // (shown anew, its file comes to the front, scrolled to it)
+    const show = (): void => {
+      const s = shown();
+      if (s) ed.suggest(now, s);
+    };
+    const ask = (): void => this.#askAbout(turn !== undefined, now, accept, reject, turn === undefined ? undefined : show);
+    ask();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const d = await Promise.race([decision, new Promise<'waiting'>((r) => (timer = setTimeout(() => r('waiting'), timeoutMs)))]);
     if (timer) clearTimeout(timer);
+    waiting = false;
     tell(null);
-    if (d === 'accepted') return ok({ ...(this.#made(ed, file, made, 'accepted by the user') as object) });
-    if (d === 'waiting') return ok({ file, outcome: 'still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted' });
+    if (d === 'accepted') return ok({ ...(this.#made(ed, now, made, 'accepted by the user') as object) });
+    if (d === 'waiting') return ok({ file: now, outcome: 'still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted' });
     if (d === 'changed') return no('The user accepted, but the text the edit replaces had changed meanwhile, so nothing was made; read the buffer again.');
-    if (d === 'replaced') return ok({ file, outcome: 'withdrawn: a newer suggestion took its place' });
-    return ok({ file, outcome: 'rejected by the user: nothing was changed' });
+    if (d === 'replaced') return ok({ file: now, outcome: 'withdrawn: a newer suggestion took its place' });
+    if (d === 'closed') return ok({ file: now, outcome: 'withdrawn: the user closed the file' });
+    return ok({ file: now, outcome: 'rejected by the user: nothing was changed' });
   }
 
   /**
@@ -317,54 +393,74 @@ export class AssistantLink {
     const id = ++this.#suggestionId;
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      // where it stands, which Save As may change
+      let file = p.file;
+      let waiting = true;
       const answer = (d: Decision): void => {
         clearTimeout(timer);
+        waiting = false;
         side.reviewing(turn, null);
         resolve(d);
       };
       const end = (d: Decision): void => {
         if (this.#pending?.id !== id) return;
         this.#pending = null;
-        ed.suggest(p.file, null);
+        ed.suggest(file, null);
         this.#h.closeNotice('assistant-suggestion');
+        p.release();
         answer(d);
       };
       this.#pending = {
-        id, file: p.file, expects: [], sideBar: true,
+        id, file, expects: [], turn,
         decide: (how) => {
           if (how !== 'accepted') end({ how });
         },
+        moved: (to) => {
+          file = to;
+          this.#pending!.file = to;
+          if (waiting) side.reviewing(turn, to);
+          ask();
+        },
       };
-      if (!ed.suggest(p.file, { id, changes: p.changes }, true)) return end({ how: 'changed' });
-      side.reviewing(turn, p.file);
       // where its changes are now: typing moves them
       const shown = () => {
-        const s = ed.outsideState(p.file)?.state.field(outsideSuggestion, false);
+        const s = ed.outsideState(file)?.state.field(outsideSuggestion, false);
         return s?.id === id ? s : null;
       };
       const accept = (): void => {
         if (this.#pending?.id !== id) return;
-        const s = shown();
-        if (!s) return end({ how: 'changed' });
-        const made = p.accept(s.changes.map(({ from, to }) => ({ from, to })));
+        const made = shown() ? p.accept() : 'changed';
         // (the editor cannot take them now: the suggestion stays for another try)
         if (made === 'busy') return;
-        if (made === 'changed') end({ how: 'changed' });
-        else if ('refused' in made) end({ how: 'refused', words: made.refused });
-        else end({ how: 'accepted', made });
+        if (made === 'changed') {
+          this.#notMade(NO_LONGER(file));
+          end({ how: 'changed' });
+        } else if ('refused' in made) {
+          this.#notMade(PROGRAM_NOW);
+          end({ how: 'refused', words: made.refused });
+        } else end({ how: 'accepted', made });
+        ed.focus?.();
+      };
+      const reject = (): void => {
+        if (this.#pending?.id !== id) return;
+        end({ how: 'rejected' });
+        ed.focus?.();
       };
       const show = (): void => {
         const s = shown();
         // (shown anew, its file comes to the front, scrolled to it)
-        if (s) ed.suggest(p.file, s);
+        if (s) ed.suggest(file, s);
       };
-      this.#askAbout(true, p.file, accept, () => end({ how: 'rejected' }), p.file === ed.active ? undefined : show);
+      const ask = (): void => this.#askAbout(true, file, accept, reject, show);
+      if (!ed.suggest(file, { id, changes: p.changes }, true)) return end({ how: 'changed' });
+      side.reviewing(turn, file);
+      ask();
       // not decided in time, the request is answered and the suggestion stays
       timer = setTimeout(() => answer({ how: 'waiting' }), timeoutMs);
     });
   }
 
-  /** The notice of a suggestion: Accept, Reject, and `show` where its file is not the one in front. */
+  /** The notice of a suggestion: Accept, Reject, and for the side bar's `show`, which brings its file to the front. */
   #askAbout(sideBar: boolean, file: FileId, accept: () => void, reject: () => void, show?: () => void): void {
     // (a request that is not the side bar's is another assistant's)
     const who = sideBar ? `The ${SIDE_BAR_NAME}` : (this.#clients.find((c) => c !== SIDE_BAR_NAME) ?? 'The assistant');

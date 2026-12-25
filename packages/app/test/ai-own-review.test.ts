@@ -95,7 +95,8 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** A window: main.tex on screen with its cursor at the end of "One two.", other.tex in a tab. */
 function open() {
-  const pane = new TexEditorPane({ send: () => undefined, changed: () => undefined });
+  let linked: AssistantLink | undefined;
+  const pane = new TexEditorPane({ send: () => undefined, changed: () => linked?.tabsChanged() });
   panes.push(pane);
   pane.mount(element());
   // (two paragraphs, so that no hard wrap joins the lines when the user types)
@@ -147,6 +148,7 @@ function open() {
     },
     sideBar: () => side,
   });
+  linked = link;
   let nonces = 0;
   /** A request as main sends it: the side bar's, with its own tools' rules unless said otherwise. */
   const send = (r: Record<string, unknown>, from: 'own' | 'mcp' | 'another' = 'own', review = false): string => {
@@ -178,6 +180,7 @@ function open() {
     edit: (file: string, old: string, fresh: string, from: 'own' | 'mcp' | 'another' = 'own', more: Record<string, unknown> = {}) =>
       send({ op: 'edit', file, version: version(file), edits: [{ old, new: fresh }], ...more }, from, true),
     connect: (...clients: string[]) => handlers.get('assistant-state')!({ clients }),
+    access: (access: { state: string; ok: boolean }) => handlers.get('ai-access')!(access),
     stop: () => void (running = false),
     indicator: () => indicator,
   };
@@ -222,7 +225,7 @@ describe('the review of the side bar’s edits', () => {
     const n = w.edit('main.tex', 'two', 'zwei');
     await vi.waitFor(() => expect(w.notices).toHaveLength(1));
     expect(w.notice()).toMatchObject({ id: 'assistant-suggestion', text: 'The AI side bar suggests an edit in main.tex.', sticky: true });
-    expect(w.buttons()).toEqual(['Accept', 'Reject']);
+    expect(w.buttons()).toEqual(['Accept', 'Reject', 'Show']);
     expect(w.suggestion()).not.toBeNull();
     expect(w.reviewing).toEqual([['t1', 'main.tex']]);
     expect(w.text()).toBe('One two.\n\nThree.\n');
@@ -313,14 +316,152 @@ describe('the review of the side bar’s edits', () => {
     expect(value(await w.answer(second))).toMatchObject({ outcome: 'rejected by the user: nothing was changed' });
   });
 
-  it('is taken away when every assistant is let go (Disconnect)', async () => {
+  it('goes on when the side bar’s server ends, and goes when the AI may not work in the project any more', async () => {
+    for (const from of ['own', 'mcp'] as const) {
+      const w = open();
+      w.connect('AI side bar');
+      const n = w.edit('main.tex', 'two', 'zwei', from);
+      await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+      // (main ends an idle server: it is not needed to accept)
+      w.connect();
+      expect(w.suggestion(), from).not.toBeNull();
+      w.press('Accept');
+      expect(value(await w.answer(n))).toMatchObject({ outcome: 'accepted by the user' });
+      expect(w.text()).toBe('One zwei.\n\nThree.\n');
+
+      const second = w.edit('main.tex', 'zwei', 'two', from);
+      await vi.waitFor(() => expect(w.suggestion()).not.toBeNull());
+      w.access({ state: 'ok', ok: true });
+      expect(w.suggestion(), from).not.toBeNull();
+      w.access({ state: 'not-asked', ok: false });
+      expect(value(await w.answer(second))).toMatchObject({ outcome: 'rejected by the user: nothing was changed' });
+      expect(w.suggestion()).toBeNull();
+    }
+  });
+
+  it('of another assistant goes when every assistant is let go (Disconnect), as before', async () => {
     const w = open();
-    w.connect('AI side bar');
-    const n = w.edit('main.tex', 'two', 'zwei');
+    w.connect('Claude Code');
+    const n = w.edit('main.tex', 'two', 'zwei', 'another');
     await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+    expect(w.buttons()).toEqual(['Accept', 'Reject']);
+    w.access({ state: 'denied', ok: false });
+    expect(w.suggestion()).not.toBeNull();
     w.connect();
     expect(value(await w.answer(n))).toMatchObject({ outcome: 'rejected by the user: nothing was changed' });
     expect(w.suggestion()).toBeNull();
+  });
+
+  it('of one answer goes with that answer, not with another', async () => {
+    const w = open();
+    for (const from of ['own', 'mcp'] as const) {
+      const n = w.edit('main.tex', 'two', 'zwei', from);
+      await vi.waitFor(() => expect(w.suggestion()).not.toBeNull());
+      w.link.withdraw('t2');
+      expect(w.suggestion(), from).not.toBeNull();
+      w.link.withdraw('t1');
+      await w.answer(n);
+      expect(w.suggestion(), from).toBeNull();
+    }
+  });
+});
+
+describe('Accept that changes nothing', () => {
+  const NOT_MADE = 'Nothing was changed: the text in main.tex is no longer as it was when the AI suggested its edit.';
+
+  it('tells the user in a notice that goes by itself, whether or not the model still waits', async () => {
+    for (const from of ['own', 'mcp', 'another'] as const) {
+      for (const timeoutMs of [undefined, 0]) {
+        const w = open();
+        const n = w.edit('main.tex', 'two', 'zwei', from, timeoutMs === undefined ? {} : { timeoutMs });
+        await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+        if (timeoutMs === 0) await w.answer(n);
+        w.pane.view!.dispatch({ changes: { from: 5, insert: 'x' }, userEvent: 'input.type' });
+        w.press('Accept');
+        const a = await w.answer(n);
+        if (timeoutMs !== 0) expect(refusal(a)).toMatch(/had changed meanwhile/);
+        expect(w.notice(), `${from} ${timeoutMs}`).toMatchObject({ id: 'assistant-not-made', text: NOT_MADE });
+        expect(w.notice().timeoutMs).toBeGreaterThan(0);
+        expect(w.notice().sticky).toBeUndefined();
+        expect(w.suggestion()).toBeNull();
+        expect(w.closed.includes('assistant-suggestion')).toBe(true);
+        expect(w.text()).toBe('One txwo.\n\nThree.\n');
+      }
+    }
+  });
+
+  it('says so where the new text would now run a program', async () => {
+    const w = open();
+    w.pane.view!.dispatch({ changes: { from: 0, to: w.text().length, insert: 'X{ls}\n' }, userEvent: 'input.type' });
+    const n = w.edit('main.tex', 'X', '18');
+    await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+    w.pane.view!.dispatch({ changes: { from: 0, insert: '\\write ' }, userEvent: 'input.type' });
+    w.press('Accept');
+    expect(refusal(await w.answer(n))).toMatch(/adds \\write18/);
+    expect(w.notice()).toMatchObject({ id: 'assistant-not-made', text: 'Nothing was changed: with what is there now, the edit would add a command that runs a program.' });
+    expect(w.text()).toBe('\\write X{ls}\n');
+  });
+
+  it('fills a file that had no text only while it still has none', async () => {
+    for (const from of ['own', 'mcp'] as const) {
+      for (const typed of ['', 'Mine. ']) {
+        const w = open();
+        w.pane.view!.dispatch({ changes: { from: 0, to: w.text().length, insert: '\n' }, userEvent: 'input.type' });
+        const n = w.edit('main.tex', '', 'Theirs.', from);
+        await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+        w.pane.view!.dispatch({ changes: { from: 0, insert: typed }, userEvent: 'input.type' });
+        w.press('Accept');
+        const a = await w.answer(n);
+        expect(a.ok, `${from} “${typed}”`).toBe(typed === '');
+        expect(w.text(), `${from} “${typed}”`).toBe(typed === '' ? 'Theirs.' : 'Mine. \n');
+      }
+    }
+  });
+});
+
+describe('the tab of a waiting suggestion', () => {
+  it('closed: the suggestion goes with its notice, and the model is told', async () => {
+    for (const from of ['own', 'mcp', 'another'] as const) {
+      const w = open();
+      if (from === 'another') w.connect('Claude Code');
+      const n = w.edit('other.tex', 'five', 'fünf', from);
+      await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+      w.pane.close('other.tex');
+      expect(value(await w.answer(n))).toEqual({ file: 'other.tex', outcome: 'withdrawn: the user closed the file' });
+      expect(w.closed.includes('assistant-suggestion'), from).toBe(true);
+      expect(w.reviewing.at(-1) ?? ['t1', null]).toEqual(['t1', null]);
+    }
+  });
+
+  it('saved under another name: it goes on there', async () => {
+    for (const from of ['own', 'mcp'] as const) {
+      const w = open();
+      const n = w.edit('main.tex', 'two', 'zwei', from);
+      await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+      w.pane.rename('main.tex', 'renamed.tex');
+      expect(w.notice().text, from).toBe('The AI side bar suggests an edit in renamed.tex.');
+      expect(w.reviewing.at(-1)).toEqual(['t1', 'renamed.tex']);
+      expect(w.suggestion('renamed.tex')).not.toBeNull();
+      w.press('Accept');
+      expect(value(await w.answer(n))).toMatchObject({ file: 'renamed.tex', outcome: 'accepted by the user' });
+      expect(w.text('renamed.tex')).toBe('One zwei.\n\nThree.\n');
+      expect(w.suggestion('renamed.tex')).toBeNull();
+    }
+  });
+});
+
+describe('the keyboard after Accept or Reject', () => {
+  it('is in the editor', async () => {
+    for (const from of ['own', 'mcp'] as const) {
+      for (const button of ['Accept', 'Reject']) {
+        const w = open();
+        const focus = vi.spyOn(w.pane, 'focus');
+        w.edit('main.tex', 'two', 'zwei', from);
+        await vi.waitFor(() => expect(w.notices).toHaveLength(1));
+        w.press(button);
+        expect(focus, `${from} ${button}`).toHaveBeenCalledTimes(1);
+      }
+    }
   });
 });
 

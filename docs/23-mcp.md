@@ -329,7 +329,8 @@ endpoint: macOS, Linux <dataDir>/assistant/live.sock; Windows \\.\pipe\texforge-
   - `state`: the tabs with version and unsaved flag, the file in front, cursor and selection;
   - `read`: a buffer's text and its version (`FileBuffer.version`);
   - `edit`: replacements `{old, new, line?}` resolved against the buffer now (editor
-    `assistant-edit.ts`): `old` must occur once, or begin on `line`; at an older version the
+    `assistant-edit.ts`): `old` must occur once, or begin on `line` (an empty `old` is only for a
+    buffer that has no text yet, and then the one replacement is all of it); at an older version the
     line is mapped through the buffer's version log and `old` must still be there, else
     refused ("has changed since version N; read the buffer again"). Changes elsewhere do not
     matter. `insert` (at the cursor) and `replace-selection` (with `expected` the selected

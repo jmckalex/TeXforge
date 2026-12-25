@@ -147,6 +147,8 @@ class Project implements OwnHost {
     },
     heldPlace: (name) => this.places.get(name) ?? null,
     busyWith: (file) => this.busy(file),
+    holdStretch: (name, file, from, to) => void this.places.set(name, { file, from, to, selected: this.tabs.get(file)!.slice(from, to) }),
+    dropPlaces: (names) => names.forEach((name) => this.places.delete(name)),
   };
 
   /** The places held for this message in `file`, behind `after`, with `selected` selected from there. */
@@ -579,7 +581,7 @@ describe('insert_at_cursor', () => {
     const p = project();
     expect(refused(await insert(p, 'x'))).toBe('The file the cursor was in is not open any more, or no file was on screen, so use edit_buffer with a file and the text to replace.');
     p.hold('main.tex', 'The ');
-    expect(refused(await ask(p, { op: 'insert', text: 'x', file: 'sections/method.tex' }))).toBe('The cursor was in main.tex when the user sent the message, not in sections/method.tex, so leave file out, or use edit_buffer for sections/method.tex.');
+    expect(refused(await ask(p, { op: 'insert', text: 'x', file: 'sections/method.tex' }))).toBe('The cursor was in main.tex when the user sent the message, not in sections/method.tex. To change sections/method.tex, use edit_buffer.');
     done(await ask(p, { op: 'insert', text: 'first ', file: 'main.tex', version: 99 }));
     expect(refused(await insert(p, ''))).toBe('text is empty, so give the text to insert.');
   });
@@ -634,7 +636,8 @@ describe('replace_selection', () => {
     const p = project();
     expect(refused(await replace(p, 'x', 'y'))).toBe('The file the selection was in is not open any more, or no file was on screen, so use edit_buffer with a file and the text to replace.');
     p.hold('main.tex', 'The ');
-    expect(refused(await replace(p, 'x', 'y'))).toBe('Nothing was selected when the user sent the message, so use insert_at_cursor, or edit_buffer with the text to replace.');
+    // (a rewrite must not end up beside the text it was to replace, so changing comes first)
+    expect(refused(await replace(p, 'x', 'y'))).toBe('Nothing was selected when the user sent the message. To change text that is there, use edit_buffer; use insert_at_cursor only to add new text.');
     p.hold('main.tex', 'The ', 'survey');
     done(await replace(p, 'study', 'survey'));
     expect(refused(await replace(p, 'census', 'survey'))).toBe('You have already replaced the selection. To change your text, use edit_buffer.');
@@ -1477,6 +1480,43 @@ describe('a failure underneath', () => {
   });
 });
 
+// ---------------------------------------------------------------- a file that has no text yet
+
+describe('a file that has no text yet', () => {
+  const NO_OLD = 'old is empty, which is only for a file that has no text yet. Give the exact text to replace.';
+
+  it('gets its first text by edit_buffer with an empty old, as one edit', async () => {
+    for (const blank of ['', '\n', '  \n\n\t\n']) {
+      const p = project({ 'sections/new.tex': blank });
+      const r = result(await edit(p, '', '\\section{새 절}\n\nText.\n', 'sections/new.tex'));
+      expect(r, JSON.stringify(blank)).toMatchObject({ file: 'sections/new.tex', outcome: 'applied', lines: [{ from: 1, to: 3 }] });
+      expect(p.tabs.get('sections/new.tex'), JSON.stringify(blank)).toBe('\\section{새 절}\n\nText.\n');
+      expect(p.steps).toEqual([1]);
+    }
+  });
+
+  it('refuses an empty old where there is text, or beside another replacement', async () => {
+    const p = project({ 'sections/new.tex': '' });
+    expect(refused(await edit(p, '', 'More.'))).toBe(NO_OLD);
+    expect(refused(await edits(p, [{ old: 'short', new: 'long' }, { old: '', new: 'More.' }]))).toBe(`Replacement 2: ${NO_OLD}`);
+    expect(refused(await edits(p, [{ old: '', new: 'A' }, { old: '', new: 'B' }], 'sections/new.tex'))).toBe('An empty old stands for the whole file, so give that one replacement only.');
+    expect(refused(await edit(p, '', '', 'sections/new.tex'))).toBe('old and new are the same, so give a new text that differs, or change nothing.');
+    expect(p.applied).toEqual([]);
+    expect(p.opened).toEqual([]);
+  });
+
+  it('is named so when insert_at_cursor asks for it', async () => {
+    const p = project({ 'sections/new.tex': '\n \n' });
+    p.hold('main.tex', 'The ');
+    expect(refused(await ask(p, { op: 'insert', text: 'x', file: 'sections/new.tex' }))).toBe(
+      'The cursor was in main.tex when the user sent the message, not in sections/new.tex. To write into sections/new.tex, which has no text yet, use edit_buffer with an empty old.',
+    );
+    p.hold('main.tex', 'The ', 'survey');
+    expect(refused(await ask(p, { op: 'replace-selection', text: 'x', expected: 'survey', file: 'sections/new.tex' }))).toMatch(/use edit_buffer with an empty old\.$/);
+    expect(p.applied).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------- “Review an assistant's edits first”
 
 /** A user who decides later: the proposals made, and how to decide the last. */
@@ -1490,10 +1530,11 @@ function reviewer() {
   return {
     proposals,
     propose,
-    /** The user presses Accept: the changes are made where the suggestion shows them now. */
-    accept(now = proposals.at(-1)!.changes.map(({ from, to }) => ({ from, to }))): void {
-      const made = proposals.at(-1)!.accept(now);
+    /** The user presses Accept. */
+    accept(): void {
+      const made = proposals.at(-1)!.accept();
       if (made === 'busy') return;
+      proposals.at(-1)!.release();
       decide(made === 'changed' ? { how: 'changed' } : 'refused' in made ? { how: 'refused', words: made.refused } : { how: 'accepted', made });
     },
     decide(how: 'rejected' | 'replaced' | 'waiting' | 'stopped'): void {
@@ -1527,7 +1568,7 @@ describe('“Review an assistant’s edits first”', () => {
     let answer = ask(w.host, { op: 'edit', file: 'main.tex', version: version(w.host, 'main.tex'), edits: [{ old: 'two', new: 'zwei' }] }, true, u.propose);
     await settle();
     w.type(0, 'Now: ');
-    u.accept([{ from: 9, to: 12 }]);
+    u.accept();
     done(await answer);
     expect(w.text()).toBe('Now: One zwei.\n');
 
@@ -1535,7 +1576,7 @@ describe('“Review an assistant’s edits first”', () => {
     answer = ask(v.host, { op: 'edit', file: 'main.tex', version: version(v.host, 'main.tex'), edits: [{ old: 'two', new: 'zwei' }] }, true, u.propose);
     await settle();
     v.type(5, 'x');
-    u.accept([{ from: 4, to: 8 }]);
+    u.accept();
     expect(refused(await answer)).toBe('The user accepted, but the text the edit replaces had changed meanwhile, so nothing was made; read the buffer again.');
     expect(v.text()).toBe('One txwo.\n');
   });
@@ -1545,10 +1586,10 @@ describe('“Review an assistant’s edits first”', () => {
     const u = reviewer();
     const answer = ask(w.host, { op: 'edit', file: 'main.tex', version: version(w.host, 'main.tex'), edits: [{ old: 'X', new: '18' }] }, true, u.propose);
     await settle();
-    w.type(0, '\\write');
-    u.accept([{ from: 6, to: 7 }]);
+    w.type(0, '\\write ');
+    u.accept();
     expect(refused(await answer)).toMatch(/adds \\write18/);
-    expect(w.text()).toBe('\\writeX{ls}\n');
+    expect(w.text()).toBe('\\write X{ls}\n');
   });
 
   it('waits while the user composes, the suggestion staying', async () => {
@@ -1556,11 +1597,11 @@ describe('“Review an assistant’s edits first”', () => {
     const u = reviewer();
     const answer = ask(w.host, { op: 'edit', file: 'main.tex', version: version(w.host, 'main.tex'), edits: [{ old: 'two', new: 'zwei' }] }, true, u.propose);
     await settle();
-    const busy = w.host.editor.busyWith;
-    w.host.editor = { applyEdit: w.pane.applyEdit.bind(w.pane), heldPlace: w.pane.heldPlace.bind(w.pane), busyWith: () => 'composing' };
-    expect(u.proposals[0]!.accept([{ from: 4, to: 7 }])).toBe('busy');
+    const editor = w.host.editor;
+    w.host.editor = { ...editor, applyEdit: w.pane.applyEdit.bind(w.pane), heldPlace: w.pane.heldPlace.bind(w.pane), dropPlaces: w.pane.dropPlaces.bind(w.pane), busyWith: () => 'composing' };
+    expect(u.proposals[0]!.accept()).toBe('busy');
     expect(w.text()).toBe('One two.\n');
-    w.host.editor = { applyEdit: w.pane.applyEdit.bind(w.pane), heldPlace: w.pane.heldPlace.bind(w.pane), busyWith: busy.bind(w.pane) };
+    w.host.editor = editor;
     u.accept();
     done(await answer);
     expect(w.text()).toBe('One zwei.\n');

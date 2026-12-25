@@ -41,7 +41,7 @@ function setup() {
     ai,
     context: vi.fn(() => CONTEXT),
     hold: vi.fn((turn: string) => void log.push(`hold ${turn}`)),
-    withdraw: vi.fn(() => void log.push('withdraw')),
+    withdraw: vi.fn((turn?: string) => void log.push(turn === undefined ? 'withdraw' : `withdraw ${turn}`)),
     choice: () => choice,
     apa7: () => style.apa7,
     newId: () => `id-${++ids}`,
@@ -338,7 +338,7 @@ describe('stopping', () => {
     t.conversation.send('one');
     t.say('Half');
     t.conversation.stop();
-    expect(t.log.slice(-2)).toEqual(['withdraw', 'stop id-2']);
+    expect(t.log.slice(-2)).toEqual(['withdraw id-2', 'stop id-2']);
     expect(t.last().outcome).toEqual({ how: 'stopped' });
     expect(t.last().thinking).toBe(false);
     expect(t.conversation.running).toBe(false);
@@ -354,6 +354,21 @@ describe('stopping', () => {
     t.conversation.stop();
     expect(t.ai.stop).toHaveBeenCalledTimes(1);
     expect(t.deps.withdraw).toHaveBeenCalledTimes(1);
+  });
+
+  // main ends an answer too: an entry turned off, removed or changed in Settings
+  it('takes its suggestion away when main stops the answer or an error ends it, and leaves it after a normal end', () => {
+    for (const [name, over, withdrawn] of [
+      ['stopped by main', (t: ReturnType<typeof setup>) => t.end('stopped'), [['id-2']]],
+      ['an error', (t: ReturnType<typeof setup>) => t.error('Server gone'), [['id-2']]],
+      ['done', (t: ReturnType<typeof setup>) => t.end('done'), []],
+      ['at its limit', (t: ReturnType<typeof setup>) => t.end('limit'), []],
+    ] as const) {
+      const t = setup();
+      t.conversation.send('one');
+      over(t);
+      expect(t.deps.withdraw.mock.calls, name).toEqual(withdrawn);
+    }
   });
 
   it('is known to the window, which edits nothing for a turn that runs no more', () => {
@@ -539,7 +554,9 @@ describe('the line of a tool call', () => {
     const became = (text: string, args: Record<string, unknown> = { file: 'main.tex' }) => line('edit_buffer', args, { ok: true, text }).text;
     expect(became('rejected by the user: nothing was changed')).toBe('You rejected an edit in main.tex');
     expect(became('rejected by the user: nothing was changed', {})).toBe('You rejected an edit');
-    expect(became('still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted')).toBe('Suggested an edit in main.tex, not yet accepted or rejected');
+    expect(became('still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted')).toBe('Suggested an edit in main.tex');
+    expect(line('edit_buffer', { file: 'main.tex' }, { ok: true, text: 'still waiting for the user' }).title).toBe('It was still waiting for you when the answer went on.');
+    expect(became('withdrawn: the user closed the file')).toBe('An edit in main.tex was withdrawn');
     expect(became('withdrawn: a newer suggestion took its place')).toBe('An edit in main.tex was replaced by a newer one');
     expect(became('accepted by the user')).toBe('Edited main.tex');
     expect(became('applied', {})).toBe('Edited the file');

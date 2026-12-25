@@ -1132,6 +1132,23 @@ describe('the entries of Settings’ list', () => {
     change((ai) => ai.backends.splice(2, 1));
     expect(server.dispose).toHaveBeenCalled();
   });
+
+  // (at that `end` the window takes a waiting edit back: ai-conversation.test.ts)
+  it('removed, or given another address or key, the entry that answers ends its answer as stopped', async () => {
+    const service = register();
+    const w = makeWindow();
+    for (const [turn, id, changed] of [
+      ['t1', 'claude-1', () => service.keyChanged('https://api.anthropic.com/v1')],
+      ['t2', 'openai-1', () => change(() => (listed('openai-1').address = 'https://other.example.org/v1'))],
+      ['t3', 'openai-1', () => change((ai) => ai.backends.splice(2, 1))],
+    ] as const) {
+      const running = await ask(w, id, { turn, text: 'Question' });
+      expect(running.turn.signal.aborted, turn).toBe(false);
+      changed();
+      expect(running.turn.signal.aborted, turn).toBe(true);
+      expect(heard(w).at(-1), turn).toEqual({ type: 'end', turn, how: 'stopped' });
+    }
+  });
 });
 
 describe('dispose', () => {
