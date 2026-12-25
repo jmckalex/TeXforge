@@ -369,7 +369,8 @@ describe('the tools of the AI side bar', () => {
     await suggestion(p).waitFor({ timeout: 60_000 });
     assert.equal(await suggestion(p).getByTestId('notice-text').textContent(), 'The AI side bar suggests an edit in main.tex.');
     assert.equal(await p.getByTestId('assistant-show').count(), 1, 'Show is there for the file on screen too');
-    assert.deepEqual(await toolLines(p), ['Waiting for you to accept or reject an edit in main.tex']);
+    // (the side bar draws its line a frame after the notice is there)
+    await waitUntil('the line says whose turn it is', async () => (await toolLines(p)).join() === 'Waiting for you to accept or reject an edit in main.tex');
     assert.equal(await p.getByTestId('ai-thinking').last().isVisible(), false, 'no Thinking… while it is the user’s turn');
     assert.ok((await p.locator('[data-suggest-delete]').count()) > 0, 'shown in the editor');
     assert.equal(await text(p), MAIN);
