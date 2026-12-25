@@ -2847,9 +2847,9 @@ export class Conductor {
         return texts.get(file)!;
       },
       files: () => [
-        ...vfs.journal.openedPaths('/p/').map((p) => p.slice(3)).filter((f) => !vfs.isGenerated(`/p/${f}`) && vfs.project.kind(f) === 'file'),
-        ...elsewhere.keys(),
-      ].filter((f) => /\.(tex|ltx)$/i.test(f)),
+        ...vfs.journal.openedPaths('/p/').map((p) => p.slice(3)).filter((f) => /\.(tex|ltx)$/i.test(f) && !vfs.isGenerated(`/p/${f}`) && vfs.project.kind(f) === 'file'),
+        ...[...elsewhere.keys()].filter((f) => /\.(tex|ltx)$/i.test(f)),
+      ],
       versionOf: (file) => vfs.versionOf(file),
     };
   }

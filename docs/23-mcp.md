@@ -486,4 +486,3 @@ again in its process, and after any other end of its connection its ticket is sp
 side bar's connection for another reason, so that the side bar's host is closed and the next use
 starts a new server with a new ticket. When else the side bar ends its server, and what it does
 with a call, is in docs/27 §3 (`main/ai/side-bar-tools.ts`).
-
