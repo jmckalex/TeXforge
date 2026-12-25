@@ -786,21 +786,26 @@ function holdStretches(host: OwnHost, path: FileId, stretches: ReadonlyArray<Fou
           out.push({ from: 0, to: text.length, insert: h.insert });
           continue;
         }
-        const there = text.slice(at.from, at.to);
-        // (changed by the user and put back, as with an undo, a stretch reads as it did)
-        if (at.changedBy !== undefined && (h.old === '' || there !== h.old)) return null;
-        if (h.old !== '' && flat(there) !== flat(h.old)) return null;
-        // what stands now from the character before it to the stretch, and from it to the one behind
-        // (where that character is gone, all that stands there)
         const beside = (name: string): { from: number; to: number } | null => {
           const n = host.editor.heldPlace(name);
           return n !== null && n.from < n.to ? n : null;
         };
-        const front = text.slice(beside(`${h.name} before`)?.from ?? 0, at.from);
-        const back = text.slice(at.to, beside(`${h.name} after`)?.to ?? text.length);
+        // changed by the user, a stretch is what stands between its two neighbours: an undo or a
+        // paste at an edge fills it again, though the held place did not grow back
+        let { from, to } = at;
+        if (at.changedBy !== undefined) {
+          const [b, a] = [beside(`${h.name} before`), beside(`${h.name} after`)];
+          if (h.old === '' || (h.before !== '' && b === null) || (h.after !== '' && a === null)) return null;
+          [from, to] = [b?.to ?? 0, a?.from ?? text.length];
+          if (text.slice(from, to) !== h.old) return null;
+        } else if (h.old !== '' && flat(text.slice(from, to)) !== flat(h.old)) return null;
+        // what stands now from the character before it to the stretch, and from it to the one behind
+        // (where that character is gone, all that stands there)
+        const front = text.slice(beside(`${h.name} before`)?.from ?? 0, from);
+        const back = text.slice(to, beside(`${h.name} after`)?.to ?? text.length);
         if (front !== h.before && (runTogether(front, h.old) || runTogether(front, h.insert))) return null;
         if (back !== h.after && (runTogether(h.old, back) || runTogether(h.insert, back))) return null;
-        out.push({ from: at.from, to: at.to, insert: h.insert });
+        out.push({ from, to, insert: h.insert });
       }
       return out;
     },

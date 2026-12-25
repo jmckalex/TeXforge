@@ -352,7 +352,7 @@ export class AssistantLink {
     ed.suggest(file, { id, changes: changes.map((c) => ({ from: c.from, to: c.to, insert: c.insert })) });
     tell(file);
     let made: Array<{ from: number; to: number }> = [];
-    const accept = (byKeyboard?: boolean): void => {
+    const accept = (hadKeyboard?: boolean): void => {
       const p = this.#pending;
       if (!p || p.id !== id) return;
       const st = ed.outsideState(now);
@@ -368,12 +368,12 @@ export class AssistantLink {
         made = out.ranges;
         p.decide('accepted');
       }
-      if (byKeyboard) ed.focus?.();
+      if (hadKeyboard) ed.focus?.();
     };
-    const reject = (byKeyboard?: boolean): void => {
+    const reject = (hadKeyboard?: boolean): void => {
       if (this.#pending?.id !== id) return;
       this.#pending.decide('rejected');
-      if (byKeyboard) ed.focus?.();
+      if (hadKeyboard) ed.focus?.();
     };
     // (shown anew, its file comes to the front, scrolled to it)
     const show = (): void => {
@@ -438,7 +438,7 @@ export class AssistantLink {
         const s = ed.outsideState(file)?.state.field(outsideSuggestion, false);
         return s?.id === id ? s : null;
       };
-      const accept = (byKeyboard?: boolean): void => {
+      const accept = (hadKeyboard?: boolean): void => {
         if (this.#pending?.id !== id) return;
         const made = shown() ? p.accept() : 'changed';
         // (the editor cannot take them now: the suggestion stays for another try)
@@ -450,12 +450,12 @@ export class AssistantLink {
           this.#notMade(PROGRAM_NOW);
           end({ how: 'refused', words: made.refused });
         } else end({ how: 'accepted', made });
-        if (byKeyboard) ed.focus?.();
+        if (hadKeyboard) ed.focus?.();
       };
-      const reject = (byKeyboard?: boolean): void => {
+      const reject = (hadKeyboard?: boolean): void => {
         if (this.#pending?.id !== id) return;
         end({ how: 'rejected' });
-        if (byKeyboard) ed.focus?.();
+        if (hadKeyboard) ed.focus?.();
       };
       const show = (): void => {
         const s = shown();
@@ -473,10 +473,10 @@ export class AssistantLink {
 
   /**
    * The notice of a suggestion: Accept, Reject, and for the side bar's `show`, which brings its file
-   * to the front. Accept or Reject pressed with a key puts the keyboard into the editor, since the
-   * button goes with the notice; a click leaves it where the user is writing.
+   * to the front. Accept or Reject pressed with a key or by VoiceOver puts the keyboard into the
+   * editor, since the button goes with the notice; a click leaves it where the user is writing.
    */
-  #askAbout(sideBar: boolean, file: FileId, accept: (byKeyboard?: boolean) => void, reject: (byKeyboard?: boolean) => void, show?: () => void): void {
+  #askAbout(sideBar: boolean, file: FileId, accept: (hadKeyboard?: boolean) => void, reject: (hadKeyboard?: boolean) => void, show?: () => void): void {
     // (a request that is not the side bar's is another assistant's)
     const who = sideBar ? `The ${SIDE_BAR_NAME}` : (this.#clients.find((c) => c !== SIDE_BAR_NAME) ?? 'The assistant');
     this.#h.notice({

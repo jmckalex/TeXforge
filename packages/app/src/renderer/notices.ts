@@ -9,8 +9,8 @@ import { clear, h } from './dom.ts';
 
 export interface NoticeAction {
   label: string;
-  /** `byKeyboard`: pressed with a key, not clicked. */
-  run(byKeyboard?: boolean): void;
+  /** `hadKeyboard`: the button had the keyboard when it was pressed, as with a key or by VoiceOver. */
+  run(hadKeyboard?: boolean): void;
   /** The action closes the notice (default true). */
   closes?: boolean;
   testId?: string;
@@ -71,8 +71,9 @@ export class Notices {
         'data-testid': a.testId ?? 'notice-action',
         onmousedown: a.keepsKeyboard && ((e) => e.preventDefault()),
         onclick: (e) => {
+          const hadKeyboard = document.activeElement === e.currentTarget;
           if (a.closes !== false) this.close(n.id);
-          a.run((e as MouseEvent).detail === 0);
+          a.run(hadKeyboard);
         },
       }, a.label);
     for (const a of n.actions ?? []) el.append(button(a));

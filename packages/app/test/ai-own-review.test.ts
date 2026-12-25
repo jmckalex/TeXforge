@@ -173,7 +173,7 @@ function open() {
     version,
     /** The last notice shown, and what its button `label` does. */
     notice: (): Notice => notices.at(-1)!,
-    press: (label: string, byKeyboard = false): void => notices.at(-1)!.actions!.find((a) => a.label === label)!.run(byKeyboard),
+    press: (label: string, hadKeyboard = false): void => notices.at(-1)!.actions!.find((a) => a.label === label)!.run(hadKeyboard),
     buttons: (): string[] => notices.at(-1)!.actions!.map((a) => a.label),
     suggestion: (file = 'main.tex') => pane.outsideState(file)!.state.field(outsideSuggestion, false) ?? null,
     text: (file = 'main.tex') => pane.textOf(file)!,
@@ -456,14 +456,14 @@ describe('the keyboard after Accept or Reject', () => {
   it('goes to the editor when the button was pressed with a key, and stays where it is after a click', async () => {
     for (const from of ['own', 'mcp'] as const) {
       for (const button of ['Accept', 'Reject']) {
-        for (const byKeyboard of [true, false]) {
+        for (const hadKeyboard of [true, false]) {
           const w = open();
           const focus = vi.spyOn(w.pane, 'focus');
           w.edit('main.tex', 'two', 'zwei', from);
           await vi.waitFor(() => expect(w.notices).toHaveLength(1));
           expect(w.notice().actions!.map((a) => a.keepsKeyboard)).toEqual([true, true, true]);
-          w.press(button, byKeyboard);
-          expect(focus, `${from} ${button} ${byKeyboard ? 'with a key' : 'clicked'}`).toHaveBeenCalledTimes(byKeyboard ? 1 : 0);
+          w.press(button, hadKeyboard);
+          expect(focus, `${from} ${button} ${hadKeyboard ? 'with a key' : 'clicked'}`).toHaveBeenCalledTimes(hadKeyboard ? 1 : 0);
         }
       }
     }

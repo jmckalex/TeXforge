@@ -181,21 +181,28 @@ describe('Accept after the user typed into what the suggestion is about', () => 
 
   const PUT_BACK = 'We measured trust in 40 people.\nIt was high.\n';
   it.each([
-    ['edit_buffer', edit('trust in 40 people', 'trust in 42 people'), 'We measured trust in 42 people.\nIt was high.\n'],
-    ['replace_selection', { op: 'replace-selection', expected: 'We measured trust in 40 people.', text: 'We measured trust in 42 people.' }, 'We measured trust in 42 people.\nIt was high.\n'],
-  ])('is made where the user changed the text and put it back: %s', async (_name, call, expected) => {
+    ['edit_buffer', 'trust in 40 people', edit('trust in 40 people', 'trust in 42 people'), 'We measured trust in 42 people.\nIt was high.\n'],
+    ['replace_selection', 'We measured trust in 40 people.', { op: 'replace-selection', expected: 'We measured trust in 40 people.', text: 'We measured trust in 42 people.' }, 'We measured trust in 42 people.\nIt was high.\n'],
+  ])('is made where the user changed the text and put it back: %s', async (_name, old, call, expected) => {
     const { undo } = await import('@codemirror/commands');
-    const at = PUT_BACK.indexOf('40');
-    const backs: Array<[string, (w: ReturnType<typeof open>) => void]> = [
-      ['with Undo', (w) => void undo({ state: w.pane.view!.state, dispatch: (tr) => w.pane.view!.dispatch(tr) })],
-      ['by deleting it', (w) => w.user(at, at + 1, '')],
+    type W = ReturnType<typeof open>;
+    const undone = (w: W): void => void undo({ state: w.pane.view!.state, dispatch: (tr) => w.pane.view!.dispatch(tr) });
+    const [from, at] = [PUT_BACK.indexOf(old), PUT_BACK.indexOf('40')];
+    const to = from + old.length;
+    const ways: Array<[string, (w: W) => void]> = [
+      ['a letter typed, and Undo', (w) => (w.user(at, at, 'x'), undone(w))],
+      ['a letter typed and deleted', (w) => (w.user(at, at, 'x'), w.user(at, at + 1, ''))],
+      // (at its edges, or all of it: the held place is then shorter than the text)
+      ['its end deleted, and Undo', (w) => (w.user(to - 3, to, ''), undone(w))],
+      ['its start deleted, and Undo', (w) => (w.user(from, from + 3, ''), undone(w))],
+      ['all of it deleted, and Undo', (w) => (w.user(from, to, ''), undone(w))],
+      ['its end cut and pasted', (w) => (w.user(to - 3, to, ''), w.user(to - 3, to - 3, old.slice(-3)))],
+      ['all of it cut and pasted', (w) => (w.user(from, to, ''), w.user(from, from, old))],
     ];
-    for (const [how, back] of backs) {
+    for (const [how, change] of ways) {
       const w = open(PUT_BACK, 0, PUT_BACK.indexOf('\n'));
       expect(await w.ask(call)).toBe(true);
-      w.user(at, at, 'x');
-      expect(w.now()).toBe(PUT_BACK.replace('40', 'x40'));
-      back(w);
+      change(w);
       expect(w.now(), how).toBe(PUT_BACK);
       const a = await w.accept();
       expect(a.ok, `${how}: ${JSON.stringify(a)}`).toBe(true);

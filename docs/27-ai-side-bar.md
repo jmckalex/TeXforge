@@ -377,16 +377,18 @@ new text that was shown, in place of exactly the text it was shown for: the chan
 afresh from the text as it is then, the side bar's way (one step of Undo, the held place filled),
 so that lines the hard wrap has broken anew are no hindrance. Nothing is changed, and a notice
 that goes by itself says why, if one of those texts no longer reads as it did (one changed and put
-back does), if the words around an insertion's place were taken away, if something was typed at an
-end that a word or a number of the old or new text runs into, if a file that an empty `old` was to
-fill has text now, or if the new text would now make a command that runs programs. While a
-syllable is composed the suggestion stays for another try. The held place of an insertion stays in
-front of what is typed at it, as without a review. Under `mcp`, as for any other assistant, Accept
-is the original's (`outsideEditSpec`): each change is made if the text it takes out is still
-there, so that a letter typed straight against it can run into the new text.
+back does, as long as the characters beside it stayed), if the words around an insertion's place
+were taken away, if something was typed at an end that a word or a number of the old or new text
+runs into, if a file that an empty `old` was to fill has text now, or if the new text would now make
+a command that runs programs. While a syllable is composed the suggestion stays for another try. The
+held place of an insertion stays in front of what is typed at it, as without a review. Under `mcp`,
+as for any other assistant, Accept is the original's (`outsideEditSpec`): each change is made if the
+text it takes out is still there, so that a letter typed straight against it can run into the new
+text.
 
-After Accept or Reject with a key the keyboard is in the editor, since the button is gone; a click
-leaves it where it is (`keepsKeyboard` in `notices.ts`): the user may be writing in the side bar.
+After Accept or Reject with a key or by VoiceOver the keyboard is in the editor, since the button
+that had it is gone; a click leaves it where it is (`keepsKeyboard` in `notices.ts`): the user may
+be writing in the side bar.
 
 The suggestion goes with Accept, Reject, a newer one (a notice says whose place it took), a new
 conversation and another project

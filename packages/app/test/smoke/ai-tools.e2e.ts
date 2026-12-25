@@ -172,6 +172,7 @@ const accessLine = (p: Page) => p.getByTestId('ai-access');
 const accessButton = (p: Page) => p.getByTestId('ai-access-button');
 const toolLines = (p: Page) => lastAnswer(p).getByTestId('ai-tool').allTextContents();
 const suggestion = (p: Page) => p.locator('[data-testid="notice"][data-id="assistant-suggestion"]');
+const editorHasKeyboard = (p: Page): Promise<boolean> => p.getByTestId('editor-text').evaluate((el) => (el.getRootNode() as Document | ShadowRoot).activeElement === el);
 
 async function say(p: Page, words: string): Promise<void> {
   await input(p).fill(words);
@@ -389,10 +390,12 @@ describe('the tools of the AI side bar', () => {
     server.replies.push(edit('main.tex', ['every hour', 'every minute']), says('Left as it was.'));
     await say(p, 'Make it every minute.');
     await suggestion(p).waitFor({ timeout: 60_000 });
-    await p.getByTestId('assistant-reject').click();
+    // pressed with a key, the button has the keyboard, and goes: the editor gets it
+    await p.getByTestId('assistant-reject').press('Enter');
     await answered(p, 'Left as it was.');
     assert.deepEqual(await toolLines(p), ['You rejected an edit in main.tex']);
     assert.equal(await text(p), MAIN);
+    assert.equal(await editorHasKeyboard(p), true);
 
     server.replies.push(edit('appendix.tex', ['once a day', 'once every day']), says('Shown.'));
     await say(p, 'And in the appendix.');
@@ -403,8 +406,13 @@ describe('the tools of the AI side bar', () => {
     await waitUntil('appendix.tex on screen', async () => (await front(p)) === 'appendix.tex');
     assert.equal(await text(p), APPENDIX);
     assert.ok((await p.locator('[data-suggest-delete], .cm-tf-suggest-ins').count()) > 0, 'shown in the editor');
-    await p.getByTestId('assistant-accept').click();
+    // as VoiceOver presses a button: it gets the keyboard, and the click reads as the mouse's
+    await p.getByTestId('assistant-accept').evaluate((b) => {
+      (b as HTMLElement).focus();
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
     await answered(p, 'Shown.');
+    assert.equal(await editorHasKeyboard(p), true);
     assert.equal(await text(p), APPENDIX.replace('once a day', 'once every day'));
     await undo(p);
     await waitUntil('undone', async () => (await text(p)) === APPENDIX);
