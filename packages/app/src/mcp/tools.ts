@@ -931,7 +931,7 @@ function windowTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
             items: {
               type: 'object',
               properties: {
-                old: { type: 'string', minLength: 1, maxLength: LIVE_MAX_TEXT, description: 'The exact text replaced (as read_buffer gave it, without line numbers).' },
+                old: { type: 'string', maxLength: LIVE_MAX_TEXT, description: 'The exact text replaced (as read_buffer gave it, without line numbers); empty only for a file that has no text yet.' },
                 new: { type: 'string', maxLength: LIVE_MAX_TEXT, description: 'The text put in its place.' },
                 line: { type: 'integer', minimum: 1, maximum: 10_000_000, description: 'The line old begins on, at the version given (needed when old occurs more than once).' },
               },

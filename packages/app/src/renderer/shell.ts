@@ -592,7 +592,7 @@ export class Shell {
         this.#apa7 = on;
         this.#viewKeeper.changed();
       },
-      withdraw: () => this.#assistant?.withdraw(),
+      withdraw: (turn) => this.#assistant?.withdraw(turn),
     });
   }
 
@@ -2077,6 +2077,7 @@ export class Shell {
 
   #editorChanged(): void {
     this.#ai?.placeChanged();
+    this.#assistant?.tabsChanged();
     const buffers = this.#editor.buffers();
     const dirty = buffers.some((b) => b.dirty);
     if (dirty !== this.#dirty) {

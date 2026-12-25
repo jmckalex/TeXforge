@@ -366,7 +366,7 @@ describe('the tools of the AI side bar', () => {
     await say(p, 'Fix the spelling.');
     await suggestion(p).waitFor({ timeout: 60_000 });
     assert.equal(await suggestion(p).getByTestId('notice-text').textContent(), 'The AI side bar suggests an edit in main.tex.');
-    assert.equal(await p.getByTestId('assistant-show').count(), 0, 'its file is on screen');
+    assert.equal(await p.getByTestId('assistant-show').count(), 1, 'Show is there for the file on screen too');
     assert.deepEqual(await toolLines(p), ['Waiting for you to accept or reject an edit in main.tex']);
     assert.equal(await p.getByTestId('ai-thinking').last().isVisible(), false, 'no Thinking… while it is the user’s turn');
     assert.ok((await p.locator('[data-suggest-delete]').count()) > 0, 'shown in the editor');
@@ -413,6 +413,65 @@ describe('the tools of the AI side bar', () => {
     assert.deepEqual(await toolLines(p), ['Editing main.tex: stopped']);
     assert.equal(await text(p), MAIN);
     assert.equal(server.replies.length, 0);
+    await setSwitch(app, 'reviewEdits', false);
+  });
+
+  test('in a project allowed to run programs an edit waits for Accept though the review is off; typed into, Accept changes nothing', async () => {
+    const app = a!;
+    const p = app.page;
+    assert.equal((await saved())['assistant']?.['reviewEdits'], false);
+    await app.answer('trust-programs', 0);
+    await app.clickMenu('programs-allow');
+    await waitUntil('asked', async () => (await app.prompts()).some((x) => x.purpose === 'trust-programs'));
+    await waitUntil('typeset again', async () => (await p.getByTestId('status-phase').getAttribute('data-phase')) === 'settled', 180_000);
+    await p.getByTestId('ai-new').click();
+    server.replies.push(edit('main.tex', ['twise a day', 'twice a day']), says('Left to you.'));
+    await say(p, 'Fix the spelling.');
+    await suggestion(p).waitFor({ timeout: 60_000 });
+    assert.equal(await text(p), MAIN);
+
+    // typed with the keyboard straight behind the text the suggestion is about
+    await atEndOf(p, 5);
+    await p.getByTestId('editor-text').focus();
+    await p.keyboard.press('ArrowLeft');
+    await p.keyboard.type('s');
+    const typed = MAIN.replace('twise a day.', 'twise a days.');
+    assert.equal(await text(p), typed);
+    await p.getByTestId('assistant-accept').focus();
+    await p.keyboard.press('Enter');
+    const notMade = p.locator('[data-testid="notice"][data-id="assistant-not-made"]');
+    await notMade.waitFor();
+    assert.equal(await notMade.getByTestId('notice-text').textContent(), 'Nothing was changed: the text in main.tex is no longer as it was when the AI suggested its edit.');
+    await answered(p, 'Left to you.');
+    assert.equal(await suggestion(p).count(), 0);
+    assert.equal(await text(p), typed);
+    // the keyboard is in the editor (inside its shadow root): ⌘Z there takes the letter back
+    const focused = '(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e?.closest(".cm-editor") != null; })()';
+    assert.ok(await p.evaluate(focused), 'the keyboard is in the editor');
+    await p.keyboard.press('ControlOrMeta+z');
+    await waitUntil('undone', async () => (await text(p)) === MAIN);
+    await app.clickMenu('programs-stop');
+    await waitUntil('typeset without', async () => (await p.getByTestId('status-phase').getAttribute('data-phase')) === 'settled', 180_000);
+  });
+
+  test('an edit that waits goes with its answer when the entry that answers is turned off in Settings', async () => {
+    const app = a!;
+    const p = app.page;
+    await setSwitch(app, 'reviewEdits', true);
+    await p.getByTestId('ai-new').click();
+    server.replies.push(edit('main.tex', ['every hour', 'every minute']));
+    await say(p, 'Every minute.');
+    await suggestion(p).waitFor({ timeout: 60_000 });
+    await app.clickMenu('open-settings');
+    await waitUntil('Settings', () => settingsPage(app) !== undefined, 15_000);
+    const s = settingsPage(app)!;
+    await s.getByTestId('section-tab-ai').click();
+    const on = s.getByTestId('ai-entry-openai').getByTestId('ai-on');
+    await on.setChecked(false);
+    await waitUntil('Stopped', async () => (await p.getByTestId('ai-end').last().textContent()) === 'Stopped.');
+    await waitUntil('the suggestion gone', async () => (await suggestion(p).count()) === 0 && (await p.locator('[data-suggest-delete], .cm-tf-suggest-ins').count()) === 0);
+    assert.equal(await text(p), MAIN);
+    await on.setChecked(true);
     await setSwitch(app, 'reviewEdits', false);
   });
 

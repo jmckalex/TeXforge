@@ -56,8 +56,8 @@ export interface ConversationDeps {
   ai: AiApi;
   context(): AiContext;
   hold(turn: string): void;
-  /** Take away an edit of the side bar's that waits for the user: at Stop, and with a new conversation. */
-  withdraw?(): void;
+  /** Take away an edit of the side bar's that waits for the user: at a Stop or an error of its answer (`turn`), and with a new conversation. */
+  withdraw?(turn?: string): void;
   choice(): Choice;
   apa7(): boolean;
   /** Turn and conversation IDs: crypto.randomUUID(), unless a test says otherwise. */
@@ -170,7 +170,6 @@ export class Conversation {
   stop(): void {
     const running = this.#running;
     if (!running) return;
-    this.#deps.withdraw?.();
     this.#finish(running, { how: 'stopped' });
     this.#deps.ai.stop(running.turn);
   }
@@ -261,6 +260,9 @@ export class Conversation {
   }
 
   #finish(exchange: Exchange, outcome: Outcome): void {
+    // whoever stopped it, or an error ended it: an edit of it that waits goes too. One of an answer
+    // that ended normally, or at its limit, stays
+    if (outcome.how === 'stopped' || outcome.how === 'error') this.#deps.withdraw?.(exchange.turn);
     exchange.outcome = outcome;
     exchange.thinking = false;
     // a call that is still running is over with its answer, until main says otherwise
@@ -370,7 +372,8 @@ export function toolLine(call: AiToolCall, result: AiToolResult | null, review?:
   const file = review?.file ?? (typeof call.args['file'] === 'string' ? call.args['file'] : '');
   const inFile = file ? ` in ${file}` : '';
   if (edits && result.text.startsWith('rejected')) return line(`You rejected an edit${inFile}`);
-  if (edits && result.text.startsWith('still waiting')) return line(`Suggested an edit${inFile}, not yet accepted or rejected`);
+  if (edits && result.text.startsWith('still waiting')) return line(`Suggested an edit${inFile}`, 'It was still waiting for you when the answer went on.');
+  if (edits && result.text.startsWith('withdrawn: the user closed')) return line(`An edit${inFile} was withdrawn`);
   if (edits && result.text.startsWith('withdrawn')) return line(`An edit${inFile} was replaced by a newer one`);
   return line(done);
 }

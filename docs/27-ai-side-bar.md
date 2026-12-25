@@ -91,8 +91,9 @@ relay, `settings.ts` and the Settings window have `ai`, and a project's saved vi
 **Stop** (the button, Escape, New Conversation, another project) aborts the backend's turn and its
 calls; a call that was waiting ends with "Stopped by the user." A request of the side bar's
 connection that comes when no answer runs is refused with that and reaches no window (docs/23 §9),
-and the window withdraws a suggestion of the side bar's that waits (`assistant-link.ts`
-`withdraw`). Closing the side bar does not stop an answer that is running. Stop ends it. So do
+and the window withdraws the suggestion of that answer that waits (`assistant-link.ts`
+`withdraw`), whoever stopped it, also when an error ends it. Closing the side bar does not stop an
+answer that is running. Stop ends it. So do
 Disconnect, a withdrawn answer, and turning off MCP support or the connection.
 
 A window that reloads, closes or opens another project has its answer stopped and its
@@ -313,6 +314,10 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
   empty, does not, it is refused, since two lines would join, and so is an empty `new` for an
   `old` that begins and ends with one: "old begins and ends with a line break, so deleting it
   would join two lines. Leave one of the two line breaks out of old."
+- An empty `old` stands for the whole of a file that has no text yet (white space and line ends
+  aside), with one replacement only: its `new` becomes the file's text. With `file` naming another
+  file than the held one, `insert_at_cursor` and `replace_selection` say to use `edit_buffer`, and
+  for a file without text to give an empty `old`; never to leave `file` out.
 - What replaces a selection must not bring again the 40 characters directly before or after it, or
   stretches of 30 or more characters from elsewhere in its paragraph that add up to 100. What the
   selection held itself does not count, a run of white space counts as one space, and letters are
@@ -349,14 +354,29 @@ An edit is also refused, or made to wait, in these cases, each with its sentence
 
 **The review** (“Review an assistant's edits first”, or a project allowed to run programs). The
 same changes are shown as the original's suggestion (`suggestOutside`), with the notice "The AI
-side bar suggests an edit in <file>.", **Accept** and **Reject**, and **Show** where the file is
-not on screen, which stays as it is. Accept makes them the side bar's way where they are now (one
-step of Undo, the held place filled), if their text is still there and none of them now makes a
-command that runs programs; while a syllable is composed the suggestion stays for another try. The
-held place of an insertion stays in front of what is typed at it, as without a review. Stop, a new
-conversation, another project and Disconnect take the suggestion away (`withdraw`), a newer one
-replaces it, and after 300 seconds (or the request's time) the call is answered that it still
-waits, while the suggestion stays.
+side bar suggests an edit in <file>.", **Accept**, **Reject** and **Show**, which brings the file
+to the front and scrolls to the suggestion.
+
+While it waits, the window holds the whole of what the call is about (each `old`, the whole
+selection, the place of an insertion) and the character on each side of it (`holdStretches` in
+`own-edits.ts`, `holdStretch` in `pane.ts`). Accept puts in exactly the new text that was shown,
+in place of exactly the text it was shown for: the changes are made afresh from the text as it is
+then, the side bar's way (one step of Undo, the held place filled), so that lines the hard wrap
+has broken anew are no hindrance. Nothing is changed, and a notice that goes by itself says why,
+if one of those texts no longer reads as it did, if the words around an insertion's place were
+taken away, if something was typed at an end that a word or a number of the old or new text runs
+into, if a file that an empty `old` was to fill has text now, or if the new text would now make a
+command that runs programs. While a syllable is composed the suggestion stays for another try.
+After Accept or Reject the keyboard is in the editor. The held place of an insertion stays in
+front of what is typed at it, as without a review.
+
+The suggestion goes with Accept, Reject, a newer one, a new conversation and another project
+(`withdraw`); when its answer is stopped, by whomever, or ends with an error (`withdraw(turn)`);
+when the AI may not work in the project any more (the event `ai-access`); and when its file is
+closed (`tabsChanged`; the model hears "withdrawn: the user closed the file"). Save As and a
+rename move it. The end of the tools' server does not take it away: Accept needs none. After 300
+seconds (or the request's time) the call is answered that it still waits, and the suggestion
+stays.
 
 A tool answers in words and pictures (`AiToolAnswer`, `shared/ai-tool-set.ts`); `page_image` and
 `render_snippet` answer with pictures. The two clients that speak to an endpoint (§4, §4a) get
@@ -714,7 +734,8 @@ a `<` that would open or close one of the blocks' tags (`<editor>`, `<selection>
   editing only while the model may.
 - **A tool call** is one line (`toolLine`), in plain words for each of the server's tools: while it
   runs, when it is done, when it failed (the reason as its title) and when Stop ended it. An edit
-  says its lines, with **Show**; one that was rejected, is not yet decided or was replaced says so,
+  says its lines, with **Show**; one that was rejected, replaced or withdrawn says so; one that was
+  still waiting when the answer went on says "Suggested an edit in <file>",
   and while its review is up the line is "Waiting for you to accept or reject an edit in <file>".
   Main carries the calls out; the window only shows them. A `note` of main's stands in the answer
   as a dim line, once.

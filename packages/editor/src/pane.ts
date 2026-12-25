@@ -1755,6 +1755,23 @@ export class TexEditorPane {
     return { file, from, to };
   }
 
+  /**
+   * Hold from..to of an open file under `name`, on screen or not, until `dropPlaces`: what an edit
+   * of the side bar's that waits for the user is about. Not one of the newest places.
+   */
+  holdStretch(name: string, file: FileId, from: number, to: number): void {
+    this.#stash();
+    if (this.#entries.has(file)) this.dispatchTo(file, { effects: holdAiPlace.of({ name, from, to }) });
+  }
+
+  dropPlaces(names: readonly string[]): void {
+    this.#stash();
+    for (const [file, e] of this.#entries) {
+      const held = names.filter((n) => aiPlaceIn(e.state, n) !== null);
+      if (held.length > 0) this.dispatchTo(file, { effects: held.map((n) => dropAiPlace.of(n)) });
+    }
+  }
+
   /** Where a held place is now, what was selected there ('' for a cursor) and who changed that since; null if its file was closed (or newer places have taken its turn). */
   heldPlace(name: string): ({ file: FileId } & AiPlace) | null {
     this.#stash();

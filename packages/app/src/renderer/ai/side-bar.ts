@@ -29,8 +29,8 @@ export interface AiSideBarDeps {
   context(): AiContext;
   /** Remember the selection, or the cursor, for this turn, for the model's edits there. Called just before a message is sent. */
   hold(turn: string): void;
-  /** Take away an edit of the side bar's that waits for the user: at Stop, and with a new conversation. */
-  withdraw(): void;
+  /** Take away an edit of the side bar's that waits for the user: at a Stop or an error of its answer (`turn`), and with a new conversation. */
+  withdraw(turn?: string): void;
   reveal(file: string, fromLine: number, toLine: number, version?: number): void;
   /**
    * The model in use: the entry that answers and its kind ('' and null while nobody does), its name

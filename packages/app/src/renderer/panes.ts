@@ -250,6 +250,9 @@ export interface EditorPane {
   applyEdit?(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null;
   /** Remember the selection of the file on screen under `name`; later edits carry it along. */
   holdPlace?(name: string): { file: FileId; from: number; to: number } | null;
+  /** Hold from..to of an open file under `name` until `dropPlaces`: what a waiting suggestion is about. */
+  holdStretch?(name: string, file: FileId, from: number, to: number): void;
+  dropPlaces?(names: readonly string[]): void;
   /** Where a held place is now, what was selected there, who changed that since, and what insert_at_cursor has put in front of it; null if its file was closed. */
   heldPlace?(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user'; filled?: { from: number; to: number } } | null;
   /** What keeps the AI side bar from changing a file now: an input method composing in it, or a group of steps open. */
