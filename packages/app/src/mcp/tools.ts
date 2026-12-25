@@ -746,7 +746,8 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        return renderSnippet(ws, o, args, ctx);
+        // one at a time: the snippet's session holds one text, and each answer is to be about its own
+        return (await ws.inTurn(ctx.signal, () => renderSnippet(ws, o, args, ctx))) ?? ok(json({ status: 'cancelled', meaning: statusWords('cancelled') }));
       },
     },
     {
@@ -1181,20 +1182,31 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
   const name = snippetName(dir, (f) => fs.existsSync(path.join(ws.root, ...f.split('/'))));
   // (“Files outside the project: only those you allow” also keeps a linked bibliography back)
   const linkedBib = o.own === true && ws.allowed().outside === 'any';
-  const key = JSON.stringify(['snippet', name, engine, snippetBuild, o.own === true, linkedBib]);
+  const key = JSON.stringify(['snippet', main, name, engine, snippetBuild, o.own === true, linkedBib]);
   const outsideAccess = o.own ? ownReading(ws.root, linkedBib) : undefined;
-  const session = await ws.extra(key, () => new DocSession({ root: ws.root, main: name, engine, build: snippetBuild, resources: ws.options.resources, cacheDir: ws.cacheDir, ...(outsideAccess ? { outsideAccess } : {}), log: ws.options.log }));
+  // the session of the snippet before, for the same document, engine, settings and rules; but not
+  // for another text once its runs have written files that this one would find and not write
+  const session = ws.extra(
+    key,
+    () => new DocSession({ root: ws.root, main: name, engine, build: snippetBuild, resources: ws.options.resources, cacheDir: ws.cacheDir, ...(outsideAccess ? { outsideAccess } : {}), log: ws.options.log }),
+    (s) => lastSnippet.get(s) === doc || !s.holdsWrittenFiles,
+  );
   const t0 = performance.now();
   const bytes = new TextEncoder().encode(doc);
-  const last = lastSnippet.get(session);
-  const changed = last !== doc;
+  const changed = lastSnippet.get(session) !== doc;
+  // the run that has this text, or what is now on disk, is of a later epoch than this
+  const since = session.epoch;
   if (changed) {
     lastSnippet.set(session, doc);
     session.session.receive({ type: 'files', changes: [{ file: name, version: ++snippetVersion, text: bytes }] });
   }
-  const disk = await ws.sync(session);
-  const outcome = await session.rest(changed || disk > 0, waitMs(args), ctx.signal);
-  const errors = session.diagnostics
+  // what it has read, as it is on disk now; nothing is awaited between this and the wait for the run
+  const anew = session.lookAgain() > 0 || changed;
+  const outcome = await session.rest(anew, waitMs(args), ctx.signal, since);
+  // a warm session still holds the pages and errors of the texts before, until a run tells of this one
+  const made = session.madeSince(anew ? since : -1);
+  const pages = made ?? 0;
+  const errors = (made === null ? [] : session.diagnostics)
     .filter((d) => d.severity === 'error' || (d.severity === 'warning' && d.file === name))
     .slice(0, 30)
     .map((d) => {
@@ -1206,8 +1218,8 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
       }
       return x;
     });
-  const result: Record<string, unknown> = { status: outcome, meaning: statusWords(outcome), seconds: Math.round(performance.now() - t0) / 1000, pages: session.pageCount, errors };
-  if (session.pageCount === 0 || !session.pages.get(0)) return { content: [json({ ...result, note: 'Nothing was typeset.' })], isError: errors.length > 0 };
+  const result: Record<string, unknown> = { status: outcome, meaning: statusWords(outcome), seconds: Math.round(performance.now() - t0) / 1000, pages, errors };
+  if (pages === 0 || !session.pages.get(0)) return { content: [json({ ...result, note: 'Nothing was typeset.' })], isError: errors.length > 0 };
   const { pdf, pageInFile } = await session.pagePdf(0);
   const scale = ((args.dpi as number | undefined) ?? 150) / 72;
   const drawn = drawPdfPage(pdf, pageInFile, scale, MAX_PIXELS);
@@ -1222,7 +1234,7 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
     img = crop(smaller.img, b, 4);
     png = encodePng(img);
   }
-  if (session.pageCount > 1) result.note = `The snippet ran over ${session.pageCount} pages; the first is shown.`;
+  if (pages > 1) result.note = `The snippet ran over ${pages} pages; the first is shown.`;
   result.pixels = [img.width, img.height];
   return { content: [{ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }, json(result)] };
 }

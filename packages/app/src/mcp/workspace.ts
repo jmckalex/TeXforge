@@ -26,7 +26,7 @@ import { listProjectFiles } from '../main/files.ts';
 import { withNeeds } from '../main/main-file.ts';
 import { PathRefused, resolveInside, resolveRoot, setLinkPolicy, toFileId } from '../main/paths.ts';
 import { loadProject } from '../main/project.ts';
-import { DocSession, docKey, type Outcome } from './doc-session.ts';
+import { DocSession, abortable, docKey, type Outcome } from './doc-session.ts';
 
 /** Documents kept typeset at once (each holds an engine); the least recently used goes first. */
 export const MAX_DOCS = 3;
@@ -270,7 +270,7 @@ export class Workspace {
 
   /** Tells a document's session which files changed on disk since it was last told. How many it found changed. */
   async sync(doc: DocSession): Promise<number> {
-    const d = [...this.#docs.values()].find((x) => x.doc === doc) ?? this.#extra.get(doc);
+    const d = [...this.#docs.values()].find((x) => x.doc === doc);
     if (!d) return 0;
     const now = await this.#stamps();
     const changed: FileId[] = [];
@@ -288,23 +288,48 @@ export class Workspace {
     return { outcome, changed, ms: performance.now() - t0 };
   }
 
-  /** Sessions that are not documents of the project (the snippet's), told of disk changes too. */
-  readonly #extra = new Map<DocSession, Docs>();
+  /** The session that is not a document of the project (render_snippet's), and what it was made for. */
+  #extra: { key: string; doc: DocSession } | null = null;
 
-  /** A session of the workspace's own (render_snippet): made by `make`, kept and told of disk changes like a document's. */
-  async extra(key: string, make: () => DocSession): Promise<DocSession> {
-    for (const [doc, d] of this.#extra) {
-      if (doc.key === key) {
-        d.used = performance.now();
-        return doc;
-      }
-      doc.dispose();
-      this.#extra.delete(doc);
-    }
-    const stamps = await this.#stamps();
+  /**
+   * A session of the workspace's own (render_snippet): the one there is when it was made for `key`
+   * and `fits`, else one made by `make`, the one before it gone. `sync` does not tell it of the
+   * disk: its caller has it look again at what it read (`DocSession.lookAgain`).
+   */
+  extra(key: string, make: () => DocSession, fits: (doc: DocSession) => boolean): DocSession {
+    if (this.#closed) throw new Error('the server is closing');
+    const held = this.#extra;
+    if (held && held.key === key && !held.doc.broken && fits(held.doc)) return held.doc;
+    held?.doc.dispose();
+    this.#extra = null;
     const doc = make();
-    this.#extra.set(doc, { doc, stamps, used: performance.now() });
+    this.#extra = { key, doc };
     return doc;
+  }
+
+  /** The end of the turn of the last `inTurn` call. */
+  #turn: Promise<void> = Promise.resolve();
+
+  /**
+   * Runs `use` after those asked for before it (render_snippet: its session holds one text at a
+   * time, and each answer is to be about its own). null: `signal` stopped the call while it
+   * waited, and `use` was not run.
+   */
+  async inTurn<T>(signal: AbortSignal, use: () => Promise<T>): Promise<T | null> {
+    const before = this.#turn;
+    let done!: () => void;
+    this.#turn = new Promise<void>((resolve) => (done = resolve));
+    await Promise.race([before, abortable(signal)]);
+    if (signal.aborted) {
+      // (the one after still waits for the one before)
+      void before.then(done);
+      return null;
+    }
+    try {
+      return await use();
+    } finally {
+      done();
+    }
   }
 
   close(): void {
@@ -312,8 +337,8 @@ export class Workspace {
     this.#closed = true;
     for (const d of this.#docs.values()) d.doc.dispose();
     this.#docs.clear();
-    for (const doc of this.#extra.keys()) doc.dispose();
-    this.#extra.clear();
+    this.#extra?.doc.dispose();
+    this.#extra = null;
     fs.rmSync(this.cacheDir, { recursive: true, force: true });
   }
 }

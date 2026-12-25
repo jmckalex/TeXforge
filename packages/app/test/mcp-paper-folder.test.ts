@@ -119,11 +119,6 @@ function withoutShared(a: Answer): Answer {
   return { ...a, text: JSON.stringify(o) };
 }
 
-/** Without whether the run was seen to end: now and then a snippet's is not, its page drawn all the same (“timeout” after 120 s), and that is not what is compared here. */
-function withoutStatus(a: Answer): Answer {
-  return { ...a, text: a.text.replace(/\s*"(status|meaning)": "[^"]*",?/g, '') };
-}
-
 describe.each(['one', 'two'] as const)('paper %s in a folder of the opened one', (x) => {
   const main = `papers/${x}/main.tex`;
   const nothingOfTheOther = new RegExp(x === 'one' ? `${WORD.two}|papers/two` : `${WORD.one}|papers/one`);
@@ -173,7 +168,7 @@ describe.each(['one', 'two'] as const)('paper %s in a folder of the opened one',
   it('tries out LaTeX with its preamble, its macros and its picture', async () => {
     windowShows(x);
     const latex = { latex: '\\input{macros}\\paperword{} \\includegraphics{figure}' };
-    const drawn = await both('render_snippet', latex, latex, withoutStatus);
+    const drawn = await both('render_snippet', latex);
     expect(drawn.text).toContain('"errors": []');
     expect(drawn.pictures).toHaveLength(1);
     // the side bar's own rules hold here too: a file beside the paper is read, a hidden one not

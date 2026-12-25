@@ -127,6 +127,16 @@ document's preamble, `\pagestyle{empty}` and the snippet. The page's ink is crop
 lines are counted in the snippet. For the side bar's server under its own rules it reads less
 than the document may (§9, docs/27 §3).
 
+The server keeps that one session and typesets the next snippet in it, when the document,
+engine, build settings and reading rules are the same and its runs have written no files of
+their own but the usual ones (LaTeX does not write a `filecontents` file a second time). Calls
+are typeset one after another. The listing does not tell this session of the disk: before each
+answer it looks again at what it has read (`DocSession.lookAgain`), so that this does not grow
+with the folder. `rest` is given the epoch from before the change: it counts the end of any
+later run, also one over before it listens (it is not heard again), and no end while a change is
+still queued (a new session's first run can be over before it has taken up the text). The
+answer has only the pages and errors of that run.
+
 ## 4. The tools (`mcp/tools.ts`)
 
 All read; `open_in_app` asks the window to show a file. Caps: 60 000 characters of text, 2 000
@@ -208,6 +218,9 @@ the app's other caches.
   list_tabs from a made-up record, open_in_app's switches (a stand-in app), nothing but
   protocol on stdout, nothing written into the project; two servers and a session of the
   window's kind on a fresh data folder.
+- `packages/app/test/mcp-snippet-session.test.ts`: `render_snippet`'s session and its wait: a
+  run that ends before anyone listens, the next snippet in the same session, nothing kept of
+  the one before, files changed on disk, calls at once, Stop.
 - `packages/core/test/prepare-lock.test.ts`: the lock.
 - `npm run e2e:mcp -w @texforge/app`: the app's binary as the server beside the open app with
   the same settings: answers, typesets, sees the unsaved tab, opens a file at a line in the
