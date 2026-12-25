@@ -10,7 +10,7 @@
  */
 
 import type { KeyBinding } from '@codemirror/view';
-import type { InsertSpec, TexEditorPane } from '@texforge/editor';
+import type { GalleryChoice, InsertSpec, TableCommand, TexEditorPane } from '@texforge/editor';
 
 import { COMMANDS, commandById, platformOf, resolveKeys, type Command, type ResolvedKeys } from '../../shared/commands/index.ts';
 import { MENU_KEYS_IN_WINDOW } from '../../shared/commands/project-tools.ts';
@@ -33,6 +33,10 @@ export interface RegistryEditor {
   refreshBibliographies(): Promise<void>;
   focus(): void;
   readonly active: string | null;
+  /** An Edit → Table command with its argument (Paragraph Column's width). */
+  tableCommand(cmd: TableCommand, arg?: string): boolean;
+  /** Insert → Table…'s table at the cursor, its packages in the same undo step. */
+  insertTable(choice: GalleryChoice): boolean;
 }
 // TexEditorPane must keep providing it
 const _editorHasIt = (p: TexEditorPane): RegistryEditor => p;

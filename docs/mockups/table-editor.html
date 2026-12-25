@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXforge: the table window (mockup)</title>
+<!--
+  A mockup of the table window of docs/25-table-editor.md §5 (stages 3 and 4, with the Borders
+  control). One file, nothing fetched.
+
+  What is real here: the layout, the toolbar's groups and the Borders menu's presets, the three
+  views (Typeset, Source Grid, Source), the cell field over a cell, the Inspector's four tabs,
+  the check line. What is not: the table. In the product it is the page TeX typesets, read back
+  from SyncTeX; here it is drawn with SVG text.
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f5f5f4; --bg-pane: #fff; --bg-side: #ececea; --fg: #1c1c1e; --muted: #6b6b70;
+    --line: #d4d4d1; --accent: #2f6fde; --error: #c62828; --warning: #b26a00; --ok: #2e7d32;
+    --desk: #dcdcd9; --canvas: #e4e4e1; --sel: rgba(47, 111, 222, 0.12); --field: #fff; --on-accent: #fff;
+    --preview: #d9480f; --sel-line: #e6eefc;
+    --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --tex: 'Latin Modern Roman', 'CMU Serif', 'STIX Two Text', 'Times New Roman', Times, serif;
+  }
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --bg: #1e1f22; --bg-pane: #26272b; --bg-side: #1b1c1f; --fg: #e6e6e6; --muted: #9a9aa0;
+    --line: #3a3b40; --accent: #6ea0ff; --error: #ff6b6b; --warning: #e0a030; --ok: #66bb6a;
+    --desk: #111214; --canvas: #18191b; --sel: rgba(110, 160, 255, 0.16); --field: #1e1f22; --on-accent: #0f1524;
+    --preview: #ff8a4c; --sel-line: #2a3550;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; font: 13px/1.4 var(--ui); color: var(--fg); background: var(--desk); -webkit-user-select: none; user-select: none; }
+  button, input, select { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+
+  .mock { display: flex; gap: 8px; align-items: center; padding: 6px 14px; font-size: 12px; color: var(--muted); }
+  .mock b { color: var(--fg); }
+  .mock .sp { flex: 1; }
+  .mock button { padding: 1px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-pane); }
+
+  .win { flex: 1; min-height: 0; margin: 2px 14px 14px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22); }
+  .titlebar { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 12px; background: var(--bg-side); border-bottom: 1px solid var(--line); }
+  .lights { display: flex; gap: 8px; margin-right: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .title { font-weight: 600; }
+  .title span { font-weight: 400; color: var(--muted); }
+  .chip { padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--muted); background: var(--bg-pane); white-space: nowrap; }
+  .chip.ok { color: var(--ok); border-color: var(--ok); }
+  .grow { flex: 1; }
+  .btn { padding: 3px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-pane); }
+  .btn.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .kbd { margin-left: 6px; opacity: 0.7; font-size: 11px; }
+
+  .toolbar { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); white-space: nowrap; position: relative; }
+  .tb { height: 26px; min-width: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; border: 1px solid transparent; border-radius: 5px; background: none; font-size: 12px; }
+  .tb:hover, .tb.open { border-color: var(--line); background: var(--bg-pane); }
+  .tb.open { border-color: var(--accent); }
+  .tb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+  .tb .caret { font-size: 9px; opacity: 0.7; }
+  .tsep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--bg-pane); }
+  .seg button { border: 0; background: none; padding: 2px 9px; font-size: 12px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed='true'] { background: var(--sel-line); color: var(--accent); }
+
+  .menu { position: absolute; top: 33px; z-index: 5; width: 262px; padding: 4px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-pane); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22); font-size: 12.5px; white-space: normal; }
+  .menu .it { display: flex; align-items: center; gap: 9px; height: 25px; padding: 0 12px; }
+  .menu .it.hot { background: var(--accent); color: var(--on-accent); }
+  .menu .it .k { margin-left: auto; font-size: 11px; opacity: 0.7; }
+  .menu .it.off { opacity: 0.45; }
+  .menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+  .menu .lbl { padding: 2px 12px; font-size: 11px; color: var(--muted); }
+  .menu svg.bi { flex: none; width: 16px; height: 16px; }
+  .bi .g { stroke: currentColor; stroke-opacity: 0.32; stroke-width: 1; stroke-dasharray: 1 1; fill: none; }
+  .bi .b { stroke: currentColor; stroke-width: 1.6; fill: none; }
+  .bi .bb { stroke: currentColor; stroke-width: 2.8; fill: none; }
+  .menu .styles { display: flex; gap: 6px; padding: 2px 12px 4px; }
+  .menu .styles button { flex: 1; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); display: grid; place-items: center; }
+  .menu .styles button[aria-pressed='true'] { border-color: var(--accent); background: var(--sel-line); }
+  .menu .styles svg { width: 30px; height: 10px; }
+  .menu .note { margin: 4px 10px 2px; padding: 6px 8px; border-left: 3px solid var(--warning); background: var(--bg); font-size: 11.5px; line-height: 1.35; color: var(--fg); }
+  .menu .note a { color: var(--accent); text-decoration: none; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); }
+
+  .cellbar { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-pane); }
+  .cellbar .ref { min-width: 54px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 12px; text-align: center; }
+  .cellbar .src { flex: 1; font: 12px var(--mono); }
+  .cellbar .src .x { color: #1f5fbf; }
+
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+  .centre { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--canvas); }
+  .canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .paper { fill: #fff; stroke: rgba(0, 0, 0, 0.18); }
+  .tex { font-family: var(--tex); fill: #000; font-size: 17px; }
+  .tex.b { font-weight: 700; }
+  .texrule { stroke: #000; }
+  .cellbox { fill: transparent; stroke: rgba(47, 111, 222, 0.28); stroke-width: 0.8; stroke-dasharray: 2 2; }
+  .selfill { fill: var(--sel); stroke: none; }
+  .selbox { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .knob { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
+  .colhead, .rowhead { fill: var(--bg-side); stroke: var(--line); }
+  .colhead.on, .rowhead.on { fill: var(--sel-line); }
+  .hlabel { font: 11px var(--ui); fill: var(--muted); text-anchor: middle; dominant-baseline: central; }
+  .hlabel.on { fill: var(--accent); font-weight: 600; }
+  .pv { stroke: var(--preview); stroke-width: 2; stroke-dasharray: 5 3; }
+  .pvtag { font: 10.5px var(--ui); fill: var(--preview); }
+  .field { fill: var(--field); stroke: var(--accent); stroke-width: 2; }
+  .fieldtext { font: 13px var(--mono); fill: var(--fg); }
+  .caret { stroke: var(--fg); stroke-width: 1.2; }
+
+  .sgrid { flex: none; height: 170px; border-top: 1px solid var(--line); background: var(--bg-pane); display: flex; flex-direction: column; }
+  .phead { flex: none; display: flex; align-items: center; gap: 10px; padding: 3px 10px; font-size: 11.5px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--bg); }
+  .phead b { color: var(--fg); font-weight: 600; }
+  table.sg { border-collapse: collapse; margin: 6px 10px; font: 11.5px var(--mono); }
+  table.sg td, table.sg th { border: 1px solid var(--line); padding: 2px 6px; min-width: 70px; max-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+  table.sg th { background: var(--bg-side); font: 11px var(--ui); color: var(--muted); text-align: center; min-width: 26px; }
+  table.sg td.s { background: var(--sel); }
+  table.sg td.cur { outline: 2px solid var(--accent); outline-offset: -2px; }
+  table.sg tr.rule td { height: 4px; padding: 0; border: 0; border-top: 1px solid var(--muted); }
+
+  .side { display: flex; flex-direction: column; min-height: 0; overflow: auto; background: var(--bg-side); border-left: 1px solid var(--line); }
+  .tabs { display: flex; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+  .tabs button { padding: 6px 10px 4px; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 12px; color: var(--muted); }
+  .tabs button[aria-pressed='true'] { color: var(--fg); border-bottom-color: var(--accent); }
+  .insp { padding: 8px 10px 12px; font-size: 12px; }
+  .insp h4 { margin: 4px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .kv { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 6px; min-height: 24px; margin-bottom: 3px; }
+  .kv > label { color: var(--muted); }
+  .kv input, .kv select { width: 100%; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); font-size: 12px; }
+  .kv .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--bg-pane); }
+  .kv .segs button { border: 0; background: none; padding: 1px 8px; font-size: 11.5px; }
+  .kv .segs button + button { border-left: 1px solid var(--line); }
+  .kv .segs button[aria-pressed='true'] { background: var(--sel-line); color: var(--accent); }
+  .note { margin: 2px 0 8px; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+  .mark { display: flex; gap: 8px; align-items: center; margin: 6px 0 8px; padding: 6px 8px; border-left: 3px solid var(--accent); background: var(--bg-pane); line-height: 1.35; }
+  .mark .btn { padding: 0 8px; font-size: 11.5px; border-radius: 4px; }
+  .hrule { margin: 10px 0 6px; border: 0; border-top: 1px solid var(--line); }
+
+  .statusbar { flex: none; display: flex; gap: 14px; align-items: center; padding: 2px 10px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .statusbar b { color: var(--fg); font-weight: 600; }
+  .statusbar .ok { color: var(--ok); font-weight: 600; }
+  .statusbar .pending { color: var(--warning); }
+</style>
+</head>
+<body>
+<div class="mock">
+  <b>Mockup</b><span>The table window: the typeset table with its cell grid, a range selected, Borders open with Bottom Border previewed, the cell field over a cell, the source grid below.</span>
+  <span class="sp"></span><button id="theme">Dark</button>
+</div>
+
+<div class="win">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="title">Table: tab:results <span>in results.tex, lines 112 to 127</span></div>
+    <span class="chip">in the paper, page 4</span>
+    <span class="chip ok" title="Every row and cell as the source says, checked against SyncTeX">confirmed: 5 rows × 5 columns</span>
+    <span class="grow"></span>
+    <button class="btn">Revert</button>
+    <button class="btn primary" title="Replaces the table in results.tex: one Undo step there">Apply<span class="kbd">⌘S</span></button>
+  </div>
+
+  <div class="toolbar">
+    <button class="tb" title="Insert Row Above"><svg viewBox="0 0 16 16"><rect x="2" y="8" width="12" height="6"/><path d="M8 1v5M5.5 3.5h5"/></svg></button>
+    <button class="tb" title="Insert Row Below"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="6"/><path d="M8 10v5M5.5 12.5h5"/></svg></button>
+    <button class="tb" title="Insert Column Left"><svg viewBox="0 0 16 16"><rect x="8" y="2" width="6" height="12"/><path d="M1 8h5M3.5 5.5v5"/></svg></button>
+    <button class="tb" title="Insert Column Right"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="6" height="12"/><path d="M10 8h5M12.5 5.5v5"/></svg></button>
+    <button class="tb" title="Delete Rows or Columns"><svg viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8"/><path d="M5 6l6 4M11 6l-6 4"/></svg></button>
+    <span class="tsep"></span>
+    <button class="tb" title="Merge Cells"><svg viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8"/><path d="M5 8h6M9 6l2 2-2 2"/></svg></button>
+    <button class="tb" title="Split Cell"><svg viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8"/><path d="M8 4v8"/></svg></button>
+    <span class="tsep"></span>
+    <span class="seg"><button title="Align Left">≡ L</button><button aria-pressed="true" title="Centre">C</button><button title="Align Right">R</button><button title="Align on the decimal marker">.0</button></span>
+    <span class="tsep"></span>
+    <button class="tb open" id="borders" title="Borders"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" stroke-dasharray="1.2 1.2" stroke-opacity="0.5"/><path d="M2 14h12" stroke-width="2.2"/></svg><span>Borders</span><span class="caret">▾</span></button>
+    <button class="tb" title="Line style"><svg viewBox="0 0 16 16"><path d="M2 5h12" stroke-width="0.8"/><path d="M2 9h12" stroke-width="1.6"/><path d="M2 13h12" stroke-width="2.6"/></svg><span class="caret">▾</span></button>
+    <button class="tb" title="Border colour"><span class="swatch" style="background:#000"></span><span class="caret">▾</span></button>
+    <button class="tb" title="Border Painter: click cell edges to give them the current style"><svg viewBox="0 0 16 16"><path d="M3 13l6-6M8 3l5 5-3 3-5-5z"/></svg></button>
+    <span class="tsep"></span>
+    <button class="tb" title="Publication Quality: booktabs rules, no vertical rules">Publication</button>
+    <button class="tb" title="Sort…"><svg viewBox="0 0 16 16"><path d="M4 3v10M2 11l2 2 2-2M10 4h4M10 8h3M10 12h2"/></svg></button>
+    <button class="tb" title="Transpose"><svg viewBox="0 0 16 16"><path d="M3 3h10v10M3 3l10 10"/></svg></button>
+    <button class="tb" title="Number format: S (siunitx) or D (dcolumn) columns, rounding">1.23 <span class="caret">▾</span></button>
+    <span class="tsep"></span>
+    <button class="tb" title="Import CSV, TSV, xlsx, Markdown or HTML">Import</button>
+    <button class="tb" title="Export as CSV or Markdown">Export</button>
+    <span class="grow"></span>
+    <span class="seg" title="The window remembers the last view"><button aria-pressed="true">Typeset</button><button>Source Grid</button><button>Source</button></span>
+
+    <div class="menu" style="left: 386px">
+      <div class="it hot"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/><path class="b" d="M2 14h12"/></svg>Bottom Border</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/><path class="b" d="M2 2h12"/></svg>Top Border</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/><path class="b" d="M2 2v12"/></svg>Left Border</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/><path class="b" d="M14 2v12"/></svg>Right Border</div>
+      <hr>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/></svg>No Border</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="b" x="2" y="2" width="12" height="12"/><path class="b" d="M8 2v12M2 8h12"/></svg>All Borders</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><path class="g" d="M8 2v12M2 8h12"/><rect class="b" x="2" y="2" width="12" height="12"/></svg>Outside Borders</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="b" d="M8 2v12M2 8h12"/></svg>Inside Borders</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12"/><path class="b" d="M2 8h12"/></svg>Inside Horizontal</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M2 8h12"/><path class="b" d="M8 2v12"/></svg>Inside Vertical</div>
+      <hr>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><path class="g" d="M8 2v12M2 8h12"/><rect class="bb" x="2.5" y="2.5" width="11" height="11"/></svg>Thick Box</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/><path class="b" d="M2 2h12M2 14h12"/></svg>Top and Bottom</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="12"/><path class="g" d="M8 2v12M2 8h12"/><path class="b" d="M2 2h12"/><path class="bb" d="M2 13.5h12"/></svg>Top and Thick Bottom</div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><rect class="g" x="2" y="2" width="12" height="10"/><path class="g" d="M8 2v10M2 7h12"/><path class="b" d="M2 12h12M2 14.5h12" stroke-width="1.1"/></svg>Double Bottom</div>
+      <hr>
+      <div class="lbl">Line style</div>
+      <div class="styles">
+        <button aria-pressed="true" title="Single (\cmidrule here)"><svg viewBox="0 0 30 10"><path d="M2 5h26" stroke="currentColor" stroke-width="1"/></svg></button>
+        <button title="Double"><svg viewBox="0 0 30 10"><path d="M2 3.5h26M2 6.5h26" stroke="currentColor" stroke-width="0.8"/></svg></button>
+        <button title="Thick"><svg viewBox="0 0 30 10"><path d="M2 5h26" stroke="currentColor" stroke-width="2.6"/></svg></button>
+        <button title="booktabs: top or bottom rule weight"><svg viewBox="0 0 30 10"><path d="M2 5h26" stroke="currentColor" stroke-width="1.8"/></svg></button>
+      </div>
+      <div class="it"><span class="swatch" style="background:#000"></span>Colour: black <span class="k">▸</span></div>
+      <div class="it"><svg class="bi" viewBox="0 0 16 16"><path class="b" d="M3 13l6-6M8 3l5 5-3 3-5-5z"/></svg>Border Painter<span class="k">P</span></div>
+      <div class="note">This table uses booktabs, whose rules are horizontal only. Vertical borders are offered, but they go against its style. <a href="#">Publication Quality</a> instead?</div>
+    </div>
+  </div>
+
+  <div class="cellbar">
+    <span class="ref">D4</span>
+    <span class="src">41.2</span>
+    <span class="chip">column S[table-format=2.1]</span>
+  </div>
+
+  <div class="body">
+    <div class="centre">
+      <div class="canvas">
+        <svg id="cv" viewBox="0 0 900 470" preserveAspectRatio="xMidYMin meet">
+          <rect class="paper" x="70" y="40" width="760" height="400"/>
+          <!-- column heads and row heads of the grid overlay -->
+          <g id="heads"></g>
+          <!-- the typeset table -->
+          <g id="table"></g>
+          <!-- overlay -->
+          <g id="overlay"></g>
+        </svg>
+      </div>
+      <div class="sgrid">
+        <div class="phead"><b>Source Grid</b><span>each cell's source text, linked to the typeset view: the same selection and keys</span></div>
+        <table class="sg" id="sg"></table>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="tabs"><button aria-pressed="true">Cell</button><button>Column</button><button>Row</button><button>Table</button></div>
+      <div class="insp">
+        <h4>Selection</h4>
+        <div class="note">B2 to D4: 3 rows, 3 columns</div>
+        <div class="kv"><label>Text</label><input class="mono" value="41.2"></div>
+        <div class="kv"><label>Alignment</label><span class="segs"><button aria-pressed="true">Column's</button><button>l</button><button>c</button><button>r</button></span></div>
+        <div class="note">A cell of its own alignment is written <span class="mono">\multicolumn{1}{r}{…}</span>.</div>
+        <div class="kv"><label>Colour</label><select><option>None</option><option>gray!10</option><option>accent (document)</option></select></div>
+        <hr class="hrule">
+        <h4>Column D</h4>
+        <div class="kv"><label>Type</label><select><option>S  siunitx, decimal aligned</option><option>l</option><option>c</option><option>r</option><option>p{…}</option><option>X</option><option>D  dcolumn</option></select></div>
+        <div class="kv"><label>Format</label><input class="mono" value="table-format=2.1"></div>
+        <div class="kv"><label>Round</label><span class="segs"><button>none</button><button aria-pressed="true">places</button><button>figures</button></span></div>
+        <div class="kv"><label>Places</label><input value="1"></div>
+        <hr class="hrule">
+        <h4>Row 6</h4>
+        <div class="mark"><span><b>Mean</b> of rows 2 to 5, recognised. Rows above changed.</span><span class="grow"></span><button class="btn">Update</button></div>
+        <hr class="hrule">
+        <h4>Table</h4>
+        <div class="kv"><label>Environment</label><select><option>tabular</option><option>tabularx</option><option>longtable</option></select></div>
+        <div class="kv"><label>Caption</label><input value="Accuracy and cost by method."></div>
+        <div class="kv"><label>Label</label><input class="mono" value="tab:results"></div>
+        <div class="kv"><label>Rules</label><span class="segs"><button aria-pressed="true">booktabs</button><button>\hline</button><button>none</button></span></div>
+        <div class="kv"><label>Stripes</label><span class="segs"><button aria-pressed="true">off</button><button>every 2nd row</button></span></div>
+        <div class="kv"><label>\arraystretch</label><input value="1.0"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span class="ok">Confirmed</span><span>every row and slot as the source says (SyncTeX)</span>
+    <span>pdfLaTeX · typeset in 41 ms</span>
+    <span class="grow"></span>
+    <span class="pending">2 changes not applied</span>
+  </div>
+</div>
+
+<script>
+  // The imitation of the typeset table: columns and rows in page units, as SyncTeX gives them.
+  const cols = [ { x: 160, w: 140, a: 'l' }, { x: 300, w: 120, a: 'c' }, { x: 420, w: 120, a: 'c' }, { x: 540, w: 130, a: 'c' }, { x: 670, w: 90, a: 'l' } ];
+  const rows = [
+    { y: 120, cells: ['Method', 'Accuracy', 'F1', 'Time (s)', 'Notes'], b: true },
+    { y: 152, cells: ['Baseline', '0.874', '0.861', '12.4', ''] },
+    { y: 180, cells: ['Ours, small', '0.903', '0.897', '18.9', 'pruned'] },
+    { y: 208, cells: ['Ours, large', '0.912', '0.905', '41.2', ''] },
+    { y: 236, cells: ['Ensemble', '0.919', '0.911', '96.0', '5 runs'] },
+    { y: 268, cells: ['Mean', '0.902', '0.894', '42.1', ''] },
+  ];
+  const rh = 26, NS = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs, parent, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text != null) e.textContent = text; parent.appendChild(e); return e; };
+  const T = document.getElementById('table'), O = document.getElementById('overlay'), H = document.getElementById('heads');
+  // rules: toprule, midrule under the header, midrule above Mean, bottomrule
+  const x0 = cols[0].x - 6, x1 = cols.at(-1).x + cols.at(-1).w + 6;
+  for (const [y, w] of [[100, 1.4], [134, 0.8], [250, 0.8], [284, 1.4]]) mk('line', { class: 'texrule', x1: x0, x2: x1, y1: y, y2: y, 'stroke-width': w }, T);
+  for (const r of rows) r.cells.forEach((t, i) => {
+    const c = cols[i];
+    const x = c.a === 'l' ? c.x + 6 : c.x + c.w / 2;
+    mk('text', { class: 'tex' + (r.b ? ' b' : ''), x, y: r.y + 4, 'text-anchor': c.a === 'l' ? 'start' : 'middle' }, T, t);
+  });
+  mk('text', { class: 'tex', x: 450, y: 74, 'text-anchor': 'middle', 'font-size': 16 }, T, 'Table 2: Accuracy and cost by method.');
+  // cell boxes
+  for (const r of rows) cols.forEach((c) => mk('rect', { class: 'cellbox', x: c.x, y: r.y - rh / 2 - 2, width: c.w, height: rh }, O));
+  // column and row heads
+  cols.forEach((c, i) => { const on = i >= 1 && i <= 3; mk('rect', { class: 'colhead' + (on ? ' on' : ''), x: c.x, y: 300, width: c.w, height: 16 }, H); mk('text', { class: 'hlabel' + (on ? ' on' : ''), x: c.x + c.w / 2, y: 308 }, H, 'ABCDE'[i]); });
+  rows.forEach((r, i) => { const on = i >= 1 && i <= 3; mk('rect', { class: 'rowhead' + (on ? ' on' : ''), x: 128, y: r.y - rh / 2 - 2, width: 22, height: rh }, H); mk('text', { class: 'hlabel' + (on ? ' on' : ''), x: 139, y: r.y - 2 }, H, String(i + 1)); });
+  // the selected range B2:D4
+  const sx = cols[1].x, sw = cols[3].x + cols[3].w - sx, sy = rows[1].y - rh / 2 - 2, sh = rows[3].y + rh / 2 - 2 - sy;
+  mk('rect', { class: 'selfill', x: sx, y: sy, width: sw, height: sh }, O);
+  mk('rect', { class: 'selbox', x: sx, y: sy, width: sw, height: sh }, O);
+  mk('rect', { class: 'knob', x: sx + sw - 4, y: sy + sh - 4, width: 8, height: 8 }, O);
+  // the Bottom Border preview: a \cmidrule(lr){2-4} under row 4
+  const py = sy + sh + 1.5;
+  mk('line', { class: 'pv', x1: sx + 4, x2: sx + sw - 4, y1: py, y2: py }, O);
+  mk('text', { class: 'pvtag', x: sx + sw + 8, y: py + 4 }, O, '\\cmidrule(lr){2-4} under row 4');
+  // the cell field over C3, growing with its text
+  const fx = cols[3].x + 20, fy = rows[3].y - 16, fw = 92;
+  mk('rect', { class: 'field', x: fx, y: fy, width: fw, height: 26, rx: 3 }, O);
+  mk('text', { class: 'fieldtext', x: fx + 7, y: fy + 17 }, O, '41.2');
+  mk('line', { class: 'caret', x1: fx + 44, x2: fx + 44, y1: fy + 5, y2: fy + 21 }, O);
+  // the source grid
+  const src = [
+    ['Method', '{Accuracy}', '{F1}', '{Time (\\unit{\\second})}', 'Notes'],
+    ['Baseline', '0.874', '0.861', '12.4', ''],
+    ['Ours, small', '0.903', '0.897', '18.9', 'pruned'],
+    ['Ours, large', '0.912', '0.905', '41.2', ''],
+    ['Ensemble', '0.919', '0.911', '96.0', '5~runs'],
+    ['\\textit{Mean}', '0.902', '0.894', '42.1', ''],
+  ];
+  const sg = document.getElementById('sg');
+  const hr = sg.insertRow(); hr.appendChild(document.createElement('th'));
+  'ABCDE'.split('').forEach((l) => { const th = document.createElement('th'); th.textContent = l; hr.appendChild(th); });
+  src.forEach((r, i) => {
+    if (i === 1 || i === 5) { const tr = sg.insertRow(); tr.className = 'rule'; for (let k = 0; k < 6; k++) tr.insertCell(); }
+    const tr = sg.insertRow(); const th = document.createElement('th'); th.textContent = String(i + 1); tr.appendChild(th);
+    r.forEach((t, j) => { const td = tr.insertCell(); td.textContent = t; if (i >= 1 && i <= 3 && j >= 1 && j <= 3) td.className = 's'; if (i === 3 && j === 3) td.className = 's cur'; });
+  });
+  document.getElementById('theme').addEventListener('click', (e) => {
+    const dark = document.documentElement.dataset.theme !== 'dark';
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    e.target.textContent = dark ? 'Light' : 'Dark';
+  });
+</script>
+</body>
+</html>

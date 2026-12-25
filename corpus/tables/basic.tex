@@ -1,0 +1,92 @@
+% LaTeX's own tabular: l c r p{}, vertical rules, \hline and \cline, \\[2pt], \tabularnewline,
+% @{}, *{n}{...}, a last row without \\, comments and blank lines, several rows on one line, and
+% a column spec in a macro (which LaTeX's own tabular expands).
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\newcommand{\threecols}{lcr}
+\begin{document}
+\section{Plain}
+\begin{tabular}{lcr}
+Fruit & Colour & Weight \\
+Apple & red & 182 \\
+Pear & green & 178 \\
+Plum & purple & 66 \\
+\end{tabular}
+
+\section{A grid}
+\begin{tabular}{|l|c|r|}
+\hline
+Town & River & Bridges \\
+\hline
+Ostmark & Lenne & 4 \\
+\hline
+Velden & Aare & 11 \\
+\hline
+\end{tabular}
+
+\section{Rules after the row end}
+\begin{tabular}{|l|l|} \hline
+Key & Meaning \\ \hline
+\texttt{a} & first \\ \hline
+\texttt{b} & second \\ \hline
+\end{tabular}
+
+\section{Partial rules}
+\begin{tabular}{llll}
+\hline
+Year & Spring & Summer & Autumn \\
+\cline{2-4}
+2019 & 12 & 30 & 14 \\
+2020 & 10 & 28 & 15 \\[2pt]
+2021 & 11 & 29 & 13 \\
+\hline
+\end{tabular}
+
+\section{Edges and repeats}
+\begin{tabular}{@{}l*{3}{c}@{}}
+Sample & A & B & C \\
+first & 0.1 & 0.2 & 0.3 \\
+second & 0.4 & 0.5 & 0.6
+\end{tabular}
+
+\section{A paragraph column}
+\begin{tabular}{lp{5cm}}
+Term & Definition \tabularnewline
+\hline
+Lemma & A small result, proved on the way to a larger one. \tabularnewline
+Corollary & A result that follows from another with little or no proof. \tabularnewline
+\end{tabular}
+
+\section{Comments and blank lines}
+\begin{tabular}{ll}
+% the header
+Name & Role \\
+
+Ada & writer \\ % first entry
+Ben & reader \\
+% Cy & editor \\
+Dot & printer \\
+\end{tabular}
+
+\section{Several rows on a line}
+\begin{tabular}{cc}
+1 & 2 \\ 3 & 4 \\
+5 & 6 \\ 7 & 8
+\end{tabular}
+
+\section{A short row and an empty cell}
+\begin{tabular}{lll}
+a & b & c \\
+only \\
+x & & z \\
+\end{tabular}
+
+\section{Top and bottom position}
+Text \begin{tabular}[t]{l}top\\aligned\end{tabular} and
+\begin{tabular}[b]{r}bottom\\aligned\end{tabular} again.
+
+\section{The spec in a macro}
+\begin{tabular}{\threecols}
+a & b & c \\
+\end{tabular}
+\end{document}

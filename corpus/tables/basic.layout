@@ -1,0 +1,132 @@
+table 1 (line 9): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c r:simple/r; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 17): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c r:simple/r; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 3 (line 28): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l l:simple/l; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 4 (line 35): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l l:simple/l l:simple/l l:simple/l; text columns: -
+  → tabular*: yes
+  → tabularx: no, no column of text to take the width of the line
+  → tabulary: no, no column of text to take the width of the line
+  → longtable: yes
+  → xltabular: no, no column of text to take the width of the line
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx no (no column of text to take the width of the line); resizebox yes; adjustbox yes
+table 5 (line 46): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l c:simple/c c:simple/c c:simple/c; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 6 (line 53): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l p:para/j/5cm; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 2 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 7 (line 61): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l l:simple/l; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 8 (line 72): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: c:simple/c c:simple/c; text columns: -
+  → tabular*: yes
+  → tabularx: no, no column of text to take the width of the line
+  → tabulary: no, no column of text to take the width of the line
+  → longtable: yes
+  → xltabular: no, no column of text to take the width of the line
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx no (no column of text to take the width of the line); resizebox yes; adjustbox yes
+table 9 (line 78): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l l:simple/l l:simple/l; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 10 (line 85): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 11 (line 86): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: r:simple/r; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 12 (line 89): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: -; text columns: -
+  → tabular*: no, the column spec cannot be counted
+  → tabularx: no, the column spec cannot be counted
+  → tabulary: no, the column spec cannot be counted
+  → longtable: no, the column spec cannot be counted
+  → xltabular: no, the column spec cannot be counted
+  → array: no, the column spec cannot be counted
+  → tblr: no, the column spec cannot be counted
+  fit: tabularx no (the column spec cannot be counted); resizebox yes; adjustbox yes

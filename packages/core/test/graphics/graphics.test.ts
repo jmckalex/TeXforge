@@ -14,7 +14,7 @@ import path from 'node:path';
 import type { Diagnostic, FileChange, Page, SessionMessage, Status } from '@texforge/protocol';
 import { afterAll, describe, expect, it } from 'vitest';
 import { hasGhostscript } from '../../src/dvips/ghostscript.ts';
-import { GraphicsSession } from '../../src/graphics/session.ts';
+import { dscPages, GraphicsSession } from '../../src/graphics/session.ts';
 import type { GraphicsSessionOptions } from '../../src/graphics/session.ts';
 import { mplibDirOf } from '../../src/graphics/runner.ts';
 import { metafontAvailable } from '../../src/host/font-maker.ts';
@@ -128,15 +128,24 @@ describe.skipIf(!haveMp)('MetaPost', () => {
     expect(o.pages().map(captionOf)).toEqual(['Figure 1', 'Figure 7']);
     expect(o.pages()[1]!.box[2]).toBeCloseTo((4 * 72) / 2.54 + 20, 0);
     const good = o.pages();
-    // an error: at its line, the last good drawing kept and marked stale
+    // an error in figure 2: at its line; the status says so, as a TeX run stopped by an error does;
+    // figure 1, finished before it, is sent new, and figure 2 of the last good drawing stays, stale
     o.edit('figs/pic.mp', FIGS.replace('withcolor red;', 'withcolor red; foo bar;'));
+    const mark = o.messages.length;
     const bad = await o.settled();
-    expect(bad.current).toBe(0);
+    expect(bad).toMatchObject({ phase: 'failed', current: 1, total: 2, detail: 'Isolated expression' });
     const err = o.diagnostics().find((d) => d.severity === 'error');
     expect(err).toMatchObject({ file: 'figs/pic.mp', line: 2, message: 'Isolated expression' });
-    expect(o.pages()).toEqual(good);
-    expect(lastInvalidated(o)).toMatchObject({ from: 0 });
+    expect(lastInvalidated(o)).toMatchObject({ epoch: bad.epoch, from: 1 });
     expect((lastInvalidated(o) as { total?: number }).total).toBeUndefined();
+    const fresh = o.messages.slice(mark).filter((m): m is Page => m.type === 'page');
+    expect(fresh.map((p) => [p.index, p.epoch, captionOf(p)])).toEqual([[0, bad.epoch, 'Figure 1']]);
+    expect(o.pages().map(captionOf)).toEqual(['Figure 1', 'Figure 7']);
+    expect(o.pages()[1]).toEqual(good[1]);
+    // an error before the first figure: every figure stays, stale from the first
+    o.edit('figs/pic.mp', `foo bar;\n${FIGS}`);
+    expect(await o.settled()).toMatchObject({ phase: 'failed', current: 0, detail: 'Isolated expression' });
+    expect(lastInvalidated(o)).toMatchObject({ from: 0 });
     // fixed: drawn again
     o.edit('figs/pic.mp', FIGS);
     await o.settled();
@@ -252,11 +261,39 @@ showpage
     expect(pages[0]!.output.kind).toBe('pdf-file');
     expect(pages[0]!.box).toEqual([0, 0, 612, 792]);
     o.edit('art/two.ps', PS.replace('300 300 lineto', '300 300 lineto\nfoo'));
-    await o.settled();
+    const bad = await o.settled();
+    expect(bad).toMatchObject({ phase: 'failed', current: 0, total: 2 });
+    expect(bad.detail).toMatch(/undefined in foo/);
     expect(o.diagnostics()[0]).toMatchObject({ severity: 'error', file: 'art/two.ps', line: 3 });
     expect(o.diagnostics()[0]!.message).toMatch(/undefined in foo/);
     expect(o.pages()).toHaveLength(2);
+    expect(lastInvalidated(o)).toMatchObject({ from: 0 });
   }, 60000);
+
+  it('with %%Page: comments: an error on page 2 sends page 1 new and keeps page 2 stale; a page leads to its comment', async () => {
+    const DSC = `%!PS-Adobe-3.0\n%%Pages: 2\n%%EndComments\n%%Page: 1 1\n${PS.split('showpage')[0]!.replace('%!PS\n', '')}showpage\n%%Page: 2 2\nnewpath 100 100 moveto 200 100 lineto stroke\nshowpage\n%%EOF\n`;
+    const o = open({ 'dsc.ps': DSC }, 'dsc.ps');
+    await o.settled();
+    expect(o.pages()).toHaveLength(2);
+    o.s.receive({ type: 'inverse', page: 1, x: 0, y: 0, id: 3 });
+    expect(o.messages.at(-1)).toMatchObject({ type: 'inverse', id: 3, file: 'dsc.ps', line: 7 });
+    o.edit('dsc.ps', DSC.replace('200 100 lineto', '200 100 lineto foo'));
+    const mark = o.messages.length;
+    const bad = await o.settled();
+    expect(bad).toMatchObject({ phase: 'failed', current: 1, total: 2 });
+    expect(o.diagnostics()[0]).toMatchObject({ file: 'dsc.ps', line: 8 });
+    expect(lastInvalidated(o)).toMatchObject({ from: 1 });
+    expect(o.messages.slice(mark).filter((m) => m.type === 'page').map((m) => (m as Page).index)).toEqual([0]);
+  }, 60000);
+
+  it('reads the pages of a file from its %%Page: comments, not those of a figure it includes', () => {
+    const ps = ['%!PS-Adobe-3.0', '%%Page: 1 1', 'showpage', '%%Page: (ii) 2', '%%BeginDocument: fig.eps', '%!PS-Adobe-3.0 EPSF-3.0', '%%Page: 1 1', '%%EndDocument', 'showpage', '%%Page: 3 3', 'showpage', ''].join('\n');
+    expect(dscPages(new TextEncoder().encode(ps))).toEqual([
+      { label: '1', page: 0, line: 2 },
+      { label: 'ii', page: 1, line: 4 },
+      { label: '3', page: 2, line: 10 },
+    ]);
+  });
 
   it('crops an EPS to its bounding box', async () => {
     const o = open({ 'f.eps': '%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 10 20 110 70\nnewpath 10 20 moveto 110 70 lineto stroke\n' }, 'f.eps');
@@ -361,7 +398,8 @@ describe.skipIf(!haveMf)('Metafont', () => {
 
     o.edit('two.mf', FONT.replace('draw z1--z2--z3;', 'draw z1--z2--z9;'));
     const bad = await o.settled();
-    expect(bad.detail).toBe('errors');
+    expect(bad.phase).toBe('failed');
+    expect(bad.detail).toMatch(/Undefined x coordinate/);
     const d = o.diagnostics();
     expect(d[0]).toMatchObject({ severity: 'error', file: 'two.mf', line: 10 });
     expect(d[0]!.message).toMatch(/Undefined x coordinate/);
@@ -450,5 +488,22 @@ describe.skipIf(!haveMf)('Metafont', () => {
     await o.settled();
     expect(o.diagnostics()).toEqual([]);
     expect(o.pages()).toHaveLength(3);
+  }, 60000);
+
+  it('says so when Metafont cannot start (a damaged base) or is not there, never drawing nothing in silence', async () => {
+    // a tool folder of the test's own: TeXforge's Metafont with a base that is not one
+    const tools = path.join(scratch, 'damaged-tools');
+    fs.mkdirSync(path.join(tools, 'metafont'), { recursive: true });
+    for (const f of ['mf.mjs', 'mf.wasm', 'gftopk.mjs', 'gftopk.wasm']) fs.symlinkSync(path.join(resources.toolDir!, f), path.join(tools, f));
+    fs.writeFileSync(path.join(tools, 'metafont', 'mf.base'), 'not a base');
+    const o = open({ 'f.mf': FONT }, 'f.mf', { resources: { ...resources, toolDir: tools } });
+    expect(await o.settled()).toMatchObject({ phase: 'failed', total: 0, detail: "Metafont could not start: Fatal base file error; I'm stymied" });
+    expect(o.diagnostics()).toHaveLength(1);
+    expect(o.diagnostics()[0]).toMatchObject({ severity: 'error', message: "Metafont could not start: Fatal base file error; I'm stymied" });
+    expect(o.diagnostics()[0]!.help).toMatch(/mf\.base/);
+    const p = open({ 'f.mf': FONT }, 'f.mf', { resources: { ...resources, toolDir: path.join(scratch, 'no-tools') } });
+    const st = await p.settled();
+    expect(st.phase).toBe('failed');
+    expect(st.detail).toMatch(/^Metafont could not draw this file: .*mf\.wasm/);
   }, 60000);
 });

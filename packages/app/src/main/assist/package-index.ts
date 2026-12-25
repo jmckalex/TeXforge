@@ -16,10 +16,12 @@
  */
 
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { curatedDefiners, popularity } from '@texforge/editor/fixes';
+import { builtinTreeDir } from '@texforge/texdist';
 
 import { defaultTrees, giveWay, indexLsR, indexWalk, type SearchTree } from '../engine-scan.ts';
 
@@ -277,4 +279,22 @@ export function validQueries(value: unknown): Array<{ name: string; kind: NameKi
     out.push({ name, kind });
   }
   return out;
+}
+
+/** Package names the renderer may ask about (Insert → Table…'s styles): letters, digits and hyphens, at most 32 names. */
+export function validPackageNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.slice(0, 32).filter((n): n is string => typeof n === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(n)))];
+}
+
+/**
+ * The trees the engine typesets with when it uses the built-in tree (`TEXFORGE_TREE=builtin`, or
+ * no TeX installation found): the per-user tree, then the built-in one (TEXFORGE_RESOURCES_DIR's
+ * texmf/ in a packaged app, mp-tikz-wasm's in development), when there is one.
+ */
+export function builtinTrees(dataDir: string | undefined, env: Readonly<Record<string, string | undefined>> = process.env): SearchTree[] {
+  const user = defaultTrees(dataDir)[0]!;
+  const packaged = env.TEXFORGE_RESOURCES_DIR ? path.join(env.TEXFORGE_RESOURCES_DIR, 'texmf') : null;
+  const tree = packaged !== null ? (existsSync(path.join(packaged, 'ls-R')) ? packaged : null) : builtinTreeDir(env);
+  return tree ? [user, { path: tree, hasLsR: true }] : [user];
 }

@@ -1,0 +1,29 @@
+table 1, tabularx, line 9: 3 rows × 2 columns, 6 cells: 6 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      11 editable Step & What happens \\
+      13 editable Collect & The samples are gathered from each of the four sta
+      14 editable Weigh & Each sample is weighed twice and the mean kept. \\
+table 2, tabularx, line 19: 1 row × 3 columns, 3 cells: 3 editable
+  rules: hline 2
+  manner: a row per line, sep " & ", hline
+      21 editable Left text that may wrap & Right text that may wrap & 1 \\
+table 3, tabular*, line 26: 3 rows × 4 columns, 12 cells: 12 editable
+  manner: a row per line, sep " & "
+      27 editable Code & Low & High & Count \\
+      28 editable A1 & 0 & 9 & 10 \\
+      29 editable B2 & 10 & 99 & 90 \\
+table 4, tabulary, line 33: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      34 editable Some longer text on the left & centred & right \\
+      35 editable x & y & z \\
+table 5, tabular, line 41 (in center > \resizebox): 2 rows × 7 columns, 14 cells: 14 editable
+  manner: a row per line, sep " & "
+      42 editable alpha & beta & gamma & delta & epsilon & zeta & eta \\
+      43 editable 1 & 2 & 3 & 4 & 5 & 6 & 7 \\
+table 6, tabular, line 49 (in adjustbox): 1 row × 2 columns, 2 cells: 2 editable
+  manner: a row per line, sep " & "
+      50 editable wide & table \\
+
+6 tables (0 as blocks); 12 rows, 43 cells: 43 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 2, bottomrule, midrule, toprule

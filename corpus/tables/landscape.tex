@@ -1,0 +1,37 @@
+% Landscape: a float already sideways (rotating), a longtable in pdflscape's landscape, and a
+% wide portrait float to turn.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{rotating,pdflscape,longtable}
+\begin{document}
+\section{Sideways}
+\begin{sidewaystable}
+  \centering
+  \caption{Readings across the year.}\label{tab:readings}
+  \begin{tabular}{lrrrrrrrrrrrr}
+    Gauge & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug & Sep & Oct & Nov & Dec \\
+    East & 61 & 48 & 52 & 40 & 38 & 30 & 25 & 33 & 45 & 70 & 81 & 77 \\
+  \end{tabular}
+\end{sidewaystable}
+
+\section{A long table in landscape}
+\begin{landscape}
+\begin{longtable}{lll}
+\caption{Gauges and where they stand.}\label{tab:gauges}\\
+Gauge & Place & Notes \\
+\endhead
+East & Mill weir & Read daily by the keeper \\
+West & Footbridge & Read weekly \\
+\end{longtable}
+\end{landscape}
+
+\section{To turn}
+\begin{table}[htbp]
+  \centering
+  \caption{Rainfall by gauge and month.}\label{tab:rain}
+  \begin{tabular}{lrrrrrr}
+    Gauge & Jan & Feb & Mar & Apr & May & Jun \\
+    North & 70 & 52 & 58 & 44 & 41 & 35 \\
+  \end{tabular}
+\end{table}
+\end{document}

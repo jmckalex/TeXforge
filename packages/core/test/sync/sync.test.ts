@@ -40,6 +40,21 @@ describe('SyncSplitter', () => {
     expect(s.page(1).index).toBe(1);
   });
 
+  it('reads an Input name as UTF-8, as the engines write it: accented folders and file names', () => {
+    // a project under a folder with an accent, and a file whose name has two (NFC and NFD alike)
+    for (const form of ['NFC', 'NFD'] as const) {
+      const root = '/Users/someone/Investigación'.normalize(form);
+      const file = 'Capítulo señal.tex'.normalize(form);
+      const text = head.replace('Input:1:/p/./doc.tex', `Input:1:${root}/./${file}`) + sheet(1);
+      const s = new SyncSplitter({ read: () => enc.encode(text), root });
+      expect(s.page(0).files).toEqual([`/p/${file}`]);
+    }
+    // bytes that are not UTF-8 are still read, one character each
+    const [before, after] = head.split('doc.tex') as [string, string];
+    const odd = new Uint8Array([...enc.encode(`${before}caf`), 0xe9, ...enc.encode(`.tex${after}${sheet(1)}`)]);
+    expect(new SyncSplitter({ read: () => odd }).page(0).files).toEqual(['/p/caf\u00e9.tex']);
+  });
+
   it('skips the sheets LuaTeX writes for form XObjects, between pages and inside a page\'s sheet', () => {
     // As LuaTeX numbers them, {k+1 … }k with k pages shipped so far: a form shipped before page 1
     // ({1 … }0), page 1 with a form shipped inside its sheet ({2 … }1, as pdf_end_page ships the

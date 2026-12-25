@@ -1,0 +1,19 @@
+table 1, tabular, line 11 (in sidewaystable): 2 rows × 13 columns, 26 cells: 26 editable
+  float sidewaystable, 1 caption, 1 label
+  manner: a row per line, sep " & ", indent "    "
+      12 editable Gauge & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug & Sep 
+      13 editable East & 61 & 48 & 52 & 40 & 38 & 30 & 25 & 33 & 45 & 70 & 81 
+table 2, longtable, line 19 (in landscape): 4 rows × 3 columns, 10 cells: 10 editable
+  sections: head 2
+  manner: a row per line, sep " & "
+      20 editable \caption{Gauges and where they stand.}\label{tab:gauges}\\
+      21 editable Gauge & Place & Notes \\
+      23 editable East & Mill weir & Read daily by the keeper \\
+      24 editable West & Footbridge & Read weekly \\
+table 3, tabular, line 32 (in table): 2 rows × 7 columns, 14 cells: 14 editable
+  float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", indent "    "
+      33 editable Gauge & Jan & Feb & Mar & Apr & May & Jun \\
+      34 editable North & 70 & 52 & 58 & 44 & 41 & 35 \\
+
+3 tables (0 as blocks); 8 rows, 50 cells: 50 editable, 0 shown (0 rows); multicolumn 0, multirow 0

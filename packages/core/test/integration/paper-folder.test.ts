@@ -162,6 +162,12 @@ Cites \\cite{shared2020,beside2021}.
 \\includegraphics[width=2cm]{seal}
 \\end{document}
 `,
+  // accented and Korean names, beamer frames: the files of two tests below
+  'papiers/Investigación 논문/main.tex': '\\documentclass{article}\n\\begin{document}\n\\input{Capítulo}\n\n\\input{../../shared/Índice}\n\\end{document}\n',
+  'papiers/Investigación 논문/Capítulo.tex': 'The words of the chapter are here.\n',
+  'shared/Índice.tex': 'The words of the index are here.\n',
+  'papiers/Charlas ñ/main.tex': '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{Uno}\n  Texto.\n\n  A \\nosuchmacro{} here.\n\n  Más.\n\\end{frame}\n\\input{../../shared/Diapositiva}\n\\end{document}\n',
+  'shared/Diapositiva.tex': '\\begin{frame}{Dos}\n  Primera.\n\n  An \\otramacro{} here.\n\n  Última.\n\\end{frame}\n\\begin{frame}[fragile]{Tres}\n  \\verb|x| texto.\n\n  A \\tercera{} here.\n\\end{frame}\n',
 };
 
 let n = 0;
@@ -421,6 +427,32 @@ describe('a paper in a subfolder', () => {
     expect(first.text()).toContain('OFTHEFIRST');
     expect(second.text()).toContain('OFTHESECOND');
   }, 300_000);
+
+  it('finds its places both ways in a folder with accented and Korean names, and in a shared file', async () => {
+    const paper = 'papiers/Investigación 논문';
+    const o = await open(top, `${paper}/main.tex`);
+    expect(o.problems()).toEqual([]);
+    expect(o.text()).toContain('The words of the chapter are here. The words of the index are here.');
+    const files = o.messages.flatMap((m) => (m.type === 'sync' ? m.files : []));
+    expect(files).toEqual(expect.arrayContaining([`${paper}/Capítulo.tex`, 'shared/Índice.tex']));
+    expect(files.filter((f) => f.startsWith('..'))).toEqual([]);
+    for (const [file, version] of [[`${paper}/Capítulo.tex`, 0], ['shared/Índice.tex', -1]] as const) {
+      const text = fs.readFileSync(path.join(top, file), 'utf8');
+      const forward = await o.request({ type: 'forward', file, offset: Buffer.byteLength(text.slice(0, text.indexOf('here'))), id: 1 }, 'forward');
+      expect(forward.hits[0]?.page, file).toBe(0);
+      const [x0, y0, x1, y1] = forward.hits[0]!.rect;
+      expect(await o.request({ type: 'inverse', page: 0, x: (x0 + x1) / 2, y: (y0 + y1) / 2, id: 2 }, 'inverse')).toMatchObject({ file, line: 1, version });
+    }
+  }, 120_000);
+
+  it('places an error of a beamer frame at its line, also in a shared file and a fragile frame there', async () => {
+    const o = await open(top, 'papiers/Charlas ñ/main.tex', {}, 'pdflatex', { conductor: { frameLines: true } });
+    expect(o.errors().map((d) => [d.message, d.file, d.line])).toEqual([
+      ['Undefined control sequence', 'papiers/Charlas ñ/main.tex', 6],
+      ['Undefined control sequence', 'shared/Diapositiva.tex', 4],
+      ['Undefined control sequence', 'shared/Diapositiva.tex', 11],
+    ]);
+  }, 120_000);
 
   it('does not read the bibliography another document left at the top, with the .bib named right or wrong', async () => {
     const bbl = (words: string) => `\\begin{thebibliography}{9}\\bibitem{shared2020} ${words}\\end{thebibliography}\n`;

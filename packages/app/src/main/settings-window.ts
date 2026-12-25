@@ -15,7 +15,7 @@
  * from a file chosen in main's dialog, using and removing. A theme installed is used at once, the
  * first of several. The part is told again whenever the store or the setting changes.
  *
- * Its AI Side Bar part (docs/24-ai-side-bar.md) sets `ai` of settings.json, but for the form,
+ * Its AI Side Bar part (docs/27-ai-side-bar.md) sets `ai` of settings.json, but for the form,
  * which leaves it out. Main reads beside it, from files alone, where oMLX answers and whether a
  * key is saved for the server; a key goes to main to be kept and never comes back. Only Check asks
  * a server or starts a program. The part is told again whenever the settings change.
@@ -88,6 +88,8 @@ export interface SettingsWindowOptions {
   settings: UserSettingsStore;
   /** Saved typesetting: the room it takes now, and Clear (the core's). */
   savedTypesetting?: { size(): Promise<number>; clear(): Promise<void> };
+  /** The connection to an AI assistant (main/assistant/server.ts): its state in words, and when it changes. */
+  assistant?: { words(): string; onChange(f: () => void): void };
   /** Absolute path of out/settings-preload.cjs. */
   preload: string;
   headless: boolean;
@@ -192,13 +194,14 @@ export class SettingsWindow {
       void this.#sendModel();
       this.#sendThemes();
     });
+    options.assistant?.onChange(() => void this.#sendModel());
   }
 
   /** The form, with what saved typesetting takes now. */
   async #model(): Promise<FormModel> {
     const size = this.#o.savedTypesetting ? await this.#o.savedTypesetting.size().catch(() => null) : null;
     const s = this.#o.settings.get();
-    return settingsForm(s, { savedBytes: size, themeInUse: this.#installed(s.ui.colorTheme)?.name ?? null });
+    return settingsForm(s, { savedBytes: size, themeInUse: this.#installed(s.ui.colorTheme)?.name ?? null, ...(this.#o.assistant ? { assistant: this.#o.assistant.words() } : {}) });
   }
 
   async #sendModel(): Promise<void> {

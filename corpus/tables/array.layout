@@ -1,0 +1,77 @@
+table 1 (line 12): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: m:para/j/3cm b:para/j/3cm; text columns: 1,2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 17): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l r:simple/r; text columns: 1
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 3 (line 23): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: r:simple/r l:simple/l; text columns: -
+  → tabular*: yes
+  → tabularx: no, no column of text to take the width of the line
+  → tabulary: no, no column of text to take the width of the line
+  → longtable: yes
+  → xltabular: no, no column of text to take the width of the line
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: yes
+  fit: tabularx no (no column of text to take the width of the line); resizebox yes; adjustbox yes
+table 4 (line 29): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: w:fixed/l/2cm w:fixed/r/1.5cm; text columns: 2
+  → tabular*: yes
+  → tabularx: no, column 2 (w) cannot share the width of the line
+  → tabulary: no, column 2 (w) cannot share the width of the line
+  → longtable: yes
+  → xltabular: no, column 2 (w) cannot share the width of the line
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx no (column 2 (w) cannot share the width of the line); resizebox yes; adjustbox yes
+table 5 (line 34): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: C:other P:other L:other; text columns: -
+  → tabular*: yes
+  → tabularx: no, no column of text to take the width of the line
+  → tabulary: no, no column of text to take the width of the line
+  → longtable: yes
+  → xltabular: no, no column of text to take the width of the line
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  → tblr: no, column 1's type C has no tblr form here
+  fit: tabularx no (no column of text to take the width of the line); resizebox yes; adjustbox yes
+table 6 (line 40): tabular
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: l:simple/l p:para/l/4cm; text columns: 2
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 2 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: no, a cell breaks its lines with \\ (row 1, column 2): a tblr would end the row there unless the cell is braced
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 7 (line 47): array
+  fitted: no; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: c:simple/c c:simple/c c:simple/c; text columns: 3
+  → tabular: yes
+  → tabular*: no, an array in math becomes a tabular first: convert it to tabular, then on
+  → tabularx: no, an array in math becomes a tabular first: convert it to tabular, then on
+  → tabulary: no, an array in math becomes a tabular first: convert it to tabular, then on
+  → longtable: no, a longtable cannot be in math
+  → xltabular: no, a longtable cannot be in math
+  → tblr: no, an array in math becomes a tabular first: convert it to tabular, then on
+  fit: tabularx no (an array in math: fit it by hand); resizebox no (an array is math: a box would set it as text); adjustbox no (an array is math: a box would set it as text)

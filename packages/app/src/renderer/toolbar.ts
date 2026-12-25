@@ -16,6 +16,10 @@
 import type { Command, ToolbarGroup } from '../shared/commands/index.ts';
 import { h } from './dom.ts';
 import { gridPicker, menuList, type MenuRow, type Popover } from './popover.ts';
+import { tableGallery, type GalleryOptions } from './table-gallery.ts';
+import { diagramGallery } from './diagram-gallery.ts';
+import type { DiagramTemplate } from '../shared/picture-api.ts';
+import type { GalleryChoice } from '@texforge/editor';
 import { layoutToolbar } from './toolbar-layout.ts';
 import { icon } from './toolbar-icons.ts';
 
@@ -260,6 +264,28 @@ export class Toolbar {
     });
     this.#popover.open(anchor, picker, { label: 'Table size', keyboard: true, ...(at ? { at } : {}), onClose: () => (chosen ? undefined : done(null)) });
     void keyboard;
+  }
+
+  /** Insert → Table…'s gallery (table-gallery.ts), below the table button (or at the top of the editor). */
+  pickTable(anchor: HTMLElement | null, at: { x: number; y: number } | undefined, o: GalleryOptions, done: (choice: GalleryChoice | null) => void): void {
+    let chosen = false;
+    const gallery = tableGallery(o, (choice) => {
+      chosen = true;
+      this.#popover.close(false);
+      done(choice);
+    });
+    this.#popover.open(anchor, gallery, { label: 'Table', keyboard: true, ...(at ? { at } : {}), onClose: () => (chosen ? undefined : done(null)) });
+  }
+
+  /** Insert → Commutative Diagram…'s templates (diagram-gallery.ts), at the top of the editor. */
+  pickDiagram(anchor: HTMLElement | null, at: { x: number; y: number } | undefined, done: (template: DiagramTemplate | null) => void): void {
+    let chosen = false;
+    const gallery = diagramGallery((template) => {
+      chosen = true;
+      this.#popover.close(false);
+      done(template);
+    });
+    this.#popover.open(anchor, gallery, { label: 'Commutative diagram', keyboard: true, ...(at ? { at } : {}), onClose: () => (chosen ? undefined : done(null)) });
   }
 
   // ---------------------------------------------------------------- keyboard

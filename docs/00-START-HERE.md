@@ -38,7 +38,10 @@ this way; this file says how to read the rest and how to work.
 | `21-graphics-files.md` | MetaPost, Metafont and PostScript files: their sessions, the worker and its limits, labels, proof sheets, the editor's modes |
 | `22-tikz-editor.md` | A picture editor for TikZ in a window of its own: reading a picture by a parse checked against an instrumented run, minimal edits written back, the picture session, the tools, a staged plan (design; mockup in `mockups/tikz-editor.html`) |
 | `23-mcp.md` | The MCP server for an AI assistant: stage A (stdio, one confined project, a headless session, read-only tools, the open tabs and open-at-line through the app's own launch), the lock on shared preparation, and what stage B (the open window) needs |
-| `24-ai-side-bar.md` | The AI side bar: the two kinds of model (an OpenAI-compatible server, the Claude Code program), the five tools the window carries out, edits as one undo step, what is sent and when, settings and keys, tests |
+| `24-tikz-cd.md` | tikz-cd commutative diagrams in the picture editor: three added capture records (arrow, grid, cell), a grid mode of the picture window, edits by one map of places; stages C1 to C6. |
+| `25-table-editor.md` | A table editor for `tabular` and its relatives: a lossless parse and the logical grid, minimal edits in the author's manner, cells measured from SyncTeX's alignment boxes, commands in the editor and a window over the typeset table, where each capability goes, a staged plan in agent-hours (design; stage 1 built: `packages/tables`, `tf table report`) |
+| `26-pgfplots.md` | pgfplots axes in the picture editor: an axis read from its text, its limits and data-to-canvas map from added capture records, plots matched to what the run drew, edits of limits, labels, style, inline data points, plots and the legend; plot mode and Insert → Plot… (design; stage P1, the model in `packages/tikz`, built) |
+| `27-ai-side-bar.md` | The AI side bar: the two kinds of model (an OpenAI-compatible server, the Claude Code program), the five tools the window carries out, edits as one undo step, what is sent and when, settings and keys, tests |
 
 ## 2. Vocabulary
 

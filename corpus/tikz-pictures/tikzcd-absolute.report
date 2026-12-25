@@ -1,0 +1,62 @@
+picture 1 (tikzcd), line 10: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; absolute
+      11 cell  1-1    A
+      11 cell  1-2    B
+      12 cell  2-1    C
+      12 cell  2-2    D
+      13 arrow 1-1 → 1-2    editable \arrow["f", from=1-1, to=1-2]
+      14 arrow 1-1 → 2-1    editable \arrow["g"', from=1-1, to=2-1]
+      15 arrow 1-2 → 2-2    editable \arrow["h", from=1-2, to=2-2]
+      16 arrow 2-1 → 2-2    editable \arrow["k"', from=2-1, to=2-2]
+picture 2 (tikzcd), line 20: commutative diagram, 2 × 3: 3 cells, 4 arrows, 4 editable
+  in \[ … \]; absolute
+      21 cell  1-1    X
+      21 cell  1-3    Y
+      22 cell  2-2    Z
+      23 arrow 1-1 → 1-3    editable \arrow["u", from=1-1, to=1-3]
+      24 arrow 1-1 → 2-2    editable \arrow["v"', from=1-1, to=2-2]
+      25 arrow 2-2 → 1-3    editable \arrow["w"', from=2-2, to=1-3]
+      26 arrow 1-1 → 1-3    editable \arrow["t", bend left=40, dashed, from=1-1, to=1-3]
+picture 3 (tikzcd), line 31: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; mixed
+      32 cell  1-1    A
+      32 arrow 1-1 → 2-2    editable \arrow[to=2-2, blue]
+      32 arrow 1-1 → 1-2    editable \arrow[to=1-2]
+      32 cell  1-2    B
+      33 cell  2-1    C
+      33 cell  2-2    D
+      33 arrow 2-1 → 2-2    editable \arrow[from=2-1]
+      33 arrow 1-2 → 2-2    editable \arrow[from=1-2, to=2-2, purple]
+picture 4 (tikzcd), line 39: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in \[ … \]; relative
+      40 cell  1-1    P
+      40 arrow 1-1 → corner editable \arrow[to=corner, "c"']
+      40 arrow 1-1 → 2-2    editable \arrow[to=dr, "e" description]
+      41 cell  1-2    Q
+      42 cell  2-1    |[alias=corner]| R
+      42 arrow 2-1 → 2-2    editable \arrow[to=r]
+      43 cell  2-2    S
+      44 arrow 1-2 → 1-1    editable \arrow[from=u, to=1-1, bend right, dashed]
+picture 5 (tikzcd), line 50: commutative diagram, 2 × 3: 5 cells, 6 arrows, 6 editable
+  in \[ … \]; mixed
+      51 cell  1-1    A
+      51 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      51 arrow 1-1 → 2-1    editable \arrow[d, "g"']
+      51 cell  1-2    B
+      51 arrow 1-2 → 2-2    editable \arrow[d, "h"]
+      51 cell  1-3    E
+      52 cell  2-1    C
+      52 arrow 2-1 → 2-2    editable \arrow[r, "k"']
+      52 cell  2-2    D
+      53 arrow 1-2 → 1-3    editable \arrow["e", from=1-2, to=1-3]
+      54 arrow 2-2 → 1-3    editable \arrow["d"', dashed, from=2-2, to=1-3]
+picture 6 (tikzcd), line 60: commutative diagram, 2 × 2: 4 cells, 2 arrows, 2 editable
+  in \[ … \]; mixed
+      61 cell  1-1    A
+      61 arrow 1-1 → 2-2    editable \arrow[dr]
+      61 cell  1-2    B
+      62 cell  2-1    C
+      62 cell  2-2    D
+      63 arrow 1-2 → 2-1    editable \arrow[from=1-2, to=2-1, crossing over]
+
+6 commutative diagrams (0 as blocks); 24 cells, 24 arrows: 24 editable, 0 shown

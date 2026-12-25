@@ -1,5 +1,5 @@
 /**
- * The versions of Claude Code's models (docs/24-ai-side-bar.md §5). The program lists them itself
+ * The versions of Claude Code's models (docs/27-ai-side-bar.md §5). The program lists them itself
  * in its answer to `initialize` (claude-code.ts asks); here the list is read from that answer and
  * made into the rows of the model menu and of Settings: Claude Code's own choice, each version of
  * the families offered, the newest first, and the saved model if it is none of them. No version is

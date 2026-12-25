@@ -1,5 +1,5 @@
 /**
- * The five tools of the AI side bar (docs/24-ai-side-bar.md), carried out in the window, which has
+ * The five tools of the AI side bar (docs/27-ai-side-bar.md), carried out in the window, which has
  * the text, the cursor and the editor; shared/ai-tools.ts has their schemas, and main has checked
  * each call's arguments against them.
  *

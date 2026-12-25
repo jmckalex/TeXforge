@@ -1,4 +1,4 @@
-# 24 — The AI side bar
+# 27 — The AI side bar
 
 A panel of a side bar, on the right of the window unless it is moved (docs/11 §5 "Panels"). It
 knows the file on screen, the cursor and the selection,

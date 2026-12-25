@@ -1,5 +1,5 @@
 /**
- * The AI side bar's side of main (docs/24-ai-side-bar.md): `window.texforge.ai`
+ * The AI side bar's side of main (docs/27-ai-side-bar.md): `window.texforge.ai`
  * (shared/ai-api.ts). A message starts a turn of the window's conversation with the kind of model
  * in Settings. What the model says and which tools it calls go back to the window as `ai` events,
  * and the window, which has the text and the editor, carries the calls out and answers.

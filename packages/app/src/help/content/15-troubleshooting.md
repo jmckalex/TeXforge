@@ -63,6 +63,7 @@ The Windows and Linux builds are made and checked on a Mac. The Windows build ha
 - PostScript figures, and other documents that go through dvips, may fail.
 - TeXforge does not make itself the program for `.tex` files. Use *Open with* on a `.tex` file, or open its folder from TeXforge.
 - Settings are in `%APPDATA%\TeXforge`; formats, caches and the last session’s pages in `%LOCALAPPDATA%\TeXforge`, which can be deleted.
+- An AI assistant can connect to the window only while both of those folders are inside your user profile, as they are unless moved or redirected ([An assistant in the window](#ai-assistant-window)).
 
 **Linux:**
 

@@ -1,0 +1,19 @@
+table 1, tabular, line 14 (in table > threeparttable): 3 rows × 3 columns, 9 cells: 9 editable
+  rules: bottomrule, midrule, toprule; float table, 1 caption, 1 label
+  manner: a row per line, sep " & ", booktabs
+      16 editable Boat & Cod\tnote{2} & Hake\tnote{2} \\
+      18 editable Ellen & 210 & 95 \\
+      19 editable Marta\tnote{3} & 180 & 120 \\
+table 2, longtable, line 31: 7 rows × 2 columns, 11 cells: 11 editable
+  spans: multicolumn 1; rules: midrule 3, toprule 2, bottomrule; sections: firsthead 2, head 2, foot
+  manner: a row per line, sep " & ", booktabs
+      32 editable \caption{Lighthouses.}\label{tab:lights}\\
+      34 editable Light & Range \\
+      37 editable \caption[]{(continued)}\\
+      39 editable Light & Range \\
+      43 editable \multicolumn{2}{r}{\emph{continued on the next page}} \\
+      46 editable Arran & 18 \\
+      47 editable Barra & 22 \\
+
+2 tables (0 as blocks); 10 rows, 20 cells: 20 editable, 0 shown (0 rows); multicolumn 1, multirow 0
+rules: midrule 4, toprule 3, bottomrule 2

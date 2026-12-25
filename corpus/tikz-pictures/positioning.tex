@@ -1,0 +1,72 @@
+% Nodes placed by the positioning library: right=of, below=… of, node distance, on grid,
+% diagonal placements, chains of states joined by edges. A made-up paper for the corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta}
+\begin{document}
+\section{A row}
+\begin{tikzpicture}[node distance=1.5cm]
+  \node[draw] (a) {one};
+  \node[draw, right=of a] (b) {two};
+  \node[draw, right=of b] (c) {three};
+  \draw[->] (a) -- (b);
+  \draw[->] (b) -- (c);
+\end{tikzpicture}
+
+\section{Distances given}
+\begin{tikzpicture}
+  \node[draw] (p) {p};
+  \node[draw, below=1cm of p] (q) {q};
+  \node[draw, right=25mm of q] (r) {r};
+  \node[draw, above right=5mm and 1cm of r] (s) {s};
+  \draw (p) -- (q) -- (r) -- (s);
+\end{tikzpicture}
+
+\section{On a grid}
+\begin{tikzpicture}[on grid, node distance=2cm and 3cm]
+  \node[draw, circle] (n1) {1};
+  \node[draw, circle, right=of n1] (n2) {2};
+  \node[draw, circle, below=of n1] (n3) {3};
+  \node[draw, circle, below right=of n1] (n4) {4};
+  \draw (n1) -- (n2) -- (n4) -- (n3) -- (n1);
+\end{tikzpicture}
+
+\section{A state machine}
+\begin{tikzpicture}[node distance=2cm, >=Stealth, every node/.style={draw, circle, minimum size=8mm}]
+  \node (q0) {$q_0$};
+  \node[right=of q0] (q1) {$q_1$};
+  \node[right=of q1, double] (q2) {$q_2$};
+  \draw[->] (q0) to[bend left] node[above, draw=none] {a} (q1);
+  \draw[->] (q1) to[bend left] node[below, draw=none] {b} (q0);
+  \draw[->] (q1) -- node[above, draw=none] {c} (q2);
+  \draw[->] (q2) to[loop above] node[draw=none, above] {c} (q2);
+\end{tikzpicture}
+
+\section{Left and above}
+\begin{tikzpicture}
+  \node[draw] (m) at (0,0) {middle};
+  \node[draw, left=of m] (l) {left};
+  \node[draw, above=of m] (u) {up};
+  \node[draw, below left=of m] (bl) {corner};
+  \draw[dashed] (l) -- (m) -- (u);
+  \draw[dotted] (m) -- (bl);
+\end{tikzpicture}
+
+\section{Edges}
+\begin{tikzpicture}[node distance=12mm]
+  \node[draw] (x) {x};
+  \node[draw, right=of x] (y) {y};
+  \node[draw, right=of y] (z) {z};
+  \path[->] (x) edge (y) edge[bend right] (z);
+  \path (y) edge[->, bend left] node[above] {back} (x);
+\end{tikzpicture}
+
+\section{Anchored relative}
+\begin{tikzpicture}
+  \node[draw, minimum height=2cm] (tall) {tall};
+  \node[draw, right=of tall.north east, anchor=north west] (t1) {top};
+  \node[draw, right=of tall.south east, anchor=south west] (t2) {bottom};
+  \draw (tall.east) -- (t1.west);
+  \draw (tall.east) -- (t2.west);
+\end{tikzpicture}
+\end{document}

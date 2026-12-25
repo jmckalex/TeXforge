@@ -286,7 +286,9 @@ in it, so that TeX, BibTeX, biber and makeindex find every name the document
 gives relative to itself, as they do when run there (latexmk -cd,
 Overleaf). The client keeps the folder it opened: each message's file names
 are translated on the way in and on the way out (a table per message type,
-which does not compile until a new field is in it). To the session the rest
+which does not compile until a new field is in it). A picture's or a
+table's session derived from it (`PaperSession.derive`) has its window's
+messages translated the same way. To the session the rest
 of the opened folder is outside the project (`shared/refs.bib` is
 `../../shared/refs.bib`); it may always read it, and follows its changes. A
 `files` change to such a file becomes a `disk` message: it is read as
@@ -586,3 +588,57 @@ Nothing in the first release depends on TeX+. The one use made of it now is as
 a reference: its classification of pdfTeX's 638 state variables and its
 structural hash are the starting point for early cut-off on the wasm pdfTeX
 (`16-later-stages.md` §1).
+
+## 7. Picture sessions
+
+A picture session (`22-tikz-editor.md` §3.3; types in
+`packages/protocol/src/picture.ts`, built in `core/src/picture/`) typesets
+one TikZ picture of a paper for the picture window. It is a session of its
+own over its own port, derived from the TeX session of the same project
+window, its parent, whose world it reads; the host names the parent (main,
+in the application), never the client. The client sends:
+
+```ts
+{ type: 'picture-open'; file: FileId; version: Version; from?: number; to?: number; at?: number; slide?: number }
+                                     // the picture in the parent's text of file at version:
+                                     // its range (UTF-8 bytes), or an offset inside it
+{ type: 'picture-text'; id: number; text: string | null; slide?: number }
+                                     // the candidate (at most 1 MiB); null: the paper's own text
+                                     // slide: in a beamer frame, the slide to typeset (1 to 10000),
+                                     // kept until another is named
+{ type: 'picture-view'; visible: boolean }   // looked at: a change before the picture runs at once
+{ type: 'resource'; objects: number[] }      // as in §2
+```
+
+and the session sends `status`, `page` (the picture's page, always index 0,
+`pdf-objects` like the paper's own pages, its shared objects in `resources`),
+`invalidated` (from 0: an error, the page held stays, stale), and:
+
+```ts
+{ type: 'picture-link'; state: 'open' | 'changed' | 'gone'; file; version; from; to; text }
+                                     // the picture's range in the paper, at the open and when the
+                                     // main window changes its text or removes it
+{ type: 'picture'; id; epoch; outcome: 'ok' | 'error' | 'missing';
+  capture: Uint8Array | null;        // what the capture macros wrote, as bytes
+  box: [x0, y0, x1, y1] | null;      // the page's media box
+  diagnostics: Array<Diagnostic & { at: 'picture' | 'paper' }>;  // picture: lines in the candidate
+  ms: { total; restore; run; from: 'boot' | 'preamble' | 'page' | 'line' | 'none' };
+  slides?: { slide; count: number | null; pauses;   // a picture in a beamer frame: the slide typeset,
+             items?: Array<{ slides: number[] | null; spec: string | null; why?: string }> } }
+                                     // the frame's count (null: not known yet), each item's slides
+{ type: 'picture-slides'; id; epoch; slides }       // the count and items' slides for result id, once
+                                     // the run has read on to the frame's end
+```
+
+On the `latex` route the picture's page is a `pdf-file` page made by dvips
+and Ghostscript, as the paper's are. `22-tikz-editor.md` §8 "Stage 8b, as
+built" has the slides and the routes.
+
+The session opens from a checkpoint of its parent's when the parent is at
+rest (`22-tikz-editor.md` §8 "Stage 7, as built"): the first `picture`
+then gives as `restore` the time to copy it in and as `from` its kind; a
+session that booted says `none`. Nothing in the messages changes.
+
+Messages from the client are checked as they arrive
+(`checkPictureMessage`): fixed shapes, whole numbers in range, a project
+path, the candidate's length; what fails is refused with a reason.

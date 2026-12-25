@@ -1,0 +1,32 @@
+% Transformations as handles write them: rotate around, scale around, xscale and yscale, a shift
+% before the scope's own keys, a node turned. A made-up paper for the TikZ editor's corpus (stage 6).
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\begin{document}
+\section{Turned about a point}
+\begin{tikzpicture}
+  \draw (0,0) rectangle (2,1);
+  \draw[rotate around={30:(1,0.5)}] (0,0) rectangle (2,1);
+  \draw[red, rotate around={-40:(4.2,0.7)}, rotate=20] (3,0) -- (4,1);
+  \node[draw, rotate=30] (t) at (6,0.5) {turned};
+\end{tikzpicture}
+
+\section{Scaled about a point}
+\begin{tikzpicture}
+  \draw[scale around={1.5:(1,1)}] (0,0) -- (2,0) -- (2,2) -- cycle;
+  \draw[shift={(-1,0.5)}, xscale=2, yscale=0.5] (3,0) circle (0.5);
+  \draw[xscale=-1] (-6,0) -- (-7,1);
+  \node[draw, scale=1.5] at (8,1) {big};
+\end{tikzpicture}
+
+\section{A scope turned and moved}
+\begin{tikzpicture}
+  \begin{scope}[shift={(1.5,-0.25)}, rotate around={15:(1,1)}, shift={(1,-2)}, rotate=10]
+    \draw (0,0) -- (1,0) -- (1,1);
+    \draw (0,0) circle (0.25);
+  \end{scope}
+  \begin{scope}[scale around={0.5:(4,0)}]
+    \draw (3,-1) rectangle (5,1);
+  \end{scope}
+\end{tikzpicture}
+\end{document}

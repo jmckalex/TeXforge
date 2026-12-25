@@ -7,7 +7,7 @@
  *
  * What it checks: app.asar (the bundles, nothing forbidden, the version), the fuses in the
  * program, Electron's version and architecture, resources/tex (as check.ts), the notices, no
- * default app; on Windows the executable's version and icon resources, the asar integrity
+ * default app, the MCP server's launcher; on Windows the executable's version and icon resources, the asar integrity
  * resource against app.asar's header, and that nothing is signed; on Linux the .deb's control
  * file, desktop entry and icons. Each artifact's files are compared with the unpacked folder,
  * byte for byte. The installer and the AppImage are opened with electron-builder's 7-Zip.
@@ -28,7 +28,7 @@ import { FUSES, electronVersion } from './config.ts';
 import { readFusesIn } from './fuses.ts';
 import { PRODUCT_NAME, packageVersion, repoRoot } from './identity.ts';
 import { DEB_DEPENDS, DEB_PACKAGE, DESKTOP_NAME, LINUX_EXECUTABLE, LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, artifactNames, checkTarget, executableOf, nsisPayload, otherOutDir, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
-import { BIBLIFY_FILE, CHKTEX_FILES, lockedChktex, CONTEXT_ENGINE_FILES, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
+import { MCP_LAUNCHER, MCP_LAUNCHER_WIN, mcpLauncherSource, BIBLIFY_FILE, CHKTEX_FILES, lockedChktex, CONTEXT_ENGINE_FILES, ENGINE_FILES, GHOSTSCRIPT_FILES, lockedBiblify, METAFONT_FILES, TEXDIST_FILES, TEX_DIR, TIKZ_FILES, TOOL_FILES, XETEX_FILES, licenceFiles } from './resources.ts';
 import { FORBIDDEN_IN_APP, REQUIRED_APP_FILES } from './stage.ts';
 
 /** electron-builder's AppArmor profile for the .deb (abi 4.0, userns, unconfined otherwise). */
@@ -144,6 +144,7 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   if (p === 'linux') check(pkg.desktopName === DESKTOP_NAME, `package.json's desktopName is ${DESKTOP_NAME} (the window's class)`, String(pkg.desktopName));
 
   for (const name of ['LICENSE', 'NOTICES', 'LICENSES.chromium.html']) check(existsSync(path.join(resources, name)), `resources/${name} ships`);
+  checkMcpLauncher(dir, p);
   if (p === 'linux') {
     // the windows' icon and Help → About's (src/main/linux-icon.ts)
     const icon = path.join(resources, LINUX_RESOURCE_ICON);
@@ -169,11 +170,12 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
     ...TEXDIST_FILES.map((f) => `texdist/${f}`),
     ...XETEX_FILES.map((f) => `xetex/${f}`),
     ...GHOSTSCRIPT_FILES.map((f) => `ghostscript/${f}`),
+    ...TIKZ_FILES.map((f) => `tikz/${f}`),
     ...licenceFiles().map((l) => `licenses/${l.name}`),
     'licenses/README.txt',
   ];
   const absent = want.filter((f) => !existsSync(path.join(tex, f)) || statSync(path.join(tex, f)).size === 0);
-  check(absent.length === 0, `resources/${TEX_DIR} holds the engines, the tools, Ghostscript, texmf.cnf, ICU's data and their licences (${want.length} files)`, absent.join('\n'));
+  check(absent.length === 0, `resources/${TEX_DIR} holds the engines, the tools, Ghostscript, texmf.cnf, ICU's data, the capture macros and their licences (${want.length} files)`, absent.join('\n'));
   const biblify = path.join(tex, 'tools', BIBLIFY_FILE);
   const biblifySha = existsSync(biblify) ? createHash('sha256').update(readFileSync(biblify)).digest('hex') : null;
   check(biblifySha !== null && biblifySha === lockedBiblify(), `resources/${TEX_DIR}/tools/${BIBLIFY_FILE} is the module engines/SOURCES.lock pins`, `${biblifySha} vs ${lockedBiblify()}`);
@@ -189,6 +191,27 @@ function checkUnpacked(dir: string, p: OtherPlatform, a: OtherArch, version: str
   check(links.length === 0, 'no symbolic links in the program folder', links.map((l) => l.rel).join('\n'));
 
   if (p === 'win') checkWindowsExecutable(exe, asar, version);
+}
+
+/**
+ * The MCP server's launcher (docs/23-mcp.md §1): on Windows resources\bin\texforge-mcp.cmd, the
+ * batch file as committed, starting the program beside resources with TEXFORGE_MCP=1 and
+ * ELECTRON_RUN_AS_NODE cleared, and no shell script; on Linux the shell script.
+ */
+export function checkMcpLauncher(dir: string, p: OtherPlatform): boolean {
+  const bin = path.join(dir, 'resources', 'bin');
+  const names = existsSync(bin) ? readdirSync(bin).sort() : [];
+  if (p === 'win') {
+    const file = path.join(bin, MCP_LAUNCHER_WIN);
+    const text = existsSync(file) ? readFileSync(file, 'latin1') : '';
+    const same = text !== '' && text === readFileSync(mcpLauncherSource(MCP_LAUNCHER_WIN), 'latin1');
+    const runs = text.includes(`"%~dp0..\\..\\${executableOf(p)}" %*`) && /set "TEXFORGE_MCP=1"/.test(text) && /set "ELECTRON_RUN_AS_NODE="/.test(text) && /\r\n/.test(text);
+    return check(same && runs && names.join(',') === MCP_LAUNCHER_WIN, `resources\\bin\\${MCP_LAUNCHER_WIN} ships, as committed: ${executableOf(p)} with TEXFORGE_MCP=1, RunAsNode cleared, and nothing else in bin`, names.join(', '));
+  }
+  const file = path.join(bin, MCP_LAUNCHER);
+  const ok = existsSync(file) && readFileSync(file).equals(readFileSync(mcpLauncherSource(MCP_LAUNCHER)));
+  if (ok) record('INFO', `resources/bin/${MCP_LAUNCHER} is ${(statSync(file).mode & 0o111) !== 0 ? '' : 'NOT '}executable`);
+  return check(ok && names.join(',') === MCP_LAUNCHER, `resources/bin/${MCP_LAUNCHER} ships, as committed`, names.join(', '));
 }
 
 /** One file of an asar archive, as text (the header's offsets are after the header). */

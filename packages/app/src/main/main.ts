@@ -32,6 +32,8 @@ import { chktexDir } from './assist/chktex-service.ts';
 import { registerBibTools } from './bib-tools.ts';
 import { HelpWindow } from './help.ts';
 import { PackageDocsManager } from './package-docs.ts';
+import { PictureWindows } from './picture-window.ts';
+import { TableWindows } from './table-window.ts';
 import { TexFilesManager } from './tex-files.ts';
 import { PaletteManager } from './palette.ts';
 import { BibPanelManager } from './bib-panel.ts';
@@ -49,6 +51,8 @@ import { memorySwitches } from './chromium-switches.ts';
 import { coreDataDir } from './data-dir.ts';
 import { windowIcon } from './linux-icon.ts';
 import { isMcpLaunch, startMcpMode } from './mcp-mode.ts';
+import { AssistantGrants } from './assistant/grants.ts';
+import { AssistantServer } from './assistant/server.ts';
 import { openRequestOf } from './open-request.ts';
 import { applyColorThemes } from './themes/apply.ts';
 import { createMarketplace } from './themes/marketplace.ts';
@@ -73,6 +77,7 @@ registerAppScheme();
 
 let windows: WindowManager | null = null;
 let core: CoreHost | null = null;
+let assistant: AssistantServer | null = null;
 /** How long quitting waits for the core's sessions to save their typesetting. */
 const CORE_FLUSH_MS = 5000;
 /** How long quitting waits for settings.json to be written. */
@@ -131,7 +136,11 @@ if (isMcpLaunch(process.env)) {
     idle: () => (core ? core.flush(CORE_FLUSH_MS) : Promise.resolve()).finally(() => (coreFlushed = true)),
     maxMs: CORE_FLUSH_MS + 500,
   });
-  app.on('quit', () => core?.stop());
+  app.on('quit', () => {
+    // an AI assistant's socket goes with the app (assistant/server.ts)
+    assistant?.stop();
+    core?.stop();
+  });
   // macOS: a .tex file or a folder opened with TeXforge (Finder, the Dock, `open -a`) opens its
   // project, the folder itself or the one holding the file; queued until the windows exist.
   const opened: string[] = [];
@@ -194,7 +203,7 @@ if (isMcpLaunch(process.env)) {
       requestTrust(wm, settings, record, kind);
     let helpWindow: HelpWindow | null = null;
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
-    // the AI side bar (docs/24-ai-side-bar.md): the models' side; server keys, encrypted, beside settings.json
+    // the AI side bar (docs/27-ai-side-bar.md): the models' side; server keys, encrypted, beside settings.json
     const keys = createKeyStore({ file: path.join(path.dirname(settings.file), 'ai-keys.json'), headless: launch.headless, safeStorage });
     const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), openSettings: () => settingsWindow.open(AI_SECTION), modelsChanged: () => settingsWindow.aiChanged() });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
@@ -213,11 +222,43 @@ if (isMcpLaunch(process.env)) {
     helpWindow = help;
     // Help → Report a Problem…: the facts for a bug report, which the user sends (report.ts)
     // Help → Package Documentation…: manuals from the TeX installation, each in a window of its own (package-docs.ts)
-    const docs = new PackageDocsManager({ windows: wm, preload: path.join(__dirname, 'docs-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged });
+    const docs = new PackageDocsManager({ windows: wm, preload: path.join(__dirname, 'docs-preload.cjs'), pagesWorker: path.join(__dirname, 'docs-worker.cjs'), headless: launch.headless, devTools: !app.isPackaged });
+    // Edit → Edit Picture: a TikZ picture in a window of its own, typeset in the paper (picture-window.ts, docs/22 §3)
+    // its own menu: Help → TikZ Pictures Help, TeXforge → Settings… (picture-menu.ts)
+    const pictures = new PictureWindows({
+      windows: wm,
+      core: coreHost,
+      preload: path.join(__dirname, 'picture-preload.cjs'),
+      headless: launch.headless,
+      devTools: !app.isPackaged,
+      openHelp: (anchor) => help.open(anchor),
+      openSettings: () => settingsWindow.open(),
+    });
+    // tests (e2e:picture): the picture windows open and their sessions in the core
+    if (launch.headless) (globalThis as { texforgePictures?: unknown }).texforgePictures = { windows: () => pictures.all().length, sessions: () => coreHost.pictureSessions, forwarded: () => pictures.forwarded };
+    // Edit → Table → Edit Table: a table in a window of its own, typeset in the paper (table-window.ts, docs/25 §5)
+    const tables = new TableWindows({
+      windows: wm,
+      core: coreHost,
+      preload: path.join(__dirname, 'table-preload.cjs'),
+      headless: launch.headless,
+      devTools: !app.isPackaged,
+      openHelp: (anchor) => help.open(anchor),
+      openSettings: () => settingsWindow.open(),
+    });
+    // tests (e2e:table-window): the table windows open and their sessions in the core
+    if (launch.headless) (globalThis as { texforgeTables?: unknown }).texforgeTables = { windows: () => tables.all().length, sessions: () => coreHost.tableSessions, forwarded: () => tables.forwarded };
     // files of the TeX installation for the editor's read-only tabs (docs/11 §5h)
     new TexFilesManager({ windows: wm });
     const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
+    // An AI assistant connected to a project's window (docs/23 §8): a user-only socket (a named pipe on
+    // Windows) and a key in the data folder, while the setting is on
+    const assistantGrants = new AssistantGrants(path.dirname(settings.file));
+    const assistantServer = new AssistantServer({ windows: wm, settings, grants: assistantGrants, dataDir, userData, headless: launch.headless, log: (line) => console.log(`texforge: ${line}`) });
+    assistant = assistantServer;
+    // tests (e2e:mcp-live): where the socket and the endpoint file are, and whether it listens
+    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status };
     const settingsWindow = new SettingsWindow({
       settings,
       preload: path.join(__dirname, 'settings-preload.cjs'),
@@ -227,8 +268,20 @@ if (isMcpLaunch(process.env)) {
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
       themes: { store: themes, marketplace },
       ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => keys.set(address, key), omlx: () => readOmlx(), look: ai.look },
+      assistant: { words: () => assistantServer.words(), onChange: (f) => assistantServer.onStatus(f) },
     });
-    const projectSettings = new ProjectSettingsManager({ windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust });
+    const projectSettings = new ProjectSettingsManager({
+      windows: wm, settings, preload: path.join(__dirname, 'project-settings-preload.cjs'), devTools: !app.isPackaged, help, requestTrust: trust,
+      // the project's answer about assistants: shown, and forgotten on request (never given here)
+      assistant: {
+        answer: (root) => assistantGrants.answer(root),
+        forget: (root) => {
+          assistantGrants.forget(root);
+          assistantServer.disconnect(null, 'withdrawn', root);
+        },
+        onChange: (f) => assistantGrants.onChange(f),
+      },
+    });
     setMainCommandContext({ windows: wm, settings, palette, bibPanel, help, report, docs, projectSettings });
     registerCommandIpc({ windows: wm, palette, bibPanel });
     // Find in Project, change marks from git, the preview's view per project (handover/project-tools.md)
@@ -254,9 +307,20 @@ if (isMcpLaunch(process.env)) {
     });
     // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
     const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });
-    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: (section) => settingsWindow.open(section), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id), themes });
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: (section) => settingsWindow.open(section), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id), themes, windowMenu: {
+        focused: () => pictures.focusedMenu() ?? tables.focusedMenu(),
+        onChange: (fn) => {
+          pictures.onMenuChange(fn);
+          tables.onMenuChange(fn);
+        },
+        restore: () => {
+          pictures.restoreMenus();
+          tables.restoreMenus();
+        },
+      } });
 
     coreHost.start();
+    void assistantServer.start();
     if (launch.folders.length > 0) {
       for (const f of launch.folders) await wm.openFolder(f, null);
     }

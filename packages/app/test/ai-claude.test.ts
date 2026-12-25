@@ -1,4 +1,4 @@
-// The AI side bar's Claude Code backend (docs/24-ai-side-bar.md): the lines of the program's
+// The AI side bar's Claude Code backend (docs/27-ai-side-bar.md): the lines of the program's
 // output, then the backend against a stand-in program (fixtures/fake-claude.mjs). The real Claude
 // Code is never started: the backend's spawn refuses anything outside a test's own folder.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';

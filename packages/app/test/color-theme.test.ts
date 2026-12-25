@@ -10,6 +10,7 @@ import { editorExtensions, readOnlyExtensions } from '../../editor/src/setup.ts'
 import { snippetFileEditing } from '../../editor/src/snippets/file-editor.ts';
 import { BIB_SEARCH_STYLES } from '../src/bib-panel/bib-search-styles.ts';
 import { colorThemeCss, convertVsCodeTheme, mergeThemes, parseThemeFile, type ColorTheme, type TokenColorRule, type VsCodeTheme } from '../src/shared/color-theme.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../src/shared/features.ts';
 
 const convert = (theme: VsCodeTheme, uiTheme?: string): ColorTheme => convertVsCodeTheme(theme, { id: 'file/x', name: 'X', ...(uiTheme ? { uiTheme } : {}) });
 
@@ -702,11 +703,20 @@ function files(folder: string, ending: string): string[] {
 }
 const read = (file: string): string => readFileSync(file, 'utf8');
 
+// The original's table and picture editors are switched off (app shared/features.ts): their windows
+// are never opened and their links in the source never made, and no theme colours them yet. Once one
+// is switched on, these checks read its files again.
+const SWITCHED_OFF = [
+  ...(TABLE_EDITOR ? [] : [/[\\/]app[\\/]src[\\/]table[\\/]/, /[\\/]editor[\\/]src[\\/]table-link\.ts$/]),
+  ...(TIKZ_EDITOR ? [] : [/[\\/]app[\\/]src[\\/]picture[\\/]/, /[\\/]editor[\\/]src[\\/]picture-link\.ts$/]),
+];
+const shown = (file: string): boolean => !SWITCHED_OFF.some((off) => off.test(file));
+
 const STYLE_SHEETS: Array<[string, string]> = [
-  ...[...files('app/src', '.css'), ...files('preview/src', '.css')].map((file): [string, string] => [file, read(file)]),
+  ...[...files('app/src', '.css'), ...files('preview/src', '.css')].filter(shown).map((file): [string, string] => [file, read(file)]),
   ['bib-search-styles.ts', BIB_SEARCH_STYLES],
 ];
-const SOURCES = [...files('editor/src', '.ts'), ...files('app/src/renderer', '.ts'), ...files('app/src/bib-panel', '.ts'), ...files('preview/src', '.ts')];
+const SOURCES = [...files('editor/src', '.ts'), ...files('app/src/renderer', '.ts'), ...files('app/src/bib-panel', '.ts'), ...files('preview/src', '.ts')].filter(shown);
 
 /** The style rules of every state the editor makes: its own, and those of the packages it uses. */
 function editorRules(): string[] {
@@ -859,6 +869,31 @@ describe('every colour of the windows and the editor', () => {
     expect(vars['--check-accent']).toBe(vars['--accent']);
     expect(editorRules().join('\n')).toMatch(/\.cm-textfield:focus-visible \{outline-color: var\(--ed-focus-ring, -webkit-focus-ring-color\)/);
     for (const sheet of ['styles.css', 'report.css']) expect(declared(sheet, ':root', 'accent-color'), sheet).toBe('var(--check-accent, auto)');
+  });
+
+  it('draws an assistant’s suggested edit in the theme’s compare colours, see-through, the text readable on them', () => {
+    // none stated: the theme's own green and red, faintly
+    const own = convert(DRACULA).vars;
+    expect(own['--ed-suggest-ins']).toMatch(/^#50fa7b[0-9a-f]{2}$/i);
+    expect(own['--ed-suggest-del']).toMatch(/^#ff5555[0-9a-f]{2}$/i);
+    const theirs = convert({ ...DRACULA, colors: { ...DRACULA.colors, 'diffEditor.insertedTextBackground': '#50FA7B20', 'diffEditor.removedTextBackground': '#FF555550' } }).vars;
+    expect([theirs['--ed-suggest-ins'], theirs['--ed-suggest-del']]).toEqual(['#50FA7B20', '#FF555550']);
+    // an opaque one would hide the selection under it: see-through, and looking the same
+    const solid = convert({ colors: { 'editor.background': '#ffffff', 'editor.foreground': '#000000', 'diffEditor.insertedTextBackground': '#d0f0d0' } }).vars;
+    expect(solid['--ed-suggest-ins']).toMatch(/^#[0-9a-f]{8}$/i);
+    expect(laid(solid['--ed-suggest-ins']!, '#ffffff')).toBe('#d0f0d0');
+    for (const vars of [own, theirs, solid])
+      for (const name of ['--ed-suggest-ins', '--ed-suggest-del']) expect(contrast(vars['--fg']!, laid(vars[name]!, vars['--bg-pane']!)), name).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('writes the preview’s find field as the editor’s search field with a theme, and leaves it to the system without one', () => {
+    const [, css = ''] = STYLE_SHEETS.find(([file]) => path.basename(file) === 'viewer.css') ?? [];
+    expect(css).toMatch(/@container style\(--ed-themed: 1\) \{\s*\.tfv-findbar input \{/);
+    expect(['color', 'background', 'border'].map((property) => declared('viewer.css', '.tfv-findbar input', property))).toEqual([
+      'var(--ed-input-fg)',
+      'var(--ed-input)',
+      '1px solid var(--ed-input-border)',
+    ]);
   });
 
   it('is written in a style sheet only as a property’s value or fallback, but for the typeset pages', () => {

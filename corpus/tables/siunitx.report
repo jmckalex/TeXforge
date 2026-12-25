@@ -1,0 +1,24 @@
+table 1, tabular, line 8: 4 rows × 3 columns, 12 cells: 12 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      10 editable {Sample} & {Mass / \unit{\gram}} & {Change} \\
+      12 editable A & 12.5 & -0.125 \\
+      13 editable B & 101.25 & 1.5 \\
+      14 editable C & 7 & -2.333 \\
+table 2, tabular, line 19: 3 rows × 2 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      20 editable Constant & {Value} \\
+      21 editable first & 1.23(4) \\
+      22 editable second & 45.6(12) \\
+table 3, tabular, line 26: 3 rows × 2 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      27 editable Length & \qty{3.5}{\metre} \\
+      28 editable Count & \num{12345} \\
+      29 editable Ratio & \num{0.5} \\
+table 4, tabular, line 33: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      34 editable 12.5 & \unit{\kilo\gram} \\
+      35 editable 3.0 & \unit{\metre} \\
+
+4 tables (0 as blocks); 12 rows, 28 cells: 28 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: bottomrule, midrule, toprule

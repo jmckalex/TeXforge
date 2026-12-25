@@ -77,6 +77,7 @@ import { RECORD } from '../sync/synctex.ts';
 import type { DiskSource, WritableDisk } from '../vfs/disk.ts';
 import { NodeDisk } from '../vfs/disk.ts';
 import { OutsideAccess, within } from '../vfs/outside.ts';
+import type { Vfs } from '../vfs/vfs.ts';
 import { isMetafontDiagnostic } from '../host/metafont.ts';
 import { fontMakerFor } from '../host/font-maker.ts';
 import { FigureWork } from '../figures/figure-work.ts';
@@ -208,6 +209,49 @@ export interface SessionOptions {
    */
   saved?: SavedTypesettingOptions;
 }
+
+/**
+ * The world as a session has it, for a session derived from it (a picture session, core picture/,
+ * docs/22 §3.3): what a second instance of the document's engine needs to typeset the document as
+ * this session does, with this session's permissions and no more. A figure job is given its world
+ * the same way (figures/job.ts).
+ */
+export interface DerivedWorld {
+  /** This session's host: another one after the session started again (the derived session starts again too). */
+  readonly host: EngineHost;
+  readonly main: string;
+  readonly jobname: string;
+  readonly now: number;
+  readonly tree: TexTree;
+  readonly format: FormatKind;
+  readonly engine: EngineFactory | undefined;
+  readonly engineDir: string | undefined;
+  readonly clock: Clock;
+  /** The cache tree /v as this session's runs see it (never a writable disk: docs/04 §4.2). */
+  readonly cache: WritableDisk | null;
+  readonly outside: OutsideAccess | null;
+  /** A paper's names for the files of the opened folder outside its own (paper-folder.ts), if it is a paper's. */
+  readonly outsideName?: (path: string) => string | null;
+  /** The project folder as this session has read it. */
+  readonly project: DiskSource;
+  /** The buffers at their versions, those the conductor still holds included. */
+  readonly buffers: FileChange[];
+  readonly generation: Generation;
+  readonly preview: boolean;
+  /** The line before `\begin{document}`, as this session found it. */
+  readonly preamble: { path: string; line: number } | null;
+  /** Shell escape at this session's level and grant, figure requests refused (a figure job's), or null when off. */
+  readonly system: ((vfs: Vfs) => (command: string) => number) | null;
+}
+
+/** What a derived session is told (`Session.follow`). */
+export type DerivedEvent =
+  | { kind: 'files'; changes: readonly FileChange[] }
+  /** Engine paths of files outside the project, or project files changed on disk, that read differently now. */
+  | { kind: 'outside'; paths: readonly string[] }
+  /** The session settled: its generation may be new. */
+  | { kind: 'settled' }
+  | { kind: 'closed' };
 
 /** How a saved session was read back at the open (tests, measurements). */
 export interface Adoption {
@@ -348,6 +392,10 @@ export class Session implements SessionHost {
   #savedOff = false;
   /** How the saved session was read back at the open, if one was. */
   adoption: Adoption | null = null;
+  /** Sessions derived from this one (`follow`). */
+  readonly #derived = new Set<(e: DerivedEvent) => void>();
+  /** Shell escape for a derived session (`DerivedWorld.system`), made in #start. */
+  #derivedSystem: DerivedWorld['system'] = null;
   /** Project files changed on disk, heard and not yet looked at (#diskHeard). */
   readonly #disk = new Set<FileId>();
   #diskTimer: ReturnType<typeof setTimeout> | null = null;
@@ -386,6 +434,60 @@ export class Session implements SessionHost {
     if (m.type === 'status' && m.phase === 'settled') this.#writeFigures();
     this.context.emit(m, transfer);
     this.#observe(m);
+    if (m.type === 'status' && m.phase === 'settled') this.#tellDerived({ kind: 'settled' });
+  }
+
+  // ------------------------------------------------------------------ derived sessions
+
+  /**
+   * Follow this session's world from a session derived from it (core picture/): told of each
+   * change after this session has taken it, of files that read differently on disk, of each
+   * settled state, and of its closing. Returns the unsubscribe.
+   */
+  follow(listener: (e: DerivedEvent) => void): () => void {
+    this.#derived.add(listener);
+    return () => void this.#derived.delete(listener);
+  }
+
+  #tellDerived(e: DerivedEvent): void {
+    for (const l of [...this.#derived]) {
+      try {
+        l(e);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  }
+
+  /**
+   * The world as this session has it now, for a session derived from it; null until it is ready
+   * (and for a ConTeXt document, which has no TeX format of the trees).
+   */
+  derivedWorld(): DerivedWorld | null {
+    const h = this.host;
+    const c = this.conductor;
+    if (!h || !c || this.#disposed || this.#context || this.#state.kind !== 'ready' || h.status === 'none') return null;
+    const o = h.options;
+    return {
+      host: h,
+      main: o.main,
+      jobname: h.jobname,
+      now: o.now,
+      tree: o.tree,
+      format: o.format ?? 'latex',
+      engine: o.engine,
+      engineDir: o.engineDir,
+      clock: this.clock,
+      cache: this.cache,
+      outside: this.outside,
+      ...(o.outsideName ? { outsideName: o.outsideName } : {}),
+      project: h.vfs.project.disk.asRead(),
+      buffers: [...h.projectChanges(), ...c.unappliedChanges],
+      generation: h.vfs.generation,
+      preview: h.preview,
+      preamble: c.preamblePoint,
+      system: this.#derivedSystem,
+    };
   }
 
   receive(m: ClientMessage): void {
@@ -419,6 +521,7 @@ export class Session implements SessionHost {
         if (this.conductor) {
           this.#lines?.apply(m.changes);
           this.conductor.filesChanged(m.changes);
+          if (this.#derived.size > 0) this.#tellDerived({ kind: 'files', changes: m.changes });
         } else this.#early.push(m);
         break;
       case 'disk':
@@ -919,6 +1022,14 @@ export class Session implements SessionHost {
         : null;
     this.#figureWork?.dispose();
     this.#figureWork = figures;
+    // The picture sessions' requests (picture/): as the session's own, with the built-in conversions.
+    this.#derivedSystem =
+      level !== 'off' && dist?.shellEscape
+        ? (vfs) => {
+            const r = dist.shellEscape!(vfs, level, progname, { diagnostic: () => undefined, needsGrant: () => undefined, eps: eps?.converter ?? null });
+            return (command) => r.system(command);
+          }
+        : null;
     // The export's figure requests (export.ts) and the built-in conversions (repstopdf, epstopdf,
     // extractbb), never a program installed on the computer; any other request of the export's is refused.
     this.#exportFigures = figures
@@ -1249,6 +1360,7 @@ export class Session implements SessionHost {
       }
     }
     c.outsideChanged(changed);
+    if (this.#derived.size > 0) this.#tellDerived({ kind: 'outside', paths: changed });
     this.#actor?.kick();
     return changed.length;
   }
@@ -1872,6 +1984,8 @@ export class Session implements SessionHost {
     this.#saver?.dispose();
     this.#saver = null;
     this.#disposed = true;
+    this.#tellDerived({ kind: 'closed' });
+    this.#derived.clear();
     live.delete(this);
     if (this.#diskTimer) clearTimeout(this.#diskTimer);
     this.#diskTimer = null;

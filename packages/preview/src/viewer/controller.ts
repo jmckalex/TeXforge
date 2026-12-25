@@ -20,7 +20,7 @@
  *    its last bitmap and gets a badge.
  *  - Bitmaps are kept in a byte-capped cache; those of pages on screen are pinned.
  */
-import type { FileId, Request, SessionMessage, View } from '@texforge/protocol';
+import type { FileId, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { TextLine, Tile } from '../raster/types.ts';
 import { PRIORITY, type FromWorker, type RenderRequest, type RenderTimings, type ToWorker } from '../worker/messages.ts';
 import { captureAnchor, restoreAnchor, type Anchor, type MapLine } from './anchor.ts';
@@ -33,7 +33,7 @@ import type { DocumentModel, HeldPage, ModelEvent } from './model.ts';
 import { DocumentModel as Model } from './model.ts';
 import { contains, covers, DEFAULT_PLAN, intersect, pixelRect, planPieces, sameTile, type PlanOptions } from './plan.ts';
 import type { RasterPool } from './pool.ts';
-import { recordAt } from './sync.ts';
+import { recordAt, recordUnder, syncCount, syncRecord } from './sync.ts';
 
 export const now = (): number => performance.timeOrigin + performance.now();
 
@@ -107,6 +107,8 @@ export interface ViewerOptions {
   follow?: boolean;
   /** The horizontal lock (`setHorizontalLock`). */
   horizontalLock?: boolean;
+  /** The margin round the pages, CSS px (layout.ts's DEFAULT_PADDING when absent): the picture window's room to draw beside its page. */
+  padding?: number;
   /** How long the viewer waits after a pinch or a resize before drawing at the new scale (ms). */
   settleMs?: number;
 }
@@ -178,6 +180,19 @@ const USER_SCROLL_QUIET_MS = 600;
  */
 const TYPING_QUIET_MS = 300;
 
+/** A place in the source with the version of its file a page was typeset from (`placeUnder`). */
+export interface SourceLine {
+  file: FileId;
+  line: number;
+  version: Version | undefined;
+}
+
+/** What a right click on a page is on (`placeUnder`): the line under the point, and the page's lines. */
+export interface SourcePoint {
+  at: SourceLine | null;
+  page: SourceLine[];
+}
+
 export class ViewerController {
   readonly model: DocumentModel = new Model();
   readonly metrics: Metric[] = [];
@@ -196,6 +211,7 @@ export class ViewerController {
   #layout: Layout;
   #zoomMode: ZoomMode;
   #spread: Spread;
+  #padding: number | undefined;
   #follow: boolean;
   #hlock: boolean;
   #nextJob = 1;
@@ -254,6 +270,7 @@ export class ViewerController {
     this.#spread = o.spread ?? 'single';
     this.#follow = o.follow ?? true;
     this.#hlock = o.horizontalLock ?? false;
+    this.#padding = o.padding;
     if (this.#hlock) this.#surface.lockHorizontal?.(true);
     this.#fixedCap = o.cacheBytes !== undefined;
     this.#cache = new ByteCache<number, Layer>(o.cacheBytes ?? this.#screenCap(), (_id, layer) => this.#evicted(layer));
@@ -578,6 +595,31 @@ export class ViewerController {
     this.#ownInverse.add(id);
     this.#send({ type: 'inverse', page: index, x, y, id });
     return id;
+  }
+
+  /**
+   * What a right click on a page is on in the source, from the sync records alone (the preview's
+   * context menu: Edit Picture): the line under the point (sync.ts `recordUnder`) and the page's
+   * source lines, those with the most records first (at most eight), each with the version of its
+   * file the page was typeset from. Null without the page's records.
+   */
+  placeUnder(index: number, displayX: number, displayY: number): SourcePoint | null {
+    const held = this.model.page(index);
+    if (!held?.sync) return null;
+    const [x, y] = displayToPage(held.geometry, displayX, displayY);
+    const r = recordUnder(held.sync, x, y);
+    const versions = held.page.versions;
+    const counts = new Map<string, { file: FileId; line: number; n: number }>();
+    for (let i = 0; i < syncCount(held.sync); i++) {
+      const s = syncRecord(held.sync, i);
+      if (s.line <= 0 || !s.file) continue;
+      const key = `${s.line}:${s.file}`;
+      const c = counts.get(key);
+      if (c) c.n++;
+      else counts.set(key, { file: s.file, line: s.line, n: 1 });
+    }
+    const page = [...counts.values()].sort((a, b) => b.n - a.n).slice(0, 8).map((c) => ({ file: c.file, line: c.line, version: versions[c.file] }));
+    return { at: r ? { file: r.file, line: r.line, version: versions[r.file] } : null, page };
   }
 
   /** The source line under a point, from the sync records alone (no round trip), or null. */
@@ -1234,9 +1276,9 @@ export class ViewerController {
         w = Math.max(w, p.geometry.width);
         h = Math.max(h, p.geometry.height);
       }
-      zoom = zoomFor(this.#zoomMode, vp, w > 0 ? { width: w, height: h } : { width: 595.28, height: 841.89 }, this.#spread);
+      zoom = zoomFor(this.#zoomMode, vp, w > 0 ? { width: w, height: h } : { width: 595.28, height: 841.89 }, this.#spread, undefined, this.#padding);
     }
-    return computeLayout({ count, size, zoom, dpr: this.#surface.dpr(), viewportWidth: vp.width, spread: this.#spread });
+    return computeLayout({ count, size, zoom, dpr: this.#surface.dpr(), viewportWidth: vp.width, spread: this.#spread, ...(this.#padding !== undefined ? { padding: this.#padding } : {}) });
   }
 
   /**

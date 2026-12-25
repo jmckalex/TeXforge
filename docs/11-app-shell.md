@@ -40,7 +40,11 @@ As built (M6, `packages/app`):
 - **The core enforces the grant.** Each connection may open a session only on
   the root main named in `connect`; an `open` naming any other folder is
   refused with a fatal diagnostic. A renderer therefore cannot point the core
-  at a folder the user did not open.
+  at a folder the user did not open. Likewise programs installed on the
+  computer: `connect` says whether main allows the project them (its grant,
+  `grant` when that changes, sent before the window hears of the change), and
+  an `open` asking for `nativePrograms` without it is opened without them. A
+  window may ask for slots 0 to `CORE_SLOTS` − 1 (16; it keeps four).
 - **The seam.** The core hosts one session per connection behind
   `SessionHost` (`packages/protocol/src/host.ts`): `receive(ClientMessage)`,
   `dispose()`, an optional `memory()` (below), and an `emit` callback given
@@ -236,7 +240,7 @@ to do more than typeset.
   editor's included. An answer that names another extension than the one asked
   for installs nothing. Headless the seam `texforgeMarketplaceSeam` answers, or
   it is offline. The window's page asks main and never touches the network.
-  *As built, the AI side bar* (docs/24): requests to the model server set in
+  *As built, the AI side bar* (docs/27): requests to the model server set in
   Settings, only when the user sends a message, opens the side bar's model menu
   or presses Check there, from an in-memory session of its own (`texforge-ai`:
   no cookies, no cache) whose `webRequest` lock lets through the origins of the
@@ -661,7 +665,7 @@ As built (M6):
   default 230). Its right edge is dragged to change it (the arrow keys move
   it by 10 when the edge has the focus; a double click gives back 230); a
   side bar never takes more than half the window (§5, *Panels*).
-- **The AI side bar** (docs/24): `ui.aiBar` (on or not) and
+- **The AI side bar** (docs/27): `ui.aiBar` (on or not) and
   `ui.aiBarWidth` (the right side bar's width, 240–700, default 340; its left
   edge is dragged as the left one's right edge).
   `ai` holds who answers (`backend`: `openai` or `claude-code`), the server
@@ -926,12 +930,12 @@ As built (app beta), what the shell joins up:
   internal links through the session's `Destinations` and asks main before
   an external one. A page drawn from out-of-date input is marked as such.
 - **Menus** with each platform's shortcuts: Open Folder / File / Recent,
-  Save, Save All, Export PDF… (progress, result, *Show in Finder*), Typeset
+  Save, Save As… (§5k), Save All, Export PDF… (progress, result, *Show in Finder*), Typeset
   from Scratch, Follow Cursor, zoom, Find in each pane, Show in Preview
   (forward search), Rewrap Paragraph, the project's wrap mode, light / dark /
   system appearance (`ui.theme`, applied through the root's `data-theme` and
   `nativeTheme`) or a colour theme, About.
-- **The AI side bar** (docs/24): View → AI Side Bar (⌃⇧⌘I; Ctrl+Alt+Shift+I
+- **The AI side bar** (docs/27): View → AI Side Bar (⌃⇧⌘I; Ctrl+Alt+Shift+I
   elsewhere), a check item, off without a project. A panel of the side bars
   (*Panels*), on the right at first and made at its first showing, in which
   the user asks about the document and a model edits it; showing it puts the
@@ -944,7 +948,11 @@ Night.
 - A theme is a set of values for the stylesheets' custom properties, which
   every colour in the windows and the editor reads
   (`shared/color-theme.ts`: the conversion from VS Code's `colors` and
-  `tokenColors`, and `colorThemeCss`).
+  `tokenColors`, and `colorThemeCss`). An assistant's edit is highlighted as a
+  search match, and a suggestion is drawn in the colours of the compare editor
+  (`--ed-suggest-del`, `--ed-suggest-ins`). The switched-off table and picture
+  editors (`shared/features.ts`) have no theme colours yet: the themes' test
+  (`color-theme.test.ts`) reads their files once one is switched on.
 - **The installed themes** are one JSON file each in `themes/` beside
   `settings.json` (`main/themes/store.ts`). Their IDs are
   `<publisher>.<extension>/<label as a slug>`, or `file/<label as a slug>` for
@@ -1786,7 +1794,12 @@ context-isolated, `docs.html` from `texforge://app` under the app's CSP, its
 own preload (`window.docs`: state, lookup, names, load, ctan, link), no
 session. A PDF is shown by the preview's viewer (`@texforge/preview/pane`,
 MuPDF in its raster workers, no scripts): main reads the file and its page
-boxes (core's `pdfPages`, without digests) and the page gives the viewer one
+boxes (core's `pdfPages`, without digests, in a worker thread of main,
+`docs-worker.ts`: pgfmanual's 1,300 pages take about 0.4 s, which on main's
+own thread held up every window; the worker has a heap of at most 1 GB and
+each file 30 s, past which it is stopped, the file is said not to be
+readable, and a new worker reads the next; only a worker that cannot start
+at all sends the reading back to main's thread) and the page gives the viewer one
 `pdf-file` page per page, all sharing one bytes object, which the workers
 receive once (`file`/`forget-file`, docs/08). Find, zoom and the page box
 are the viewer's; the View menu's zoom and find reach the window when it is in
@@ -1844,7 +1857,9 @@ while it is shown, and `tabs()`, `buffers()`, `places()`, the session's
 completion's index, spelling, ChkTeX, Find in Project, the file list, Rename,
 change marks and the choice of the document never see it. Insert, cite and
 rewrap do nothing there. File → Save is disabled while one is in front (the
-window tells main, `tex-files:shown`). It closes as any tab (close button,
+window tells main, `tex-files:shown`); File → Save As… makes an editable copy
+(the panel starts in the project's folder; the copy's tab replaces the
+read-only one, or the copy opens in its own window outside the project). It closes as any tab (close button,
 middle click, Delete, ⌘W; read-only tabs count as tabs for ⌘W's last-tab
 rule). It is not restored when the project is opened again: it is a
 reference, not part of the project, and reopening reads nothing of the TeX
@@ -1871,6 +1886,192 @@ TEXMFSYSCONFIG, the user's TEXMFVAR/TEXMFCONFIG, TeXforge's per-user tree,
 nor anything else in the home folder. Nothing is written. Tests use a made-up
 tree as TEXMFHOME (kpathsea's own variable; nothing for the packaged app to
 remove).
+
+### 5i. Picture windows (the TikZ editor, stages 3 to 5)
+
+The window of docs/22 §3 (2026-12-22): one `tikzpicture` of the paper,
+typeset by a picture session (core `picture/`, docs/22 §3.3), beside its
+source. `shared/picture-api.ts` (channels, the requests' checks, the keys),
+`main/picture-window.ts` (`PictureWindows`), `preload/picture-preload.ts`,
+`src/picture/` (the page: `main.ts`, the pure `model.ts`, `hands.ts` and `draw.ts`,
+`style-panel.ts` and `dom.ts`, `picture.css`),
+`renderer/picture-links.ts` (the project window's side),
+`editor/src/picture-link.ts` (the link in the main editor).
+
+**Opening.** Edit → Edit Picture (`edit.picture`, run in the window, ⌥⌘O)
+asks the editor for the picture at the cursor (`pictureAtCursor`: the
+`tikzpicture` around it by `packages/tikz` `pictureAt`; inline `\tikz`,
+library environments, pictures in a definition and unclosed ones refused in
+words), links its range in the buffer (a `StateField`, mapped through every
+change, an insertion at either end outside, tinted) and sends main
+`picture:open` with the link's number, the file, the shown document's slot,
+the buffer's version and the picture's byte range, its text, line and
+`\label`. Main brings forward the window of that link if there is one,
+else makes one.
+
+**The window.** Sandboxed, context-isolated, `picture.html` from
+`texforge://app` under the app's CSP, its own preload (`window.picture`:
+state, ready, apply, pending, close, onApplyAndClose, onKey); not a child
+window, bounds remembered for the run and cascaded, closed (destroyed, not
+asked) with its project window. When the page is ready main asks the core
+host for a picture session (`connectPicture`) and hands the page its port
+(the `core-port` message, as the project window's). The canvas is the
+preview's viewer (`@texforge/preview/pane`, its toolbar hidden, one raster
+worker) fed the session's `page`, `resources` and `invalidated`; the page
+answers only the viewer's `resource` requests. The outlines are an SVG
+in the viewer's page element, in page points (`model.ts canvasTransform`).
+The source pane is CodeMirror in a shadow root (adopted style sheets, the
+CSP allows no `<style>`). The application menu stays the project windows':
+main takes ⌘S (Apply), ⌘Return (Apply and Close), ⌘W (Close), ⌘=/⌘−/⌘0,
+and ⌘Z/⇧⌘Z (the source pane's Undo and Redo, wherever the focus is) in
+`before-input-event`, before the menu (`pictureKey`); the Edit menu's other
+roles (Copy, …) act on the page as on any.
+
+**Hands (stage 4, docs/22 §8 "Stage 4, as built").** All in the page; no
+new channel. Handles, drags, nudges and the Inspector edit the source
+pane's text through `packages/tikz`'s edit functions, one CodeMirror
+transaction each; the canvas follows through the ordinary candidates,
+sent one at a time while dragging (the newest next). Apply is unchanged:
+whatever was dragged is in the text it sends.
+
+**Drawing (stage 5, docs/22 §8 "Stage 5, as built").** Also in the page:
+the tools (`draw.ts`: the statements, snapping, edges to nodes, align and
+distribute), the style panel (`style-panel.ts` over `packages/tikz`
+`style.ts`), Arrange (`packages/tikz` `arrange.ts`), a node's text in
+place. Main takes ⌘D, ⌘G, ⇧⌘G, ⌘], ⌘[, ⇧⌘] and ⇧⌘[ for the window too
+(`pictureKey`; ⌘] and ⌘[ indent in the source pane when it has the focus).
+
+**A new picture.** Insert → Picture… (`insert.picture`) adds
+`\usepackage{tikz}` to the main file's preamble if no package that loads
+TikZ is there (`usepackageChange`), and asks the editor for an empty link
+at the cursor (`newPictureAtCursor`: refused in a picture or the preamble);
+`picture:open` carries an empty range and empty text (`checkOpenRequest`
+allows `from === to` only so), and the window's state has `fresh`. The
+page starts from `\begin{tikzpicture}\n\end{tikzpicture}` and draws on a
+surface of its own until TeX draws something. Its Apply carries `wrap
+{figure, caption, label}` (main checks it: `checkApplyExtra`), and the
+editor puts the text on lines of its own at the place, in a `figure` when
+asked (`newPictureBlock`). The core's link is empty too (`mapPoint`): the
+insertion at its place fills it, and the link becomes the
+`tikzpicture` inside (`pictureIn`).
+
+**Libraries.** The page sends with Apply the TikZ libraries the text needs
+that its base did not (`librariesNeeded`, of the fixed list
+`TIKZ_LIBRARIES`; checked by `checkLibraries`). The project window adds the
+missing ones to the main file's preamble (`usetikzlibraryChange`): in the
+same transaction as the picture when the picture is in the main file,
+else as an outside edit of its own in the main file, opened first if it is
+not. The picture session loads those the candidate needs and the main
+file's preamble lacks in the job's first line, at `\begin{document}`
+(`librariesLine`; a `\usetikzlibrary` in the body would fail in vertical
+mode); the job then differs from its start, so it does not open from the
+paper's checkpoint until Apply has added them.
+
+**Save as Figure File…** The page sends a name, its text, base and
+libraries (`picture-window:figure`); main checks the name
+(`checkFigureName`: one path component, no `..`) and relays
+`picture-figure`; the project window writes `figures/<name>.tex` through
+`api.fs.write` with no expected version (the project write path: inside
+the project, a file that exists refused, folders made), then applies
+`\input{figures/<name>}` in the picture's place as an ordinary Apply.
+Main closes the window when it succeeds.
+
+**Apply.** The page sends its text and its base (`picture-window:apply`);
+main checks both (strings, 1 MiB at most) and sends the parent window
+`picture-apply {nonce, link, base, text}`; the editor makes one transaction
+(`pictureApplySpec`: the link's range must hold the base, else it is
+refused in words; history isolated, user event `input.picture`, which hard
+wrap leaves alone) through its own edit path, so the session gets it as
+any typing; the window answers `picture:applied(nonce, result)`, which main
+takes only from the window the nonce went to (10 s, else "did not answer").
+Closing the picture window tells the parent (`picture-closed`), which drops
+the link.
+
+**Sessions.** The core gets `connect-picture {id, parent, file}`: a
+`Connection` that takes only `picture-open`, `picture-text`, `picture-view`
+and `resource`, refuses a `picture-open` of any file but `file`, and makes a
+`PictureSession` from the parent connection's TeX session once it has one
+(`session-factory.ts pictureFactory`; a parent that is a graphics session
+fails in words). The core host keys it `picture:n`, connects it after its
+parent's, again when the parent's slot reconnects or the core restarts, and
+drops it with its window, or with the project window. A picture session
+counts in the memory budget as shown (it is never let go while its window is
+open).
+
+### 5j. An AI assistant in the window (MCP stage B)
+
+Design and security: docs/23 §8. Main: `main/assistant/server.ts`
+(`AssistantServer`: the socket, or on Windows a named pipe of a fresh
+random name, while `assistant.mcp` and `assistant.connect` are on
+(`assistantConnects`; `assistant.mcp` off turns the MCP server off too,
+docs/23 §3a); the handshake, the project
+message, the project's question, checking requests; Disconnect forgetting
+the answer), `auth.ts` (the mutual HMAC-SHA256 challenge-response on a key
+only the user's account can read, fixed lengths, the failure limit),
+`grants.ts` (the answers, `assistant-grants.json`), `socket.ts` (the
+endpoint file `<dataDir>/assistant/endpoint.json` with the endpoint and
+the key, written atomically and read with the same checks by the MCP
+server; the folder's and socket's modes on macOS and Linux, the user's
+profile on Windows; a stale socket or file). The window: `renderer/assistant-link.ts`. Editor:
+`outside-edit.ts` (`outsideEditSpec`, the flash and the suggestion; the
+picture window's Apply goes through it too), `assistant-edit.ts` (resolving
+replacements, refusing stale ones), and the pane's `outsideState`,
+`applyOutside`, `suggest`, `offsetOfLine`.
+
+IPC (all checked in main against the sender's window):
+
+- `assistant-request` (main → window): a checked op
+  (`shared/assistant-api.ts` `LiveOp`) with `nonce` and `review`;
+- `assistant:answer(nonce, {ok, result|error})` (window → main): taken only
+  from the window the nonce went to; main times out at the request's wait
+  plus 15 s;
+- `assistant-state {clients}` (main → window): who is connected, for the
+  indicator (sent again when the page reloads);
+- `assistant:disconnect` (window → main): the indicator's Disconnect; every
+  connection to that window gets `bye`, and the project's answer is
+  forgotten (asked again next time).
+
+Project Settings has the project's answer as a note in *Programs and
+Files* with the action `forget-assistant` (`PROJECT_ACTIONS`); Settings has
+the *AI Assistant* section with the note `assistant-status`.
+
+### 5k. Save As…
+
+File → Save As… (⇧⌘S, Ctrl+Shift+S elsewhere; a menu command `save-as`,
+which scripts may not run) writes the tab on screen to a file the user names
+in main's own save panel (`main/save-as.ts`, `WindowManager.saveAs`, IPC
+`fs:save-as`). The window sends the text, its format, which file the tab has
+and its open tabs; none of it is a path that is written: the file only says
+where the panel starts (beside it, with its name; a read-only tab's copy in
+the project's folder) and the tabs only refuse. The panel asks before
+replacing a file. The write is atomic, as Save's, through a link to the file
+it names; the tab's own file is left as it is on disk, so unsaved changes go
+to the new file only (autosave waits meanwhile).
+
+- **In the project:** the tab follows the new file as after a rename (`pane.rename`:
+  text, undo history, place, a picture window's link) and is marked saved;
+  the session gets the old file back as it is on disk (an `\input` of it
+  still reads it: Save As never rewrites sources). If the tab's file was the
+  document typeset (or the graphics file drawn), the new one is chosen first
+  (`#chooseDocument`, `#showGraphics`), so it is typeset from its own session
+  under its own job name, and main remembers it (`project.showDocument`). The
+  old document's session is kept as any other's.
+- **Outside the project:** main opens the new file as File → Open File… does
+  (`openFile`: the window whose project holds it, else its folder's project in
+  a new window); the original window keeps its tab on the old file, its
+  unsaved changes taken back with one undoable reload, so that no autosave
+  writes them into the old file.
+- **A read-only tab** of the TeX installation (§5h): the copy's tab, editable,
+  replaces it; the session is told of the new file (a package in the project
+  comes before the installation's). The installation's own file is refused.
+- **Refused, nothing written:** a name open in another tab of the window
+  (close it first: the safer choice, since the tab following the new name
+  would replace that buffer); a folder; a broken link; a link out of a
+  project whose links are confined (`outsideFiles = "ask"`). A file open in
+  another window is not refused: that window's watcher reloads a clean tab
+  and asks about unsaved changes, as for any program's change. The tab's own
+  file chosen is a plain Save.
+- **Open Recent:** the new file's project goes to the top.
 
 ## 6. Licences
 
@@ -1957,6 +2158,16 @@ As built (packaging, stages 1 and 2; `handover/packaging.md`):
 - **Fuses** (release build): RunAsNode, `NODE_OPTIONS`, the inspect
   arguments and file:// extra privileges off; asar integrity and
   app-from-asar-only on. `check.ts` reads them back.
+- **`TEXFORGE_MCP=1`** (docs/23 §1) starts the app as its MCP server, for
+  whatever process sets it. A process of the user's own account can thus use
+  the server's tools: read a project's files, typeset them (reading what a
+  document may read, per `outsideFiles`) and get the pages. That adds no
+  reading power the account lacks, except where macOS's privacy controls
+  (Documents, Desktop, removable volumes) have granted TeXforge folders that
+  the other process has not been granted: through TeXforge it reaches those
+  without a prompt. It cannot run code by it: the fuses above stay as they are,
+  `release-guard.ts` refuses debugging and an unsandboxed start before MCP mode
+  begins, and the server's tools write nothing and start no installed program.
 - **No auto-update** yet, so no update feed, no `latest-mac.yml`, no
   blockmap. The app only checks for a newer release and opens its page
   (§3, Network). Installing updates itself would need, with Electron's

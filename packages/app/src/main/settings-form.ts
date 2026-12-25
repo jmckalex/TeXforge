@@ -34,6 +34,7 @@ const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: 'bib.', id: 'bib', title: 'Bibliography Files' },
   { prefix: 'lint.', id: 'lint', title: 'Lint (ChkTeX)' },
   { prefix: 'savedTypesetting.', id: 'saved', title: 'Saved Typesetting' },
+  { prefix: 'assistant.', id: 'assistant', title: 'AI Assistant' },
   { prefix: '', id: 'general', title: 'General' },
 ];
 
@@ -158,6 +159,8 @@ export interface FormFacts {
   savedBytes?: number | null;
   /** The name of the colour theme in use (main/themes/), if one is. */
   themeInUse?: string | null;
+  /** The connection to an AI assistant now, in words (main/assistant/server.ts). */
+  assistant?: string;
 }
 
 /** `1.4 GB`, `230 MB`, for the window. */
@@ -189,6 +192,22 @@ export function settingsForm(s: Readonly<UserSettings>, facts: FormFacts = {}): 
         text: b === undefined || b === null ? 'TeXforge’s data folder.' : `${sizeWords(b)}, in TeXforge’s data folder.`,
         help: helpPieces('Clear removes every document’s saved typesetting; each is typeset from the beginning when it next opens. Documents open now are saved again when they change.'),
         action: { id: 'clear-saved-typesetting', label: 'Clear' },
+      },
+    ];
+  }
+  // AI Assistant: whether the window is listening now, and how an assistant connects; with MCP
+  // support off, the window's settings say that they do nothing until it is on again
+  const assistant = sections.find((x) => x.id === 'assistant');
+  if (assistant && !s.assistant.mcp) {
+    for (const f of assistant.fields) if (f.id !== 'assistant.mcp') f.notice = 'This does nothing while MCP support is off.';
+  }
+  if (assistant && assistant.fields.length > 0 && facts.assistant !== undefined) {
+    assistant.notes = [
+      {
+        id: 'assistant-status',
+        label: 'Connection',
+        text: facts.assistant,
+        help: helpPieces('The assistant connects through TeXforge’s MCP server, set up as [Setting it up](#ai-assistant-setup) says, while TeXforge has the project open. Each project asks you once; Disconnect in the window, or [[Project → Project Settings…]], withdraws the answer.'),
       },
     ];
   }

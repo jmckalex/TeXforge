@@ -1,0 +1,24 @@
+table 1, tabular, line 8: 3 rows × 2 columns, 6 cells: 6 editable
+  rules: Xhline
+  manner: a row per line, sep " & "
+       9 editable \thead{Name} & \thead{Two\\lines} \\
+      11 editable first & \makecell{a\\b} \\
+      12 editable second & \shortstack{c\\d} \\
+table 2, tabular, line 16: 3 rows × 4 columns, 12 cells: 12 editable
+  rules: hline
+  manner: a row per line, sep " & ", hline
+      17 editable & \rotatebox{90}{Monday} & \rotatebox{90}{Tuesday} & \rotate
+      19 editable Hall & x & & x \\
+      20 editable Lab & & x & \\
+table 3, tabular, line 24: 2 rows × 3 columns, 6 cells: 6 editable
+  rules: hline 3
+  manner: a row per line, sep " & ", hline
+      26 editable \diagbox{From}{To} & North & South \\
+      28 editable East & 3 & 5 \\
+table 4, tabular, line 33: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      34 editable Outer & \begin{tabular}{@{}c@{}}inner\\table\end{tabular} \\
+      35 editable Next & plain \\
+
+4 tables (0 as blocks); 10 rows, 28 cells: 28 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 4, Xhline

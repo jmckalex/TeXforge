@@ -156,6 +156,28 @@ describe('live document', () => {
   });
 });
 
+describe('live document: the page tree', () => {
+  it('moves its catalog when the page tree takes that number (a picture page whose font took the old tree number)', () => {
+    const shared = new Map(textDoc.resources.objects.map((o) => [o.num, o]));
+    const store = new ResourceStore();
+    store.add(0, textDoc.resources.objects);
+    const feeder = new LiveFeeder();
+    const p0 = textDoc.pages[2]!;
+    // The catalog is one above the highest number in the first page's PDF; the next page names
+    // its parent (the /Pages the feeder writes) with exactly that number, as the picture session's
+    // pages do when the engine's next object (a font) takes the old parent's number.
+    const maxNum = Math.max(p0.output.parent, ...p0.output.own.map((o) => o.num), ...p0.output.needs);
+    const p1: BundlePage = { ...p0, output: { ...p0.output, parent: maxNum + 1, own: p0.output.own.map((o) => (o.num === p0.output.page ? { num: o.num, bytes: latin1(text(o.bytes).replace(/\/Parent\s+\d+\s+0\s+R/, `/Parent ${maxNum + 1} 0 R`)) } : o)) } };
+    const r = new MupdfRasteriser({ strategy: 'live', feeder });
+    r.setResources(0, textDoc.resources.objects);
+    r.setPage(2, p0);
+    expect(samePixels(liveRender(r, 2), freshRender(p0, (n) => shared.get(n)))).toBe(true);
+    r.setPage(2, p1);
+    expect(samePixels(liveRender(r, 2), freshRender(p1, (n) => shared.get(n)))).toBe(true);
+    r.dispose();
+  });
+});
+
 describe('ResourceStore', () => {
   it('resolves the newest version not later than the epoch, and prunes', () => {
     const s = new ResourceStore();

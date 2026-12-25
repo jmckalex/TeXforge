@@ -1,0 +1,19 @@
+table 1, tabular, line 10: 2 rows × 3 columns, 6 cells: 6 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      12 editable Room & \rotatebox{90}{Morning} & \rothead{Thursday} \\
+      14 editable Hall & x & \\
+table 2, tabular, line 19: 2 rows × 3 columns, 6 cells: 6 editable
+  rules: hline 3
+  manner: a row per line, sep " & ", hline
+      21 editable \diaghead{Fromwhere}{From}{To} & Inland & Coast \\
+      23 editable North & 3 & 5 \\
+table 3, tabular, line 28: 3 rows × 3 columns, 9 cells: 9 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      30 editable \bfseries Name & \bfseries Kind & {\bfseries Mass} \\
+      32 editable \textsc{alder} & tree & 12.5 \\
+      33 editable \textsc{birch} & tree & 9.25 \\
+
+3 tables (0 as blocks); 7 rows, 21 cells: 21 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: hline 3, bottomrule 2, midrule 2, toprule 2

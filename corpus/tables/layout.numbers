@@ -1,0 +1,38 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 8: 1 header row
+  column 2 r: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+  column 3 r: 3 numbers, numeric yes, table-format 2.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{2.0}, rows 1 wrapped, 3 changes
+table 2, tabular, line 16: 0 header rows
+table 3, tabular, line 22: 0 header rows
+table 4, tabular, line 28: 1 header row
+  column 2 l: 1 number, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.0}, rows 1 wrapped, 3 changes
+  column 3 l: 1 number, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=1.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{1.0}, rows 1 wrapped, 3 changes
+table 5, tabular, line 34: 0 header rows
+  column 2 l: 1 number, numeric no, table-format 2.0{\%}
+    manner: 0 decimals, percent \%
+    S braces rows 2
+    D would set wrongly: row 2 (text outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.0{\%}], rows 2 wrapped, 3 changes
+    to D: D{.}{.}{2.2}, rows 2 wrapped, 3 changes
+table 6, tabular, line 40: 0 header rows
+table 7, tabular, line 46: 0 header rows

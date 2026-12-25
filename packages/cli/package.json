@@ -10,6 +10,8 @@
   "dependencies": {
     "@texforge/protocol": "*",
     "@texforge/core": "*",
+    "@texforge/tables": "*",
+    "@texforge/tikz": "*",
     "@texforge/app": "*"
   },
   "bin": {

@@ -1,0 +1,40 @@
+table 1, tabular, line 10: 4 rows × 3 columns, 12 cells: 12 editable
+  spans: multicolumn 3; rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      12 editable \multicolumn{1}{l}{Item} & \multicolumn{1}{c}{Weight} & \mul
+      14 editable Flour & 1.50 & 2.35 \\
+      15 editable Sugar & 12.25 & 0.99 \\
+      16 editable Salt & 0.75 & -1.20 \\
+table 2, tabular, line 21: 5 rows × 2 columns, 10 cells: 10 editable
+  spans: multicolumn 2; rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      23 editable Constant & \multicolumn{1}{c}{Value} \\
+      25 editable first & 3.14159 \\
+      26 editable second & 271.8 \\
+      27 editable third & -0.5772 \\
+      28 editable fourth & \multicolumn{1}{c}{---} \\
+table 3, tabular, line 33: 5 rows × 2 columns, 10 cells: 10 editable
+  spans: multicolumn 1; rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      35 editable Run & \multicolumn{1}{c}{Time (s)} \\
+      37 editable 1 & 12.50 \\
+      38 editable 2 & 101.25 \\
+      39 editable 3 & 7.05 \\
+      41 editable Mean & 40.27 \\
+table 4, tabular, line 46: 4 rows × 3 columns, 12 cells: 12 editable
+  spans: multicolumn 2; rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      48 editable Model & \multicolumn{1}{c}{Estimate} & \multicolumn{1}{c}{Er
+      50 editable Linear & 12.345 & 0.12 \\
+      51 editable Quadratic & -3.210 & 0.45 \\
+      52 editable Cubic & 0.875 & 1.05 \\
+table 5, tabular, line 57: 4 rows × 2 columns, 8 cells: 8 editable
+  spans: multicolumn 1; rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      59 editable Ort & \multicolumn{1}{c}{Niederschlag} \\
+      61 editable Bern & 1012,40 \\
+      62 editable Basel & 842,75 \\
+      63 editable Chur & 849,05 \\
+
+5 tables (0 as blocks); 22 rows, 52 cells: 52 editable, 0 shown (0 rows); multicolumn 9, multirow 0
+rules: midrule 6, bottomrule 5, toprule 5

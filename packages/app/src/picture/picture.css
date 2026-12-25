@@ -1,0 +1,1282 @@
+/* A picture window (docs/22 §3; the look of docs/mockups/tikz-editor.html). */
+
+:root {
+  color-scheme: light;
+  --bg: #f5f5f4;
+  --bg-pane: #fff;
+  --bg-side: #ececea;
+  --fg: #1c1c1e;
+  --muted: #6b6b70;
+  --line: #d4d4d1;
+  --accent: #2f6fde;
+  --accent-soft: rgba(47, 111, 222, 0.14);
+  --error: #c62828;
+  --warning: #b26a00;
+  --stale: #c98a00;
+  --canvas: #e4e4e1;
+  --sel-line: #e6eefc;
+  --on-accent: #fff;
+  --ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #1e1f22;
+    --bg-pane: #26272b;
+    --bg-side: #1b1c1f;
+    --fg: #e6e6e6;
+    --muted: #9a9aa0;
+    --line: #3a3b40;
+    --accent: #6ea0ff;
+    --accent-soft: rgba(110, 160, 255, 0.18);
+    --error: #ff6b6b;
+    --warning: #e0a030;
+    --stale: #e0a030;
+    --canvas: #18191b;
+    --sel-line: #2a3550;
+    --on-accent: #0f1524;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font: 13px/1.4 var(--ui);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-user-select: none;
+  user-select: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+}
+code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+.tp-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  background: var(--bg-side);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.tp-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-title span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.tp-chip {
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--bg-pane);
+}
+.tp-chip.pending {
+  color: var(--warning);
+  border-color: currentColor;
+}
+.tp-grow {
+  flex: 1;
+}
+.tp-btn {
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-pane);
+}
+.tp-btn:disabled {
+  opacity: 0.45;
+}
+.tp-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tp-kbd {
+  margin-left: 6px;
+  opacity: 0.7;
+  font-size: 11px;
+}
+
+.tp-notice {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--bg-side);
+  border-left: 4px solid var(--accent);
+  border-bottom: 1px solid var(--line);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.tp-notice[hidden] {
+  display: none;
+}
+.tp-notice.warning {
+  border-left-color: var(--warning);
+}
+.tp-notice.error {
+  border-left-color: var(--error);
+}
+.tp-notice .tp-btn {
+  flex: none;
+  padding: 1px 10px;
+  border-radius: 4px;
+}
+
+.tp-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* tools, canvas and source, the side panel's divider (a track of no width), the side panel */
+  grid-template-columns: auto minmax(0, 1fr) 0 var(--tp-side-w, 280px);
+}
+/* the dividers (dividers.ts): a hit area over the border between two panes, the accent while
+   pointed at, dragged or focused; the border itself stays the pane's */
+.tp-split {
+  position: relative;
+  z-index: 20;
+  flex: none;
+  outline: none;
+  touch-action: none;
+}
+.tp-split.v {
+  width: 7px;
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+.tp-split.h {
+  height: 7px;
+  margin: -3px 0;
+  cursor: row-resize;
+}
+.tp-split::after {
+  content: '';
+  position: absolute;
+  background: transparent;
+  transition: background 0.12s;
+}
+.tp-split.v::after {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+}
+.tp-split.h::after {
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 3px;
+}
+.tp-split:hover::after,
+.tp-split:focus-visible::after,
+.tp-split.dragging::after {
+  background: var(--accent);
+}
+/* nothing under the Inspector's divider while the Inspector is folded away */
+.tp-side:has(.tp-inspector.folded) .tp-split-inspector {
+  display: none;
+}
+.tp-resizing-cols,
+.tp-resizing-cols * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+.tp-resizing-rows,
+.tp-resizing-rows * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+/* the tool palette (stage 5) */
+.tp-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 4px;
+  border-right: 1px solid var(--line);
+  background: var(--bg-side);
+}
+.tp-tool {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tp-tool:hover {
+  border-color: var(--line);
+}
+.tp-tool.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.tp-tool .tp-ico,
+.tp-ibtn .tp-ico {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  stroke: currentColor;
+}
+.tp-canvas.drawing {
+  cursor: crosshair;
+}
+.tp-canvas.free .tfv-root {
+  visibility: hidden;
+}
+.tp-nodefield {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -50%);
+  min-width: 90px;
+  padding: 2px 6px;
+  font: 13px var(--ui);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg-pane);
+  color: var(--fg);
+}
+/* a new picture's figure (Insert → Picture…) */
+.tp-fresh {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-side);
+}
+.tp-fresh[hidden] {
+  display: none;
+}
+.tp-fresh .note {
+  color: var(--muted);
+}
+.tp-text {
+  font: 12px var(--ui);
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  min-width: 0;
+  width: 220px;
+}
+.tp-text.short {
+  width: 110px;
+}
+.tp-centre {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.tp-canvasbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 30px;
+  padding: 2px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tp-hint {
+  /* the whole hint, never cut: beside the controls when there is room for the longest (about 160
+     characters) on two lines, else on a line of its own above them; always two lines high, so that
+     the canvas does not move when a tool with a shorter hint is chosen */
+  flex: 1 1 42em;
+  min-width: 0;
+  min-height: 2.5em;
+  color: var(--muted);
+  white-space: normal;
+  line-height: 1.25;
+}
+.tp-barcontrols {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.tp-seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg-pane);
+}
+/* `display` above would show a hidden segment (the slide control outside a beamer frame) */
+.tp-seg[hidden] {
+  display: none;
+}
+.tp-seg button {
+  border: 0;
+  background: none;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+.tp-seg button + button,
+.tp-seg output + button,
+.tp-seg button + output {
+  border-left: 1px solid var(--line);
+}
+.tp-seg output {
+  padding: 1px 8px;
+  min-width: 52px;
+  text-align: center;
+}
+
+.tp-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--canvas);
+}
+.tp-canvas:focus {
+  outline: none;
+}
+.tp-canvas .tfv-root {
+  position: absolute;
+  inset: 0;
+}
+/* the viewer's own toolbar: the window has its zoom above */
+.tp-canvas .tfv-toolbar {
+  display: none;
+}
+/* the page's text and links take no pointer: the overlay above them has the items (the viewer may
+   add its text layer after the overlay, and a turned node's text is not turned there) */
+.tp-canvas .tfv-text,
+.tp-canvas .tfv-links {
+  pointer-events: none;
+}
+.tp-canvas .tp-overlay {
+  z-index: 2;
+}
+.tp-canvas .tfv-page[data-state='stale'] {
+  outline: 2px solid var(--stale);
+  outline-offset: 2px;
+}
+.tp-waiting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+.tp-waiting[hidden] {
+  display: none;
+}
+
+/* the drawn grid, under the items' outlines */
+.tp-overlay .grid line {
+  stroke: var(--muted);
+  stroke-opacity: 0.18;
+  stroke-width: 0.5px;
+  vector-effect: non-scaling-stroke;
+}
+.tp-overlay .grid line.major {
+  stroke-opacity: 0.32;
+}
+.tp-overlay .grid line.axis {
+  stroke: var(--accent);
+  stroke-opacity: 0.45;
+}
+/* an empty picture: the overlay covers the canvas, in pixels */
+.tp-overlay.free {
+  z-index: 1;
+}
+/* the overlay: in the viewer's page element, in page points */
+.tp-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.tp-overlay .hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 10px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.tp-overlay .hit.filled {
+  fill: transparent;
+  pointer-events: visible;
+}
+.tp-overlay .hit-box {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+  cursor: pointer;
+}
+.tp-overlay g.item:hover .hit {
+  stroke: var(--accent-soft);
+}
+.tp-overlay g.item:hover .hit-box {
+  fill: var(--accent-soft);
+}
+/* a pgfplots axis's frame: a click inside it is on the axis, the hover shows its edge, not a fill */
+.tp-overlay g.item:hover .hit-box.axis-frame {
+  fill: transparent;
+  stroke: var(--accent-soft);
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
+}
+.tp-overlay .sel {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.tp-overlay .sel-box {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.tp-overlay .sel.shown,
+.tp-overlay .sel-box.shown {
+  stroke: var(--muted);
+  stroke-dasharray: 4 3;
+}
+/* selected items that can be moved whole: drag them */
+.tp-overlay g.item.movable .hit,
+.tp-overlay g.item.movable .hit-box {
+  cursor: move;
+}
+/* handles (stage 4): points square, controls round, a placed node's distance a diamond; fixed hollow and dashed */
+.tp-overlay .h {
+  fill: var(--bg-pane);
+  stroke: var(--accent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  cursor: grab;
+}
+.tp-overlay .h.control {
+  fill: var(--accent);
+}
+.tp-overlay .h.distance {
+  fill: var(--accent-soft);
+  cursor: ew-resize;
+}
+.tp-overlay .h.fixed {
+  fill: none;
+  stroke: var(--muted);
+  stroke-dasharray: 2 2;
+  cursor: not-allowed;
+}
+/* a node's side handles: its text width (a bar on each side of its box) */
+.tp-overlay .h.width {
+  fill: var(--accent-soft);
+  cursor: ew-resize;
+}
+.tp-overlay .h.width.fixed {
+  fill: none;
+  cursor: not-allowed;
+}
+/* the text width written, over the box, while a side handle is dragged */
+.tp-overlay .tp-dim {
+  font: 11px var(--ui);
+  fill: var(--accent);
+  pointer-events: none;
+}
+/* rotation and scale handles (stage 6): outside the outline, hollow squares at its corners and a knob above it */
+.tp-overlay .h.xf {
+  fill: var(--bg-pane);
+  stroke-width: 1px;
+}
+.tp-overlay .h.xf.rotate {
+  fill: var(--accent-soft);
+  cursor: alias;
+}
+.tp-overlay .h.xf.nw,
+.tp-overlay .h.xf.se {
+  cursor: nwse-resize;
+}
+.tp-overlay .h.xf.ne,
+.tp-overlay .h.xf.sw {
+  cursor: nesw-resize;
+}
+/* smart guides while dragging or drawing: what the move lines up with */
+.tp-overlay .guide {
+  stroke: #d6338a;
+  stroke-width: 1px;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+/* a to-path's out and in (triangles) and its bend (round) */
+.tp-overlay .h.curve {
+  fill: var(--accent-soft);
+  cursor: crosshair;
+}
+.tp-overlay .h.curve.fixed {
+  fill: none;
+  cursor: not-allowed;
+}
+.tp-overlay .ctl {
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+/* while dragging: the item as it will be, before TeX has drawn it */
+.tp-overlay .prov,
+.tp-overlay .prov-box {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+.tp-overlay .drag .h {
+  pointer-events: none;
+  cursor: grabbing;
+}
+
+.tp-source {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  height: 40%;
+  min-height: 72px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-pane);
+}
+.tp-phead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.tp-phead b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.tp-editor {
+  flex: 1;
+  min-height: 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.tp-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-side);
+  border-left: 1px solid var(--line);
+}
+.tp-side h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tp-side h3 span {
+  margin-left: auto;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.tp-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+}
+.tp-tree li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.tp-tree li:hover {
+  background: var(--line);
+}
+.tp-tree li.sel {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tp-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-detail {
+  flex: 0 10 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+}
+.tp-tree li.sel .tp-detail {
+  color: inherit;
+  opacity: 0.8;
+}
+.tp-ico {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tp-ico .filled {
+  fill: currentColor;
+  fill-opacity: 0.35;
+}
+.tp-tree li[data-status='editable'] .tp-ico {
+  color: var(--accent);
+}
+.tp-tree li[data-status='shown'] .tp-ico,
+.tp-tree li[data-status='inert'] .tp-ico {
+  color: var(--muted);
+}
+.tp-tree li.sel .tp-ico {
+  color: inherit;
+}
+.tp-pill {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.tp-tree li.sel .tp-pill {
+  color: var(--on-accent);
+  border-color: currentColor;
+}
+.tp-tabs {
+  flex: none;
+  display: flex;
+  border-top: 1px solid var(--line);
+}
+.tp-tabs button {
+  flex: 1;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tp-tabs button.on {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+.tp-ahead {
+  margin: 8px 0 4px !important;
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.tp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tp-ibtn {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-pane);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tp-ibtn:disabled {
+  opacity: 0.4;
+}
+.tp-btn.small {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+.tp-field input[type='text'],
+.tp-field input[type='number'] {
+  font: 11.5px var(--mono);
+  width: 92px;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-pane);
+  color: var(--fg);
+}
+.tp-angle {
+  width: 52px !important;
+}
+.tp-check {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  font-size: 11.5px;
+}
+.tp-inspector {
+  flex: none;
+  min-height: 90px;
+  max-height: 58%;
+  overflow: auto;
+  padding: 8px 10px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.tp-inspector p {
+  margin: 0 0 6px;
+}
+.tp-inspector .why {
+  padding: 6px 8px;
+  border-left: 3px solid var(--muted);
+  background: var(--bg-pane);
+}
+.tp-inspector .note {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.tp-inspector .why.fixed {
+  font-size: 11.5px;
+  border-left-style: dashed;
+}
+.tp-ihead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.tp-ihead b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* the item's style: a label column, then the control */
+.tp-kv {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 5px 8px;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.tp-kv > label {
+  color: var(--muted);
+}
+.tp-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+  min-width: 0;
+}
+.tp-field select {
+  max-width: 100%;
+  font-size: 12px;
+}
+.tp-field input[type='range'] {
+  flex: 1;
+  min-width: 60px;
+}
+.tp-sw {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.tp-sw.none {
+  background: linear-gradient(to top right, transparent 45%, var(--error) 47%, var(--error) 53%, transparent 55%), var(--bg-pane);
+}
+.tp-sw.on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.tp-sw:disabled {
+  opacity: 0.4;
+}
+/* the document's own colours, before xcolor's; one TikZ cannot draw with is struck through */
+.tp-sw.own {
+  border-radius: 50%;
+}
+.tp-sw.cannot {
+  background-image: linear-gradient(to top right, transparent 45%, var(--muted) 47%, var(--muted) 53%, transparent 55%);
+}
+.tp-text.bad,
+.tp-cc-text.bad {
+  outline: 1px solid var(--error);
+}
+
+/* the colour chooser (colour-chooser.ts): a well with the colour and its name, and its popover */
+.tp-cc {
+  display: inline-flex;
+  min-width: 0;
+}
+.tp-cc[hidden] {
+  display: none;
+}
+.tp-cc-well {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  height: 22px;
+  padding: 0 8px 0 3px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  font: 11.5px var(--mono);
+}
+.tp-cc-well:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.tp-cc-well:disabled {
+  opacity: 0.5;
+}
+.tp-cc-well::after {
+  content: '';
+  flex: none;
+  width: 0;
+  height: 0;
+  border-top: 4px solid var(--muted);
+  border-right: 3.5px solid transparent;
+  border-left: 3.5px solid transparent;
+}
+.tp-cc-sw {
+  flex: none;
+  width: 22px;
+  height: 14px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.tp-cc-sw.none {
+  background: linear-gradient(to top right, transparent 45%, var(--error) 47%, var(--error) 53%, transparent 55%), var(--bg-pane);
+}
+/* a colour the window cannot show (a mix of the document's own): hatched */
+.tp-cc-sw.unknown {
+  background: repeating-linear-gradient(45deg, var(--line) 0 2px, transparent 2px 5px), var(--bg-pane);
+}
+.tp-cc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tp-cc-name.blank {
+  color: var(--muted);
+  font-family: var(--ui, system-ui, sans-serif);
+}
+.tp-cc-pop {
+  position: fixed;
+  inset: auto;
+  top: calc(anchor(bottom) + 4px);
+  left: anchor(left);
+  position-try-fallbacks: flip-block, flip-inline;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+  font-size: 12px;
+}
+.tp-cc-pop:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tp-cc-blank {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+.tp-cc-blank:hover,
+.tp-cc-blank:focus-visible {
+  background: var(--accent-soft);
+}
+.tp-cc-blank.on {
+  border-color: var(--accent);
+}
+.tp-cc-head {
+  color: var(--muted);
+  font-size: 11px;
+}
+.tp-cc-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 18px);
+  gap: 4px;
+}
+.tp-cc-grid .tp-sw {
+  width: 18px;
+  height: 18px;
+}
+.tp-cc-grid .tp-sw:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.tp-cc-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.tp-cc-text {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-pane);
+  color: var(--fg);
+  font: 11.5px var(--mono);
+}
+/* the system's colour panel opens from Other Colour…; its input is not shown */
+.tp-cc-pick {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* the Inspector's Styles: one row a style (its box, swatch, name and where it is defined) */
+.tp-styles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 8px;
+}
+.tp-style {
+  display: grid;
+  grid-template-columns: 18px 16px 1fr auto;
+  gap: 6px;
+  align-items: center;
+  min-height: 20px;
+}
+.tp-style.off {
+  color: var(--muted);
+}
+.tp-style .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tp-style .where {
+  color: var(--muted);
+  font-size: 11px;
+}
+.tp-style-sw {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 2px solid transparent;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+.tp-style-sw.empty {
+  border: 1px dashed var(--line);
+}
+.tp-style-edit {
+  font-size: 11px;
+  padding: 0 5px;
+}
+.tp-style-more {
+  margin: 2px 0 6px 24px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--accent);
+  background: var(--bg-pane);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tp-style-more .tp-row {
+  flex-wrap: wrap;
+}
+.tp-make {
+  margin: 0 0 10px;
+  padding: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tp-make .tp-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.tp-make .problem {
+  color: var(--error);
+  font-size: 11.5px;
+}
+.tp-cur {
+  font-size: 11px;
+  color: var(--muted);
+}
+/* snapping, in the canvas bar */
+.tp-snap {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.tp-snap label {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.tp-snap select {
+  font-size: 12px;
+}
+
+.tp-status {
+  flex: none;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 2px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tp-status .err {
+  color: var(--error);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-status .pending {
+  color: var(--warning);
+}
+
+/* the Inspector's sections (stage 6, 8a): each folds */
+.tp-section {
+  margin: 2px 0 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.tp-section > summary {
+  cursor: default;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--muted);
+  list-style-position: inside;
+  padding: 2px 0;
+}
+.tp-section > .tp-kv {
+  margin-top: 4px;
+}
+.tp-kv > .tp-span {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tp-num {
+  width: 64px;
+  font-size: 12px;
+}
+.tp-unit {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.tp-text.wide {
+  flex: 1;
+  min-width: 0;
+}
+/* the Labels section: each segment with Add Label, each label under it (the one clicked on the canvas marked) */
+.tp-lab-seg,
+.tp-lab-head {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tp-lab-seg {
+  margin-top: 2px;
+}
+.tp-lab-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.tp-lab-head .tp-detail {
+  flex: 1;
+}
+.tp-lab-seg > .tp-field {
+  flex: 1;
+}
+.tp-label {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 2px 0 4px;
+  padding: 4px 0 0 8px;
+  border-left: 2px solid var(--line);
+}
+.tp-label.sel {
+  border-left-color: var(--accent);
+}
+.tp-label > .tp-kv {
+  margin: 4px 0 2px;
+}
+/* a selected matrix's cells: click one to choose it, double-click to edit its text */
+.tp-overlay .cell {
+  fill: transparent;
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 2 2;
+  stroke-opacity: 0.6;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  cursor: default;
+}
+.tp-overlay .cell.empty {
+  stroke-opacity: 0.35;
+}
+.tp-overlay .cell.on {
+  fill: var(--accent-soft);
+  fill-opacity: 0.35;
+  stroke-dasharray: none;
+  stroke-opacity: 1;
+}
+/* a selected \foreach's copies, each outlined */
+.tp-overlay .copy {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+/* a clip's handles */
+.tp-overlay .h.clip {
+  fill: var(--accent-soft);
+}
+.tp-overlay .h.clip.nw,
+.tp-overlay .h.clip.se {
+  cursor: nwse-resize;
+}
+.tp-overlay .h.clip.ne,
+.tp-overlay .h.clip.sw {
+  cursor: nesw-resize;
+}
+.tp-overlay .h.clip.e {
+  cursor: ew-resize;
+}
+.tp-overlay .h.clip.n {
+  cursor: ns-resize;
+}
+
+/* the panel folds away (the tabs stay, with the fold button) */
+.tp-tabs .tp-fold {
+  flex: none;
+  width: 26px;
+  color: var(--muted);
+}
+.tp-inspector.folded {
+  display: none;
+}
+
+/* a picture in a beamer frame (stage 8b): the slide control; items not on the slide shown are faint */
+.tp-slides select {
+  max-width: 120px;
+}
+.tp-tree li.off-slide .tp-label,
+.tp-tree li.off-slide .tp-ico {
+  opacity: 0.45;
+}
+.tp-slide-note {
+  font-style: italic;
+}
+/* a covered item (\uncover and the like): its outline over nothing, faint */
+.tp-overlay g.item.off .hit {
+  stroke: var(--muted);
+  stroke-opacity: 0.45;
+  stroke-width: 1px;
+  stroke-dasharray: 2 3;
+}
+.tp-overlay g.item.off .hit-box {
+  fill: none;
+  stroke: var(--muted);
+  stroke-opacity: 0.45;
+  stroke-width: 1px;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}

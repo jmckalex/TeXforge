@@ -15,6 +15,7 @@ export const ASSIST_INVOKE = {
   reveal: 'assist:reveal',
   spellMenu: 'assist:spell-menu',
   definers: 'assist:definers',
+  installed: 'assist:installed',
   clipboard: 'assist:clipboard',
   lint: 'assist:lint',
 } as const;
@@ -79,6 +80,8 @@ export interface AssistApi {
    * asked about (the TeX trees are indexed), then quick.
    */
   definers(queries: Array<{ name: string; kind: 'command' | 'environment' }>): Promise<Record<string, string[]>>;
+  /** Of the named packages, those the TeX tree the engine typesets with has (Insert → Table…'s styles). */
+  installed(names: string[]): Promise<string[]>;
   /** The absolute path of a dropped file (Electron's `webUtils.getPathForFile`). */
   pathForFile(file: File): string;
   /** The clipboard's text and HTML, for Edit → Paste as Table, Paste as LaTeX and Paste and Match Style. */

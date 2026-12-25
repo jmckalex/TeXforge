@@ -1,5 +1,5 @@
 /**
- * The five tools of the AI side bar (docs/24-ai-side-bar.md), the same for OpenAI-compatible
+ * The five tools of the AI side bar (docs/27-ai-side-bar.md), the same for OpenAI-compatible
  * servers and Claude Code, so that both edit in the same way. The window carries them out.
  * Paths are relative to the project folder; a refusal is an ordinary result in one sentence, so
  * that the model can try again.

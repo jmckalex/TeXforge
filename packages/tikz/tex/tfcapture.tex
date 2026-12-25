@@ -1,0 +1,506 @@
+% tfcapture.tex: TeXforge's picture capture (docs/22-tikz-editor.md, section 1.3; read by
+% packages/tikz, src/capture.ts). The one picture marked with \tfthis reports, as it is typeset:
+% each path statement, each token TikZ's dispatcher acts on with the point the path has reached
+% and the transformation in force, each node (shape, anchors, text box), each soft path and its
+% use, and the picture's box; then a copy of the picture is shipped as a page of exactly its size.
+% Nothing here changes what the paper typesets. The host does all arithmetic: TeX writes
+% registers and \meanings.
+%
+% Records go to \jobname.tfcap, one per line. The file is opened as the marked picture begins and
+% closed before its page is shipped (an open file's last lines are still in the engine's buffer);
+% its last record is PAGE (a page follows) or END (none will).
+%
+% The file is read where the marked picture is, not in the preamble: the job's first line defines
+% \tfthis to read it, in a group, with the catcodes it needs and no end-of-line character
+% (packages/tikz, prelude()). So every definition here is global, nothing may be typeset, and a
+% number at the end of a line needs a \relax or a space after it.
+%
+% Before wrapping anything the file checks pgf's version and that each macro it wraps has the
+% parameter text it expects and each internal it reads is defined. When the macros of the
+% picture's box are as expected the page is shipped; when any other check fails no statement is
+% wrapped (UNSUPPORTED, the picture is a block). pgf 3.1.10 and 3.1.11 (TeX Live 2024, 2025) have
+% the same definitions of everything wrapped here.
+%
+% Engines: pdfTeX, LuaTeX and XeTeX (pdfLaTeX, LuaLaTeX, XeLaTeX, and plain pdfTeX and LuaTeX); the
+% page's size and origin by each engine's own names. pdfTeX writing DVI (the latex route: dvips, then
+% Ghostscript) puts the picture's page at the DVI's origin with a papersize special of its size.
+%
+% Read once: a picture typeset again (each slide of a beamer frame) reads the definition of \tfthis
+% again, and \tfthis then finds the file read and takes the marking \tfthis it left.
+\ifdefined\tf@this\global\let\tfthis\tf@this\expandafter\endinput\fi
+\newwrite\tf@out
+\newcount\tf@depth
+\newcount\tf@anon
+\newbox\tf@box
+% \newif, with global definitions
+\gdef\tf@newif#1#2{\global\let#1\iffalse
+  \expandafter\gdef\csname tf@#2true\endcsname{\global\let#1\iftrue}%
+  \expandafter\gdef\csname tf@#2false\endcsname{\global\let#1\iffalse}}
+% pgf's flag \if<#1> (which XeTeX's code below has checked exists), by name: #2 when it is true,
+% #3 when false. No conditional of pgf's is written in this file: one pgf's driver does not define
+% would leave its \fi to end a skipped branch early.
+\long\gdef\tf@first#1#2{#1}\long\gdef\tf@second#1#2{#2}
+\gdef\tf@ifflag#1{\csname if#1\endcsname\expandafter\tf@first\else\expandafter\tf@second\fi}
+\tf@newif\iftf@on{on}\tf@newif\iftf@want{want}\tf@newif\iftf@first{first}
+\tf@newif\iftf@ship{ship}\tf@newif\iftf@wrap{wrap}\tf@newif\iftf@done{done}\tf@newif\iftf@frame{frame}\tf@newif\iftf@xok{xok}
+% --- the engine
+\gdef\tf@engine{pdftex}
+\ifdefined\directlua\gdef\tf@engine{luatex}\else\ifdefined\XeTeXversion\gdef\tf@engine{xetex}\fi\fi
+% --- the checks
+\gdef\tf@bad{}
+\long\gdef\tf@pre#1->#2\tf@stop{#1}
+% the parameter text of a macro, as \meaning gives it ("macro:#1#2->" gives "macro:#1#2")
+\gdef\tf@sig#1{\expandafter\tf@pre\meaning#1->\tf@stop}
+% macros with the parameter texts expected: none, #1, #1#2#3#4, #1#2#3#4#5#6
+\gdef\tf@r@a{}\gdef\tf@r@b#1{}\gdef\tf@r@d#1#2#3#4{}\gdef\tf@r@f#1#2#3#4#5#6{}
+% \tf@expect<macro><one of those><s: the picture's box, w: the statements>
+\gdef\tf@expect#1#2#3{%
+  \edef\tf@a{\tf@sig#1}\edef\tf@b{\tf@sig#2}%
+  \ifx\tf@a\tf@b\else\tf@fail{macro}{#1}{#3}\fi}
+% \tf@need<internal><s or w>: defined at all
+\gdef\tf@need#1#2{\ifdefined#1\else\tf@fail{internal}{#1}{#2}\fi}
+\gdef\tf@fail#1#2#3{%
+  \xdef\tf@bad{\unexpanded\expandafter{\tf@bad}\noexpand\tf@ev{UNSUPPORTED #1 \string#2}}%
+  \tf@wrapfalse\if s#3\tf@shipfalse\fi}
+\tf@shiptrue\tf@wraptrue
+\ifdefined\pgfversion
+  \gdef\tf@v@a{3.1.10}\gdef\tf@v@b{3.1.11}%
+  \ifx\pgfversion\tf@v@a\else\ifx\pgfversion\tf@v@b\else
+    \xdef\tf@bad{\noexpand\tf@ev{UNSUPPORTED pgf \pgfversion}}\tf@wrapfalse
+  \fi\fi
+  \xdef\tf@pgf{\pgfversion}%
+\else
+  \gdef\tf@pgf{?}\gdef\tf@bad{\tf@ev{UNSUPPORTED pgf ?}}\tf@wrapfalse\tf@shipfalse
+\fi
+\iftf@ship
+  \tf@expect\pgfpicture\tf@r@a s\tf@expect\pgfsys@typesetpicturebox\tf@r@b s%
+  \tf@need\pgf@picminx s\tf@need\pgf@picminy s\tf@need\pgf@picmaxx s\tf@need\pgf@picmaxy s%
+\fi
+\iftf@wrap
+  \tf@expect\tikz@command@path\tf@r@a w\tf@expect\tikz@@command@path\tf@r@a w%
+  \tf@expect\tikz@handle\tf@r@a w\tf@expect\tikz@finish\tf@r@a w\tf@expect\pgfmultipartnode\tf@r@d w%
+  \tf@expect\pgfsyssoftpath@invokecurrentpath\tf@r@a w\tf@expect\pgfsys@stroke\tf@r@a w%
+  \tf@expect\pgfsys@fill\tf@r@a w\tf@expect\pgfsys@fillstroke\tf@r@a w\tf@expect\pgfsys@clipnext\tf@r@a w%
+  \tf@expect\pgfsys@discardpath\tf@r@a w\tf@expect\pgfsys@beginscope\tf@r@a w%
+  \tf@expect\pgfsys@endscope\tf@r@a w\tf@expect\pgfsys@transformcm\tf@r@f w%
+  \tf@expect\pgfsys@hboxsynced\tf@r@b w%
+  \tf@need\tikz@lastx w\tf@need\tikz@lasty w\tf@need\pgf@pt@aa w\tf@need\pgf@pt@ab w%
+  \tf@need\pgf@pt@ba w\tf@need\pgf@pt@bb w\tf@need\pgf@pt@x w\tf@need\pgf@pt@y w%
+  \tf@need\pgf@xx w\tf@need\pgf@xy w\tf@need\pgf@yx w\tf@need\pgf@yy w\tf@need\pgf@x w\tf@need\pgf@y w%
+  \tf@need\pgfnodeparttextbox w\tf@need\pgfsyssoftpath@getcurrentpath w\tf@need\pgfpointanchor w%
+  \tf@need\pgf@process w\tf@need\pgftransformreset w%
+\fi
+% tikz-cd's and pgf's matrix internals that the A, G and C records read (docs/24-tikz-cd.md, section
+% 2.3), checked apart: when one is not as expected, those three records are not written and the
+% capture says UNSUPPORTED cd (a diagram is then a block); every other picture is unaffected.
+% \tf@cdhas<macro>{<text>}: the macro's definition, as \meaning gives it, holds the text
+\tf@newif\iftf@cdok{cdok}\tf@newif\iftf@arr{arr}
+\newcount\tf@lvl
+\gdef\tf@cdfail#1#2{%
+  \xdef\tf@bad{\unexpanded\expandafter{\tf@bad}\noexpand\tf@ev{UNSUPPORTED cd #1 \string#2}}\tf@cdokfalse}
+\gdef\tf@cdneed#1{\ifdefined#1\else\tf@cdfail{internal}{#1}\fi}
+\gdef\tf@cdexpect#1#2{\edef\tf@a{\tf@sig#1}\edef\tf@b{\tf@sig#2}\ifx\tf@a\tf@b\else\tf@cdfail{macro}{#1}\fi}
+\gdef\tf@cdhas#1#2{\edef\tf@a{\meaning#1}\edef\tf@b{\detokenize{#2}}%
+  \edef\tf@x{\noexpand\pgfutil@in@{\tf@b}{\tf@a}}\tf@x
+  \ifpgfutil@in@\else\tf@cdfail{macro}{#1}\fi}
+\iftf@wrap
+  \tf@cdoktrue
+  \tf@cdneed\pgfutil@in@
+  \iftf@cdok
+    \tf@cdexpect\pgf@end@matrix\tf@r@a
+    \tf@cdneed\pgf@matrix@numberofcolumns\tf@cdneed\pgfmatrixcurrentrow\tf@cdneed\pgfutil@for
+    \tf@cdneed\pgfutil@selectfont
+    \tf@cdhas\pgf@end@matrix{pgf@matrix@node@list}\tf@cdhas\pgf@end@matrix{pgf@matrix@par@name}%
+    \tf@cdhas\pgf@matrix@nodecallback{pgf@matrix@node@location@}%
+    \tf@cdhas\pgf@matrix@shift@nodes@initial{pgf@matrix@minx}%
+    \tf@cdhas\pgf@matrix@shift@nodes@initial{pgf@matrix@miny}%
+    \ifdefined\tikzcd
+      \tf@cdneed\tikzcd@arrow\tf@cdneed\tikzcd@ar@new\tf@cdneed\tikzcd@ar@start\tf@cdneed\tikzcd@ar@target
+      \tf@cdneed\tikzcd@startanchor\tf@cdneed\tikzcd@endanchor
+      \tf@cdhas\tikzcd@arrow{tikzcd@currentrow}\tf@cdhas\tikzcd@arrow{tikzcd@currentcolumn}%
+      \tf@cdhas\tikzcd@arrow{tikzcd@lineno}%
+      \tf@cdhas\tikzcd@ar@new{tikzcd@ar@start}\tf@cdhas\tikzcd@ar@new{tikzcd@ar@target}%
+      \tf@cdhas\tikzcd@ar@new{tikzcd@startanchor}\tf@cdhas\tikzcd@ar@new{tikzcd@endanchor}%
+    \fi
+  \fi
+\fi
+% --- writing: one record a line, whatever the document did to these parameters
+\gdef\tf@ev#1{\begingroup\newlinechar=-1 \escapechar=92 \immediate\write\tf@out{#1}\endgroup}
+\gdef\tf@open{\immediate\openout\tf@out=\jobname.tfcap\relax
+  \tf@ev{TFCAP 1 \tf@engine\space\tf@pgf}\tf@bad}
+% the transformation in force: pgf's matrix and shift, then TikZ's x and y vectors
+\gdef\tf@M{\pgf@pt@aa\space\pgf@pt@ab\space\pgf@pt@ba\space\pgf@pt@bb\space\the\pgf@pt@x\space\the\pgf@pt@y
+  \space\the\pgf@xx\space\the\pgf@xy\space\the\pgf@yx\space\the\pgf@yy}
+% --- beamer (docs/22 section 8, stage 8b): inside a frame the picture is typeset once per slide.
+% The capture is of one slide: \tf@slide's, when the job defines it, else the first the picture is
+% typeset on. SLIDE after BEGIN gives that slide and beamer's pause counter where the picture
+% begins; at the frame's end SLIDES gives the frame's slide count (in \jobname.tfslides once the
+% capture is closed; in the capture, before END, when the slide asked for has no picture). 1 or 0:
+\gdef\tf@inframe{\ifcsname ifbeamer@inframe\endcsname\tf@inframe@\else 0\fi}
+\gdef\tf@inframe@{\csname ifbeamer@inframe\endcsname 1\else 0\fi}
+% --- which picture: \tfthis before \begin{tikzpicture} (or \tikz, or plain TeX's \tikzpicture)
+% marks the next one, once in a run (in a frame: on the slide the capture is of); marks
+\protected\gdef\tfthis{\iftf@done\else
+  \ifnum\tf@inframe>0 \tf@frametrue
+    \ifdefined\tf@slide\ifnum\beamer@slideinframe=\tf@slide\relax\global\tf@wanttrue\fi
+    \else\global\tf@wanttrue\fi
+  \else\global\tf@wanttrue\fi\fi}
+\protected\gdef\tfmark#1{\iftf@on\tf@ev{M #1}\fi}
+\iftf@ship\else
+  % nothing can be shipped: say so at once and close, so the host does not wait for a page
+  \tf@open\tf@ev{END}\immediate\closeout\tf@out
+  \protected\gdef\tfthis{}%
+\fi
+% the frame's end: beamer's last act for a frame, after its slides
+\gdef\tf@frameend{\tf@framefalse
+  \iftf@done
+    \immediate\openout\tf@out=\jobname.tfslides\relax\tf@ev{SLIDES \the\beamer@slideinframe}%
+  \else \tf@donetrue\tf@open\tf@ev{SLIDES \the\beamer@slideinframe}\tf@ev{END}\fi
+  \immediate\closeout\tf@out}
+\ifdefined\beamer@writeslidentry
+  \global\let\tf@o@wse\beamer@writeslidentry
+  \gdef\beamer@writeslidentry{\iftf@frame\tf@frameend\fi\tf@o@wse}
+\fi
+\iftf@ship
+\global\let\tf@o@pic\pgfpicture
+\gdef\pgfpicture{\tf@picbegin\tf@o@pic}
+\gdef\tf@picbegin{%
+  \iftf@on \global\advance\tf@depth1 \tf@ev{< \the\inputlineno}%
+  \else\iftf@want \tf@wantfalse\tf@ontrue\global\tf@depth=1\relax \global\tf@lvl=0\relax
+    \tf@open\tf@ev{BEGIN \the\inputlineno}%
+    \ifnum\tf@inframe>0 \tf@ev{SLIDE \the\beamer@slideinframe\space\the\c@beamerpauses}\fi\fi\fi}
+\global\let\tf@o@tpb\pgfsys@typesetpicturebox
+\gdef\pgfsys@typesetpicturebox#1{%
+  \iftf@on
+    \global\advance\tf@depth-1\relax
+    \ifnum\tf@depth=0\relax
+      \tf@ev{BBOX \the\pgf@picminx\space\the\pgf@picminy\space\the\pgf@picmaxx\space\the\pgf@picmaxy
+        \space\pgf@shift@baseline}%
+      \tf@onfalse\tf@donetrue
+      \setbox\tf@box\hbox{\tf@o@tpb#1}%
+      \tf@ev{BOX \the\wd\tf@box\space\the\ht\tf@box\space\the\dp\tf@box}%
+      \tf@ship
+      \leavevmode\box\tf@box
+    \else
+      % a nested picture ends: its own bounding box, on its own canvas (its box's lower left corner)
+      \tf@ev{> \the\pgf@picminx\space\the\pgf@picminy\space\the\pgf@picmaxx\space\the\pgf@picmaxy}%
+      \tf@o@tpb#1\fi
+  \else\tf@o@tpb#1\fi}
+% the picture alone on a page of its own size, its top left corner at the page's, past the output
+% routine and LaTeX's shipout hooks; each engine by its own names (XeTeX has no origin of its own:
+% the driver's is an inch in from the corner; nor has DVI, whose page size dvips takes from a
+% papersize special, the last one it reads winning: \tf@pagesize, put on the page itself). Past the
+% hooks, a DVI page would also lack the PostScript headers pgf's dvips driver puts on the next page
+% shipped (its prologue, \special{! ...}) and those of the first page's hook while no page has been
+% shipped: \tf@heads puts them on the picture's page too, in a box of no size, and leaves them to
+% the next page as well.
+\global\let\tf@pagesize\relax
+\gdef\tf@heads{\setbox0\hbox{\ifdefined\ReadonlyShipoutCounter\ifnum\ReadonlyShipoutCounter=0
+    \UseHook{shipout/firstpage}\fi\fi\ifdefined\pgfutil@abc\pgfutil@abe\pgfutil@abc\fi}%
+  \wd0=0pt \ht0=0pt \dp0=0pt \box0 \prevdepth=-1000pt }
+\ifdefined\directlua
+  \gdef\tf@page{\pagewidth=\wd\tf@box \pageheight=\dimen0 \pdfvariable horigin=0pt
+    \pdfvariable vorigin=0pt \hoffset=0pt \voffset=0pt }
+\else\ifdefined\XeTeXversion
+  \gdef\tf@page{\dimen2=\hoffset \pdfpagewidth=\wd\tf@box \pdfpageheight=\dimen0 \hoffset=-1in \voffset=-1in }
+\else
+  \gdef\tf@page{\ifnum\pdfoutput>0 \pdfpagewidth=\wd\tf@box \pdfpageheight=\dimen0 \pdfhorigin=0pt
+    \pdfvorigin=0pt \hoffset=0pt \voffset=0pt \else \hoffset=-1in \voffset=-1in \fi}
+  \gdef\tf@pagesize{\ifnum\pdfoutput>0 \else\tf@heads\special{papersize=\the\wd\tf@box,\the\dimen0}\fi}
+\fi\fi
+% pgf's resource dictionaries (opacity, patterns, colour spaces): its pdfTeX and LuaTeX drivers
+% reserve an object for each, name the three on every page, and write them at the end of the
+% document, which the picture session never reaches, so the picture's page would wait for them.
+% The picture's page names three objects of its own instead, written just before it with what the
+% dictionaries hold by then; pgf's are left to pgf. (Writing pgf's own early breaks the paper:
+% LuaTeX stops at the end, "scheduled object is already used"; pdfTeX ignores pgf's write, and the
+% paper's later pages lose what was added after the picture.) XeTeX's driver (dvipdfmx's): below.
+\ifdefined\pgf@sys@pdf@extgs@objnum
+  \ifdefined\directlua
+    \gdef\tf@obj{\pdfextension obj }\gdef\tf@lastobj{\numexpr\pdffeedback lastobj\relax}%
+    \gdef\tf@pageres{\pdfvariable pageresources}%
+  \else
+    \global\let\tf@obj\pdfobj \global\let\tf@lastobj\pdflastobj \global\let\tf@pageres\pdfpageresources
+  \fi
+  \gdef\tf@fresh#1#2{\immediate\tf@obj{<<#2>>}\edef#1{\the\tf@lastobj}}%
+  \gdef\tf@strip#1\tf@mark#2\tf@stop{\toks2 {#1}}%
+  % in \tf@ship's group: the page resources with pgf's three names (as pgf wrote them) pointing at
+  % the new objects; \toks0 and \toks2 get what is before and after them (after: empty when absent)
+  \gdef\tf@resources{%
+    \edef\tf@cur{\the\tf@pageres}%
+    \edef\tf@x{\def\noexpand\tf@sub####1\pgf@sys@pdf@possible@resources####2\noexpand\tf@stop}%
+    \tf@x{\toks0 {##1}\toks2 {##2}}%
+    \edef\tf@x{\noexpand\tf@sub\the\tf@pageres\noexpand\tf@mark\pgf@sys@pdf@possible@resources\noexpand\tf@stop}%
+    \tf@x
+    \edef\tf@x{\the\toks2 }%
+    \ifx\tf@x\pgfutil@empty\else
+      \expandafter\tf@strip\the\toks2 \tf@stop
+      \tf@fresh\pgf@sys@pdf@extgs@objnum\pgf@sys@pgf@resource@list@extgs
+      \tf@fresh\pgf@sys@pdf@pattern@objnum\pgf@sys@pgf@resource@list@patterns
+      \tf@fresh\pgf@sys@pdf@colrospaces@objnum\pgf@sys@pgf@resource@list@colorspaces
+      \edef\tf@x{\the\toks0 \pgf@sys@pdf@possible@resources\the\toks2 }%
+      \tf@pageres\expandafter{\tf@x}%
+    \fi}
+  % and after the page, the paper's resources as they were (the group restores them too)
+  \gdef\tf@unresources{\tf@pageres\expandafter{\tf@cur}}
+\else \global\let\tf@resources\relax \global\let\tf@unresources\relax \fi
+% XeTeX's driver (dvipdfmx's) gives each page what it needs from LaTeX's shipout hook, which the
+% picture's page goes past: its every-page code (the three dictionaries made once, as named
+% objects, and named in the page's resources), then what waits for the current page (each
+% pattern's stream, shadings, fadings, the dictionaries' new entries). The named objects, the
+% patterns' streams with them, stay open to the end of the document, so a page naming them would
+% stay provisional. The picture's page gets what the hook gives, less pgf's Pattern dictionary
+% (\tf@xbegin, before the picture); then, after it, objects of its own, each written (closed) on
+% the page: copies of pgf's ExtGState and ColorSpace dictionaries (a `put @resources' naming
+% another object for a category the page names already copies the named one's entries into it,
+% dvipdfmx's safeputresdict), and a Pattern dictionary of the patterns the picture sets, whose
+% streams are closed with it (\tf@xend). pgf's three dictionaries stay open, so the paper's later
+% pages are unchanged; a pattern's stream is never changed once made.
+\global\let\tf@xbegin\relax \global\let\tf@xend\relax
+\ifdefined\XeTeXversion\ifdefined\pgfsys@dvipdfmx@patternobj
+  \tf@xoktrue
+  \edef\tf@a{\tf@sig\pgfsys@setpatternuncolored}\edef\tf@b{\tf@sig\tf@r@d}\ifx\tf@a\tf@b\else\tf@xokfalse\fi
+  \edef\tf@a{\tf@sig\pgfsys@setpatterncolored}\edef\tf@b{\tf@sig\tf@r@b}\ifx\tf@a\tf@b\else\tf@xokfalse\fi
+  \ifcsname ifpgf@sys@pdf@extgs@exists\endcsname\else\tf@xokfalse\fi
+  \ifcsname ifpgf@sys@pdf@colorspaces@exists\endcsname\else\tf@xokfalse\fi
+  \ifcsname ifpgf@sys@pdf@patterns@exists\endcsname\else\tf@xokfalse\fi
+  \ifcsname ifpgf@sys@pdf@patterns@created\endcsname\else\tf@xokfalse\fi
+  \ifcsname pgfutil@abe\endcsname\else\tf@xokfalse\fi
+  \ifcsname pgfutil@abb\endcsname\else\tf@xokfalse\fi
+  \ifcsname pgfutil@abc\endcsname\else\tf@xokfalse\fi
+\fi\fi
+\iftf@xok
+  % the patterns set from here on, by number (the picture's: this file is read where it begins)
+  \gdef\tf@pats{}
+  \gdef\tf@pat#1{\ifcsname tf@pat@#1\endcsname\else
+    \expandafter\gdef\csname tf@pat@#1\endcsname{}\xdef\tf@pats{\unexpanded\expandafter{\tf@pats}\noexpand\tf@do{#1}}\fi}
+  \global\let\tf@o@spu\pgfsys@setpatternuncolored
+  \gdef\pgfsys@setpatternuncolored#1#2#3#4{\tf@pat{#1}\tf@o@spu{#1}{#2}{#3}{#4}}
+  \global\let\tf@o@spc\pgfsys@setpatterncolored
+  \gdef\pgfsys@setpatterncolored#1{\tf@pat{#1}\tf@o@spc{#1}}
+  % in \tf@ship's vertical list, in a box of no size: the hook's material, pgf's Pattern dictionary
+  % made but not named. Where the hook puts it: pgf's forms (a shading's, a fading's) begin at the
+  % DVI origin, their literals in the form's own coordinates. The hook of LaTeX since 2020/10/01
+  % starts the material at 2\hoffset-2in across and 0 down (its items begin with a skip of
+  % 2in-2\hoffset, the paper's \hoffset, kept in \dimen2 by \tf@page); plain TeX's and older
+  % LaTeX's at 0, 0. The box is at this page's \hoffset, \voffset.
+  \gdef\tf@xbegin{%
+    \ifdefined\pgfutil@ifl@t@r\pgfutil@ifl@t@r\fmtversion{2020/10/01}{\dimen2=\dimexpr2\dimen2-2in\relax}{\dimen2=0pt}%
+    \else\dimen2=0pt \fi
+    \setbox0\hbox{\kern\dimexpr\dimen2-\hoffset\relax\lower-\voffset\hbox{%
+      \tf@ifflag{pgf@sys@pdf@patterns@exists}{\tf@ifflag{pgf@sys@pdf@patterns@created}{}%
+        {\special{pdf:obj @pgfpatterns <<>>}\global\pgf@sys@pdf@patterns@createdtrue}}{}%
+      \begingroup\pgf@sys@pdf@patterns@existsfalse\pgfutil@abe\endgroup
+      \unhbox\pgfutil@abb\pgfutil@abc}}%
+    \global\let\pgfutil@abc\pgfutil@empty
+    \wd0=0pt \ht0=0pt \dp0=0pt \box0 \prevdepth=-1000pt }
+  \gdef\tf@xcopy#1{\special{pdf:obj @tfcap#1 <<>>}\special{pdf:put @resources <</#1 @tfcap#1>>}%
+    \special{pdf:close @tfcap#1}}
+  \gdef\tf@xend{%
+    \tf@ifflag{pgf@sys@pdf@extgs@exists}{\tf@xcopy{ExtGState}}{}%
+    \tf@ifflag{pgf@sys@pdf@colorspaces@exists}{\tf@xcopy{ColorSpace}}{}%
+    \ifx\tf@pats\pgfutil@empty\else
+      \def\tf@do##1{/pgfpat##1 @pgfpatternobject##1 }%
+      \special{pdf:obj @tfcapPattern <<\tf@pats>>}\special{pdf:put @resources <</Pattern @tfcapPattern>>}%
+      \special{pdf:close @tfcapPattern}%
+      \def\tf@do##1{\special{pdf:close @pgfpatternobject##1}}\tf@pats
+    \fi}
+\fi
+\gdef\tf@ship{\begingroup
+  \dimen0=\ht\tf@box \advance\dimen0\dp\tf@box \tf@page
+  \tf@ev{PAGE}\immediate\closeout\tf@out
+  \tf@resources
+  \csname\ifcsname tex_shipout:D\endcsname tex_shipout:D\else shipout\fi\endcsname\vbox{\tf@pagesize\tf@xbegin\copy\tf@box\tf@xend}%
+  \tf@unresources
+  \endgroup}
+\fi
+\iftf@wrap
+% --- statements: every \path, \draw, \node, ... is \tikz@command@path
+\global\let\tf@o@cpath\tikz@command@path
+\gdef\tikz@command@path{\xdef\tf@sline{\the\inputlineno}\tf@o@cpath}
+\global\let\tf@o@@cpath\tikz@@command@path
+% \tf@lvl counts the statements open (E closes one). tikz-cd (docs/24, section 2.3) saves each arrow
+% as a path and runs them after the matrix, with \tikzcd@currentrow defined: such a statement, at
+% level 1 of the marked picture, writes A at its `to' (\tf@op), once its options are read
+\gdef\tikz@@command@path{\iftf@on\tf@ev{S \tf@sline}\tf@firsttrue
+  \global\advance\tf@lvl1 \tf@arrfalse
+  \iftf@cdok\ifnum\tf@lvl=1 \ifnum\tf@depth=1 \ifdefined\tikzcd@currentrow\tf@arrtrue\fi\fi\fi\fi
+  \fi\tf@o@@cpath}
+\gdef\tf@E{\tf@ev{E \the\inputlineno}\global\advance\tf@lvl-1 }
+% --- operations: TikZ's dispatcher, with the token it looks at, the point the path has reached
+% (before pgf's transformation) and the frame
+\global\let\tf@o@handle\tikz@handle
+\gdef\tikz@handle{\iftf@on\tf@op\fi\tf@o@handle}
+\gdef\tf@op{%
+  \iftf@first\tf@firstfalse\aftergroup\tf@E\fi
+  \iftf@arr\tf@att\fi
+  \tf@ev{O \the\inputlineno\space\the\tikz@lastx\space\the\tikz@lasty\space\tf@M|\meaning\pgf@let@token}}
+% A: the cell the arrow's command was written in, the line TeX was on there, the nodes it starts and
+% ends at and the anchors asked for (tikz-cd's own macros, read as its path runs). \pgf@let@token is
+% never in text a conditional skips: it may be \let to \fi or \else (pgfplots' paths), which the
+% skipping would count
+\gdef\tf@tee{t}
+\gdef\tf@att{\ifnum\tf@lvl=1 \expandafter\tf@att@\fi}
+\gdef\tf@att@{\expandafter\ifx\tf@tee\pgf@let@token\tf@arrfalse\tf@A\fi}
+\gdef\tf@A{\tf@ev{A \tikzcd@currentrow\space\tikzcd@currentcolumn\space\tikzcd@lineno
+  |\tikzcd@ar@start|\tikzcd@ar@target|\tikzcd@startanchor|\tikzcd@endanchor}}
+% --- the path as built (before decoration and before arrows shorten it), at the semicolon
+\global\let\tf@o@finish\tikz@finish
+\gdef\tikz@finish{\iftf@on\begingroup\pgfsyssoftpath@getcurrentpath\tf@p
+  \tf@ev{P \detokenize\expandafter{\tf@p}}\endgroup\fi\tf@o@finish}
+% --- nodes: shape, anchor placed by, anchors on the canvas, the text box, the node's matrix; an
+% unnamed node is lent a name (tf@anon@<n>) so that its anchors can be asked for
+\global\let\tf@o@mpn\pgfmultipartnode
+\gdef\pgfmultipartnode#1#2#3#4{%
+  \iftf@on
+    \edef\tf@nn{#3}%
+    \ifx\tf@nn\pgfutil@empty \global\advance\tf@anon1 \edef\tf@nn{tf@anon@\the\tf@anon}\fi
+    \edef\tf@tb{\the\wd\pgfnodeparttextbox\space\the\ht\pgfnodeparttextbox\space\the\dp\pgfnodeparttextbox}%
+    \expandafter\tf@mpn\expandafter{\tf@nn}{#1}{#2}{#4}%
+  \else\tf@o@mpn{#1}{#2}{#3}{#4}\fi}
+\gdef\tf@mpn#1#2#3#4{\tf@o@mpn{#2}{#3}{#1}{#4}\tf@node{#1}{#2}{#3}}
+\gdef\tf@node#1#2#3{\begingroup
+  \edef\tf@keep{\global\pgf@x=\the\pgf@x\relax\global\pgf@y=\the\pgf@y\relax}%
+  \pgftransformreset
+  \gdef\tf@acc{}%
+  \def\tf@a##1{\ifcsname pgf@anchor@#2@##1\endcsname
+    \pgf@process{\pgfpointanchor{#1}{##1}}\xdef\tf@acc{\tf@acc;##1=\the\pgf@x,\the\pgf@y}\fi}%
+  \tf@a{center}\tf@a{north}\tf@a{south}\tf@a{east}\tf@a{west}%
+  \tf@a{north east}\tf@a{north west}\tf@a{south east}\tf@a{south west}\tf@a{text}\tf@a{base}%
+  \tf@ev{N #1|#2|#3|\the\inputlineno|\tf@tb|\csname pgf@sh@nt@#1\endcsname|\tf@acc}%
+  \tf@keep
+  \endgroup}
+% --- a matrix placed (docs/24, section 2.3), once pgf's \pgf@end@matrix has shifted the nodes of
+% its cells to their places: G, its name, its rows and columns, the origin of its text on the
+% canvas, each column's and each row's origin from there, and the em and ex of the font where it
+% is (inside a picture the font is pgf's null font: selected again for them); then C, each node
+% made in a cell (pgf's own list), its cell, its shape and its anchors on the canvas
+\iftf@cdok
+\global\let\tf@o@endm\pgf@end@matrix
+\gdef\pgf@end@matrix{\tf@o@endm\iftf@on\tf@G\fi}
+\gdef\tf@G{\ifx\pgf@matrix@node@list\pgfutil@empty\else\tf@G@\fi}
+\gdef\tf@G@{\begingroup
+  \edef\tf@keep{\global\pgf@x=\the\pgf@x\relax\global\pgf@y=\the\pgf@y\relax}%
+  \pgftransformreset
+  \def\tf@Gx{}\def\tf@Gy{}%
+  \count@=0 \loop\ifnum\count@<\pgf@matrix@numberofcolumns \advance\count@1
+    \edef\tf@Gx{\tf@Gx\space\csname pgf@matrix@minx\the\count@\endcsname}\repeat
+  \count@=0 \loop\ifnum\count@<\pgfmatrixcurrentrow \advance\count@1
+    \edef\tf@Gy{\tf@Gy\space\csname pgf@matrix@miny\the\count@\endcsname}\repeat
+  \begingroup\pgfutil@selectfont\xdef\tf@emex{\the\dimexpr1em\relax\space\the\dimexpr1ex\relax}\endgroup
+  \pgf@process{\pgfpointanchor{\pgf@matrix@par@name}{text}}%
+  \tf@ev{G \pgf@matrix@par@name|\the\pgfmatrixcurrentrow\space\the\pgf@matrix@numberofcolumns\space
+    \the\pgf@x\space\the\pgf@y|\tf@Gx|\tf@Gy|\tf@emex}%
+  \pgfutil@for\tf@cn:=\pgf@matrix@node@list\do{\ifx\tf@cn\pgfutil@empty\else\tf@C\fi}%
+  \tf@keep
+  \endgroup}
+\gdef\tf@C{\begingroup
+  \edef\tf@sh{\csname pgf@sh@ns@\tf@cn\endcsname}%
+  \gdef\tf@acc{}%
+  \def\tf@a##1{\ifcsname pgf@anchor@\tf@sh @##1\endcsname
+    \pgf@process{\pgfpointanchor{\tf@cn}{##1}}\xdef\tf@acc{\tf@acc;##1=\the\pgf@x,\the\pgf@y}\fi}%
+  \tf@a{center}\tf@a{north}\tf@a{south}\tf@a{east}\tf@a{west}%
+  \tf@a{north east}\tf@a{north west}\tf@a{south east}\tf@a{south west}\tf@a{text}\tf@a{base}%
+  \tf@ev{C \tf@cn|\csname pgf@matrix@node@location@\tf@cn\endcsname|\tf@sh|\tf@acc}%
+  \endgroup}
+\fi
+% --- what reaches the driver: every soft path invoked and its use, transformations, text boxes
+\global\let\tf@o@inv\pgfsyssoftpath@invokecurrentpath
+\gdef\pgfsyssoftpath@invokecurrentpath{\iftf@on\begingroup\pgfsyssoftpath@getcurrentpath\tf@p
+  \tf@ev{I \detokenize\expandafter{\tf@p}}\endgroup\fi\tf@o@inv}
+\gdef\tf@wrapuse#1#2{\global\expandafter\let\csname tf@o@#1\expandafter\endcsname\csname pgfsys@#1\endcsname
+  \expandafter\xdef\csname pgfsys@#1\endcsname{\noexpand\iftf@on\noexpand\tf@ev{U #2}\noexpand\fi
+    \expandafter\noexpand\csname tf@o@#1\endcsname}}
+\tf@wrapuse{stroke}{stroke}\tf@wrapuse{fill}{fill}\tf@wrapuse{fillstroke}{fillstroke}
+\tf@wrapuse{clipnext}{clip}\tf@wrapuse{discardpath}{discard}
+\tf@wrapuse{beginscope}{scope+}\tf@wrapuse{endscope}{scope-}
+\global\let\tf@o@cm\pgfsys@transformcm
+\gdef\pgfsys@transformcm#1#2#3#4#5#6{\iftf@on\tf@ev{T #1 #2 #3 #4 \the\dimexpr#5\relax\space\the\dimexpr#6\relax}\fi
+  \tf@o@cm{#1}{#2}{#3}{#4}{#5}{#6}}
+\global\let\tf@o@hbs\pgfsys@hboxsynced
+\gdef\pgfsys@hboxsynced#1{\iftf@on\tf@ev{H \the\wd#1\space\the\ht#1\space\the\dp#1\space\tf@M}\fi\tf@o@hbs#1}
+\fi
+% the marking \tfthis, for the file read again
+\global\let\tf@this\tfthis
+% --- pgfplots (docs/26-pgfplots.md, section 3). An axis in the marked picture reports its limits
+% once pgfplots has computed them and where they lie on the axis's own canvas (pgfplots draws an axis
+% in a picture of its own, nested in a node: the `>' record and the node's N record place it on the
+% marked picture's canvas), which plot each path and mark drawn belongs to, and which statements
+% draw its labels, title and legend. Additive records, all starting AX; when a check fails the file
+% writes AXUNSUPPORTED (with what failed) and no AX record, and only the axes are affected:
+%   AXIS <line>                an axis begins (\begin{axis} and its kinds, \nextgroupplot, a colorbar)
+%   AXL <dim> <x> <y> <z>      its limits as pgfplots computed them, each axis as <mode>,<dir>,<min>,<max>,<basis>
+%                              (mode lin or log, dir n or r; a log axis's limits are logarithms to its
+%                              `log basis', natural ones when that is empty or e)
+%   AXC <x0> <y0> <x1> <y1> <x2> <y2> [<x3> <y3>]
+%                              on the canvas: the points (xmin,ymin), (xmax,ymin), (xmin,ymax)
+%                              [and (xmin,ymin,zmax)] (pgfplots' rel axis cs, never reversed)
+%   AXP <plot> <v|m>, AXQ      a plot's visualization begins (<plot>: pgfplots' \plotnum; m: the pass
+%                              that draws marks after the axis), ends
+%   AXK <x> <y>                a mark is drawn there, on the canvas (inside AXP ... AXQ)
+%   AXD <what>, AXD -          what the statements up to AXD - draw: label x, label y, label z, title, legend
+%   AXE                        the axis ends (after its node)
+% Read last, and only with pgfplots 1.18.1 (TeX Live 2024 and 2025) and the statements wrapped.
+\tf@newif\iftf@ax{ax}
+\iftf@wrap\ifdefined\pgfplotsrevision\tf@axtrue\fi\fi
+\iftf@ax\else\expandafter\endinput\fi
+\gdef\tf@ax@v@a{1.18.1}\gdef\tf@ax@v@b{1.18}
+\gdef\tf@axfail#1#2{\xdef\tf@bad{\unexpanded\expandafter{\tf@bad}\noexpand\tf@ev{AXUNSUPPORTED #1 #2}}\tf@axfalse}
+\ifx\pgfplotsrevision\tf@ax@v@a\else\ifx\pgfplotsrevision\tf@ax@v@b\else\tf@axfail{pgfplots}{\pgfplotsrevision}\fi\fi
+\gdef\tf@r@o[#1]{}\long\gdef\tf@r@lb#1{}\long\gdef\tf@r@lc#1#2{}
+\gdef\tf@axexpect#1#2{\edef\tf@a{\tf@sig#1}\edef\tf@b{\tf@sig#2}\ifx\tf@a\tf@b\else\tf@axfail{macro}{\string#1}\fi}
+\gdef\tf@axneed#1{\ifcsname#1\endcsname\else\tf@axfail{internal}{\expandafter\string\csname#1\endcsname}\fi}
+\tf@axexpect\pgfplots@environment@opt\tf@r@o
+\tf@axexpect\endpgfplots@environment@opt\tf@r@a
+\tf@axexpect\pgfplots@BEGIN@init@and@draw@axis\tf@r@a
+\tf@axexpect\pgfplots@stored@plotlist@visualize@selected@phases\tf@r@b
+\tf@axexpect\pgfplots@show@label\tf@r@lc
+\tf@axexpect\pgfplots@show@title\tf@r@lb
+\tf@axexpect\pgfplots@createlegend\tf@r@a
+\tf@axexpect\pgfuseplotmark\tf@r@b
+\tf@axexpect\pgfplots@markers@visphase@after@axis\tf@r@a
+\tf@axneed{pgfplotspointrelaxisxy}\tf@axneed{pgfplotspointrelaxisxyz}\tf@axneed{ifpgfplots@threedim}
+\tf@axneed{ifpgfplots@xislinear}\tf@axneed{ifpgfplots@yislinear}\tf@axneed{ifpgfplots@zislinear}
+\tf@axneed{pgfplots@allow@reversal@of@rel@axis@csfalse}\tf@axneed{pgf@pos@transform}\tf@axneed{pgfutil@empty}
+\iftf@ax\else\expandafter\endinput\fi
+\global\let\tf@o@axo\pgfplots@environment@opt
+\gdef\pgfplots@environment@opt[#1]{\iftf@on\tf@ev{AXIS \the\inputlineno}\fi\tf@o@axo[#1]}
+\global\let\tf@o@axe\endpgfplots@environment@opt
+\gdef\endpgfplots@environment@opt{\tf@o@axe\iftf@on\tf@ev{AXE}\fi}
+% one axis of AXL: <mode>,<dir>,<min>,<max>,<basis>
+\gdef\tf@axone#1{\csname ifpgfplots@#1islinear\endcsname lin\else log\fi,\pgfkeysvalueof{/pgfplots/#1 dir/value},%
+  \pgfkeysvalueof{/pgfplots/#1min},\pgfkeysvalueof{/pgfplots/#1max},\pgfkeysvalueof{/pgfplots/log basis #1}}
+% a point of rel axis cs, through pgf's transformation onto the canvas
+\gdef\tf@axpt#1{\pgf@pos@transform{\pgf@x}{\pgf@y}\edef#1{\the\pgf@x\space\the\pgf@y}}
+\gdef\tf@axlimits{\begingroup
+  \tf@ev{AXL \ifpgfplots@threedim 3\else 2\fi\space\tf@axone x\space\tf@axone y\space\tf@axone z}%
+  \pgfplots@allow@reversal@of@rel@axis@csfalse
+  \ifpgfplots@threedim
+    \pgfplotspointrelaxisxyz{0}{0}{0}\tf@axpt\tf@a\pgfplotspointrelaxisxyz{1}{0}{0}\tf@axpt\tf@b
+    \pgfplotspointrelaxisxyz{0}{1}{0}\tf@axpt\tf@c\pgfplotspointrelaxisxyz{0}{0}{1}\tf@axpt\tf@d
+    \edef\tf@d{\space\tf@d}%
+  \else
+    \pgfplotspointrelaxisxy{0}{0}\tf@axpt\tf@a\pgfplotspointrelaxisxy{1}{0}\tf@axpt\tf@b
+    \pgfplotspointrelaxisxy{0}{1}\tf@axpt\tf@c\let\tf@d\pgfutil@empty
+  \fi
+  \tf@ev{AXC \tf@a\space\tf@b\space\tf@c\tf@d}%
+  \endgroup}
+\global\let\tf@o@axb\pgfplots@BEGIN@init@and@draw@axis
+\gdef\pgfplots@BEGIN@init@and@draw@axis{\tf@o@axb\iftf@on\tf@axlimits\fi}
+\tf@newif\iftf@axplot{axplot}
+\tf@newif\iftf@axm{axm}
+\global\let\tf@o@axm\pgfplots@markers@visphase@after@axis
+\gdef\pgfplots@markers@visphase@after@axis{\tf@axmtrue\tf@o@axm\tf@axmfalse}
+\global\let\tf@o@axv\pgfplots@stored@plotlist@visualize@selected@phases
+\gdef\pgfplots@stored@plotlist@visualize@selected@phases#1{%
+  \iftf@on\tf@ev{AXP \plotnum\space\iftf@axm m\else v\fi}\tf@axplottrue\fi
+  \tf@o@axv{#1}\iftf@on\tf@axplotfalse\tf@ev{AXQ}\fi}
+% a plot's mark: pgf's shift is where it goes (pgfplots moves the origin there for each)
+\global\let\tf@o@axk\pgfuseplotmark
+\gdef\pgfuseplotmark#1{\iftf@axplot\iftf@on\tf@ev{AXK \the\pgf@pt@x\space\the\pgf@pt@y}\fi\fi\tf@o@axk{#1}}
+\global\let\tf@o@axsl\pgfplots@show@label
+\long\gdef\pgfplots@show@label#1#2{\iftf@on\tf@ev{AXD label #1}\fi\tf@o@axsl{#1}{#2}\iftf@on\tf@ev{AXD -}\fi}
+\global\let\tf@o@axst\pgfplots@show@title
+\long\gdef\pgfplots@show@title#1{\iftf@on\tf@ev{AXD title}\fi\tf@o@axst{#1}\iftf@on\tf@ev{AXD -}\fi}
+\global\let\tf@o@axlg\pgfplots@createlegend
+\gdef\pgfplots@createlegend{\iftf@on\tf@ev{AXD legend}\fi\tf@o@axlg\iftf@on\tf@ev{AXD -}\fi}

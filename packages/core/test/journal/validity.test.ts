@@ -95,6 +95,36 @@ describe('validity of line reads (docs/05 §9)', () => {
   });
 });
 
+describe('validity of line reads over a series of changes (docs/05 §4.3)', () => {
+  // A read a change leaves valid stays in the journal, and the next change is checked against it.
+  // So what it depends on must be judged for every world it may still be answered in, not only the
+  // one it was read in: an LF replaced by a bare CR is answered the same, and then depends on the
+  // byte after it.
+  it('is sound and tight after each change that invalidated nothing', () => {
+    const editArb = fc.record({ frac: fc.double({ min: 0, max: 1, noNaN: true }), del: fc.integer({ min: 0, max: 3 }), insert: textArb(4) });
+    fc.assert(
+      fc.property(textArb(40), lineOps(20), fc.array(editArb, { minLength: 2, maxLength: 4 }), (text, ops, edits) => {
+        const v = mkVfs({ 'f.tex': text, 'g.tex': 'x\n' });
+        const r = new Replayer(v);
+        const s1 = ops.map((o) => r.run(o));
+        let cur = text;
+        for (const [i, e] of edits.entries()) {
+          const from = Math.floor(e.frac * (cur.length + 0.999));
+          const to = Math.min(cur.length, from + e.del);
+          cur = cur.slice(0, from) + e.insert + cur.slice(to);
+          const inv = v.apply([{ file: 'f.tex', version: i + 1, edits: [{ from, to, insert: fromBin(e.insert) }] }]);
+          const r2 = new Replayer(mkVfs({ 'f.tex': cur, 'g.tex': 'x\n' }));
+          const s2 = ops.map((o) => r2.run(o));
+          const k = s1.findIndex((s, j) => !isDeepStrictEqual(s.result, s2[j]!.result));
+          expect(inv?.journalIndex ?? null).toBe(k < 0 ? null : s1[k]!.before);
+          if (inv) break;
+        }
+      }),
+      { numRuns: RUNS * 4 },
+    );
+  });
+});
+
 describe('changes at or beyond the frontier (docs/05 §4.2)', () => {
   it('invalidate nothing, except a line feed added right after a line ended by a bare CR', () => {
     const arb = textArb(50).chain((old) =>
@@ -192,6 +222,28 @@ describe('line ends, precisely (docs/05 §4.3)', () => {
     expect(readThenEdit('ab\rcd\r', 2, 2, 3, '\n').inv).toBeNull();
     // LF → CR LF moves the frontier: invalid.
     expect(readThenEdit('ab\ncd\n', 2, 2, 2, '\r').inv).toBe(1);
+  });
+
+  it('CR LF made by two edits: the first leaves the line valid, the second does not', () => {
+    const tex = { read: true, write: false, create: false, truncate: false, append: false, texInput: true };
+    const twoEdits = (text: string, first: [number, number, string], second: [number, number, string]) => {
+      const v = mkVfs({ 'f.tex': text });
+      const h = v.open('/p/f.tex', tex);
+      v.readLine(h, new Uint8Array(256));
+      const one = v.apply([{ file: 'f.tex', version: 1, edits: [{ from: first[0], to: first[1], insert: enc(first[2]) }] }]);
+      const two = v.apply([{ file: 'f.tex', version: 2, edits: [{ from: second[0], to: second[1], insert: enc(second[2]) }] }]);
+      return [one?.journalIndex ?? null, two?.journalIndex ?? null];
+    };
+    // 'ab\ncd': the LF replaced by a CR (same line, same frontier), then an LF put after that CR.
+    expect(twoEdits('ab\ncd', [2, 3, '\r'], [3, 3, '\n'])).toEqual([null, 1]);
+    // The same at the start of a file: an empty line ended by LF.
+    expect(twoEdits('\nx', [0, 1, '\r'], [1, 1, '\n'])).toEqual([null, 1]);
+    // 'ab\rcd': the CR replaced by an LF, then a CR put before that LF.
+    expect(twoEdits('ab\rcd', [2, 3, '\n'], [2, 2, '\r'])).toEqual([null, 1]);
+    // An LF after the CR that replaced an LF, when the CR is the file's last byte.
+    expect(twoEdits('ab\n', [2, 3, '\r'], [3, 3, '\n'])).toEqual([null, 1]);
+    // Neither edit ends the line elsewhere: valid throughout.
+    expect(twoEdits('ab\ncd', [2, 3, '\r'], [3, 3, 'x'])).toEqual([null, null]);
   });
 
   it('measures a change from its first differing byte, not from the edit offset', () => {

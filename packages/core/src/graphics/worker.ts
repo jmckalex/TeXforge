@@ -324,7 +324,7 @@ async function runMf(req: MfRequest): Promise<MfOutcome> {
     else if (/\.log$/.test(p)) log = new TextDecoder('latin1').decode(bytes);
   }
   const shown = log ? unmark(log, typed.join(' '), plain.join(' ')) : { log: r.log, marks: [] };
-  return { kind: 'mf', exitCode: r.exitCode, gf, log: shown.log, marks: shown.marks, read: [...read], denied: r.denied, ms: performance.now() - t0 };
+  return { kind: 'mf', exitCode: r.exitCode, gf, log: shown.log, started: log !== '', marks: shown.marks, read: [...read], denied: r.denied, ms: performance.now() - t0 };
 }
 
 // ---------------------------------------------------------------- PostScript

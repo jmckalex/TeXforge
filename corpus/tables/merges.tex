@@ -1,0 +1,49 @@
+% Merged both ways and across rules: \multicolumn{n}{…}{\multirow{m}{*}{…}} with \multicolumn{n}{…}{}
+% under it, full rules cut into \cline and \cmidrule round a merged cell, a negative \multirow at
+% the foot of a coloured group, and one cell aligned on its own with the column's rules repeated.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{multirow,booktabs}
+\begin{document}
+\section{Both ways across a rule}
+\begin{tabular}{|l|l|r|r|}
+\hline
+\multicolumn{2}{|l|}{\multirow{2}{*}{Site and season}} & Low & High \\
+\cline{3-4}
+\multicolumn{2}{|l|}{} & 12 & 31 \\
+\hline
+Marsh & spring & 4 & 9 \\
+\hline
+\end{tabular}
+
+\section{Down across a booktabs rule}
+\begin{tabular}{lcc}
+\toprule
+Group & Before & After \\
+\midrule
+\multirow{2}{*}{Treated} & 3.1 & 4.0 \\
+\cmidrule[0.6pt]{2-3}
+ & 2.9 & 3.8 \\
+\midrule
+Control & 3.0 & 3.1 \\
+\bottomrule
+\end{tabular}
+
+\section{From the bottom}
+\begin{tabular}{llr}
+\hline
+ & first & 1 \\
+\cline{2-3}
+\multirow{-2}{*}{Batch A} & second & 2 \\
+\hline
+\end{tabular}
+
+\section{One cell aligned alone}
+\begin{tabular}{|l|l|}
+\hline
+Name & Note \\
+\hline
+\multicolumn{1}{|r|}{total} & all rows \\
+\hline
+\end{tabular}
+\end{document}

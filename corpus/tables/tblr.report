@@ -1,0 +1,22 @@
+table 1, tblr, line 8: 3 rows × 3 columns, 9 cells: 9 editable
+  manner: a row per line, sep " & "
+       9 editable Name & Description & Count \\
+      10 editable \SetCell[c=2]{c} Spanning two & & 3 \\
+      11 editable alpha & first letter & 1 \\
+table 2, tblr, line 15: 1 row × 2 columns, 2 cells: 2 editable
+  rules: hline 2
+  manner: a row per line, sep " & ", hline
+      17 editable a & b \\
+table 3, longtblr, line 22: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      23 editable Head & Head \\
+      24 editable x & y \\
+table 4, NiceTabular, line 28: 2 rows × 3 columns, 6 cells: 3 editable, 3 shown (1 row)
+  manner: a row per line, sep " & "
+  shown: nicematrix's \Block, whose span the parse does not lay out
+      29 shown    \Block{2-1}{Merged} & a & b \\  [nicematrix's \Block, whose span the parse does not lay out]
+      30 editable & c & d \\
+
+4 tables (0 as blocks); 8 rows, 21 cells: 18 editable, 3 shown (1 rows); multicolumn 0, multirow 0
+rules: hline 2
+blocks and shown rows: nicematrix's \Block, whose span the parse does not lay out

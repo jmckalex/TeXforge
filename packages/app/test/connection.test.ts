@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { Connection } from '../src/core/connection.ts';
 
-function setup(behaviour: Partial<SessionHost> = {}) {
+function setup(behaviour: Partial<SessionHost> = {}, programs?: boolean) {
   const sent: SessionMessage[] = [];
   const received: ClientMessage[] = [];
   let closed = false;
@@ -13,7 +13,7 @@ function setup(behaviour: Partial<SessionHost> = {}) {
   let emit!: (m: SessionMessage) => void;
   const c = new Connection(
     { send: (m) => sent.push(m), close: () => (closed = true) },
-    { root: '/granted', cacheDir: '/cache/abc' },
+    { root: '/granted', cacheDir: '/cache/abc', ...(programs !== undefined ? { programs } : {}) },
     (ctx) => {
       emit = (m) => ctx.emit(m);
       expect(ctx.cacheDir).toBe('/cache/abc');
@@ -35,6 +35,30 @@ function setup(behaviour: Partial<SessionHost> = {}) {
 const open = (root: string): ClientMessage => ({ type: 'open', root, main: 'main.tex', engine: 'pdflatex', settings: { shellEscape: 'off', bibliography: 'auto', date: 'today' } });
 
 describe('Connection', () => {
+  it('opens with programs installed on the computer only when main allows the project them', () => {
+    const withPrograms = (m: ClientMessage): ClientMessage => (m.type === 'open' ? { ...m, settings: { ...m.settings, nativePrograms: true } } : m);
+    const asked = (m: ClientMessage | undefined) => (m?.type === 'open' ? m.settings.nativePrograms : undefined);
+    // main said nothing, or said no: opened without, whatever the window asks
+    for (const programs of [undefined, false]) {
+      const { c, received, sent } = setup({}, programs);
+      c.receive(withPrograms(open('/granted')));
+      expect(asked(received[0])).toBe(false);
+      expect(sent).toEqual([]);
+    }
+    // main allows them: as asked
+    const { c, received } = setup({}, true);
+    c.receive(withPrograms(open('/granted')));
+    c.receive(open('/granted'));
+    expect(received.map(asked)).toEqual([true, undefined]);
+    // main's grant changes while connected (control 'grant'): the next open follows it
+    const later = setup({}, false);
+    later.c.grant.programs = true;
+    later.c.receive(withPrograms(open('/granted')));
+    later.c.grant.programs = false;
+    later.c.receive(withPrograms(open('/granted')));
+    expect(later.received.map(asked)).toEqual([true, false]);
+  });
+
   it('passes an open of the granted root to the session', () => {
     const { c, received, sent } = setup();
     c.receive(open('/granted'));

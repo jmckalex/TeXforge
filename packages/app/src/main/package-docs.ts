@@ -17,18 +17,23 @@
  * `doc/` folders (real paths compared), read-only, and hands the page the bytes; MuPDF draws them
  * in the raster workers, which run no PDF scripts. A link in a manual goes to the browser only
  * after the same question as a link in the preview (ipc.ts).
+ *
+ * The boxes of a manual's pages are read in a worker thread (docs-worker.ts, `DocPages`), not on
+ * main's thread, which every window shares.
  */
 
+import { readFileSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 
 import { BrowserWindow, clipboard, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent, type WebContents } from 'electron';
 
-import { pdfPages } from '@texforge/core/pdf-pages';
 import { docSource, findTexLive, nodeHost, PACKAGE_NAME, PackageDocs, texLiveRootSource, type DocFile, type DocLookup } from '@texforge/texdist';
 
 import { APP_ORIGIN } from '../shared/api.ts';
 import { ctanPage, DOCS_COMMANDS, DOCS_INVOKE, DOCS_PAGE, DOCS_WINDOW_EVENT, DOCS_WINDOW_INVOKE, missingWords, type DocsAnswer, type DocsCommand, type DocsContent, type DocsOpened, type DocsWindowState } from '../shared/docs-api.ts';
+import { pageBoxes, type DocPagesDone, type DocPagesJob } from './docs-worker.ts';
 import { displayUrl, externalUrl } from './external.ts';
 import { windowIcon } from './linux-icon.ts';
 import { ask } from './prompt.ts';
@@ -44,8 +49,109 @@ export interface PackageDocsOptions {
   windows: WindowManager;
   /** Absolute path of out/docs-preload.cjs. */
   preload: string;
+  /** Absolute path of out/docs-worker.cjs, which reads a manual's page boxes. */
+  pagesWorker: string;
   headless: boolean;
   devTools: boolean;
+}
+
+/** The boxes of a manual's pages, and its bytes (given back by the thread they were lent to). */
+export type PageBoxReader = (bytes: Uint8Array) => Promise<{ bytes: Uint8Array; boxes: DocPagesDone['boxes'] }>;
+
+/** On this thread: the unit tests, and the fallback when the worker cannot be started. */
+export const boxesHere: PageBoxReader = (bytes) => Promise.resolve({ bytes, boxes: pageBoxes(bytes) });
+
+/** The page reader's heap at most (MB): pgfmanual's 1,300 pages take about 100. */
+export const DOC_PAGES_MEMORY_MB = 1024;
+/** How long one manual's pages may take to read (ms): pgfmanual's take about 0.4 s. */
+export const DOC_PAGES_MS = 30_000;
+
+/**
+ * Reads page boxes in a worker thread (docs-worker.ts), started when first needed. A worker that
+ * cannot be started is said in the log, and the boxes are read on main's thread instead: a manual
+ * that opens after a pause is better than one that does not open.
+ *
+ * The worker has a memory limit (`resourceLimits`) and each manual a time limit: a file that takes
+ * more is not read (the window says TeXforge could not read it), and the worker is stopped and
+ * started again for the next. That file is not then read on main's thread, which it would hold up.
+ */
+export class DocPages {
+  readonly #file: string;
+  readonly #memoryMb: number;
+  readonly #ms: number;
+  #worker: Worker | null = null;
+  #broken = false;
+  #next = 1;
+  readonly #jobs = new Map<number, (d: DocPagesDone | Error) => void>();
+
+  constructor(workerFile: string, o: { memoryMb?: number; ms?: number } = {}) {
+    this.#file = workerFile;
+    this.#memoryMb = o.memoryMb ?? DOC_PAGES_MEMORY_MB;
+    this.#ms = o.ms ?? DOC_PAGES_MS;
+  }
+
+  /** The worker's thread id, once started (tests). */
+  get threadId(): number | null {
+    return this.#worker?.threadId ?? null;
+  }
+
+  #start(): Worker | null {
+    if (this.#worker || this.#broken) return this.#worker;
+    try {
+      // the bundle's code is read and evaluated, which works inside app.asar too; the unit tests name the source
+      const options = { name: 'texforge-docs', resourceLimits: { maxOldGenerationSizeMb: this.#memoryMb, maxYoungGenerationSizeMb: Math.min(64, this.#memoryMb) } };
+      const w = this.#file.endsWith('.ts') ? new Worker(this.#file, options) : new Worker(readFileSync(this.#file, 'utf8'), { ...options, eval: true });
+      w.unref();
+      w.on('message', (d: DocPagesDone) => {
+        const done = this.#jobs.get(d.id);
+        this.#jobs.delete(d.id);
+        done?.(d);
+      });
+      const fail = (err?: Error): void => this.#stop(w, (err as { code?: string } | undefined)?.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'it needed more memory than TeXforge gives it' : 'the page reader stopped');
+      w.on('error', fail);
+      w.on('exit', () => fail());
+      this.#worker = w;
+    } catch (err) {
+      this.#broken = true;
+      console.error(`texforge: the documentation's page reader could not be started (${this.#file}: ${(err as Error).message}); pages are read on main's thread`);
+    }
+    return this.#worker;
+  }
+
+  /** The worker `w` is done with (it failed, or took too long): every job it had fails with `why`, and the next read starts another. */
+  #stop(w: Worker, why: string): void {
+    if (this.#worker !== w) return;
+    this.#worker = null;
+    void w.terminate();
+    const jobs = [...this.#jobs.values()];
+    this.#jobs.clear();
+    for (const done of jobs) done(new Error(why));
+  }
+
+  /** The boxes of `bytes`' pages; the bytes come back from the worker (rejected: it stopped, or took too long). */
+  read: PageBoxReader = (bytes) => {
+    const w = this.#start();
+    if (!w) return boxesHere(bytes);
+    const id = this.#next++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.#stop(w, `it took more than ${Math.round(this.#ms / 1000)} s to read`), this.#ms);
+      timer.unref();
+      this.#jobs.set(id, (d) => {
+        clearTimeout(timer);
+        if (d instanceof Error) reject(d);
+        else resolve({ bytes: d.bytes, boxes: d.boxes });
+      });
+      w.postMessage({ id, bytes } satisfies DocPagesJob, [bytes.buffer as ArrayBuffer]);
+    });
+  };
+
+  dispose(): void {
+    const w = this.#worker;
+    this.#worker = null;
+    void w?.terminate();
+    for (const done of this.#jobs.values()) done(new Error('the page reader stopped'));
+    this.#jobs.clear();
+  }
 }
 
 /**
@@ -88,17 +194,22 @@ export async function insideFolders(file: string, folders: readonly string[]): P
   return null;
 }
 
-/** A file main found, read for its window: a PDF with its pages' boxes, or a README's text. */
-export async function readDocFile(file: DocFile, folders: readonly string[]): Promise<DocsContent> {
+/** A file main found, read for its window: a PDF with its pages' boxes (read by `boxesOf`), or a README's text. */
+export async function readDocFile(file: DocFile, folders: readonly string[], boxesOf: PageBoxReader = boxesHere): Promise<DocsContent> {
   const inside = await insideFolders(file.path, folders);
   if (!inside) return { kind: 'error', message: `${file.name} is not in the TeX installation’s documentation.` };
   const max = file.kind === 'pdf' ? MAX_PDF : MAX_TEXT;
   if (inside.size > max) return { kind: 'error', message: `${file.name} is too large to show (${Math.round(inside.size / 1024 / 1024)} MB).` };
-  const bytes = new Uint8Array(await readFile(inside.real, { flag: 'r' }));
-  if (file.kind === 'text') return { kind: 'text', name: file.name, shown: file.shown, text: new TextDecoder('utf-8').decode(bytes).replace(/\u0000/g, '') };
-  const pages = pdfPages(bytes, { digests: false });
-  if (!pages || pages.length === 0) return { kind: 'error', message: `TeXforge cannot read ${file.name}: it is not a PDF its viewer knows.` };
-  return { kind: 'pdf', name: file.name, shown: file.shown, bytes, pages: pages.map((p, i) => ({ box: p.box, label: String(i + 1) })) };
+  const read = new Uint8Array(await readFile(inside.real, { flag: 'r' }));
+  if (file.kind === 'text') return { kind: 'text', name: file.name, shown: file.shown, text: new TextDecoder('utf-8').decode(read).replace(/\u0000/g, '') };
+  let r: Awaited<ReturnType<PageBoxReader>>;
+  try {
+    r = await boxesOf(read);
+  } catch (e) {
+    return { kind: 'error', message: `TeXforge could not read ${file.name}: ${(e as Error).message}.` };
+  }
+  if (!r.boxes || r.boxes.length === 0) return { kind: 'error', message: `TeXforge cannot read ${file.name}: it is not a PDF its viewer knows.` };
+  return { kind: 'pdf', name: file.name, shown: file.shown, bytes: r.bytes, pages: r.boxes.map((box, i) => ({ box, label: String(i + 1) })) };
 }
 
 export class PackageDocsManager {
@@ -108,9 +219,12 @@ export class PackageDocsManager {
   readonly #windows = new Map<BrowserWindow, string | null>();
   /** The most recently focused documentation window. */
   #last: BrowserWindow | null = null;
+  /** Reads a manual's page boxes off main's thread. */
+  readonly #pages: DocPages;
 
   constructor(options: PackageDocsOptions) {
     this.#o = options;
+    this.#pages = new DocPages(options.pagesWorker);
     const fromProject = (event: IpcMainInvokeEvent): boolean => this.#o.windows.fromSender(event.sender, event.senderFrame?.url) !== null;
     ipcMain.handle(DOCS_INVOKE.open, (event, name: unknown) => {
       if (!fromProject(event)) throw new Error('refused: not a TeXforge window');
@@ -138,7 +252,7 @@ export class PackageDocsManager {
       const r = docs.lookup(n);
       const file = r.status === 'found' ? r.files[index] : undefined;
       if (!file) return { kind: 'error', message: 'No such file.' } satisfies DocsContent;
-      return readDocFile(file, docs.docFolders());
+      return readDocFile(file, docs.docFolders(), this.#pages.read);
     });
     handle(DOCS_WINDOW_INVOKE.ctan, async (_win, name) => {
       const n = validName(name);

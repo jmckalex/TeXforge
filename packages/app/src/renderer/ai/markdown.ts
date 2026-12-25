@@ -1,6 +1,6 @@
 /**
  * What a model writes, read as Markdown as far as the AI side bar shows it
- * (docs/24-ai-side-bar.md): paragraphs, headings, numbered and bulleted lists, tables, bold,
+ * (docs/27-ai-side-bar.md): paragraphs, headings, numbered and bulleted lists, tables, bold,
  * italics, inline code and code blocks. Everything else stays as it was written, LaTeX above all:
  * the one backslash escape taken away is that of a bar in a table's cell; math, commands and
  * \verb are not looked into; ^ and _ at a brace are super- and subscripts; an underscore inside

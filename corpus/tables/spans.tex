@@ -1,0 +1,60 @@
+% Spans: \multicolumn across columns (with its own rules), \multirow down rows (with a width, a
+% position, a negative count), both at once, and \cline under spans.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{multirow}
+\begin{document}
+\section{Across}
+\begin{tabular}{|l|c|c|}
+\hline
+\multicolumn{3}{|c|}{Results} \\
+\hline
+Trial & First & Second \\
+\hline
+one & \multicolumn{2}{c|}{both the same} \\
+two & 5 & 6 \\
+\hline
+\end{tabular}
+
+\section{Down}
+\begin{tabular}{lll}
+\hline
+\multirow{3}{*}{Metals} & Iron & Fe \\
+ & Copper & Cu \\
+ & Zinc & Zn \\
+\hline
+\multirow{2}{2cm}{Gases} & Neon & Ne \\
+ & Argon & Ar \\
+\hline
+\end{tabular}
+
+\section{Upwards}
+\begin{tabular}{ll}
+ & top \\
+\multirow{-2}{*}{Merged} & bottom \\
+\end{tabular}
+
+\section{Both}
+\begin{tabular}{|c|c|c|c|}
+\hline
+\multicolumn{2}{|c|}{\multirow{2}{*}{Corner}} & A & B \\
+\cline{3-4}
+\multicolumn{2}{|c|}{} & 1 & 2 \\
+\hline
+x & y & z & w \\
+\hline
+\end{tabular}
+
+\section{One column with its own rule}
+\begin{tabular}{lr}
+Item & Price \\
+Tea & 2 \\
+\multicolumn{1}{r}{Total} & 2 \\
+\end{tabular}
+
+\section{Position and fix-up}
+\begin{tabular}{ll}
+\multirow[t]{2}{*}[2pt]{Top} & a \\
+ & b \\
+\end{tabular}
+\end{document}

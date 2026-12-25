@@ -94,7 +94,7 @@ export function sanitizeSessionView(raw: unknown): SessionView | null {
     const unsaved = [...new Set(r['unsaved'].slice(0, SESSION_VIEW_LIMITS.tabs).map(fileId).filter((f): f is string => f !== null && seen.has(f)))];
     if (unsaved.length > 0) view.unsaved = unsaved;
   }
-  // the AI side bar's switches (docs/24): APA 7th, kept only while it is on
+  // the AI side bar's switches (docs/27): APA 7th, kept only while it is on
   if ((r['ai'] as { style?: unknown } | null | undefined)?.style === 'apa7') view.ai = { style: 'apa7' };
   return view;
 }

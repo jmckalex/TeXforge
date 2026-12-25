@@ -20,7 +20,7 @@
  * as it is.
  */
 import * as nodePath from 'node:path';
-import type { ClientMessage, Diagnostic, FileChange, FileId, OpenProject, SessionContext, SessionHost, SessionMemory, SessionMessage, Structure, View } from '@texforge/protocol';
+import type { ClientMessage, Diagnostic, FileChange, FileId, OpenProject, PictureClientMessage, PictureDiagnostic, PictureSessionMessage, SessionContext, SessionHost, SessionMemory, SessionMessage, Structure, TableClientMessage, TableSessionMessage, View } from '@texforge/protocol';
 import { realNearest } from '../vfs/outside.ts';
 
 export interface PaperFolder {
@@ -190,6 +190,43 @@ export function toClient(p: PaperFolder, m: SessionMessage): SessionMessage {
   return renamed(m, TO_CLIENT[m.type], (file) => clientName(p, file));
 }
 
+// ---------------------------------------------------------------- sessions derived from it
+
+type FromWindow = PictureClientMessage | TableClientMessage;
+type ToWindow = PictureSessionMessage | TableSessionMessage;
+
+/** A picture's or a table's diagnostic (`at`: in the window's text or in the paper). */
+const PLACED: Rules<PictureDiagnostic> = { ...DIAGNOSTIC, at: 'keep' };
+
+const FROM_WINDOW: { readonly [T in FromWindow['type']]: Rules<Extract<FromWindow, { type: T }>> } = {
+  'picture-open': { type: 'keep', file: 'name', version: 'keep', from: 'keep', to: 'keep', at: 'keep', slide: 'keep' },
+  'picture-text': { type: 'keep', id: 'keep', text: 'keep', slide: 'keep', files: { file: 'name', text: 'keep' }, preamble: 'keep' },
+  'picture-view': { type: 'keep', visible: 'keep' },
+  'table-open': { type: 'keep', file: 'name', version: 'keep', from: 'keep', to: 'keep' },
+  'table-text': { type: 'keep', id: 'keep', text: 'keep', table: 'keep', packages: 'keep' },
+  'table-view': { type: 'keep', visible: 'keep' },
+  resource: { type: 'keep', objects: 'keep' },
+};
+
+const TO_WINDOW: { readonly [T in ToWindow['type']]: Rules<Extract<ToWindow, { type: T }>> } = {
+  'picture-link': { type: 'keep', state: 'keep', file: 'name', version: 'keep', from: 'keep', to: 'keep', text: 'keep' },
+  picture: { type: 'keep', id: 'keep', epoch: 'keep', outcome: 'keep', capture: 'keep', box: 'keep', diagnostics: PLACED, ms: 'keep', slides: 'keep' },
+  'picture-slides': { type: 'keep', id: 'keep', epoch: 'keep', slides: 'keep' },
+  'table-link': { type: 'keep', state: 'keep', file: 'name', version: 'keep', from: 'keep', to: 'keep', text: 'keep' },
+  table: { type: 'keep', id: 'keep', epoch: 'keep', outcome: 'keep', pages: 'keep', long: 'keep', boxes: 'keep', sync: 'keep', tag: 'keep', line: 'keep', diagnostics: PLACED, format: 'keep', ms: 'keep' },
+};
+
+/** `m` with its file names changed by `name`; one of no known form as it is (the session refuses it). */
+function translated(m: unknown, rules: Readonly<Record<string, Table>>, name: (file: FileId) => FileId): unknown {
+  const type = (m as { type?: unknown } | null)?.type;
+  if (typeof type !== 'string' || !Object.hasOwn(rules, type)) return m;
+  try {
+    return renamed(m, rules[type]!, name);
+  } catch {
+    return m;
+  }
+}
+
 // ---------------------------------------------------------------- the session
 
 /** What makes the session once `open` has named the main file; `paper`: its folder, or null for one at the top. */
@@ -234,6 +271,26 @@ export class PaperSession<S extends SessionHost & { diskChanged?(files: readonly
   diskChanged(files: readonly FileId[]): number {
     const p = this.#paper;
     return this.#session?.diskChanged?.(p ? files.map((f) => sessionName(p, f)) : files) ?? 0;
+  }
+
+  /**
+   * A session derived from the one made (a picture's or a table's, core picture/ and table/): it
+   * names files as that one does, its window as the client does. `make` makes it with a context
+   * that changes the names on the way out; what the window sends is changed on the way in. Null
+   * before `open`.
+   */
+  derive(context: SessionContext, make: (context: SessionContext, session: S) => SessionHost): SessionHost | null {
+    const session = this.#session;
+    const p = this.#paper;
+    if (!session) return null;
+    if (!p) return make(context, session);
+    const out: Readonly<Record<string, Table>> = { ...TO_CLIENT, ...TO_WINDOW };
+    const inner = make({ cacheDir: context.cacheDir, emit: (m, transfer) => context.emit(translated(m, out, (f) => clientName(p, f)) as SessionMessage, transfer) }, session);
+    return {
+      receive: (m) => inner.receive(translated(m, FROM_WINDOW, (f) => sessionName(p, f)) as ClientMessage),
+      dispose: () => inner.dispose(),
+      memory: () => inner.memory?.() ?? { engine: 0, checkpoints: 0 },
+    };
   }
 
   dispose(): void | Promise<void> {

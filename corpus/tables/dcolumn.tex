@@ -1,0 +1,66 @@
+% dcolumn: D columns with decimals on the right (D{.}{.}{2}), centred on the separator
+% (D{.}{.}{-1}), digits on both sides with a centred dot as the output separator (D{.}{\cdot}{3.2}),
+% a decimal comma (D{,}{,}{2}), a column type of the document's own (d), and headers in
+% \multicolumn{1}{c}{...}. A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{dcolumn,booktabs}
+\newcolumntype{d}[1]{D{.}{.}{#1}}
+\begin{document}
+\section{Decimals on the right}
+\begin{tabular}{lD{.}{.}{2}D{.}{.}{2}}
+\toprule
+\multicolumn{1}{l}{Item} & \multicolumn{1}{c}{Weight} & \multicolumn{1}{c}{Price} \\
+\midrule
+Flour & 1.50 & 2.35 \\
+Sugar & 12.25 & 0.99 \\
+Salt & 0.75 & -1.20 \\
+\bottomrule
+\end{tabular}
+
+\section{Centred on the point}
+\begin{tabular}{lD{.}{.}{-1}}
+\toprule
+Constant & \multicolumn{1}{c}{Value} \\
+\midrule
+first & 3.14159 \\
+second & 271.8 \\
+third & -0.5772 \\
+fourth & \multicolumn{1}{c}{---} \\
+\bottomrule
+\end{tabular}
+
+\section{A centred dot}
+\begin{tabular}{lD{.}{\cdot}{3.2}}
+\toprule
+Run & \multicolumn{1}{c}{Time (s)} \\
+\midrule
+1 & 12.50 \\
+2 & 101.25 \\
+3 & 7.05 \\
+\midrule
+Mean & 40.27 \\
+\bottomrule
+\end{tabular}
+
+\section{The document's own column type}
+\begin{tabular}{l d{2.3} d{1.2}}
+\toprule
+Model & \multicolumn{1}{c}{Estimate} & \multicolumn{1}{c}{Error} \\
+\midrule
+Linear & 12.345 & 0.12 \\
+Quadratic & -3.210 & 0.45 \\
+Cubic & 0.875 & 1.05 \\
+\bottomrule
+\end{tabular}
+
+\section{A decimal comma}
+\begin{tabular}{lD{,}{,}{2}}
+\toprule
+Ort & \multicolumn{1}{c}{Niederschlag} \\
+\midrule
+Bern & 1012,40 \\
+Basel & 842,75 \\
+Chur & 849,05 \\
+\bottomrule
+\end{tabular}
+\end{document}

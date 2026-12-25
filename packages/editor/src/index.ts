@@ -4,7 +4,7 @@
 
 export { createEditorPane, TexEditorPane } from './pane.ts';
 export { fileOfPageText, findInSource, type Found, type PageText, type PageTextPlace } from './from-page.ts';
-export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, ProjectLike, ReferencePreviewAnswer, ReferencePreviewRequest, UserWrap, WrapChoice, WrapOverride } from './pane.ts';
+export type { BufferState, EditorCommand, EditorHost, EditorProbe, FileRead, FileStamp, PaneApi, PictureAtCursor, ProjectLike, TableAtCursor, ReferencePreviewAnswer, ReferencePreviewRequest, UserWrap, WrapChoice, WrapOverride } from './pane.ts';
 export { labelBlock, labelOffset, referenceAt, referencePreviews, REFERENCE_HOVER_MS, type LabelBlock, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
 export { editorExtensions, keymapExtension, languageOfFile, type EditorLanguage, type EditorOptions, type KeymapName } from './setup.ts';
 export { metapost, metapostLanguage, metapostParser, mpFoldRange } from './metapost/index.ts';
@@ -34,6 +34,7 @@ export { EDITOR_COMMANDS, type EditorCommandFn } from './commands.ts';
 export { makeKeyPlan, type MakeKeyPlan } from './bib/write.ts';
 export { normalKey, withoutKeys } from './released-keys.ts';
 export { assistExtensions, EditorAssist, recenter, tidyTableCommand, tidyTableSpec, type AssistApi, type AssistProbe, type PackageAdded } from './assist/index.ts';
+export { setTableEditing, TABLE_COMMAND_TITLES, type GalleryChoice, type TableCommand } from './assist/index.ts';
 export * as projectTools from './project-tools/index.ts';
 export {
   expandSnippet, findMatches, insertSnippet, scriptsSettled, snippetConfig, snippetSpec,
@@ -48,4 +49,8 @@ export {
 export { contextFactsAt, environmentsAt, argumentAt } from './snippets/tex-context.ts';
 export { snippetDiagnostics, snippetFileEditing } from './snippets/file-editor.ts';
 export { packageAt, packageAtPos, type PackageAt } from './package-docs.ts';
-export { contextTargetAt, editorContextMenu, type ContextTarget } from './context-menu.ts';
+export { contextPictureAt, contextTargetAt, editorContextMenu, type ContextTarget } from './context-menu.ts';
+export { clearFlash, flashOutside, outsideEditSpec, outsideSuggestion, suggestOutside, type OutsideChange, type OutsideEditOutcome, type Suggestion } from './outside-edit.ts';
+export { ASSISTANT_EDIT_EVENT, cursorInsert, resolveReplacements, selectionReplace, type AssistantReplacement, type BufferNow, type Resolved } from './assistant-edit.ts';
+export { addTableLink, mapTableLink, removeTableLink, setTablePending, TABLE_APPLY_EVENT, TABLE_WINDOW_ENVS, tableApplySpec, tableInText, tableLinkAt, tableLinkOf, tableLinks, tableMarksOf, tablePending, tableToLink, type TableApplyOutcome, type TableLinkRange, type TableToLink } from './table-link.ts';
+export { addPictureLink, mapPictureLink, newPictureBlock, PICTURE_APPLY_EVENT, pictureApplySpec, pictureLabel, pictureLinkAt, pictureLinkOf, pictureLinks, pictureMarksOf, picturePending, picturesOnLine, pictureToLink, removePictureLink, setPictureEditing, setPicturePending, type PictureApplyOutcome, type PictureLinkRange, type PictureOnLine, type PictureWrap } from './picture-link.ts';

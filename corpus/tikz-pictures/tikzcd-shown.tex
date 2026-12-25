@@ -1,0 +1,94 @@
+% tikz-cd, what an editor cannot read from the diagram's own text: arrows and cells made by the
+% author's macros, styles set elsewhere, TikZ run at the end of the picture, paths of the author's
+% own, a diagram made by a macro (docs/24 §2.5).
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{tikz-cd}
+\newcommand{\iso}[1][r]{\arrow[#1, "\sim"]}
+\newcommand{\cat}[1]{\mathcal{#1}}
+\newcommand{\threeterms}[3]{#1 \arrow[r] \pgfmatrixnextcell #2 \arrow[r] \pgfmatrixnextcell #3}
+\newcommand{\unitsquare}{\begin{tikzcd}[ampersand replacement=\&] 1 \arrow[r] \arrow[d] \& 1 \arrow[d] \\ 1 \arrow[r] \& 1 \end{tikzcd}}
+\tikzcdset{
+  iso/.style={"\sim"},
+  mono/.style={hook},
+  row sep/roomy/.initial=3em,
+}
+\begin{document}
+\section{An arrow made by a macro}
+\[
+\begin{tikzcd}
+  A \iso \arrow[d, "g"'] & B \arrow[d, "h"] \\
+  C \iso & D \iso[u, bend right=60]
+\end{tikzcd}
+\]
+
+\section{Cells whose text is a macro}
+\[
+\begin{tikzcd}
+  \cat{C} \arrow[r, "F"] \arrow[d, "U"'] & \cat{D} \arrow[d, "V"] \\
+  \cat{E} \arrow[r, "G"'] & \cat{F}
+\end{tikzcd}
+\]
+
+\section{Cells made by a macro}
+\[
+\begin{tikzcd}
+  \threeterms{A}{B}{C} \\
+  \threeterms{A'}{B'}{C'} \arrow[u]
+\end{tikzcd}
+\]
+
+\section{Styles of the author's}
+\[
+\begin{tikzcd}[row sep=roomy]
+  A \arrow[r, mono] \arrow[d, iso] & B \arrow[d, iso, mono] \\
+  C \arrow[r, mono] & D
+\end{tikzcd}
+\]
+
+\section{Styles set before the diagram}
+{\tikzcdset{arrow style=tikz, diagrams={>=stealth}, arrows={line width=0.6pt}}
+\[
+\begin{tikzcd}
+  K \arrow[r, tail] \arrow[d, two heads] & L \arrow[d, hook] \\
+  M \arrow[r, maps to] & N
+\end{tikzcd}
+\]}
+
+\section{TikZ at the end of the picture}
+\[
+\begin{tikzcd}[execute at end picture={
+    \draw[red, rounded corners] (A.north west) rectangle (B.south east);
+    \foreach \c in {1, 2} \fill[blue] (\tikzcdmatrixname-2-\c.south) circle (1pt);
+  }]
+  |[alias=A]| A \arrow[r] \arrow[d] & |[alias=B]| B \arrow[d] \\
+  C \arrow[r] & D
+\end{tikzcd}
+\]
+
+\section{A path of the author's}
+\[
+\begin{tikzcd}
+  \ker a \arrow[r] & \ker b \arrow[r] \arrow[d, phantom, ""{coordinate, name=mid}]
+    & \ker c \arrow[dll, "\partial"', rounded corners,
+        to path={ (\tikztostart.east) -- ++(1.5ex,0) |- (mid) \tikztonodes
+                  -| ([xshift=-1.5ex]\tikztotarget.west) -- (\tikztotarget.west)}] \\
+  \operatorname{coker} a \arrow[r] & \operatorname{coker} b \arrow[r] & \operatorname{coker} c
+\end{tikzcd}
+\]
+
+\section{Controls, and a path by keys}
+\[
+\begin{tikzcd}
+  A \arrow[dr, controls={+(2,0.3) and +(-0.5,1.2)}, "c"]
+    \arrow[dr, dashed, to path={-| (\tikztotarget)}] & \\
+  & B \arrow[loop right, "e"]
+\end{tikzcd}
+\]
+
+\section{A diagram made by a macro}
+\[
+\unitsquare \quad\text{and}\quad \unitsquare
+\]
+\end{document}

@@ -1,0 +1,35 @@
+picture 1, line 7: 3 items: 1 editable, 2 shown
+  points 2, 2 draggable; nodes 0
+  shown: a \foreach: what it draws is shown (2)
+       8 editable \draw (0,0) -- (5,0);
+       9 shown    \foreach \x in {0,1,...,5} \fill (\x,0) circle (2pt);  [a \foreach: what it draws is shown]
+      11 shown    \foreach \x/\t in {0/a, 2.5/b, 5/c} \node[below] at (\x,0) {  [a \foreach: what it draws is shown]
+picture 2, line 16: 2 items: 1 editable, 1 shown
+  points 2, 2 draggable; nodes 0
+  shown: a \foreach: what it draws is shown
+      17 shown    \foreach \i in {0,...,3} { \foreach \j in {0,...,2} { \draw   [a \foreach: what it draws is shown]
+      22 editable \draw[red, thick] (0,0) rectangle (4,3);
+picture 3, line 26: 3 items: 2 editable, 1 shown
+  points 2, 2 draggable; nodes 1
+  shown: a \foreach: what it draws is shown
+      27 editable \draw (0,0) circle (1.5);
+      28 shown    \foreach \a in {0,30,...,330} \draw (0,0) -- (\a:1.5);  [a \foreach: what it draws is shown]
+      30 editable \node[fill=white] at (0,0) {hub};
+picture 4, line 34: 2 items: 1 editable, 1 shown
+  points 2, 2 draggable; nodes 0
+  shown: a \foreach on the path: what it draws is shown
+      35 shown    \draw (0,0) foreach \x in {1,...,4} { -- (\x, {mod(\x,2)}) }  [a \foreach on the path: what it draws is shown]
+      36 editable \draw[blue] (0,-1) -- (4,-1);
+picture 5, line 40: 2 items: 1 editable, 1 shown
+  points 3, 0 draggable; nodes 0
+  shown: a \foreach: what it draws is shown
+      41 shown    \foreach \c [count=\i] in {red, green, blue} { \node[draw=\c  [a \foreach: what it draws is shown]
+      44 editable \draw (n1) -- (n2) -- (n3);
+picture 6, line 48: 2 items: 1 editable, 1 shown
+  points 2, 2 draggable; nodes 0
+  shown: a \foreach: what it draws is shown
+      49 shown    \foreach \x [evaluate=\x as \y using \x*\x/4] in {0,...,4} \  [a \foreach: what it draws is shown]
+      51 editable \draw (-0.2,0) -- (5,0);
+
+6 pictures (0 as blocks); 14 items: 7 editable, 7 shown, 0 drawing nothing; points 13, 10 draggable; nodes 1
+shown: a \foreach: what it draws is shown (6); a \foreach on the path: what it draws is shown

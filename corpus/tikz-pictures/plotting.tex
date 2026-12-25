@@ -1,0 +1,27 @@
+% Plots in plain TikZ: an expression with its own variable, smooth and sharp coordinates,
+% marks, a plot joined to a path, a filled cycle, a parametric curve and marks only.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\begin{document}
+\section{A parabola}
+\begin{tikzpicture}
+  \draw[->] (-1.2,0) -- (1.2,0);
+  \draw[domain=-1:1, samples=21, variable=\t, thick] plot (\t, {\t*\t});
+  \draw[red, smooth, domain=0:1] plot (\x, {sqrt(\x)});
+\end{tikzpicture}
+
+\section{Points}
+\begin{tikzpicture}
+  \draw plot[smooth] coordinates {(0,0) (1,0.5) (2,0) (3,0.8)};
+  \draw[mark=x] plot coordinates {(0,-1) (1,-1.5)} -- (2,-1);
+  \fill[blue!30] plot[sharp cycle] coordinates {(4,0) (5,0) (4.5,1)};
+  \draw (0,-2) -- plot coordinates {(1,-2.5) (2,-2)};
+\end{tikzpicture}
+
+\section{A circle by its parameter, and marks only}
+\begin{tikzpicture}
+  \draw[domain=0:360, samples=37] plot ({cos(\x)}, {sin(\x)});
+  \draw[only marks, mark=*] plot coordinates {(2,0) (2.5,0.5) (3,0)};
+\end{tikzpicture}
+\end{document}

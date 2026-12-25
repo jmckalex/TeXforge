@@ -237,22 +237,28 @@ from offset `s` returns the line `[s, t)` and moves the handle to `e`, after
 the terminator. Its answer is the line's bytes **and** `e`: the frontier is
 part of the answer, because the next read starts there.
 
-The entry depends on the bytes up to an exclusive bound, its **reach**:
+The entry depends on the bytes up to an exclusive bound, its **reach**. The
+reach is recorded once, with the entry, and must bound what the entry depends
+on for as long as it stays in the journal: through every later change that
+leaves its answer as it was, not only in the bytes it was read from.
 
 | Line ended by | Reach | Why |
 | --- | --- | --- |
-| LF, or CR LF | `e` | the terminator is complete |
+| CR LF | `e` | the terminator is complete |
 | a bare CR | `e + 1` | the reader looked at the byte after the CR to see whether it is LF |
+| LF | `e + 1` | the reader did not look at the byte after the LF, but a change may replace the LF by a bare CR and leave the answer as it was; from then on the entry depends on that byte |
 | nothing (end of file) | `e + 1` | the reader looked for more and found the end; any insertion at `e` extends the line |
 | a line too long for the buffer (`-2`) | `s + cap + 1` | the reader looked at one byte more than the buffer holds |
 
 An `eof` entry at offset `p` has reach `p + 1`, and is invalid exactly when the
 new file is longer than `p`. A change whose first differing byte is at or
-beyond the reach of every read of the file invalidates none of them. So the
-frontier rule holds for every line ended by LF or CR LF; it fails at the
-frontier itself only for a bare-CR line (insert LF after it and the line ends
-one byte later), for a last line without a terminator, and for a handle that
-has seen the end of its file.
+beyond the reach of every read of the file invalidates none of them; one
+inside an entry's reach has it checked, as below. So the frontier rule holds
+for every line ended by CR LF, and for every line ended by LF, which a change
+at the frontier has checked but never invalidates; it fails at the frontier
+itself only for a bare-CR line (insert LF after it and the line ends one byte
+later), for a last line without a terminator, and for a handle that has seen
+the end of its file.
 
 Inside its reach, a change invalidates an entry only if the same read on the
 new bytes gives a different line or a different `e`. Replacing an LF with a CR
@@ -261,7 +267,12 @@ an LF with CR LF moves `e`, and does not.
 
 *This section said earlier that a line's terminator could be considered
 complete at `e` in all cases. That is wrong for a bare CR, and the property
-tests of §9 found it.*
+tests of §9 found it. It then gave a line ended by LF the reach `e`, true of
+the bytes it was read from but not after an LF replaced in place by a CR: the
+entry stayed, with reach `e`, and an LF put after the CR later was not checked
+against it (a file of `\begin` and an LF: an LF inserted at offset 0 and read,
+then `\rx`, then `\r\n`, both at offset 0). The master oracle found it (seed
+-764090925); fixed on 2026-12-23.*
 
 The editor sends offsets in the *old* version's coordinates, and the journal
 compares old and new bytes directly. Entries after the first invalid one are
@@ -913,6 +924,10 @@ the VFS. The properties:
   For mixed reads (opens, probes, stats, listings, binary reads) it lies
   between the first operation whose recorded answer differs and the first
   whose result differs.
+- **Validity stays sound and tight over a series of changes.** After each
+  change that invalidated nothing, the next is checked against the same
+  entries, and the first invalid entry is still the first read whose answer
+  differs from what the engine was given.
 - **Changes beyond the reach of every read** (§4.3) invalidate nothing.
 - **The rerun loop terminates** on scripted runs that converge, oscillate, and
   diverge.

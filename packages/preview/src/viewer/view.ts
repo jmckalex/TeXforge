@@ -21,6 +21,8 @@ export interface ViewEvents {
   pinch(factor: number, around: { x: number; y: number }): void;
   /** A click with the platform's modifier on a page, in display points. */
   inverse(index: number, x: number, y: number): void;
+  /** A right click on a page, in display points (the preview's context menu); true if it was taken (the browser's menu does not show). */
+  contextMenu?(index: number, x: number, y: number): boolean;
   link(index: number, link: PageLink, modifier: boolean): void;
 }
 
@@ -74,6 +76,11 @@ export class ViewerView implements Surface {
   /** Stops the watch on the device pixel ratio. */
   readonly #unwatch = new AbortController();
   readonly #measure: CanvasRenderingContext2D | null;
+  /**
+   * A double click on a page goes to its source, as a click with the modifier does: set while the
+   * pages are a graphics file's drawing (docs/21), where a double click has no word to select.
+   */
+  doubleClickToSource = false;
 
   constructor(parent: HTMLElement, events: ViewEvents) {
     this.#events = events;
@@ -105,6 +112,8 @@ export class ViewerView implements Surface {
       { passive: false },
     );
     this.scroller.addEventListener('click', (ev) => this.#click(ev));
+    this.scroller.addEventListener('dblclick', (ev) => this.#doubleClick(ev));
+    this.scroller.addEventListener('contextmenu', (ev) => this.#contextMenu(ev));
   }
 
   // ---------------------------------------------------------------- Surface
@@ -449,5 +458,27 @@ export class ViewerView implements Surface {
     const z = this.#zoomOf();
     ev.preventDefault();
     this.#events.inverse(index, (ev.clientX - r.left) / z, (ev.clientY - r.top) / z);
+  }
+
+  #contextMenu(ev: MouseEvent): void {
+    const pageRoot = (ev.target as HTMLElement).closest('.tfv-page') as HTMLElement | null;
+    if (!pageRoot || !this.#events.contextMenu) return;
+    const r = pageRoot.getBoundingClientRect();
+    const z = this.#zoomOf();
+    if (this.#events.contextMenu(Number(pageRoot.dataset.index), (ev.clientX - r.left) / z, (ev.clientY - r.top) / z)) ev.preventDefault();
+  }
+
+  #doubleClick(ev: MouseEvent): void {
+    // with the modifier, each of its clicks went to the source already
+    if (!this.doubleClickToSource || (isMac ? ev.metaKey : ev.ctrlKey)) return;
+    const target = ev.target as HTMLElement;
+    const pageRoot = target.closest('.tfv-page') as HTMLElement | null;
+    if (!pageRoot || target.closest('.tfv-link')) return;
+    const r = pageRoot.getBoundingClientRect();
+    const z = this.#zoomOf();
+    ev.preventDefault();
+    // the word a double click selects on a page with text (a PostScript file's)
+    window.getSelection()?.removeAllRanges();
+    this.#events.inverse(Number(pageRoot.dataset.index), (ev.clientX - r.left) / z, (ev.clientY - r.top) / z);
   }
 }

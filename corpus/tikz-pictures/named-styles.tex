@@ -1,0 +1,72 @@
+% Named styles: \tikzset and \tikzstyle in the preamble and in the picture, /.append style and
+% /.prefix style, styles with arguments and defaults, every … styles, a scope's styles, styles that
+% use styles, a style made of code. A made-up paper for the corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,shapes.geometric}
+\tikzset{
+  base/.style={draw, thick, minimum size=8mm},
+  block/.style={base, rectangle, fill=blue!10},
+  block/.append style={rounded corners=1pt},
+  decision/.style={base, diamond, aspect=2, fill=orange!20},
+  flow/.style={-{Latex[length=2mm]}, semithick},
+  tag/.style={fill=#1!25, draw=#1},
+  tag/.default=gray,
+  pair/.style 2 args={draw=#1, fill=#2},
+  ring/.style n args={3}{circle, draw=#1, fill=#2, line width=#3},
+  spaced/.style args={#1 by #2}{minimum width=#1, minimum height=#2},
+  every label/.style={font=\footnotesize},
+}
+\tikzstyle{faded}=[opacity=0.4]
+\tikzstyle{faded}+=[dashed]
+\begin{document}
+\section{A flow chart}
+\begin{tikzpicture}
+  \node[block] (start) at (0,0) {Start};
+  \node[decision] (ask) at (0,-1.6) {Ask?};
+  \node[block, fill=green!10] (yes) at (2.6,-1.6) {Yes};
+  \draw[flow] (start) -- (ask);
+  \draw[flow] (ask) -- (yes);
+\end{tikzpicture}
+
+\section{Styles with arguments}
+\begin{tikzpicture}
+  \node[tag] at (0,0) {plain};
+  \node[tag=red] at (1.6,0) {red};
+  \node[pair={blue}{yellow!30}] at (3.2,0) {pair};
+  \node[ring={violet}{violet!10}{1pt}] at (4.8,0) {ring};
+  \node[draw, spaced=12mm by 6mm] at (6.4,0) {box};
+\end{tikzpicture}
+
+\section{Styles of the picture, added to and prefixed}
+\begin{tikzpicture}[
+    spot/.style={draw=red, fill=red!10},
+    spot/.append style={thick},
+    flow/.prefix style={blue},
+    every node/.style={font=\small},
+  ]
+  \node[spot, circle] (a) at (0,0) {a};
+  \node[spot, circle] (b) at (2,0) {b};
+  \draw[flow] (a) -- (b);
+  \draw[faded] (0,-0.8) -- (2,-0.8);
+\end{tikzpicture}
+
+\section{A scope's styles, and styles set in the picture}
+\begin{tikzpicture}
+  \draw[thick] (0,0) rectangle (1,1);
+  \begin{scope}[xshift=2cm, inner/.style={fill=teal!30, draw=teal}]
+    \fill[inner] (0,0) rectangle (1,1);
+    \tikzset{inner/.append style={rounded corners=2pt}}
+    \draw[inner] (1.5,0) rectangle (2.5,1);
+  \end{scope}
+  \tikzset{late/.style={densely dotted}}
+  \draw[late] (0,-0.5) -- (4.5,-0.5);
+\end{tikzpicture}
+
+\section{Code, and a style used alone}
+\begin{tikzpicture}[shout/.code={\pgfkeysalso{red, very thick}}]
+  \draw[shout] (0,0) -- (2,0);
+  \draw[base] (0,-0.5) -- (2,-0.5);
+  \draw[red, very thick, dashed] (0,-1) -- (2,-1);
+\end{tikzpicture}
+\end{document}

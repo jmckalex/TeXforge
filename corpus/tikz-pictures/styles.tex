@@ -1,0 +1,72 @@
+% Styles: \tikzset, styles in the picture's options, every node, styles with arguments,
+% colours and their mixes, line widths, dash patterns, arrow tips. A made-up paper for the corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\definecolor{ink}{RGB}{30,60,110}
+\colorlet{soft}{ink!20}
+\tikzset{
+  box/.style={draw=ink, fill=soft, rounded corners=2pt, minimum width=2cm},
+  link/.style={-{Stealth[length=4pt]}, thick, ink},
+  dot/.style={circle, fill=#1, inner sep=1.5pt},
+  dot/.default=black,
+}
+\begin{document}
+\section{Styles from the preamble}
+\begin{tikzpicture}
+  \node[box] (a) at (0,0) {first};
+  \node[box] (b) at (3,0) {second};
+  \draw[link] (a) -- (b);
+  \node[dot=red] at (1.5,-1) {};
+  \node[dot] at (2,-1) {};
+\end{tikzpicture}
+
+\section{Styles of the picture}
+\begin{tikzpicture}[state/.style={draw, circle, minimum size=1cm}, every path/.style={thick}]
+  \node[state] (s) at (0,0) {s};
+  \node[state] (t) at (2,0) {t};
+  \draw (s) -- (t);
+\end{tikzpicture}
+
+\section{Every node}
+\begin{tikzpicture}[every node/.style={draw, fill=yellow!20}]
+  \node at (0,0) {one};
+  \node at (2,0) {two};
+  \draw (0.5,0) -- (1.5,0);
+\end{tikzpicture}
+
+\section{Colours}
+\begin{tikzpicture}
+  \fill[ink] (0,0) rectangle (1,1);
+  \fill[ink!50] (1.2,0) rectangle (2.2,1);
+  \fill[ink!40!red] (2.4,0) rectangle (3.4,1);
+  \fill[soft] (3.6,0) rectangle (4.6,1);
+  \draw[color=green!60!black, fill=green!10] (5,0.5) circle (0.5);
+\end{tikzpicture}
+
+\section{Lines}
+\begin{tikzpicture}
+  \draw[ultra thin] (0,0) -- (4,0);
+  \draw[line width=2pt] (0,-0.5) -- (4,-0.5);
+  \draw[dash pattern=on 4pt off 2pt] (0,-1) -- (4,-1);
+  \draw[dotted, thick] (0,-1.5) -- (4,-1.5);
+  \draw[densely dashed, opacity=0.5] (0,-2) -- (4,-2);
+\end{tikzpicture}
+
+\section{Arrow tips}
+\begin{tikzpicture}
+  \draw[->] (0,0) -- (2,0);
+  \draw[<->] (0,-0.5) -- (2,-0.5);
+  \draw[-{Latex[length=3mm]}] (0,-1) -- (2,-1);
+  \draw[{Circle}-{Stealth}] (0,-1.5) -- (2,-1.5);
+  \draw[|-|] (0,-2) -- (2,-2);
+\end{tikzpicture}
+
+\section{Styles defined in the picture}
+\begin{tikzpicture}
+  \tikzset{marked/.style={draw=red, very thick}}
+  \tikzstyle{faint}=[gray!50]
+  \draw[marked] (0,0) -- (2,0);
+  \draw[faint] (0,-0.5) -- (2,-0.5);
+\end{tikzpicture}
+\end{document}

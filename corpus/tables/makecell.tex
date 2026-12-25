@@ -1,0 +1,37 @@
+% Cells of several lines and turned headers: \makecell and \thead, \shortstack, \rotatebox, a
+% diagonal corner with \diagbox, makecell's \Xhline, and a tabular inside a cell.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{makecell,graphicx,diagbox}
+\begin{document}
+\section{Lines in a cell}
+\begin{tabular}{lc}
+\thead{Name} & \thead{Two\\lines} \\
+\Xhline{1pt}
+first & \makecell{a\\b} \\
+second & \shortstack{c\\d} \\
+\end{tabular}
+
+\section{Turned}
+\begin{tabular}{lccc}
+& \rotatebox{90}{Monday} & \rotatebox{90}{Tuesday} & \rotatebox{90}{Wednesday} \\
+\hline
+Hall & x & & x \\
+Lab & & x & \\
+\end{tabular}
+
+\section{A diagonal corner}
+\begin{tabular}{|l|c|c|}
+\hline
+\diagbox{From}{To} & North & South \\
+\hline
+East & 3 & 5 \\
+\hline
+\end{tabular}
+
+\section{A table in a cell}
+\begin{tabular}{ll}
+Outer & \begin{tabular}{@{}c@{}}inner\\table\end{tabular} \\
+Next & plain \\
+\end{tabular}
+\end{document}

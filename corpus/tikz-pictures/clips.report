@@ -1,0 +1,22 @@
+picture 1, line 7: 4 items: 4 editable
+  points 7, 7 draggable; nodes 0
+       8 editable \draw (0,0) rectangle (4,2);
+      10 editable \clip (0.5,0.5) rectangle (3.5,1.5);
+      11 editable \draw[step=0.25, gray] (0,0) grid (4,2);
+      12 editable \fill[blue!20] (2,1) circle (1);
+picture 2, line 17: 7 items: 7 editable
+  points 11, 11 draggable; nodes 0
+      19 editable \clip (1,0) ellipse [x radius=1, y radius=0.5];
+      20 editable \fill[red!30] (0,-1) rectangle (2,1);
+      23 editable \clip (0,0) circle [radius=0.75];
+      24 editable \draw (-1,-1) -- (1,1);
+      25 editable \draw (-1,1) -- (1,-1);
+      27 editable \draw[clip] (7,0) circle (0.6);
+      28 editable \fill[green!30] (6,-1) rectangle (8,0);
+picture 3, line 32: 3 items: 3 editable
+  points 5, 5 draggable; nodes 0
+      33 editable \clip (-0.5,-0.5) rectangle (2.5,1);
+      34 editable \draw (0,0) -- (3,3);
+      35 editable \draw (0,0) circle (1.2);
+
+3 pictures (0 as blocks); 14 items: 14 editable, 0 shown, 0 drawing nothing; points 23, 23 draggable; nodes 0

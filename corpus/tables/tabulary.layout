@@ -1,0 +1,22 @@
+table 1 (line 11): tabulary in table
+  fitted: tabulary; landscape: no (else sidewaystable); spacing: arraystretch=- tabcolsep=- group=container
+  columns: l:simple/l L:tabulary/l R:tabulary/r; text columns: 2,3
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 2 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (a tabulary fills the line already: make it a tabular first); adjustbox no (a tabulary fills the line already: make it a tabular first)
+table 2 (line 22): tabulary
+  fitted: tabulary; landscape: no (else landscape); spacing: arraystretch=- tabcolsep=- group=-
+  columns: C:tabulary/c J:tabulary/j; text columns: 1,2
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  → tblr: yes
+  fit: tabularx yes; resizebox no (a tabulary fills the line already: make it a tabular first); adjustbox no (a tabulary fills the line already: make it a tabular first)

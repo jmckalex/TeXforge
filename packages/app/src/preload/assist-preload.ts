@@ -25,6 +25,7 @@ export const assistApi: AssistApi = {
   saveImage: (bytes, options) => ipcRenderer.invoke(ASSIST_INVOKE.saveImage, bytes, options),
   reveal: (file) => ipcRenderer.invoke(ASSIST_INVOKE.reveal, file),
   definers: (queries) => ipcRenderer.invoke(ASSIST_INVOKE.definers, queries),
+  installed: (names) => ipcRenderer.invoke(ASSIST_INVOKE.installed, names),
   clipboard: () => ipcRenderer.invoke(ASSIST_INVOKE.clipboard),
   lint: (request) => ipcRenderer.invoke(ASSIST_INVOKE.lint, request),
   pathForFile: (file) => {

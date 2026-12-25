@@ -168,6 +168,41 @@ function replaceWhole(x: object): object | undefined {
   return { ...(x as object), content: { version: c.version, length: c.length, hash: c.hash } };
 }
 
+/**
+ * A session's state for a session derived from it (core picture/fork.ts, docs/22 §8 "Stage 7, as
+ * built"): the host's timeline, the host halves of `checkpoints` (their ids the source store's,
+ * whose memory the reader copies itself) and the world as the VFS read it, in memory, written as a
+ * saved session's are and read back by `decodeFork` for another host. Nothing in the session
+ * changes. The caller makes sure the session is at rest (Conductor.forkable).
+ */
+export interface ForkImage {
+  readonly format: number;
+  readonly timeline: HostTimeline;
+  readonly checkpoints: HostCheckpoint[];
+  readonly world: VfsWorld;
+}
+
+export function captureFork(host: EngineHost, checkpoints: readonly HostCheckpoint[]): Uint8Array {
+  const t = host.saveTimeline();
+  try {
+    // The base is the source store's; the reader's store holds none of its checkpoints.
+    const image: ForkImage = { format: STATE_FORMAT, timeline: { ...t, base: null, memory: null }, checkpoints: [...checkpoints], world: host.vfs.persistWorld() };
+    const need = new Map<Stream, number>();
+    const marks: OverlayMark[] = [t.vfs.overlay, ...checkpoints.map((c) => c.vfs.overlay)];
+    for (const m of marks) for (const { stream, length } of m.streams.values()) need.set(stream, Math.max(need.get(stream) ?? 0, length));
+    return encodeGraph(image, classes(need), [{ tag: 'host', value: host }, { tag: 'vfs', value: host.vfs }], replaceWhole);
+  } finally {
+    host.dropTimeline(t);
+  }
+}
+
+/** Read back what `captureFork` wrote, for `host` (a new host over the same world). */
+export function decodeFork(bytes: Uint8Array, host: EngineHost): ForkImage {
+  const image = decodeGraph(bytes, classes(new Map()), [{ tag: 'host', value: host }, { tag: 'vfs', value: host.vfs as Vfs }]) as ForkImage;
+  if (!image || typeof image !== 'object' || image.format !== STATE_FORMAT) throw new Error('not a fork of this format');
+  return image;
+}
+
 /** Read back what `captureSession` wrote, for `host` (a new host of the same document). */
 export function decodeSession(bytes: Uint8Array, host: EngineHost): SessionImage {
   const image = decodeGraph(bytes, classes(new Map()), [{ tag: 'host', value: host }, { tag: 'vfs', value: host.vfs as Vfs }]) as SessionImage;

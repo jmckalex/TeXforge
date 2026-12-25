@@ -1,0 +1,37 @@
+% Colour: \rowcolors, \rowcolor, \cellcolor, \columncolor in the column spec, \arrayrulecolor.
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage[table]{xcolor}
+\begin{document}
+\section{Stripes}
+\rowcolors{2}{gray!15}{white}
+\begin{tabular}{lr}
+Colour & Count \\
+red & 3 \\
+blue & 5 \\
+green & 2 \\
+\end{tabular}
+
+\section{One row and one cell}
+\begin{tabular}{lll}
+\rowcolor{blue!10}
+Head & Head & Head \\
+a & \cellcolor{yellow!30}b & c \\
+d & e & \cellcolor[gray]{0.9}f \\
+\end{tabular}
+
+\section{A column}
+\begin{tabular}{>{\columncolor{gray!10}}lc}
+shaded & plain \\
+shaded & plain \\
+\end{tabular}
+
+\section{Coloured rules}
+\arrayrulecolor{blue}
+\begin{tabular}{|c|c|}
+\hline
+1 & 2 \\
+\hline
+\end{tabular}
+\arrayrulecolor{black}
+\end{document}

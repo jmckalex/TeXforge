@@ -1,0 +1,11 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tblr, line 8: 1 header row
+  column 3 r: 2 numbers, numeric yes, table-format 1.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+    to D: refused: a tblr table: its S column type is tabularray's siunitx library's (a later stage)
+table 2, tblr, line 15: 0 header rows
+table 3, longtblr, line 22: 0 header rows
+table 4, NiceTabular, line 28: 0 header rows

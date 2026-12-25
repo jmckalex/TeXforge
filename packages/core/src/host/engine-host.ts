@@ -1342,6 +1342,11 @@ export class EngineHost {
     return need;
   }
 
+  /** Whether `cp` is a clean run's under the generation in force (AuxState.clean): a derived session may start from it. */
+  clean(cp: HostCheckpoint): boolean {
+    return this.aux.clean(cp.aux, this.vfs.generation);
+  }
+
   /**
    * Bring the engine, just restored to `cp`, up to date with the generation's `.aux`: inject the
    * difference and run through the injected stretch one quiescent point at a time, until the
@@ -1451,6 +1456,21 @@ export class EngineHost {
     const engine = await this.#newEngine();
     this.engine?.dispose();
     this.engine = engine;
+    this.#takeTimeline(engine, t);
+  }
+
+  /**
+   * `adopt` into the instance `renew` made, which has not run, with nothing awaited: a picture
+   * session reads its paper's timeline and copies a checkpoint in at the same moment
+   * (core picture/fork.ts), so that the paper's session cannot change in between.
+   */
+  adoptRenewed(t: HostTimeline): void {
+    const engine = this.engine;
+    if (!engine || this.status !== 'none') throw new Error(`adoptRenewed: engine is ${engine ? this.status : 'missing'}`);
+    this.#takeTimeline(engine, t);
+  }
+
+  #takeTimeline(engine: EngineInstance, t: HostTimeline): void {
     this.#dropHeldMemory();
     this.terminal.reset();
     this.#dviHanded.clear();
@@ -1507,14 +1527,27 @@ export class EngineHost {
     return this.#logDate(from, this.options.now, false);
   }
 
-  /** Make the engine and the timeline what they were at `cp` (full copy, version 1). */
-  restore(cp: HostCheckpoint): number {
+  /**
+   * Make the engine and the timeline what they were at `cp` (full copy, version 1). With `from`,
+   * `cp` is a checkpoint of another host's store whose timeline this host has adopted (a picture
+   * session started from its paper's checkpoint, core picture/fork.ts): its memory is copied in as
+   * the names probe copies one (`copyInto`, `fresh` for an instance that has not run), and this
+   * host's store is not touched; take a checkpoint of its own after. Labels and citations are not
+   * brought up to date (the caller takes only a checkpoint that needs nothing: `clean`).
+   */
+  restore(cp: HostCheckpoint, from?: { store: PagedCheckpointStore; fresh?: { dirty: ReadonlyArray<readonly [number, number]> }; copied?: (memory: Uint8Array) => void }): number {
     const e = this.engine;
     if (!e) throw new Error('restore: no engine');
     this.#dropHeldMemory();
     const { ms } = timed(this.clock, () => this.costs.restore, () => {
-      e.ensureMemory(this.store.byteLength(cp.id));
-      this.store.restore(cp.id, new Uint8Array(e.memory.buffer), null);
+      if (from) {
+        e.ensureMemory(from.store.copyBytes(cp.id));
+        from.store.copyInto(cp.id, new Uint8Array(e.memory.buffer), from.fresh);
+        from.copied?.(new Uint8Array(e.memory.buffer));
+      } else {
+        e.ensureMemory(this.store.byteLength(cp.id));
+        this.store.restore(cp.id, new Uint8Array(e.memory.buffer), null);
+      }
       this.host.timeline.rollback(cp.vfs);
       this.#forgetCacheMisses(cp.journalIndex);
       this.#faceStop = null;
@@ -1540,19 +1573,35 @@ export class EngineHost {
     this.#pdfMark = cp.pdfMark;
     this.#lastBox = cp.lastBox;
     this.#activity = cp.lastActivity;
-    this.#base = cp.id;
+    this.#base = from ? null : cp.id;
     this.#heldClock = null;
     this.status = 'ready';
     this.death = null;
     this.stopReason = null;
     this.history = -1;
     cp.lastUsed = this.clock.now();
-    if (this.aux.enabled) {
+    if (this.aux.enabled && !from) {
       const t0 = this.clock.now();
       this.#bringUpToDate(cp);
       return ms + (this.clock.now() - t0);
     }
     return ms;
+  }
+
+  /**
+   * A checkpoint of another host's store, whose timeline this host has adopted (`adoptRenewed`), made
+   * this host's own (a picture session started from its paper's checkpoint, core picture/fork.ts):
+   * its memory copied into the instance, which has not run (`fresh`: copyInto's), and taken in this
+   * host's store at once, reading only the pages it may hold (`takeKnown`); the timeline put where
+   * it was, as `restore` puts it. Returns it as a checkpoint of this host's (its host halves are the
+   * adopted ones, as a saved session's are).
+   */
+  adoptCheckpoint(cp: HostCheckpoint, from: PagedCheckpointStore, fresh: { dirty: ReadonlyArray<readonly [number, number]> }): HostCheckpoint {
+    let id: CheckpointId | null = null;
+    this.restore(cp, { store: from, fresh, copied: (memory) => (id = this.store.takeKnown(memory, from.nonzeroRuns(cp.id))) });
+    this.#base = id;
+    const now = this.clock.now();
+    return { ...cp, id: id!, takenAt: now, lastUsed: now };
   }
 
   /**

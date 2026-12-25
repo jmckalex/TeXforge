@@ -13,7 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyByteEdits } from '../src/adapter.ts';
 import { AI_PLACES, AI_TINT_MS, aiTintedLines } from '../src/ai-place.ts';
+import { ASSISTANT_EDIT_EVENT } from '../src/assistant-edit.ts';
 import { encodeText, type TextFormat } from '../src/bytes.ts';
+import { outsideEditSpec } from '../src/outside-edit.ts';
 import { TexEditorPane, type FileRead } from '../src/pane.ts';
 import { beginOneStep, endOneStep } from '../src/snippets/one-step.ts';
 
@@ -390,6 +392,25 @@ describe('undo and redo passed on to the editor', () => {
     expect(w.text()).toBe('one\n2\nthree\n');
     // no view, no file on screen
     expect(open({ 'main.tex': TEXT }, false).pane.undoOrRedo('undo')).toBe(false);
+  });
+});
+
+describe('beside an assistant connected to the window (assistant-edit.ts, applyOutside)', () => {
+  it('keeps one undo step for each edit, its own and the side bar’s, and the hard wrap refills neither', () => {
+    const long = 'a word that goes on and on well past the column of the wrap';
+    const w = open({ 'main.tex': 'one\n\ntwo\n' });
+    w.pane.setProjectWrap({ mode: 'fill', column: 20 });
+    w.replace('one', long); // the side bar's
+    const at = w.text()!.indexOf('two');
+    const out = outsideEditSpec(w.pane.view!.state, [{ from: at, to: at + 3, insert: long, expect: 'two' }], ASSISTANT_EDIT_EVENT);
+    expect(out.ok && w.pane.applyOutside('main.tex', out.spec)).toBe(true);
+    expect(w.text()).toBe(`${long}\n\n${long}\n`);
+    w.inStep();
+    w.run(undo);
+    expect(w.text()).toBe(`${long}\n\ntwo\n`);
+    w.run(undo);
+    expect(w.text()).toBe('one\n\ntwo\n');
+    w.inStep();
   });
 });
 

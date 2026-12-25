@@ -1,5 +1,5 @@
 /**
- * Claude Code's output (docs/24-ai-side-bar.md): with `--output-format stream-json`, one JSON
+ * Claude Code's output (docs/27-ai-side-bar.md): with `--output-format stream-json`, one JSON
  * object on each line. Only what the side bar needs is read; every other line is 'other', and so
  * is a line that is not JSON.
  */

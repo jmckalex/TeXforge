@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { escapeHtml, HELP_IMAGES, inline, markdownToHtml, type Heading, type MarkdownContext } from './markdown.ts';
 import { generated, menuKeys } from './tables.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../shared/features.ts';
 
 export const HELP_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const CONTENT_DIR = path.join(HELP_DIR, 'content');
@@ -22,6 +23,70 @@ export const CONTENT_DIR = path.join(HELP_DIR, 'content');
  * test/smoke/help-screenshots.ts (`npm run help:screenshots -w @texforge/app`).
  */
 export const IMAGES_DIR = path.join(HELP_DIR, 'images');
+
+/** The TikZ picture editor's chapter (0601-tikz-pictures to 0616-tikz-troubleshooting). */
+const TIKZ_PAGES = [
+  '0601-tikz-pictures.md',
+  '0602-tikz-tutorial.md',
+  '0603-tikz-window.md',
+  '0604-tikz-tools.md',
+  '0605-tikz-handles.md',
+  '0606-tikz-inspector.md',
+  '0607-tikz-arrange.md',
+  '0608-tikz-loops.md',
+  '06085-tikz-pgfplots.md',
+  '06086-tikz-cd.md',
+  '0609-tikz-inline.md',
+  '0610-tikz-beamer.md',
+  '0611-tikz-libraries.md',
+  '0612-tikz-code.md',
+  '0613-tikz-editable.md',
+  '0614-tikz-speed.md',
+  '0615-tikz-keys.md',
+  '0616-tikz-troubleshooting.md',
+];
+
+/** The pages of a feature held back from this release (shared/features.ts): left out of the help. */
+export const HELD_BACK_PAGES: readonly string[] = [...(TABLE_EDITOR ? [] : ['05-tables.md', '0501-table-window.md']), ...(TIKZ_EDITOR ? [] : TIKZ_PAGES)];
+
+/** The help's markers of a feature's passages (`forRelease`), each with its switch in shared/features.ts. */
+export const RELEASE_MARKERS = { 'table-editor': TABLE_EDITOR, 'tikz-editor': TIKZ_EDITOR } as const;
+export type ReleaseMarker = keyof typeof RELEASE_MARKERS;
+
+/**
+ * A page's text as this release has it. Where a feature held back changes the words of a page
+ * that stays, both versions are written, each marker on a line of its own, the feature named by
+ * its marker (`RELEASE_MARKERS`: table-editor, tikz-editor):
+ *
+ *     <!-- tikz-editor -->
+ *     the words with the feature
+ *     <!-- else -->
+ *     the words without it (optional)
+ *     <!-- /tikz-editor -->
+ *
+ * A block is closed by its own name, and blocks do not nest.
+ */
+export function forRelease(src: string, file: string, on: Readonly<Record<ReleaseMarker, boolean>> = RELEASE_MARKERS): string {
+  const out: string[] = [];
+  let open: ReleaseMarker | null = null;
+  let part: 'with' | 'without' | null = null;
+  const names = Object.keys(RELEASE_MARKERS) as ReleaseMarker[];
+  src.split('\n').forEach((line, i) => {
+    const marker = line.trim();
+    const opens = names.find((n) => marker === `<!-- ${n} -->`);
+    const closes = names.find((n) => marker === `<!-- /${n} -->`);
+    if (opens || closes || marker === '<!-- else -->') {
+      const fits = opens ? part === null : closes ? part !== null && closes === open : part === 'with';
+      if (!fits) throw new Error(`help: ${file}:${i + 1}: ${marker} out of place`);
+      part = opens ? 'with' : closes ? null : 'without';
+      open = opens ?? (closes ? null : open);
+      return;
+    }
+    if (part === null || (part === 'with') === on[open!]) out.push(line);
+  });
+  if (open !== null) throw new Error(`help: ${file}: <!-- ${open} --> not closed`);
+  return out.join('\n');
+}
 
 /** A PNG's width and height in pixels, from its IHDR chunk; null if it is not a PNG. */
 export function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
@@ -65,7 +130,7 @@ export interface HelpBuild {
 
 /** Build the page from the sections in `dir`. */
 export async function buildHelp(dir: string = CONTENT_DIR, images: string = IMAGES_DIR): Promise<HelpBuild> {
-  const files = (await readdir(dir)).filter((f) => /^\d+-[a-z0-9-]+\.md$/.test(f)).sort();
+  const files = (await readdir(dir)).filter((f) => /^\d+-[a-z0-9-]+\.md$/.test(f) && !HELD_BACK_PAGES.includes(f)).sort();
   const keys = menuKeys();
   const used = new Set<string>();
   const menuPaths: string[] = [];
@@ -73,7 +138,7 @@ export async function buildHelp(dir: string = CONTENT_DIR, images: string = IMAG
   const sections: HelpSection[] = [];
   for (const file of files) {
     const id = file.replace(/^\d+-/, '').replace(/\.md$/, '');
-    const src = await readFile(path.join(dir, file), 'utf8');
+    const src = forRelease(await readFile(path.join(dir, file), 'utf8'), file);
     const ctx: MarkdownContext = { menuKey: (p) => keys.get(p) ?? null, menuPaths, usedIds: used, idPrefix: id, screenshots, screenshot: (n) => screenshotSize(images, n) };
     ctx.generated = (name) => generated(name, ctx);
     if (used.has(id)) throw new Error(`help: two sections are called ${id}`);
@@ -85,7 +150,12 @@ export async function buildHelp(dir: string = CONTENT_DIR, images: string = IMAG
     sections.push({ id, title: title.text, file, headings: headings.slice(1), html });
   }
   if (sections.length === 0) throw new Error(`help: no sections in ${dir}`);
-  return { html: page(sections, { menuKey: (p) => keys.get(p) ?? null }), sections, menuPaths, screenshots };
+  const html = page(sections, { menuKey: (p) => keys.get(p) ?? null });
+  // a link to a page or a heading that is not there (one held back from this release, say) stops the build
+  const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!));
+  const broken = [...new Set([...html.matchAll(/href="#([^"]*)"/g)].map((m) => m[1]!).filter((t) => !ids.has(t)))];
+  if (broken.length > 0) throw new Error(`help: links to nothing: ${broken.map((t) => `#${t}`).join(', ')}`);
+  return { html, sections, menuPaths, screenshots };
 }
 
 function page(sections: HelpSection[], ctx: MarkdownContext): string {

@@ -1,5 +1,5 @@
 /**
- * The AI side bar's conversation (docs/24-ai-side-bar.md), without the DOM: what was asked and
+ * The AI side bar's conversation (docs/27-ai-side-bar.md), without the DOM: what was asked and
  * answered, the events of the running turn, its tool calls and the lines that show them,
  * stopping, errors and new conversations; and what else the side bar decides, about its model
  * menu, its keys, the line above the input and scrolling. side-bar.ts draws it.

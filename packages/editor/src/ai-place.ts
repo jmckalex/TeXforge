@@ -1,5 +1,5 @@
 /**
- * What the AI side bar (docs/24-ai-side-bar.md) keeps in every open file's state.
+ * What the AI side bar (docs/27-ai-side-bar.md) keeps in every open file's state.
  *
  * Named places: the cursor or the selection of the file on screen when a message was sent
  * (pane.ts `holdPlace`). They move with every change of their file, on screen or not. A place of

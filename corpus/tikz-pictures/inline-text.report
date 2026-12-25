@@ -1,0 +1,23 @@
+picture 1 (\tikz), line 8: 1 item: 1 editable
+  points 1, 1 draggable; nodes 0
+       8 editable \fill (0,0) circle (2pt);
+picture 2 (\tikz), line 9: 2 items: 2 editable
+  points 3, 2 draggable; nodes 0
+       9 editable \draw[->] (0,0) -- (1.5em,0);
+       9 editable \fill (0,0) circle (1pt);
+picture 3 (\tikz), line 10: 1 item: 1 editable
+  points 0, 0 draggable; nodes 1
+      10 editable \node[circle, draw, inner sep=1pt] (n) {1};
+picture 4 (\tikz), line 11: 1 item: 0 editable, 1 shown
+  shown: a \foreach: what it draws is shown
+      11 shown    \foreach \x in {0,...,3} \fill (\x*0.4em,0) circle (0.1em);  [a \foreach: what it draws is shown]
+picture 5 (\tikz), line 12: 1 item: 1 editable
+  points 0, 0 draggable; nodes 0
+      12 editable \draw[domain=0:2] plot (\x, {sin(\x*180)});
+picture 6, line 15: 2 items: 2 editable
+  points 3, 2 draggable; nodes 1
+      16 editable \node[draw] (a) at (0,0) {see \tikz[baseline] \draw (0,0) re
+      17 editable \draw[->] (a) -- (3,0);
+
+6 pictures (0 as blocks); 8 items: 7 editable, 1 shown, 0 drawing nothing; points 7, 5 draggable; nodes 2
+shown: a \foreach: what it draws is shown

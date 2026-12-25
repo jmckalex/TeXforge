@@ -1,0 +1,25 @@
+% Inline \tikz: in running text, with a baseline, in braces; and a picture inside a node.
+% A made-up paper for the TikZ editor's corpus.
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\begin{document}
+\section{In the text}
+A small circle \tikz \draw (0,0) circle (1ex); sits in this sentence, and a box
+\tikz[baseline=(b.base)] \node[draw, inner sep=1pt] (b) {here}; sits on its baseline.
+A path in braces: \tikz{\draw (0,0) -- (1em,0.5em); \fill (0,0) circle (1pt);} ends here.
+
+\section{A picture in a node}
+\begin{tikzpicture}
+  \node[draw] (outer) at (0,0) {outside \tikz \fill[red] (0,0) circle (3pt); inside};
+  \draw[->] (outer) -- (3,0);
+  \node[draw] at (5,0) {\begin{tikzpicture}\draw (0,0) rectangle (0.5,0.5);\end{tikzpicture}};
+\end{tikzpicture}
+
+\section{An inline picture before a display}
+Some text \tikz[baseline] \draw[->] (0,0.5ex) -- (2em,0.5ex); and then:
+
+\begin{tikzpicture}
+  \draw (0,0) -- (2,1);
+  \node at (1,1) {display};
+\end{tikzpicture}
+\end{document}

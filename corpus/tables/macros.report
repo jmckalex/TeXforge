@@ -1,0 +1,32 @@
+table 1, tabular, line 10: a block: inside a macro's definition: typeset where the macro is used
+table 2, tabular, line 13: 2 rows × 2 columns, 4 cells: 2 editable, 2 shown (1 row)
+  manner: rows over several lines, sep " & "
+  shown: \entry writes & (its definition in the document)
+      14 editable Name & Value \\
+      15 shown    \entry{alpha}{1} \entry{beta}{2} last & 9 \\  [\entry writes & (its definition in the document)]
+table 3, tabular, line 21: 1 row × 2 columns, 3 cells: 0 editable, 3 shown (1 row)
+  manner: rows over several lines, sep " & ", last row without a row end
+  shown: \nl writes \\ (its definition in the document)
+      22 shown    one & two \nl three & four \nl  [\nl writes \\ (its definition in the document)]
+table 4, tabular, line 27: 3 rows × 2 columns, 5 cells: 4 editable, 1 shown (1 row)
+  manner: a row per line, sep " & ", last row without a row end
+  shown: rows read from a file by \input
+      28 editable alpha & 1 \\
+      29 editable beta & 2 \\
+      30 shown    \input{parts/rows}  [rows read from a file by \input]
+table 5, tabular, line 34: 2 rows × 2 columns, 3 cells: 2 editable, 1 shown (1 row)
+  rules: hline
+  manner: a row per line, sep " & ", hline, last row without a row end
+  shown: rows written by \csvreader
+      35 editable Name & Count \\
+      37 shown    \csvreader[late after line=\\, head to column names]{parts/d  [rows written by \csvreader]
+table 6, \csvreader, line 41: a block: made by \csvreader from data: shown as one block (its data may be edited instead, a later stage)
+table 7, \pgfplotstabletypeset, line 45: a block: made by \pgfplotstabletypeset from data: shown as one block (its data may be edited instead, a later stage)
+table 8, tabular, line 51: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      52 editable Unit & \unitcell{kg} \\
+      53 editable Other & \unitcell{m} \\
+
+8 tables (3 as blocks); 10 rows, 19 cells: 12 editable, 7 shown (4 rows); multicolumn 0, multirow 0
+rules: hline
+blocks and shown rows: \entry writes & (its definition in the document); \nl writes \\ (its definition in the document); inside a macro's definition: typeset where the macro is used; made by \csvreader from data: shown as one block (its data may be edited instead, a later stage); made by \pgfplotstabletypeset from data: shown as one block (its data may be edited instead, a later stage); rows read from a file by \input; rows written by \csvreader

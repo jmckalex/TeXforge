@@ -12,6 +12,7 @@
 import { openSearchPanel } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { isolateHistory, redo, undo } from '@codemirror/commands';
+import { lineChanges, LinkedUndo } from './linked-undo.ts';
 import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type ChangeDesc, type Extension, type SelectionRange, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { Definition, Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
@@ -38,7 +39,7 @@ import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
 import { editorContextMenu, type ContextTarget } from './context-menu.ts';
 import { packageAtPos } from './package-docs.ts';
 import { citeSpec } from './cite.ts';
-import { EditorAssist, type AssistApi, type PackageAdded } from './assist/index.ts';
+import { EditorAssist, insertTable, packagePlan, tableCommand, type AssistApi, type GalleryChoice, type PackageAdded, type TableCommand } from './assist/index.ts';
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
 import { insertSnippet, snippetConfig, type SnippetConfig } from './snippets/editor.ts';
 import { SnippetLibrary, type Snippet } from './snippets/library.ts';
@@ -55,6 +56,15 @@ import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiAhead, aiEditStart, aiFills, aiLines
 import type { LintWarning } from './lint/chktex.ts';
 import type { BibProblem } from './bib/check.ts';
 import type { QuickFix } from './fixes/plan.ts';
+import { pictureAt, preambleEdits } from '@texforge/tikz';
+import type { NewColour, PreambleStyleIntent } from '@texforge/tikz';
+import { addTableLink, removeTableLink, setTablePending, tableApplySpec, tableLinkAt, tableLinkOf, tableMarkClick, tableToLink } from './table-link.ts';
+import { addPictureLink, PICTURE_APPLY_EVENT, pictureApplySpec, pictureLabel, pictureLinkAt, pictureMarkClick, pictureToLink, removePictureLink, setPicturePending, type PictureWrap } from './picture-link.ts';
+import { clearFlash, flashOutside, outsideEditSpec, suggestOutside, type Suggestion } from './outside-edit.ts';
+
+/** How long an outside edit stays highlighted (ms). */
+const FLASH_MS = 2500;
+const asArray = <T>(x: T | readonly T[] | undefined): T[] => (x === undefined ? [] : Array.isArray(x) ? [...(x as T[])] : [x as T]);
 
 /** The app's command keys (registry commands scoped to the editor), above the default keymap. */
 const commandKeysCompartment = new Compartment();
@@ -151,12 +161,20 @@ export interface EditorHost {
   /** Open a project file at a line (1-based): a "cited here" mark's place. Absent: the marks list places without going there. */
   openAt?(file: FileId, line: number): void;
   /**
-   * A right click on a package or class name (`\usepackage{siunitx}`), a label or a citation key
-   * (context-menu.ts): the shell asks main for the native menu (the documentation, the package's
-   * file read-only, Rename) and does what is chosen; `place` first puts the cursor on the clicked
-   * key (false: the text changed). Absent: the click is the browser's.
+   * A right click on a package or class name (`\usepackage{siunitx}`), a label or a citation key,
+   * or in a TikZ picture (context-menu.ts): the shell asks main for the native menu (the
+   * documentation, the package's file read-only, Rename, Edit Picture) and does what is chosen;
+   * `place` first puts the cursor on the clicked key or in the picture (false: the text changed).
+   * Absent: the click is the browser's.
    */
   contextMenu?(target: ContextTarget, place: () => boolean): void;
+  /**
+   * A click on an open picture's gutter mark (picture-link.ts): bring the picture window of link
+   * `id` (`PictureAtCursor.id`) forward. Absent: the mark only shows.
+   */
+  pictureMark?(id: number): void;
+  /** A click on an open table's gutter mark (table-link.ts): bring the table window of link `id` forward. */
+  tableMark?(id: number): void;
   /**
    * Open a file of the TeX installation in a read-only tab, at `line` (1-based): `what` is a file
    * name as kpsewhich takes it (`amsmath.sty`, `article`) or its path in its tree
@@ -329,6 +347,27 @@ interface Entry {
   holds: FieldHolds;
 }
 
+/** The picture at the cursor, linked for a picture window (`pictureAtCursor`). */
+export interface PictureAtCursor {
+  /** The link's number in this pane. */
+  id: number;
+  file: FileId;
+  /** The picture's text, from `\begin{tikzpicture}` to the end of its `\end` (an inline picture's from `\tikz` to its end). */
+  text: string;
+  /** The line of its `\begin` (or `\tikz`; 1-based). */
+  line: number;
+  /** A `\label` in it or just after it (the figure's), for the window's title. */
+  label: string | null;
+  /** The version of the file the session has, and the picture's range there in bytes. */
+  version: number;
+  bytes: { from: number; to: number };
+  /** It was linked already: its window is open. */
+  existing: boolean;
+}
+
+/** The table at the cursor, linked for a table window (`tableAtCursor`): as a picture's (`PictureAtCursor`). */
+export type TableAtCursor = PictureAtCursor;
+
 /** A read-only tab: a file of the TeX installation, never part of the project, never sent anywhere. */
 interface ReadOnlyEntry {
   state: EditorState;
@@ -358,6 +397,16 @@ export class TexEditorPane {
   readonly #host: EditorHost;
   readonly #api: PaneApi | undefined;
   readonly #entries = new Map<FileId, Entry>();
+  /** Picture windows' links (picture-link.ts): the file each is in. */
+  readonly #pictureFiles = new Map<number, FileId>();
+  /** Table windows' links (table-link.ts): the file each is in. */
+  readonly #tableFiles = new Map<number, FileId>();
+  #tableIds = 0;
+  /** A picture's Apply across the paper and its data files: one Undo in all of them (linked-undo.ts). */
+  readonly #linked = new LinkedUndo();
+  /** Outside edits' highlights, cleared after a moment (`applyOutside`). */
+  readonly #flashTimers = new Map<FileId, ReturnType<typeof setTimeout>>();
+  #pictureIds = 0;
   readonly #diagnostics = new DiagnosticStore();
   #structure: Structure | null = null;
   #files: { at: number; list: readonly string[] } | null = null;
@@ -705,6 +754,8 @@ export class TexEditorPane {
     for (const [file, entry] of order) this.#entries.set(file === from ? to : file, entry);
     this.#order = this.#order.map((k) => (k === from ? to : k));
     if (this.#active === from) this.#active = to;
+    for (const [id, f] of this.#pictureFiles) if (f === from) this.#pictureFiles.set(id, to);
+    for (const [id, f] of this.#tableFiles) if (f === from) this.#tableFiles.set(id, to);
     if (this.#inverse?.file === from) this.#inverse = null;
     this.#bib.forget(from);
     this.#lintWatch.forget(from);
@@ -1063,6 +1114,405 @@ export class TexEditorPane {
     return insertConstruct(view, spec);
   }
 
+  /** A Table submenu command with its argument (Paragraph Column's width; assist/table-edit.ts). */
+  tableCommand(cmd: TableCommand, arg?: string): boolean {
+    const view = this.#view;
+    if (!view || view.state === this.#empty || this.#roShown !== null) return false;
+    view.focus();
+    return tableCommand(view, cmd, arg);
+  }
+
+  /** Insert → Table…'s table at the cursor, the packages it needs in the same undo step (assist/table-edit.ts). */
+  insertTable(choice: GalleryChoice): boolean {
+    const view = this.#view;
+    if (!view || view.state === this.#empty || this.#roShown !== null) return false;
+    view.focus();
+    return insertTable(view, choice);
+  }
+
+  // ---------------------------------------------------------------- picture windows (docs/22 §3.1, §2.4)
+
+  /**
+   * The `tikzpicture` or inline `\tikz` around the cursor of the file on screen, linked for a
+   * picture window (picture-link.ts `pictureToLink`): its range is tinted and mapped through every
+   * change until `dropPicture`. A picture already linked gives its link again (its window is
+   * brought forward). Or why there is none to edit.
+   */
+  pictureAtCursor(): PictureAtCursor | { error: string } {
+    this.#stash();
+    const file = this.#active;
+    const e = file === null ? undefined : this.#entries.get(file);
+    if (file === null || !e) return { error: 'Open the file with the picture first.' };
+    const state = e.state;
+    const pos = state.selection.main.head;
+    const linked = pictureLinkAt(state, pos);
+    let range: { id: number; from: number; to: number };
+    if (linked) range = linked;
+    else {
+      const found = pictureToLink(state.doc.toString(), pos);
+      if ('error' in found) return found;
+      range = { id: ++this.#pictureIds, from: found.from, to: found.to };
+      this.#apply(file, e, { effects: addPictureLink.of(range) });
+      this.#pictureFiles.set(range.id, file);
+    }
+    const now = this.#entries.get(file)!;
+    const doc = now.state.doc;
+    const text = doc.sliceString(range.from, range.to);
+    const label = pictureLabel(doc.sliceString(range.from, Math.min(doc.length, range.to + 600)), 0, range.to - range.from);
+    const b = now.buffer;
+    return {
+      id: range.id,
+      file,
+      text,
+      line: doc.lineAt(range.from).number,
+      label,
+      version: b.version,
+      bytes: { from: b.offset(b.toSent(range.from)), to: b.offset(b.toSent(range.to)) },
+      existing: linked !== null,
+    };
+  }
+
+  /**
+   * Insert → Picture…: an empty link at the cursor of the file on screen, a new picture's place, for
+   * a picture window that starts with an empty picture; its Apply puts the picture there
+   * (`pictureApplySpec`). Or why the picture cannot go there.
+   */
+  newPictureAtCursor(): PictureAtCursor | { error: string } {
+    this.#stash();
+    const file = this.#active;
+    const e = file === null ? undefined : this.#entries.get(file);
+    if (file === null || !e) return { error: 'Open the file to put the picture in first.' };
+    const pos = e.state.selection.main.head;
+    const doc = e.state.doc.toString();
+    const linked = pictureLinkAt(e.state, pos);
+    if (linked && linked.from === linked.to) return this.#atCursor(file, linked, true);
+    if (linked || pictureAt(doc, pos)) return { error: 'The cursor is in a picture already: Edit Picture edits it.' };
+    if (doc.indexOf('\\begin{document}', pos) >= 0) return { error: 'The cursor is in the preamble: put it where the picture goes in the document.' };
+    const range = { id: ++this.#pictureIds, from: pos, to: pos };
+    this.#apply(file, e, { effects: addPictureLink.of(range) });
+    this.#pictureFiles.set(range.id, file);
+    return this.#atCursor(file, range, false);
+  }
+
+  #atCursor(file: FileId, range: { id: number; from: number; to: number }, existing: boolean): PictureAtCursor {
+    const now = this.#entries.get(file)!;
+    const b = now.buffer;
+    return {
+      id: range.id,
+      file,
+      text: '',
+      line: now.state.doc.lineAt(range.from).number,
+      label: null,
+      version: b.version,
+      bytes: { from: b.offset(b.toSent(range.from)), to: b.offset(b.toSent(range.to)) },
+      existing,
+    };
+  }
+
+  /**
+   * A picture window's Apply: the link's range replaced by `text` as one Undo step, if it still
+   * holds `base` (the text the window's edits were made against). What happened, in words when not.
+   * `more.libraries`: TikZ libraries the picture needs, and `more.preamble`: the layers' preamble
+   * lines, added to the preamble in the same Undo step when `more.main` (the project's main file) is
+   * the picture's file and does not have them yet (packages/tikz `preambleChanges`); in another
+   * file, `addTikzLibraries` and `addPreambleLines`. `more.styles` and `more.colours`: named styles'
+   * intents and new colours (packages/tikz `preambleEdits`), made in the same step when the picture is
+   * in the main file; one that cannot be made refuses the Apply, in words. In another file,
+   * `addPreambleEdits`. `more.packages`: a new diagram's `\usepackage{tikz-cd}` (packages/tikz
+   * `PICTURE_PACKAGES`), the same way (`addPicturePackages` in another file). `more.wrap`: a new
+   * picture's figure. When the picture is in the main file, what was added (`libraries`, `preamble`,
+   * `packages`: the lines); else none.
+   */
+  applyPicture(
+    id: number,
+    base: string,
+    text: string,
+    more: { libraries?: readonly string[]; preamble?: readonly string[]; styles?: readonly PreambleStyleIntent[]; colours?: readonly NewColour[]; packages?: readonly string[]; main?: FileId | null; wrap?: PictureWrap | null; files?: ReadonlyArray<{ file: FileId; base: string; text: string }> } = {},
+  ): { ok: true; libraries?: string[]; preamble?: string[]; packages?: string[] } | { ok: false; reason: string } {
+    this.#stash();
+    const file = this.#pictureFiles.get(id);
+    const e = file === undefined ? undefined : this.#entries.get(file);
+    if (file === undefined || !e) return { ok: false, reason: 'The picture’s file is no longer open in the main window. Open it again, then Apply.' };
+    // data files (docs/26 P5): each open, holding what the window's edits were made against
+    for (const f of more.files ?? []) {
+      const fe = this.#entries.get(f.file);
+      if (!fe || f.file === file) return { ok: false, reason: `${f.file} is not open in the main window.` };
+      if (fe.state.doc.toString() !== f.base) return { ok: false, reason: `${f.file} has changed since the picture window read it.` };
+    }
+    const inMain = more.main === file;
+    const pre = inMain ? preambleEdits(e.state.doc.toString(), { libraries: more.libraries ?? [], lines: more.preamble ?? [], styles: more.styles ?? [], colours: more.colours ?? [], packages: more.packages ?? [] }) : null;
+    if (pre && 'error' in pre) return { ok: false, reason: `Not applied: ${pre.error}.` };
+    // only data files changed: the paper is left as it is (its picture still there, as `base`)
+    if (base === text && !more.wrap && !pre?.changes.length && more.files && more.files.length > 0) {
+      const at = pictureApplySpec(e.state, id, base, text);
+      if (!at.ok) return { ok: false, reason: at.reason === 'gone' ? 'The picture is no longer in the paper.' : 'The paper’s text of the picture has changed since this window last had it.' };
+      this.#applyFiles(new Map(), more.files);
+      return pre ? { ok: true, libraries: pre.libraries, preamble: pre.lines } : { ok: true };
+    }
+    const r = pictureApplySpec(e.state, id, base, text, { changes: pre?.changes ?? [], wrap: more.wrap ?? null });
+    if (!r.ok) {
+      const reason = {
+        changed: 'The paper’s text of the picture has changed since this window last had it.',
+        gone: 'The picture is no longer in the paper.',
+        ambiguous: 'The picture’s text is in the paper more than once; Apply cannot tell which.',
+      }[r.reason];
+      return { ok: false, reason };
+    }
+    this.applyOutside(file, r.spec);
+    if (more.files && more.files.length > 0) this.#applyFiles(new Map([[file, e.state]]), more.files);
+    return pre ? { ok: true, libraries: pre.libraries, preamble: pre.lines, packages: pre.packages } : { ok: true };
+  }
+
+  /**
+   * `\usetikzlibrary{…}` for those of `libraries` an open file's preamble does not load, as an
+   * outside edit of its own (one Undo step in that file). The libraries added; null when the file
+   * is not open.
+   */
+  addTikzLibraries(file: FileId, libraries: readonly string[]): string[] | null {
+    const r = this.#addToPreamble(file, { libraries });
+    return r && !('error' in r) ? r.libraries : null;
+  }
+
+  /**
+   * The layers' preamble lines (`\pgfdeclarelayer{…}`, `\pgfsetlayers{…}`; packages/tikz
+   * `preambleLinesChange`) an open file's preamble does not have, as an outside edit of its own (one
+   * Undo step in that file). The lines added; null when the file is not open.
+   */
+  addPreambleLines(file: FileId, lines: readonly string[]): string[] | null {
+    const r = this.#addToPreamble(file, { lines });
+    return r && !('error' in r) ? r.lines : null;
+  }
+
+  /**
+   * Libraries, the layers' lines, named styles' intents and new colours (packages/tikz
+   * `preambleEdits`) in an open file's preamble, as an outside edit of its own (one Undo step in that
+   * file): what was added; an error in words when an intent cannot be made (nothing is changed);
+   * null when the file is not open.
+   */
+  addPreambleEdits(file: FileId, edits: { libraries?: readonly string[]; lines?: readonly string[]; styles?: readonly PreambleStyleIntent[]; colours?: readonly NewColour[] }): { libraries: string[]; lines: string[]; styles: string[]; colours: string[] } | { error: string } | null {
+    return this.#addToPreamble(file, edits);
+  }
+
+  /**
+   * A new diagram's `\usepackage{tikz-cd}` (and TikZ's babel library with babel) when an open
+   * file's preamble lacks it, as an outside edit of its own. The lines added; null when the file is
+   * not open.
+   */
+  addPicturePackages(file: FileId, packages: readonly string[]): string[] | null {
+    const r = this.#addToPreamble(file, { packages });
+    return r && !('error' in r) ? r.packages : null;
+  }
+
+  #addToPreamble(
+    file: FileId,
+    edits: { libraries?: readonly string[]; lines?: readonly string[]; styles?: readonly PreambleStyleIntent[]; colours?: readonly NewColour[]; packages?: readonly string[] },
+  ): { libraries: string[]; lines: string[]; styles: string[]; colours: string[]; packages: string[] } | { error: string } | null {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e) return null;
+    const none = { libraries: [], lines: [], styles: [], colours: [], packages: [] };
+    const pre = preambleEdits(e.state.doc.toString(), edits);
+    if ('error' in pre) return pre;
+    if (pre.changes.length === 0) return none;
+    const out = outsideEditSpec(e.state, pre.changes, PICTURE_APPLY_EVENT);
+    if (!out.ok) return none;
+    this.applyOutside(file, out.spec);
+    return { libraries: pre.libraries, lines: pre.lines, styles: pre.styles, colours: pre.colours, packages: pre.packages };
+  }
+
+  // ---------------------------------------------------------------- outside edits (outside-edit.ts; docs/23 §8)
+
+  /**
+   * An open file as an outside edit sees it (on screen or not): its state now, its version, whether
+   * it has unsaved changes, and a line of an earlier version carried to now (null when that
+   * version is no longer in its history). Null when the file is not open.
+   */
+  outsideState(file: FileId): { state: EditorState; version: number; dirty: boolean; lineNow(line: number, version: number): number | null } | null {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e) return null;
+    const log = e.buffer.log;
+    return {
+      state: e.state,
+      version: e.buffer.version,
+      dirty: !e.state.doc.eq(e.saved),
+      lineNow: (line, version) => {
+        if (version === e.buffer.version) return line;
+        const old = log.docAt(version);
+        if (old === null || line < 1 || line > old.lines) return null;
+        let pos = log.mapPos(version, old.line(line).from, 1);
+        if (pos === null) return null;
+        if (e.buffer.pending) pos = e.buffer.pending.mapPos(pos, 1);
+        const doc = this.#entries.get(file)!.state.doc;
+        return doc.lineAt(Math.min(pos, doc.length)).number;
+      },
+    };
+  }
+
+  /**
+   * Make an outside edit (`outsideEditSpec`'s transaction) in an open file, on screen or not: one
+   * Undo step, sent to the session like any edit. `flash`: ranges of the new text to highlight for
+   * a moment, scrolled into view when the file is on screen. False if the file is not open.
+   */
+  applyOutside(file: FileId, spec: TransactionSpec, flash?: ReadonlyArray<{ from: number; to: number }>): boolean {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e) return false;
+    const marks: StateEffect<unknown>[] = [];
+    if (flash && flash.length > 0) {
+      marks.push(flashOutside.of(flash));
+      if (file === this.#active && this.#view) marks.push(EditorView.scrollIntoView(flash[0]!.from, { y: 'nearest', yMargin: 40 }));
+    }
+    this.#apply(file, e, marks.length > 0 ? { ...spec, effects: [...asArray(spec.effects), ...marks] } : spec);
+    if (flash && flash.length > 0) {
+      clearTimeout(this.#flashTimers.get(file));
+      this.#flashTimers.set(file, setTimeout(() => {
+        this.#flashTimers.delete(file);
+        this.#stash();
+        const now = this.#entries.get(file);
+        if (now) this.#apply(file, now, { effects: clearFlash.of(null) });
+      }, FLASH_MS));
+    }
+    this.#render();
+    this.#host.changed();
+    return true;
+  }
+
+  /** Show a suggestion in an open file (null: none), and that file, scrolled to it. False if the file is not open. */
+  suggest(file: FileId, s: Suggestion | null): boolean {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e) return false;
+    if (s && file !== this.#active) this.show(file);
+    const now = this.#entries.get(file)!;
+    const scroll = s && file === this.#active && this.#view && s.changes[0] ? [EditorView.scrollIntoView(s.changes[0].from, { y: 'nearest', yMargin: 40 })] : [];
+    this.#apply(file, now, { effects: [suggestOutside.of(s), ...scroll] });
+    return true;
+  }
+
+  /** The byte offset, in the text the session has, of the start of a line of an open file (SyncTeX's forward search); null if not open. */
+  offsetOfLine(file: FileId, line: number): number | null {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e) return null;
+    const doc = e.state.doc;
+    const pos = doc.line(Math.min(Math.max(1, line), doc.lines)).from;
+    return e.buffer.offset(e.buffer.toSent(pos));
+  }
+
+  /**
+   * A picture window's unapplied state changed (its working copy differs from the paper's text, or
+   * no longer does): the link's gutter mark shows it. Nothing when the link is not open.
+   */
+  setPicturePending(id: number, pending: boolean): void {
+    this.#stash();
+    const file = this.#pictureFiles.get(id);
+    const e = file === undefined ? undefined : this.#entries.get(file);
+    if (file !== undefined && e) this.#apply(file, e, { effects: setPicturePending.of({ id, pending }) });
+  }
+
+  /** The picture window closed: its link goes, and its tint and gutter mark. */
+  dropPicture(id: number): void {
+    this.#stash();
+    const file = this.#pictureFiles.get(id);
+    this.#pictureFiles.delete(id);
+    const e = file === undefined ? undefined : this.#entries.get(file);
+    if (file !== undefined && e) this.#apply(file, e, { effects: removePictureLink.of(id) });
+  }
+
+  // ---------------------------------------------------------------- table windows (docs/25 §5.1)
+
+  /**
+   * The table around the cursor of the file on screen, linked for a table window (table-link.ts
+   * `tableToLink`): the float holding it alone, else its environment; tinted and mapped through
+   * every change until `dropTable`. A table already linked gives its link again. Or why there is none.
+   */
+  tableAtCursor(): TableAtCursor | { error: string } {
+    this.#stash();
+    const file = this.#active;
+    const e = file === null ? undefined : this.#entries.get(file);
+    if (file === null || !e) return { error: 'Open the file with the table first.' };
+    const pos = e.state.selection.main.head;
+    const linked = tableLinkAt(e.state, pos);
+    let range: { id: number; from: number; to: number };
+    let label: string | null = null;
+    if (linked) range = linked;
+    else {
+      const found = tableToLink(e.state.doc.toString(), pos);
+      if ('error' in found) return found;
+      range = { id: ++this.#tableIds, from: found.from, to: found.to };
+      label = found.label;
+      this.#apply(file, e, { effects: addTableLink.of(range) });
+      this.#tableFiles.set(range.id, file);
+    }
+    const now = this.#entries.get(file)!;
+    const doc = now.state.doc;
+    const b = now.buffer;
+    if (linked) {
+      const again = tableToLink(doc.toString(), range.from + 1);
+      label = 'error' in again ? null : again.label;
+    }
+    return {
+      id: range.id,
+      file,
+      text: doc.sliceString(range.from, range.to),
+      line: doc.lineAt(range.from).number,
+      label,
+      version: b.version,
+      bytes: { from: b.offset(b.toSent(range.from)), to: b.offset(b.toSent(range.to)) },
+      existing: linked !== null,
+    };
+  }
+
+  /**
+   * A table window's Apply: the link's range replaced by `text` as one Undo step, if it still holds
+   * `base`; with `packages` (packages/tables `EditResult.packages`) added to the preamble in the same
+   * step when the table is in `main`, the project's main file (assist/table-edit.ts `packagePlan`).
+   * The packages not added there (`missing`) are the caller's to add to the main file.
+   */
+  applyTable(id: number, base: string, text: string, more: { packages?: readonly string[]; main?: FileId | null } = {}): { ok: true; added: string[]; missing: string[]; notes: string[] } | { ok: false; reason: string } {
+    this.#stash();
+    const file = this.#tableFiles.get(id);
+    const e = file === undefined ? undefined : this.#entries.get(file);
+    if (file === undefined || !e) return { ok: false, reason: 'The table’s file is no longer open in the main window. Open it again, then Apply.' };
+    const packages = more.packages ?? [];
+    const inMain = more.main === file || (more.main == null && /^[ \t]*\\documentclass\b/m.test(e.state.doc.toString()));
+    const link = tableLinkOf(e.state, id);
+    const plan = inMain && packages.length > 0 ? packagePlan(e.state, packages, link?.from ?? e.state.doc.length) : null;
+    const changes = (plan?.changes ?? []).map((c) => {
+      const x = c as { from: number; to?: number; insert?: string };
+      return { from: x.from, to: x.to ?? x.from, insert: String(x.insert ?? '') };
+    });
+    const r = tableApplySpec(e.state, id, base, text, changes);
+    if (!r.ok) {
+      const reason = {
+        changed: 'The paper’s text of the table has changed since this window last had it.',
+        gone: 'The table is no longer in the paper.',
+        ambiguous: 'The table’s text is in the paper more than once; Apply cannot tell which.',
+      }[r.reason];
+      return { ok: false, reason };
+    }
+    this.applyOutside(file, r.spec);
+    return { ok: true, added: plan?.added ?? [], missing: plan ? plan.missing : inMain ? [] : [...packages], notes: plan?.notes ?? [] };
+  }
+
+  /** A table window's unapplied state changed: the link's gutter mark shows it. */
+  setTablePending(id: number, pending: boolean): void {
+    this.#stash();
+    const file = this.#tableFiles.get(id);
+    const e = file === undefined ? undefined : this.#entries.get(file);
+    if (file !== undefined && e) this.#apply(file, e, { effects: setTablePending.of({ id, pending }) });
+  }
+
+  /** The table window closed: its link goes, and its tint and gutter mark. */
+  dropTable(id: number): void {
+    this.#stash();
+    const file = this.#tableFiles.get(id);
+    this.#tableFiles.delete(id);
+    const e = file === undefined ? undefined : this.#entries.get(file);
+    if (file !== undefined && e) this.#apply(file, e, { effects: removeTableLink.of(id) });
+  }
+
   /** The package or class name at the cursor of the file on screen (`\usepackage{siunitx}`; package-docs.ts), or null. */
   packageAtCursor(): string | null {
     const view = this.#view;
@@ -1220,7 +1670,7 @@ export class TexEditorPane {
     return true;
   }
 
-  // ---------------------------------------------------------------- the AI side bar (docs/24-ai-side-bar.md, ai-place.ts)
+  // ---------------------------------------------------------------- the AI side bar (docs/27-ai-side-bar.md, ai-place.ts)
 
   /**
    * The side bar's changes of an open file, on screen or not: one undo step of that file, sent to
@@ -1706,6 +2156,8 @@ export class TexEditorPane {
       aiSupport(),
       BIB_FILE.test(file) ? citedMarks((f, line) => this.#host.openAt?.(f, line)) : [],
       this.#host.contextMenu ? editorContextMenu(() => this.#active, (target, place) => this.#host.contextMenu?.(target, place)) : [],
+      pictureMarkClick.of((id) => this.#host.pictureMark?.(id)),
+      tableMarkClick.of((id) => this.#host.tableMark?.(id)),
     ];
   }
 
@@ -1802,6 +2254,11 @@ export class TexEditorPane {
     return key !== null && ro ? { key, name: ro.name, shown: ro.shown } : null;
   }
 
+  /** A read-only tab's text, as it was read (File → Save As… makes an editable copy of it); null if no tab has `key`. */
+  readOnlyText(key: string): string | null {
+    return this.#readOnly.get(key)?.state.doc.toString() ?? null;
+  }
+
   /** The read-only tabs' keys, in the strip's order. */
   readOnlyTabs(): string[] {
     return this.#stripOrder().filter((k) => this.#readOnly.has(k));
@@ -1873,6 +2330,7 @@ export class TexEditorPane {
     }
     if (repair !== null && e.holds.update(null, view.state, e.buffer.version)) released = true;
     if (released) this.#host.heldChanged?.();
+    this.#followLinked(e.buffer.file, trs, view.state);
     if (changed) {
       if (BIB_FILE.test(e.buffer.file)) this.#bib.changed();
       e.note = e.buffer.problem ?? (e.buffer.format.mixedEol ? e.note : null);
@@ -1888,6 +2346,47 @@ export class TexEditorPane {
   }
 
   /** Apply a transaction to a file's state, on screen or not, and send what changed. */
+  /**
+   * A picture's data files changed (docs/26 P5): each file's changed lines, one step of its own
+   * history, linked with the others' (and the paper's, in `states`) as one Undo.
+   */
+  #applyFiles(states: Map<FileId, EditorState>, files: ReadonlyArray<{ file: FileId; base: string; text: string }>): void {
+    for (const f of files) {
+      const fe = this.#entries.get(f.file);
+      if (!fe) continue;
+      const changes = lineChanges(f.base, f.text);
+      if (changes.length === 0) continue;
+      this.#apply(f.file, fe, { changes, userEvent: 'input.picture', annotations: isolateHistory.of('full') });
+      states.set(f.file, fe.state);
+    }
+    this.#linked.record(states);
+    this.#render();
+    this.#host.changed();
+  }
+
+  /** An undo or redo of a change linked across files (a picture's Apply with its data files): the same step in the others. */
+  #followLinked(file: FileId, trs: readonly Transaction[], state: EditorState): void {
+    const f = this.#linked.follow(file, trs, state, (x) => (x === file ? null : (this.#entries.get(x)?.state ?? null)));
+    if (!f || f.files.length === 0) return;
+    for (const x of f.files) {
+      const e = this.#entries.get(x);
+      if (!e) continue;
+      (f.kind === 'undo' ? undo : redo)({ state: e.state, dispatch: (tr) => this.#applyTr(x, e, tr) });
+    }
+    this.#render();
+    this.#host.changed();
+  }
+
+  /** A transaction made elsewhere (an undo of a file not on screen), into that file's state, as `#apply` does. */
+  #applyTr(file: FileId, e: Entry, tr: Transaction): void {
+    e.state = tr.state;
+    if (tr.docChanged) this.#lintWatch.changed(file, tr.startState.doc, tr.changes, tr.newDoc);
+    const fc = e.buffer.change(tr.startState.doc, tr.changes, tr.newDoc);
+    if (fc !== null) this.#sendFiles(fc);
+    if (e.holds.update(tr.changes, tr.state, e.buffer.version)) this.#host.heldChanged?.();
+    if (tr.docChanged && BIB_FILE.test(file)) this.#bib.changed();
+  }
+
   #apply(file: FileId, e: Entry, spec: TransactionSpec, whole = false): void {
     if (file === this.#active && this.#view) {
       if (whole) {

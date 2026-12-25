@@ -1,5 +1,5 @@
 /**
- * The Claude Code backend of the AI side bar (docs/24-ai-side-bar.md). It runs the installed,
+ * The Claude Code backend of the AI side bar (docs/27-ai-side-bar.md). It runs the installed,
  * unmodified `claude` program: one process for each conversation, started at its first message in
  * an empty folder of TeXforge's own, so that no project file can configure it, and without the
  * user's own instruction files. One JSON line goes in for each message and the answer comes out
@@ -139,7 +139,7 @@ function findClaude(set: string, env: NodeJS.ProcessEnv, folders: readonly strin
 /**
  * Variables that no start of the program gets: Claude Code takes a key or a token of Anthropic's,
  * or another provider, before the user's plan, and with -p without asking, so that a key set for
- * some other tool would be billed without a word (docs/24 §5). On Windows the case of a name does
+ * some other tool would be billed without a word (docs/27 §5). On Windows the case of a name does
  * not count.
  */
 const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_)/i;
@@ -368,7 +368,7 @@ function send(session: Session, text: string, turn: AiTurn, stop: AbortSignal): 
           } else if (read.kind === 'failed') fail(read.signedOut ? signedOut() : new AiError(read.message), read.signedOut);
           else if (read.kind === 'limit') {
             turn.onLimit?.(read.limit);
-            // usage credits are billed: the process goes at once (docs/24 §5)
+            // usage credits are billed: the process goes at once (docs/27 §5)
             if (read.credits) fail(usageCredits(), true);
           }
           // the first line names a key that would pay, though auth status named a plan

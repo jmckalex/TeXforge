@@ -1,0 +1,41 @@
+picture 1, line 11: 2 items: 2 editable
+  points 2, 0 draggable; nodes 1
+      12 editable \matrix (m) [matrix of nodes, nodes={draw, minimum size=6mm}
+      16 editable \draw[->, red] (m-1-1) -- (m-2-3);
+picture 2, line 20: 2 items: 2 editable
+  points 2, 0 draggable; nodes 1
+      21 editable \matrix[column sep=5mm] { \node[draw] (l) {left}; & \node[dr
+      24 editable \draw[->] (l) -- (r);
+picture 3, line 28: 2 items: 2 editable
+  points 8, 0 draggable; nodes 5
+      29 editable \matrix[matrix of math nodes, name=sq, commutative diagrams/
+      33 editable \path[commutative diagrams/.cd, every arrow, every label] (s
+picture 4 (tikzcd), line 41: commutative diagram, 2 × 2: 4 cells, 4 arrows, 4 editable
+  in a line of text; relative
+      42 cell  1-1    A
+      42 arrow 1-1 → 1-2    editable \arrow[r, "f"]
+      42 arrow 1-1 → 2-1    editable \arrow[d, "g"']
+      42 cell  1-2    B
+      42 arrow 1-2 → 2-2    editable \arrow[d, "h"]
+      43 cell  2-1    C
+      43 arrow 2-1 → 2-2    editable \arrow[r, "k"']
+      43 cell  2-2    D
+picture 5, line 47: 2 items: 1 editable, 1 shown
+  points 0, 0 draggable; nodes 1
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 0, 0 draggable
+      48 shown    \begin{axis}[name=plot, width=5cm, height=4cm] \addplot[doma  [a pgfplots axis (axis): edited in plot mode]
+      51 editable \node[draw, right=5mm of plot.east] (note) {cubic};
+picture 6, line 55: 2 items: 0 editable, 2 shown
+  shown: a pgfplots axis (axis): edited in plot mode (2)
+  pgfplots: 2 axes, 2 plots (2 matched to the run); data points 0, 0 draggable
+      56 shown    \begin{axis}[width=4cm, height=3cm] \addplot {x}; \end{axis}  [a pgfplots axis (axis): edited in plot mode]
+      59 shown    \begin{axis}[width=4cm, height=3cm, xshift=5cm] \addplot {-x  [a pgfplots axis (axis): edited in plot mode]
+picture 7, line 65: 1 item: 0 editable, 1 shown
+  shown: a tree (child): TikZ places its nodes
+      66 shown    \node {root} child {node {a}} child {node {b} child {node {c  [a tree (child): TikZ places its nodes]
+
+6 pictures (0 as blocks); 11 items: 7 editable, 4 shown, 0 drawing nothing; points 12, 0 draggable; nodes 8
+shown: a pgfplots axis (axis): edited in plot mode (3); a tree (child): TikZ places its nodes
+1 commutative diagram (0 as blocks); 4 cells, 4 arrows: 4 editable, 0 shown
+pgfplots: 3 axes, 3 plots (3 matched to the run); data points 0, 0 draggable

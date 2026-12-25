@@ -1,0 +1,66 @@
+table 1 (line 13): tblr in table
+  fitted: no; landscape: no (else sidewaystable); spacing: stretch=- colsep=-
+  columns: l:simple/l c:simple/c r:simple/r; text columns: 1
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 2 (line 25): tblr
+  fitted: no; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: l:simple/l l:simple/l r:simple/r; text columns: 1
+  → tabular: no, tblr's hline key has no tabular form here
+  → tabular*: no, tblr's hline key has no tabular form here
+  → tabularx: no, tblr's hline key has no tabular form here
+  → tabulary: no, tblr's hline key has no tabular form here
+  → longtable: no, tblr's hline key has no tabular form here
+  → xltabular: no, tblr's hline key has no tabular form here
+  → array: no, tblr's hline key has no tabular form here
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 3 (line 32): tblr
+  fitted: no; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: l:simple/l l:simple/l l:simple/l; text columns: 1
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 4 (line 38): tblr
+  fitted: tabularx; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: X:X/l/×2 X:X Q:Q/r/2cm; text columns: 1,2
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, column 1 is a paragraph column: an array's are in text mode, unlike its other cells
+  fit: tabularx yes; resizebox no (the table is fitted already (tabularx): take that away first); adjustbox no (the table is fitted already (tabularx): take that away first)
+table 5 (line 43): tblr
+  fitted: no; landscape: no (else landscape); spacing: stretch=- colsep=-
+  columns: l:simple/l l:simple/l; text columns: 1
+  → tabular: yes
+  → tabular*: yes
+  → tabularx: yes
+  → tabulary: yes
+  → longtable: yes
+  → xltabular: yes
+  → array: no, an array is set in math: the table is not in math (put it in \[…\] first, or keep it a tabular)
+  fit: tabularx yes; resizebox yes; adjustbox yes
+table 6 (line 53): tblr
+  fitted: no; landscape: no (else landscape); spacing: stretch=1.2 colsep=4pt
+  columns: l:simple/l r:simple/r; text columns: -
+  → tabular: no, tblr's stretch key has no tabular form here
+  → tabular*: no, tblr's stretch key has no tabular form here
+  → tabularx: no, tblr's stretch key has no tabular form here
+  → tabulary: no, tblr's stretch key has no tabular form here
+  → longtable: no, tblr's stretch key has no tabular form here
+  → xltabular: no, tblr's stretch key has no tabular form here
+  → array: no, tblr's stretch key has no tabular form here
+  fit: tabularx no (no column of text to take the width of the line); resizebox yes; adjustbox yes

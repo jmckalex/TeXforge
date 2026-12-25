@@ -27,6 +27,7 @@ import { developmentResources } from '@texforge/core';
 import type { EditorProbe } from '@texforge/editor';
 import { App, REPO, sleep, waitUntil } from './harness.ts';
 import { DOC_PACKAGE, makeDocTree } from './fake-docs.ts';
+import { TABLE_EDITOR, TIKZ_EDITOR } from '../../src/shared/features.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(process.argv[2] ?? path.join(HERE, '../../src/help/images'));
@@ -286,6 +287,144 @@ def best_response(payoffs, other):
 \end{document}
 `;
 
+/** A paper with a TikZ picture (the picture window's picture): a made-up game's two equilibria. */
+const PICTURE = String.raw`\documentclass{article}
+\usepackage{tikz}
+\begin{document}
+\section{Two equilibria}
+Figure~\ref{fig:game} shows the game's two equilibria and a deviation.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[box/.style={draw, rounded corners,
+    minimum width=2.2cm, minimum height=8mm}]
+  \node[box] (up) at (0,2) {Up, Left};
+  \node[box] (down) at (5,0) {Down, Right};
+  \draw[->, thick] (up.east) .. controls (3,2) .. (down.north);
+  \draw[dashed] (-1.5,-0.8) rectangle (6.5,2.8);
+  \foreach \x in {1,2,3}
+    \fill (\x,0.4) circle (1.5pt);
+  \node at (2.5,-0.4) {payoff space};
+\end{tikzpicture}
+\caption{Two equilibria.}\label{fig:game}
+\end{figure}
+\end{document}
+`;
+
+/**
+ * A paper with two TikZ figures and a \tikz in a line (the TikZ page's pictures): the states of a
+ * made-up convention and the moves between them; rounds, a curve and a payoff matrix.
+ */
+const TIKZ_PAPER = String.raw`\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{matrix}
+\begin{document}
+\section{A convention forms}
+Figure~\ref{fig:states} shows the two states of a convention and the moves between them.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[state/.style={draw, rounded corners,
+    minimum width=2cm, minimum height=8mm}]
+  % the two states
+  \node[state] (search) at (0,0) {Search};
+  \node[state] (settle) at (4,0) {Settle};
+  % the moves between them
+  \draw[->, thick] (search) to[out=40, in=140] (settle);
+  \draw[->] (settle) to[bend left] (search);
+  \draw[dashed] (-1.5,-1.3) rectangle (5.5,1.5);
+\end{tikzpicture}
+\caption{Two states of a convention.}\label{fig:states}
+\end{figure}
+
+Round by round, the players' choices settle.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+  \foreach \x in {0,...,3}
+    \fill[blue!60] (\x,0) circle (3pt);
+  \draw[domain=0:3, smooth, thick] plot (\x, {0.3*\x*\x});
+  \matrix (m) [matrix of nodes, row sep=2mm, column sep=4mm] at (5.5,1) {
+    2 & 0 \\
+    0 & 1 \\
+  };
+\end{tikzpicture}
+\caption{Rounds, a curve of learning, and the payoffs.}\label{fig:rounds}
+\end{figure}
+
+A marker \tikz \fill[red] (0,0) circle (2pt); in a line.
+\end{document}
+`;
+
+/** TIKZ_PAPER with its nodes further apart and its first edge straight and labelled (the Segments section's picture). */
+const TIKZ_SEGMENTS_PAPER = TIKZ_PAPER.replace('\\draw[->, thick] (search) to[out=40, in=140] (settle);', '\\draw[->, thick] (search) -- node[auto] {learn} (settle);')
+  .replace('(settle) at (4,0)', '(settle) at (6,0)')
+  .replace('rectangle (5.5,1.5)', 'rectangle (7.5,1.5)');
+
+/** TIKZ_PAPER with a note under the states, its text wrapped at a text width and centred (the side handles' picture; its line short enough for the source pane). */
+const TIKZ_NODE_WIDTH_PAPER = TIKZ_PAPER.replace(
+  '  \\draw[dashed] (-1.5,-1.3) rectangle (5.5,1.5);',
+  '  \\node[draw, text width=2cm, align=center] (note) at (2,-2.6) {Each keeps what paid best};\n  \\draw[dashed] (-1.5,-1.3) rectangle (5.5,1.5);',
+);
+
+/** TIKZ_PAPER with a colour and a named style of its own in the preamble (the Styles section's picture). */
+const TIKZ_STYLES_PAPER = TIKZ_PAPER.replace('\\usetikzlibrary{matrix}\n', '\\usetikzlibrary{matrix}\n\\definecolor{ink}{RGB}{30,60,110}\n\\tikzset{warm/.style={fill=orange!30}}\n');
+
+/** TIKZ_PAPER with a label on the edge from Settle to Search (the Labels section's picture). */
+const TIKZ_LABELS_PAPER = TIKZ_PAPER.replace('\\draw[->] (settle) to[bend left] (search);', '\\draw[->] (settle) to[bend left] node[auto] {drift} (search);');
+
+/** TIKZ_PAPER with pgfplots and a figure of an axis (plot mode's picture). */
+const TIKZ_PLOT_PAPER = TIKZ_PAPER.replace('\\usetikzlibrary{matrix}\n', '\\usetikzlibrary{matrix}\n\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n').replace(
+  'A marker',
+  String.raw`\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=8cm, height=5.5cm, xlabel={Round}, ylabel={Share choosing A}, legend pos=south east]
+  \addplot coordinates {(0,0.5) (1,0.62) (2,0.74) (3,0.83) (4,0.9)};
+  \addlegendentry{observed}
+  \addplot[red, domain=0:4, samples=40] {1/(1+exp(-0.9*x))};
+  \addlegendentry{model}
+\end{axis}
+\end{tikzpicture}
+\caption{The share choosing A, round by round.}\label{fig:share}
+\end{figure}
+
+A marker`,
+);
+
+/** TIKZ_PAPER with tikz-cd and a diagram in the text (diagram mode's pictures). */
+const TIKZ_CD_PAPER = TIKZ_PAPER.replace('\\usetikzlibrary{matrix}\n', '\\usetikzlibrary{matrix}\n\\usepackage{tikz-cd}\n').replace(
+  'A marker',
+  String.raw`Each convention maps to its rival's, and the square commutes:
+\[
+\begin{tikzcd}
+  S \arrow[r, "f"] \arrow[d, "g"'] & T \arrow[d, "h"] \\
+  S_1 \arrow[r, "f_1"'] & T_1
+\end{tikzcd}
+\]
+
+A marker`,
+);
+
+/** A made-up beamer talk (the slide control's picture), put in the project for it and taken away after: a picture that grows over three slides. */
+const TALK = String.raw`\documentclass{beamer}
+\usepackage{tikz}
+\begin{document}
+\begin{frame}{How a convention spreads}
+  \centering
+  \begin{tikzpicture}[state/.style={draw, rounded corners, minimum width=2cm}]
+    \node[state] (s) at (0,0) {Signal};
+    \node[state] (a) at (4,0) {Act};
+    \draw[->, thick] (s) -- (a);
+    \node<2->[state, fill=yellow!40] (l) at (2,-2) {Learn};
+    \draw<2->[->] (a) to[bend left] (l);
+    \draw<3>[->] (l) -- (s);
+  \end{tikzpicture}
+\end{frame}
+\end{document}
+`;
+
 const BIB = String.raw`@book{lewis1969,
   author = {Lewis, David},
   title = {Convention: A Philosophical Study},
@@ -386,7 +525,19 @@ const probe = <T>(p: Page, fn: (ed: EditorProbe, arg: never) => T, arg?: unknown
   p.getByTestId('editor-text').evaluate(compose(`return (${fn.toString()})(el.texforgeEditor, x);`) as (el: Element, x: unknown) => T, arg) as Promise<T>;
 const phase = (): Promise<string | null> => app().page.getByTestId('status-phase').getAttribute('data-phase');
 
-const wanted = (name: string): boolean => ONLY.size === 0 || ONLY.has(name);
+/** The TikZ chapter's pictures (tikzShots). */
+const TIKZ_SHOTS = [
+  'tikz-step-open', 'tikz-step-drag', 'tikz-step-colour', 'tikz-step-applied',
+  'tikz-new-empty', 'tikz-new-drawn', 'tikz-new-shading', 'tikz-new-applied',
+  'tikz-figure-file', 'tikz-pen', 'tikz-transform', 'tikz-guides', 'tikz-curve', 'tikz-inspector', 'tikz-arrange',
+  'tikz-repeat', 'tikz-matrix', 'tikz-plot', 'tikz-error', 'tikz-conflict', 'tikz-gutter', 'tikz-slides',
+  'tikz-styles', 'tikz-segments', 'tikz-node-width', 'tikz-edge-labels', 'tikz-plot-mode', 'tikz-plot-panels', 'tikz-plot-gallery', 'tikz-cd-cell', 'tikz-cd-arrow', 'tikz-cd-gallery',
+];
+
+// the table editor's and the TikZ editor's pictures wait for them (src/shared/features.ts): their galleries and
+// windows are not there while they are off
+const HELD_BACK_SHOTS = new Set([...(TABLE_EDITOR ? [] : ['table-gallery', 'table-edit', 'table-window', 'table-borders']), ...(TIKZ_EDITOR ? [] : ['picture-window', ...TIKZ_SHOTS])]);
+const wanted = (name: string): boolean => !HELD_BACK_SHOTS.has(name) && (ONLY.size === 0 || ONLY.has(name));
 
 /** Save a screenshot, scaled to MAX_WIDTH if wider (main's nativeImage, best quality). */
 async function save(name: string, png: Buffer): Promise<void> {
@@ -466,6 +617,894 @@ beginchar("o", 10u#, xh#, 0);
 endchar;
 end
 `;
+
+// ---------------------------------------------------------------- the picture window (TIKZ_PAPER)
+
+/** The picture page's read-only probe (src/picture/main.ts, `window.texforgePicture`), the part these pictures use. */
+interface PictureProbe {
+  text(): string;
+  labels(): Array<{ text: string; chosen: boolean; client: { x: number; y: number } | null }>;
+  base(): string;
+  selected(): number | null;
+  rows(): Array<{ label: string; status: string; icon: string; detail: string }>;
+  current(): boolean;
+  handles(): Array<{ kind: string; draggable: boolean; why: string | null; canvas: [number, number]; client: { x: number; y: number } | null }>;
+  widthHandles(): Array<{ side: string; draggable: boolean; why: string | null; client: { x: number; y: number } | null }>;
+  type(from: number, to: number, insert: string): void;
+  undo(): void;
+  tool(): string;
+  free(): boolean;
+  fresh(): boolean;
+  clientOf(x: number, y: number): { x: number; y: number } | null;
+  nodeClient(name: string): { x: number; y: number } | null;
+  transformHandles(): Array<{ role: string; client: { x: number; y: number } | null }>;
+  cells(): Array<{ row: number; column: number; text: string | null; client: { x: number; y: number } | null }>;
+  copies(): string[];
+  curveHandles(): Array<{ role: string; editable: boolean; client: { x: number; y: number } | null; anchor: { x: number; y: number } | null }>;
+  slides(): { slide: number; count: number | null; asked: number | null } | null;
+  offSlide(): boolean[];
+  plot(): {
+    plot: number | null;
+    current: boolean;
+    edges: Array<{ axis: number; end: string; client: { x: number; y: number } | null }>;
+    points: Array<{ plot: number; index: number; client: { x: number; y: number } | null }>;
+  } | null;
+  diagram(): {
+    current: boolean;
+    selection: { kind: string; row?: number; column?: number; index?: number } | null;
+    list: Array<{ kind: string; label: string }>;
+    cellClient(row: number, column: number): { x: number; y: number } | null;
+    arrowClient(index: number): { x: number; y: number } | null;
+  } | null;
+}
+type Pt2 = { x: number; y: number };
+const pp = <T>(p: Page, fn: (x: PictureProbe, arg: never) => T, arg?: unknown): Promise<T> =>
+  p.evaluate(new Function('x', `return (${fn.toString()})(window.texforgePicture, x);`) as (x: unknown) => T, arg) as Promise<T>;
+
+/** The picture window's size for its whole-window pictures: its default width, where the canvas bar is two rows (the hint above the controls). */
+const PICTURE_WINDOW = { width: 1100, height: 740 };
+/** The new picture's three steps: tall enough for the selected edge's Inspector, the tallest of them (more if one needs it, said in the log). */
+const NEW_HEIGHT = 1580;
+
+const livePictures = (): Page[] => app().app.windows().filter((w) => !w.isClosed() && w.url().endsWith('/picture.html'));
+
+async function sizePicture(size: { width: number; height: number }): Promise<void> {
+  await app().app.evaluate(({ BrowserWindow }, [w, h]) => {
+    BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('/picture.html'))?.setContentSize(w as number, h as number);
+  }, [size.width, size.height] as const);
+  await sleep(300);
+}
+
+/** The canvas shows the source pane's text, typeset. */
+const typesetNow = (p: Page): Promise<void> => waitUntil('the picture typeset', () => pp(p, (x) => x.current()), 90_000);
+
+/** The picture window `menu` opens (Edit Picture, or Insert → Picture… with `fresh`), in the run's appearance, its picture typeset. */
+async function openPicture(menu: string, fresh = false): Promise<Page> {
+  await app().clickMenu(menu);
+  await waitUntil('a picture window', () => livePictures().length === 1, 15_000);
+  const p = livePictures()[0]!;
+  await p.emulateMedia({ colorScheme: theme });
+  await waitUntil('its probe', () => p.evaluate(() => 'texforgePicture' in window), 15_000);
+  await sizePicture(PICTURE_WINDOW);
+  if (fresh) await waitUntil('the empty surface', () => pp(p, (x) => x.free()), 90_000);
+  else {
+    await p.locator('#root[data-drawn="shown"]').waitFor({ state: 'attached', timeout: 120_000 });
+    await typesetNow(p);
+  }
+  return p;
+}
+
+/** The picture window closed as by its close button, its edits dropped first (no question). */
+async function closePicture(p: Page): Promise<void> {
+  if (await p.getByTestId('picture-pending').isVisible()) await p.getByTestId('picture-revert').click();
+  await app().answer('picture-close', 1);
+  await app().app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL().endsWith('/picture.html'))
+      ?.close();
+  });
+  await waitUntil('the picture window closed', () => livePictures().length === 0, 10_000);
+  await app().answer('picture-close', null);
+}
+
+/** The window's text, once it holds `s`. */
+async function sourceHas(p: Page, s: string, ms = 15_000): Promise<string> {
+  try {
+    await waitUntil(`the source with ${s}`, async () => (await pp(p, (x) => x.text())).includes(s), ms);
+  } catch (e) {
+    throw new Error(`${(e as Error).message}\n--- the status: ${await p.getByTestId('picture-status').textContent()}\n--- the source:\n${await pp(p, (x) => x.text())}`);
+  }
+  return pp(p, (x) => x.text());
+}
+
+/** The row of the structure list whose label has `words`: its index. */
+async function rowOf(p: Page, words: string): Promise<number> {
+  const rows = await pp(p, (x) => x.rows());
+  const i = rows.findIndex((r) => r.label.includes(words));
+  if (i < 0) throw new Error(`no row with ${words}: ${JSON.stringify(rows)}`);
+  return i;
+}
+
+/** The item whose label has `words` chosen in the structure list (⇧: added to the selection). */
+async function pickRow(p: Page, words: string, shift = false): Promise<number> {
+  const i = await rowOf(p, words);
+  await p.getByTestId('picture-structure').locator(`li[data-index="${i}"]`).click(shift ? { modifiers: ['Shift'] } : {});
+  if (!shift) await waitUntil(`${words} selected`, async () => (await pp(p, (x) => x.selected())) === i, 5000);
+  return i;
+}
+
+/** A point of the picture (its units) on the screen. */
+async function screenOf(p: Page, x: number, y: number): Promise<Pt2> {
+  const c = await pp(p, (q, v: number[]) => q.clientOf(v[0]!, v[1]!), [x, y]);
+  if (!c) throw new Error(`(${x},${y}) is not on the screen`);
+  return c;
+}
+
+/** Points of the picture on the screen, the canvas zoomed to fit and then out until it shows them all. */
+async function showing(p: Page, pts: Array<[number, number]>): Promise<Pt2[]> {
+  await p.getByTestId('picture-zoom-fit').click();
+  for (let i = 0; ; i++) {
+    await sleep(200);
+    const b = (await p.getByTestId('picture-canvas').boundingBox())!;
+    const cs = await Promise.all(pts.map(([x, y]) => screenOf(p, x, y)));
+    if (cs.every((c) => c.x > b.x + 16 && c.x < b.x + b.width - 16 && c.y > b.y + 16 && c.y < b.y + b.height - 16)) return cs;
+    if (i >= 6) throw new Error(`not on the canvas: ${JSON.stringify(cs)} in ${JSON.stringify(b)}`);
+    await p.getByTestId('picture-zoom-out').click();
+  }
+}
+
+/** A drag on the canvas with the mouse, in steps. */
+async function dragFromTo(p: Page, from: Pt2, to: Pt2, steps = 6): Promise<void> {
+  await p.mouse.move(from.x, from.y);
+  await p.mouse.down();
+  for (let i = 1; i <= steps; i++) await p.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+  await p.mouse.up();
+}
+
+/** The pointer moved off the canvas (no item drawn as hovered), the focus left where it is. */
+const pointerAway = (p: Page): Promise<void> => p.mouse.move(4, 4);
+
+/** A part of the picture window: the canvas, the side panel, or the top `height` points. */
+async function partOf(p: Page, part: 'canvas' | 'side' | 'top', height = 0): Promise<Box> {
+  if (part === 'top') {
+    const w = await p.evaluate(() => document.documentElement.clientWidth);
+    return { x: 0, y: 0, width: w, height };
+  }
+  const b = await p.locator(part === 'canvas' ? '[data-testid="picture-canvas"]' : 'aside.tp-side').boundingBox();
+  if (!b) throw new Error(`no ${part}`);
+  return b;
+}
+
+/** A part of the canvas round `pts` (screen points), `margin` points out, kept inside the canvas. */
+async function canvasAround(p: Page, pts: Pt2[], margin: number): Promise<Box> {
+  const c = await partOf(p, 'canvas');
+  const x0 = Math.max(c.x, Math.min(...pts.map((q) => q.x)) - margin);
+  const y0 = Math.max(c.y, Math.min(...pts.map((q) => q.y)) - margin);
+  const x1 = Math.min(c.x + c.width, Math.max(...pts.map((q) => q.x)) + margin);
+  const y1 = Math.min(c.y + c.height, Math.max(...pts.map((q) => q.y)) + margin);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** The side panel from the top of its lower part (the Inspector) down to the bottom of `last` and `pad` more. */
+async function inspectorDownTo(p: Page, last: string, pad = 8): Promise<Box> {
+  const side = await partOf(p, 'side');
+  const top = (await p.locator('.tp-inspector').boundingBox())!;
+  const end = (await p.locator(last).boundingBox())!;
+  return { x: side.x, y: top.y, width: side.width, height: end.y + end.height + pad - top.y };
+}
+
+/** How tall the window must be for the side panel's lower part (Inspector or Arrange, at most 58% of the panel) to show all of itself as it is now. */
+async function panelHeight(p: Page): Promise<number> {
+  await sizePicture({ width: PICTURE_WINDOW.width, height: 1900 });
+  await sleep(300);
+  const m = await p.evaluate(() => {
+    const i = document.querySelector<HTMLElement>('.tp-inspector')!;
+    const side = document.querySelector<HTMLElement>('aside.tp-side')!;
+    return { need: i.scrollHeight + 2, side: side.clientHeight, win: window.innerHeight };
+  });
+  return m.win - m.side + Math.ceil(m.need / 0.58) + 6;
+}
+
+/** The window `height` tall (at least PICTURE_WINDOW's), and the canvas fitted to it. */
+async function pictureHeight(p: Page, height: number): Promise<void> {
+  await sizePicture({ width: PICTURE_WINDOW.width, height: Math.max(PICTURE_WINDOW.height, height) });
+  await p.getByTestId('picture-zoom-fit').click();
+  await sleep(300);
+}
+
+/** The window made as tall as the side panel's lower part needs (at least `min`): none of it scrolled out of sight. */
+async function tallEnough(p: Page, min = 0): Promise<void> {
+  await pictureHeight(p, Math.max(min, await panelHeight(p)));
+  await panelShown(p);
+}
+
+/** Throws if the side panel's lower part still scrolls. */
+async function panelShown(p: Page): Promise<void> {
+  const left = await p.evaluate(() => {
+    const i = document.querySelector<HTMLElement>('.tp-inspector')!;
+    return i.scrollHeight - i.clientHeight;
+  });
+  if (left > 1) throw new Error(`the side panel still scrolls by ${left}`);
+}
+
+
+/**
+ * The TikZ chapter's pictures (src/help/content/06NN-tikz-*.md), in TIKZ_PAPER: the tutorial on
+ * fig:states (open, drag, colour, Apply), a new picture (Insert → Picture…), Save as Figure File…,
+ * and the reference pictures (pen, transform, guides, curve, Inspector, Arrange, repeat, matrix,
+ * plot, an error, a conflict with the paper, the gutter mark in the main editor, the slide control
+ * on a made-up beamer talk put in the project for it). The paper is put back after each group. The window
+ * is made as tall as its Inspector needs for each whole-window picture (a tutorial's steps all at
+ * the tallest of them), so that none of the Inspector is scrolled out of sight.
+ */
+async function tikzShots(proj: string): Promise<void> {
+  const main = app().page;
+  const paper = (): Promise<string> => probe(main, (ed) => ed.text());
+  const cursorAt = (offset: number): Promise<void> => probe(main, (ed, x: number) => ed.select(x, x), offset);
+  const backToPaper = async (): Promise<void> => {
+    if ((await paper()) !== TIKZ_PAPER) await setText(TIKZ_PAPER);
+    await settled();
+  };
+  await setText(TIKZ_PAPER);
+  await settled();
+  // the empty part of fig:states inside its dashed rectangle, top left: a click there selects nothing
+  const deselectStates = async (p: Page): Promise<void> => {
+    const c = await screenOf(p, -1, 1.1);
+    await p.mouse.click(c.x, c.y);
+    await waitUntil('nothing selected', async () => (await pp(p, (x) => x.selected())) === null, 5000);
+  };
+  const STATES = TIKZ_PAPER.indexOf('(search) at');
+  const ROUNDS = TIKZ_PAPER.indexOf('\\foreach');
+
+  // the tutorial: fig:states opened, Settle dragged a unit right by its `at` handle, filled; Apply
+  if (['tikz-step-open', 'tikz-step-drag', 'tikz-step-colour', 'tikz-step-applied'].some(wanted)) {
+    await cursorAt(STATES);
+    const w = await openPicture('cmd:edit.picture');
+    console.log(`  (fig:states: ${JSON.stringify(await pp(w, (x) => x.rows()))})`);
+    await w.getByTestId('picture-zoom-fit').click();
+    if ((await pp(w, (x) => x.selected())) !== null) await deselectStates(w);
+    // the three steps at one height: the tallest of New shapes's Inspector and Settle's
+    const open = await panelHeight(w);
+    await sizePicture(PICTURE_WINDOW);
+    await pickRow(w, '(Settle)');
+    const node = await panelHeight(w);
+    await pictureHeight(w, Math.max(open, node));
+    // room on the right for Settle where it goes (its right edge at 6, its handles beyond): one zoom for the three
+    await showing(w, [[-1.6, 1.6], [6.4, -1.4]]);
+    await deselectStates(w);
+    await panelShown(w);
+    await pointerAway(w);
+    await shoot('tikz-step-open', w);
+
+    await pickRow(w, '(Settle)');
+    await panelShown(w);
+    await waitUntil('its handle', async () => (await pp(w, (x) => x.handles())).some((h) => h.kind === 'at'), 15_000);
+    const at = (await pp(w, (x) => x.handles())).find((h) => h.kind === 'at')!.client!;
+    // dropped on (5,0), which the grid takes
+    await dragFromTo(w, at, await screenOf(w, 5, 0));
+    await sourceHas(w, '(settle) at (5,0)');
+    await typesetNow(w);
+    await pointerAway(w);
+    await shoot('tikz-step-drag', w);
+
+    await w.getByTestId('picture-colour-fill').click();
+    await w.getByTestId('picture-colour-fill-pop').locator('.tp-sw[data-value="yellow!40"]').click();
+    await sourceHas(w, 'fill=yellow!40');
+    await typesetNow(w);
+    await panelShown(w);
+    await pointerAway(w);
+    await shoot('tikz-step-colour', w);
+
+    if (wanted('tikz-step-applied')) {
+      const text = await pp(w, (x) => x.text());
+      await w.getByTestId('picture-apply').click();
+      await waitUntil('applied', async () => (await paper()).includes(text), 10_000);
+      await settled();
+      // the editor at the figure, the preview beside it
+      const t = await paper();
+      await cursorAt(t.indexOf('(settle) at (5,0)'));
+      await main.getByTestId('editor-text').evaluate((el) => {
+        const sc = el.closest('.cm-scroller');
+        const line = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent?.startsWith('\\section{'));
+        if (sc && line) sc.scrollTop += line.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+      });
+      await sleep(1500);
+      const ed = await box('editor-pane');
+      const pv = await box('preview-pane');
+      await shoot('tikz-step-applied', main, { x: ed.x, y: ed.y, width: pv.x + pv.width - ed.x, height: ed.height });
+    }
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // a new picture: Insert → Picture… at the end of a paragraph; two nodes and an edge; a shading; Apply in a figure
+  if (['tikz-new-empty', 'tikz-new-drawn', 'tikz-new-shading', 'tikz-new-applied'].some(wanted)) {
+    await cursorAt(TIKZ_PAPER.indexOf('choices settle.') + 'choices settle.'.length);
+    const w = await openPicture('cmd:insert.picture', true);
+    // the three steps at one height: enough for the edge's Inspector, the tallest of them
+    let tall = NEW_HEIGHT;
+    const tallFor = async (name: string): Promise<void> => {
+      const need = await panelHeight(w);
+      if (need > tall) console.log(`  (${name}: its Inspector needs ${need} points, more than NEW_HEIGHT ${NEW_HEIGHT})`);
+      tall = Math.max(tall, need);
+      await sizePicture({ width: PICTURE_WINDOW.width, height: tall });
+      await panelShown(w);
+    };
+    await tallFor('tikz-new-empty');
+    await pointerAway(w);
+    await sleep(800);
+    await shoot('tikz-new-empty', w);
+
+    const field = w.getByTestId('picture-node-text');
+    const node = async (x: number, y: number, text: string): Promise<void> => {
+      const c = await screenOf(w, x, y);
+      await w.mouse.click(c.x, c.y);
+      await field.waitFor({ state: 'visible', timeout: 5000 });
+      await field.fill(text);
+      await field.press('Enter');
+      await sourceHas(w, `{${text}};`);
+      await typesetNow(w);
+    };
+    await w.getByTestId('picture-canvas').focus();
+    await w.keyboard.press('t');
+    await node(0, 0, 'Start');
+    await waitUntil('a page to show', async () => !(await pp(w, (x) => x.free())), 30_000);
+    await node(3, 0, 'Goal');
+    // nothing selected: the Inspector's New shapes, given a tip
+    await w.keyboard.press('v');
+    {
+      const c = await screenOf(w, 1.5, 0);
+      await w.mouse.click(c.x, c.y);
+      await waitUntil('nothing selected', async () => (await pp(w, (x) => x.selected())) === null, 5000);
+    }
+    await w.getByTestId('picture-field-arrows').selectOption('-Stealth');
+    await w.getByTestId('picture-canvas').focus();
+    await w.keyboard.press('c');
+    await dragFromTo(w, (await pp(w, (x) => x.nodeClient('start'))) ?? (await screenOf(w, 0, 0)), await screenOf(w, 3, 0));
+    await sourceHas(w, '\\draw[-Stealth] (start) -- (goal);');
+    await typesetNow(w);
+    await w.keyboard.press('v');
+    // the page drawn, without the viewer's error badge (a new picture's "invalid page number: 1" before 2276fc2)
+    const badge = w.getByTestId('viewer-error');
+    if (await badge.count()) throw new Error(`new-drawn: the page's error badge: ${await badge.first().getAttribute('title')}`);
+    await tallFor('tikz-new-drawn');
+    await pointerAway(w);
+    await shoot('tikz-new-drawn', w);
+
+    await pickRow(w, '(Goal)');
+    await w.getByTestId('picture-shading').selectOption('vertical');
+    await sourceHas(w, 'top color=white, bottom color=blue!30');
+    await typesetNow(w);
+    await w.getByTestId('picture-wrap-figure').check();
+    await w.getByTestId('picture-caption').fill('A first diagram.');
+    await w.getByTestId('picture-label').fill('first');
+    await w.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await tallFor('tikz-new-shading');
+    await pointerAway(w);
+    await shoot('tikz-new-shading', w);
+
+    if (wanted('tikz-new-applied')) {
+      await w.getByTestId('picture-apply').click();
+      await waitUntil('applied', async () => (await paper()).includes('\\label{fig:first}'), 10_000);
+      await closePicture(w);
+      await settled();
+      const t = await paper();
+      await cursorAt(t.indexOf('\\label{fig:first}'));
+      await main.getByTestId('editor-text').evaluate((el) => {
+        const sc = el.closest('.cm-scroller');
+        const round = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent?.startsWith('Round by round'));
+        const line = round?.previousElementSibling?.previousElementSibling ?? round;
+        if (sc && line) sc.scrollTop += line.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+      });
+      await sleep(1200);
+      const pane = await box('editor-pane');
+      await shoot('tikz-new-applied', main, { ...pane, height: Math.min(pane.height, 560) });
+    } else await closePicture(w);
+    await backToPaper();
+  }
+
+  // fig:states again: Save as Figure File…, and the reference pictures
+  if (['tikz-figure-file', 'tikz-pen', 'tikz-transform', 'tikz-guides', 'tikz-curve', 'tikz-inspector', 'tikz-arrange', 'tikz-error', 'tikz-conflict'].some(wanted)) {
+    await cursorAt(STATES);
+    const w = await openPicture('cmd:edit.picture');
+    await w.getByTestId('picture-zoom-fit').click();
+    const fresh = async (): Promise<void> => {
+      if (await w.getByTestId('picture-pending').isVisible()) await w.getByTestId('picture-revert').click();
+      await sizePicture(PICTURE_WINDOW);
+      await typesetNow(w);
+      if ((await pp(w, (x) => x.selected())) !== null) await deselectStates(w);
+      await w.getByTestId('picture-zoom-fit').click();
+      await sleep(300);
+    };
+    await fresh();
+
+    // Save as Figure File…: its notice, the name offered from the label
+    if (wanted('tikz-figure-file')) {
+      await w.getByTestId('picture-save-figure').click();
+      const name = w.getByTestId('picture-figure-name');
+      await name.waitFor({ state: 'visible', timeout: 5000 });
+      await waitUntil('the name offered', async () => (await name.inputValue()) === 'states', 5000);
+      const bar = (await w.locator('.tp-canvasbar').boundingBox())!;
+      await pointerAway(w);
+      await shoot('tikz-figure-file', w, await partOf(w, 'top', bar.y + bar.height + 70));
+      await w.getByTestId('picture-figure-cancel').click();
+      await w.getByTestId('picture-notice').waitFor({ state: 'hidden', timeout: 5000 });
+    }
+
+    // the pen: a corner, a smooth point dragged out (its two controls), a third point; before Return
+    if (wanted('tikz-pen')) {
+      const [a, b, c, tl, br] = await showing(w, [[-0.5, -2.2], [2, -3], [4.5, -2], [-1.5, 1.5], [5.5, -3.6]]);
+      await w.getByTestId('picture-canvas').focus();
+      await w.keyboard.press('p');
+      await w.mouse.click(a!.x, a!.y);
+      await w.mouse.move(b!.x, b!.y);
+      await w.mouse.down();
+      for (let i = 1; i <= 6; i++) await w.mouse.move(b!.x + (60 * i) / 6, b!.y);
+      await w.mouse.up();
+      await w.mouse.click(c!.x, c!.y);
+      await w.mouse.move(c!.x + 40, c!.y + 30);
+      await shoot('tikz-pen', w, await canvasAround(w, [tl!, br!, { x: b!.x - 60, y: b!.y }, { x: b!.x + 60, y: b!.y }], 36));
+      await w.keyboard.press('Escape');
+      await w.keyboard.press('Escape');
+      await waitUntil('the select tool', async () => (await pp(w, (x) => x.tool())) === 'select', 5000);
+      await fresh();
+    }
+
+    // the dashed rectangle selected: its rotation knob and scale handles
+    if (wanted('tikz-transform')) {
+      await pickRow(w, 'Rectangle');
+      await waitUntil('its transform handles', async () => (await pp(w, (x) => x.transformHandles())).length === 5, 15_000);
+      await showing(w, [[-1.5, -1.3], [5.5, 2.4]]);
+      const hs = (await pp(w, (x) => x.transformHandles())).flatMap((h) => (h.client ? [h.client] : []));
+      await pointerAway(w);
+      await shoot('tikz-transform', w, await canvasAround(w, hs, 44));
+      await fresh();
+    }
+
+    // a smart guide: Settle dragged by its body, its top lined up with Search's bottom, the mouse still down
+    if (wanted('tikz-guides')) {
+      await pickRow(w, '(Settle)');
+      await tallEnough(w);
+      const [grab, to] = await showing(w, [[3.4, 0], [3.9, -0.8], [-1.5, -1.3], [5.5, 1.5]]);
+      const status = w.getByTestId('picture-status');
+      await w.mouse.move(grab!.x, grab!.y);
+      await w.mouse.down();
+      for (let i = 1; i <= 8; i++) await w.mouse.move(grab!.x + ((to!.x - grab!.x) * i) / 8, grab!.y + ((to!.y - grab!.y) * i) / 8);
+      // the candidate typeset, then a nudge of the pointer that keeps the same place: the guide's words again
+      await sleep(2500);
+      let words = '';
+      for (let i = 0; i < 10 && !words.startsWith('Lined up'); i++) {
+        await w.mouse.move(to!.x + (i % 2 ? 1 : 0), to!.y);
+        await sleep(150);
+        words = (await status.textContent()) ?? '';
+      }
+      console.log(`  (guides: ${words})`);
+      await shoot('tikz-guides', w);
+      await w.keyboard.press('Escape');
+      await w.mouse.up();
+      await fresh();
+    }
+
+    // the curve: the out/in edge selected, its handles and the Inspector's Curve section
+    if (wanted('tikz-curve')) {
+      // the first edge: to[out=40, in=140]
+      await pickRow(w, 'Edge');
+      await waitUntil('its curve handles', async () => (await pp(w, (x) => x.curveHandles())).length >= 2, 15_000);
+      console.log(`  (curve handles: ${JSON.stringify((await pp(w, (x) => x.curveHandles())).map((h) => h.role))})`);
+      await tallEnough(w);
+      await pointerAway(w);
+      await shoot('tikz-curve', w);
+      await fresh();
+    }
+
+    // the Inspector, for the node Search: the window tall enough for all of it
+    if (wanted('tikz-inspector')) {
+      await pickRow(w, '(Search)');
+      await sleep(600);
+      await tallEnough(w);
+      await pointerAway(w);
+      await shoot('tikz-inspector', w, await partOf(w, 'side'));
+      await sizePicture(PICTURE_WINDOW);
+      await fresh();
+    }
+
+    // Arrange: both nodes selected
+    if (wanted('tikz-arrange')) {
+      await pickRow(w, '(Search)');
+      await pickRow(w, '(Settle)', true);
+      await w.getByTestId('picture-tab-arrange').click();
+      await sleep(400);
+      await tallEnough(w);
+      await pointerAway(w);
+      await shoot('tikz-arrange', w, await partOf(w, 'side'));
+      await sizePicture(PICTURE_WINDOW);
+      await w.getByTestId('picture-tab-inspector').click();
+      await fresh();
+    }
+
+    // an error typed in the source pane: marked at its line, the last good picture kept, out of date
+    if (wanted('tikz-error')) {
+      const text = await pp(w, (x) => x.text());
+      const at = text.indexOf('\\node[state] (settle)');
+      await pp(w, (x, v: number) => x.type(v, v + '\\node'.length, '\\nod'), at);
+      await waitUntil('an error', async () => ((await w.getByTestId('picture-error').textContent()) ?? '') !== '', 60_000);
+      await w.locator('.tfv-page[data-index="0"][data-state="stale"]').waitFor({ state: 'attached', timeout: 10_000 });
+      console.log(`  (error: ${await w.getByTestId('picture-error').textContent()} / ${await w.getByTestId('picture-status').textContent()})`);
+      await deselectStates(w);
+      await tallEnough(w);
+      await pointerAway(w);
+      await shoot('tikz-error', w);
+      await fresh();
+    }
+
+    // the same words changed here and in the main window: asked which to keep
+    if (wanted('tikz-conflict')) {
+      const text = await pp(w, (x) => x.text());
+      const at = text.indexOf('{Search}');
+      await pp(w, (x, v: number) => x.type(v, v + '{Search}'.length, '{Seek}'), at);
+      await sourceHas(w, '{Seek}');
+      await typesetNow(w);
+      await deselectStates(w);
+      const t = await paper();
+      const from = t.indexOf('{Search}');
+      await probe(main, (ed, x: number[]) => ed.select(x[0]!, x[1]), [from, from + '{Search}'.length]);
+      await main.getByTestId('editor-text').focus();
+      await main.keyboard.insertText('{Look}');
+      await w.getByTestId('picture-keep-mine').waitFor({ state: 'visible', timeout: 15_000 });
+      console.log(`  (conflict: ${await w.getByTestId('picture-notice-text').textContent()})`);
+      const bar = (await w.locator('.tp-canvasbar').boundingBox())!;
+      await pointerAway(w);
+      await shoot('tikz-conflict', w, await partOf(w, 'top', bar.y + bar.height + 70));
+      await w.getByTestId('picture-take-paper').click();
+      await fresh();
+      await closePicture(w);
+      await backToPaper();
+    } else {
+      await closePicture(w);
+      await backToPaper();
+    }
+  }
+
+  // fig:rounds: the \foreach, the matrix, the plot
+  if (['tikz-repeat', 'tikz-matrix', 'tikz-plot'].some(wanted)) {
+    await cursorAt(ROUNDS);
+    const w = await openPicture('cmd:edit.picture');
+    console.log(`  (fig:rounds: ${JSON.stringify(await pp(w, (x) => x.rows()))})`);
+    await w.getByTestId('picture-zoom-fit').click();
+
+    if (wanted('tikz-repeat')) {
+      await pickRow(w, 'Loop');
+      await waitUntil('its copies', async () => (await pp(w, (x) => x.copies())).length === 4, 15_000);
+      await tallEnough(w);
+      await pointerAway(w);
+      await shoot('tikz-repeat', w);
+    }
+
+    if (wanted('tikz-matrix')) {
+      await pickRow(w, 'Matrix');
+      await waitUntil('its cells', async () => (await pp(w, (x) => x.cells())).length === 4, 15_000);
+      await tallEnough(w);
+      const cell = (await pp(w, (x) => x.cells())).find((c) => c.row === 1 && c.column === 1)!;
+      await w.mouse.click(cell.client!.x, cell.client!.y);
+      await waitUntil('the chosen cell', async () => (await w.getByTestId('picture-matrix-cell').textContent()) === 'row 1, column 1', 5000);
+      await panelShown(w);
+      await pointerAway(w);
+      await shoot('tikz-matrix', w);
+    }
+
+    if (wanted('tikz-plot')) {
+      await pickRow(w, 'Plot');
+      await tallEnough(w);
+      await pointerAway(w);
+      await shoot('tikz-plot', w);
+    }
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // the Styles section: a paper with a style and a colour of its own in its preamble; Search
+  // selected, the preamble's warm ticked beside the picture's state
+  if (wanted('tikz-styles')) {
+    await setText(TIKZ_STYLES_PAPER);
+    await settled();
+    await cursorAt(TIKZ_STYLES_PAPER.indexOf('(search) at'));
+    const w = await openPicture('cmd:edit.picture');
+    await w.getByTestId('picture-zoom-fit').click();
+    await pickRow(w, '(Search)');
+    await w.getByTestId('picture-style-warm').check();
+    await sourceHas(w, '\\node[warm, state] (search)');
+    await typesetNow(w);
+    await tallEnough(w);
+    await pointerAway(w);
+    await shoot('tikz-styles', w, await inspectorDownTo(w, '[data-testid="picture-make-style"]'));
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // the Segments section: the straight edge from Search to Settle selected and made a curve, its
+  // control handles on the canvas and its one segment listed, the window tall enough for the Inspector
+  if (wanted('tikz-segments')) {
+    await setText(TIKZ_SEGMENTS_PAPER);
+    await settled();
+    await cursorAt(TIKZ_SEGMENTS_PAPER.indexOf('(search) at'));
+    const w = await openPicture('cmd:edit.picture');
+    await w.getByTestId('picture-zoom-fit').click();
+    await pickRow(w, 'Edge search');
+    await w.getByTestId('picture-seg-curve-1').click();
+    const text = await sourceHas(w, '\\draw[->, thick] (search) .. controls');
+    console.log(`  (segments: ${text.split('\n').find((l) => l.includes('(search) .. controls'))!.trim()})`);
+    await typesetNow(w);
+    await tallEnough(w);
+    await w.getByTestId('picture-zoom-fit').click();
+    await pointerAway(w);
+    await shoot('tikz-segments', w);
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // a node's text width: the note wrapped at 2cm and centred, selected: its side handles on the
+  // canvas, its Text width and Align in the Inspector, the window tall enough for all of it
+  if (wanted('tikz-node-width')) {
+    await setText(TIKZ_NODE_WIDTH_PAPER);
+    await settled();
+    await cursorAt(TIKZ_NODE_WIDTH_PAPER.indexOf('(note) at'));
+    const w = await openPicture('cmd:edit.picture');
+    await pickRow(w, 'Node note');
+    await waitUntil('its side handles', async () => (await pp(w, (x) => x.widthHandles())).filter((h) => h.draggable).length === 2, 15_000);
+    await tallEnough(w);
+    await w.getByTestId('picture-zoom-fit').click();
+    await sleep(300);
+    await pointerAway(w);
+    await shoot('tikz-node-width', w);
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // the colour chooser: Search selected, its Fill well clicked; the popover under it with the
+  // document's ink first, xcolor's swatches, the field and Other Colour…
+  if (wanted('tikz-colours')) {
+    await setText(TIKZ_STYLES_PAPER);
+    await settled();
+    await cursorAt(TIKZ_STYLES_PAPER.indexOf('(search) at'));
+    const w = await openPicture('cmd:edit.picture');
+    await w.getByTestId('picture-zoom-fit').click();
+    await pickRow(w, '(Search)');
+    await typesetNow(w);
+    await tallEnough(w);
+    const well = w.locator('[data-testid="picture-style"] [data-testid="picture-colour-fill"]');
+    await well.click();
+    const pop = w.locator('[data-testid="picture-style"] [data-testid="picture-colour-fill-pop"]');
+    await pop.waitFor({ state: 'visible', timeout: 5000 });
+    // the focus ring on the chosen swatch is the keyboard's; the picture shows the pointer's choice
+    await w.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    // the popover is in the top layer, and reaches over the canvas when the panel is narrower
+    const side = await partOf(w, 'side');
+    const top = (await w.locator('[data-testid="picture-style"] [data-field="color"]').boundingBox())!;
+    const end = (await pop.boundingBox())!;
+    const left = Math.min(side.x, end.x - 12);
+    await shoot('tikz-colours', w, { x: left, y: top.y - 8, width: side.x + side.width - left, height: end.y + end.height + 12 - (top.y - 8) });
+    await w.keyboard.press('Escape');
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // the Labels section: the edge from Settle to Search selected by a click on its label drift, which
+  // the section marks
+  if (wanted('tikz-edge-labels')) {
+    await setText(TIKZ_LABELS_PAPER);
+    await settled();
+    await cursorAt(TIKZ_LABELS_PAPER.indexOf('node[auto] {drift}'));
+    const w = await openPicture('cmd:edit.picture');
+    await w.getByTestId('picture-zoom-fit').click();
+    await pickRow(w, 'Edge settle → search');
+    await typesetNow(w);
+    await waitUntil('its label placed', async () => (await pp(w, (x) => x.labels()))[0]?.client != null, 15_000);
+    const at = (await pp(w, (x) => x.labels()))[0]!.client!;
+    // nothing selected first (the selected edge's bend handle sits by its label), then the label clicked
+    const empty = await screenOf(w, -1, 1);
+    await w.mouse.click(empty.x, empty.y);
+    await waitUntil('nothing selected', async () => (await pp(w, (x) => x.selected())) === null, 5000);
+    await w.mouse.click(at.x, at.y);
+    await waitUntil('the label marked', async () => (await pp(w, (x) => x.labels()))[0]?.chosen === true, 5000);
+    await tallEnough(w);
+    await pointerAway(w);
+    const side = await partOf(w, 'side');
+    const sec = (await w.getByTestId('picture-labels').boundingBox())!;
+    await shoot('tikz-edge-labels', w, { x: side.x, y: sec.y - 6, width: side.width, height: sec.height + 12 });
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // plot mode: a paper with a pgfplots axis; the axis selected, its edges' and points' handles, the
+  // first plot chosen by a click on one of its points; the Inspector's panels
+  if (wanted('tikz-plot-mode') || wanted('tikz-plot-panels')) {
+    await setText(TIKZ_PLOT_PAPER);
+    await settled();
+    await cursorAt(TIKZ_PLOT_PAPER.indexOf('\\begin{axis}'));
+    const w = await openPicture('cmd:edit.picture');
+    console.log(`  (fig:share: ${JSON.stringify(await pp(w, (x) => x.rows()))})`);
+    await pickRow(w, 'Axis');
+    const handles = async (): Promise<NonNullable<Awaited<ReturnType<PictureProbe['plot']>>>> => {
+      await typesetNow(w);
+      await waitUntil('plot mode with its handles', async () => {
+        const st = await pp(w, (x) => x.plot());
+        return !!st && st.current && st.edges.length === 4 && st.edges.every((e) => e.client) && st.points.every((q) => q.client);
+      }, 30_000);
+      return (await pp(w, (x) => x.plot()))!;
+    };
+    await w.getByTestId('picture-zoom-fit').click();
+    const pt = (await handles()).points.find((q) => q.plot === 0 && q.index === 2)!;
+    await w.mouse.click(pt.client!.x, pt.client!.y);
+    await waitUntil('the first plot chosen', async () => (await pp(w, (x) => x.plot()))?.plot === 0, 5000);
+    await handles();
+    await pointerAway(w);
+    await shoot('tikz-plot-mode', w);
+    // the five panels, the window tall enough for all of them
+    await tallEnough(w);
+    await handles();
+    await pointerAway(w);
+    await shoot('tikz-plot-panels', w, (await w.locator('.tp-inspector').boundingBox())!);
+    await sizePicture(PICTURE_WINDOW);
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // Insert → Plot…: its gallery over the new picture's canvas, Line chosen, 240 rows pasted from a
+  // spreadsheet: more than go in the picture, so the field for their file's name
+  if (wanted('tikz-plot-gallery')) {
+    await cursorAt(TIKZ_PAPER.indexOf('choices settle.') + 'choices settle.'.length);
+    await app().clickMenu('cmd:insert.plot');
+    await waitUntil('a picture window', () => livePictures().length === 1, 15_000);
+    const w = livePictures()[0]!;
+    await w.emulateMedia({ colorScheme: theme });
+    await waitUntil('its probe', () => w.evaluate(() => 'texforgePicture' in window), 15_000);
+    await sizePicture(PICTURE_WINDOW);
+    await w.getByTestId('plot-dialog').waitFor({ state: 'visible', timeout: 60_000 });
+    await typesetNow(w);
+    await w.getByTestId('plot-kind-line').click();
+    const rows = Array.from({ length: 240 }, (_, i) => `${i + 1}\t${(0.5 + 0.45 * (1 - Math.exp(-i / 40))).toFixed(3)}\t${(0.5 - 0.3 * (1 - Math.exp(-i / 60))).toFixed(3)}`);
+    await w.getByTestId('plot-paste').fill(`Round\tChose A\tChose B\n${rows.join('\n')}\n`);
+    await waitUntil('the rows read', async () => /^240 rows/.test((await w.getByTestId('plot-paste-said').textContent()) ?? ''), 5000);
+    await w.getByTestId('plot-data-name').fill('rounds');
+    // the paste box back at its first rows, the header in sight
+    await w.getByTestId('plot-paste').evaluate((t) => {
+      (t as HTMLTextAreaElement).setSelectionRange(0, 0);
+      t.scrollTop = 0;
+    });
+    console.log(`  (gallery: ${await w.getByTestId('plot-paste-said').textContent()})`);
+    await pointerAway(w);
+    await shoot('tikz-plot-gallery', w);
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // diagram mode: a paper with a tikz-cd square; a cell selected, then an arrow with its Inspector
+  if (wanted('tikz-cd-cell') || wanted('tikz-cd-arrow')) {
+    await setText(TIKZ_CD_PAPER);
+    await settled();
+    await cursorAt(TIKZ_CD_PAPER.indexOf('\\begin{tikzcd}') + '\\begin{tikzcd}'.length + 4);
+    const w = await openPicture('cmd:edit.picture');
+    const diagramNow = async (): Promise<void> => {
+      await typesetNow(w);
+      await waitUntil('the diagram typeset', async () => (await pp(w, (x) => x.diagram()))?.current === true, 60_000);
+    };
+    await diagramNow();
+    console.log(`  (diagram: ${JSON.stringify((await pp(w, (x) => x.diagram()))?.list.map((r) => r.label))})`);
+    if (wanted('tikz-cd-cell')) {
+      const c = (await pp(w, (x) => x.diagram()!.cellClient(1, 2)))!;
+      await w.mouse.click(c.x, c.y);
+      await waitUntil('cell 1-2 selected', async () => JSON.stringify((await pp(w, (x) => x.diagram()))?.selection) === JSON.stringify({ kind: 'cell', row: 1, column: 2 }), 5000);
+      await tallEnough(w);
+      await diagramNow();
+      await pointerAway(w);
+      await shoot('tikz-cd-cell', w);
+      await sizePicture(PICTURE_WINDOW);
+    }
+    if (wanted('tikz-cd-arrow')) {
+      await diagramNow();
+      const a = (await pp(w, (x) => x.diagram()!.arrowClient(0)))!;
+      await w.mouse.click(a.x, a.y);
+      await waitUntil('arrow f selected', async () => (await pp(w, (x) => x.diagram()))?.selection?.index === 0, 5000);
+      await tallEnough(w);
+      await diagramNow();
+      await pointerAway(w);
+      await shoot('tikz-cd-arrow', w);
+      await sizePicture(PICTURE_WINDOW);
+    }
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // Insert → Commutative Diagram…: its gallery at the top of the main window's editor
+  if (wanted('tikz-cd-gallery')) {
+    await cursorAt(TIKZ_PAPER.indexOf('choices settle.') + 'choices settle.'.length);
+    await app().clickMenu('cmd:insert.diagram');
+    const g = main.getByTestId('diagram-gallery');
+    await g.waitFor({ state: 'visible', timeout: 10_000 });
+    await pointerAway(main);
+    await sleep(500);
+    // the editor pane from its top to just under the gallery, which sits over the paper's text
+    const b = (await g.boundingBox())!;
+    const pane = await box('editor-pane');
+    await shoot('tikz-cd-gallery', main, { x: pane.x, y: pane.y, width: pane.width, height: b.y + b.height + 14 - pane.y });
+    await main.keyboard.press('Escape');
+    await g.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
+  }
+
+  // the gutter mark: fig:states open, a change in its window not applied: an amber bar beside its lines in the main editor
+  if (wanted('tikz-gutter')) {
+    await cursorAt(STATES);
+    const w = await openPicture('cmd:edit.picture');
+    const text = await pp(w, (x) => x.text());
+    const at = text.indexOf('at (4,0)');
+    await pp(w, (x, v: number) => x.type(v, v + 'at (4,0)'.length, 'at (4,0.5)'), at);
+    await sourceHas(w, 'at (4,0.5)');
+    const marks = main.locator('.cm-tf-picture-gutter [data-picture-mark]');
+    await waitUntil('the marks, pending', async () => (await marks.count()) > 0 && (await marks.first().getAttribute('data-pending')) === 'true', 10_000);
+    // the main window wider for the moment, so that the editor does not wrap the picture's lines;
+    // the paragraph before the figure at the top of the editor
+    const wide = (w: number): Promise<unknown> =>
+      app().app.evaluate(({ BrowserWindow }, [ww, hh]) => {
+        for (const win of BrowserWindow.getAllWindows()) if (!win.webContents.getURL().endsWith('/picture.html')) win.setContentSize(ww as number, hh as number);
+      }, [w, WINDOW.height] as const);
+    await wide(1800);
+    await sleep(800);
+    await main.getByTestId('editor-text').evaluate((el) => {
+      const sc = el.closest('.cm-scroller');
+      const line = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent?.startsWith('Figure~'));
+      if (sc && line) sc.scrollTop += line.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4;
+    });
+    await sleep(800);
+    const pane = await box('editor-pane');
+    const first = (await main.locator('.cm-line').filter({ hasText: /^Figure~/ }).first().boundingBox())!;
+    const last = (await main.locator('.cm-line').filter({ hasText: /^\\end\{figure\}/ }).first().boundingBox())!;
+    console.log(`  (gutter: ${await marks.count()} marks, ${await marks.first().getAttribute('title')})`);
+    await shoot('tikz-gutter', main, { x: pane.x, y: first.y - 1, width: pane.width, height: last.y + last.height + 2 - first.y });
+    await wide(WINDOW.width);
+    await sleep(800);
+    await closePicture(w);
+    await backToPaper();
+  }
+
+  // the slide control: a beamer talk of the project's, its picture on slide 2 of 3, the node of
+  // slides 2 and 3 selected (its On slides field), the arrow of slide 3 faint in the list
+  if (wanted('tikz-slides')) {
+    const talk = path.join(proj, 'talk.tex');
+    const entry = (f: string) => main.locator(`[data-testid="file-entry"][data-path="${f}"]`);
+    const document = (): Promise<string | null> => main.getByTestId('status-engine').first().getAttribute('data-document');
+    await writeFile(talk, TALK);
+    await sleep(1500);
+    if (!(await entry('talk.tex').isVisible())) await app().clickMenu('show-files');
+    await entry('talk.tex').waitFor({ state: 'visible', timeout: 15_000 });
+    await entry('talk.tex').click();
+    await waitUntil('talk.tex in the editor', async () => (await probe(main, (ed) => ed.file()).catch(() => null)) === 'talk.tex', 30_000);
+    await waitUntil('talk.tex the document', async () => (await document()) === 'talk.tex', 30_000);
+    await settled();
+    await cursorAt(TALK.indexOf('(s) at'));
+    const w = await openPicture('cmd:edit.picture');
+    await waitUntil('slide 1 of 3', async () => (await pp(w, (x) => x.slides()))?.count === 3, 60_000);
+    await w.getByTestId('picture-slide').selectOption('2');
+    await waitUntil('slide 2', async () => (await pp(w, (x) => x.slides()))?.slide === 2, 30_000);
+    await typesetNow(w);
+    await waitUntil('the arrow of slide 3 faint', async () => (await pp(w, (x) => x.offSlide())).filter(Boolean).length === 1, 15_000);
+    await pickRow(w, '(Learn)');
+    await waitUntil('its slides said', async () => ((await w.getByTestId('picture-slide-words').textContent()) ?? '') !== '', 10_000);
+    console.log(`  (slides: ${JSON.stringify(await pp(w, (x) => x.rows()))}; ${await w.getByTestId('picture-slide-words').textContent()})`);
+    await w.getByTestId('picture-zoom-fit').click();
+    await tallEnough(w);
+    await pointerAway(w);
+    await shoot('tikz-slides', w);
+    await closePicture(w);
+    await app().clickMenu('cmd:file.close-tab');
+    await waitUntil('main.tex in the editor', async () => (await probe(main, (ed) => ed.file())) === 'main.tex', 10_000);
+    await rm(talk);
+    await waitUntil('main.tex the document', async () => (await document()) === 'main.tex', 60_000);
+    await settled();
+    await backToPaper();
+  }
+  await setText(MAIN);
+  await settled();
+}
 
 async function run(proj: string, userData: string): Promise<void> {
   await mkdir(path.join(userData, 'snippets'), { recursive: true });
@@ -943,6 +1982,23 @@ async function run(proj: string, userData: string): Promise<void> {
     await tip.waitFor({ state: 'detached', timeout: 5000 });
   }
 
+  // the status bar while an assistant is connected to the window (13-ai-assistant.md): the window
+  // told so as main tells it, with a name of the kind an assistant gives
+  if (wanted('assistant')) {
+    const tell = (clients: string[]) =>
+      app().app.evaluate(({ BrowserWindow }, c) => {
+        for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().endsWith('/index.html')) w.webContents.send('app:event', 'assistant-state', { clients: c });
+      }, clients);
+    await tell(['Claude Code']);
+    await app().page.getByTestId('assistant-indicator').waitFor({ state: 'visible' });
+    const bar = await box('statusbar');
+    const ind = await box('assistant-indicator');
+    // the bar's right end: the indicator, with what stands before it for context
+    const x = Math.max(bar.x, ind.x - 260);
+    await shoot('assistant', app().page, { x, y: bar.y, width: bar.x + bar.width - x, height: bar.height });
+    await tell([]);
+  }
+
   // the editor's find bar
   if (wanted('find-bar')) {
     await app().page.getByTestId('editor-text').focus();
@@ -950,6 +2006,23 @@ async function run(proj: string, userData: string): Promise<void> {
     await app().page.locator('.cm-search input[name="search"]').waitFor({ state: 'visible' });
     await app().page.keyboard.type('payoff');
     await app().page.keyboard.press('Enter');
+    // the match found, and the text from the Introduction's heading at the top of the editor (the
+    // match is a few lines below it, inside the picture, which is the pane's top part), whatever the
+    // pictures before this one left the editor scrolled to
+    await app().page.locator('.cm-searchMatch-selected').first().waitFor({ state: 'attached' });
+    const heading = app().page.locator('.cm-line', { hasText: '\\section{Introduction}' }).first();
+    await heading.evaluate((el) => {
+      const sc = el.closest('.cm-scroller') as HTMLElement;
+      const pad = parseFloat(getComputedStyle(el.closest('.cm-content')!).paddingTop) || 0;
+      sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - pad;
+    });
+    await waitUntil('the heading at the top', async () =>
+      heading.evaluate((el) => {
+        const pad = parseFloat(getComputedStyle(el.closest('.cm-content')!).paddingTop) || 0;
+        return Math.abs(el.getBoundingClientRect().top - el.closest('.cm-scroller')!.getBoundingClientRect().top - pad) < 1;
+      }));
+    // macOS draws a scrollbar over the text for a moment after a scroll
+    await sleep(1500);
     const pane = await box('editor-pane');
     await shoot('find-bar', app().page, { x: pane.x, y: pane.y, width: pane.width, height: Math.min(pane.height, 420) });
     await app().page.keyboard.press('Escape');
@@ -1013,6 +2086,73 @@ async function run(proj: string, userData: string): Promise<void> {
     await settled();
   }
 
+  // Insert → Table…'s gallery, open by the toolbar's table button: Booktabs chosen, a 4 × 3 table dragged out
+  if (wanted('table-gallery')) {
+    const at = MAIN.indexOf('gives the payoffs of a simple coordination game.\n') + 'gives the payoffs of a simple coordination game.\n'.length;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().page.getByTestId('editor-text').focus();
+    const button = app().page.getByTestId('tb-insert.table');
+    if (await button.isVisible()) await button.click();
+    else await app().clickMenu('cmd:insert.table');
+    await app().page.getByTestId('table-gallery').waitFor({ state: 'visible' });
+    await app().page.getByTestId('gallery-style-booktabs').check();
+    await app().page.getByTestId('grid-4-3').hover();
+    await waitUntil('4 × 3', async () => (await app().page.getByTestId('grid-caption').innerText()) === '4 × 3');
+    const pop = await box('popover');
+    const pane = await box('editor-pane');
+    const top = Math.max(0, pop.y - 60);
+    await shoot('table-gallery', app().page, { x: pane.x, y: top, width: Math.max(pane.width, pop.x + pop.width + 16 - pane.x), height: Math.min(pop.y + pop.height + 24, pane.y + pane.height) - top });
+    await app().page.keyboard.press('Escape');
+    await setText(MAIN);
+    await settled();
+  }
+
+  // Edit → Table → Sort Rows Descending on a table of made-up results: the rows in order, the notice saying how
+  if (wanted('table-edit')) {
+    const results = MAIN.replace(
+      'Table~\\ref{tab:payoffs} gives the payoffs of a simple coordination game.',
+      [
+        'Table~\\ref{tab:rounds} gives the share of pairs that agreed in each treatment.',
+        '',
+        '\\begin{table}[h]',
+        '  \\centering',
+        '  \\caption{Agreement by treatment.}',
+        '  \\label{tab:rounds}',
+        '  \\begin{tabular}{lrr}',
+        '    \\toprule',
+        '    Treatment & Pairs & Agreed (\\%) \\\\',
+        '    \\midrule',
+        '    Baseline  & 24    & 48 \\\\',
+        '    Signal    & 22    & 89 \\\\',
+        '    Delay     & 25    & 61 \\\\',
+        '    Repeated  & 23    & 71 \\\\',
+        '    \\bottomrule',
+        '  \\end{tabular}',
+        '\\end{table}',
+        '',
+        'Table~\\ref{tab:payoffs} gives the payoffs of a simple coordination game.',
+      ].join('\n'),
+    );
+    await setText(results);
+    await settled();
+    const at = results.indexOf('& 48') + 2;
+    await probe(app().page, (ed, x: number) => ed.select(x, x), at);
+    await app().page.getByTestId('editor-text').focus();
+    await app().clickMenu('cmd:table.sort-descending');
+    await waitUntil('sorted', async () => (await probe(app().page, (ed) => ed.text())).includes('Signal    & 22    & 89 \\\\\n    Repeated'));
+    const notice = app().page.locator('[data-testid="notice"][data-id="assist-table-edit"]');
+    await notice.waitFor({ state: 'visible' });
+    // the whole table in view, from its \begin{table}
+    await app().page.getByTestId('editor-text').evaluate((el) => el.closest('.cm-scroller')?.scrollBy({ top: -120 }));
+    await settled();
+    await sleep(1200);
+    const pane = await box('editor-pane');
+    const strip = await box('notices');
+    await shoot('table-edit', app().page, { x: strip.x, y: strip.y, width: strip.width, height: Math.min(pane.y + pane.height - strip.y, 520) });
+    await setText(MAIN);
+    await settled();
+  }
+
   // text from a word processor: emphasis, a footnote and a list as LaTeX, the notice saying what was made
   if (wanted('paste-rich')) {
     // on the empty line after the introduction's paragraph
@@ -1058,6 +2198,72 @@ async function run(proj: string, userData: string): Promise<void> {
     await setText(MAIN);
     await settled();
   }
+
+  // Edit → Edit Picture: a TikZ picture in its window, the curve selected in the structure list:
+  // its handles on the canvas (the ends fixed to the nodes, the control to drag), its style in the Inspector
+  if (wanted('picture-window')) {
+    await setText(PICTURE);
+    await settled();
+    await probe(app().page, (ed, x: number) => ed.select(x, x), PICTURE.indexOf('controls'));
+    await app().clickMenu('cmd:edit.picture');
+    const page = await childPage('picture.html');
+    await page.emulateMedia({ colorScheme: theme });
+    await app().app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/picture.html'))?.setContentSize(1100, 720);
+    });
+    await page.locator('#root[data-drawn="shown"]').waitFor({ state: 'attached', timeout: 120_000 });
+    await waitUntil('the structure', async () => (await page.locator('.tp-tree li[data-index]').count()) > 3, 30_000);
+    await page.getByTestId('picture-zoom-fit').click();
+    await page.getByTestId('picture-structure').locator('li[data-index="2"]').click();
+    await page.locator('.tp-overlay [data-handle]').first().waitFor({ state: 'attached', timeout: 30_000 });
+    // the window's default width (the canvas bar in two rows), tall enough for the whole Inspector
+    const tall = await panelHeight(page);
+    await sizePicture({ width: PICTURE_WINDOW.width, height: Math.max(PICTURE_WINDOW.height, tall) });
+    await page.getByTestId('picture-zoom-fit').click();
+    await panelShown(page);
+    await sleep(1200);
+    await shoot('picture-window', page);
+    await page.close();
+    await setText(MAIN);
+    await settled();
+  }
+
+  // Edit → Table → Edit Table: the paper's coordination table in its window, typeset in the paper,
+  // a row selected over it, the Inspector's Cell tab; then the Borders list open over the payoffs,
+  // All Borders pointed at, its lines previewed over the table
+  if (wanted('table-window') || wanted('table-borders')) {
+    await setText(MAIN);
+    await settled();
+    await probe(app().page, (ed, x: number) => ed.select(x, x), MAIN.indexOf('Up   &') + 2);
+    await app().clickMenu('cmd:table.edit-window');
+    const page = await childPage('table.html');
+    await page.emulateMedia({ colorScheme: theme });
+    await app().app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/table.html'))?.setContentSize(1100, 600);
+    });
+    await page.locator('#root[data-drawn="shown"]').waitFor({ state: 'attached', timeout: 120_000 });
+    const tt = <T>(fn: string): Promise<T> => page.evaluate(new Function(`return (${fn})(window.texforgeTable);`) as () => T);
+    await waitUntil('the cells confirmed', () => tt<boolean>('(x) => x.confirmed()'), 60_000);
+    await tt(`(x) => x.run('zoom-fit')`);
+    await tt('(x) => x.select({ top: 1, left: 0, bottom: 1, right: 2 })');
+    await sleep(1200);
+    if (wanted('table-window')) await shoot('table-window', page);
+    if (wanted('table-borders')) {
+      await tt('(x) => x.select({ top: 1, left: 1, bottom: 2, right: 2 })');
+      await page.getByTestId('table-borders-menu').click();
+      await page.locator('[data-preset="all"]').hover();
+      await waitUntil('the preview drawn', () => tt<boolean>('(x) => x.preview() > 0'), 10_000);
+      await sleep(600);
+      await shoot('table-borders', page);
+      await page.keyboard.press('Escape');
+    }
+    await page.close();
+    await setText(MAIN);
+    await settled();
+  }
+
+  // the TikZ page's pictures: the picture window's tutorial and reference (TIKZ_PAPER)
+  if (TIKZ_SHOTS.some(wanted)) await tikzShots(proj);
 
   // Go to Line…: its window over the editor, as it opens (the line under the field says the forms)
   if (wanted('go-to-line')) {

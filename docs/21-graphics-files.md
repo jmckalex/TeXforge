@@ -53,13 +53,22 @@ together when it ends (a dirty flag). There is no debounce of its own: the edito
 **Publishing.** A job without errors becomes a new epoch: `invalidated {from: 0, total: n}`,
 the pages, `diagnostics`, `status settled` (with `ms.pass` and `ms.keystrokeToPage`) and a
 `structure` (the Outline). A job with errors, after a good drawing has been shown, becomes an
-epoch with `invalidated {from: 0}` and no pages: the viewer keeps the pages and marks them stale
-(docs/08 §4), and the problems go to Problems and the editor at their lines. The first job of a
-session shows whatever it drew, errors or not.
+epoch as a TeX run stopped by an error does (conductor `#failed`): `invalidated {from: k}`, where
+page k is the one with the first error (MetaPost: the n-th `beginfig` whose figure it is in or
+before; PostScript: the `%%Page:` it follows; Metafont and anything else: 0), the pages before k
+from this job, new, then `diagnostics` and `status failed` with the first error's words as its
+detail. The viewer keeps the pages from k on and marks them stale (docs/08 §4), and the first of
+them with the error (its badge); the status bar says *Stopped: …*; the problems go to Problems
+and the editor at their lines. (Until 2026-12-22 it was `invalidated {from: 0}` and `status
+settled`, which the status bar called *Up to date*.) The first job of a session shows whatever it
+drew, errors or not.
 
 **Search.** `forward` maps the cursor's byte offset to the n-th `beginfig … endfig` of the file
 (`mp-scan.ts`, comments, strings and TeX material skipped) and answers the figure's rectangle on
-its page; `inverse` answers page n's `beginfig` line. PostScript answers line 1.
+its page; `inverse` answers page n's `beginfig` line. PostScript answers page n's `%%Page:` line
+(line 1 for a file without them; until 2026-12-22, always line 1). In a graphics preview a double
+click asks `inverse` as ⌘-click does (the shell sets the viewer's `doubleClickToSource`: a drawing
+has no words for a double click to select); a `.tex` preview keeps the browser's double click.
 
 **Logs.** The log index (`resource` −1) lists one transcript (−2): MetaPost's terminal output or
 Ghostscript's messages, as the Log panel reads a TeX session's.

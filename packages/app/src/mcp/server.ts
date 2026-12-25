@@ -67,6 +67,14 @@ export interface ServerOptions {
   /** One line of protocol, without its newline. */
   write(line: string): void;
   log(line: string): void;
+  /** The client named itself in the handshake (what TeXforge's question and indicator call it). */
+  onClient?(name: string, version: string): void;
+  /**
+   * Asked before each tools/list and tools/call: why no tool may be used now (MCP support turned
+   * off in TeXforge's settings, enabled.ts), or null. While it says why, the list is empty and
+   * every call is refused with that text.
+   */
+  refusal?(): string | null;
 }
 
 type Era = 'modern' | 'legacy';
@@ -232,6 +240,7 @@ export class McpServer {
     const version = (LEGACY_VERSIONS as readonly string[]).includes(p.protocolVersion) ? p.protocolVersion : LEGACY_VERSIONS[0];
     this.#legacy = version;
     this.#o.log(`initialize: ${String(info.name).slice(0, 80)} ${String(info.version).slice(0, 40)}, protocol ${version}`);
+    this.#o.onClient?.(info.name, info.version);
     return {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
@@ -243,6 +252,7 @@ export class McpServer {
   #list(r: Request): unknown {
     noParams(r, ['cursor']);
     if (r.params?.cursor !== undefined) throw new RpcError(INVALID_PARAMS, 'Invalid params: unknown cursor (the list has one page)');
+    if (this.#o.refusal?.()) return { tools: [] };
     return {
       tools: [...this.#tools.values()].map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: { title: t.title, ...t.annotations } })),
     };
@@ -252,6 +262,8 @@ export class McpServer {
     noParams(r, ['name', 'arguments']);
     const name = r.params?.name;
     if (typeof name !== 'string') throw new RpcError(INVALID_PARAMS, 'Invalid params: name must be a string');
+    const refused = this.#o.refusal?.();
+    if (refused) return toolError(refused);
     const tool = this.#tools.get(name);
     if (!tool) throw new RpcError(INVALID_PARAMS, `Unknown tool: ${name.slice(0, 64)}`);
     const args = r.params?.arguments ?? {};

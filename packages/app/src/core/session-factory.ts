@@ -25,8 +25,8 @@
 
 import path from 'node:path';
 
-import { createGraphicsSession, createSession, defaultDataDirOf, graphicsKind, developmentResources, PaperSession, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
-import type { PaperFolder, Session, SessionResources, WarmUp } from '@texforge/core';
+import { createGraphicsSession, createPictureSession, createTableSession, createSession, defaultDataDirOf, Session, graphicsKind, developmentResources, PaperSession, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
+import type { PaperFolder, SessionResources, WarmUp } from '@texforge/core';
 import type { ClientMessage, SessionFactory, SessionHost, SessionMemory } from '@texforge/protocol';
 import { preparation } from './prepare-fonts.ts';
 
@@ -119,6 +119,9 @@ class ChosenSession implements SessionHost {
   #inner: SessionHost | null = null;
   readonly #waiting: ClientMessage[] = [];
   readonly #make: (graphics: boolean) => SessionHost;
+  /** Picture sessions waiting for the TeX session to be made (`tex`). */
+  readonly #texWanted: Array<(s: PaperSession<Session> | null) => void> = [];
+  #disposed = false;
   constructor(make: (graphics: boolean) => SessionHost) {
     this.#make = make;
   }
@@ -127,10 +130,22 @@ class ChosenSession implements SessionHost {
       this.#inner = this.#make(graphicsKind(m.main) !== null);
       this.#inner.receive(m);
       for (const w of this.#waiting.splice(0)) this.#inner.receive(w);
+      const tex = this.#tex();
+      for (const f of this.#texWanted.splice(0)) f(tex);
     } else if (this.#inner) this.#inner.receive(m);
     else this.#waiting.push(m);
   }
+  /** The TeX session once `open` has made it; null for a graphics session, or once disposed. */
+  tex(): Promise<PaperSession<Session> | null> {
+    if (this.#inner || this.#disposed) return Promise.resolve(this.#tex());
+    return new Promise((resolve) => this.#texWanted.push(resolve));
+  }
+  #tex(): PaperSession<Session> | null {
+    return this.#inner instanceof PaperSession ? (this.#inner as PaperSession<Session>) : null;
+  }
   dispose(): void | Promise<void> {
+    this.#disposed = true;
+    for (const f of this.#texWanted.splice(0)) f(null);
     return this.#inner?.dispose();
   }
   memory(): SessionMemory {
@@ -152,8 +167,94 @@ function texSession(context: Parameters<SessionFactory>[0], paper: PaperFolder |
     ...(paper ? { paper } : {}),
     // the names the document defines, for the editor's completion and hover (core names/)
     definedNames: true,
+    // an error in a beamer frame shown at its line in the frame (core conductor/frame-lines.ts)
+    conductor: { frameLines: true },
     ...(saved.enabled ? { saved: { dir: savedTypesettingDir(), capBytes: saved.capBytes, projectCapBytes: projectCap(saved.capBytes) } } : {}),
   });
   live.add(session);
   return session;
-};
+}
+
+/**
+ * A picture session (core picture/, docs/22 §3.3) for a picture window, derived from the session
+ * of the connection main named as its parent: made once that session is a TeX session (its
+ * `open` may come after the picture window's port). Messages wait for it.
+ */
+class PictureHost implements SessionHost {
+  #inner: SessionHost | null = null;
+  readonly #waiting: ClientMessage[] = [];
+  #disposed = false;
+  constructor(context: Parameters<SessionFactory>[0], parent: SessionHost) {
+    const fail = (message: string): void => {
+      context.emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind: 'internal', message, fatal: true }] });
+      context.emit({ type: 'status', phase: 'failed', epoch: 0, current: 0, detail: message });
+    };
+    if (!(parent instanceof ChosenSession)) {
+      queueMicrotask(() => fail('picture session: the paper has no session'));
+      return;
+    }
+    void parent.tex().then((tex) => {
+      if (this.#disposed) return;
+      if (!tex) return fail('pictures are edited in a TeX document’s session, and this one is not');
+      // (a paper in a subfolder: the window keeps the client's names, core paper-folder.ts)
+      this.#inner = tex.derive(context, createPictureSession);
+      for (const m of this.#waiting.splice(0)) this.#inner?.receive(m);
+    });
+  }
+  receive(m: ClientMessage): void {
+    if (this.#inner) this.#inner.receive(m);
+    else if (this.#waiting.length < 64) this.#waiting.push(m);
+  }
+  dispose(): void {
+    this.#disposed = true;
+    void this.#inner?.dispose();
+    this.#inner = null;
+  }
+  memory(): SessionMemory {
+    return this.#inner?.memory?.() ?? { engine: 0, checkpoints: 0 };
+  }
+}
+
+/** The factory of a picture connection whose parent connection's session is `parent`. */
+export const pictureFactory = (parent: SessionHost): SessionFactory => (context) => new PictureHost(context, parent);
+
+/**
+ * A table session (core table/, docs/25 §5.1) for a table window, derived from the session of the
+ * connection main named as its parent, as a picture session is (PictureHost).
+ */
+class TableHost implements SessionHost {
+  #inner: SessionHost | null = null;
+  readonly #waiting: ClientMessage[] = [];
+  #disposed = false;
+  constructor(context: Parameters<SessionFactory>[0], parent: SessionHost) {
+    const fail = (message: string): void => {
+      context.emit({ type: 'diagnostics', epoch: 0, from: 0, items: [{ severity: 'error', kind: 'internal', message, fatal: true }] });
+      context.emit({ type: 'status', phase: 'failed', epoch: 0, current: 0, detail: message });
+    };
+    if (!(parent instanceof ChosenSession)) {
+      queueMicrotask(() => fail('table session: the paper has no session'));
+      return;
+    }
+    void parent.tex().then((tex) => {
+      if (this.#disposed) return;
+      if (!tex) return fail('tables are edited in a TeX document’s session, and this one is not');
+      this.#inner = tex.derive(context, createTableSession);
+      for (const m of this.#waiting.splice(0)) this.#inner?.receive(m);
+    });
+  }
+  receive(m: ClientMessage): void {
+    if (this.#inner) this.#inner.receive(m);
+    else if (this.#waiting.length < 64) this.#waiting.push(m);
+  }
+  dispose(): void {
+    this.#disposed = true;
+    void this.#inner?.dispose();
+    this.#inner = null;
+  }
+  memory(): SessionMemory {
+    return this.#inner?.memory?.() ?? { engine: 0, checkpoints: 0 };
+  }
+}
+
+/** The factory of a table connection whose parent connection's session is `parent`. */
+export const tableFactory = (parent: SessionHost): SessionFactory => (context) => new TableHost(context, parent);

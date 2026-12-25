@@ -1,0 +1,437 @@
+/**
+ * The project window's side of a connected AI assistant (docs/23-mcp.md §8; main/assistant/
+ * server.ts checks every request before it comes here, and asked the project's consent).
+ *
+ * - The indicator: while an assistant is connected, the status bar says so, with Disconnect (which
+ *   also makes main forget the project's Allow: the next assistant is asked again).
+ * - Reading: the open tabs, the one in front, the cursor and the selection, a buffer's text
+ *   (unsaved changes included) with its version.
+ * - Editing: replacements of a buffer's text, an insertion at the cursor, the selection replaced:
+ *   resolved against the buffer as it is now (editor assistant-edit.ts) and refused when the text
+ *   they replace changed since the assistant read it; made as one Undo step and highlighted a
+ *   moment (outside-edit.ts, the path a picture window's Apply takes), or, with "review first",
+ *   shown as a suggestion to accept or reject. Never a save, a close or a new file.
+ * - The window's own typesetting: the shown document's status, diagnostics and structure, a
+ *   page's PDF objects (the MCP server draws the page), and SyncTeX through the window's session.
+ */
+
+import {
+  ASSISTANT_EDIT_EVENT, cursorInsert, outsideEditSpec, outsideSuggestion, resolveReplacements, selectionReplace,
+  type BufferNow, type OutsideChange, type Resolved,
+} from '@texforge/editor';
+import type { TransactionSpec } from '@codemirror/state';
+import type { ClientMessage, Diagnostic, FileId, Page, PdfObject, SessionMessage, Status, Structure } from '@texforge/protocol';
+
+import type { FileRead, TexforgeApi } from '../shared/api.ts';
+import type { AssistantAnswer, AssistantRequest, AssistantState } from '../shared/assistant-api.ts';
+import { h } from './dom.ts';
+import { fileBytes } from './edits.ts';
+import type { Notice } from './notices.ts';
+
+/** What the editor pane gives (TexEditorPane). */
+export interface AssistantEditor {
+  readonly active: FileId | null;
+  tabs(): FileId[];
+  buffers(): Array<{ file: FileId; version: number; dirty: boolean }>;
+  outsideState(file: FileId): (Omit<BufferNow, 'lineNow'> & { dirty: boolean; lineNow(line: number, version: number): number | null }) | null;
+  applyOutside(file: FileId, spec: TransactionSpec, flash?: ReadonlyArray<{ from: number; to: number }>): boolean;
+  suggest(file: FileId, s: { id: number; changes: ReadonlyArray<{ from: number; to: number; insert: string }> } | null): boolean;
+  offsetOfLine(file: FileId, line: number): number | null;
+  lineNow(file: FileId, line: number, version: number | undefined): number;
+  readOnlyShown?(): { key: string; name: string; shown: string } | null;
+}
+
+export interface AssistantHost {
+  api: TexforgeApi;
+  editor(): Partial<AssistantEditor> | null;
+  /** The status bar, where the indicator goes. */
+  bar: HTMLElement;
+  notice(n: Notice): void;
+  closeNotice(id: string): void;
+  /** The shown document's session's messages, compacted (document-sessions.ts `snapshot`). */
+  snapshot(): { doc: { main: FileId; engine: string }; messages: SessionMessage[] } | null;
+  /** The diagnostics as the window shows them. */
+  diagnostics(): readonly Diagnostic[];
+  /** To the shown document's session. */
+  send(m: ClientMessage): void;
+  /** A request id of the shell's own. */
+  nextId(): number;
+  /** The newest epoch when the buffers last changed (shell `#epochAtChange`). */
+  changeEpoch(): number;
+  readFile(file: FileId): Promise<FileRead>;
+}
+
+/** The most characters of a selection said in the state. */
+const SELECTION_TEXT = 20_000;
+/** A run at rest this long after the request, with no status since, counts as settled (ms): a change no run needed. */
+const IDLE_MS = 1500;
+const MAX_DIAGNOSTICS = 500;
+
+type Answer = AssistantAnswer;
+const ok = (result: unknown): Answer => ({ ok: true, result });
+const no = (error: string): Answer => ({ ok: false, error });
+
+export class AssistantLink {
+  readonly #h: AssistantHost;
+  readonly #indicator: HTMLElement;
+  readonly #label: HTMLElement;
+  #clients: string[] = [];
+  /** The newest status the shown session sent, and when. */
+  #status: Status | null = null;
+  #statusAt = 0;
+  readonly #statusWaiters = new Set<() => void>();
+  readonly #replies = new Map<number, (m: SessionMessage) => void>();
+  readonly #resourceWaiters = new Set<(m: Extract<SessionMessage, { type: 'resources' }>) => void>();
+  #suggestionId = 0;
+  /** The suggestion shown, waiting for Accept or Reject. */
+  #pending: { id: number; file: FileId; expects: string[]; decide(d: 'accepted' | 'rejected' | 'changed' | 'replaced'): void } | null = null;
+
+  constructor(host: AssistantHost) {
+    this.#h = host;
+    this.#label = h('span', { class: 'assistant-label' });
+    const disconnect = h('button', { type: 'button', class: 'assistant-disconnect', 'data-testid': 'assistant-disconnect', title: 'Disconnect and forget: let every assistant connected to this window go, and forget this project’s Allow, so that TeXforge asks again the next time an assistant connects' }, 'Disconnect');
+    disconnect.addEventListener('click', () => host.api.assistant.disconnect());
+    this.#indicator = h('span', { class: 'sf sf-assistant', 'data-testid': 'assistant-indicator', role: 'status' }, h('span', { class: 'assistant-dot', 'aria-hidden': 'true' }), this.#label, disconnect);
+    this.#indicator.hidden = true;
+    host.bar.append(this.#indicator);
+    host.api.on('assistant-state', (s) => this.#state(s));
+    host.api.on('assistant-request', (r) => void this.#answer(r));
+  }
+
+  #state(s: AssistantState): void {
+    this.#clients = s.clients;
+    const n = s.clients.length;
+    this.#indicator.hidden = n === 0;
+    this.#indicator.setAttribute('data-clients', String(n));
+    this.#label.textContent = n === 0 ? '' : n === 1 ? `${s.clients[0]} connected` : `${n} assistants connected`;
+    this.#indicator.title = n === 0 ? '' : `An AI assistant is connected to this window (${s.clients.join(', ')}): it can read the open files and edit them. Each edit is one step of Edit → Undo.`;
+    if (n === 0 && this.#pending) this.#pending.decide('rejected');
+  }
+
+  /** A session message (before the panes see it). True when it was the answer to a question of this link's own. */
+  receive(m: SessionMessage): boolean {
+    if (m.type === 'status') {
+      this.#status = m;
+      this.#statusAt = performance.now();
+      for (const w of [...this.#statusWaiters]) w();
+    } else if (m.type === 'resources') {
+      for (const w of [...this.#resourceWaiters]) w(m);
+    } else if ((m.type === 'forward' || m.type === 'inverse') && this.#replies.has(m.id)) {
+      const r = this.#replies.get(m.id)!;
+      this.#replies.delete(m.id);
+      r(m);
+      return true;
+    }
+    return false;
+  }
+
+  /** The shown document was switched: its status is another's. */
+  documentSwitched(): void {
+    this.#status = null;
+  }
+
+  async #answer(r: AssistantRequest): Promise<void> {
+    let a: Answer;
+    try {
+      a = await this.#run(r);
+    } catch (e) {
+      a = no(`The window could not do it: ${(e as Error).message}`);
+    }
+    this.#h.api.assistant.answer(r.nonce, a);
+  }
+
+  #editor(): AssistantEditor | null {
+    const ed = this.#h.editor();
+    return ed && ed.outsideState && ed.applyOutside && ed.suggest && ed.buffers && ed.tabs ? (ed as AssistantEditor) : null;
+  }
+
+  async #run(r: AssistantRequest): Promise<Answer> {
+    const ed = this.#editor();
+    if (!ed) return no('The window’s editor is not ready.');
+    switch (r.op) {
+      case 'state':
+        return ok(this.#stateOf(ed, r.review));
+      case 'read': {
+        const file = r.file ?? ed.active;
+        if (!file) return no('No file is in front in the window.');
+        const b = ed.outsideState(file);
+        if (!b) return no(`${file} is not open in the window.`);
+        return ok({ file, version: b.version, unsaved: b.dirty, shown: file === ed.active, text: b.state.doc.toString(), lines: b.state.doc.lines });
+      }
+      case 'edit': {
+        const b = ed.outsideState(r.file);
+        if (!b) return no(`${r.file} is not open in TeXforge’s window: open it first (open_in_app), then read it.`);
+        return this.#edit(ed, r.file, b, resolveReplacements(b, r.version, r.edits), r.review, r.timeoutMs);
+      }
+      case 'insert':
+      case 'replace-selection': {
+        const file = ed.active;
+        if (!file) return no('No file is in front in the window, so there is no cursor.');
+        if (r.file !== undefined && r.file !== file) return no(`The cursor is in ${file}, not ${r.file}.`);
+        const b = ed.outsideState(file);
+        if (!b) return no('No file is in front in the window.');
+        const res = r.op === 'insert' ? cursorInsert(b, r.text, r.version) : selectionReplace(b, r.text, r.expected, r.version);
+        return this.#edit(ed, file, b, res, r.review, r.timeoutMs);
+      }
+      case 'doc':
+        return this.#doc(r.wait === true, r.timeoutMs ?? 120_000);
+      case 'page':
+        return this.#page(r.index);
+      case 'forward':
+        return this.#forward(ed, r.file, r.line);
+      case 'inverse':
+        return this.#inverse(r.page, r.x, r.y);
+      case 'open':
+        return no('Opening a file is main’s.');
+    }
+  }
+
+  #stateOf(ed: AssistantEditor, review: boolean): unknown {
+    const bufs = new Map(ed.buffers().map((b) => [b.file, b]));
+    const front = ed.active;
+    const tabs = ed.tabs().map((file) => {
+      const b = bufs.get(file);
+      return { file, shown: file === front, unsaved: b?.dirty ?? false, version: b?.version ?? 0 };
+    });
+    const out: Record<string, unknown> = { tabs, front };
+    const ro = ed.readOnlyShown?.() ?? null;
+    if (ro) out.front_read_only = `${ro.shown} (a file of the TeX installation, read-only)`;
+    if (front) {
+      const b = ed.outsideState(front);
+      if (b) {
+        const sel = b.state.selection.main;
+        const where = (pos: number): { line: number; column: number } => {
+          const l = b.state.doc.lineAt(pos);
+          return { line: l.number, column: pos - l.from + 1 };
+        };
+        out.cursor = { file: front, ...where(sel.head) };
+        if (!sel.empty) {
+          const t = b.state.sliceDoc(sel.from, sel.to);
+          out.selection = { file: front, from: where(sel.from), to: where(sel.to), text: t.length > SELECTION_TEXT ? t.slice(0, SELECTION_TEXT) : t, ...(t.length > SELECTION_TEXT ? { characters: t.length, text_cut: true } : {}) };
+        } else out.selection = null;
+        out.front_version = b.version;
+      }
+    }
+    const snap = this.#h.snapshot();
+    if (snap) out.document = { main: snap.doc.main, engine: snap.doc.engine };
+    out.review_first = review;
+    return out;
+  }
+
+  /** Make an edit, or show it for review; the answer says what happened, in words for the assistant. */
+  async #edit(ed: AssistantEditor, file: FileId, b: NonNullable<ReturnType<AssistantEditor['outsideState']>>, res: Resolved, review: boolean, timeoutMs: number | undefined): Promise<Answer> {
+    if (!res.ok) return no(`Refused: ${res.reason}`);
+    if (review) return this.#review(ed, file, res.changes, timeoutMs ?? 300_000);
+    const out = outsideEditSpec(b.state, res.changes, ASSISTANT_EDIT_EVENT);
+    if (!out.ok) return no('Refused: the text changed while the edit was being made; read the buffer again.');
+    if (!ed.applyOutside(file, out.spec, out.ranges)) return no(`${file} is no longer open.`);
+    return ok(this.#made(ed, file, out.ranges, 'applied'));
+  }
+
+  #made(ed: AssistantEditor, file: FileId, ranges: ReadonlyArray<{ from: number; to: number }>, outcome: string): unknown {
+    const now = ed.outsideState(file);
+    if (!now) return { file, outcome };
+    const doc = now.state.doc;
+    const lines = ranges.map((g) => ({ from: doc.lineAt(Math.min(g.from, doc.length)).number, to: doc.lineAt(Math.min(g.to, doc.length)).number }));
+    return { file, outcome, version: now.version, unsaved: now.dirty, lines };
+  }
+
+  /** "Review first": the edit shown as a suggestion; made only on Accept, and only if the text it replaces is still there. */
+  async #review(ed: AssistantEditor, file: FileId, changes: OutsideChange[], timeoutMs: number): Promise<Answer> {
+    this.#pending?.decide('replaced');
+    const id = ++this.#suggestionId;
+    const expects = changes.map((c) => c.expect ?? (ed.outsideState(file)?.state.sliceDoc(c.from, c.to) ?? ''));
+    const decision = new Promise<'accepted' | 'rejected' | 'changed' | 'replaced'>((resolve) => {
+      this.#pending = {
+        id, file, expects,
+        decide: (d) => {
+          if (this.#pending?.id !== id) return;
+          this.#pending = null;
+          ed.suggest(file, null);
+          this.#h.closeNotice('assistant-suggestion');
+          resolve(d);
+        },
+      };
+    });
+    ed.suggest(file, { id, changes: changes.map((c) => ({ from: c.from, to: c.to, insert: c.insert })) });
+    let made: Array<{ from: number; to: number }> = [];
+    const accept = (): void => {
+      const p = this.#pending;
+      if (!p || p.id !== id) return;
+      const st = ed.outsideState(file);
+      const s = st?.state.field(outsideSuggestion, false);
+      if (!st || !s || s.id !== id) return p.decide('changed');
+      const out = outsideEditSpec(st.state, s.changes.map((c, i) => ({ ...c, expect: p.expects[i] })), ASSISTANT_EDIT_EVENT);
+      if (!out.ok) return p.decide('changed');
+      ed.suggest(file, null);
+      ed.applyOutside(file, out.spec, out.ranges);
+      made = out.ranges;
+      p.decide('accepted');
+    };
+    this.#h.notice({
+      id: 'assistant-suggestion',
+      tone: 'info',
+      text: `${this.#clients[0] ?? 'The assistant'} suggests an edit in ${file}.`,
+      detail: 'Shown in the editor: struck-through text goes, the green text comes in.',
+      sticky: true,
+      actions: [
+        { label: 'Accept', run: accept, closes: false, testId: 'assistant-accept' },
+        { label: 'Reject', run: () => this.#pending?.id === id && this.#pending.decide('rejected'), closes: false, testId: 'assistant-reject' },
+      ],
+    });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const d = await Promise.race([decision, new Promise<'waiting'>((r) => (timer = setTimeout(() => r('waiting'), timeoutMs)))]);
+    if (timer) clearTimeout(timer);
+    if (d === 'accepted') return ok({ ...(this.#made(ed, file, made, 'accepted by the user') as object) });
+    if (d === 'waiting') return ok({ file, outcome: 'still waiting for the user: the suggestion is shown in the editor; read the buffer later to see whether it was accepted' });
+    if (d === 'changed') return no('The user accepted, but the text the edit replaces had changed meanwhile, so nothing was made; read the buffer again.');
+    if (d === 'replaced') return ok({ file, outcome: 'withdrawn: a newer suggestion took its place' });
+    return ok({ file, outcome: 'rejected by the user: nothing was changed' });
+  }
+
+  // ---------------------------------------------------------------- the window's typesetting
+
+  /** Until a run of the buffers as they are now has ended (or nothing needed one), or the time limit. */
+  async #settle(timeoutMs: number): Promise<'settled' | 'failed' | 'timeout'> {
+    const t0 = performance.now();
+    const done = (): 'settled' | 'failed' | null => {
+      const s = this.#status;
+      if (!s || (s.phase !== 'settled' && s.phase !== 'failed')) return null;
+      if (s.epoch > this.#h.changeEpoch()) return s.phase;
+      // at rest, and no run came: the change needed none (a file the document does not read)
+      const now = performance.now();
+      return now - this.#statusAt > IDLE_MS && now - t0 > IDLE_MS ? s.phase : null;
+    };
+    const first = done();
+    if (first) return first;
+    return new Promise((resolve) => {
+      const finish = (v: 'settled' | 'failed' | 'timeout'): void => {
+        clearTimeout(limit);
+        clearInterval(tick);
+        this.#statusWaiters.delete(check);
+        resolve(v);
+      };
+      const check = (): void => {
+        const d = done();
+        if (d) finish(d);
+      };
+      const limit = setTimeout(() => finish('timeout'), timeoutMs);
+      const tick = setInterval(check, 250);
+      this.#statusWaiters.add(check);
+    });
+  }
+
+  async #doc(wait: boolean, timeoutMs: number): Promise<Answer> {
+    const t0 = performance.now();
+    const outcome = wait ? await this.#settle(timeoutMs) : this.#status?.phase === 'failed' ? 'failed' : this.#status?.phase === 'settled' ? 'settled' : 'busy';
+    const snap = this.#h.snapshot();
+    if (!snap) return wait ? no('The window has no document typeset yet.') : ok({ document: null, outcome });
+    let structure: Structure | null = null;
+    let status: Status | null = null;
+    let total: number | null = null;
+    let pages = 0;
+    for (const m of snap.messages) {
+      if (m.type === 'structure') structure = m;
+      else if (m.type === 'status') status = m;
+      else if (m.type === 'invalidated' && m.total !== undefined) total = m.total;
+      else if (m.type === 'page') pages = Math.max(pages, m.index + 1);
+    }
+    if (status?.phase === 'settled' && status.total !== undefined) total = status.total;
+    const ed = this.#editor();
+    const diagnostics = this.#h.diagnostics().slice(0, MAX_DIAGNOSTICS).map((d) => (d.file && d.line !== undefined && ed ? { ...d, line: ed.lineNow(d.file, d.line, d.version) } : d));
+    return ok({
+      document: snap.doc.main,
+      engine: snap.doc.engine,
+      outcome,
+      ms: Math.round(performance.now() - t0),
+      ...(status?.detail ? { detail: status.detail } : {}),
+      phase: (this.#status ?? status)?.phase ?? null,
+      pages: total ?? pages,
+      diagnostics,
+      ...(this.#h.diagnostics().length > MAX_DIAGNOSTICS ? { diagnostics_left_out: this.#h.diagnostics().length - MAX_DIAGNOSTICS } : {}),
+      structure: structure ? { outline: structure.outline.slice(0, 1000), labels: structure.labels.slice(0, 3000), citations: structure.citations.slice(0, 3000), inputs: structure.inputs.slice(0, 1000) } : null,
+    });
+  }
+
+  /** A page as its session sent it, and the shared objects it needs (by the epoch each came in); the MCP server draws it. */
+  async #page(index: number): Promise<Answer> {
+    const snap = this.#h.snapshot();
+    if (!snap) return no('The window has no document typeset yet.');
+    let page: Page | null = null;
+    const resources: Array<{ epoch: number; objects: PdfObject[] }> = [];
+    for (const m of snap.messages) {
+      if (m.type === 'page' && m.index === index) page = m;
+      else if (m.type === 'resources') resources.push({ epoch: m.epoch, objects: m.objects.filter((o) => o.num >= 0) });
+    }
+    if (!page) return no(`Page ${index + 1} is not typeset in the window.`);
+    const o = page.output;
+    const head = { index, label: page.label, epoch: page.epoch, box: page.box };
+    if (o.kind === 'pdf-file') return ok({ ...head, output: o, resources: [] });
+    if (o.kind !== 'pdf-objects') return no(`Page ${index + 1} is not a PDF page (a graphics file’s preview).`);
+    const want = new Set(o.needs);
+    const kept = resources.map((r) => ({ epoch: r.epoch, objects: r.objects.filter((x) => want.has(x.num)) })).filter((r) => r.objects.length > 0);
+    const have = new Set(kept.flatMap((r) => r.objects.filter((x) => r.epoch <= page!.epoch).map((x) => x.num)));
+    const missing = o.needs.filter((n) => !have.has(n));
+    if (missing.length > 0) kept.push(...(await this.#fetch(missing)));
+    return ok({ ...head, output: o, resources: kept });
+  }
+
+  /** Shared objects asked of the session (the preview asks the same way), up to 5 s. */
+  async #fetch(nums: number[]): Promise<Array<{ epoch: number; objects: PdfObject[] }>> {
+    const want = new Set(nums);
+    const got: Array<{ epoch: number; objects: PdfObject[] }> = [];
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(finish, 5000);
+      function finish(): void {
+        clearTimeout(timer);
+        resolve();
+      }
+      const w = (m: Extract<SessionMessage, { type: 'resources' }>): void => {
+        const objects = m.objects.filter((x) => want.delete(x.num));
+        if (objects.length > 0) got.push({ epoch: m.epoch, objects });
+        if (want.size === 0) {
+          this.#resourceWaiters.delete(w);
+          finish();
+        }
+      };
+      this.#resourceWaiters.add(w);
+      this.#h.send({ type: 'resource', objects: nums });
+    });
+    return got;
+  }
+
+  #ask<T extends SessionMessage>(m: ClientMessage & { id: number }): Promise<T | null> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.#replies.delete(m.id);
+        resolve(null);
+      }, 5000);
+      this.#replies.set(m.id, (reply) => {
+        clearTimeout(timer);
+        resolve(reply as T);
+      });
+      this.#h.send(m);
+    });
+  }
+
+  async #forward(ed: AssistantEditor, file: FileId, line: number): Promise<Answer> {
+    let offset = ed.offsetOfLine(file, line);
+    if (offset === null) {
+      // not open: the session reads it from disk, so the offset is the disk's
+      const read = await this.#h.readFile(file).catch(() => null);
+      if (!read) return no(`${file} cannot be read.`);
+      const lines = read.text.split('\n');
+      const before = lines.slice(0, Math.min(line, lines.length) - 1).join('\n');
+      offset = fileBytes(line > 1 ? `${before}\n` : '', read.format).length;
+    }
+    const reply = await this.#ask<Extract<SessionMessage, { type: 'forward' }>>({ type: 'forward', file, offset, id: this.#h.nextId() });
+    if (!reply) return no('The window’s session did not answer.');
+    return ok({ hits: reply.hits.slice(0, 20) });
+  }
+
+  async #inverse(page: number, x: number, y: number): Promise<Answer> {
+    const reply = await this.#ask<Extract<SessionMessage, { type: 'inverse' }>>({ type: 'inverse', page, x, y, id: this.#h.nextId() });
+    if (!reply) return no('The window’s session did not answer.');
+    return ok({ file: reply.file, line: reply.line, ...(reply.column !== undefined ? { column: reply.column } : {}), ...(reply.elsewhere ? { elsewhere: reply.elsewhere } : {}) });
+  }
+}

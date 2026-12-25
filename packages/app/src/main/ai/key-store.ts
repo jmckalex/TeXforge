@@ -1,5 +1,5 @@
 /**
- * The keys of model servers (docs/24-ai-side-bar.md): one JSON file in TeXforge's data folder,
+ * The keys of model servers (docs/27-ai-side-bar.md): one JSON file in TeXforge's data folder,
  * which only the user can read, holding each server's address and its key encrypted with
  * Electron's safeStorage (on a Mac, with a secret kept in the Keychain). A key is written here and
  * read for a request, never into settings.json, a window or a log. macOS may ask the user for

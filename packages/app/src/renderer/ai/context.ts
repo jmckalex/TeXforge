@@ -1,5 +1,5 @@
 /**
- * The editor's state as the AI side bar (docs/24-ai-side-bar.md) tells the model, read when a
+ * The editor's state as the AI side bar (docs/27-ai-side-bar.md) tells the model, read when a
  * message is sent: the numbered lines about the cursor, the selection and a few facts. Pure and
  * without the DOM, so that unit tests load it; main writes the words round it (main/ai/prompt.ts).
  */

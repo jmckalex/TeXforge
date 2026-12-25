@@ -1,0 +1,6 @@
+name;course;grade % a comment csvsimple drops
+{Smith, Jo};{Maths \& Physics};1.7
+Lee;\textbf{Chemistry};2.0
+
+Short;line
+Ng;Biology;1.3

@@ -18,7 +18,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -27,7 +27,7 @@ import { appDir, buildResourcesDir, packageVersion, stagedResourcesDir } from '.
 import { noticesFile, updateNotices } from './notices.ts';
 import { LINUX_ICON_SIZES, LINUX_RESOURCE_ICON, LINUX_RESOURCE_ICON_SIZE, OTHER_TARGETS, artifactNames, checkTarget, electronDistMarker, electronPlatform, linuxIconsDir, nsisSevenZipFilter, otherBuilderConfig, otherElectronDist, otherOutDir, textFor, unpackedDir, type OtherArch, type OtherPlatform } from './other.ts';
 import { takeAppleCredentials } from './package.ts';
-import { TEX_DIR } from './resources.ts';
+import { MCP_LAUNCHER, MCP_LAUNCHER_WIN, TEX_DIR, mcpLauncherSource } from './resources.ts';
 import { stage } from './stage.ts';
 
 /** Signing variables of electron-builder's Windows signing, besides the CSC_* package.ts removes. */
@@ -103,6 +103,11 @@ export async function packageOther(o: OtherOptions): Promise<{ unpacked: string;
   for (const rel of ['NOTICES', path.join(TEX_DIR, 'licenses', 'README.txt')]) {
     const f = path.join(stagedResourcesDir, rel);
     writeFileSync(f, textFor(o.platform, readFileSync(f, 'utf8')));
+  }
+  if (o.platform === 'win') {
+    // the MCP server's launcher as Windows runs one: a batch file, not the shell script
+    rmSync(path.join(stagedResourcesDir, 'bin', MCP_LAUNCHER));
+    copyFileSync(mcpLauncherSource(MCP_LAUNCHER_WIN), path.join(stagedResourcesDir, 'bin', MCP_LAUNCHER_WIN));
   }
   console.log(`  • staged ${staged.appFiles.length} files for app.asar, ${staged.resources.length} for resources`);
   if (o.platform === 'linux') {

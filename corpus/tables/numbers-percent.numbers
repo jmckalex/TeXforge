@@ -1,0 +1,48 @@
+alignment package for a conversion: siunitx (neither is loaded: siunitx formats numbers as well as aligning them (signs, uncertainties, exponents, grouping, rounding), takes text round a number, and is maintained)
+table 1, tabular, line 8: 1 header row
+  column 2 r: 4 numbers, numeric yes, table-format 3.2{\%}
+    manner: 2 decimals at most, percent \%
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=3.2{\%}], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{3.4}, rows 1 wrapped, 3 changes
+  column 3 r: 4 numbers, numeric yes, table-format 3.1{\%}
+    manner: 1 decimal, percent \%
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=3.1{\%}], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{3.3}, rows 1 wrapped, 3 changes
+  column 4 r: 3 numbers, numeric yes, table-format 3.1{\%}
+    manner: 1 decimal, percent \%
+    S braces rows 1, 3
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic)); row 3 (a missing value outside \multicolumn (set as math))
+    to S: S[table-format=3.1{\%}], rows 1, 3 wrapped, 5 changes
+    to D: D{.}{.}{3.3}, rows 1, 3 wrapped, 5 changes
+  computed row 5 "Total": sum of column 2 over rows 2–4, column 3 over rows 2–4, column 4 over rows 2–4
+table 2, tabular, line 21: 1 header row
+  column 2 r: 4 numbers, numeric yes, table-format 2.3
+    manner: decimal comma ({,}), 3 decimals at most
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=2.3, output-decimal-marker={,}], rows 1 wrapped, 7 changes
+    to D: D{,}{,}{2.3}, rows 1 wrapped, 7 changes
+  column 3 r: 3 numbers, numeric yes, table-format 1.3
+    manner: decimal comma ({,}), 3 decimals at most
+    S braces rows 1, 4
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic)); row 4 (a missing value outside \multicolumn (set as math))
+    to S: S[table-format=1.3, output-decimal-marker={,}], rows 1, 4 wrapped, 8 changes
+    to D: D{,}{,}{1.3}, rows 1, 4 wrapped, 8 changes
+table 3, tabular, line 33: 1 header row
+  column 2 r: 4 numbers, numeric yes, table-format 4.2
+    manner: group "\\," from 4, decimal comma (,), 2 decimals at most
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=4.2, output-decimal-marker={,}, group-minimum-digits=4], rows 1 wrapped, 4 changes
+    to D: D{,}{,}{5.2}, rows 1 wrapped, 3 changes
+  column 3 r: 4 numbers, numeric yes, table-format 3.0
+    manner: 0 decimals
+    S braces rows 1
+    D would set wrongly: row 1 (a header outside \multicolumn (set as math, in italic))
+    to S: S[table-format=3.0], rows 1 wrapped, 3 changes
+    to D: D{.}{.}{3.0}, rows 1 wrapped, 3 changes
+  computed row 5 "Moyenne": mean of column 2 over rows 2–4, column 3 over rows 2–4

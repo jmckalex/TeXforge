@@ -1,5 +1,5 @@
 /**
- * The AI server's address (docs/24-ai-side-bar.md): https goes anywhere, plain http only to this
+ * The AI server's address (docs/27-ai-side-bar.md): https goes anywhere, plain http only to this
  * Mac, private networks and Tailscale, so that the key and the document never cross the internet
  * in the open. An address pasted from elsewhere is made usable. Pure.
  */

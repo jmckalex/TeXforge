@@ -1,0 +1,36 @@
+table 1, tabular, line 8: 6 rows × 3 columns, 18 cells: 18 editable
+  rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      10 editable Sample & Length & Width \\
+      12 editable A1 & 12.4\,cm & 3.25\,cm \\
+      13 editable A2 & 9.8\,cm & 2.50\,cm \\
+      14 editable B1 & 15.1\,cm & 4.00\,cm \\
+      15 editable B2 & 11.7\,cm & 3.75\,cm \\
+      17 editable Mean & 12.3\,cm & 3.38\,cm \\
+table 2, tabular, line 22: 5 rows × 3 columns, 15 cells: 15 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      24 editable Run & Rate / \unit{\per\second} & Offset \\
+      26 editable 1 & 1.23(4) & $-$0.052 \\
+      27 editable 2 & 1.198(12) & 0.017 \\
+      28 editable 3 & 1.25(3) & $-$0.104 \\
+      29 editable 4 & 1.21(5) & 0.000 \\
+table 3, tabular, line 34: 5 rows × 3 columns, 15 cells: 15 editable
+  rules: bottomrule, midrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      36 editable Compound & Concentration (mol/L) & Error \\
+      38 editable Alpha & 1.2e-3 & 1.5 $\pm$ 0.2 \\
+      39 editable Beta & 3.45e-4 & 2.25 $\pm$ 0.15 \\
+      40 editable Gamma & $2.1 \times 10^{-2}$ & 0.8 $\pm$ 0.1 \\
+      41 editable Delta & -- & n/a \\
+table 4, tabular, line 46: 5 rows × 3 columns, 15 cells: 15 editable
+  rules: midrule 2, bottomrule, toprule
+  manner: a row per line, sep " & ", booktabs
+      48 editable {Site} & {Mean / \unit{\degreeCelsius}} & {Days} \\
+      50 editable North & -12.5 & 182 \\
+      51 editable Coast & 8.0 & 365 \\
+      52 editable Desert & 31.4 & 90 \\
+      54 editable {Total} & {--} & 637 \\
+
+4 tables (0 as blocks); 21 rows, 63 cells: 63 editable, 0 shown (0 rows); multicolumn 0, multirow 0
+rules: midrule 6, bottomrule 4, toprule 4

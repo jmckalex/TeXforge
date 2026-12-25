@@ -687,6 +687,11 @@ export function convertVsCodeTheme(
   const mark = over(findOthers ?? findMatch ?? faded(warning, 0.35), pane);
   const codeBlock = stated('textCodeBlock.background', 'textPreformat.background');
   const knob = dark ? fg : pane;
+  /** What lies behind compared text: the theme's compare colour, else its `own` faintly; see-through, so that a selection shows. */
+  const compared = (key: string, own: Color): Color => {
+    const color = stated(key) ?? faded(rgb(own.r, own.g, own.b), 0.2);
+    return behindWords(color.a < 1 ? color : seeThrough(color, pane), fg, pane);
+  };
 
   const fgSide = sideText ? legible(sideText, [side], 3) : legible(fg, [side]);
   const onSide = (color: Color): number => contrast(over(color, side), side);
@@ -801,6 +806,9 @@ export function convertVsCodeTheme(
     '--ed-cited-star': muted,
     '--ed-ruler': stated('editorRuler.foreground', 'editorIndentGuide.background') ?? faded(fg, 0.2),
     '--ed-verbatim-background': codeBlock ?? faded(fg, 0.07),
+    // an assistant's suggested edit (editor outside-edit.ts): what goes and what comes
+    '--ed-suggest-del': compared('diffEditor.removedTextBackground', deleted),
+    '--ed-suggest-ins': compared('diffEditor.insertedTextBackground', added),
   };
 
   const vars = Object.fromEntries(Object.entries(properties).map(([name, color]) => [name, color.css]));

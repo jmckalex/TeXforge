@@ -1,0 +1,24 @@
+picture 1, line 8: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 5, 5 draggable
+       9 shown    \begin{axis}[width=7cm, height=5cm, xmin=0, xmax=6, ymin=0,   [a pgfplots axis (axis): edited in plot mode]
+picture 2, line 15: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 2 plots (2 matched to the run); data points 8, 8 draggable
+      16 shown    \begin{axis}[width=7cm, height=5cm, legend pos=south east] \  [a pgfplots axis (axis): edited in plot mode]
+picture 3, line 25: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 3, 3 draggable
+      26 shown    \begin{axis}[width=7cm, height=5cm] \addplot+[error bars/.cd  [a pgfplots axis (axis): edited in plot mode]
+picture 4, line 37: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 4, 4 draggable
+      38 shown    \begin{axis}[width=7cm, height=5cm, colorbar] \addplot[scatt  [a pgfplots axis (axis): edited in plot mode]
+picture 5, line 44: 1 item: 0 editable, 1 shown
+  shown: a pgfplots axis (axis): edited in plot mode
+  pgfplots: 1 axis, 1 plot (1 matched to the run); data points 3, 3 draggable
+      45 shown    \begin{axis}[width=7cm, height=5cm, nodes near coords, enlar  [a pgfplots axis (axis): edited in plot mode]
+
+5 pictures (0 as blocks); 5 items: 0 editable, 5 shown, 0 drawing nothing; points 0, 0 draggable; nodes 0
+shown: a pgfplots axis (axis): edited in plot mode (5)
+pgfplots: 5 axes, 6 plots (6 matched to the run); data points 23, 23 draggable

@@ -499,6 +499,27 @@ export const SETTINGS_DOC: readonly SettingDoc[] = [
     check: { boolean: true },
   },
   {
+    path: 'assistant.mcp',
+    label: 'Let AI assistants use TeXforge’s MCP server',
+    values: '`true`, `false`',
+    what: 'Let an AI assistant (Claude Code, Claude Desktop) use TeXforge’s MCP server to typeset a project, read its files and look at its pages ([Turning it off](#ai-assistant-off)). Off, the server offers the assistant no tools and opens no project, a server already running refuses every tool from then on, and no assistant can connect to a window, whatever the next setting says. After turning it on again, restart the server in the assistant (or the assistant itself).',
+    check: { boolean: true },
+  },
+  {
+    path: 'assistant.connect',
+    label: 'Let an AI assistant connect to the window',
+    values: '`true`, `false`',
+    what: 'Let an AI assistant that uses TeXforge’s MCP server (Claude Code, Claude Desktop) connect to the window of the project it works on: read the open files, unsaved changes included, edit them in the editor (each edit one step of Undo), and typeset with the window ([An assistant in the window](#ai-assistant-window)). Each project asks you once, and an assistant connected is shown in the window with Disconnect, which also forgets the project’s answer. It never saves, closes or deletes files. Off (the default): the assistant works only on the files on disk. On Windows, TeXforge’s settings and data folders must be inside your user profile, as they are unless moved. Only you can set it: a project cannot.',
+    check: { boolean: true },
+  },
+  {
+    path: 'assistant.reviewEdits',
+    label: 'Review an assistant’s edits first',
+    values: '`true`, `false`',
+    what: 'Show each edit a connected assistant makes as a suggestion in the editor, to accept or reject, rather than making it at once. In a project allowed to run programs, edits are always shown this way.',
+    check: { boolean: true },
+  },
+  {
     path: 'tree.choice',
     label: 'TeX installation',
     values: '`"auto"`, `"texlive"`, `"builtin"`',

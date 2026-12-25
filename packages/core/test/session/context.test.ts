@@ -142,6 +142,32 @@ describe('pdfPages', () => {
       [[0, 0, 420, 595], 0, ''],
     ]);
   });
+
+  it('a page tree that names a node twice, or itself: each node read once, at once', () => {
+    const text = (s: string) => new TextEncoder().encode(s);
+    const file = (objs: string[]): Uint8Array => {
+      let out = '%PDF-1.4\n';
+      const offsets: number[] = [];
+      objs.forEach((o, i) => {
+        offsets.push(out.length);
+        out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+      });
+      const xref = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+      return text(`${out}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    };
+    // 60 levels, each naming the next twice: 2^60 pages if each mention were walked
+    const levels = 60;
+    const objs = ['<< /Type /Catalog /Pages 2 0 R >>'];
+    for (let k = 0; k < levels; k++) objs.push(`<< /Type /Pages /Kids [${k + 3} 0 R ${k + 3} 0 R] /Count 2 >>`);
+    objs.push('<< /Type /Page /MediaBox [0 0 10 10] >>');
+    const t0 = performance.now();
+    expect(pdfPages(file(objs), { digests: false })).toEqual([{ box: [0, 0, 10, 10], rotate: 0, digest: '' }]);
+    expect(pdfPages(file(objs))).toHaveLength(1);
+    // a node that is its own kid
+    expect(pdfPages(file(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [2 0 R 3 0 R] >>', '<< /Type /Page /MediaBox [0 0 5 5] >>']), { digests: false })).toEqual([{ box: [0, 0, 5, 5], rotate: 0, digest: '' }]);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
 });
 
 describe('the passes', () => {

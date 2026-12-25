@@ -7,7 +7,7 @@
  * so it is built again whenever that changes (`installMenu`).
  *
  * Shortcuts (Cmd on macOS, Ctrl elsewhere):
- *   Open Folder ⌘O · Open File ⇧⌘O · Save ⌘S · Save All ⌥⌘S · Export PDF ⌥⌘E
+ *   Open Folder ⌘O · Open File ⇧⌘O · Save ⌘S · Save As… ⇧⌘S · Save All ⌥⌘S · Export PDF ⌥⌘E
  *   Close Window ⇧⌘W (Close Tab ⌘W, Next and Previous Tab ⇧⌘] ⇧⌘[ and Ctrl+Tab: the registry's)
  *   Find in Source ⌘F · Find in Preview ⌥⌘F · Rewrap Paragraph ⌥Q · Rewrap File ⇧⌥Q
  *   Show Cursor in Preview ⇧⌘J · Follow Cursor ⇧⌘Y · Typeset from Scratch ⇧⌘R
@@ -50,14 +50,23 @@ export interface MenuContext {
    * if that window took it. Absent: such windows get no menu commands.
    */
   docsCommand?: (win: Electron.BaseWindow | undefined, id: MenuCommand) => boolean;
+  /**
+   * The picture windows' own menus (picture-menu.ts, picture-window.ts): `focused` is the menu of
+   * the picture window with the focus, the application menu while it has it (macOS; null when none
+   * has, and always elsewhere); `onChange` tells when that changes; `restore` puts each picture
+   * window's own menu bar back after the application menu is set (Windows and Linux, where Electron
+   * sets it on every window). Absent: the project windows' menu only.
+   */
+  windowMenu?: { focused(): Menu | null; onChange(fn: () => void): void; restore(): void };
 }
 
-/** Build the menu, set it, and build it again whenever what it shows changes. */
+/** Build the menu, set it, and build it again whenever what it shows changes (a picture window's own while it has the focus). */
 export function installMenu(ctx: MenuContext): void {
   let queued = false;
   const set = (): void => {
     queued = false;
-    Menu.setApplicationMenu(buildMenu(ctx));
+    Menu.setApplicationMenu(ctx.windowMenu?.focused() ?? buildMenu(ctx));
+    ctx.windowMenu?.restore();
   };
   const queue = (): void => {
     if (queued) return;
@@ -68,6 +77,7 @@ export function installMenu(ctx: MenuContext): void {
   onRegistryMenuChanged(queue);
   onScriptMenuChanged(queue);
   ctx.themes?.onChange(queue);
+  ctx.windowMenu?.onChange(queue);
   set();
 }
 
@@ -130,7 +140,10 @@ export function buildMenu(ctx: MenuContext): Menu {
   // its file is read when it is first used: one that cannot be is not chosen, and TeXforge says so
   const setColorTheme = (id: string, win: Electron.BaseWindow | undefined) => {
     if (ctx.themes?.get(id)) return void settings?.update((x) => (x.ui.colorTheme = id));
-    setTimeout(() => Menu.setApplicationMenu(buildMenu(ctx)), 0); // the click has marked the item
+    setTimeout(() => {
+      Menu.setApplicationMenu(buildMenu(ctx)); // the click has marked the item
+      ctx.windowMenu?.restore();
+    }, 0);
     void ctx.windows.showError(recordOf(win), 'TeXforge could not read this theme. Install it again.', themes.find((t) => t.id === id)?.name ?? '');
   };
   const setAutosave = (mode: AutosaveMode) => void settings?.update((x) => (x.editor.autosave = mode));
@@ -230,6 +243,8 @@ export function buildMenu(ctx: MenuContext): Menu {
         { type: 'separator' },
         // a read-only tab on screen (a file of the TeX installation, tex-files.ts): nothing to save
         command('save', 'Save', 'CmdOrCtrl+S', hasProject && !readOnlyShown(focused)),
+        // also for a read-only tab: an editable copy of it (save-as.ts)
+        command('save-as', 'Save As…', 'CmdOrCtrl+Shift+S', hasProject),
         command('save-all', 'Save All', 'CmdOrCtrl+Alt+S', hasProject),
         {
           id: 'autosave',
@@ -298,7 +313,7 @@ export function buildMenu(ctx: MenuContext): Menu {
         // the side bars (docs/11 §5 "Panels"): each greyed while it has no panel
         command('toggle-sidebar', 'Toggle Left Side Bar', 'CmdOrCtrl+Alt+B', !s || hasPanels(s.ui, 'left')),
         command('toggle-right-sidebar', 'Toggle Right Side Bar', mac ? 'Alt+Cmd+Shift+B' : undefined, !s || hasPanels(s.ui, 'right')),
-        // the AI side bar (docs/24): ⌃⌘I is Insert → \item, so ⇧ with it
+        // the AI side bar (docs/27): ⌃⌘I is Insert → \item, so ⇧ with it
         {
           ...command('toggle-ai-bar', 'AI Side Bar', mac ? 'Ctrl+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', hasProject),
           type: 'checkbox',

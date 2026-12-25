@@ -1,0 +1,28 @@
+table 1, tabular, line 12: 1 row × 2 columns, 2 cells: 2 editable
+  manner: a row per line, sep " & "
+      13 editable A cell aligned on its middle, over a few lines of text. & A 
+table 2, tabular, line 17: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      18 editable Mass & 12 \\
+      19 editable Charge & 3 \\
+table 3, tabular, line 23: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & "
+      24 editable 1990 & 1995 \\
+      25 editable 2001 & 2004 \\
+table 4, tabular, line 29: 1 row × 2 columns, 2 cells: 2 editable
+  manner: a row per line, sep " & "
+      30 editable left & right \\
+table 5, tabular, line 34: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & "
+      35 editable Centred & Ragged, in a column given its width & x^2 \\
+      36 editable Again & More & \frac{1}{2} \\
+table 6, tabular, line 40: 2 rows × 2 columns, 4 cells: 4 editable
+  manner: a row per line, sep " & ", ends \tabularnewline
+      41 editable Name & A first line\\a second line \tabularnewline
+      42 editable Other & One line only \tabularnewline
+table 7, array, line 47: 2 rows × 3 columns, 6 cells: 6 editable
+  manner: a row per line, sep " & ", last row without a row end
+      48 editable 1 & 0 & a \\
+      49 editable 0 & 1 & b
+
+7 tables (0 as blocks); 12 rows, 28 cells: 28 editable, 0 shown (0 rows); multicolumn 0, multirow 0

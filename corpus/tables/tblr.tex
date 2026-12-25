@@ -1,0 +1,32 @@
+% Other syntaxes: tabularray's tblr (its spec as keys, spans by \SetCell), longtblr, and
+% nicematrix's NiceTabular (a tabular with \Block).
+% A made-up paper for the table editor's corpus.
+\documentclass{article}
+\usepackage{tabularray,nicematrix}
+\begin{document}
+\section{tblr with keys}
+\begin{tblr}{colspec={lX[2]r}, hlines, row{1}={font=\bfseries}}
+Name & Description & Count \\
+\SetCell[c=2]{c} Spanning two & & 3 \\
+alpha & first letter & 1 \\
+\end{tblr}
+
+\section{tblr with a plain spec}
+\begin{tblr}{|l|c|}
+\hline
+a & b \\
+\hline
+\end{tblr}
+
+\section{longtblr}
+\begin{longtblr}[caption={A long one.}]{colspec={ll}, rowhead=1}
+Head & Head \\
+x & y \\
+\end{longtblr}
+
+\section{NiceTabular}
+\begin{NiceTabular}{lcc}
+\Block{2-1}{Merged} & a & b \\
+ & c & d \\
+\end{NiceTabular}
+\end{document}
