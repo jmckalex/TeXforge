@@ -1206,15 +1206,13 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
   // a warm session still holds the pages and errors of the texts before, until a run tells of this one
   const made = session.madeSince(anew ? since : -1);
   const pages = made ?? 0;
-  // (under the side bar's own rules the window asks nobody about a file outside the project, so
-  // the model is told that it is kept back, not how it could be allowed)
-  const keptOut = (d: Diagnostic): boolean => o.own === true && d.needs === 'outside-file';
   const errors = (made === null ? [] : session.diagnostics)
-    .filter((d) => d.severity === 'error' || (d.severity === 'warning' && d.file === name) || keptOut(d))
+    .filter((d) => d.severity === 'error' || (d.severity === 'warning' && d.file === name))
     .slice(0, 30)
     .map((d) => {
-      if (keptOut(d)) return { severity: d.severity, kind: d.kind, message: `${d.path} is outside the project folder, and a snippet does not read it under the side bar’s own rules; leave it out or tell the user.` };
       const x = diagnosticOut(d);
+      // (said of every file that is not found: which files there are outside the project is not told)
+      if (o.own && d.severity === 'error' && d.kind === 'file') x.help = `${d.help ? `${capped(d.help, 1000)} ` : ''}A snippet does not read files outside the project folder that the user has not allowed.`;
       if (d.file === name) {
         delete x.file;
         if (d.line !== undefined) x.snippet_line = Math.max(1, d.line - offset);

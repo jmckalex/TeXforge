@@ -169,6 +169,9 @@ describe('the snippet’s session', () => {
       expect(await s.snippet(file(name, 3))).toMatchObject({ status: 'settled', cm: 3 });
     }
     expect(await s.snippet('\\input{length}')).toMatchObject({ status: 'failed', cm: null });
+    // nor does the next one find a file with the ending of LaTeX's own
+    expect(await s.snippet(`\\newwrite\\w\\immediate\\openout\\w=notes.aux \\immediate\\write\\w{x}\\immediate\\closeout\\w ${rule(1)}`)).toMatchObject(drawn(1));
+    expect(await s.snippet(`\\IfFileExists{notes.aux}{\\errmessage{HELD}}{}${rule(3)}`)).toMatchObject(drawn(3));
     // and without such a file the session is kept again
     expect(await s.snippet(rule(1))).toMatchObject(drawn(1));
     expect(await sessionsOf(() => s.snippet(rule(5)))).toBe(0);
@@ -252,11 +255,9 @@ describe('the snippet’s session', () => {
         for (const to of ['.env', secret]) {
           fs.rmSync(notes);
           fs.symlinkSync(to, notes);
-          // (of a file outside the project it is told that it is kept back, of a hidden one nothing)
-          const kept = to === secret ? `${secret} is outside the project folder, and a snippet does not read it under the side bar’s own rules; leave it out or tell the user.,NOTFOUND` : 'NOTFOUND';
-          expect(await said(peek), to).toBe(kept);
+          expect(await said(peek), to).toBe('NOTFOUND');
           // and in another text
-          expect(await said(`${peek} `), to).toBe(kept);
+          expect(await said(`${peek} `), to).toBe('NOTFOUND');
           fs.rmSync(notes);
           write(notes, 'made-up-notes-5523\n');
           expect(await said(peek)).toContain('SEEN made-up-notes-5523');

@@ -149,14 +149,20 @@ describe('a snippet under the side bar’s own rules', () => {
     keptBack(await snippet(own, input(files)), 'I', files);
   }, 240_000);
 
-  it('is told which file outside the project it does not read, and of no way to allow it', async () => {
+  it('is told of every file not found that it reads none outside the project, and not whether the file is there', async () => {
     usual();
-    const out = await snippet(own, '\\input{../outside.txt}');
-    expect(out).toContain(`${tmp}/outside.txt is outside the project folder, and a snippet does not read it under the side bar’s own rules; leave it out or tell the user.`);
-    expect(out).not.toContain('Allow This File');
-    // a hidden file is for TeX not there, and nothing more is said of it
-    expect(await snippet(own, '\\input{.env}')).not.toContain('a snippet does not read it');
-    expect(await snippet(mcp, '\\input{../outside.txt}')).not.toContain('a snippet does not read it');
+    const why = 'A snippet does not read files outside the project folder that the user has not allowed.';
+    for (const f of ['../outside.txt', '../not-there.txt', '.env']) expect(await snippet(own, `\\input{${f}}`), f).toContain(why);
+    expect(await snippet(mcp, '\\input{../not-there.txt}')).not.toContain(why);
+    // a look whether a file is there answers no for both, and nothing else tells them apart
+    const errors = async (f: string): Promise<unknown> => {
+      // (the message on a line of its own: its context would show a piece of the name)
+      const out = await snippet(own, `\\IfFileExists{${f}}{\\def\\is{YES}}{\\def\\is{NO}}\n\\errmessage{\\is}`);
+      return (JSON.parse(out.slice(out.indexOf('{'))) as { errors: unknown }).errors;
+    };
+    const there = await errors(`${tmp}/outside.txt`);
+    expect(JSON.stringify(there)).toContain('NO');
+    expect(there).toEqual(await errors(`${tmp}/missing.txt`));
   }, 240_000);
 
   it('nor with \\includegraphics', async () => {

@@ -115,7 +115,8 @@ for the window's project at the first message that may use it, with a ticket, so
 question, the review of edits, the status bar's “AI side bar” and Disconnect are the original's
 own. It ends when the window closes or shows another project, at Disconnect or a withdrawn
 answer, when MCP support or the connection is turned off, 10 minutes after the last answer (its
-process takes 200 to 500 MB), and when TeXforge quits, which waits for it. The next message
+process takes 200 to 500 MB, and up to 950 once the model has tried out LaTeX), and when TeXforge
+quits, which waits for it. The next message
 starts another. If it cannot be started, the answer ends with why, and Try Again.
 
 **A call** goes from main to the server, with no time limit of main's (with the review of edits

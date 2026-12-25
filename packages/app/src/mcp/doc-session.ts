@@ -230,7 +230,7 @@ export class DocSession {
     const host = this.session.session?.host;
     if (!host) return false;
     const job = `/p/${host.jobname}`;
-    return [...host.vfs.generation.heldPaths()].some((p) => !p.endsWith('.aux') && !(p.startsWith(job) && JOB_FILE.test(p.slice(job.length))));
+    return [...host.vfs.generation.heldPaths()].some((p) => !(p.startsWith(job) && JOB_FILE.test(p.slice(job.length))));
   }
 
   /**
