@@ -20,6 +20,7 @@ import { findOnPath, findProgramIn } from '../discover.ts';
 import { nodeHost } from '../platform.ts';
 import type { NativeGrant } from '../tools/native.ts';
 import { indexStyleProblem, styleFile, styleNames, withStyle } from '../tools/makeindex.ts';
+import { searchedPath } from '../tools/aux.ts';
 import { isNativeGrant, nativeEnv, nativeProgramsUnavailable, runNativeSync } from '../tools/native.ts';
 import type { ToolWorld, WasmTools } from '../tools/wasm.ts';
 import type { BuiltinRun } from './latexminted.ts';
@@ -189,6 +190,8 @@ export function runView(host: ShellEscapeHost): ToolWorld & { inOverlay(path: st
   const ov = new Map(host.overlayOutputs());
   const hasChildren = (dir: string) => [...ov].some(([p, b]) => b !== null && p.startsWith(dir + '/'));
   return {
+    // (the folders searched besides the project's, and the way to them: ToolWorld.also)
+    ...(world.also && world.root ? { also: world.also, root: world.root } : {}),
     inOverlay: (p) => ov.has(normalizePath(p)),
     read(path) {
       const p = normalizePath(path);
@@ -381,11 +384,16 @@ export class ShellEscapeRunner {
   /** A built-in program's run (`runnerFor`'s 'builtin'), or null when this one must run natively. */
   #builtin(verdict: Verdict & { allow: true }, view: ToolWorld & { inOverlay(path: string): boolean }): (BuiltinRun & { messages?: string[] }) | null {
     const progname = this.options.progname ?? 'pdflatex';
+    // (a paper's: a name given from the opened folder is found there too; ToolWorld.also)
+    const also = (name: string): string | null => {
+      const p = view.also ? searchedPath(view, name) : null;
+      return p && view.kind(p) === 'file' ? p : null;
+    };
     if (verdict.name === 'latexminted') {
       const find = (name: string): string | null => {
         const k = kpsewhich([name], view, this.options.cnf, { progname });
         const p = k.status === 0 ? k.stdout.split('\n')[0]!.trim() : '';
-        return p ? p.replace(/^\.\//, '') : null;
+        return p ? p.replace(/^\.\//, '') : also(name);
       };
       return runLatexminted(verdict.args, view, find);
     }

@@ -59,12 +59,12 @@
 
 .tb-btn:hover:not([disabled]) {
   background: color-mix(in srgb, var(--fg) 9%, transparent);
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
 }
 
 .tb-btn[aria-expanded='true'] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
 }
 
 .tb-btn:focus-visible {
@@ -101,7 +101,7 @@
   padding: 0 3px;
   border-radius: 7px;
   background: var(--error);
-  color: #fff;
+  color: var(--error-fg, #fff);
   font-size: 9.5px;
   font-weight: 600;
   line-height: 14px;
@@ -125,7 +125,7 @@
   background: var(--bg-pane);
   border: 1px solid var(--line);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  box-shadow: 0 8px 24px var(--shadow, rgb(0 0 0 / 22%));
   color: var(--fg);
 }
 
@@ -279,6 +279,7 @@
   padding: 3px 6px;
   border-bottom: 1px solid var(--line);
   background: var(--bg-side);
+  color: var(--fg-side, var(--fg));
   font-size: 12px;
   /* a narrow window: the filters and actions go on to a second row; nothing is squeezed out */
   flex-wrap: wrap;
@@ -431,7 +432,7 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: 12vh;
-  background: rgb(0 0 0 / 12%);
+  background: var(--backdrop, rgb(0 0 0 / 12%));
 }
 
 .cp-box,
@@ -440,7 +441,7 @@
   background: var(--bg-pane);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 16px 48px rgb(0 0 0 / 28%);
+  box-shadow: 0 16px 48px var(--shadow, rgb(0 0 0 / 28%));
   color: var(--fg);
 }
 
@@ -487,6 +488,9 @@
 
 .cp-row.active {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
+  /* a high contrast theme outlines the chosen row, as VS Code does */
+  outline: 1px solid var(--row-ring, transparent);
+  outline-offset: -1px;
 }
 
 .cp-row.disabled {
@@ -694,9 +698,9 @@
 }
 
 .np-ok {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  border-color: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
 }
 
 /* ---------------------------------------------------------------- Problems rows */
@@ -726,7 +730,7 @@
 
 .problem-toggle:hover,
 .problem-log:hover {
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
   border-color: var(--muted);
 }
 
@@ -738,10 +742,10 @@
 .problem-fix,
 .problem-fix-more {
   padding: 0 6px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-side, var(--accent));
   border-radius: 4px;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-side, var(--accent));
   font-size: 11px;
   cursor: pointer;
   max-width: 100%;
@@ -753,7 +757,7 @@
 .problem-fix:hover,
 .problem-fix-more:hover {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg, #fff);
 }
 
 .problem-details {
@@ -776,6 +780,7 @@
   padding: 4px 6px;
   border-radius: 4px;
   background: var(--bg);
+  color: var(--fg);
   font: 11px/1.4 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

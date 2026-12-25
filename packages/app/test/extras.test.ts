@@ -64,6 +64,37 @@ describe('log lines', () => {
     expect(lines[11]!.kind).toBe('error');
     expect(lines[11]!.link).toEqual({ file: 'main.tex', line: 40 });
   });
+  it('name the files of a document in a subfolder from the opened folder', () => {
+    const paper = [
+      '(./main.tex',
+      'l.3 \\foo',
+      '(../../shared/macros.tex',
+      'l.2 \\bar',
+      ')',
+      '(../../../outside.tex',
+      'l.1 \\baz',
+      ')',
+      '(/p/shared/top.sty',
+      'l.4 \\qux',
+      '))',
+      './part.tex:5: Missing $ inserted.',
+    ].join('\n');
+    const lines = parseLog(paper, '/p', 'papers/one');
+    expect(lines.map((l) => l.link)).toEqual([
+      undefined,
+      { file: 'papers/one/main.tex', line: 3 },
+      undefined,
+      { file: 'shared/macros.tex', line: 2 },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { file: 'shared/top.sty', line: 4 },
+      undefined,
+      { file: 'papers/one/part.tex', line: 5 },
+    ]);
+  });
   it('filter by kind', () => {
     expect(passes('error', 'errors')).toBe(true);
     expect(passes('warning', 'errors')).toBe(false);

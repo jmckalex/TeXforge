@@ -53,6 +53,8 @@ export interface CommandContext {
     menuItem(id: string): void;
     /** File → Open TeX Installation File…: the field for a name (renderer/tex-file-picker.ts). */
     openTexFile(): void;
+    /** View → Fit Editor to Fill Column (shell.ts). */
+    fitEditor(): Promise<void>;
     notice(text: string, tone?: 'info' | 'error'): void;
     /** Edit → Edit Picture: the `tikzpicture` at the cursor in a picture window (docs/22 §3.1). */
     editPicture(): void;
@@ -184,6 +186,7 @@ export const WINDOW_COMMANDS: Record<string, WindowCommandFn> = {
   'typeset.apply-fix': (c) => c.ui.applyFix(),
   'file.export-pdf': (c) => c.ui.menuItem('export-pdf'),
   'file.open-tex-file': (c) => c.ui.openTexFile(),
+  'view.fit-editor': (c) => c.ui.fitEditor(),
   // the package or class named at the cursor; elsewhere, the documentation window's field
   'edit.picture': (c) => c.ui.editPicture(),
   'table.edit-window': (c) => c.ui.editTable(),

@@ -94,9 +94,10 @@ header {
   line-height: 1.3;
   text-align: left;
 }
+/* on the selection, white or black, whichever it takes: a colour theme's selection may be pale */
 .sidebar [role='tab'][aria-selected='true'] {
   background: var(--selection);
-  color: #ffffff;
+  color: oklch(from var(--selection) clamp(0, (0.65 - l) * 1000, 1) 0 0 / 1);
 }
 .tab-title {
   flex: 1 1 auto;
@@ -123,7 +124,7 @@ header {
   background: var(--warning);
 }
 [aria-selected='true'][data-mark] .mark {
-  box-shadow: 0 0 0 1.5px #ffffff;
+  box-shadow: 0 0 0 1.5px currentColor;
 }
 .visually-hidden {
   position: absolute;
@@ -300,14 +301,17 @@ input.switch::after {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  /* a light knob and a dark shadow, light or dark; a colour theme gives its own */
+  background: var(--switch-knob, #ffffff);
+  box-shadow: 0 1px 2px var(--switch-shadow, rgb(0 0 0 / 0.3));
   transition: transform 0.12s;
 }
 input.switch:checked {
   background: var(--accent);
 }
 input.switch:checked::after {
+  /* the same knob, or a dark one where a colour theme's accent is too pale for a light one */
+  background: var(--switch-knob-on, var(--switch-knob, #ffffff));
   transform: translateX(14px);
 }
 
@@ -346,4 +350,215 @@ footer {
 }
 .spacer {
   flex: 1 1 auto;
+}
+
+/* the Themes part (themes-part.ts): VS Code colour themes */
+.themes .intro {
+  margin: 0 2px 8px;
+}
+.theme-search {
+  width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+}
+.themes h3 {
+  margin: 14px 2px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+/* a long name without spaces wraps, and never runs over the buttons */
+.row.theme .label,
+.row.theme .help,
+.theme-status,
+.theme-report {
+  overflow-wrap: anywhere;
+}
+.row.theme .control {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.in-use {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+button[aria-disabled='true'] {
+  opacity: 0.5;
+}
+.theme-status {
+  margin: 6px 2px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.theme-status:empty {
+  margin: 0;
+}
+.theme-status.error {
+  color: var(--error);
+}
+.theme-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.theme-file button {
+  flex: none;
+}
+.theme-file .help {
+  margin: 0;
+}
+/* what came of the last thing done: at the foot of the window while the list is scrolled */
+.theme-report {
+  margin: 0;
+  line-height: 1.4;
+}
+.theme-report:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--group);
+}
+.theme-report.error {
+  color: var(--error);
+}
+
+/* the AI Side Bar part (ai-part.ts): the list Who answers, an entry's settings under its row */
+.ai-part [hidden] {
+  display: none;
+}
+.ai-part .intro {
+  margin: 0 2px 8px;
+}
+.ai-part h3 {
+  margin: 14px 2px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ai-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-entry + .ai-entry {
+  border-top: 1px solid var(--line);
+}
+.ai-entry > .row .control {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.ai-entry > .row .label {
+  overflow-wrap: anywhere;
+}
+.ai-entry .in-use {
+  margin-left: 8px;
+}
+.ai-unfold::after {
+  content: ' ▸';
+}
+.ai-unfold[aria-expanded='true']::after {
+  content: ' ▾';
+}
+/* set in from its row, so that it is seen to belong to it */
+.ai-details {
+  margin-left: 12px;
+  border-top: 1px solid var(--line);
+  border-left: 2px solid var(--line);
+}
+.ai-note {
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.ai-note + .row {
+  border-top: 1px solid var(--line);
+}
+.ai-add {
+  position: relative;
+  display: inline-block;
+  margin-top: 8px;
+}
+.ai-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1;
+  padding: 4px;
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  background: var(--group);
+  box-shadow: 0 8px 24px var(--shadow, rgb(0 0 0 / 22%));
+  white-space: nowrap;
+}
+.ai-menu [role='menuitem'] {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.ai-menu [role='menuitem']:focus,
+.ai-menu [role='menuitem']:not([aria-disabled='true']):hover {
+  background: var(--selection);
+  color: oklch(from var(--selection) clamp(0, (0.65 - l) * 1000, 1) 0 0 / 1);
+  outline: none;
+}
+.ai-more {
+  margin-top: 14px;
+}
+.ai-part input[type='password'] {
+  width: 220px;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+}
+.ai-part select {
+  max-width: 220px;
+}
+.ai-buttons {
+  display: flex;
+  gap: 6px;
+}
+.ai-status {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+.ai-status:empty {
+  margin: 0;
+}
+.ai-status.warning {
+  color: var(--warning);
+}
+.ai-status.error {
+  color: var(--error);
+}
+.ai-to-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+.ai-command {
+  font: 11px var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
 }

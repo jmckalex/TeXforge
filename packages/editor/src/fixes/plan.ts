@@ -360,7 +360,7 @@ export function closeMatches(arg: string, graphics: boolean, main: string | null
 }
 
 /** `to` relative to the folder `from` (project-relative, '/' separated). */
-function relative(from: string, to: string): string {
+export function relative(from: string, to: string): string {
   const a = from ? from.split('/') : [];
   const b = to.split('/');
   let i = 0;

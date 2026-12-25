@@ -69,6 +69,8 @@ export class OutsideAccess {
   readonly disk: DiskSource;
   /** The user's home: the engine's HOME, for kpathsea's `~`. */
   readonly home: string;
+  /** Folders the tools search besides the project's (`ToolWorld.also`; session/paper-folder.ts). */
+  also: readonly string[] = [];
   readonly #grants: Array<{ lexical: string; real: string }>;
   /** TeX Live's folders, readable in either mode (not grants: never listed as the user's). */
   readonly #texLive: Array<{ lexical: string; real: string }>;

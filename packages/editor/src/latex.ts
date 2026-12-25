@@ -20,6 +20,7 @@ import { EditorSelection, Facet, RangeSetBuilder, type EditorState, type Extensi
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Tag, tags as t } from '@lezer/highlight';
 import { harvestEnvironments, HARVEST_KEY_RE, predicatesFor, tables } from '@texforge/wrap';
+import { syn } from './theme-colors.ts';
 
 // ---------------------------------------------------------------- the tokeniser
 
@@ -392,33 +393,33 @@ function stateBefore(tree: Tree, prop: NodeProp<TexState>, off: number, before: 
 }
 
 export const texHighlightStyle = HighlightStyle.define([
-  { tag: t.lineComment, color: '#6a737d', fontStyle: 'italic' },
-  { tag: t.keyword, color: '#7b30d0', fontWeight: '600' },
-  { tag: t.macroName, color: '#1f5fbf' },
-  { tag: texTags.envName, color: '#0b7a75' },
-  { tag: texTags.math, color: '#9a4d00' },
-  { tag: texTags.mathDelim, color: '#9a4d00', fontWeight: '600' },
-  { tag: texTags.mathCommand, color: '#b35c00' },
-  { tag: texTags.verbatim, color: '#4b5563', backgroundColor: 'rgba(127,127,127,0.07)' },
-  { tag: t.heading, fontWeight: '600' },
-  { tag: t.escape, color: '#a8329f' },
-  { tag: t.operator, color: '#a8329f' },
-  { tag: [t.brace, t.squareBracket], color: '#57606a' },
+  { tag: t.lineComment, ...syn('comment', '#6a737d', { style: 'italic' }) },
+  { tag: t.keyword, ...syn('keyword', '#7b30d0', { weight: '600' }) },
+  { tag: t.macroName, ...syn('command', '#1f5fbf') },
+  { tag: texTags.envName, ...syn('env', '#0b7a75') },
+  { tag: texTags.math, ...syn('math', '#9a4d00') },
+  { tag: texTags.mathDelim, ...syn('math-delim', '#9a4d00', { weight: '600' }) },
+  { tag: texTags.mathCommand, ...syn('math-command', '#b35c00') },
+  { tag: texTags.verbatim, ...syn('verbatim', '#4b5563'), backgroundColor: 'var(--ed-verbatim-background, rgba(127,127,127,0.07))' },
+  { tag: t.heading, ...syn('heading', undefined, { weight: '600' }) },
+  { tag: t.escape, ...syn('escape', '#a8329f') },
+  { tag: t.operator, ...syn('operator', '#a8329f') },
+  { tag: [t.brace, t.squareBracket], ...syn('punctuation', '#57606a') },
 ], { themeType: 'light' });
 
 export const texHighlightStyleDark = HighlightStyle.define([
-  { tag: t.lineComment, color: '#8b949e', fontStyle: 'italic' },
-  { tag: t.keyword, color: '#c49bff', fontWeight: '600' },
-  { tag: t.macroName, color: '#79b8ff' },
-  { tag: texTags.envName, color: '#56d4bc' },
-  { tag: texTags.math, color: '#ffab70' },
-  { tag: texTags.mathDelim, color: '#ffab70', fontWeight: '600' },
-  { tag: texTags.mathCommand, color: '#ffc58f' },
-  { tag: texTags.verbatim, color: '#c9d1d9', backgroundColor: 'rgba(127,127,127,0.12)' },
-  { tag: t.heading, fontWeight: '600' },
-  { tag: t.escape, color: '#f692ce' },
-  { tag: t.operator, color: '#f692ce' },
-  { tag: [t.brace, t.squareBracket], color: '#8b949e' },
+  { tag: t.lineComment, ...syn('comment', '#8b949e', { style: 'italic' }) },
+  { tag: t.keyword, ...syn('keyword', '#c49bff', { weight: '600' }) },
+  { tag: t.macroName, ...syn('command', '#79b8ff') },
+  { tag: texTags.envName, ...syn('env', '#56d4bc') },
+  { tag: texTags.math, ...syn('math', '#ffab70') },
+  { tag: texTags.mathDelim, ...syn('math-delim', '#ffab70', { weight: '600' }) },
+  { tag: texTags.mathCommand, ...syn('math-command', '#ffc58f') },
+  { tag: texTags.verbatim, ...syn('verbatim', '#c9d1d9'), backgroundColor: 'var(--ed-verbatim-background, rgba(127,127,127,0.12))' },
+  { tag: t.heading, ...syn('heading', undefined, { weight: '600' }) },
+  { tag: t.escape, ...syn('escape', '#f692ce') },
+  { tag: t.operator, ...syn('operator', '#f692ce') },
+  { tag: [t.brace, t.squareBracket], ...syn('punctuation', '#8b949e') },
 ], { themeType: 'dark' });
 
 // ---------------------------------------------------------------- environments
@@ -558,7 +559,7 @@ export function texFoldRange(state: EditorState, lineStart: number, lineEnd: num
 }
 
 const environmentTheme = EditorView.baseTheme({
-  '.cm-tf-envMatch': { backgroundColor: 'rgba(80, 160, 255, 0.18)', borderRadius: '2px' },
+  '.cm-tf-envMatch': { backgroundColor: 'var(--ed-env-match, rgba(80, 160, 255, 0.18))', borderRadius: '2px' },
 });
 
 /** The language: tokeniser, highlighting, bracket and environment matching, folding. */

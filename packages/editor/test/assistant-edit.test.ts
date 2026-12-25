@@ -61,6 +61,17 @@ describe('resolveReplacements', () => {
     expect(r.ok && b.state.doc.lineAt(r.changes[0]!.from).number).toBe(5);
   });
 
+  it('takes an empty old for the whole of a file that has no text yet, and for no other', () => {
+    for (const blank of ['', '\n', '  \n\n']) {
+      const b = buffer(blank);
+      expect(resolveReplacements(b, 1, [{ old: '', new: '\\section{A}' }]), JSON.stringify(blank)).toEqual({ ok: true, changes: [{ from: 0, to: blank.length, insert: '\\section{A}', expect: blank }] });
+      const two = resolveReplacements(b, 1, [{ old: '', new: 'A' }, { old: '', new: 'B' }]);
+      expect(two.ok === false && two.reason).toBe('An empty old stands for the whole file, so give that one replacement only.');
+    }
+    const full = resolveReplacements(buffer(DOC), 1, [{ old: '', new: 'x' }]);
+    expect(full.ok === false && full.reason).toBe('old is empty, which is only for a file that has no text yet. Give the exact text to replace.');
+  });
+
   it('refuses an edit whose text changed since the version read (stale)', () => {
     const at = DOC.indexOf('Two');
     const b = buffer(DOC, { from: at, to: at + 3, insert: 'Second' });
@@ -111,6 +122,14 @@ describe('outsideEditSpec', () => {
     expect(s.doc.toString()).toBe(DOC);
     s = s.update({ changes: { from: 0, insert: 'ab' } }).state;
     expect(s.field(outsideSuggestion)!.changes[0]).toEqual({ from: 2, to: 8, insert: 'X' });
+  });
+
+  it('keeps a change marked before in front of what is typed at it, as a held cursor is', () => {
+    const b = buffer(DOC);
+    const at = DOC.indexOf('After.');
+    let s = b.state.update({ effects: suggestOutside.of({ id: 2, changes: [{ from: at, to: at, insert: 'New', before: true }, { from: at, to: at, insert: 'Old' }] }) }).state;
+    s = s.update({ changes: { from: at, insert: 'typed ' } }).state;
+    expect(s.field(outsideSuggestion)!.changes).toEqual([{ from: at, to: at, insert: 'New', before: true }, { from: at + 6, to: at + 6, insert: 'Old' }]);
   });
 });
 

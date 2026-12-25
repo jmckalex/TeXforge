@@ -11,12 +11,20 @@
  */
 
 import { SETTINGS_DOC, type SettingDoc } from '../help/settings-doc.ts';
-import type { Choice, FormControl, FormField, FormModel, FormSection, HelpPiece, SetResult } from '../shared/settings-window-api.ts';
+import { switchView } from './assist/commands.ts';
+import { AI_PART_FIELDS, type AiEntryField, type AiPartField, type Choice, type FormControl, type FormField, type FormModel, type FormSection, type HelpPiece, type SetResult } from '../shared/settings-window-api.ts';
+import type { AiBackendEntry, AiBackendId } from '../shared/ai-api.ts';
+import { AI_NAME_MAX } from '../shared/ai-backends.ts';
+import { checkAddress } from './ai/address.ts';
 import { keyPatternMessage, keyPatternNote } from './bib-key-settings.ts';
-import { defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
+import { AI_ADDRESS_MAX, AI_MODEL_MAX, defaultUserSettings, sanitizeUserSettings, type UserSettings } from './settings.ts';
 
-/** Settings the window leaves out: changed elsewhere, or read by nothing yet. */
-export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice']);
+/**
+ * Settings the form leaves out: changed elsewhere (the colour theme in the Themes part, the AI
+ * side bar's list and choices in the AI Side Bar part, the panels' places by moving the panels), or
+ * read by nothing yet.
+ */
+export const NOT_IN_WINDOW: ReadonlySet<string> = new Set(['keys', 'tree.choice', 'ui.colorTheme', 'ui.panelPlaces', ...Object.keys(defaultUserSettings().ai).map((k) => `ai.${k}`)]);
 
 /** Sections in the window's order, by the start of a setting's path: the longest that fits; `''` takes the rest. */
 const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
@@ -32,8 +40,11 @@ const SECTIONS: ReadonlyArray<{ prefix: string; id: string; title: string }> = [
   { prefix: '', id: 'general', title: 'General' },
 ];
 
+/** A setting that is not kept beside the one it is listed with: it stands directly below that one, in its section. */
+const BELOW: Readonly<Record<string, string>> = { 'editor.wrapToWindow': 'editor.wrap.column', 'editor.scaleText': 'editor.wrapToWindow' };
+
 const sectionOf = (path: string): string =>
-  SECTIONS.filter((s) => path.startsWith(s.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0]!.id;
+  BELOW[path] !== undefined ? sectionOf(BELOW[path]) : SECTIONS.filter((s) => path.startsWith(s.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0]!.id;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -64,6 +75,11 @@ function settingPaths(): string[] {
     }
   };
   walk(defaultUserSettings() as unknown as Obj, '');
+  // (in the order of BELOW, so that a chain of them keeps its order)
+  for (const [path, anchor] of Object.entries(BELOW)) {
+    out.splice(out.indexOf(path), 1);
+    out.splice(out.indexOf(anchor) + 1, 0, path);
+  }
   return out;
 }
 
@@ -143,6 +159,8 @@ const plain = (md: string): string => md.replace(/`([^`]*)`/g, '$1');
 export interface FormFacts {
   /** Bytes saved typesetting takes now (null: not known). */
   savedBytes?: number | null;
+  /** The name of the colour theme in use (main/themes/), if one is. */
+  themeInUse?: string | null;
   /** The connection to an AI assistant now, in words (main/assistant/server.ts). */
   assistant?: string;
 }
@@ -161,7 +179,9 @@ export function settingsForm(s: Readonly<UserSettings>, facts: FormFacts = {}): 
     const { section, ...field } = f;
     const v = valueAt(s, f.id);
     const value = typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string' ? v : '';
-    sections.find((x) => x.id === section)!.fields.push({ ...field, value });
+    // a colour theme in use decides light or dark: Appearance says so (and choosing here ends it, applySetting)
+    const notice = f.id === 'ui.theme' && facts.themeInUse ? `The colour theme “${facts.themeInUse}” is in use and decides light or dark. Choosing another value here stops using it.` : null;
+    sections.find((x) => x.id === section)!.fields.push({ ...field, value, ...(notice ? { notice } : {}) });
   }
   // Saved typesetting: what it takes now, and the button that clears it.
   const saved = sections.find((x) => x.id === 'saved');
@@ -251,6 +271,72 @@ export function checkSetting(id: string, raw: unknown): { ok: true; value: unkno
   return { ok: true, value: valueAt(settings, id) };
 }
 
+/** Why a value the AI Side Bar part sends is refused, in words for it. */
+function aiMessage(field: AiPartField | AiEntryField, value: unknown, claudeCode = false): string {
+  switch (field) {
+    case 'backend':
+      return 'Choose a backend that is in the list.';
+    case 'on':
+    case 'apa7Switch':
+      return 'This is on or off.';
+    case 'name':
+      return `A name can have at most ${AI_NAME_MAX} characters, all of them printable.`;
+    case 'address': {
+      if (typeof value !== 'string') return 'Enter the server’s address as text.';
+      const checked = checkAddress(value);
+      return checked.ok ? `An address can have at most ${AI_ADDRESS_MAX} characters.` : checked.message;
+    }
+    case 'model':
+      return claudeCode ? `A model’s name can have at most ${AI_MODEL_MAX} printable characters, and cannot begin with “-”.` : `A model’s name can have at most ${AI_MODEL_MAX} characters, all of them printable.`;
+    case 'effort':
+      return 'Choose one of the levels, or Default.';
+    case 'path':
+      return 'Give the program’s full path, such as /opt/homebrew/bin/claude, or leave this empty.';
+    case 'tools':
+      return 'Choose the side bar’s own tools or TeXforge’s MCP server.';
+  }
+}
+
+/**
+ * Check a value from the AI Side Bar part for `ai.<field>` as settings.json is checked when read,
+ * against the settings as they are (`ai`): the setting and the value to write, or why not.
+ */
+export function checkAiSetting(field: unknown, value: unknown, ai: UserSettings['ai']): { ok: true; id: string; value: unknown } | { ok: false; message: string } {
+  if (!(AI_PART_FIELDS as readonly unknown[]).includes(field)) return { ok: false, message: 'This setting is not changed here.' };
+  const name = field as AiPartField;
+  const id = `ai.${name}`;
+  const { settings, problems } = sanitizeUserSettings({ ai: { ...ai, [name]: value } });
+  // no value at all is not checked by reading it: it would be the default's
+  if (value === undefined || problems.includes(id)) return { ok: false, message: aiMessage(name, value) };
+  return { ok: true, id, value: valueAt(settings, id) };
+}
+
+/** The fields of an entry that the part changes, by the entry's kind (oMLX names its own address). */
+const fieldsOfEntry = ({ kind, omlx }: AiBackendEntry): readonly AiEntryField[] =>
+  kind === 'claude-code' ? ['on', 'path', 'model', 'effort'] : omlx ? ['on', 'model'] : kind === 'claude' ? ['on', 'name', 'address', 'model', 'effort'] : ['on', 'name', 'address', 'model'];
+
+/**
+ * Check a value from the AI Side Bar part for a field of the entry `id` of `ai.backends`, or for
+ * the model or effort chosen for it, as settings.json is checked when read: what to write, or why
+ * not.
+ */
+export function checkAiEntry(ai: UserSettings['ai'], id: unknown, field: unknown, value: unknown): { ok: true; id: AiBackendId; field: AiEntryField; value: string | boolean } | { ok: false; message: string } {
+  const entry = ai.backends.find((b) => b.id === id);
+  if (!entry) return { ok: false, message: 'This backend is not in the list any more.' };
+  if (!(fieldsOfEntry(entry) as readonly unknown[]).includes(field)) return { ok: false, message: 'This setting is not changed here.' };
+  const name = field as AiEntryField;
+  // the setting as a file would have it with this value, the rest as it is
+  const choice = name === 'model' ? 'models' : name === 'effort' ? 'efforts' : null;
+  const changed = choice ? { ...ai, [choice]: { ...ai[choice], [entry.id]: value } } : { ...ai, backends: ai.backends.map((b) => (b === entry ? { ...b, [name]: value } : b)) };
+  const { settings, problems } = sanitizeUserSettings({ ai: changed });
+  const i = ai.backends.indexOf(entry);
+  if (value === undefined || value === null || problems.includes(choice ? `ai.${choice}` : `ai.backends[${i}]`) || problems.includes(`ai.backends[${i}].${name}`)) {
+    return { ok: false, message: aiMessage(name, value, entry.kind === 'claude-code') };
+  }
+  const read = choice ? (settings.ai[choice][entry.id] ?? '') : settings.ai.backends.find((b) => b.id === entry.id)![name as 'on' | 'name' | 'address' | 'path'];
+  return { ok: true, id: entry.id, field: name, value: read };
+}
+
 /** Apply a checked value to the settings (a store's `update`). */
 export function applySetting(s: UserSettings, id: string, value: unknown): void {
   const parts = id.split('.');
@@ -260,6 +346,10 @@ export function applySetting(s: UserSettings, id: string, value: unknown): void 
     o = o[k] as Obj;
   }
   o[parts.at(-1)!] = value;
+  // as View → Appearance does: choosing light, dark or the system's ends a colour theme
+  if (id === 'ui.theme') s.ui.colorTheme = '';
+  // as the View menu does: Wrap to Window Width and Scale Text switch each other off
+  if (value === true && (id === 'editor.wrapToWindow' || id === 'editor.scaleText')) switchView(s.editor, id === 'editor.scaleText' ? 'scaleText' : 'wrapToWindow', true);
 }
 
 export type { SetResult };

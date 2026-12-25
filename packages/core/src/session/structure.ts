@@ -5,6 +5,7 @@
  *
  * Read at settled, from the generation (the files the next run reads), not the overlay.
  */
+import * as path from 'node:path';
 import type { FileId, Structure } from '@texforge/protocol';
 import type { EngineHost } from '../host/engine-host.ts';
 
@@ -101,9 +102,9 @@ interface Heading {
 function headingsRead(host: EngineHost): Heading[] {
   const out: Heading[] = [];
   const files = new Map<string, { text: Uint8Array; starts: number[] } | null>();
-  const fileOf = (f: string) => {
+  const fileOf = (f: string, outside: string | null) => {
     if (!files.has(f)) {
-      const t = host.vfs.project.file(f)?.bytes ?? null;
+      const t = (outside === null ? host.vfs.project.file(f)?.bytes : host.vfs.outsideFile(outside)) ?? null;
       let starts: number[] = [];
       if (t) {
         starts = [0];
@@ -117,9 +118,11 @@ function headingsRead(host: EngineHost): Heading[] {
   for (const e of host.vfs.journal.entries) {
     if (e.kind !== 'line' || e.scan.kind !== 'line') continue;
     const key = String(e.file);
-    if (!key.startsWith('proj:/p/')) continue;
-    const f = key.slice('proj:/p/'.length);
-    const x = fileOf(f);
+    // (a paper's: also the files elsewhere in the opened folder, paper-folder.ts)
+    const elsewhere = key.startsWith('out:') ? (host.options.outsideName?.(key.slice(4)) ?? null) : null;
+    if (!key.startsWith('proj:/p/') && elsewhere === null) continue;
+    const f = elsewhere ?? key.slice('proj:/p/'.length);
+    const x = fileOf(f, elsewhere === null ? null : key.slice(4));
     if (!x) continue;
     const s = text(x.text.subarray(e.s, Math.min(e.scan.t, x.text.length)));
     if (!s.includes('\\')) continue;
@@ -243,18 +246,19 @@ export function structureOf(host: EngineHost): Structure {
     });
   }
 
-  // Project files the run opened, and the tools' inputs (a .bib), in the order first read.
+  // Project files the run opened, and the tools' inputs (a .bib), in the order first read. A paper's
+  // (paper-folder.ts): also the files elsewhere in the opened folder.
   const inputs: FileId[] = [];
   const have = new Set<string>();
+  const { outside, outsideName } = host.options;
   const add = (p: string) => {
-    if (!p.startsWith('/p/')) return;
-    const f = p.slice(3);
-    if (have.has(f) || host.vfs.isGenerated(p)) return;
+    const f = p.startsWith('/p/') ? (host.vfs.isGenerated(p) ? null : p.slice(3)) : (outsideName?.(p) ?? null);
+    if (f === null || have.has(f)) return;
     have.add(f);
     inputs.push(f);
   };
   for (const e of host.vfs.journal.entries) {
-    if (e.kind === 'open' && e.answer.layer === 'proj') add(e.path);
+    if (e.kind === 'open' && (e.answer.layer === 'proj' || e.answer.layer === 'out')) add(e.path);
   }
   for (const p of host.vfs.journal.toolInputPaths()) add(p);
   // The bibliography databases, read by BibTeX or biber, never by the engine.
@@ -262,6 +266,15 @@ export function structureOf(host: EngineHost): Structure {
   for (const [list] of commands(aux, '\\bibdata', 1)) for (const b of list!.split(',')) if (b.trim()) bibs.push(b.trim().endsWith('.bib') ? b.trim() : `${b.trim()}.bib`);
   const bcf = read(`/p/${job}.bcf`) ?? host.vfs.overlayFile(`/p/${job}.bcf`);
   if (bcf) for (const m of text(bcf).matchAll(/<bcf:datasource[^>]*>([^<]+)<\/bcf:datasource>/g)) bibs.push(m[1]!.trim());
-  for (const b of bibs) if (host.vfs.project.file(b.replace(/^\.\//, ''))) add(`/p/${b.replace(/^\.\//, '')}`);
+  const world = outsideName && outside ? host.vfs.view() : null;
+  for (const b of bibs) {
+    const name = b.replace(/^\.\//, '');
+    if (host.vfs.project.file(name)) add(`/p/${name}`);
+    else if (world) {
+      // a paper's .bib elsewhere in the opened folder: where the tool finds it
+      const at = [outside!.root, ...outside!.also].map((dir) => path.resolve(dir, name)).find((p) => world.kind(p) === 'file');
+      if (at) add(at.startsWith(outside!.root + path.sep) ? `/p/${at.slice(outside!.root.length + 1)}` : at);
+    }
+  }
   return { type: 'structure', outline, labels, citations, inputs };
 }

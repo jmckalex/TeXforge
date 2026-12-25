@@ -31,18 +31,23 @@ export function fileTarget(raw: unknown): FileTarget | null {
   return { path: t.path, folder: t.path === '' || t.folder === true, editable: t.editable === true };
 }
 
+/** The file manager, as the system names it (as the editor's notice about a pasted image does). */
+const revealLabel = (platform: string): string => (platform === 'darwin' ? 'Reveal in Finder' : platform === 'win32' ? 'Show in Explorer' : 'Show in Folder');
+
 /** The items for an entry, or for the list (`path` ''): null stands for a separator. */
 export function fileMenuItems(t: FileTarget, platform: string = process.platform): Array<FileMenuItem | null> {
   const create: FileMenuItem[] = [
     { label: 'New File…', action: 'new-file', enabled: true },
     { label: 'New Folder', action: 'new-folder', enabled: true },
   ];
-  if (t.path === '') return create;
+  // any entry of the list can be shown, also one the editor does not open
+  const reveal: FileMenuItem = { label: revealLabel(platform), action: 'reveal', enabled: true };
+  if (t.path === '') return [...create, null, reveal];
   const change: FileMenuItem[] = [
     { label: 'Rename', action: 'rename', enabled: true },
     { label: 'Move to Trash', action: 'trash', enabled: true, accelerator: platform === 'darwin' ? 'Command+Backspace' : 'Delete' },
   ];
-  return t.folder ? [...create, null, ...change] : [{ label: 'Open', action: 'open', enabled: t.editable }, null, ...change];
+  return t.folder ? [...create, null, reveal, null, ...change] : [{ label: 'Open', action: 'open', enabled: t.editable }, reveal, null, ...change];
 }
 
 export async function fileMenu(win: BrowserWindow, headless: boolean, raw: unknown): Promise<FileAction | null> {

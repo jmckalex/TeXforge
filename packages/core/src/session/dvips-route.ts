@@ -1,8 +1,8 @@
 /**
  * The `latex` route's converter as a session has it (docs/08 §9): dvips and Ghostscript, for the
  * preview's pages (`page`) and the export's PDF (`document`). The default is dvips/converter.ts,
- * one per distribution and trees, shared by the sessions on them (each worker holds about 100 MB)
- * and closed when the last of them closes its handle.
+ * one per distribution, trees and search paths, shared by the sessions on them (each worker holds
+ * about 100 MB) and closed when the last of them closes its handle.
  */
 import { DvipsConverter, dvipsUnavailable } from '../dvips/index.ts';
 import type { SessionResources } from '../host/resources.ts';
@@ -25,11 +25,13 @@ export type DvipsFactory = (o: { resources: SessionResources; tree: TexTree; pre
 
 const shared = new Map<string, { conv: DvipsConverter; users: number }>();
 
-/** The session's handle on the converter shared by every session on the same resources and trees. */
+/** The session's handle on the converter shared by every session on the same resources, trees and search paths. */
 export const defaultDvips: DvipsFactory = ({ resources, tree, prefer }) => {
   const why = dvipsUnavailable(resources);
   if (why) return why;
-  const key = JSON.stringify([resourcesKey(resources), tree.fingerprints, prefer]);
+  // A worker keeps the environment of the session that started it, and a paper's opened folder is
+  // in the search paths (paper-folder.ts `searchEnv`, the same for all of them).
+  const key = JSON.stringify([resourcesKey(resources), tree.fingerprints, prefer, tree.env.TEXINPUTS ?? '']);
   let s = shared.get(key);
   if (!s) {
     s = { conv: new DvipsConverter({ resources, tree, prefer }), users: 0 };

@@ -121,6 +121,8 @@ export interface SessionView {
    * `list_tabs` (mcp/app-link.ts), which sees the files on disk only.
    */
   unsaved?: FileId[];
+  /** The AI side bar's switches in this project (docs/27): APA 7th. Absent: off. */
+  ai?: { style: 'apa7' };
 }
 
 /** What the last session's pages were typeset as: they are shown again only for the same (renderer/last-pages.ts). */

@@ -4,7 +4,7 @@ A project is a folder: its document (or documents: [More than one document](#sev
 
 ## Multi-file documents {#multi-file-documents}
 
-Files brought in with `\input`, `\include` and the commands of packages such as import and subfiles are read from the project as TeX would read them, and so are local packages and classes, images and bibliographies. A file open in the editor is read as it stands there, saved or not. `\include` gives each chapter an `.aux` file of its own, as LaTeX always does, and `\includeonly` works as on the command line.
+Files brought in with `\input`, `\include` and the commands of packages such as import and subfiles are read from the project as TeX would read them, and so are local packages and classes, images and bibliographies; a document in a subfolder reads them from its own folder ([A document in a subfolder](#subfolder-documents)). A file open in the editor is read as it stands there, saved or not. `\include` gives each chapter an `.aux` file of its own, as LaTeX always does, and `\includeonly` works as on the command line.
 
 Everything typed in any file of the project goes to the engine, which goes back to the first place the change makes a difference.
 

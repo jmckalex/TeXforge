@@ -69,6 +69,20 @@ export async function projectEntry(rootReal: string, rel: unknown): Promise<Proj
   return { rel: parts.join('/'), dir, abs, folder: st.isDirectory() };
 }
 
+/**
+ * Where the entry `rel` of the file list is, to show it in the Finder ('' the folder opened).
+ * Nothing is changed, so it may lie in a linked folder that leads out of the project, where the
+ * list enters those (paths.ts, the link policy). A link is itself the entry: what it points to
+ * is not looked at.
+ */
+export async function shownEntry(rootReal: string, rel: unknown): Promise<string> {
+  const parts = rel === '' ? [] : partsOf(rel);
+  const dir = parts.length > 1 ? await resolveInside(rootReal, parts.slice(0, -1).join('/')) : rootReal;
+  const abs = parts.length > 0 ? path.join(dir, parts[parts.length - 1]!) : rootReal;
+  if (!(await lstat(abs).catch(() => null))) throw new PathRefused('missing', String(rel));
+  return abs;
+}
+
 /** `name` and `other` name the same entry on a disk that ignores case and Unicode normalisation. */
 function sameName(name: string, other: string): boolean {
   return name.normalize('NFC').toLowerCase() === other.normalize('NFC').toLowerCase();

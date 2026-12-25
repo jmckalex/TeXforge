@@ -6,10 +6,14 @@
  * is the app's choice on its root element (`data-theme`: `light`, `dark`, or `system`), else the
  * system's, as the stylesheet reads it (app renderer/styles.css); `followAppearance` keeps each
  * state in step, at once when the appearance changes, and when a state made earlier is shown.
+ * A colour theme sets `data-theme` to its own kind, and its colours reach the editor through
+ * custom properties (theme-colors.ts).
  */
 
 import { Compartment, type Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, type PluginValue } from '@codemirror/view';
+
+import { themeColors } from './theme-colors.ts';
 
 const appearance = new Compartment();
 
@@ -63,16 +67,17 @@ class Follow implements PluginValue {
  * under light text (a class more than the search's own rules, which come later).
  */
 const darkTheme = EditorView.baseTheme({
-  '&dark .cm-selectionBackground': { background: 'color-mix(in srgb, var(--fg, #e6e6e6) 16%, var(--bg-pane, #26272b))' },
-  '&dark.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'color-mix(in srgb, var(--accent, #6ea0ff) 38%, var(--bg-pane, #26272b))' },
-  '&dark .cm-line .cm-searchMatch': { backgroundColor: '#ffff0040' },
-  '&dark .cm-line .cm-searchMatch-selected': { backgroundColor: '#ff6a0070' },
+  '&dark .cm-selectionBackground': { background: 'var(--ed-selection-inactive, color-mix(in srgb, var(--fg, #e6e6e6) 16%, var(--bg-pane, #26272b)))' },
+  '&dark.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'var(--ed-selection, color-mix(in srgb, var(--accent, #6ea0ff) 38%, var(--bg-pane, #26272b)))' },
+  '&dark .cm-line .cm-searchMatch': { backgroundColor: 'var(--ed-search-match, #ffff0040)' },
+  '&dark .cm-line .cm-searchMatch-selected': { backgroundColor: 'var(--ed-search-match-selected, #ff6a0070)' },
 });
 
 /**
  * The state follows the page's appearance: dark when the page is (`pageIsDark`), from the
- * start and whenever it changes. In every editor of the app (the main one, the Snippets page's).
+ * start and whenever it changes. In every editor of the app (the main one, the Snippets page's),
+ * and first among a state's extensions, so that its colours win over CodeMirror's packages'.
  */
 export function followAppearance(): Extension {
-  return [appearance.of(EditorView.darkTheme.of(pageIsDark())), ViewPlugin.define((view) => new Follow(view)), darkTheme];
+  return [appearance.of(EditorView.darkTheme.of(pageIsDark())), ViewPlugin.define((view) => new Follow(view)), darkTheme, themeColors];
 }

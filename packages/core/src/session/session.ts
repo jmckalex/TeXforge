@@ -96,6 +96,7 @@ import { DviDelivery, MadeCache } from '../conductor/dvi-delivery.ts';
 import { engineHandsDvi } from '../host/engines.ts';
 import type { ExportSpec, XdvToPdf } from './export.ts';
 import { DISK, LineHistory } from './lines.ts';
+import { clientName, isElsewhere, outsideName, searchEnv, sessionName, type PaperFolder } from './paper-folder.ts';
 import { structureOf } from './structure.ts';
 import { BIBLIOGRAPHY_FILES, bibliographyFiles } from './bibliography.ts';
 import { Logs } from './logs.ts';
@@ -126,6 +127,18 @@ export interface SessionOptions {
   generation?: Generation;
   /** The rerun-loop tools; default the distribution's (BibTeX, makeindex, biber per BuildSettings). */
   tools?: Tool[];
+  /**
+   * The document is in a subfolder of the opened folder, and the project is that subfolder
+   * (paper-folder.ts, `PaperSession`): the other files of the opened folder keep their names
+   * ('../…') in what the session says of them, and the opened folder is searched too.
+   */
+  paper?: PaperFolder;
+  /**
+   * What stands for `BuildSettings.outside` (vfs/outside.ts), for a session that keeps more back
+   * than the setting does: the MCP server's snippet while the AI side bar's own rules hold (app
+   * mcp/own-reading.ts). Default: `OutsideAccess`.
+   */
+  outsideAccess?: typeof OutsideAccess;
   /** Preview mode: pages as `pdf-objects`, SyncTeX by page. Default true. */
   preview?: boolean;
   costs?: CostModel;
@@ -223,6 +236,8 @@ export interface DerivedWorld {
   /** The cache tree /v as this session's runs see it (never a writable disk: docs/04 §4.2). */
   readonly cache: WritableDisk | null;
   readonly outside: OutsideAccess | null;
+  /** A paper's names for the files of the opened folder outside its own (paper-folder.ts), if it is a paper's. */
+  readonly outsideName?: (path: string) => string | null;
   /** The project folder as this session has read it. */
   readonly project: DiskSource;
   /** The buffers at their versions, those the conductor still holds included. */
@@ -471,6 +486,7 @@ export class Session implements SessionHost {
       clock: this.clock,
       cache: this.cache,
       outside: this.outside,
+      ...(o.outsideName ? { outsideName: o.outsideName } : {}),
       project: h.vfs.project.disk.asRead(),
       buffers: [...h.projectChanges(), ...c.unappliedChanges],
       generation: h.vfs.generation,
@@ -490,6 +506,7 @@ export class Session implements SessionHost {
         ...(this.options.distribution ? { distribution: this.options.distribution } : {}),
         ...(this.options.project ? { project: this.options.project } : {}),
         mayPrepare: this.#mayPrepare(),
+        ...(this.options.paper ? { also: [this.options.paper.top] } : {}),
       });
       this.#context.open(m);
       return;
@@ -599,6 +616,7 @@ export class Session implements SessionHost {
               ...(m.settings.biber ? { biber: m.settings.biber } : {}),
               shellEscape: m.settings.shellEscape,
               ...(m.settings.indexStyle ? { indexStyle: m.settings.indexStyle } : {}),
+              ...(this.options.paper ? { toolEnv: searchEnv(this.options.paper) } : {}),
               nativePrograms: m.settings.nativePrograms === true,
               engine: choice.profile.kind,
             })
@@ -904,7 +922,12 @@ export class Session implements SessionHost {
       return;
     }
     this.#home = dist ? homeTreeState(dist) : null;
+    // A document in a subfolder of the opened folder: that folder is searched too (paper-folder.ts).
+    const paper = this.options.paper;
+    const search = paper ? searchEnv(paper) : {};
+    if (search.TEXINPUTS) tree = { ...tree, env: { ...tree.env, ...search } };
     const outside = this.#outsideAccess(m, tree);
+    if (outside && paper) outside.also = [paper.top];
     // The `latex` route: pdfTeX hands its DVI pages over (preview mode), dvips and Ghostscript make
     // them PDF. Without either, the route cannot run.
     if (this.#profile!.format === 'dvilatex') {
@@ -936,6 +959,7 @@ export class Session implements SessionHost {
       ...(faces ? { faceMiss: (face: string, file: string | null) => faces.wants(face, file) !== null } : {}),
       project,
       ...(outside ? { outside } : {}),
+      ...(paper ? { outsideName: (path: string) => outsideName(paper, path) } : {}),
       main: m.main,
       now,
       tree,
@@ -1039,7 +1063,8 @@ export class Session implements SessionHost {
             eps: eps?.converter ?? null,
           }) ?? null) : null;
     void shell?.prepare().catch(() => undefined);
-    this.#lines = new LineHistory((f) => host.vfs.project.disk.file(f)?.bytes ?? null);
+    this.#lines = new LineHistory((f) =>
+      paper && isElsewhere(f) ? this.#elsewhere(paper, f) : (host.vfs.project.disk.file(f)?.bytes ?? null));
     const conv = this.converter;
     const dvi = conv && host.output === 'dvi' && host.preview
       ? new DviDelivery({
@@ -1287,7 +1312,8 @@ export class Session implements SessionHost {
     if (!nodePath.isAbsolute(m.root) || !fs.existsSync(m.root)) return null;
     // TeX Live's font caches are read by host path whatever the setting (texdist font-caches.ts).
     const disk = new NodeDisk('/', { onFetched: (rel) => this.#fetched(`/${rel}`) });
-    return new OutsideAccess(m.root, m.settings.outside ?? [], disk, undefined, tree.fontCaches ?? []);
+    const Access = this.options.outsideAccess ?? OutsideAccess;
+    return new Access(m.root, m.settings.outside ?? [], disk, undefined, tree.fontCaches ?? []);
   }
 
   /**
@@ -1332,10 +1358,31 @@ export class Session implements SessionHost {
     if (changed.length === 0) return 0;
     this.#activity();
     this.#changeCount++;
+    const paper = this.options.paper;
+    if (paper) {
+      // no change of the client's says how its lines moved: read again when next asked (#lines)
+      for (const path of changed) {
+        const name = outsideName(paper, path);
+        if (name) this.#lines?.forget(name);
+      }
+    }
     c.outsideChanged(changed);
     if (this.#derived.size > 0) this.#tellDerived({ kind: 'outside', paths: changed });
     this.#actor?.kick();
     return changed.length;
+  }
+
+  /** A file of the opened folder outside the paper's (paper-folder.ts), as the runs read it. */
+  #elsewhere(paper: PaperFolder, file: FileId): Uint8Array | null {
+    const path = nodePath.resolve(paper.root, file);
+    return this.outside?.allowed(path) ? (this.host?.vfs.outsideFile(path) ?? null) : null;
+  }
+
+  /** A SyncTeX input as the session names it: with a paper's folder, one name for a file however it was found. */
+  #fileId(input: string): FileId {
+    const paper = this.options.paper;
+    const id = fileIdOf(input);
+    return paper ? sessionName(paper, clientName(paper, id)) : id;
   }
 
   /**
@@ -1621,7 +1668,7 @@ export class Session implements SessionHost {
     if (!p.sync) return null;
     if (p.current && p.current.at === this.#changeCount) return p.current.data;
     const lines = this.#lines!;
-    const files = p.sync.files.map(fileIdOf);
+    const files = p.sync.files.map((f) => this.#fileId(f));
     let records = p.sync.records;
     const stale = files.map((f) => {
       const from = p.versions[f] ?? DISK;
@@ -1658,7 +1705,7 @@ export class Session implements SessionHost {
     let raw = p.raw?.get(file);
     if (!raw) {
       // The file's records as search.ts reads them: the first entry naming the file.
-      const ref = p.sync.files.findIndex((f) => fileIdOf(f) === file);
+      const ref = p.sync.files.findIndex((f) => this.#fileId(f) === file);
       const all: number[] = [], text: number[] = [];
       if (ref >= 0) {
         const r = p.sync.records;
@@ -1737,10 +1784,12 @@ export class Session implements SessionHost {
     const p = this.#held.get(page);
     const lines = this.#lines;
     if (!p?.sync || !lines) return null;
-    const files = p.sync.files.map(fileIdOf);
+    const files = p.sync.files.map((f) => this.#fileId(f));
     const hit = inverseSearch({ index: page, records: p.sync.records, files }, x, y);
     if (!hit) return null;
     if (hit.file.startsWith('/')) return { file: hit.file, line: hit.line, version: 0 };
+    // a paper's files elsewhere in the opened folder are read as saved, whatever the client's version
+    if (this.options.paper && isElsewhere(hit.file)) return { file: hit.file, line: hit.line, version: DISK };
     const now = lines.version(hit.file);
     return { file: hit.file, line: lines.map(hit.file, hit.line, p.versions[hit.file] ?? DISK, now), version: Math.max(0, now) };
   }
@@ -1754,7 +1803,7 @@ export class Session implements SessionHost {
     const v = this.conductor?.currentView;
     if (!v?.follow || !v.cursor) return;
     const held = this.#held.get(index);
-    if (!held?.sync || !held.sync.files.some((f) => fileIdOf(f) === v.cursor!.file)) return;
+    if (!held?.sync || !held.sync.files.some((f) => this.#fileId(f) === v.cursor!.file)) return;
     const lines = this.#lines;
     if (!lines || !this.#mayLead(index, held, v.cursor.file, lines.lineOfOffset(v.cursor.file, v.cursor.offset), this.#reading(v.cursor.file, v.cursor.offset))) return;
     // The pages up to the one delivered: those after it are still the run before's (with the
@@ -1867,6 +1916,7 @@ export class Session implements SessionHost {
       clock: this.clock,
       ...(this.cache ? { cache: this.cache } : {}),
       ...(this.outside ? { outside: this.outside } : {}),
+      ...(host.options.outsideName ? { outsideName: host.options.outsideName } : {}),
       ...(this.options.xdvToPdf ? { xdvToPdf: this.options.xdvToPdf } : {}),
       ...(this.converter ? { dvips: this.converter, wake: () => this.#actor?.kick() } : {}),
       ...(this.#fontWork ? { fonts: this.#fontWork.maker } : {}),

@@ -39,6 +39,8 @@ export interface LiveOptions {
   platform?: NodeJS.Platform;
   /** The user's profile (Windows); os.homedir() if not given. */
   home?: string;
+  /** The AI side bar's server only: the ticket main gave it (docs/23 §9), sent with the project message. */
+  ticket?: string | null;
 }
 
 const NOT_LISTENING = 'TeXforge is not running, or its setting “Let an AI assistant connect to the window” is off';
@@ -154,7 +156,7 @@ export class LiveLink {
           if (auth === 'authenticated') {
             if (!m || typeof m !== 'object' || m.type !== 'authenticated' || Object.keys(m).length !== 1) return impostor();
             auth = 'done';
-            socket.write(`${JSON.stringify({ type: 'project', root: this.#o.root, client: this.#client })}\n`);
+            socket.write(`${JSON.stringify({ type: 'project', root: this.#o.root, client: this.#client, ...(this.#o.ticket ? { ticket: this.#o.ticket } : {}) })}\n`);
             return;
           }
           if (!m || typeof m !== 'object') return;
@@ -220,6 +222,9 @@ export class LiveLink {
 
   /** One request to the window; its result, or a LiveError with the window's words. */
   request(op: LiveOp, signal?: AbortSignal, waitMs = 30_000): Promise<unknown> {
+    // a call cancelled while its tool was still finding its file sends nothing: the window would
+    // take it for the next answer's
+    if (signal?.aborted) return Promise.reject(new LiveError('Cancelled.'));
     const socket = this.#socket;
     if (this.#state !== 'live' || !socket) return Promise.reject(new LiveError(`Not connected to TeXforge’s window: ${this.#why}.`));
     const id = ++this.#next;

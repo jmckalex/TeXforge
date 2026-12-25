@@ -20,6 +20,8 @@
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light dark;
+  /* ticked checkboxes (the editor's search panel's too): a colour theme's accent, else the system's */
+  accent-color: var(--check-accent, auto);
 }
 
 /* Dark: the system's choice unless View → Appearance says otherwise (ui.theme, set on the root
@@ -148,6 +150,7 @@ button {
   padding: 6px 10px;
   font-size: 12px;
   background: var(--bg-side);
+  color: var(--fg-side, var(--fg));
   border-left: 4px solid var(--accent);
 }
 
@@ -177,16 +180,17 @@ button {
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--bg-pane);
+  color: var(--fg);
   cursor: default;
 }
 
 /* the notice's default button: the accent's colours, at the notice buttons' size (not button.primary's) */
 .notice-action.primary {
   padding: 1px 10px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-button, var(--accent));
   border-radius: 4px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
   cursor: default;
 }
 
@@ -250,20 +254,50 @@ button {
   overflow: hidden;
 }
 
-/* ---------------------------------------------------------------- side bar */
+/* ---------------------------------------------------------------- side bars */
 
+/* The two side bars (side-bars.ts, docs/11 §5 "Panels"). Their widths are ui.sidebarWidth and
+   ui.aiBarWidth, never more than half the window; in a narrow window the right one gives way first,
+   then the left one. */
 .sidebar {
-  /* the width is ui.sidebarWidth (shell.ts #applyLayout); never more than half the window */
-  flex: 0 0 230px;
+  flex: 0 1 230px;
+  min-width: 150px;
   max-width: 50%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
+  color: var(--fg-side, var(--fg));
   border-right: 1px solid var(--line);
-  min-width: 0;
 }
 
-/* the side bar's right edge, to drag: over the border, taking no room of its own */
+/* with the AI panel in it, a side bar is never narrower than that panel may be */
+.sidebar.has-ai {
+  min-width: 240px;
+}
+
+.sidebar.side-right {
+  flex: 0 1000 340px;
+  min-width: 240px;
+  position: relative;
+  border-right: 0;
+  /* its line takes no room, so that what is in it is as wide as the bar */
+  box-shadow: -1px 0 0 var(--line);
+}
+
+/* without the AI panel, it gives way as far as the left one does, so that nothing runs off a narrow
+   window */
+.sidebar.side-right:not(.has-ai) {
+  min-width: 150px;
+}
+
+/* the panes keep some room beside the right side bar, and beside the AI panel on the left */
+.workspace:has(> .side-right:not([hidden])) > .column,
+.workspace:has(> .sidebar.has-ai:not([hidden])) > .column {
+  min-width: 320px;
+}
+
+/* a side bar's edge, to drag: over the border, taking no room of its own */
 .sidebar-edge {
   flex: 0 0 6px;
   margin: 0 -3px;
@@ -278,14 +312,54 @@ button {
   background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
-.sb-tabs {
+/* a side bar's two places, one above the other, and the divider between them */
+.sb-place {
+  flex: 1 1 0;
+  min-height: 0;
+  /* what does not fit is cut off here, never painted over the divider or the other place */
+  overflow: clip;
   display: flex;
+  flex-direction: column;
+}
+
+/* both places keep 100 px; in a very low window they share the height there is */
+.sidebar.split > .sb-place {
+  min-height: min(100px, calc(50% - 3px));
+}
+
+/* with the AI panel in front, its place keeps room for its input and Send */
+.sidebar.split > .sb-place:has(> .sb-body > .sb-panel-ai:not([hidden])) {
+  min-height: min(210px, calc(100% - 105px));
+}
+
+.sb-divider {
+  flex: 0 0 5px;
+  border-top: 1px solid var(--line);
+  cursor: row-resize;
+  outline: none;
+}
+
+.sb-divider:hover,
+.sb-divider:focus-visible {
+  background: color-mix(in srgb, var(--accent-side, var(--accent)) 60%, transparent);
+}
+
+.app.resizing-rows {
+  cursor: row-resize;
+  user-select: none;
+}
+
+.sb-tabs {
+  flex: none;
+  display: flex;
+  /* tabs that do not fit go onto a second line */
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
 }
 
 .sb-tab {
   /* as wide as its label, the rest shared: five tabs and the problems' number fit the usual
-     width (230 px); in a narrower side bar a label is cut short */
+     width (230 px); in a narrower side bar the row wraps */
   flex: 1 1 auto;
   min-width: 0;
   padding: 6px 2px;
@@ -301,18 +375,80 @@ button {
 }
 
 .sb-tab[aria-selected='true'] {
-  color: var(--fg);
+  color: var(--fg-side, var(--fg));
   border-bottom-color: var(--accent);
+}
+
+/* (the ring inside the tab, where the edge of its place would cut it) */
+.sb-tab:focus-visible {
+  outline-offset: -2px;
 }
 
 .sb-body {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* each panel scrolls on its own, and so keeps its place while another is in front */
+.sb-panel {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 4px 0;
 }
 
+/* the AI panel scrolls its conversation itself */
+.sb-panel-ai {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  padding: 0;
+}
+
 .sb-panel > p {
   padding: 0 12px;
+}
+
+/* ---------------------------------------------------------------- a tab being dragged */
+
+.app.moving-panel,
+.app.moving-panel * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.sb-tab.dragging {
+  opacity: 0.5;
+}
+
+.panel-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+
+/* the four places, the one under the pointer marked */
+.panel-target {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border: 2px dashed var(--accent-side, var(--accent));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-side) 85%, transparent);
+  color: var(--fg-side, var(--fg));
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.panel-target.over {
+  border-style: solid;
+  background: color-mix(in srgb, var(--accent-side, var(--accent)) 35%, var(--bg-side));
 }
 
 .sb-list {
@@ -476,7 +612,7 @@ button {
   border-radius: 8px;
   font-size: 10px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg, #fff);
 }
 
 .problem .sev {
@@ -526,7 +662,7 @@ button {
 }
 
 .problem.lint .sev {
-  color: color-mix(in srgb, #5a5ad2 75%, var(--muted));
+  color: color-mix(in srgb, var(--lint, #5a5ad2) 75%, var(--muted));
 }
 
 .problem .problem-message,
@@ -876,8 +1012,8 @@ button.primary {
   padding: 6px 16px;
   border: 0;
   border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-button, var(--accent));
+  color: var(--accent-button-fg, #fff);
   cursor: pointer;
 }
 
@@ -914,6 +1050,13 @@ button.primary {
 
 .sf-pages {
   font-variant-numeric: tabular-nums;
+}
+
+/* A long message gives way, so that what stands right of it (an assistant's Disconnect) stays in the window; its title has it whole. */
+.sf-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sf-core[data-state='down'] {

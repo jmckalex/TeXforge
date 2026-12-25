@@ -14,6 +14,7 @@
  * bytes every time.
  */
 import { normalizePath } from '../hash.ts';
+import { searchedPath } from '../tools/aux.ts';
 import type { ToolWorld } from '../tools/wasm.ts';
 import type { BuiltinRun } from './latexminted.ts';
 
@@ -554,7 +555,8 @@ export function runEpstopdf(args: readonly string[], view: ToolWorld, gs: EpsCon
     return done(parsed.status, [`${name}: ${parsed.message}`]);
   }
   const o = parsed.options;
-  const input = enginePath(o.input);
+  // (a paper's: also a name given from the opened folder; ToolWorld.also)
+  const input = enginePath((view.also ? searchedPath(view, o.input) : null) ?? o.input);
   const bytes = view.read(input);
   if (!bytes) return done(2, [`${name}: !!! Error: Cannot open ${o.input}: No such file or directory`], { reads: [input] });
   const prepared = prepareEps(bytes, o.hires ? 'HiResBoundingBox' : o.exact ? 'ExactBoundingBox' : 'BoundingBox');

@@ -222,6 +222,33 @@ to do more than typeset.
   as for a DOI whose registry gives no BibTeX, ends it with a message), the
   answer is cut at 1 MiB, 20 s is a timeout, at most three at once. Headless
   the seam `texforgeLookupSeam` answers, or it is offline.
+  *As built (2026-12-22), VS Code colour themes* (§5): only when the user
+  searches the VS Code Marketplace in the Settings window's Themes part, or
+  presses Install there. A search is one POST of the words typed to
+  `https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery`;
+  an install is that POST with the extension's ID, then a GET of the package's
+  address from the answer, on `gallerycdn.vsassets.io` (both run by
+  Microsoft). User-Agent `TeXforge/<version>`, Accept-Language `en`, no
+  cookies, cache or referrer, from an in-memory session of its own
+  (`texforge-marketplace`) whose `webRequest` lock allows HTTPS to those hosts
+  only (and their subdomains for the packages), POST only to the query's
+  address (`main/themes/marketplace-rules.ts`). Redirects are followed by hand
+  (at most four, each checked), a search's answer is cut at 4 MiB and a
+  package at 40 MiB, 20 s is a timeout. The session's spell checker is off and
+  has no language, so Chromium fetches no dictionary for it; no dictionary
+  address is set for it, since Electron keeps one for all sessions, the
+  editor's included. An answer that names another extension than the one asked
+  for installs nothing. Headless the seam `texforgeMarketplaceSeam` answers, or
+  it is offline. The window's page asks main and never touches the network.
+  *As built, the AI side bar* (docs/27): requests to the servers of Settings'
+  list, only when the user sends a message, opens the side bar's model menu
+  or presses Check there, from an in-memory session of its own (`texforge-ai`:
+  no cookies, no cache) whose `webRequest` lock lets through the origins of the
+  answers that are running and of the request being made, and nothing else;
+  `https` anywhere, plain `http` only to this Mac, private networks and
+  Tailscale, redirects refused. Claude Code, while its entry is on, connects to
+  Anthropic itself, under the user's own sign-in; TeXforge starts it on those
+  same three occasions.
 
 As built (M6):
 
@@ -634,10 +661,23 @@ As built (M6):
   drops it (`windows.ts` `#followMove`). Unit: `run-engines.test.ts`,
   `engine-fallback.test.ts`; e2e `beta` (a new window starts with LuaLaTeX, a
   changed preamble tries pdfTeX again, an engine chosen forgets).
-- **The side bar's width** is `ui.sidebarWidth`, in pixels (150–600,
-  default 230). The side bar's right edge is dragged to change it (the
-  arrow keys move it by 10 when the edge has the focus; a double click
-  gives back 230); the side bar never takes more than half the window.
+- **The left side bar's width** is `ui.sidebarWidth`, in pixels (150–600,
+  default 230). Its right edge is dragged to change it (the arrow keys move
+  it by 10 when the edge has the focus; a double click gives back 230); a
+  side bar never takes more than half the window (§5, *Panels*).
+- **The AI side bar** (docs/27): `ui.aiBar` (on or not) and
+  `ui.aiBarWidth` (the right side bar's width, 240–700, default 340; its left
+  edge is dragged as the left one's right edge).
+  `ai` holds the list of backends (`backends`, at most 20: Claude Code, oMLX,
+  OpenAI and Claude endpoints, each on or off), who answers (`backend`, an
+  entry's ID, or '' for nobody), each entry's model and effort (`models`,
+  `efforts`), the favorite models (`favorites`), whose rules the tools follow
+  (`tools`) and whether the APA 7th switch is shown (`apa7Switch`); a window
+  can change `backend`, `models`, `efforts` and `favorites` only, and is told
+  `where` each entry's text goes, not the addresses. Server keys are
+  in `ai-keys.json` beside `settings.json`, encrypted with `safeStorage`
+  (in memory when headless). The APA 7th switch is kept for each project,
+  as `ai.style` of its view (`project-view.json`, §5e).
 - **Autosave (app beta):** `editor.autosave` is `off`, `delay` (the default;
   `editor.autosaveDelayMs` after the last change) or `focus` (when the window
   loses focus). Closing a window or quitting with unsaved changes asks
@@ -754,9 +794,14 @@ As built (M6):
   sessions also go when all windows' sessions together pass a memory budget
   (§2, "Memory").
   It tells main (`project.showDocument`), which makes it the record's main
-  file (Export's name, the folder for pasted images and bibliographies) and
-  remembers it. The panes and project tools see the project through
-  `renderer/document-api.ts`, with that document as its main file.
+  file (Export's name and proposed folder, the folder for pasted images and
+  bibliographies) and remembers it. The panes and project tools see the
+  project through `renderer/document-api.ts`, with that document as its main
+  file.
+- **A document in a subfolder** of the folder is typeset from its own folder
+  (docs/03 "A document in a subfolder"): the window keeps the folder that was
+  opened and every path it sees is relative to it, while TeX and its tools
+  look names up beside the document first.
 - **Encodings recognised:** UTF-8 with or without a BOM; UTF-16 LE or BE with
   a BOM; anything else is read as ISO-8859-1, which maps every byte to one
   character and back, so a file of unknown 8-bit encoding is saved byte for
@@ -785,13 +830,16 @@ As built (M6):
 ## 5. The window
 
 - A split of editor and preview; either may be detached into its own window.
-- Side bar: files, outline, problems, search.
+- Side bars: files, outline, problems, search, notes and AI, movable between
+  them (*Panels*, below).
 - Status bar: engine, phase (`typesetting`, `settling`, `settled`), pages,
   the last keystroke-to-page time (in development builds), wrap mode.
 - Command palette. Menus native on each platform.
 - Themes: light and dark for the interface, the editor's colours with it
   (docs/09 §7); the preview has its own choice (paper white, or inverted for
-  night work, applied as a filter on the bitmaps).
+  night work, applied as a filter on the bitmaps). A VS Code colour theme can
+  give the interface and the editor its colours instead (*Colour themes*,
+  below).
 
 The interface is plain web components or a small framework at the builder's
 choice (Solid, Preact or Lit; not a heavy one). The editor and the preview
@@ -803,7 +851,7 @@ mount into an element, receive every session message, send through a host);
 `panes-config.ts` is the one place that names their implementations: since
 the app beta, the CodeMirror editor (`packages/editor`) and the MuPDF viewer
 (`packages/preview`); the placeholders are gone. The shell owns the
-session's life, saving, the side bar (files, outline, problems) and the status
+session's life, saving, the side bars (*Panels*, below) and the status
 bar. The side bar's files are a tree of folders, closed until opened (or
 until the active file is in one; the open ones are kept per project, §5e), each row with the icon Clew's explorer
 gives its name (`handover/file-icons.md`). Its entries can be renamed in
@@ -817,6 +865,13 @@ tells its watcher the events are its own; the window follows (`shell.ts`
 text and undo history, the document typeset is typeset under its new name
 from a new session, and the session is told the old paths are gone and is
 given the files under the new ones, since it keeps what it has read.
+The same menu has **Reveal in Finder** (**Show in Explorer** on Windows, **Show
+in Folder** elsewhere) for every entry of the list, also one the editor does not
+open, and for the opened folder itself. Main checks the path (`file-ops.ts`
+`shownEntry`) and shows the entry with `shell.showItemInFolder`, a link as the
+link it is; as nothing is changed, a file in a linked folder that leads out of
+the project can be shown too. Headless it keeps the path in `texforgeRevealed`
+instead, so that no test opens the Finder.
 `.texforge.toml` follows a rename (2026-12-18, the owner's decision): its
 `[project] main` and its `[engines]` keys that name the entry, or a document
 inside a renamed folder, are changed where they stand by the TOML editor
@@ -881,7 +936,132 @@ As built (app beta), what the shell joins up:
   from Scratch, Follow Cursor, zoom, Find in each pane, Show in Preview
   (forward search), Rewrap Paragraph, the project's wrap mode, light / dark /
   system appearance (`ui.theme`, applied through the root's `data-theme` and
-  `nativeTheme`), About.
+  `nativeTheme`) or a colour theme, About.
+- **The AI side bar** (docs/27): View → AI Side Bar (⌃⇧⌘I; Ctrl+Alt+Shift+I
+  elsewhere), a check item, off without a project. A panel of the side bars
+  (*Panels*), on the right at first and made at its first showing, in which
+  the user asks about the document and a model edits it; showing it puts the
+  cursor in its input.
+
+**Colour themes (2026-12-22).** A VS Code colour theme gives TeXforge's
+windows and source editor their colours; the typeset pages keep Paper and
+Night.
+
+- A theme is a set of values for the stylesheets' custom properties, which
+  every colour in the windows and the editor reads
+  (`shared/color-theme.ts`: the conversion from VS Code's `colors` and
+  `tokenColors`, and `colorThemeCss`). An assistant's edit is highlighted as a
+  search match, and a suggestion is drawn in the colours of the compare editor
+  (`--ed-suggest-del`, `--ed-suggest-ins`). The switched-off table and picture
+  editors (`shared/features.ts`) have no theme colours yet: the themes' test
+  (`color-theme.test.ts`) reads their files once one is switched on.
+- **The installed themes** are one JSON file each in `themes/` beside
+  `settings.json` (`main/themes/store.ts`). Their IDs are
+  `<publisher>.<extension>/<label as a slug>`, or `file/<label as a slug>` for
+  a theme read from a file, at most 200 characters. A file's theme keeps the
+  file's full path, and the same file read again replaces it. A stored theme
+  holds only what the conversion reads, the included files merged in, and is
+  converted when it is asked for: at a start, only the theme in use. One that
+  cannot be read when it is chosen (Settings' Use, View → Appearance) is not
+  chosen: the choice stays as it was, and TeXforge says so.
+- **Limits** (`main/themes/vsix.ts`, `shared/color-theme.ts`): a package
+  40 MB; a theme file 2 MB, packed 64 KB more; 500 themes, and 16 MB of theme
+  files (an included file counted for each theme that includes it, and a theme
+  file installed alone counted with what it includes); 40 files in a chain of
+  includes, read in turn and merged once; 5000 selectors in one scope text, and
+  20 000 selectors and 10 000 colours in a theme, includes merged; a name or a
+  label 100 characters, a version 64. The themes of VS Code and of its popular
+  extensions are far below the limits on size and number (the largest: a file of
+  75 KB, 467 selectors).
+- **The setting** `ui.colorTheme` holds the ID of the theme in use, or `""`.
+  It is main's alone: not sent to the windows and not changed by their
+  patches. An ID that is not installed leaves TeXforge on `ui.theme` and stays
+  in the file. While a theme is in use, its kind (light or dark) stands for
+  `ui.theme` (`settings.ts` `appearanceOf`): in `nativeTheme.themeSource`, and
+  in the `ui.theme` the windows put in `data-theme`.
+- **Main applies it** (`main/themes/apply.ts`): the theme's stylesheet goes
+  into every page under `texforge://app` with `webContents.insertCSS` (author
+  origin) at each `dom-ready`, and is replaced when the theme changes (the
+  setting, settings.json edited by hand included, or the store). Pages and
+  preloads have no code for applying a theme. Every window takes the theme's
+  background, and has its own again when the theme goes (`ownBackground`: Help
+  and Report a Problem have another than the rest).
+- **View → Appearance** has Follow the System, Light and Dark, each of which
+  clears `ui.colorTheme`, then a radio item for each installed theme and
+  *Install VS Code Theme…*, which opens the Settings window at its Themes
+  part. The menu follows the store.
+- **The Themes part** of the Settings window is a section of its own after
+  Window (`src/settings/themes-part.ts`; what it shows, without a page, in
+  `themes-model.ts`). Its calls go through the window's preload to
+  `main/settings-window.ts`, which answers only its page and checks every
+  argument: the installed themes, each with Use and Remove (removing the one
+  in use clears the setting); a search of the VS Code Marketplace (300 ms
+  after the typing stops, or Return; answers kept five minutes), with
+  Install; and Install from File… (main's dialog, `prompt.ts`; `.vsix`,
+  `.json`, `.jsonc`). A new theme is used at once, the first of an
+  extension's several. The Marketplace's words are drawn as text. A theme
+  store that cannot be loaded does not keep TeXforge from starting; the part
+  says so. MCP mode loads none of this.
+
+**Panels (2026-12-23).** Six panels (files, outline, problems, search,
+notes, AI) stand in four places: the left or the right side bar, top or
+bottom. At first the first five are at the top of the left side bar and AI at
+the top of the right one, each row with its tabs.
+
+- **The model** (`shared/panels.ts`, pure; main and the window use it). In
+  `ui` of `settings.json`, the same in every window: `panelPlaces` (the place
+  of each panel, all six written each time, since `ui` is merged when saved);
+  the panel in front in each place, the left side bar's top one as
+  `sidebarTab`, so that an older version shows the same tab, the others as
+  `frontPanels`; `aiInFront` (AI covers the panel in front in its place, kept
+  apart so that the panel comes back when AI is switched off); `sidebar` and
+  `rightSidebar` (shown); `sidebarSplit` and `rightSidebarSplit` (the top
+  place's share of the height); `sidebarWidth` and `aiBarWidth` (the left and
+  the right side bar's width). A left side bar with AI in it is shown at
+  least 240 px wide, its saved width unchanged. An older version does not
+  know the new keys, says nothing of them and writes them back as they are.
+- **The frame** (`renderer/side-bars.ts`): two side bars, their places, edges
+  and dividers. The panels' elements are moved, never made again, and the
+  scroll places, the keyboard and a selection in a field are put back after a
+  move or once a hidden panel is seen again; a scroll place as *at the end*
+  or as the element at the top of the view, since the panel may be narrower
+  or lower now (so an answer arriving stays followed, and what was being read
+  stays in view). A name being typed in the file list is not taken as given
+  by the move (`Sidebar.keeping`). `Sidebar` owns what is in five of the
+  panels, the AI dock puts its bar in the sixth.
+- **Moving.** A right click on a tab (a native menu, `main/panel-menu.ts`);
+  dragging a tab (pointer events, after 5 px; the four places are drawn as
+  targets; Esc or a release elsewhere changes nothing; not the browser's drag
+  and drop, which the editor takes for dropped files); View → Move Panel,
+  radio items and *Put All Panels Back*, the way with the keyboard and
+  VoiceOver. A move is said once in the status bar. The panel moved comes to
+  the front of its new place and that side bar opens; moving AI while it is
+  off switches it on.
+- **Showing.** Every command that shows a panel (View → Files, Outline,
+  Problems, Notes; Edit → Find in Project; the preview's *Show Problems*)
+  opens the side bar where the panel is and brings it to the front
+  (`showPanel`). View → AI Side Bar switches AI off if it is seen, else on and
+  to the front, and is checked while it is seen. View → Toggle Left Side Bar
+  (⌥⌘B) and Toggle Right Side Bar (⌥⇧⌘B; no key off a Mac, where
+  Ctrl+Alt+Shift+B is Insert → Cite from Bibliography…) are greyed for a side
+  bar without a panel.
+- **Sizes.** Each side bar's edge by the panes is dragged, moved by 10 px with
+  ← and →, and gives the usual width on a double click; never more than half
+  the window. The divider between two places likewise (↑ and ↓; a double
+  click gives half each); each place keeps 100 px, the one with the AI panel
+  in front 210 px, and in a lower side bar the two share the height. What a
+  place cannot hold is cut off at its own edge; the AI bar's input takes fewer
+  lines in a low panel, so that Send stays in view. The share saved is the one
+  shown.
+- **Saving.** The window sends only the `ui` keys that changed, at once (the
+  splitter and Swap Panes too; an edge or a divider being dragged once it is
+  let go), and keeps its own `ui` while such a change is on its way to main;
+  the store does not take the file of an earlier write of its own for an edit
+  by hand (`reload`).
+- Tests: `panels.test.ts`, `panels-menu.test.ts`; e2e `panels` (`npm run
+  e2e:panels`; with `TEXFORGE_PANEL_OLD_APP=<app folder of an earlier build>`
+  also that the earlier version starts with the settings written, and with
+  `TEXFORGE_PANEL_PICTURES=<folder>` pictures).
 
 ### 5a. Commands, keys, the Insert menu and the toolbar
 
@@ -1050,6 +1230,9 @@ The keys (macOS; elsewhere ⌘ is Ctrl and ⌃⌘ is ⇧Alt, and Italic is Ctrl+
 | Tidy Table | Edit | ⌥⌘A |
 | Keep Line Break | Edit |  |
 | Centre Cursor Line | View | ⌃L |
+| Wrap to Window Width | View | ⌥Z |
+| Fit Editor to Fill Column | View |  |
+| Scale Text to Editor Width | View |  |
 | Typewriter Mode | View |  |
 | Check Spelling While Typing | Edit → Spelling |  |
 | Fold All Entries | View |  |
@@ -1904,6 +2087,7 @@ to the new file only (autosave waits meanwhile).
 | CodeMirror 6, Electron, the npm dependencies | MIT, BSD, Apache-2.0 |
 | Material Icon Theme's file icons (the side bar; `packages/app/vendor/material-icons/LICENSE`) | MIT |
 | The file-icon lookup and table, from the owner's Clew | GPL-3.0-or-later |
+| VS Code colour themes: the conversion, the Marketplace query and the Themes part's behaviour, adapted from Hermes Agent's desktop app (Nous Research; the notice is in each file's header) | MIT |
 | The TeX tree | per package: LPPL, GPL, OFL, public domain, others |
 
 The owner chose an open-source, GPL-compatible licence. With MuPDF linked

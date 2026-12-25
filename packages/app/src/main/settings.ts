@@ -13,10 +13,19 @@ import path from 'node:path';
 import type { FileId } from '@texforge/protocol';
 import { DEFAULT_KEY_PATTERN, keyPatternProblem } from '@texforge/editor/bibfile';
 import { parseWarningList } from '@texforge/editor/lint';
-import { SIDEBAR_WIDTH, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab } from '../shared/api.ts';
+import type { AiBackendEntry, AiBackendId, AiToolsChoice } from '../shared/ai-api.ts';
+import type { AiEffort } from '../shared/ai-effort.ts';
+import type { AiFavorite } from '../shared/ai-favorites.ts';
+import { isSetUp } from '../shared/ai-backends.ts';
+import { AI_BAR_WIDTH, SIDEBAR_WIDTH, type AiSettings, type BibSettings, type DeepPartial, type RendererSettings, type SidebarTab, type ThemeChoice } from '../shared/api.ts';
 import { CITE_CHOICES } from '../shared/bib-panel-api.ts';
+import type { ThemeKind } from '../shared/color-theme.ts';
 import { DEFAULT_NOTE_COMMANDS, DEFAULT_NOTE_TAGS } from '../shared/notes.ts';
+import { DEFAULT_PLACES, FRONT_PLACES, PANELS, PLACES, ROWS_SHARE } from '../shared/panels.ts';
+import { backendViews, defaultBackends, mergeChoices, OLD_AI_FIELDS, readBackends, upgradeAi } from './ai/backend-list.ts';
 import { atomicWrite } from './files.ts';
+
+export { AI_ADDRESS_MAX, AI_MODEL_MAX, AI_PATH_MAX } from './ai/backend-list.ts';
 
 /**
  * Rights once kept in the user settings; none is now. Running programs is kept by main's grant
@@ -39,8 +48,36 @@ export interface UserBibSettings extends BibSettings {
   treatLinkedAsProject?: boolean;
 }
 
-export interface UserSettings extends RendererSettings {
+export interface UserSettings extends Omit<RendererSettings, 'ai'> {
   version: 1;
+  /**
+   * The AI side bar (docs/27-ai-side-bar.md): the list of backends (main/ai/backend-list.ts), who
+   * answers, and the models, efforts and favorites chosen. A window's settings patch can change
+   * `backend`, `models`, `efforts` and `favorites` only: the list, which says where the text goes
+   * and which program runs, and `tools` and `apa7Switch` change in the Settings window or in the
+   * file (`mergeRenderer` leaves them out). The windows are given views of the entries in its place
+   * (`rendererView`). No key is here: main keeps them (main/ai/key-store.ts), and oMLX keeps its
+   * own (main/ai/omlx.ts).
+   */
+  ai: {
+    backends: AiBackendEntry[];
+    /** Who answers; '' for nobody. */
+    backend: AiBackendId;
+    /** The model chosen for each entry. */
+    models: Record<AiBackendId, string>;
+    efforts: Record<AiBackendId, AiEffort>;
+    favorites: AiFavorite[];
+    tools: AiToolsChoice;
+    /** Whether the side bar shows its APA 7th switch. */
+    apa7Switch: boolean;
+  };
+  /**
+   * The windows' `ui`, with one setting that only main reads: `colorTheme`, the ID of the VS Code
+   * colour theme in use (main/themes/), '' for none. While that theme is installed, its light or
+   * dark stands for `theme` (`appearanceOf`). A window's settings patch cannot set it
+   * (`mergeRenderer` leaves it out), and it is not sent to the windows (`rendererView`).
+   */
+  ui: RendererSettings['ui'] & { colorTheme: string };
   tree: { choice: 'auto' | 'texlive' | 'builtin' };
   window: { width: number; height: number; x?: number; y?: number; maximized: boolean };
   /** Project roots, most recent first. */
@@ -101,6 +138,8 @@ export interface UserSettings extends RendererSettings {
 }
 
 export const SETTINGS_FILE = 'settings.json';
+/** A colour theme's ID, characters at most: lower case, made of a-z 0-9 . _ - and /. */
+export const COLOR_THEME_ID_MAX = 200;
 /** Saved typesetting's room, MB: 2 GB by default. */
 export const SAVED_TYPESETTING_MB = { min: 256, max: 102_400, default: 2048 } as const;
 const MAX_RECENT = 12;
@@ -111,7 +150,7 @@ export function defaultUserSettings(): UserSettings {
   return {
     version: 1,
     editor: {
-      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true, braceIndent: true, itemIndent: 'hanging' },
+      fontSize: 13, fontFamily: '', keymap: 'default', autosave: 'delay', autosaveDelayMs: 1000, wrap: { mode: 'fill', column: 80, keepBreaks: true, braceIndent: true, itemIndent: 'hanging' }, wrapToWindow: false, scaleText: false,
       // spelling: the system's checker on a Mac; elsewhere off until turned on (it downloads dictionaries)
       spellcheck: process.platform === 'darwin', typewriter: false,
       // the pointer on a \ref or a \cite shows its target, cut from the preview's page (before
@@ -126,7 +165,12 @@ export function defaultUserSettings(): UserSettings {
     },
     // gitMarks: the marks in the editor's gutter for lines changed since the last commit (View ▸ Show
     // Changes from Git). Listed here so that settings.json shows it and it can be turned off there.
-    ui: { sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, swapped: false, previewTheme: 'paper', theme: 'system', toolbar: true, gitMarks: true },
+    // panelPlaces and what follows it: where the side bars' panels are (shared/panels.ts).
+    ui: {
+      sidebar: true, sidebarTab: 'files', split: 0.5, sidebarWidth: SIDEBAR_WIDTH.default, aiBar: false, aiBarWidth: AI_BAR_WIDTH.default,
+      rightSidebar: true, panelPlaces: { ...DEFAULT_PLACES }, frontPanels: {}, aiInFront: true, sidebarSplit: ROWS_SHARE.default, rightSidebarSplit: ROWS_SHARE.default,
+      swapped: false, previewTheme: 'paper', theme: 'system', colorTheme: '', toolbar: true, gitMarks: true,
+    },
     keys: {},
     // snippets.enabled: off until the user turns it on (Settings → Snippets and Scripts): text that
     // changes as it is typed surprises someone who does not know snippets
@@ -140,6 +184,8 @@ export function defaultUserSettings(): UserSettings {
     bib: { checks: true, hints: true, fieldOrder: '', layOutPastes: true, keyPattern: DEFAULT_KEY_PATTERN, keyPatternTwoAuthors: '', keyPatternManyAuthors: '', treatLinkedAsProject: false },
     // the lint: ChkTeX's warnings as hints, on (shared/api.ts LintSettings says why); its warnings as ChkTeX and the project's .chktexrc have them
     lint: { chktex: true, warnings: '' },
+    // the AI side bar: Claude Code, and oMLX off; nobody answers until a model is chosen
+    ai: { backends: defaultBackends(), backend: '', models: {}, efforts: {}, favorites: [], tools: 'own', apa7Switch: true },
     tree: { choice: 'auto' },
     window: { width: 1280, height: 820, maximized: false },
     recentProjects: [],
@@ -162,8 +208,43 @@ const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'n
 
 const SIDEBAR_TABS: readonly SidebarTab[] = ['files', 'outline', 'problems', 'search', 'notes'];
 
+/** The windows' part as the settings hold it: `ai` without what rendererView() works out. */
+type Held = Omit<RendererSettings, 'ai'> & { ai: Pick<UserSettings['ai'], 'backends' | 'backend' | 'models' | 'efforts' | 'favorites'> };
+
+/**
+ * Where the side bars' panels are (shared/panels.ts). `panelPlaces` and `frontPanels` are read
+ * entry by entry, so that a patch may change one place and a wrong one is named; an object in
+ * `dst` is replaced, not changed, as it may be a window's view of the settings.
+ */
+function mergePanels(dst: Held, u: Obj, problems: string[]): void {
+  if (u.rightSidebar !== undefined) typeof u.rightSidebar === 'boolean' ? (dst.ui.rightSidebar = u.rightSidebar) : problems.push('ui.rightSidebar');
+  const places = u.panelPlaces;
+  if (places !== undefined && !isObj(places)) problems.push('ui.panelPlaces');
+  if (isObj(places)) {
+    for (const panel of PANELS) {
+      const v = places[panel];
+      if (v === undefined) continue;
+      oneOf(v, PLACES) ? (dst.ui.panelPlaces = { ...dst.ui.panelPlaces, [panel]: v }) : problems.push(`ui.panelPlaces.${panel}`);
+    }
+  }
+  const front = u.frontPanels;
+  if (front !== undefined && !isObj(front)) problems.push('ui.frontPanels');
+  if (isObj(front)) {
+    for (const place of FRONT_PLACES) {
+      const v = front[place];
+      if (v === undefined) continue;
+      oneOf(v, SIDEBAR_TABS) ? (dst.ui.frontPanels = { ...dst.ui.frontPanels, [place]: v }) : problems.push(`ui.frontPanels.${place}`);
+    }
+  }
+  if (u.aiInFront !== undefined) typeof u.aiInFront === 'boolean' ? (dst.ui.aiInFront = u.aiInFront) : problems.push('ui.aiInFront');
+  for (const key of ['sidebarSplit', 'rightSidebarSplit'] as const) {
+    const v = u[key];
+    if (v !== undefined) num(v, ROWS_SHARE.min, ROWS_SHARE.max) ? (dst.ui[key] = v) : problems.push(`ui.${key}`);
+  }
+}
+
 /** Copy the valid fields of `src` onto `dst` (renderer-visible part). */
-function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]): void {
+function mergeRenderer(dst: Held, src: unknown, problems: string[]): void {
   if (!isObj(src)) return;
   const e = src.editor;
   if (isObj(e)) {
@@ -189,6 +270,8 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     }
     if (e.spellcheck !== undefined) typeof e.spellcheck === 'boolean' ? (dst.editor.spellcheck = e.spellcheck) : problems.push('editor.spellcheck');
     if (e.typewriter !== undefined) typeof e.typewriter === 'boolean' ? (dst.editor.typewriter = e.typewriter) : problems.push('editor.typewriter');
+    if (e.wrapToWindow !== undefined) typeof e.wrapToWindow === 'boolean' ? (dst.editor.wrapToWindow = e.wrapToWindow) : problems.push('editor.wrapToWindow');
+    if (e.scaleText !== undefined) typeof e.scaleText === 'boolean' ? (dst.editor.scaleText = e.scaleText) : problems.push('editor.scaleText');
     // editor.softWrap, a switch before 0.7.2 (wrapping is now one choice, editor.wrap.mode): ignored
     if (e.wrapChoice !== undefined) oneOf(e.wrapChoice, ['hard', 'soft', 'set'] as const) ? (dst.editor.wrapChoice = e.wrapChoice) : problems.push('editor.wrapChoice');
     if (e.referencePreviews !== undefined) typeof e.referencePreviews === 'boolean' ? (dst.editor.referencePreviews = e.referencePreviews) : problems.push('editor.referencePreviews');
@@ -202,6 +285,9 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (u.sidebarTab !== undefined) oneOf(u.sidebarTab, SIDEBAR_TABS) ? (dst.ui.sidebarTab = u.sidebarTab) : problems.push('ui.sidebarTab');
     if (u.split !== undefined) num(u.split, 0.15, 0.85) ? (dst.ui.split = u.split) : problems.push('ui.split');
     if (u.sidebarWidth !== undefined) num(u.sidebarWidth, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max) ? (dst.ui.sidebarWidth = Math.round(u.sidebarWidth)) : problems.push('ui.sidebarWidth');
+    if (u.aiBar !== undefined) typeof u.aiBar === 'boolean' ? (dst.ui.aiBar = u.aiBar) : problems.push('ui.aiBar');
+    if (u.aiBarWidth !== undefined) num(u.aiBarWidth, AI_BAR_WIDTH.min, AI_BAR_WIDTH.max) ? (dst.ui.aiBarWidth = Math.round(u.aiBarWidth)) : problems.push('ui.aiBarWidth');
+    mergePanels(dst, u, problems);
     if (u.swapped !== undefined) typeof u.swapped === 'boolean' ? (dst.ui.swapped = u.swapped) : problems.push('ui.swapped');
     if (u.previewTheme !== undefined) oneOf(u.previewTheme, ['paper', 'night'] as const) ? (dst.ui.previewTheme = u.previewTheme) : problems.push('ui.previewTheme');
     if (u.theme !== undefined) oneOf(u.theme, ['system', 'light', 'dark'] as const) ? (dst.ui.theme = u.theme) : problems.push('ui.theme');
@@ -249,6 +335,11 @@ function mergeRenderer(dst: RendererSettings, src: unknown, problems: string[]):
     if (li.chktex !== undefined) typeof li.chktex === 'boolean' ? (dst.lint = { ...dst.lint, chktex: li.chktex }) : problems.push('lint.chktex');
     if (li.warnings !== undefined) typeof li.warnings === 'string' && li.warnings.length <= 300 && parseWarningList(li.warnings) !== null ? (dst.lint = { ...dst.lint, warnings: li.warnings.trim() }) : problems.push('lint.warnings');
   }
+  // the AI side bar: who answers, and with which model; the list of backends, which says where the
+  // text goes and which program runs, is main's (sanitizeUserSettings)
+  const ai = src.ai;
+  if (ai !== undefined && !isObj(ai)) problems.push('ai');
+  if (isObj(ai)) mergeChoices(dst.ai, ai, problems);
   // The keys of registry commands (docs/11 §5a): replaced whole. Whether each is a key, and free,
   // the app says itself (shared/commands resolveKeys), naming the command.
   if (src.keys !== undefined) {
@@ -281,12 +372,21 @@ function fontFamily(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 200 && !/[;{}<>\\]/.test(v);
 }
 
+/** The characters of a colour theme's ID ('' is none). Whether it is installed is the theme store's to say. */
+function colorThemeId(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= COLOR_THEME_ID_MAX && /^[a-z0-9._/-]*$/.test(v);
+}
+
 /** Defaults overlaid with every valid field of `raw`; invalid fields are named in `problems`. */
 export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; problems: string[] } {
   const s = defaultUserSettings();
   const problems: string[] = [];
   if (!isObj(raw)) return { settings: s, problems: raw === undefined ? [] : ['not an object'] };
-  mergeRenderer(s, raw, problems);
+  // the AI side bar's list of backends first, which who answers and the choices are checked
+  // against; a file from before the list is made into one
+  const from = isObj(raw.ai) && raw.ai.backends === undefined ? { ...raw, ai: upgradeAi(raw.ai, problems) } : raw;
+  if (isObj(from.ai)) s.ai.backends = readBackends(from.ai.backends, problems) ?? s.ai.backends;
+  mergeRenderer(s, from, problems);
   if (isObj(raw.tree) && raw.tree.choice !== undefined) {
     oneOf(raw.tree.choice, ['auto', 'texlive', 'builtin'] as const) ? (s.tree.choice = raw.tree.choice) : problems.push('tree.choice');
   }
@@ -306,6 +406,14 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   const rb = raw.bib;
   if (isObj(rb) && rb.treatLinkedAsProject !== undefined) {
     typeof rb.treatLinkedAsProject === 'boolean' ? (s.bib = { ...s.bib, treatLinkedAsProject: rb.treatLinkedAsProject }) : problems.push('bib.treatLinkedAsProject');
+  }
+  const ru = raw.ui;
+  if (isObj(ru) && ru.colorTheme !== undefined) colorThemeId(ru.colorTheme) ? (s.ui.colorTheme = ru.colorTheme) : problems.push('ui.colorTheme');
+  // main only too: the side bar's tools, and its APA 7th switch (the list is read above)
+  const ra = from.ai;
+  if (isObj(ra)) {
+    if (ra.tools !== undefined) oneOf(ra.tools, ['own', 'mcp'] as const) ? (s.ai.tools = ra.tools) : problems.push('ai.tools');
+    if (ra.apa7Switch !== undefined) typeof ra.apa7Switch === 'boolean' ? (s.ai.apa7Switch = ra.apa7Switch) : problems.push('ai.apa7Switch');
   }
   if (raw.tikzFigures !== undefined) typeof raw.tikzFigures === 'boolean' ? (s.tikzFigures = raw.tikzFigures) : problems.push('tikzFigures');
   if (raw.checkForUpdates !== undefined) typeof raw.checkForUpdates === 'boolean' ? (s.checkForUpdates = raw.checkForUpdates) : problems.push('checkForUpdates');
@@ -364,10 +472,35 @@ export function sanitizeUserSettings(raw: unknown): { settings: UserSettings; pr
   return { settings: s, problems };
 }
 
+// ---------------------------------------------------------------- light or dark
+
+/** The kind of an installed colour theme, by ID (main/themes/apply.ts, once the themes are loaded). */
+let colorThemeKind: (id: string) => ThemeKind | null = () => null;
+
+export function setColorThemeKinds(kind: (id: string) => ThemeKind | null): void {
+  colorThemeKind = kind;
+}
+
+/** The kind of the colour theme in use; null when none is chosen, or the one chosen is not installed. */
+function kindInUse(s: Readonly<UserSettings>): ThemeKind | null {
+  return s.ui.colorTheme ? colorThemeKind(s.ui.colorTheme) : null;
+}
+
+/** Light, dark or the system's choice, for the windows: the colour theme's kind while one is in use, else `ui.theme`. */
+export function appearanceOf(s: Readonly<UserSettings>): ThemeChoice {
+  return kindInUse(s) ?? s.ui.theme;
+}
+
+// ---------------------------------------------------------------- the windows' part
+
 /** Apply a patch from the renderer: only the renderer-visible fields, only valid values. */
 export function applyRendererPatch(s: UserSettings, patch: DeepPartial<RendererSettings>): string[] {
   const problems: string[] = [];
+  const theme = s.ui.theme;
   mergeRenderer(s, patch, problems);
+  // While a colour theme is in use, a window has its kind as `ui.theme` (rendererView) and saves it
+  // back with its other `ui` settings: it is not the user's choice, which stays.
+  if (kindInUse(s) !== null) s.ui.theme = theme;
   return problems;
 }
 
@@ -376,8 +509,22 @@ export function assistantConnects(s: Readonly<UserSettings>): boolean {
   return s.assistant.mcp && s.assistant.connect;
 }
 
+/**
+ * What a window is given: `ui.theme` is what it puts in `data-theme`, so the theme's kind while
+ * one is in use. Of `ai`, what it may change, and views of the backends that are on and set up,
+ * without their addresses and paths.
+ */
 export function rendererView(s: UserSettings): RendererSettings {
-  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...s.ui }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}) };
+  const { colorTheme: _main, ...ui } = s.ui;
+  return { editor: { ...s.editor, wrap: { ...s.editor.wrap } }, ui: { ...ui, theme: appearanceOf(s) }, keys: { ...(s.keys ?? {}) }, snippets: { ...s.snippets }, ...(s.notes ? { notes: { ...s.notes } } : {}), ...(s.bib ? { bib: bibView(s.bib) } : {}), ...(s.lint ? { lint: { ...s.lint } } : {}), ai: aiView(s.ai) };
+}
+
+/** The windows' part of `ai`. */
+function aiView({ backends, backend, models, efforts, favorites, apa7Switch }: UserSettings['ai']): AiSettings {
+  // on, but with no address yet: not among the views, so its favorites are told why
+  const unaddressed = new Set(backends.filter((b) => b.on && !isSetUp(b)).map((b) => b.id));
+  const told = favorites.map((f) => ({ ...f, ...(unaddressed.has(f.backend) ? { noAddress: true as const } : {}) }));
+  return { backend, backends: backendViews(backends, models), models: { ...models }, efforts: { ...efforts }, favorites: told, apa7Switch };
 }
 
 /** The `.bib` settings a window may see: not `treatLinkedAsProject`, which only main reads. */
@@ -392,7 +539,7 @@ export function editsLinkedBibs(s: Readonly<UserSettings>): boolean {
 }
 
 /** Objects whose fields are read one by one: a field this version does not know is kept in them. */
-const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'tree', 'notes', 'bib', 'lint', 'assistant']);
+const MERGED = new Set(['editor', 'editor.wrap', 'ui', 'ui.panelPlaces', 'ui.frontPanels', 'tree', 'notes', 'bib', 'lint', 'assistant', 'ai']);
 
 /**
  * What the store writes: the settings over what the file held, so that entries this version does
@@ -411,6 +558,8 @@ export function settingsToWrite(raw: unknown, s: Readonly<UserSettings>): Record
     return out;
   };
   const out = merge(raw, structuredClone(s) as unknown as Record<string, unknown>, '');
+  // the AI side bar's fields from before its list of backends: read into it, not written any more
+  if (isObj(out.ai)) for (const k of OLD_AI_FIELDS) delete out.ai[k];
   // "off", soft wrap's name before 0.7.2, stays as written while the mode is still soft
   const held = isObj(raw) && isObj(raw.editor) && isObj(raw.editor.wrap) ? raw.editor.wrap.mode : undefined;
   if (held === 'off' && s.editor.wrap.mode === 'soft') ((out.editor as Record<string, unknown>).wrap as Record<string, unknown>).mode = 'off';
@@ -423,6 +572,8 @@ export class UserSettingsStore {
   readonly file: string;
   #settings: UserSettings;
   #writing: Promise<void> = Promise.resolve();
+  /** Writes begun and not yet ended. */
+  #writes = 0;
   /** What this store last wrote, so that its own writes are not taken for edits by hand. */
   #written = '';
   /** The file as last read or written: what the store keeps of it that it does not know. */
@@ -478,12 +629,25 @@ export class UserSettingsStore {
     const snapshot = JSON.stringify(whole, null, 2) + '\n';
     this.#written = snapshot;
     this.#raw = whole;
-    this.#writing = this.#writing.then(async () => {
+    this.#writing = this.writesEnded().then(async () => {
       await mkdir(path.dirname(this.file), { recursive: true });
       await atomicWrite(this.file, new TextEncoder().encode(snapshot));
     });
+    this.#writes++;
+    const over = (): void => void this.#writes--;
+    void this.#writing.then(over, over);
     this.#notify();
     return this.#writing;
+  }
+
+  /** Whether a write of the file is under way. */
+  isWriting(): boolean {
+    return this.#writes > 0;
+  }
+
+  /** Resolves when the last write has ended, well or not. */
+  writesEnded(): Promise<void> {
+    return this.#writing.catch(() => undefined);
   }
 
   /**
@@ -493,7 +657,7 @@ export class UserSettingsStore {
    * that cannot be read at all.
    */
   async complete(): Promise<boolean> {
-    await this.#writing;
+    await this.writesEnded();
     let raw: unknown;
     try {
       raw = JSON.parse(await readFile(this.file, 'utf8'));
@@ -503,7 +667,7 @@ export class UserSettingsStore {
     if (!isObj(raw) || sanitizeUserSettings(raw).problems.length > 0) return false;
     const now = this.#settings as unknown as Record<string, unknown>;
     const lacks = (have: Record<string, unknown>, want: Record<string, unknown>, deep: boolean): boolean =>
-      Object.keys(want).some((k) => !(k in have) || (deep && (k === 'editor' || k === 'ui') && isObj(have[k]) && isObj(want[k]) && lacks(have[k], want[k] as Record<string, unknown>, false)));
+      Object.keys(want).some((k) => !(k in have) || (deep && (k === 'editor' || k === 'ui' || k === 'ai') && isObj(have[k]) && isObj(want[k]) && lacks(have[k], want[k] as Record<string, unknown>, false)));
     if (!lacks(raw, now, true)) return false;
     await this.update(() => undefined);
     return true;
@@ -549,14 +713,17 @@ export class UserSettingsStore {
 
   /** Read the file again; true if the settings changed. */
   async reload(): Promise<boolean> {
-    await this.#writing.catch(() => undefined);
+    const writing = this.#writing;
+    await writing.catch(() => undefined);
     let text: string;
     try {
       text = await readFile(this.file, 'utf8');
     } catch {
       return false;
     }
-    if (text === this.#written) return false;
+    // changed again meanwhile: what was read is older than what the store holds, and the write that
+    // is under way is followed by the watcher's next call
+    if (this.#writing !== writing || text === this.#written) return false;
     let raw: unknown;
     try {
       raw = JSON.parse(text);

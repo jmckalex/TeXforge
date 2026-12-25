@@ -277,6 +277,32 @@ outside the project. And in both the outside files that were read are part
 of the world: their reads are journalled, and the session watches them and
 treats a change as an edit.
 
+**A document in a subfolder** (as built, 2026-12-23; core
+`session/paper-folder.ts`, `PaperSession`, which every host of sessions
+uses: the core process, the MCP server, `tf watch`). When the main file of
+`open` lies in a subfolder of `root`, the session is made for that
+subfolder: its project is the main file's folder and its main file the name
+in it, so that TeX, BibTeX, biber and makeindex find every name the document
+gives relative to itself, as they do when run there (latexmk -cd,
+Overleaf). The client keeps the folder it opened: each message's file names
+are translated on the way in and on the way out (a table per message type,
+which does not compile until a new field is in it). A picture's or a
+table's session derived from it (`PaperSession.derive`) has its window's
+messages translated the same way. To the session the rest
+of the opened folder is outside the project (`shared/refs.bib` is
+`../../shared/refs.bib`); it may always read it, and follows its changes. A
+`files` change to such a file becomes a `disk` message: it is read as
+saved, and an `inverse` reply for it has `version: -1`. The opened folder is
+also the second place searched (`TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`,
+`INDEXSTYLE`, and the tools' own lookups), so a document that names its
+files from there (`\input{papers/one/part}`) still finds them. While the
+paper has a picture of the same name with an ending graphicx tries later
+(`fig.png` beside the paper, `fig.pdf` there), the one there is not found, not
+even when the document names it with its ending or by a climbing path. What
+another run left under a job's name at the top of the opened folder is not read,
+and the bibliography's files (`resource` -6) keep the names the job gives
+them. A main file at the top of `root` passes through unchanged.
+
 **Destinations.** After a run in which they changed, the session sends the
 document's named destinations, the targets of internal links:
 

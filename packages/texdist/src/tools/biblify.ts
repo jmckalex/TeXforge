@@ -542,6 +542,15 @@ export function biblifyFiles(world: ToolWorld, kpse: Kpse, mode: BiblifyMode): W
         if (first) absent(first);
         return null;
       }
+      // A plain name: the project's own, then the other folders searched (ToolWorld.also), then
+      // kpathsea's path, which has the project (.) and the trees.
+      for (const dir of world.also ? ['', ...world.also] : []) {
+        for (const n of candidateNames(name, format)) {
+          const at = dir === '' ? n : `${dir}/${n}`;
+          const p = worldPathOf(world, at);
+          if (p && world.kind(p) === 'file') return at;
+        }
+      }
       const found = kpse.findOne(name, format);
       if (!found) return null;
       // A project file by its name in the project, as kpathsea's `.` gives it; a tree's by engine path.

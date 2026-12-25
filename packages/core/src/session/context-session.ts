@@ -54,6 +54,8 @@ export interface ContextSessionOptions {
   extraArgs?: string[];
   /** Typeset live when the engine can (context-live.ts `contextLiveEngine`). Default true. */
   live?: boolean;
+  /** A paper's opened folder (session/paper-folder.ts; `OutsideAccess.also`). */
+  also?: readonly string[];
 }
 
 interface HeldPage {
@@ -179,6 +181,7 @@ export class ContextSession {
 
   #start(m: OpenProject, tree: TexTree, dist: Distribution, env: Record<string, string>, dir: string): void {
     const outside = nodePath.isAbsolute(m.root) && fs.existsSync(m.root) ? new OutsideAccess(m.root, m.settings.outside ?? [], new NodeDisk('/'), undefined, tree.fontCaches ?? []) : null;
+    if (outside && this.options.also) outside.also = this.options.also;
     const projectOf = this.options.project ?? dist.project;
     // As EngineHost has it: with the folder's host path, the VFS reads it itself and confines it
     // as BuildSettings.outside says (OutsideAccess.project); else the distribution's ConfinedDisk.

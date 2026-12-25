@@ -29,7 +29,7 @@ import type { generation } from '@texforge/core';
 import { fingerprintOf } from '../hash.ts';
 import type { Kpse } from '../kpse.ts';
 import { formatById } from '../kpse.ts';
-import { bcfSources, projectRelative, renameBcfSources, text, toolPath } from './aux.ts';
+import { bcfSources, projectRelative, renameBcfSources, searchedPath, text, toolPath } from './aux.ts';
 import { BiblifyFailure, departureDiagnostics } from './biblify.ts';
 import type { Biblify } from './biblify.ts';
 import { formatMessage, parseBiberLog } from './logs.ts';
@@ -96,7 +96,7 @@ export function biberFingerprint(ctx: ToolContext, options: Pick<BiberToolOption
       parts.push(`remote:${s.name}`);
       continue;
     }
-    const p = projectRelative(s.name) ?? toolPath(s.name);
+    const p = searchedPath(ctx, s.name);
     parts.push(`src:${s.name}`, p ? ctx.read(p) : null);
   }
   return fingerprintOf(...parts);
@@ -220,7 +220,7 @@ export function biberTool(options: BiberToolOptions): Tool {
         if (s.type !== 'file' || isRemote(s.name, s.location)) return null;
         const p = projectRelative(s.name);
         if (p) {
-          const inProject = ctx.read(p);
+          const inProject = ctx.read(searchedPath(ctx, s.name) ?? p);
           if (inProject) {
             files.set(p.slice(3), inProject);
             return null;

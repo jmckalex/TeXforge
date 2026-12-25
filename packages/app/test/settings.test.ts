@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { effectiveBuild, parseProjectToml } from '../src/main/project-settings.ts';
-import { applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, UserSettingsStore } from '../src/main/settings.ts';
+import { appearanceOf, applyRendererPatch, defaultUserSettings, rendererView, sanitizeUserSettings, setColorThemeKinds, UserSettingsStore } from '../src/main/settings.ts';
 
 let dir: string;
 beforeEach(async () => {
@@ -131,8 +131,9 @@ describe('user settings', () => {
     // `keys`: the user's key bindings (docs/11 §5a), which the Keyboard Shortcuts page edits;
     // `snippets`: what the window's snippets do (docs/18 §3.1); `notes`: what the Notes panel lists;
     // `bib`: the checks of .bib files, writing in them, the patterns of new citation keys (docs/09 §7);
-    // `lint`: ChkTeX on, and the warnings changed (docs/09 §7 "Lint")
-    expect(Object.keys(rendererView(s)).sort()).toEqual(['bib', 'editor', 'keys', 'lint', 'notes', 'snippets', 'ui']);
+    // `lint`: ChkTeX on, and the warnings changed (docs/09 §7 "Lint");
+    // `ai`: the AI side bar's model, without the server's address and the program (docs/27)
+    expect(Object.keys(rendererView(s)).sort()).toEqual(['ai', 'bib', 'editor', 'keys', 'lint', 'notes', 'snippets', 'ui']);
   });
 
   it('take the lint on or off, and its warnings as ChkTeX’s numbers with - or +', () => {
@@ -287,6 +288,228 @@ describe('Tab re-indents', () => {
     const patched = defaultUserSettings();
     expect(applyRendererPatch(patched, { editor: { tabReindents: false } })).toEqual([]);
     expect(rendererView(patched).editor.tabReindents).toBe(false);
+  });
+});
+
+describe('the colour theme (ui.colorTheme)', () => {
+  // main/themes/apply.ts says which themes are installed, and their kinds
+  afterEach(() => setColorThemeKinds(() => null));
+
+  it('is empty by default, an ID of 200 characters at most, and listed in the file', async () => {
+    expect(defaultUserSettings().ui.colorTheme).toBe('');
+    for (const id of ['', 'dracula-theme.theme-dracula/dracula-theme-soft', 'file/my_theme.2', 'x'.repeat(200)]) {
+      const r = sanitizeUserSettings({ ui: { colorTheme: id } });
+      expect(r.problems, id).toEqual([]);
+      expect(r.settings.ui.colorTheme).toBe(id);
+    }
+    for (const bad of ['Dracula', 'a b', 'a;b', 'a"b', 'a\\b', 'x'.repeat(201), 7, null]) {
+      const r = sanitizeUserSettings({ ui: { colorTheme: bad } });
+      expect(r.problems, String(bad)).toEqual(['ui.colorTheme']);
+      expect(r.settings.ui.colorTheme).toBe('');
+    }
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).ui.colorTheme).toBe('');
+  });
+
+  it('keeps an ID that is not installed, and TeXforge on ui.theme', async () => {
+    await writeFile(path.join(dir, 'settings.json'), JSON.stringify({ version: 1, ui: { theme: 'light', colorTheme: 'file/gone' } }));
+    const s = await UserSettingsStore.load(dir);
+    setColorThemeKinds((id) => (id === 'file/here' ? 'dark' : null));
+    expect(appearanceOf(s.get())).toBe('light');
+    expect(rendererView(s.get()).ui.theme).toBe('light');
+    await s.update((x) => (x.editor.fontSize = 14));
+    expect(JSON.parse(await readFile(s.file, 'utf8')).ui.colorTheme).toBe('file/gone');
+  });
+
+  it('gives the windows the theme’s light or dark, and not its ID; without a theme, ui.theme', () => {
+    const s = defaultUserSettings();
+    setColorThemeKinds((id) => (id === 'file/night' ? 'dark' : id === 'file/day' ? 'light' : null));
+    for (const theme of ['system', 'light', 'dark'] as const) {
+      s.ui.theme = theme;
+      s.ui.colorTheme = '';
+      expect(appearanceOf(s)).toBe(theme);
+      expect(rendererView(s).ui.theme).toBe(theme);
+      s.ui.colorTheme = 'file/night';
+      expect(appearanceOf(s)).toBe('dark');
+      expect(rendererView(s).ui.theme).toBe('dark');
+      s.ui.colorTheme = 'file/day';
+      expect(rendererView(s).ui.theme).toBe('light');
+    }
+    expect('colorTheme' in rendererView(s).ui).toBe(false);
+    expect(s.ui.theme, 'the setting itself is not changed').toBe('dark');
+  });
+
+  it('lets a window change neither the colour theme nor, while one is in use, ui.theme', () => {
+    const s = defaultUserSettings();
+    setColorThemeKinds((id) => (id === 'file/night' ? 'dark' : null));
+    s.ui.colorTheme = 'file/night';
+    // a window saves the `ui` it was given, the theme's kind as ui.theme (renderer/shell.ts)
+    expect(applyRendererPatch(s, { ui: { ...rendererView(s).ui, split: 0.3 } })).toEqual([]);
+    expect(s.ui).toMatchObject({ theme: 'system', colorTheme: 'file/night', split: 0.3 });
+    applyRendererPatch(s, { ui: { colorTheme: 'file/other' } } as never);
+    expect(s.ui.colorTheme).toBe('file/night');
+    s.ui.colorTheme = '';
+    applyRendererPatch(s, { ui: { theme: 'dark' } });
+    expect(s.ui.theme).toBe('dark');
+  });
+});
+
+describe('writes under way (a quit waits for them, main.ts)', () => {
+  it('are under way from update() until the last write has ended', async () => {
+    const s = await UserSettingsStore.load(dir);
+    expect(s.isWriting()).toBe(false);
+    const first = s.update((x) => void (x.editor.fontSize = 15));
+    expect(s.isWriting()).toBe(true);
+    const second = s.update((x) => void (x.editor.fontSize = 16));
+    await first;
+    expect(s.isWriting()).toBe(true);
+    await s.writesEnded();
+    expect(s.isWriting()).toBe(false);
+    expect(JSON.parse(await readFile(s.file, 'utf8')).editor.fontSize).toBe(16);
+    await second;
+  });
+
+  it('are over when a write fails, too', async () => {
+    const s = await UserSettingsStore.load(path.join(dir, 'sub'));
+    await writeFile(path.join(dir, 'sub'), ''); // a file where the folder should be
+    const failed = s.update((x) => void (x.editor.fontSize = 15));
+    expect(s.isWriting()).toBe(true);
+    await s.writesEnded(); // never rejects
+    expect(s.isWriting()).toBe(false);
+    await expect(failed).rejects.toThrow();
+  });
+
+  it('go on after one that failed, and only the failed one rejects', async () => {
+    const sub = path.join(dir, 'sub');
+    const s = await UserSettingsStore.load(sub);
+    await writeFile(sub, ''); // a file where the folder should be
+    await expect(s.update((x) => void (x.editor.fontSize = 15))).rejects.toThrow();
+    await expect(s.complete()).resolves.toBe(false); // nothing to read, and no old failure in the way
+    await rm(sub);
+    await expect(s.update((x) => void (x.editor.keymap = 'vim'))).resolves.toBeUndefined();
+    expect((await UserSettingsStore.load(sub)).get().editor).toMatchObject({ fontSize: 15, keymap: 'vim' });
+  });
+});
+
+describe('the AI side bar’s settings (ai, ui.aiBar, ui.aiBarWidth)', () => {
+  const entry = (id: string, kind: string, more: object = {}) => ({ id, kind, on: true, name: '', address: '', omlx: false, path: '', ...more });
+  const CLAUDE_CODE = entry('claude-code', 'claude-code');
+  const SERVER = entry('openai', 'openai', { address: 'http://127.0.0.1:1234/v1' });
+  const NONE = { backends: [CLAUDE_CODE, entry('omlx', 'openai', { on: false, omlx: true })], backend: '', models: {}, efforts: {}, favorites: [], tools: 'own', apa7Switch: true };
+  /** Settings with a list of Claude Code and a server. */
+  const listed = (ai: object = {}) => sanitizeUserSettings({ ai: { backends: [CLAUDE_CODE, SERVER], ...ai } });
+
+  it('are off and empty by default, and listed in the file', async () => {
+    expect(defaultUserSettings().ai).toEqual(NONE);
+    expect(defaultUserSettings().ui).toMatchObject({ aiBar: false, aiBarWidth: 340 });
+    const s = await UserSettingsStore.load(dir);
+    await s.update(() => undefined);
+    const written = JSON.parse(await readFile(s.file, 'utf8'));
+    expect(written.ai).toEqual(NONE);
+    expect(written.ui).toMatchObject({ aiBar: false, aiBarWidth: 340 });
+  });
+
+  it('keep the side bar’s width within its bounds, whole pixels', () => {
+    for (const [given, kept] of [[240, 240], [700, 700], [412.6, 413]]) expect(sanitizeUserSettings({ ui: { aiBarWidth: given } }).settings.ui.aiBarWidth).toBe(kept);
+    for (const bad of [239, 701, '300', Number.NaN]) {
+      const { settings, problems } = sanitizeUserSettings({ ui: { aiBarWidth: bad } });
+      expect(settings.ui.aiBarWidth, String(bad)).toBe(340);
+      expect(problems, String(bad)).toEqual(['ui.aiBarWidth']);
+    }
+    expect(sanitizeUserSettings({ ui: { aiBar: 'yes' } }).problems).toEqual(['ui.aiBar']);
+  });
+
+  it('take who answers, and models of 200 printable characters at most and efforts for its entries', () => {
+    const ok = listed({ backend: 'claude-code', models: { openai: ' Qwen3-Coder-30B ', 'claude-code': 'claude-opus-4-1' } });
+    expect(ok.problems).toEqual([]);
+    expect(ok.settings.ai).toEqual({ ...NONE, backends: [CLAUDE_CODE, SERVER], backend: 'claude-code', models: { openai: 'Qwen3-Coder-30B', 'claude-code': 'claude-opus-4-1' } });
+    const long = 'm'.repeat(200);
+    expect(listed({ models: { openai: long, 'claude-code': long } }).settings.ai.models).toEqual({ openai: long, 'claude-code': long });
+    for (const bad of ['m'.repeat(201), 'a\nb', 'a\u0000b', 'a\u2028b', 'a\u202eb', 7, null]) {
+      expect(listed({ models: { openai: bad, 'claude-code': bad } }).problems, JSON.stringify(bad)).toEqual(['ai.models']);
+    }
+    // Claude Code would read it as an option of its own
+    expect(listed({ models: { 'claude-code': ' --dangerously-skip-permissions' } }).problems).toEqual(['ai.models']);
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) expect(listed({ efforts: { 'claude-code': level } })).toMatchObject({ settings: { ai: { efforts: { 'claude-code': level } } }, problems: [] });
+    expect(listed({ efforts: { 'claude-code': '' } })).toMatchObject({ settings: { ai: { efforts: {} } }, problems: [] });
+    for (const bad of ['ultra', 'High', ' low', '--model', 7, null]) expect(listed({ efforts: { 'claude-code': bad } }), String(bad)).toMatchObject({ settings: { ai: { efforts: {} } }, problems: ['ai.efforts'] });
+    expect(listed({ backend: 'codex', tools: 'theirs', apa7Switch: 1 }).problems).toEqual(['ai.backend', 'ai.tools', 'ai.apa7Switch']);
+    // as a file from before the list has them
+    expect(sanitizeUserSettings({ ai: { backend: 'codex', omlx: 1 } }).problems).toEqual(['ai.omlx', 'ai.backend']);
+    expect(sanitizeUserSettings({ ai: 'openai' }).problems).toEqual(['ai']);
+  });
+
+  it('keep an address as checkAddress() gives it, and refuse what it refuses', () => {
+    const at = (address: unknown) => sanitizeUserSettings({ ai: { backends: [{ ...SERVER, address }] } });
+    expect(at(' http://LocalHost:1234 ').settings.ai.backends[0]!.address).toBe('http://localhost:1234/v1');
+    expect(at('http://127.0.0.1:8002/v1/chat/completions').settings.ai.backends[0]!.address).toBe('http://127.0.0.1:8002/v1');
+    expect(at('  ')).toMatchObject({ settings: { ai: { backends: [{ address: '' }] } }, problems: [] });
+    const longest = `https://example.com/${'a'.repeat(480)}`;
+    expect(at(longest).settings.ai.backends[0]!.address).toBe(longest);
+    for (const bad of ['example.com', 'http://example.com/v1', 'https://me:secret@example.com/v1', 'https://example.com/v1?key=x', `${longest}a`, 7]) {
+      const { settings, problems } = at(bad);
+      expect(settings.ai.backends, String(bad)).toEqual([]);
+      expect(problems, String(bad)).toEqual(['ai.backends[0]']);
+    }
+    // as a file from before the list has it
+    expect(sanitizeUserSettings({ ai: { address: 'example.com' } }).problems).toEqual(['ai.address']);
+  });
+
+  it('take the program’s path only as a full one', () => {
+    const at = (path: unknown) => sanitizeUserSettings({ ai: { backends: [{ ...CLAUDE_CODE, path }] } });
+    expect(at(' /opt/homebrew/bin/claude ').settings.ai.backends[0]!.path).toBe('/opt/homebrew/bin/claude');
+    expect(at(`/${'a'.repeat(1023)}`).problems).toEqual([]);
+    for (const bad of ['claude', './claude', '~/bin/claude', '/usr/bin/claude\nrm', `/${'a'.repeat(1024)}`, 7, null]) {
+      const { settings, problems } = at(bad);
+      expect(settings.ai.backends[0]!.path, String(bad)).toBe('');
+      expect(problems, String(bad)).toEqual(['ai.backends[0].path']);
+    }
+  });
+
+  it('let a project window open the bar and choose who answers, the model and the effort, and nothing else of ai', () => {
+    const s = listed().settings;
+    const patch = {
+      ui: { aiBar: true, aiBarWidth: 500 },
+      ai: { backend: 'claude-code', models: { openai: 'x', 'claude-code': 'opus' }, efforts: { 'claude-code': 'high' }, backends: [], tools: 'mcp', apa7Switch: false, omlx: true, address: 'https://elsewhere.example/v1', claudePath: '/tmp/other' },
+    };
+    expect(applyRendererPatch(s, patch as never)).toEqual([]);
+    expect(s.ui).toMatchObject({ aiBar: true, aiBarWidth: 500 });
+    expect(s.ai).toEqual({ ...NONE, backends: [CLAUDE_CODE, SERVER], backend: 'claude-code', models: { openai: 'x', 'claude-code': 'opus' }, efforts: { 'claude-code': 'high' } });
+    // what a window is given and saves back changes nothing that is main's
+    const mine = sanitizeUserSettings({ ai: { omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' } }).settings;
+    const before = structuredClone(mine.ai);
+    applyRendererPatch(mine, { ai: rendererView(mine).ai } as never);
+    expect(mine.ai).toEqual(before);
+    expect(applyRendererPatch(s, { ai: { backend: 'other', models: { openai: 'a\nb' }, efforts: { 'claude-code': 'ultra' } } } as never)).toEqual(['ai.backend', 'ai.models', 'ai.efforts']);
+  });
+
+  it('tell the windows where each server’s text goes, and nothing of its address, its key or the program', () => {
+    const view = (ai: object) => rendererView(sanitizeUserSettings({ ai }).settings).ai;
+    // Claude Code's rows under their plain names: the program has told nothing here
+    const models = [{ id: '', label: 'Claude Code’s choice' }, { id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }];
+    expect(view({})).toEqual({ backend: '', backends: [{ id: 'claude-code', kind: 'claude-code', name: 'Claude Code', where: 'Anthropic, through Claude Code', models }], models: {}, efforts: {}, favorites: [], apa7Switch: true });
+    expect(view({ claudeModel: 'claude-opus-4-1' }).backends[0]!.models[2]).toEqual({ id: 'claude-opus-4-1', label: 'Opus 4.1' });
+    const where = (address: string): string => view({ backends: [{ ...SERVER, address }] }).backends[0]!.where;
+    expect(where('http://127.0.0.1:8002/v1')).toBe('On this Mac');
+    expect(where('http://localhost:1234')).toBe('On this Mac');
+    expect(where('https://api.example.com/v1')).toBe('api.example.com');
+    expect(where('http://studio.tail1234.ts.net:8002')).toBe('studio.tail1234.ts.net');
+    // oMLX is on this Mac, whatever was typed before it was turned on; its own file is not read for this
+    expect(view({ omlx: true, address: 'https://api.example.com/v1' }).backends[1]).toMatchObject({ name: 'oMLX', where: 'On this Mac' });
+    const s = sanitizeUserSettings({ ai: { omlx: true, address: 'http://127.0.0.1:8002/v1', claudePath: '/usr/local/bin/claude' } }).settings;
+    expect(JSON.stringify(rendererView(s))).not.toMatch(/8002|usr\/local/);
+  });
+
+  it('complete a file that lacks one of them, and keep what ai does not know', async () => {
+    const file = path.join(dir, 'settings.json');
+    const old = defaultUserSettings() as unknown as { ai: Record<string, unknown> };
+    delete old.ai.tools;
+    old.ai.temperature = 0.2;
+    await writeFile(file, JSON.stringify(old, null, 2) + '\n');
+    const s = await UserSettingsStore.load(dir);
+    expect(await s.complete()).toBe(true);
+    expect(JSON.parse(await readFile(file, 'utf8')).ai).toEqual({ ...NONE, temperature: 0.2 });
   });
 });
 

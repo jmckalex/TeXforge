@@ -23,17 +23,21 @@ import { scanBib } from '@texforge/editor/bibfile';
 import { keySites, TEX_SOURCE, type KeySite } from '@texforge/editor/key-sites';
 
 import { texFacts } from '../shared/standalone.ts';
+import { isHidden } from '../main/ai/own-names.ts';
+import { BibService, type BibContext } from '../main/assist/bib-service.ts';
 import { ChktexService, projectRc } from '../main/assist/chktex-service.ts';
 import { warningOptions } from '../main/assist/chktex-run.ts';
+import { isWithin, toFileId } from '../main/paths.ts';
 import { LIVE_MAX_EDITS, LIVE_MAX_TEXT } from '../shared/assistant-api.ts';
 import { askToOpen, readTabs } from './app-link.ts';
 import { DocSession, type Outcome } from './doc-session.ts';
 import { LiveError, livePagePdf, type LiveLink } from './live.ts';
+import { ownReading } from './own-reading.ts';
 import { crop, encodePng, inkBox } from './png.ts';
 import { drawPdfPage, pdfText, type Region } from './render.ts';
 import { toolError, type Content, type ToolContext, type ToolDef, type ToolResult } from './server.ts';
 import type { Schema } from './schema.ts';
-import { READ_LIMIT, type Workspace } from './workspace.ts';
+import { grantedOutside, READ_LIMIT, type Workspace } from './workspace.ts';
 
 /** The most characters of text in one answer. */
 export const MAX_TEXT = 60_000;
@@ -58,6 +62,8 @@ export interface ToolsOptions {
   docTree?: string | null;
   /** The link to the open window (stage B); null or absent: the files on disk only. */
   live?: LiveLink | null;
+  /** The AI side bar's own reading rules hold (docs/27 §3): render_snippet reads no more than the model may. */
+  own?: boolean;
 }
 
 // ------------------------------------------------------------------ helpers
@@ -132,6 +138,8 @@ interface DocView {
   diagnostics: Diagnostic[];
   structure: Structure | null;
   detail?: string;
+  /** The window's: open files with unsaved changes that it typeset as they are saved. */
+  asSaved?: string[];
   failed: boolean;
   pagePdf(index: number): Promise<{ pdf: Uint8Array; pageInFile: number; label: string }>;
   forward(file: FileId, line: number): Promise<Array<{ page: number; rect: [number, number, number, number] }>>;
@@ -210,6 +218,7 @@ async function ready(ws: Workspace, o: ToolsOptions, args: Record<string, unknow
         diagnostics: diags,
         structure: (d.structure as Structure | null) ?? null,
         ...(typeof d.detail === 'string' ? { detail: d.detail } : {}),
+        ...(Array.isArray(d.as_saved) ? { asSaved: d.as_saved.filter((f): f is string => typeof f === 'string') } : {}),
         failed: d.phase === 'failed',
         pagePdf: async (index) => livePagePdf(await link.request({ op: 'page', index }, ctx.signal)),
         forward: async (file, line) => {
@@ -269,7 +278,17 @@ async function stageA(ws: Workspace, args: Record<string, unknown>, ctx: ToolCon
 }
 
 /** Which typesetting answered, for the model. */
-const typesetBy = (v: DocView): string => (v.live ? 'TeXforge’s window: the open buffers, unsaved changes included' : 'the MCP server: the files as they are on disk');
+function typesetBy(v: DocView): string {
+  if (!v.live) return 'the MCP server: the files as they are on disk';
+  const words = 'TeXforge’s window: the open buffers, unsaved changes included';
+  const saved = v.asSaved ?? [];
+  if (saved.length === 0) return words;
+  // a paper in a subfolder: a file outside its folder is read as it is saved (core session/paper-folder.ts)
+  const names = saved.length < 3 ? saved.join(' and ') : `${saved.slice(0, -1).join(', ')}, and ${saved.at(-1)}`;
+  return saved.length === 1
+    ? `${words}, but ${names} as it is saved: it lies outside the document’s folder, so its unsaved changes are typeset once the user saves it`
+    : `${words}, but ${names} as they are saved: they lie outside the document’s folder, so their unsaved changes are typeset once the user saves them`;
+}
 
 /** Why the window cannot be used, and how it could be. */
 function notLive(o: ToolsOptions): ToolResult {
@@ -288,7 +307,7 @@ async function viaWindow(f: () => Promise<ToolResult>): Promise<ToolResult> {
 }
 
 /** Numbered lines of a text, from_line/to_line as read_file takes them, capped. */
-function numbered(name: string, source: string, args: Record<string, unknown>, head = ''): ToolResult {
+export function numbered(name: string, source: string, args: Record<string, unknown>, head = ''): ToolResult {
   const lines = source.split(/\r\n|\n|\r/);
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
   const from = (args.from_line as number | undefined) ?? 1;
@@ -690,7 +709,7 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
         const sources = await sourcesOf(ws, r);
         const sites = await keyPlaces(ws, r, 'cite', sources);
         const printed = new Map((r.structure?.citations ?? []).map((c) => [c.key, c.label]));
-        const entries = await bibEntries(ws, sources);
+        const entries = await bibEntries(ws, r.main, sources);
         const keys = [...new Set([...printed.keys(), ...[...sites].filter(([, s]) => s.references.length > 0).map(([k]) => k)])].filter((k) => k !== '*');
         const want = args.key as string | undefined;
         const max = (args.max_items as number | undefined) ?? 300;
@@ -727,7 +746,8 @@ export function makeTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
       },
       annotations: READ_ONLY,
       async run(args, ctx) {
-        return renderSnippet(ws, o, args, ctx);
+        // one at a time: the snippet's session holds one text, and each answer is to be about its own
+        return (await ws.inTurn(ctx.signal, () => renderSnippet(ws, o, args, ctx))) ?? ok(json({ status: 'cancelled', meaning: statusWords('cancelled') }));
       },
     },
     {
@@ -931,7 +951,7 @@ function windowTools(ws: Workspace, o: ToolsOptions): ToolDef[] {
             items: {
               type: 'object',
               properties: {
-                old: { type: 'string', minLength: 1, maxLength: LIVE_MAX_TEXT, description: 'The exact text replaced (as read_buffer gave it, without line numbers).' },
+                old: { type: 'string', maxLength: LIVE_MAX_TEXT, description: 'The exact text replaced (as read_buffer gave it, without line numbers); empty only for a file that has no text yet.' },
                 new: { type: 'string', maxLength: LIVE_MAX_TEXT, description: 'The text put in its place.' },
                 line: { type: 'integer', minimum: 1, maximum: 10_000_000, description: 'The line old begins on, at the version given (needed when old occurs more than once).' },
               },
@@ -1016,8 +1036,8 @@ function picture(pdf: Uint8Array, pageInFile: number, scale: number, region?: Re
 /** A file of the TeX trees by name, through the main document's session (its distribution). */
 async function texFile(ws: Workspace, name: string, ctx: ToolContext): Promise<{ path: string; bytes: Uint8Array } | null> {
   const { doc } = await ws.document();
-  for (let i = 0; i < 600 && !doc.session.distribution && !ctx.signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
-  const set = doc.session.distribution?.treeSet;
+  for (let i = 0; i < 600 && !doc.session.session?.distribution && !ctx.signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
+  const set = doc.session.session?.distribution?.treeSet;
   if (!set) throw new Error('the TeX installation is not open yet; try again in a moment');
   return set.findInBaseTrees(name, (d) => d.startsWith('tex/latex') || d.startsWith('tex/generic'));
 }
@@ -1059,8 +1079,11 @@ async function keyPlaces(ws: Workspace, view: DocView, kind: KeySite['kind'], gi
   return out;
 }
 
+/** Finds a .bib by the name a document gives it, as the window does (main/assist/bib-service.ts); nothing is parsed or watched. */
+const bibliographies = new BibService({ workerFile: null, notify: () => undefined });
+
 /** The bibliography entries of the .bib files the sources name (\bibliography, \addbibresource), inside the project or as the project may read outside it. */
-async function bibEntries(ws: Workspace, sources: Array<{ file: FileId; text: string }>): Promise<Map<string, { file: string; line: number; text: string }>> {
+async function bibEntries(ws: Workspace, main: FileId, sources: Array<{ file: FileId; text: string }>): Promise<Map<string, { file: string; line: number; text: string }>> {
   const names = new Set<string>();
   for (const { text: t } of sources) {
     const plain = t.replace(/(^|[^\\])%.*$/gm, '$1');
@@ -1069,35 +1092,23 @@ async function bibEntries(ws: Workspace, sources: Array<{ file: FileId; text: st
         const n = raw.trim();
         if (!n) continue;
         const withExt = /\.bib$/i.test(n) ? n : `${n}.bib`;
-        // BibTeX and biber look in the folder the document is typeset in: the project's
         names.add(withExt);
       }
     }
   }
-  const allowed = ws.allowed();
+  const allowed = ws.allowed().outside;
+  // BibTeX and biber look in the folder the document is typeset in, its own, and then in the
+  // project's (a paper in a subfolder, core session/paper-folder.ts)
+  const context: BibContext = { root: ws.root, main, outside: allowed, covers: (p) => allowed !== 'any' && allowed.some((g) => isWithin(g, p)) };
   const out = new Map<string, { file: string; line: number; text: string }>();
   for (const n of [...names].slice(0, 50)) {
-    let abs: string;
-    let shown: string;
-    if (path.isAbsolute(n)) {
-      const ok = allowed.outside === 'any' || allowed.outside.some((p) => n === p || n.startsWith(p.endsWith('/') ? p : `${p}/`));
-      if (!ok) continue;
-      abs = n;
-      shown = n;
-    } else {
-      try {
-        const r = await ws.resolve(n);
-        abs = r.abs;
-        shown = r.id;
-      } catch {
-        continue;
-      }
-    }
+    const found = await bibliographies.resolve(context, n);
+    if ('status' in found || found.size > READ_LIMIT) continue;
+    // named from the project folder; outside it, as the document names it
+    const shown = isWithin(ws.root, found.lexical) ? toFileId(ws.root, found.lexical) : path.isAbsolute(n) ? n : path.relative(ws.root, found.lexical).split(path.sep).join('/');
     let t: string;
     try {
-      const st = await fs.promises.stat(abs);
-      if (!st.isFile() || st.size > READ_LIMIT) continue;
-      t = await fs.promises.readFile(abs, 'utf8');
+      t = await fs.promises.readFile(found.path, 'utf8');
     } catch {
       continue;
     }
@@ -1122,12 +1133,26 @@ function snippetName(dir: string, exists: (f: string) => boolean): FileId {
 let snippetVersion = 0;
 
 async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
-  const { main, engine, info } = await ws.document(args.document as string | undefined);
+  const link = await liveLink(o);
+  // With none named, the window's document, as for the other tools: in a folder of several papers
+  // the project's main document may be another one
+  let named = args.document as string | undefined;
+  if (named === undefined && link) {
+    try {
+      const shown = ((await link.request({ op: 'doc', wait: false }, ctx.signal)) as { document?: unknown }).document;
+      if (typeof shown === 'string' && /\.(tex|ltx|latex|dtx)$/i.test(shown)) named = shown;
+    } catch {
+      // the window says no: the project's main document
+    }
+  }
+  const { main, engine, info } = await ws.document(named);
   if (engine === 'context') return toolError('The document is ConTeXt: render_snippet needs a LaTeX preamble.');
+  // The side bar's own rules: the preamble is read and typeset too, so a hidden document's is not
+  // used, and the snippet's TeX reads what the rules give (own-reading.ts)
+  if (o.own && main.split('/').some(isHidden)) return toolError(`${main} is hidden or in a hidden folder, so a snippet cannot use its preamble; name another document.`);
   const { abs } = await ws.resolve(main);
   // the preamble as the window has it (unsaved changes included) when the main file is open there
   let source: string | null = null;
-  const link = await liveLink(o);
   if (link) {
     try {
       const b = (await link.request({ op: 'read', file: main }, ctx.signal)) as { text?: unknown };
@@ -1145,26 +1170,49 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
   const doc = `${head}${args.latex as string}\n\\end{document}\n`;
   const { build } = (await import('./workspace.ts')).serverBuild(info.build);
   // the snippet runs nothing on the computer and keeps everything in memory
-  const snippetBuild = { ...build, shellEscape: build.shellEscape === 'off' ? ('off' as const) : ('restricted' as const), nativePrograms: false, figures: 'memory' as const };
+  const snippetBuild = {
+    ...build,
+    shellEscape: build.shellEscape === 'off' ? ('off' as const) : ('restricted' as const),
+    nativePrograms: false,
+    figures: 'memory' as const,
+    // outside the project only what the user has allowed for it, whatever the setting says
+    ...(o.own ? { outside: grantedOutside(ws.options.userData, ws.root) } : {}),
+  };
   const dir = path.posix.dirname(main) === '.' ? '' : path.posix.dirname(main);
   const name = snippetName(dir, (f) => fs.existsSync(path.join(ws.root, ...f.split('/'))));
-  const key = JSON.stringify(['snippet', name, engine, snippetBuild]);
-  const session = await ws.extra(key, () => new DocSession({ root: ws.root, main: name, engine, build: snippetBuild, resources: ws.options.resources, cacheDir: ws.cacheDir, log: ws.options.log }));
+  // (“Files outside the project: only those you allow” also keeps a linked bibliography back)
+  const linkedBib = o.own === true && ws.allowed().outside === 'any';
+  const key = JSON.stringify(['snippet', main, name, engine, snippetBuild, o.own === true, linkedBib]);
+  const outsideAccess = o.own ? ownReading(ws.root, linkedBib) : undefined;
+  // the session of the snippet before, for the same document, engine, settings and rules; but not
+  // for another text once its runs have written files that this one would find and not write
+  const session = ws.extra(
+    key,
+    () => new DocSession({ root: ws.root, main: name, engine, build: snippetBuild, resources: ws.options.resources, cacheDir: ws.cacheDir, ...(outsideAccess ? { outsideAccess } : {}), log: ws.options.log }),
+    (s) => lastSnippet.get(s) === doc || !s.holdsWrittenFiles,
+  );
   const t0 = performance.now();
   const bytes = new TextEncoder().encode(doc);
-  const last = lastSnippet.get(session);
-  const changed = last !== doc;
+  const changed = lastSnippet.get(session) !== doc;
+  // the run that has this text, or what is now on disk, is of a later epoch than this
+  const since = session.epoch;
   if (changed) {
     lastSnippet.set(session, doc);
     session.session.receive({ type: 'files', changes: [{ file: name, version: ++snippetVersion, text: bytes }] });
   }
-  const disk = await ws.sync(session);
-  const outcome = await session.rest(changed || disk > 0, waitMs(args), ctx.signal);
-  const errors = session.diagnostics
+  // what it has read, as it is on disk now; nothing is awaited between this and the wait for the run
+  const anew = session.lookAgain() > 0 || changed;
+  const outcome = await session.rest(anew, waitMs(args), ctx.signal, since);
+  // a warm session still holds the pages and errors of the texts before, until a run tells of this one
+  const made = session.madeSince(anew ? since : -1);
+  const pages = made ?? 0;
+  const errors = (made === null ? [] : session.diagnostics)
     .filter((d) => d.severity === 'error' || (d.severity === 'warning' && d.file === name))
     .slice(0, 30)
     .map((d) => {
       const x = diagnosticOut(d);
+      // (said of every file that is not found: which files there are outside the project is not told)
+      if (o.own && d.severity === 'error' && d.kind === 'file') x.help = `${d.help ? `${capped(d.help, 1000)} ` : ''}A snippet does not read files outside the project folder that the user has not allowed.`;
       if (d.file === name) {
         delete x.file;
         if (d.line !== undefined) x.snippet_line = Math.max(1, d.line - offset);
@@ -1172,8 +1220,8 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
       }
       return x;
     });
-  const result: Record<string, unknown> = { status: outcome, meaning: statusWords(outcome), seconds: Math.round(performance.now() - t0) / 1000, pages: session.pageCount, errors };
-  if (session.pageCount === 0 || !session.pages.get(0)) return { content: [json({ ...result, note: 'Nothing was typeset.' })], isError: errors.length > 0 };
+  const result: Record<string, unknown> = { status: outcome, meaning: statusWords(outcome), seconds: Math.round(performance.now() - t0) / 1000, pages, errors };
+  if (pages === 0 || !session.pages.get(0)) return { content: [json({ ...result, note: 'Nothing was typeset.' })], isError: errors.length > 0 };
   const { pdf, pageInFile } = await session.pagePdf(0);
   const scale = ((args.dpi as number | undefined) ?? 150) / 72;
   const drawn = drawPdfPage(pdf, pageInFile, scale, MAX_PIXELS);
@@ -1188,7 +1236,7 @@ async function renderSnippet(ws: Workspace, o: ToolsOptions, args: Record<string
     img = crop(smaller.img, b, 4);
     png = encodePng(img);
   }
-  if (session.pageCount > 1) result.note = `The snippet ran over ${session.pageCount} pages; the first is shown.`;
+  if (pages > 1) result.note = `The snippet ran over ${pages} pages; the first is shown.`;
   result.pixels = [img.width, img.height];
   return { content: [{ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }, json(result)] };
 }

@@ -734,6 +734,7 @@ export class RegionSession<X, M extends { type: string } = { type: string }> imp
     const h = new EngineHost({
       project: w.project,
       ...(w.outside ? { outside: w.outside } : {}),
+      ...(w.outsideName ? { outsideName: w.outsideName } : {}),
       main: w.main,
       jobname: w.jobname,
       now: w.now,
@@ -1002,7 +1003,8 @@ export class RegionSession<X, M extends { type: string } = { type: string }> imp
     const versionOf = (f: string) => (f === l.file ? l.version : f === this.#mainFile && this.#main ? this.#main.version : h.vfs.project.versions.get(f));
     const byKind = this.#kind.placed?.(start, end, this.#copies.get(l.file)?.bytes, l, h.jobname) ?? ((x: Diagnostic) => x);
     return h.diagnostics.map((d): PlacedDiagnostic => {
-      const x: Diagnostic = d.clock < since ? diagnosticOf(d, versionOf) : byKind(diagnosticOf(d, versionOf));
+      const named = diagnosticOf(d, versionOf, undefined, h.options.outsideName);
+      const x: Diagnostic = d.clock < since ? named : byKind(named);
       if (d.clock < since) return { ...x, at: 'paper' };
       if (x.file === l.file && x.line !== undefined && x.line >= start && x.line <= end) {
         const { file: _f, version: _v, ...rest } = x;

@@ -9,7 +9,7 @@ import type { ScriptsApi } from './scripts-api.ts';
 import type { DocsOpened } from './docs-api.ts';
 import type { PictureApplyResult, PictureDataFile, PictureDataRead, PictureOpened, PictureOpenRequest, PictureWrap } from './picture-api.ts';
 import type { TableApplyResult, TableOpened, TableOpenRequest } from './table-api.ts';
-import type { AssistantAnswer, AssistantRequest, AssistantState } from './assistant-api.ts';
+import type { AssistantAnswer, AssistantRequest, AssistantState, SideBarAccess } from './assistant-api.ts';
 import type { TexFilesApi } from './tex-files-api.ts';
 import type { BuildSettings, DocumentEngine as EngineName, FileId } from '@texforge/protocol';
 import type { NewColour, PreambleStyleIntent } from '@texforge/tikz';
@@ -20,6 +20,10 @@ import type { AssistApi, SpellingApi } from './assist-api.ts';
 import type { BibToolsApi } from './bib-tools-api.ts';
 import type { RenameApi } from './rename-api.ts';
 import type { BibFetchApi } from './bib-fetch-api.ts';
+import type { AiApi, AiBackendId, AiBackendView, AiEvent, AiModel } from './ai-api.ts';
+import type { AiEffort } from './ai-effort.ts';
+import type { AiFavorite } from './ai-favorites.ts';
+import type { FrontPlace, PanelId, Place } from './panels.ts';
 
 // ---------------------------------------------------------------- projects and files
 
@@ -117,6 +121,12 @@ export interface FileEntry {
   link?: true;
   /** It is reached through this linked folder of the project (the side bar marks the folder). */
   via?: FileId;
+  /**
+   * Its real path lies outside the project's folder: the kind of the file there, by its own name.
+   * Or it is a link to a hidden file of the project (a part of its real path begins with a dot):
+   * 'other'.
+   */
+  outside?: FileKind;
 }
 
 /** The side bar's file list: the files, and every folder (so that an empty one is shown too). */
@@ -134,7 +144,7 @@ export interface FileTarget {
 }
 
 /** What was chosen in the file list's context menu. */
-export type FileAction = 'open' | 'rename' | 'trash' | 'new-file' | 'new-folder';
+export type FileAction = 'open' | 'reveal' | 'rename' | 'trash' | 'new-file' | 'new-folder';
 
 /**
  * What a right click in the editor was on, for its context menu (editor/src/context-menu.ts): a
@@ -303,14 +313,35 @@ export interface RendererSettings {
     spellcheck?: boolean;
     /** View → Typewriter Mode: the cursor's line stays in the middle while typing. */
     typewriter?: boolean;
+    /** View → Wrap to Window Width (⌥Z): soft-wrapped rows break at the editor's edge, not at the fill column, and no ruler is drawn. */
+    wrapToWindow?: boolean;
+    /** View → Scale Text to Editor Width: the size of the text follows the editor's width, so that the fill column stands at its edge; `fontSize` is not changed. */
+    scaleText?: boolean;
   };
   ui: {
+    /** Whether the left side bar may be shown (View → Toggle Left Side Bar). */
     sidebar: boolean;
+    /** The panel in front in the left side bar's top place (shared/panels.ts). */
     sidebarTab: SidebarTab;
     /** Fraction of the split given to the editor, 0.15–0.85. */
     split: number;
-    /** The side bar's width in pixels, 150–600 (dragged by its right edge). Absent: 230. */
+    /** The left side bar's width in pixels, 150–600 (dragged by its right edge). Absent: 230. */
     sidebarWidth?: number;
+    /** Whether the AI panel is on (docs/27). */
+    aiBar: boolean;
+    /** The right side bar's width in pixels, within `AI_BAR_WIDTH` (dragged by its left edge). */
+    aiBarWidth: number;
+    /** Whether the right side bar may be shown (View → Toggle Right Side Bar). */
+    rightSidebar: boolean;
+    /** The place of each panel (docs/11 §5 "Panels"). */
+    panelPlaces: Record<PanelId, Place>;
+    /** The panel in front in each place, but the left side bar's top one (`sidebarTab`); absent: its first. */
+    frontPanels: Partial<Record<FrontPlace, SidebarTab>>;
+    /** The AI panel covers the other panels of its place. */
+    aiInFront: boolean;
+    /** The top place's share of the left (and the right) side bar's height, 0.05–0.95, while both places have panels. */
+    sidebarSplit: number;
+    rightSidebarSplit: number;
     /** Preview on the left. */
     swapped: boolean;
     previewTheme: 'paper' | 'night';
@@ -334,6 +365,24 @@ export interface RendererSettings {
   bib?: BibSettings;
   /** The lint: ChkTeX's warnings on TeX files as hints (docs/09 §7 "Lint"). Each absent: the default. */
   lint?: LintSettings;
+  /** The model of the AI side bar (docs/27). */
+  ai: AiSettings;
+}
+
+/** What a window knows of the AI settings; the servers' addresses and keys and the programs' paths stay in main. */
+export interface AiSettings {
+  /** Who answers, by its ID in the list of Settings; '' for nobody. */
+  backend: AiBackendId;
+  /** The entries of the list that are on and set up, in its order. Main works them out; what a window sends for them is ignored. */
+  backends: AiBackendView[];
+  /** The model chosen for each entry; none: for Claude Code its own choice, for a server not chosen yet. */
+  models: Record<AiBackendId, string>;
+  /** How much effort each entry has its model make; none: the model's own level. */
+  efforts: Record<AiBackendId, AiEffort>;
+  /** The favorite models of the side bar, in the order they were added (shared/ai-favorites.ts). */
+  favorites: AiFavorite[];
+  /** Whether the side bar shows its APA 7th switch; without it no APA 7th rules are sent. */
+  apa7Switch: boolean;
 }
 
 /**
@@ -403,6 +452,15 @@ export interface SnippetSettings {
 
 export type SidebarTab = 'files' | 'outline' | 'problems' | 'search' | 'notes';
 
+/** The tab a menu was asked for, and the place it is in (main/panel-menu.ts). */
+export interface PanelMenuTarget {
+  panel: PanelId;
+  place: Place;
+}
+
+/** What was chosen in a tab's menu: a place for the panel, or Put All Panels Back. */
+export type PanelMenuChoice = Place | 'back';
+
 /**
  * Rights a project can be given, each only by the user in a native dialog shown by main.
  * `programs`: run programs outside the sandbox (biber, `full` shell escape; docs/03 "Programs
@@ -454,6 +512,13 @@ export type MenuCommand =
   | 'export-pdf'
   | 'typeset-from-scratch'
   | 'toggle-sidebar'
+  /** View → Toggle Right Side Bar. */
+  | 'toggle-right-sidebar'
+  /** View → Move Panel (docs/11 §5 "Panels"): one panel to one place, or all back. */
+  | `move-panel:${PanelId}:${Place}`
+  | 'panels-back'
+  /** View → AI Side Bar (docs/27). */
+  | 'toggle-ai-bar'
   | 'swap-panes'
   | 'show-files'
   | 'show-outline'
@@ -543,6 +608,12 @@ export interface AppEvents {
   'release-session': number;
   /** Snippet files of the user or of this window's project changed (main/snippets.ts): read them again. */
   'snippets-changed': null;
+  /** What the model says and asks, for the AI side bar (shared/ai-api.ts; main/ai/service.ts). */
+  ai: AiEvent;
+  /** Whether the AI side bar's model may work in this window's project has changed. */
+  'ai-access': SideBarAccess;
+  /** Claude Code has listed its models: the `models` of its entry in `ai.backends` of the settings are these now. */
+  'claude-models': AiModel[];
   /**
    * A picture window's Apply (main/picture-window.ts, docs/22 §2.4): replace the editor's link
    * `link` with `text` if it still holds `base`, with the TikZ libraries it needs added to the
@@ -615,6 +686,9 @@ export const coreSlot = (raw: unknown): number | null => (typeof raw === 'number
 /** `ui.sidebarWidth`: the side bar's width in pixels, its bounds and its default. */
 export const SIDEBAR_WIDTH = { min: 150, max: 600, default: 230 } as const;
 
+/** `ui.aiBarWidth`: the same for the AI side bar on the right. */
+export const AI_BAR_WIDTH = { min: 240, max: 700, default: 340 };
+
 export const CORE_PORT_MESSAGE = 'texforge:core-port';
 
 // ---------------------------------------------------------------- the API
@@ -634,6 +708,11 @@ export interface TexforgeApi {
     listing(): Promise<ProjectListing>;
     /** The file list's context menu (native, shown by main) on an entry or the list: what was chosen, or null. */
     fileMenu(target: FileTarget): Promise<FileAction | null>;
+    /**
+     * Show an entry of the file list in the Finder ('' the folder opened); a link as the link it
+     * is. Refused for a path that is none of the project's, or that is gone.
+     */
+    reveal(path: FileId | ''): Promise<FileOpResult>;
     /**
      * Rename a file or folder of the project (`name`: its new name, in the same folder). Refused
      * for a name that is not valid or is taken, and for an entry in a linked folder outside the
@@ -746,6 +825,10 @@ export interface TexforgeApi {
     close(): void;
     /** Open the help at a section (its anchor, such as `wrapping`). */
     openHelp(anchor: string): void;
+    /** The size Scale Text shows now, or null: Larger and Smaller go on from it. */
+    shownTextSize(px: number | null): void;
+    /** Make the window `dx` px wider (narrower below 0), as far as the screen allows (in full screen: not at all). */
+    changeWidth(dx: number): Promise<void>;
     /** The editor's context menu (native, shown by main) on a package name, a label, a citation key or a picture: what was chosen, or null. */
     editorMenu(target: EditorMenuTarget): Promise<EditorMenuChoice | null>;
     /**
@@ -754,6 +837,8 @@ export interface TexforgeApi {
      * index chosen, or null.
      */
     previewMenu(lines: number[]): Promise<number | null>;
+    /** The menu of a panel's tab (native, shown by main: panel-menu.ts): where to move it, or all back; or null. */
+    panelMenu(target: PanelMenuTarget): Promise<PanelMenuChoice | null>;
   };
   /** The command registry's side of main (shared/commands-api.ts). */
   commands: CommandsApi;
@@ -769,6 +854,8 @@ export interface TexforgeApi {
   spelling: SpellingApi;
   /** Extract Cited References…: the new .bib read, saved and written in main (shared/bib-tools-api.ts). */
   bibTools: BibToolsApi;
+  /** The AI side bar's model (shared/ai-api.ts; main/ai/service.ts). */
+  ai: AiApi;
   /** Snippet files and the Scripts menu (shared/scripts-api.ts). */
   scripts: ScriptsApi;
   /** Package documentation (shared/docs-api.ts): main shows it in a window of its own. */
@@ -826,8 +913,11 @@ export const INVOKE = {
   projectListing: 'project:listing',
   projectFileMenu: 'project:file-menu',
   editorMenu: 'editor:menu',
+  panelMenu: 'window:panel-menu',
+  windowChangeWidth: 'window:change-width',
   previewMenu: 'preview:menu',
   projectRename: 'project:rename',
+  projectReveal: 'project:reveal',
   projectTrash: 'project:trash',
   projectNewFolder: 'project:new-folder',
   projectNewFile: 'project:new-file',
@@ -862,6 +952,7 @@ export const SEND = {
   windowCloseAfterSave: 'window:close-after-save',
   windowClose: 'window:close',
   windowOpenHelp: 'window:open-help',
+  windowTextSize: 'window:text-size',
 } as const;
 
 /** main → renderer. */

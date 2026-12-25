@@ -14,7 +14,7 @@ import { isUnder, movedPath } from '../shared/file-names.ts';
 import type { FileId } from '@texforge/protocol';
 import type { CoreHost } from './core-host.ts';
 import { headlessDialogs } from './launch.ts';
-import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, trashEntry } from './file-ops.ts';
+import { FileOpRefused, folderTrash, followRenameInProjectFile, makeFolder, projectEntry, projectFolder, renameEntry, shownEntry, trashEntry } from './file-ops.ts';
 import { atomicWrite, projectLinks, readHead, readWhole, stampOf } from './files.ts';
 import { engineScanner } from './engine-scan.ts';
 import { documentEngine } from './main-file.ts';
@@ -23,7 +23,8 @@ import { loadProject } from './project.ts';
 import { isTexSource } from '../shared/standalone.ts';
 import { PROJECT_FILE, setWrapModeInToml } from './project-settings.ts';
 import { TomlEditRefused } from './toml-edit.ts';
-import { rendererView, type UserSettings, type UserSettingsStore } from './settings.ts';
+import { appearanceOf, rendererView, type UserSettings, type UserSettingsStore } from './settings.ts';
+import type { ThemeStore } from './themes/store.ts';
 import { ProjectWatcher } from './watch.ts';
 import { ask, pickOpen, pickSave } from './prompt.ts';
 import { askToAllowPrograms, programGrants } from './programs.ts';
@@ -32,6 +33,11 @@ import { RunEngineStore } from './run-engines.ts';
 import { saveAs } from './save-as.ts';
 import type { GrantStore } from '@texforge/texdist';
 import { windowIcon } from './linux-icon.ts';
+
+/** Headless (no Finder in tests): what Reveal in Finder was asked for, as a pasted image's is (assist/index.ts). */
+interface Seams {
+  texforgeRevealed?: string[];
+}
 
 export interface WindowRecord {
   id: number;
@@ -56,6 +62,8 @@ export interface WindowManagerOptions {
   grants?: GrantStore;
   /** Files outside each project it may read (outside.ts); by default beside the user settings file. */
   outside?: OutsideGrants;
+  /** The colour themes (main/themes/): one installed or removed may change the windows' light or dark. */
+  themes?: Pick<ThemeStore, 'onChange'> | null;
 }
 
 export class WindowManager {
@@ -110,6 +118,12 @@ export class WindowManager {
       this.broadcast('settings', rendererView(s));
       this.#emitChanged();
     });
+    // a colour theme installed or removed: the one in use may be gone now, or there at last
+    options.themes?.onChange(() => {
+      const s = options.settings.get();
+      this.#applyTheme(s);
+      this.broadcast('settings', rendererView(s));
+    });
     options.settings.watch();
   }
 
@@ -127,8 +141,9 @@ export class WindowManager {
   }
 
   #applyTheme(s: Readonly<UserSettings>): void {
-    // Chromium's prefers-color-scheme follows this, so the stylesheets need nothing else.
-    nativeTheme.themeSource = s.ui.theme;
+    // Chromium's prefers-color-scheme follows this, so the stylesheets need nothing else. While a
+    // colour theme is in use, its light or dark stands for ui.theme.
+    nativeTheme.themeSource = appearanceOf(s);
   }
 
   all(): WindowRecord[] {
@@ -390,6 +405,23 @@ export class WindowManager {
     const { entry, to } = renamed;
     const note = to !== entry.rel ? await this.#followMove(record, entry.rel, to) : null;
     return { ok: true, path: to, ...(note ? { note } : {}) };
+  }
+
+  /**
+   * The file list's Reveal in Finder: the entry ('' the folder opened) is shown in the Finder, a
+   * link as the link it is (file-ops.ts checks that it is one of the project's, and still there).
+   */
+  async revealEntry(record: WindowRecord, rel: unknown): Promise<FileOpResult> {
+    const p = record.project;
+    if (!p) return { ok: false, message: 'This window has no project.' };
+    try {
+      const abs = await shownEntry(p.root, rel);
+      if (this.#o.headless) ((globalThis as Seams).texforgeRevealed ??= []).push(abs);
+      else shell.showItemInFolder(abs);
+      return { ok: true, path: String(rel) };
+    } catch (err) {
+      return { ok: false, message: refusal(err, rel === '' ? path.basename(p.root) : String(rel)) };
+    }
   }
 
   /**

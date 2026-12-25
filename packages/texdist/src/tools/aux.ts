@@ -25,6 +25,18 @@ export function toolPath(name: string, home: string = os.homedir()): string | nu
   return projectRelative(name) ?? '/p/' + name.replace(/\\/g, '/');
 }
 
+/**
+ * The path of the file a tool reads for `name`: `toolPath`'s, or, for a plain name that is not
+ * there, the first of the folders the world searches besides the project's (`ToolWorld.also`) that
+ * has it. As kpathsea: `.` first, and no search for a name that says where it is (absolute, `~`,
+ * `./`, `../`).
+ */
+export function searchedPath(world: ToolWorld, name: string): string | null {
+  const path = toolPath(name);
+  if (!path || !world.also || /^(\/|~|\.\.?[/\\]|[A-Za-z]:)/.test(name) || world.kind(path) === 'file') return path;
+  return world.also.map((dir) => `${dir}/${name}`).find((p) => world.kind(p) === 'file') ?? path;
+}
+
 /** An engine path for a name relative to /p, or null if it leaves /p (`..`, absolute). */
 export function projectRelative(name: string, cwd = '/p'): string | null {
   if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.startsWith('~')) return null;

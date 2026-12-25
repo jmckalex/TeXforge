@@ -44,6 +44,15 @@ AI assistant (MCP)" (`packages/app/src/help/content/13-ai-assistant.md`).
   `CodeResources`, answers `initialize` and nothing else on stdout, exits 0 when its input
   closes) and `test:packaging` (staged; runs the app's binary with `TEXFORGE_MCP=1` and its
   arguments, through a link too, with `ELECTRON_RUN_AS_NODE` removed).
+- With `TEXFORGE_MCP=1` and `--connect <socket>` (an absolute path) the process is no server but a
+  relay for the AI side bar: `startMcpMode` keeps it unseen as above, loads no `out/mcp.mjs`,
+  reads neither the settings folder nor the data folder, and only passes lines between its
+  standard streams and that Unix socket. Claude Code starts it so, from the MCP configuration
+  `main/ai/claude-code.ts` gives it, on other systems than a Mac, and on a Mac without
+  `/usr/bin/nc`; on a Mac it is otherwise `nc -U <socket>` (`linkToWindow` in
+  `main/ai/live-mcp.ts`, docs/27 §5). At the other end the open TeXforge offers the tools of the
+  side bar's answer: this server's, which main runs itself (§9) and passes on. The relay quits
+  when either side closes. Checked by `packages/app/test/ai-live-mcp.test.ts`, Electron mocked.
 
 ## 2. The protocol (`mcp/jsonrpc.ts`, `mcp/server.ts`)
 
@@ -78,7 +87,8 @@ symbolic link that leads out are refused, whatever the user's `outsideFiles` (th
 is set to `confine` for the process). The listing is the side bar's (`listProjectFiles`).
 
 What the project is allowed is read as the window reads it, never written: `settings.json`
-(`outsideFiles`, the lint), `outside-grants.json` (the paths granted for the project), the
+(`outsideFiles`, the lint, and the document the window showed last, `projectMain`, which in a
+folder of several papers is the main one), `outside-grants.json` (the paths granted for the project), the
 programs grant (texdist `FileGrantStore`). `loadProject` gives the main document, the engine
 and the build settings; `serverBuild` then takes away what would write into the project or
 start a program: figures in memory, full shell escape typeset as restricted, the installed
@@ -114,7 +124,18 @@ way, so the assistant can tell the user what is wrong rather than report a faile
 `render_snippet`: a session whose main file is a buffer named `texforge-mcp-snippet.tex`
 beside the main document (a name the project does not have; never written), holding the
 document's preamble, `\pagestyle{empty}` and the snippet. The page's ink is cropped; error
-lines are counted in the snippet.
+lines are counted in the snippet. For the side bar's server under its own rules it reads less
+than the document may (§9, docs/27 §3).
+
+The server keeps that one session and typesets the next snippet in it, when the document,
+engine, build settings and reading rules are the same and its runs have written no files of
+their own but the usual ones (LaTeX does not write a `filecontents` file a second time). Calls
+are typeset one after another. The listing does not tell this session of the disk: before each
+answer it looks again at what it has read (`DocSession.lookAgain`), so that this does not grow
+with the folder. `rest` is given the epoch from before the change: it counts the end of any
+later run, also one over before it listens (it is not heard again), and no end while a change is
+still queued (a new session's first run can be over before it has taken up the text). The
+answer has only the pages and errors of that run.
 
 ## 4. The tools (`mcp/tools.ts`)
 
@@ -155,14 +176,15 @@ listener of any kind is added; the switches give nothing that `open -a TeXforge 
 
 ## 5. Security
 
-- Standard streams only: no socket, no port, no listener.
+- Standard streams only: no socket, no port, no listener (the relay of §1 is not the server).
 - One project root; paths confined by real path; TeX installation files by name only.
 - No tool writes, deletes or renames a file, edits or saves a buffer, closes a tab, or changes
   a setting or permission. The project's permissions apply as in the window; what a document
   needs (`needs: 'outside-file'`) is reported, never granted. Typesetting (each tool that
   typesets, `render_snippet` included) therefore reads files outside the project as the window's
   would: under the default `outsideFiles: allow`, any the user's account can read; with `ask`,
-  only those allowed.
+  only those allowed. (The `render_snippet` of the side bar's server under the side bar's own
+  rules reads only what its model may, docs/27 §3.)
 - No program installed on the computer is started (see `serverBuild`); `package_docs` reads
   texdoc's database without running texdoc (`nodeHost({ allowRun: false })`).
 - The sessions reach the shared caches only through their own view (`OverlayDisk`); the
@@ -196,6 +218,9 @@ the app's other caches.
   list_tabs from a made-up record, open_in_app's switches (a stand-in app), nothing but
   protocol on stdout, nothing written into the project; two servers and a session of the
   window's kind on a fresh data folder.
+- `packages/app/test/mcp-snippet-session.test.ts`: `render_snippet`'s session and its wait: a
+  run that ends before anyone listens, the next snippet in the same session, nothing kept of
+  the one before, files changed on disk, calls at once, Stop.
 - `packages/core/test/prepare-lock.test.ts`: the lock.
 - `npm run e2e:mcp -w @texforge/app`: the app's binary as the server beside the open app with
   the same settings: answers, typesets, sees the unsaved tab, opens a file at a line in the
@@ -207,6 +232,11 @@ the app's other caches.
   limit, the endpoint file's contents and modes, the profile check with Windows paths as
   strings and by real path, main's end with a raw client, Disconnect forgetting the answer, the
   MCP server's link against a stand-in main and an impostor), `npm run e2e:mcp-live`.
+- The side bar's host and connection (§9): `packages/app/test/ai-tool-host.test.ts` (a stand-in
+  server that misbehaves; `tf mcp` on a made-up project), `ai-side-bar-tools.test.ts` (one server
+  a window and when it ends, the permission, a call), the ticket, the question and the
+  listener in `assistant-live.test.ts`, and in `npm run e2e:mcp-live` the app's binary as the
+  side bar's server, reading and editing the open buffer.
 - On Windows (2026-12-22, Windows 11 on Arm in a VM, the arm64 zip, by hand with a driver
   script): the window's link through `texforge-mcp.cmd` and through `TeXforge.exe` with
   `TEXFORGE_MCP=1` (read, insert at the cursor, one Undo in the window removes it), a client
@@ -219,6 +249,13 @@ the app's other caches.
 Stage A cannot see the window's own state: unsaved text, the session the window already has
 warm, edits that appear in the editor as the user's do. Stage B is a channel from the MCP
 server into the running app, used when it is there and allowed, and stage A otherwise.
+
+The `--connect` relay of §1 is not this channel, and neither is the `nc` that takes its place on a
+Mac: they serve only the Claude Code that the AI side bar starts itself, each of those processes
+with a new socket of its own (in a folder of mode 0700 under the temporary folder, one connection,
+then no listener) and the tools of its answer, which main passes on (§9). It has no setting,
+consent dialog, indicator or handshake (§8.1) of its own, and an assistant started elsewhere is
+not given it.
 
 ### 8.1 The pieces
 
@@ -286,7 +323,7 @@ endpoint: macOS, Linux <dataDir>/assistant/live.sock; Windows \\.\pipe\texforge-
 - **The project message**: the server connects at the first tool call that needs the window,
   and after the handshake sends `{type:'project', root, client:{name, version}}` (root: the
   project's real path; client: MCP `clientInfo` from `initialize`, "An AI assistant" without
-  one), within 10 s of connecting. Main finds the
+  one; the side bar's server adds its `ticket`, §9), within 10 s of connecting. Main finds the
   window that has that project open (none: `refused`, and the tools work as stage A), looks up
   the project's answer (`main/assistant/grants.ts`, `<userData>/assistant-grants.json`, mode
   0600, keyed by `projectKey`, never inside the project), and asks the first time in its own
@@ -305,7 +342,8 @@ endpoint: macOS, Linux <dataDir>/assistant/live.sock; Windows \\.\pipe\texforge-
   - `state`: the tabs with version and unsaved flag, the file in front, cursor and selection;
   - `read`: a buffer's text and its version (`FileBuffer.version`);
   - `edit`: replacements `{old, new, line?}` resolved against the buffer now (editor
-    `assistant-edit.ts`): `old` must occur once, or begin on `line`; at an older version the
+    `assistant-edit.ts`): `old` must occur once, or begin on `line` (an empty `old` is only for a
+    buffer that has no text yet, and then the one replacement is all of it); at an older version the
     line is mapped through the buffer's version log and `old` must still be there, else
     refused ("has changed since version N; read the buffer again"). Changes elsewhere do not
     matter. `insert` (at the cursor) and `replace-selection` (with `expected` the selected
@@ -320,7 +358,10 @@ endpoint: macOS, Linux <dataDir>/assistant/live.sock; Windows \\.\pipe\texforge-
     permissions, which stage A's `serverBuild` never uses (`AssistantServer.#reviewIn`, read at
     each request and in the question);
   - `doc`: the shown document's status, page count, diagnostics (lines mapped to the buffers
-    now) and structure, after waiting for a run newer than the last change when asked;
+    now) and structure, after waiting for a run newer than the last change when asked; and for a
+    paper in a subfolder the files outside its folder that it read with unsaved changes
+    (`as_saved`: the typesetting reads those as they are saved, docs/03 "A document in a
+    subfolder"), which `typeset_by` then names;
   - `page`: the page's message and the shared objects it needs from the session's snapshot
     (asked for if missing); the MCP server assembles the page (`livePagePdf`) and draws it
     with MuPDF as in stage A;
@@ -421,3 +462,53 @@ connection is closed. The client's name is cleaned of control and direction char
 to 60 characters before main's dialog or the indicator shows it. The window's answers are taken
 only from the window the connection belongs to, by nonce.
 
+## 9. The side bar's own connection
+
+The AI side bar's tools are this server's. Main starts it for a window's project
+(`main/ai/tool-host.ts`, `serverCommand`): the app's own program with `TEXFORGE_MCP=1` and
+`--project <root>`, as `texforge-mcp` does, with only the environment it needs (no key that
+TeXforge's own environment may hold; PATH without what is relative or lies in the project).
+The host speaks the handshake revision (2025-11-25) over the standard streams: it starts the
+server at the first use, lists its tools and passes calls on (`notifications/cancelled` for one
+that is stopped). It ends it by closing its input, with SIGTERM after 2 s and SIGKILL 5 s later.
+A server that ends by itself is started again at the next use, at most three times a minute; one
+that writes what is not the protocol, or answers no ping after a stopped call (a loop in TeX),
+is ended.
+
+**The ticket.** Main makes 32 random bytes for a window's project
+(`AssistantServer.ticketFor`) and gives them to the server as `TEXFORGE_SIDE_BAR`. The server
+takes them out of its environment and sends them in its project message (`ticket`, 64 hex
+digits, checked like the other fields). A connection with a good ticket for that window's
+project is the side bar's: it is “AI side bar” in the status bar and in the question, and each
+of its `assistant-request` events has `sideBar: { turn, own }`: the answer of the side bar that
+runs, and whether its own rules hold (`ai.tools`; docs/27 §3). Main asks its side bar for that
+(`sideBarAnswers`); while no answer runs in the window it answers the request “Stopped by the
+user.” itself and sends the window nothing, so that nothing is edited after a stop. It tells the
+side bar of each edit the window made for it (`onSideBarEdit`), also one made after the call was
+over. A ticket is good for one connection. A connection that is refused for another reason (Don't
+Allow, the setting turned off while the question was up) leaves it good, so that the server's next
+try is told that reason again. A new one takes the window's earlier one back, and those of a window
+that closes or shows another project go. A wrong or used ticket is refused (`refused`, reason
+`ticket`). A connection without one is another assistant's, whatever it calls itself. The ticket
+names a connection; it guards nothing that the key does not (§8.2).
+
+**The rules.** While the side bar's own rules hold (`ai.tools` is `own`), the server is also given
+`TEXFORGE_SIDE_BAR_OWN=1`, which it reads once and takes out of its environment like the ticket: its
+`render_snippet` then reads no more than the model may itself (docs/27 §3). A server started under
+other rules than the next answer's is ended and a new one started.
+
+**The question** is the project's, with one answer for the side bar and for other assistants
+(`grants.ts`). For the side bar it says what the side bar can read and do, and that what it
+reads goes to the model chosen there. `consent(record)` asks it before the side bar's first
+message; `access(record)` says whether the side bar's model may work in a window now and, if
+not, why, in the words the side bar shows; `allow(record)` is the button beside them, which takes
+back a Don't Allow and asks again, at most three times a minute for a window (past that it asks and
+changes nothing). `onAccess` tells main's side bar when access may have changed
+(a setting, an answer, the connection).
+
+**Ending.** After a `bye` for Disconnect or a withdrawn answer the server does not connect
+again in its process, and after any other end of its connection its ticket is spent.
+`onDisconnected` tells main of a Disconnect, of a withdrawn answer, and whenever main ends the
+side bar's connection for another reason, so that the side bar's host is closed and the next use
+starts a new server with a new ticket. When else the side bar ends its server, and what it does
+with a call, is in docs/27 §3 (`main/ai/side-bar-tools.ts`).

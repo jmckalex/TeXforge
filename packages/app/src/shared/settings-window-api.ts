@@ -11,6 +11,10 @@
  * beside the control.
  */
 
+import type { AiBackendId, AiKind, AiModel, AiState, AiToolsChoice } from './ai-api.ts';
+import type { AiAddKind } from './ai-backends.ts';
+import type { AiEffort } from './ai-effort.ts';
+
 /** A piece of a setting's help text: words, `code`, a menu path, or a link into the help. */
 export type HelpPiece = { t: 'text'; text: string } | { t: 'code'; text: string } | { t: 'menu'; text: string } | { t: 'link'; text: string; anchor: string };
 
@@ -83,7 +87,101 @@ export interface SettingsWindowState {
   mac: boolean;
   /** The section shown when the window was last open, while the app runs (none: the first). */
   section?: string;
+  /** The section the window was opened at (View → Appearance → Install VS Code Theme…): the keyboard goes into it. */
+  asked?: string;
 }
+
+// ---------------------------------------------------------------- the Themes part (VS Code colour themes)
+
+/** The Settings window's part for colour themes, beside Window (where Appearance is). */
+export const THEMES_SECTION = 'themes';
+/** The longest search of the Marketplace, and the longest ID, a page may hand main. */
+export const THEME_TEXT_MAX = 200;
+
+/** An installed colour theme, as the part lists it. */
+export interface ThemeRow {
+  id: string;
+  name: string;
+  kind: 'light' | 'dark';
+  /** Where it came from. */
+  source: string;
+}
+
+export interface ThemesState {
+  /** Sorted by name. */
+  installed: ThemeRow[];
+  /** The ID of the theme in use; '' for TeXforge's own colours. */
+  inUse: string;
+  /** Why no theme can be installed or used, in words (the themes could not be loaded). */
+  unavailable?: string;
+}
+
+/** A colour theme extension a search of the VS Code Marketplace found. Its words are the Marketplace's: shown as text. */
+export interface ThemeFound {
+  extensionId: string;
+  name: string;
+  publisher: string;
+  installs: number;
+}
+
+export type ThemeSearchResult = { ok: true; found: ThemeFound[] } | { ok: false; message: string };
+/** What came of installing, using or removing a theme; `message` says it, when there is something to say. */
+export type ThemeResult = { ok: true; message?: string } | { ok: false; message: string };
+
+// ---------------------------------------------------------------- the AI Side Bar part (docs/27-ai-side-bar.md)
+
+/** The Settings window's part for the AI side bar, after Themes. */
+export const AI_SECTION = 'ai';
+/** The longest key a page may hand main; an address and a model's name have limits of their own. */
+export const AI_KEY_MAX = 4096;
+
+/** A setting of the side bar that the part changes and that is no entry's: `ai.<field>` of settings.json. */
+export const AI_PART_FIELDS = ['backend', 'tools', 'apa7Switch'] as const;
+export type AiPartField = (typeof AI_PART_FIELDS)[number];
+/** What the part changes of one entry of `ai.backends`: its switch and words, and the model and effort chosen for it. */
+export const AI_ENTRY_FIELDS = ['on', 'name', 'address', 'path', 'model', 'effort'] as const;
+export type AiEntryField = (typeof AI_ENTRY_FIELDS)[number];
+
+/** An entry of the list of backends as the part shows it, on or off. No key. */
+export interface AiPartEntry {
+  id: AiBackendId;
+  kind: AiKind;
+  omlx: boolean;
+  on: boolean;
+  /** The user's own name for it; '' for one worked out. */
+  name: string;
+  /** What it is called (shared/ai-backends.ts entryName). */
+  title: string;
+  address: string;
+  /** Claude Code's program; '' where TeXforge looks for it. */
+  path: string;
+  /** The model and the effort chosen for it; '' for none. */
+  model: string;
+  effort: AiEffort | '';
+  /** Where its text goes: 'On this Mac', a host name or 'Anthropic, through Claude Code'; '' while it has no server. */
+  where: string;
+  /** The server whose key it sends; '' for none (oMLX keeps its own, Claude Code has none). */
+  server: string;
+  /** Whether a key is saved for `server`. */
+  keySaved: boolean;
+}
+
+/** What the part shows: the side bar's settings, and what main reads beside them. No key. */
+export interface AiPartState {
+  entries: AiPartEntry[];
+  /** Who answers; '' for nobody. */
+  backend: AiBackendId;
+  tools: AiToolsChoice;
+  /** Whether the side bar shows its APA 7th switch. */
+  apa7Switch: boolean;
+  /** oMLX's address on this Mac, from oMLX's own settings; null when it is not set up. */
+  omlxAddress: string | null;
+  /** Claude Code's models as the side bar's menu has them, with their versions once it has told them. */
+  claudeModels: AiModel[];
+}
+
+/** A change made: what is set now, and the ID of an entry added; or why it was not. */
+export type AiSetResult = { ok: true; state: AiPartState; added?: AiBackendId } | { ok: false; message: string };
 
 export interface SettingsWindowApi {
   state(): Promise<SettingsWindowState>;
@@ -99,11 +197,64 @@ export interface SettingsWindowApi {
   close(): void;
   /** The settings changed (here, in a menu, or in the file by hand): the form again. */
   onModel(listener: (model: FormModel) => void): void;
+  /** The window, open already, was asked to show a section (`asked`). */
+  onShow(listener: (section: string) => void): void;
+  /** The installed colour themes and the one in use. */
+  themes(): Promise<ThemesState>;
+  /** Search the VS Code Marketplace. Main asks it: the page never touches the network. */
+  searchThemes(query: string): Promise<ThemeSearchResult>;
+  /** Install an extension's colour themes from the Marketplace, and use the first. */
+  installTheme(extensionId: string): Promise<ThemeResult>;
+  /** Install from a .vsix, .json or .jsonc file the user chooses in main's dialog, and use the first. */
+  installThemeFile(): Promise<ThemeResult>;
+  /** Use an installed theme; '' for TeXforge's own colours. */
+  useTheme(id: string): Promise<ThemeResult>;
+  removeTheme(id: string): Promise<ThemeResult>;
+  /** The themes, or the one in use, changed. */
+  onThemes(listener: (state: ThemesState) => void): void;
+  /** A file was chosen in the dialog of `installThemeFile`, and is being installed. */
+  onThemeFileChosen(listener: () => void): void;
+  /** The AI side bar's settings, with what main reads beside them. Nothing is sent and nothing started. */
+  ai(): Promise<AiPartState>;
+  /** Change one of the AI side bar's settings, checked in main as settings.json is. */
+  setAi(field: AiPartField, value: string | boolean): Promise<AiSetResult>;
+  /** Change a field of the entry `id` of the list of backends, checked in main as settings.json is. */
+  setAiEntry(id: AiBackendId, field: AiEntryField, value: string | boolean): Promise<AiSetResult>;
+  /** Add an entry to the list, as the button Add does: the result's `added` is its ID. */
+  addAi(kind: AiAddKind): Promise<AiSetResult>;
+  /** Remove an entry after main's question; the list stays as it was if the user cancels. */
+  removeAi(id: AiBackendId): Promise<AiSetResult>;
+  /** Save the key of the entry `id`, whose server is `server`; '' removes it. */
+  setAiKey(id: AiBackendId, server: string, key: string): Promise<AiSetResult>;
+  /** Check: ask the entry's server for its models, or whether Claude Code is installed and signed in. */
+  checkAi(id: AiBackendId): Promise<AiState>;
+  /** Copy the command the last check of Claude Code gave; false if it gave none. */
+  copyAiCommand(): Promise<boolean>;
+  /** The AI side bar's settings, or what main reads beside them, changed. */
+  onAi(listener: (state: AiPartState) => void): void;
 }
 
-export const SETTINGS_INVOKE = { state: 'settings-window:state', set: 'settings-window:set', action: 'settings-window:action' } as const;
+export const SETTINGS_INVOKE = {
+  state: 'settings-window:state',
+  set: 'settings-window:set',
+  action: 'settings-window:action',
+  themes: 'settings-window:themes',
+  searchThemes: 'settings-window:search-themes',
+  installTheme: 'settings-window:install-theme',
+  installThemeFile: 'settings-window:install-theme-file',
+  useTheme: 'settings-window:use-theme',
+  removeTheme: 'settings-window:remove-theme',
+  ai: 'settings-window:ai',
+  setAi: 'settings-window:set-ai',
+  setAiEntry: 'settings-window:set-ai-entry',
+  addAi: 'settings-window:add-ai',
+  removeAi: 'settings-window:remove-ai',
+  setAiKey: 'settings-window:set-ai-key',
+  checkAi: 'settings-window:check-ai',
+  copyAiCommand: 'settings-window:copy-ai-command',
+} as const;
 export const SETTINGS_SEND = { openFile: 'settings-window:open-file', openHelp: 'settings-window:open-help', section: 'settings-window:section', close: 'settings-window:close' } as const;
-export const SETTINGS_EVENT = { model: 'settings-window:model' } as const;
+export const SETTINGS_EVENT = { model: 'settings-window:model', show: 'settings-window:show', themes: 'settings-window:themes-changed', themeFile: 'settings-window:theme-file-chosen', ai: 'settings-window:ai-changed' } as const;
 export const SETTINGS_PAGE = 'settings.html';
 
 // ---------------------------------------------------------------- Project Settings…

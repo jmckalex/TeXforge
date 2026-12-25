@@ -87,7 +87,7 @@ export interface Surface {
   setText(index: number, lines: readonly TextLine[] | null, zoom: number): void;
   setLinks(index: number, links: readonly PageLink[] | null, zoom: number): void;
   /** Rectangles in display points; `ms` > 0 fades them out after that long. */
-  highlight(kind: 'cursor' | 'find' | 'find-current', marks: ReadonlyArray<{ index: number; rect: [number, number, number, number] }>, zoom: number, ms?: number): void;
+  highlight(kind: 'cursor' | 'find' | 'find-current' | 'select', marks: ReadonlyArray<{ index: number; rect: [number, number, number, number] }>, zoom: number, ms?: number): void;
   /** Calls back once the frame that shows the latest changes has been produced. */
   afterFrame(callback: () => void): void;
   /** The horizontal lock: the user's own sideways scrolling off (true) or on again. */

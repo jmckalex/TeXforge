@@ -31,6 +31,18 @@ A line longer than the fill column, or than the editor is wide, is shown on as m
 
 Soft wrap changes only how lines are shown: the file keeps its lines exactly as they are, and TeX, git and other editors see no difference. A faint ruler marks the fill column while the editor is wider than it.
 
+[[View → Wrap to Window Width]] (⌥Z, as in VS Code) lets the rows run to the editor’s edge, however wide it is, and hides the ruler; choose it again to go back to the fill column. It counts for every window and is kept after a restart. With hard wrap it changes nothing, because there the line breaks are in the file.
+
+### Fitting the text and the window {#fitting}
+
+The fill column, its ruler and soft wrap agree on one width: with a monospaced font, that many characters; with a proportional font, that many characters of ordinary English with a little room to spare, so that nearly every hard-wrapped line ends before the ruler. There are three ways to make the text and the window fit:
+
+- **The text follows the window** (soft wrap only): [[View → Wrap to Window Width]] (⌥Z) breaks the rows at the editor’s edge.
+- **The editor follows the text:** [[View → Fit Editor to Fill Column]] moves the divider, once, so that the fill column stands at the editor’s right edge, and widens the window if the PDF would be left too narrow.
+- **The size follows the editor:** [[View → Scale Text to Editor Width]] makes the text larger or smaller (from 8 to 32 px) as you drag the divider or resize the window, so that the column stays at the edge. Your font size is kept and comes back when you switch it off; [[View → Bigger Source Text]] and [[View → Smaller Source Text]] switch it off and go on from the size shown.
+
+Wrap to Window Width and Scale Text to Editor Width switch each other off. Fit Editor to Fill Column switches Scale Text off, and Wrap to Window Width too where the file shown has soft wrap.
+
 On a soft-wrapped line, ↑ and ↓ move by rows, and ⌘← and ⌘→ go to the start and end of the row (pressed again, of the line), as in other Mac programs; ⌃A and ⌃E go to the start and end of the whole line.
 
 With hard wrap, a line it cannot break, such as a long URL, a table row, a verbatim line or a line of a file hard wrap leaves alone, is shown in the same way, broken at the editor’s edge.

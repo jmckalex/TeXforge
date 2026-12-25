@@ -12,19 +12,22 @@
  *   Find in Source ⌘F · Find in Preview ⌥⌘F · Rewrap Paragraph ⌥Q · Rewrap File ⇧⌥Q
  *   Show Cursor in Preview ⇧⌘J · Follow Cursor ⇧⌘Y · Typeset from Scratch ⇧⌘R
  *   Preview zoom ⌘= ⌘- ⌘0 (actual size) ⌘9 (fit width) ⌘8 (fit page) · Editor text ⌥⌘= ⌥⌘-
- *   Side bar ⌥⌘B · Files ⇧⌘E · Outline ⇧⌘L · Problems ⇧⌘M · Focus editor ⌘1, preview ⌘2
+ *   Side bars ⌥⌘B (left) ⌥⇧⌘B (right) · Files ⇧⌘E · Outline ⇧⌘L · Problems ⇧⌘M · Focus editor ⌘1, preview ⌘2
  *   Settings ⌘, (the Settings window, settings-window.ts)
  */
 
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 
 import type { AutosaveMode, MenuCommand, ThemeChoice, WrapMode } from '../shared/api.ts';
+import { hasPanels, PANEL_TITLES, PANELS, panelSeen, PLACE_TITLES, PLACES } from '../shared/panels.ts';
+import { THEMES_SECTION } from '../shared/settings-window-api.ts';
 import type { CoreHost } from './core-host.ts';
-import { onRegistryMenuChanged, registryMenu, type RegistryMenu } from './registry-menu.ts';
+import { onRegistryMenuChanged, registryMenu, shownTextSize, type RegistryMenu } from './registry-menu.ts';
 import { onScriptMenuChanged, scriptMenuState } from './snippets.ts';
 import type { UserSettingsStore } from './settings.ts';
 import { openSettingsFile } from './settings-window.ts';
 import { readOnlyShown } from './tex-files.ts';
+import type { ThemeStore } from './themes/store.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface MenuContext {
@@ -36,8 +39,10 @@ export interface MenuContext {
   settings?: UserSettingsStore;
   /** Check for Updates… (updates.ts). Absent: the item is left out. */
   checkForUpdates?: (win: BrowserWindow | null) => void;
-  /** Settings…: the Settings window (settings-window.ts). Absent: Settings… opens settings.json itself. */
-  openSettings?: () => void;
+  /** Settings…: the Settings window (settings-window.ts), at a part of it if given. Absent: Settings… opens settings.json itself. */
+  openSettings?: (section?: string) => void;
+  /** The installed VS Code colour themes (main/themes/): View → Appearance lists them, and follows them. */
+  themes?: Pick<ThemeStore, 'list' | 'get' | 'onChange'> | null;
   /** Project Settings… with the focus on one setting (Project → Wrap → Fill Column…). Absent: the item is left out. */
   openProjectSettings?: (record: WindowRecord, focus: string) => void;
   /**
@@ -71,6 +76,7 @@ export function installMenu(ctx: MenuContext): void {
   ctx.windows.onChanged(queue);
   onRegistryMenuChanged(queue);
   onScriptMenuChanged(queue);
+  ctx.themes?.onChange(queue);
   ctx.windowMenu?.onChange(queue);
   set();
 }
@@ -98,6 +104,20 @@ export function buildMenu(ctx: MenuContext): Menu {
     },
   });
   const hasProject = focused?.project != null;
+  // View → Move Panel (docs/11 §5 "Panels"): each panel's place, chosen in the window's own way
+  const movePanel: MenuItemConstructorOptions = {
+    id: 'move-panel',
+    label: 'Move Panel',
+    submenu: [
+      ...PANELS.map((panel) => ({
+        id: `move-panel:${panel}`,
+        label: PANEL_TITLES[panel],
+        submenu: PLACES.map((place) => ({ ...command(`move-panel:${panel}:${place}`, PLACE_TITLES[place], undefined, hasProject), type: 'radio' as const, checked: s?.ui.panelPlaces[panel] === place })),
+      })),
+      { type: 'separator' },
+      command('panels-back', 'Put All Panels Back', undefined, hasProject),
+    ],
+  };
   // the command registry's items (registry-menu.ts): the Insert menu, and the end of the others
   const reg = registryMenu(ctx);
 
@@ -108,7 +128,24 @@ export function buildMenu(ctx: MenuContext): Menu {
     checked: current === value,
     click: (_item, win) => apply(value, win),
   });
-  const setTheme = (theme: ThemeChoice) => void settings?.update((x) => (x.ui.theme = theme));
+  const setTheme = (theme: ThemeChoice) =>
+    void settings?.update((x) => {
+      x.ui.theme = theme;
+      x.ui.colorTheme = ''; // light, dark or the system's: TeXforge's own colours
+    });
+  // View → Appearance is one choice: the colour theme in use, if installed, else ui.theme
+  const themes = ctx.themes?.list() ?? [];
+  const colorTheme = themes.find((t) => t.id === s?.ui.colorTheme)?.id;
+  const uiTheme = colorTheme === undefined ? s?.ui.theme : undefined;
+  // its file is read when it is first used: one that cannot be is not chosen, and TeXforge says so
+  const setColorTheme = (id: string, win: Electron.BaseWindow | undefined) => {
+    if (ctx.themes?.get(id)) return void settings?.update((x) => (x.ui.colorTheme = id));
+    setTimeout(() => {
+      Menu.setApplicationMenu(buildMenu(ctx)); // the click has marked the item
+      ctx.windowMenu?.restore();
+    }, 0);
+    void ctx.windows.showError(recordOf(win), 'TeXforge could not read this theme. Install it again.', themes.find((t) => t.id === id)?.name ?? '');
+  };
   const setAutosave = (mode: AutosaveMode) => void settings?.update((x) => (x.editor.autosave = mode));
   // the wrap mode in force in the focused window: its project's [wrap] mode ("off" read as soft), else the user's
   const table = focused?.project?.wrap.table ?? {};
@@ -117,10 +154,14 @@ export function buildMenu(ctx: MenuContext): Menu {
     const r = recordOf(win);
     if (r?.project) void ctx.windows.setWrapMode(r, mode);
   };
-  const fontBy = (step: number) =>
+  // (with Scale Text on: from the size shown, and it goes off)
+  const fontBy = (step: number, win: Electron.BaseWindow | undefined) => {
+    const shown = shownTextSize(recordOf(win));
     void settings?.update((x) => {
-      x.editor.fontSize = Math.min(32, Math.max(8, x.editor.fontSize + step));
+      x.editor.fontSize = Math.min(32, Math.max(8, (x.editor.scaleText && shown !== undefined ? shown : x.editor.fontSize) + step));
+      x.editor.scaleText = false;
     });
+  };
 
   const openSettings = (store: UserSettingsStore): void => (ctx.openSettings ? ctx.openSettings() : void openSettingsFile(store));
   const recent = s?.recentProjects ?? [];
@@ -252,9 +293,13 @@ export function buildMenu(ctx: MenuContext): Menu {
           id: 'appearance',
           label: 'Appearance',
           submenu: [
-            radio('theme-system', 'Follow the System', 'system', s?.ui.theme, setTheme),
-            radio('theme-light', 'Light', 'light', s?.ui.theme, setTheme),
-            radio('theme-dark', 'Dark', 'dark', s?.ui.theme, setTheme),
+            radio('theme-system', 'Follow the System', 'system', uiTheme, setTheme),
+            radio('theme-light', 'Light', 'light', uiTheme, setTheme),
+            radio('theme-dark', 'Dark', 'dark', uiTheme, setTheme),
+            // the installed colour themes, in the same radio group (no separator); & is a mnemonic off the Mac
+            ...themes.map((t) => radio(`color-theme:${t.id}`, mac ? t.name : t.name.replace(/&/g, '&&'), t.id, colorTheme, setColorTheme)),
+            { type: 'separator' as const },
+            { id: 'install-theme', label: 'Install VS Code Theme…', enabled: ctx.openSettings !== undefined, click: () => ctx.openSettings?.(THEMES_SECTION) },
           ],
         },
         {
@@ -265,10 +310,19 @@ export function buildMenu(ctx: MenuContext): Menu {
           click: () => void settings?.update((x) => (x.ui.previewTheme = x.ui.previewTheme === 'night' ? 'paper' : 'night')),
         },
         { type: 'separator' },
-        command('toggle-sidebar', 'Toggle Side Bar', 'CmdOrCtrl+Alt+B'),
+        // the side bars (docs/11 §5 "Panels"): each greyed while it has no panel
+        command('toggle-sidebar', 'Toggle Left Side Bar', 'CmdOrCtrl+Alt+B', !s || hasPanels(s.ui, 'left')),
+        command('toggle-right-sidebar', 'Toggle Right Side Bar', mac ? 'Alt+Cmd+Shift+B' : undefined, !s || hasPanels(s.ui, 'right')),
+        // the AI side bar (docs/27): ⌃⌘I is Insert → \item, so ⇧ with it
+        {
+          ...command('toggle-ai-bar', 'AI Side Bar', mac ? 'Ctrl+Cmd+Shift+I' : 'Ctrl+Alt+Shift+I', hasProject),
+          type: 'checkbox',
+          checked: hasProject && s !== undefined && panelSeen(s.ui, 'ai'),
+        },
         command('show-files', 'Files', 'CmdOrCtrl+Shift+E'),
         command('show-outline', 'Outline', 'CmdOrCtrl+Shift+L'),
         command('show-problems', 'Problems', 'CmdOrCtrl+Shift+M'),
+        movePanel,
         { type: 'separator' },
         command('focus-editor', 'Focus Editor', 'CmdOrCtrl+1'),
         command('focus-preview', 'Focus Preview', 'CmdOrCtrl+2'),
@@ -285,8 +339,8 @@ export function buildMenu(ctx: MenuContext): Menu {
         { ...command('go-back', 'Go Back', 'CmdOrCtrl+[', hasProject), registerAccelerator: false },
         { ...command('go-forward', 'Go Forward', 'CmdOrCtrl+]', hasProject), registerAccelerator: false },
         { type: 'separator' },
-        { id: 'font-bigger', label: 'Bigger Source Text', accelerator: 'CmdOrCtrl+Alt+=', click: () => fontBy(1) },
-        { id: 'font-smaller', label: 'Smaller Source Text', accelerator: 'CmdOrCtrl+Alt+-', click: () => fontBy(-1) },
+        { id: 'font-bigger', label: 'Bigger Source Text', accelerator: 'CmdOrCtrl+Alt+=', click: (_i, win) => fontBy(1, win) },
+        { id: 'font-smaller', label: 'Smaller Source Text', accelerator: 'CmdOrCtrl+Alt+-', click: (_i, win) => fontBy(-1, win) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...reg.items('View'),

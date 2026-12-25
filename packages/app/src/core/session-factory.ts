@@ -25,8 +25,8 @@
 
 import path from 'node:path';
 
-import { createGraphicsSession, createPictureSession, createTableSession, createSession, defaultDataDirOf, Session, graphicsKind, developmentResources, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
-import type { PictureSession, SessionResources, WarmUp } from '@texforge/core';
+import { createGraphicsSession, createPictureSession, createTableSession, createSession, defaultDataDirOf, Session, graphicsKind, developmentResources, PaperSession, prepareAhead, resourcesIn, SAVED_TYPESETTING_CAP_BYTES, TypesetCache, warmUp } from '@texforge/core';
+import type { PaperFolder, SessionResources, WarmUp } from '@texforge/core';
 import type { ClientMessage, SessionFactory, SessionHost, SessionMemory } from '@texforge/protocol';
 import { preparation } from './prepare-fonts.ts';
 
@@ -120,7 +120,7 @@ class ChosenSession implements SessionHost {
   readonly #waiting: ClientMessage[] = [];
   readonly #make: (graphics: boolean) => SessionHost;
   /** Picture sessions waiting for the TeX session to be made (`tex`). */
-  readonly #texWanted: Array<(s: Session | null) => void> = [];
+  readonly #texWanted: Array<(s: PaperSession<Session> | null) => void> = [];
   #disposed = false;
   constructor(make: (graphics: boolean) => SessionHost) {
     this.#make = make;
@@ -130,15 +130,18 @@ class ChosenSession implements SessionHost {
       this.#inner = this.#make(graphicsKind(m.main) !== null);
       this.#inner.receive(m);
       for (const w of this.#waiting.splice(0)) this.#inner.receive(w);
-      const tex = this.#inner instanceof Session ? this.#inner : null;
+      const tex = this.#tex();
       for (const f of this.#texWanted.splice(0)) f(tex);
     } else if (this.#inner) this.#inner.receive(m);
     else this.#waiting.push(m);
   }
   /** The TeX session once `open` has made it; null for a graphics session, or once disposed. */
-  tex(): Promise<Session | null> {
-    if (this.#inner || this.#disposed) return Promise.resolve(this.#inner instanceof Session ? this.#inner : null);
+  tex(): Promise<PaperSession<Session> | null> {
+    if (this.#inner || this.#disposed) return Promise.resolve(this.#tex());
     return new Promise((resolve) => this.#texWanted.push(resolve));
+  }
+  #tex(): PaperSession<Session> | null {
+    return this.#inner instanceof PaperSession ? (this.#inner as PaperSession<Session>) : null;
   }
   dispose(): void | Promise<void> {
     this.#disposed = true;
@@ -150,9 +153,10 @@ class ChosenSession implements SessionHost {
   }
 }
 
-export const sessionFactory: SessionFactory = (context) => new ChosenSession((graphics) => (graphics ? createGraphicsSession(context, { resources: (resources ??= coreResources()) }) : texSession(context)));
+// (a TeX document in a subfolder of the project is typeset from its folder: core's PaperSession)
+export const sessionFactory: SessionFactory = (context) => new ChosenSession((graphics) => (graphics ? createGraphicsSession(context, { resources: (resources ??= coreResources()) }) : new PaperSession(context, texSession)));
 
-function texSession(context: Parameters<SessionFactory>[0]): Session {
+function texSession(context: Parameters<SessionFactory>[0], paper: PaperFolder | null): Session {
   opened = true;
   warming?.cancel();
   warming = null;
@@ -160,6 +164,7 @@ function texSession(context: Parameters<SessionFactory>[0]): Session {
   for (const x of live) if (x.disposed) live.delete(x);
   const session = createSession(context, {
     resources,
+    ...(paper ? { paper } : {}),
     // the names the document defines, for the editor's completion and hover (core names/)
     definedNames: true,
     // an error in a beamer frame shown at its line in the frame (core conductor/frame-lines.ts)
@@ -176,8 +181,8 @@ function texSession(context: Parameters<SessionFactory>[0]): Session {
  * `open` may come after the picture window's port). Messages wait for it.
  */
 class PictureHost implements SessionHost {
-  #inner: PictureSession | null = null;
-  readonly #waiting: unknown[] = [];
+  #inner: SessionHost | null = null;
+  readonly #waiting: ClientMessage[] = [];
   #disposed = false;
   constructor(context: Parameters<SessionFactory>[0], parent: SessionHost) {
     const fail = (message: string): void => {
@@ -191,8 +196,9 @@ class PictureHost implements SessionHost {
     void parent.tex().then((tex) => {
       if (this.#disposed) return;
       if (!tex) return fail('pictures are edited in a TeX document’s session, and this one is not');
-      this.#inner = createPictureSession(context, tex);
-      for (const m of this.#waiting.splice(0)) this.#inner.receive(m);
+      // (a paper in a subfolder: the window keeps the client's names, core paper-folder.ts)
+      this.#inner = tex.derive(context, createPictureSession);
+      for (const m of this.#waiting.splice(0)) this.#inner?.receive(m);
     });
   }
   receive(m: ClientMessage): void {
@@ -201,11 +207,11 @@ class PictureHost implements SessionHost {
   }
   dispose(): void {
     this.#disposed = true;
-    this.#inner?.dispose();
+    void this.#inner?.dispose();
     this.#inner = null;
   }
   memory(): SessionMemory {
-    return this.#inner?.memory() ?? { engine: 0, checkpoints: 0 };
+    return this.#inner?.memory?.() ?? { engine: 0, checkpoints: 0 };
   }
 }
 
@@ -217,8 +223,8 @@ export const pictureFactory = (parent: SessionHost): SessionFactory => (context)
  * connection main named as its parent, as a picture session is (PictureHost).
  */
 class TableHost implements SessionHost {
-  #inner: ReturnType<typeof createTableSession> | null = null;
-  readonly #waiting: unknown[] = [];
+  #inner: SessionHost | null = null;
+  readonly #waiting: ClientMessage[] = [];
   #disposed = false;
   constructor(context: Parameters<SessionFactory>[0], parent: SessionHost) {
     const fail = (message: string): void => {
@@ -232,8 +238,8 @@ class TableHost implements SessionHost {
     void parent.tex().then((tex) => {
       if (this.#disposed) return;
       if (!tex) return fail('tables are edited in a TeX document’s session, and this one is not');
-      this.#inner = createTableSession(context, tex);
-      for (const m of this.#waiting.splice(0)) this.#inner.receive(m);
+      this.#inner = tex.derive(context, createTableSession);
+      for (const m of this.#waiting.splice(0)) this.#inner?.receive(m);
     });
   }
   receive(m: ClientMessage): void {
@@ -242,11 +248,11 @@ class TableHost implements SessionHost {
   }
   dispose(): void {
     this.#disposed = true;
-    this.#inner?.dispose();
+    void this.#inner?.dispose();
     this.#inner = null;
   }
   memory(): SessionMemory {
-    return this.#inner?.memory() ?? { engine: 0, checkpoints: 0 };
+    return this.#inner?.memory?.() ?? { engine: 0, checkpoints: 0 };
   }
 }
 

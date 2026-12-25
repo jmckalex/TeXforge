@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 
-import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { clipboard, ipcMain, screen, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 
 import { coreSlot, INVOKE, SEND, type FileStamp, type TrustKind } from '../shared/api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
@@ -20,8 +20,10 @@ import { installMiKTeXPackage, MIKTEX_PACKAGE_NAME } from './miktex-install.ts';
 import { absolutePath, outsideOptions } from './outside.ts';
 import { PROJECT_FILE } from './project-settings.ts';
 import { runFileOf, runSwitchOf } from './run-engines.ts';
+import { panelMenu } from './panel-menu.ts';
 import { ask, pickSave } from './prompt.ts';
 import { applyRendererPatch, rendererView, type UserSettingsStore } from './settings.ts';
+import { setShownTextSize } from './registry-menu.ts';
 import type { WindowManager, WindowRecord } from './windows.ts';
 
 export interface IpcContext {
@@ -48,6 +50,15 @@ function isStamp(v: unknown): v is FileStamp {
   if (typeof v !== 'object' || v === null) return false;
   const s = v as Record<string, unknown>;
   return typeof s.mtimeMs === 'number' && typeof s.size === 'number';
+}
+
+/** View → Fit Editor: `dx` px wider (narrower below 0), moved left where the screen ends on the right; not in full screen. */
+function changeWidth(win: BrowserWindow, dx: number): void {
+  if (dx === 0 || win.isDestroyed() || win.isFullScreen()) return;
+  const b = win.getBounds();
+  const area = screen.getDisplayMatching(b).workArea;
+  const width = Math.min(b.width + Math.ceil(dx), Math.max(area.width, b.width));
+  win.setBounds({ ...b, width, x: Math.max(area.x, Math.min(b.x, area.x + area.width - width)) });
 }
 
 export function registerIpc(ctx: IpcContext): void {
@@ -98,7 +109,10 @@ export function registerIpc(ctx: IpcContext): void {
   handle(INVOKE.editorMenu, (r, target) => editorMenu(r.win, windows.headless, target));
   // The preview's menu on a picture (editor-menu.ts): line numbers come in, for the items' labels
   handle(INVOKE.previewMenu, (r, lines) => previewMenu(r.win, windows.headless, lines));
+  // The menu of a side bar tab (panel-menu.ts): where to move the panel
+  handle(INVOKE.panelMenu, (r, target) => panelMenu(r.win, windows.headless, target));
   handle(INVOKE.projectRename, (r, rel, name) => windows.renameEntry(r, rel, name));
+  handle(INVOKE.projectReveal, (r, rel) => windows.revealEntry(r, rel));
   handle(INVOKE.projectTrash, (r, rel, unsaved) => windows.trashEntry(r, rel, unsaved));
   handle(INVOKE.projectNewFolder, (r, parent) => windows.newFolder(r, parent));
   handle(INVOKE.projectNewFile, (r, folder) => windows.newFileIn(r, folder));
@@ -173,7 +187,8 @@ export function registerIpc(ctx: IpcContext): void {
     const options = {
       title: 'Export PDF',
       buttonLabel: 'Export',
-      defaultPath: path.join(root, `${stem}.pdf`),
+      // beside the document, also when that lies in a subfolder of the project
+      defaultPath: path.join(root, path.posix.dirname(shown.replace(/\\/g, '/')), `${stem}.pdf`),
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
       properties: ['createDirectory' as const, 'showOverwriteConfirmation' as const],
     };
@@ -262,6 +277,10 @@ export function registerIpc(ctx: IpcContext): void {
     const slot = slotOf(raw);
     if (slot !== null) core.show(r.id, slot);
   });
+  // View → Scale Text: the size shown, which Larger and Smaller go on from
+  on(SEND.windowTextSize, (r, _event, px) => setShownTextSize(r, typeof px === 'number' && px >= 8 && px <= 32 ? px : null));
+  // View → Fit Editor: a wider or narrower window, as far as the screen allows (not in full screen)
+  handle(INVOKE.windowChangeWidth, (r, dx) => changeWidth(r.win, typeof dx === 'number' && Number.isFinite(dx) ? Math.max(-10_000, Math.min(dx, 10_000)) : 0));
   // a notice's "About Wrapping": the help at one of its sections (an anchor, nothing else)
   on(SEND.windowOpenHelp, (_r, _event, anchor) => {
     if (typeof anchor === 'string' && /^[a-z0-9-]{1,80}$/.test(anchor)) ctx.openHelp?.(anchor);

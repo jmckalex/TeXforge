@@ -11,8 +11,11 @@
  *   away. An edit of text the user has changed since it was read is refused; one read again is
  *   made. Disconnect in the window ends the connection, and the server goes back to the files on
  *   disk; Disconnect also forgot the project's Allow, so a new server is asked again. With the
- *   setting turned off there is no socket and no endpoint file, and a new server works as in
- *   stage A.
+ *   the setting turned off there is no socket and no endpoint file, and a new server works as in
+ *   stage A. The AI side bar's own server (docs/23 §9), which main starts with a ticket for its
+ *   answer, is “AI side bar” in the window, is asked about in words of its own, reads the unsaved
+ *   buffer and edits it as one Undo step. With a paper in a subfolder, `typeset` names a shared
+ *   file whose unsaved changes it did not take (a second app, on that folder).
  *
  *   npm run e2e:mcp-live -w @texforge/app          (builds first)
  */
@@ -21,6 +24,8 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -67,11 +72,11 @@ class Relay {
   stderr = '';
   readonly exited: Promise<number | null>;
 
-  constructor() {
-    this.child = spawn(process.execPath, ['--no-warnings', TF, 'mcp', '--project', proj, '--user-data', a.userData], {
+  constructor(at: { proj: string; userData: string } = { proj, userData: a.userData }) {
+    this.child = spawn(process.execPath, ['--no-warnings', TF, 'mcp', '--project', at.proj, '--user-data', at.userData], {
       cwd: REPO,
       stdio: 'pipe',
-      env: { ...process.env, TEXFORGE_USER_DATA: a.userData, TEXFORGE_DATA_DIR: a.userData },
+      env: { ...process.env, TEXFORGE_USER_DATA: at.userData, TEXFORGE_DATA_DIR: at.userData },
     });
     let buf = '';
     this.child.stdout.setEncoding('utf8');
@@ -344,4 +349,117 @@ test('MCP support off: the window stops listening whatever its own setting, a ru
   await relay.end();
   relay = null;
   await writeFile(file, JSON.stringify({ ...s, assistant: { mcp: true, connect: false, reviewEdits: false } }));
+});
+
+test('the AI side bar’s own server, which main starts with a ticket: named in the window, asked about in words of its own, reads the unsaved buffer and edits it as one Undo step', async () => {
+  // a model server of the test's own, which calls two tools and then says it is done
+  const chats: Array<{ tools?: unknown[]; messages: Array<{ role: string; content: string }> }> = [];
+  const event = (delta: object, finish: string): string => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  const call = (name: string, args: object): string => event({ tool_calls: [{ index: 0, id: `call_${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls');
+  const replies = [
+    call('read_buffer', { line_numbers: false }),
+    call('edit_buffer', { file: 'main.tex', version: 0, edits: [{ old: 'The end. 곁창에서, not saved.', new: '끝. The very end.' }] }),
+    event({ content: 'Done.' }, 'stop'),
+  ];
+  const model = http.createServer(async (req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    for await (const piece of req) raw += piece as string;
+    if (req.url !== '/v1/chat/completions') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'tiny-chat' }] }));
+    chats.push(JSON.parse(raw) as (typeof chats)[number]);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(`${replies.shift() ?? event({ content: 'Nothing more.' }, 'stop')}data: [DONE]\n\n`);
+  });
+  await new Promise<void>((done) => model.listen(0, '127.0.0.1', done));
+  try {
+    // connecting again, and no answer yet, so that main asks the side bar's own question
+    const file = path.join(a.userData, 'settings.json');
+    const s = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+    const ai = { backend: 'openai', omlx: false, address: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`, model: 'tiny-chat', claudePath: path.join(tmp, 'no-claude') };
+    await writeFile(file, JSON.stringify({ ...s, ai, assistant: { mcp: true, connect: true, reviewEdits: false } }));
+    await waitUntil('listening', async () => (await socketOf()).state === 'listening', 10_000);
+    await writeFile(path.join(a.userData, 'assistant-grants.json'), JSON.stringify({ version: 1, projects: {} }));
+    await a.answer('assistant', 0);
+    // unsaved text in the window, at the end of the last paragraph
+    await probe(a.page, (ed) => ed.select(ed.text().indexOf('The end.') + 'The end.'.length));
+    await a.page.getByTestId('editor-text').focus();
+    await a.page.keyboard.insertText(' 곁창에서, not saved.');
+    const before = await text();
+
+    await a.clickMenu('toggle-ai-bar');
+    await a.page.getByTestId('ai-input').fill('Put the end in other words.');
+    await a.page.getByTestId('ai-input').press('Enter');
+    await waitUntil('the answer', async () => (await a.page.getByTestId('ai-answer').last().textContent().catch(() => ''))!.includes('Done.'), 60_000);
+    const asked = (await a.prompts()).filter((p) => p.purpose === 'assistant').at(-1)!;
+    assert.equal(asked.message, 'Allow the AI side bar to work in “proj”?');
+    assert.match(asked.detail ?? '', /model chosen in the side bar/);
+    const indicator = a.page.getByTestId('assistant-indicator');
+    await waitUntil('the indicator', () => indicator.isVisible(), 10_000);
+    assert.match((await indicator.textContent()) ?? '', /AI side bar connected/);
+
+    assert.equal(chats[0]!.tools!.length, 20);
+    // what the model was told by read_buffer: the buffer, with what is not saved
+    const read = chats[1]!.messages.at(-1)!;
+    assert.equal(read.role, 'tool');
+    assert.match(read.content, /unsaved changes/);
+    assert.match(read.content, /The end\. 곁창에서, not saved\./);
+    assert.equal(await text(), before.replace('The end. 곁창에서, not saved.', '끝. The very end.'));
+    await a.page.getByTestId('editor-text').focus();
+    await a.page.keyboard.press('Meta+z');
+    await waitUntil('one Undo takes it back', async () => (await text()) === before, 5000);
+    assert.equal(await readFile(path.join(proj, 'main.tex'), 'utf8'), MAIN, 'nothing saved');
+  } finally {
+    model.closeAllConnections();
+    model.close();
+  }
+});
+
+test('a paper in a subfolder: typeset names a shared file whose unsaved changes it did not take, and takes them once saved', async () => {
+  const folder = path.join(tmp, 'all');
+  const files: Record<string, string> = {
+    'papers/one/main.tex': '\\documentclass{article}\n\\begin{document}\nThe paper.\n\n\\input{../../shared/common}\n\\end{document}\n',
+    'shared/common.tex': 'Shared words.\n\nA \\nosuchmacro{} here.\n',
+  };
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
+    await writeFile(path.join(folder, name), content);
+  }
+  const b = await App.launch({ userData: path.join(tmp, 'u2'), args: ['--use-mock-keychain'], warmFormats: true, settings: { editor: { autosave: 'off' }, assistant: { connect: true } } });
+  let other: Relay | null = null;
+  try {
+    await b.answer('assistant', 0); // Allow
+    await b.path('open-folder', folder);
+    await b.clickMenu('open-folder');
+    await b.page.getByTestId('file-entry').or(b.page.getByTestId('folder-entry')).first().waitFor({ state: 'attached', timeout: 60_000 });
+    other = new Relay({ proj: folder, userData: b.userData });
+    await other.start();
+    for (const name of ['papers/one/main.tex', 'shared/common.tex']) {
+      await other.ok('open_in_app', { file: name });
+      await waitUntil(`${name} shown`, async () => (await probe(b.page, (ed) => ed.file()).catch(() => null)) === name, 30_000);
+    }
+    const words = 'TeXforge’s window: the open buffers, unsaved changes included';
+    const first = await other.ok('typeset', { timeout_seconds: 300 });
+    assert.equal(first.document, 'papers/one/main.tex');
+    assert.equal(first.errors, 1);
+    assert.equal(first.typeset_by, words);
+
+    const read = await other.call('read_buffer', { file: 'shared/common.tex' });
+    const version = Number(/version (\d+)/.exec(read.text)![1]);
+    const done = await other.ok('edit_buffer', { file: 'shared/common.tex', version, edits: [{ old: 'A \\nosuchmacro{} here.', new: 'A repaired line here.' }] });
+    assert.equal(done.outcome, 'applied');
+    for (const tool of ['typeset', 'diagnostics']) {
+      const unsaved = await other.ok(tool, { timeout_seconds: 300 });
+      assert.equal(unsaved.errors, 1, `${tool}: the shared file as it is saved`);
+      assert.equal(unsaved.typeset_by, `${words}, but shared/common.tex as it is saved: it lies outside the document’s folder, so its unsaved changes are typeset once the user saves it`);
+    }
+
+    await b.clickMenu('save-all');
+    await waitUntil('typeset from the saved file', async () => (await other!.ok('typeset', { timeout_seconds: 300 })).errors === 0, 120_000);
+    assert.equal((await other.ok('typeset', { timeout_seconds: 300 })).typeset_by, words);
+    await other.end();
+    other = null;
+  } finally {
+    other?.child.kill();
+    await b.close().catch(() => undefined);
+  }
 });

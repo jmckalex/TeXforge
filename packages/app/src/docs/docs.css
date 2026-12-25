@@ -58,7 +58,7 @@ body {
 .dz-bar input,
 .dz-bar select {
   font: inherit;
-  color: inherit;
+  color: var(--fg-side, var(--fg));
   background: var(--bg-side);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -119,6 +119,7 @@ body {
   margin: 48px auto;
   max-width: 34em;
   padding: 0 20px;
+  color: var(--fg-side, var(--fg));
 }
 .dz-message h2 {
   font-size: 15px;
@@ -127,7 +128,7 @@ body {
 }
 .dz-message p {
   margin: 0 0 16px;
-  color: var(--muted);
+  color: var(--fg-side, var(--muted));
   user-select: text;
 }
 .dz-message button {

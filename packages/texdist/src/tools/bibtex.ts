@@ -13,7 +13,7 @@
  */
 import type { generation } from '@texforge/core';
 import { fingerprintOf } from '../hash.ts';
-import { bibtexAuxLines, projectRelative, toolPath, type AuxLines } from './aux.ts';
+import { bibtexAuxLines, projectRelative, searchedPath, type AuxLines } from './aux.ts';
 import { BiblifyFailure, departureDiagnostics } from './biblify.ts';
 import type { Biblify } from './biblify.ts';
 import { formatMessage, parseBibtexLog } from './logs.ts';
@@ -44,7 +44,7 @@ export interface BibtexToolOptions {
  */
 function inProject(world: ToolWorld, name: string, suffix: string): { path: string | null; bytes: Uint8Array | null } {
   const withSuffix = name.endsWith(suffix) ? name : name + suffix;
-  const path = toolPath(withSuffix);
+  const path = searchedPath(world, withSuffix);
   return { path, bytes: path ? world.read(path) : null };
 }
 

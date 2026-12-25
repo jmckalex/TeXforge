@@ -16,11 +16,13 @@ import './viewer/layout/thumbnails.css';
 import type { FileId, Request, SessionMessage, View } from '@texforge/protocol';
 import type { MapLine } from './viewer/anchor.ts';
 import { now, ViewerController, type Metric, type SourcePoint } from './viewer/controller.ts';
+import { DragSelect } from './viewer/drag-select.ts';
 import { Inspector } from './viewer/inspector.ts';
 import { stepZoom, type Spread, type ZoomMode } from './viewer/layout.ts';
 import { ThumbnailStrip } from './viewer/layout/thumbnails.ts';
 import type { PreviewViewApi, PreviewViewState } from './viewer/layout/view-state.ts';
 import type { PageLink } from './viewer/links.ts';
+import type { Highlight } from './viewer/page-select.ts';
 import { NIGHT_FILTER, Peek, type PeekAnswer, type PeekRequest } from './viewer/peek.ts';
 import { defaultWorkerCount, WorkerPool, type RasterPool } from './viewer/pool.ts';
 import { ProgressPanel, type PagesShown, type ProgressView } from './viewer/progress.ts';
@@ -30,6 +32,12 @@ import { isMac, ViewerView } from './viewer/view.ts';
 export interface PreviewPaneHost {
   send(message: View | Request): void;
   reveal(file: FileId, line: number, column?: number): void;
+  /**
+   * Select in the editor the source of what a drag over the pages highlighted (viewer/drag-select.ts).
+   * False: the text where it began has no place of its own in the sources, and the pane does what a
+   * click there does.
+   */
+  select?(page: Highlight): Promise<boolean>;
   /**
    * Open a URL in the system browser. The shell does it (only the main process can), and main
    * asks the user first, in a native dialog (docs/11 §3: trust is granted by main, never on the
@@ -188,6 +196,8 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
   #lastViewKey = '';
   /** Pictures of targets for hover previews (viewer/peek.ts). */
   #peek: Peek | null = null;
+  /** The drag over the pages with the modifier (viewer/drag-select.ts). */
+  #drag: DragSelect | null = null;
 
   constructor(host: PreviewPaneHost, options: PreviewPaneOptions) {
     this.#host = host;
@@ -253,6 +263,13 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
       ...(this.#options.padding !== undefined ? { padding: this.#options.padding } : {}),
     });
     this.#controller = controller;
+    this.#drag = new DragSelect({
+      view: this.#view,
+      controller,
+      select: (page) => this.#host.select?.(page) ?? false,
+      // (what the view's own click does: a link's target's source, else the source there)
+      click: (i, x, y, link) => (link ? this.#link(i, link, true) : void controller?.inverseAt(i, x, y)),
+    });
     this.#peek = new Peek(controller, { mapLine: this.#options.mapLine ?? this.#host.mapLine, dpr: () => this.#view.dpr() });
     this.#inspector = new Inspector(controller.model);
     this.#root.append(this.#inspector.element);
@@ -295,6 +312,8 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
     this.#controller.receive(message, arrivedAt);
     // pictures of pages typeset again are not shown again
     if (this.#controller.model.epoch !== epoch || message.type === 'page') this.#peek?.prune();
+    // nor a highlight of what they said before (a page replaced, or gone)
+    if (message.type === 'page' || message.type === 'invalidated' || message.type === 'status') this.#drag?.pagesChanged();
     if (message.type === 'page' || message.type === 'invalidated') this.#strip?.pageArrived();
     this.#inspector.receive(message);
     this.#queueToolbar();
@@ -414,6 +433,7 @@ class PreviewPane implements PreviewPaneLike, PreviewViewApi {
   }
 
   dispose(): void {
+    this.#drag?.dispose();
     this.#peek?.clear();
     this.#progress.dispose();
     this.#strip?.dispose();

@@ -414,7 +414,7 @@ export function treeFileOf(enginePath: string | null | undefined): string | null
   return rel && !rel.split('/').some((s) => s === '' || s === '.' || s === '..') ? rel : null;
 }
 
-export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined, miktexPackage?: (name: string) => string | null): Diagnostic {
+export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | undefined, miktexPackage?: (name: string) => string | null, outsideName?: (path: string) => string | null): Diagnostic {
   if (d.kind === 'outside') return { severity: 'warning', kind: 'file', message: d.message, needs: 'outside-file', path: d.path ?? '', page: d.page, order: d.order };
   if (d.kind === 'shell') return { severity: 'warning', kind: 'tool', message: d.message, ...(d.needs ? { needs: d.needs } : {}), page: d.page, order: d.order };
   const severity = d.kind === 'error' || d.kind === 'fatal' || d.kind === 'exit' || d.kind === 'watchdog' || d.kind === 'crash' || d.kind === 'unreadable' ? 'error' : 'warning';
@@ -448,6 +448,11 @@ export function diagnosticOf(d: DiagRecord, versionOf: (f: string) => number | u
   } else {
     const t = treeFileOf(d.path);
     if (t) out.treeFile = t;
+    else if (d.path) {
+      // a file of the opened folder outside a paper's (session/paper-folder.ts)
+      const name = outsideName?.(d.path);
+      if (name) out.file = name;
+    }
   }
   if (d.line > 0) out.line = d.line;
   if (d.lineTo !== undefined && d.lineTo > 0) out.lineTo = d.lineTo;
@@ -2820,20 +2825,31 @@ export class Conductor {
     this.#emit({ type: 'status', phase, epoch: this.epoch, current: this.deliveredUpTo, ...(detail ? { detail } : {}) });
   }
 
-  /** What frame-lines.ts reads of the run: the project's TeX files it opened, as it read them. */
+  /** What frame-lines.ts reads of the run: the TeX files it opened, as it read them. */
   #frameSources(): FrameSources {
     const vfs = this.host.vfs;
     const texts = new Map<string, string | null>();
+    // files of the opened folder outside a paper's own (session/paper-folder.ts), by their names
+    const { outsideName } = this.host.options;
+    const elsewhere = new Map<string, string>();
+    for (const path of outsideName ? vfs.journal.openedPaths('/') : []) {
+      const name = outsideName!(path);
+      if (name) elsewhere.set(name, path);
+    }
     return {
       jobname: this.host.jobname,
       text: (file) => {
         if (!texts.has(file)) {
-          const c = vfs.project.file(file);
-          texts.set(file, c ? new TextDecoder().decode(c.bytes) : null);
+          const path = elsewhere.get(file);
+          const bytes = path ? vfs.outsideFile(path) : vfs.project.file(file)?.bytes;
+          texts.set(file, bytes ? new TextDecoder().decode(bytes) : null);
         }
         return texts.get(file)!;
       },
-      files: () => vfs.journal.openedPaths('/p/').map((p) => p.slice(3)).filter((f) => /\.(tex|ltx)$/i.test(f) && !vfs.isGenerated(`/p/${f}`) && vfs.project.kind(f) === 'file'),
+      files: () => [
+        ...vfs.journal.openedPaths('/p/').map((p) => p.slice(3)).filter((f) => /\.(tex|ltx)$/i.test(f) && !vfs.isGenerated(`/p/${f}`) && vfs.project.kind(f) === 'file'),
+        ...[...elsewhere.keys()].filter((f) => /\.(tex|ltx)$/i.test(f)),
+      ],
       versionOf: (file) => vfs.versionOf(file),
     };
   }
@@ -2856,7 +2872,7 @@ export class Conductor {
     const miktexPackage = this.host.options.tree.miktexPackage;
     const frames = this.#o.frameLines ? this.#frameSources() : null;
     for (const d of this.host.diagnostics) {
-      const x0 = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage));
+      const x0 = this.#atLoadingLine(diagnosticOf(d, v, miktexPackage, this.host.options.outsideName));
       // an error in a beamer frame at its line, not the frame's end or its .vrb file's (frame-lines.ts)
       const x = frames ? placeFrameDiagnostic(x0, frames) : x0;
       // A font being made from Metafont is not mentioned; one Metafont failed to make, in its words.

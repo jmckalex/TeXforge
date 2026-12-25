@@ -531,6 +531,65 @@ blanks breakable) the two re-fills are identical.
 - A dashed ruler at `column` in every mode (hard wrap's column, soft wrap's
   bound), drawn only while the column is inside the text's width: past it,
   lines break at the pane's edge and the ruler would only widen the scroller.
+  Not drawn where soft wrap runs to the window's width (below).
+- **One width of the fill column** (`column-width.ts`), for the ruler, soft
+  wrap's bound and the two functions below. Monospaced font (`0`, `i`, `m`,
+  `W` and the space equally wide): `column` × the character. Proportional: a
+  column has no width of its own, so `column` × the average character of a
+  fixed sample of ordinary English in the editor's font, and 8 % more, in em
+  (never taken from what is on screen; measured again when the font changes
+  or has loaded). The 8 % was checked on 215 hard-wrapped lines of a made-up
+  article in Atkinson Hyperlegible Next at 14 px: column 536.9 px, the widest
+  line 532.4 px, none wider. Before, the ruler stood at `column` ×
+  `defaultCharacterWidth` and soft wrap broke at `column` `ch`, the width of
+  `0`: in that font 726 px of rows with the ruler in the middle of them.
+  `--tf-column-width` (on the scroller, unset for a monospaced font, so that
+  `ch` stays) carries it to soft wrap's bound.
+- **Wrap to Window Width** (`editor.wrapToWindow`, `view.wrap-to-window`,
+  ⌥Z): the facet `wrapToWindow` takes soft wrap's bound and its ruler away, so
+  that rows break at the pane's edge; hard wrap is untouched and keeps its
+  ruler (switched on over such a file, the status bar says why nothing
+  moves). The key is the registry's `Alt-z`, matched by the key code in the
+  window's listener, which takes it (nothing typed, and the menu item does
+  not act as well); while a syllable is composed it is left to the input
+  method. A held key switches once: a command with a check mark acts once for
+  each press, and its repeats are taken and do nothing (runner.ts). The place
+  is kept across the switch (below).
+- **Fit Editor to Fill Column** (`view.fit-editor`, a window command, once):
+  the divider (`ui.split`) is set so that gutters, column, line paddings and
+  scroll bar fill the editor; where the PDF would get less than 15 % of the
+  panes, the window is made wider first (`window.changeWidth`, within the
+  screen; not in full screen). It switches Scale Text off, and Wrap to Window
+  Width where the file shown has soft wrap.
+- **Scale Text to Editor Width** (`editor.scaleText`, `view.scale-text`): the
+  view plugin `textFit` sets `font-size` on the scroller (text and gutters)
+  to the largest size, in tenths of a px from 8 to 32, at which gutters and
+  column fit (`fittingSize`, from widths in em, so that the size cannot swing
+  with the gutters it changes); at most one change a frame, the place kept
+  (below). `editor.fontSize` is not changed. Larger and Smaller switch it off
+  and go on from the size shown (the window tells main:
+  `window.shownTextSize`). Read-only tabs have no column: they are shown at the
+  size the file beside them had. Wrap to Window Width and Scale Text switch
+  each other off.
+- **The place, where one of these breaks the rows anew** (`placeOnScreen`,
+  `putBack`): the cursor's row stays at its height in the pane if it was in
+  view, else the first row in view stays first, at its height (below 0 where it
+  begins above the edge). It is put back with a scroll target of CodeMirror's
+  (`EditorView.scrollIntoView`, `y: 'start'`, the height as `yMargin`), which
+  is applied in the pass that lays the new rows out. Do not write `scrollTop`
+  for this: CodeMirror corrects it for the heights that have changed above the
+  view, and the change counts twice. Scale Text sets the size in the
+  measuring's write phase, where nothing may be dispatched, and puts the place
+  back in a microtask, before a frame is painted. At a resize the rows have
+  broken before it can look, so it uses the place as last seen at rest (on
+  scroll, after a change of the selection, the text or the view's height) or as
+  last put back; where a put-back left the view it does not look again, or the
+  place would creep. While somebody else's scroll target is on its way (a search hit, a
+  click in Problems, the way back from the PDF) it puts no place back, and
+  where the rows break anew meanwhile it asks for that target again, or the
+  view would end somewhere else. Its `ResizeObserver` catches a width that
+  CodeMirror lets pass just after a redraw, as when the divider is dragged
+  fast.
 - CodeMirror's history makes the selection of a redo by mapping the
   selection before the event through its changes, and maps a range by moving
   its start forward and its end back. When the user typed over a selection
@@ -639,9 +698,46 @@ brings the TeX colours for dark (`texHighlightStyleDark`, `latex.ts`;
 app's dark selection and search matches (a `baseTheme` with `&dark` rules,
 since CodeMirror's are darker than the pane or cyan and magenta). The
 Snippets page's editor has it too, with dark colours for snippet files
-(`snippets/file-editor.ts`). Minted colours are separate (`light-dark()`,
-docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4, Appearance: a
-keyword's colour follows View → Appearance).
+(`snippets/file-editor.ts`). Minted colours are chosen by CSS `light-dark()`
+(`code.ts`, docs/17 §4). Unit: `appearance.test.ts`; e2e `beta` (item 4,
+Appearance: a keyword's colour follows View → Appearance).
+
+**Colour themes** (2026-12-22). A VS Code colour theme is a set of values for
+custom properties on the window's root (`app/src/shared/color-theme.ts`; main
+puts them in every window as a style sheet, and sets `data-theme` to the
+theme's kind). So every colour of the editor reads a property, with the colour
+it has without a theme as the fall-back: `--syn-<role>`, with `-style` and
+`-weight`, for the syntax (`syn()`, `theme-colors.ts`; minted listings too,
+by their Pygments token class) and `--ed-<part>` for the rest. What
+CodeMirror and its packages colour themselves is repeated in `themeColors`
+(`theme-colors.ts`) with their defaults as fall-backs; those rules have the
+packages' own selectors, so `followAppearance()`, which includes them, comes
+first in a state's extensions. CodeMirror's lint squiggles and gutter marks
+are pictures with their colours inside: while a theme is in use
+(`@container style(--ed-themed: 1)`) they are drawn with a wavy underline and
+plain shapes instead. The typeset pages keep Paper and Night. A new colour in
+a window or in the editor takes a property and a value for it in the
+conversion: `app/test/color-theme.test.ts` fails without them.
+The conversion does not follow a theme that would hide text: a selection, and
+the selected word's other places, are made more see-through until the editor's
+text reads 4.5 : 1 on them, but never so far that they cannot be seen (1.2 : 1
+against the background), and a chosen completion that would hardly show takes
+the accent button's colours. A text colour counts only together with the
+background the theme states it for; `editor.foreground` and `errorForeground`
+count on their own, and a hover's and the chosen completion's texts are picked
+as VS Code picks them, apart from the backgrounds: the first in its order that
+reads 3 : 1 on what is drawn. The editor's, the side bar's and the button's
+text keep the theme's colour from 3 : 1 up and are made readable below it, and
+`descriptionForeground` is used for quiet text only if it reaches 3 : 1 on the
+editor, the side bar and the windows' background alike. An error's and a
+warning's colour, written as text in the windows, is the first of the theme's
+that reads 3 : 1 on all three, else the first made to; a wholly clear one is
+none. A colour made readable stays on its side of the surface where it can:
+light text stays light. A high contrast theme outlines the command palette's
+chosen row and draws borders in VS Code's contrast border. Section titles and
+verbatim text are coloured by the theme's general rules for headings and raw
+text, although VS Code leaves both plain in Dracula, so that titles and listings
+stand out in a long paper.
 
 **Long lines on screen** (2026-12-19; `editor/src/soft-wrap.ts`; one wrap
 mode for 0.7.2). In every mode a line longer than the pane is shown on several

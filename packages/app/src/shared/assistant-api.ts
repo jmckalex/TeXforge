@@ -40,6 +40,34 @@ export const LIVE_HELLO_MS = 10_000;
 export const LIVE_DIR = 'assistant';
 export const LIVE_SOCKET = 'live.sock';
 
+// ---------------------------------------------------------------- the AI side bar's own server
+
+/**
+ * The environment variable that gives the side bar's server its ticket (main/ai/tool-host.ts):
+ * the server reads it once and takes it out, and sends it with its project message, so that main
+ * knows the connection as the side bar's own (docs/23 §9).
+ */
+export const SIDE_BAR_TICKET_ENV = 'TEXFORGE_SIDE_BAR';
+/**
+ * Set to '1' for a side bar's server started while the side bar's own rules hold (`ai.tools` is
+ * `own`): a snippet then reads no more than the model may (docs/27 §3). Read once, and taken out.
+ */
+export const SIDE_BAR_OWN_ENV = 'TEXFORGE_SIDE_BAR_OWN';
+/** What the side bar's connection is called, in the status bar and in the question. */
+export const SIDE_BAR_NAME = 'AI side bar';
+
+/**
+ * Whether the side bar's model may work in a window now, and if not, why, in words for the line in
+ * the side bar (main/assistant/server.ts `access`).
+ */
+export type SideBarAccess = { ok: true } | { ok: false; why: 'mcp-off' | 'connect-off' | 'unavailable' | 'denied' | 'not-asked'; words: string };
+
+/** Of a request of the side bar's: the answer that runs in the window, and whether its own rules hold (`ai.tools` is `own`). */
+export interface SideBarRequest {
+  turn: string;
+  own: boolean;
+}
+
 // ---------------------------------------------------------------- MCP server → main
 
 /** The first message after the handshake (main/assistant/auth.ts): which project, and who asks. */
@@ -49,6 +77,8 @@ export interface LiveProject {
   root: string;
   /** What the assistant calls itself (its MCP clientInfo), shown in the question and the indicator. */
   client: { name: string; version: string };
+  /** The side bar's server only: the ticket main made for it (`ticketFor`), good for one connection. */
+  ticket?: string;
 }
 
 export interface LiveEdit {
@@ -76,7 +106,7 @@ export type LiveRequest = LiveOp & { type: 'request'; id: number };
 
 // ---------------------------------------------------------------- main → MCP server
 
-export type RefusedReason = 'no-window' | 'denied' | 'protocol' | 'turned-off' | 'unavailable';
+export type RefusedReason = 'no-window' | 'denied' | 'protocol' | 'turned-off' | 'unavailable' | 'ticket';
 export type ByeReason = 'disconnected' | 'turned-off' | 'window-closed' | 'quit' | 'withdrawn' | 'protocol';
 
 export type LiveReply =
@@ -88,10 +118,25 @@ export type LiveReply =
 
 // ---------------------------------------------------------------- main ↔ the project window
 
-/** Main → the window: a request to answer with `assistant.answer(nonce, …)`. `review`: the user's "review first". */
-export type AssistantRequest = LiveOp & { nonce: string; review: boolean };
+/** Main → the window: a request to answer with `assistant.answer(nonce, …)`. `review`: the user's "review first"; `sideBar`: the AI side bar's own. */
+export type AssistantRequest = LiveOp & { nonce: string; review: boolean; sideBar?: SideBarRequest };
 
 export type AssistantAnswer = { ok: true; result: unknown } | { ok: false; error: string };
+
+/**
+ * The edit of a window's answer to `edit`, `insert` or `replace-selection`, if it changed
+ * something: its first to its last changed line. The other outcomes (rejected, still waiting, …)
+ * changed nothing.
+ */
+export function editMade(result: unknown): { file: string; fromLine: number; toLine: number; version?: number } | null {
+  if (!isObj(result) || (result['outcome'] !== 'applied' && result['outcome'] !== 'accepted by the user')) return null;
+  const { file, lines, version } = result;
+  if (typeof file !== 'string' || !Array.isArray(lines)) return null;
+  const at = (key: 'from' | 'to'): number[] => lines.map((l: unknown) => (isObj(l) ? l[key] : undefined)).filter((n): n is number => whole(n, 1, Number.MAX_SAFE_INTEGER));
+  const [from, to] = [at('from'), at('to')];
+  if (from.length === 0 || to.length === 0) return null;
+  return { file, fromLine: Math.min(...from), toLine: Math.max(...to), ...(whole(version, 0, Number.MAX_SAFE_INTEGER) ? { version: version as number } : {}) };
+}
 
 /** Main → the window: the assistants connected to it now (none: the indicator goes). */
 export interface AssistantState {
@@ -132,13 +177,15 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; message: string }
 /** The first message after the handshake, checked. */
 export function checkProject(raw: unknown): Checked<LiveProject> {
   if (!isObj(raw) || raw.type !== 'project') return { ok: false, message: 'the first message after the handshake must say which project' };
-  const bad = extra(raw, ['root', 'client']);
+  const bad = extra(raw, ['root', 'client', 'ticket']);
   if (bad) return { ok: false, message: `unknown field ${JSON.stringify(bad.slice(0, 40))}` };
   if (!text(raw.root, 4096) || !/^(\/|[A-Za-z]:[\\/])/.test(raw.root)) return { ok: false, message: 'root must be an absolute path' };
   const c = raw.client;
   if (!isObj(c) || extra(c, ['name', 'version']) || !text(c.name, 200) || !text(c.version, 100)) return { ok: false, message: 'client must have a name and a version' };
+  const t = raw.ticket;
+  if (t !== undefined && !(typeof t === 'string' && /^[0-9a-f]{64}$/.test(t))) return { ok: false, message: 'ticket must be 64 hexadecimal digits' };
   const name = cleanClientText(c.name, 60) || 'An AI assistant';
-  return { ok: true, value: { type: 'project', root: raw.root, client: { name, version: cleanClientText(c.version, 30) } } };
+  return { ok: true, value: { type: 'project', root: raw.root, client: { name, version: cleanClientText(c.version, 30) }, ...(t !== undefined ? { ticket: t } : {}) } };
 }
 
 /** A request after the hello, checked field by field. */
@@ -172,7 +219,8 @@ export function checkLiveRequest(raw: unknown): Checked<LiveRequest> & { id?: nu
         if (!isObj(e)) return fail(`edits[${i}] must be an object`);
         const bad = Object.keys(e).find((k) => k !== 'old' && k !== 'new' && k !== 'line');
         if (bad) return fail(`edits[${i}] has an unknown field ${JSON.stringify(bad.slice(0, 40))}`);
-        if (!text(e.old, LIVE_MAX_TEXT) || e.old.length === 0) return fail(`edits[${i}].old must be the text to replace (1 to ${LIVE_MAX_TEXT} characters)`);
+        // (empty: the first text of a file that has none, which the window judges)
+        if (!text(e.old, LIVE_MAX_TEXT)) return fail(`edits[${i}].old must be the text to replace (at most ${LIVE_MAX_TEXT} characters)`);
         if (!text(e.new, LIVE_MAX_TEXT)) return fail(`edits[${i}].new must be text of at most ${LIVE_MAX_TEXT} characters`);
         if (e.line !== undefined && !whole(e.line, 1, 10_000_000)) return fail(`edits[${i}].line must be a line number`);
         edits.push({ old: e.old, new: e.new, ...(e.line !== undefined ? { line: e.line as number } : {}) });

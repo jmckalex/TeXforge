@@ -58,12 +58,12 @@ const PAGE_THEME = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--bg-pane)', color: 'var(--fg)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--mono)', fontSize: '12.5px', lineHeight: '1.5' },
-  '.cm-gutters': { backgroundColor: 'var(--bg-pane)', color: 'var(--muted)', borderRight: '1px solid var(--line)' },
-  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--accent) 6%, transparent)' },
-  '.cm-activeLineGutter': { backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)' },
-  '.cm-content': { caretColor: 'var(--fg)' },
-  '.cm-cursor': { borderLeftColor: 'var(--fg)' },
-  '.cm-tooltip': { backgroundColor: 'var(--bg-pane)', color: 'var(--fg)', border: '1px solid var(--line)', borderRadius: '5px' },
+  '.cm-gutters': { backgroundColor: 'var(--ed-gutter, var(--bg-pane))', color: 'var(--ed-line-number, var(--muted))', borderRight: '1px solid var(--line)' },
+  '.cm-activeLine': { backgroundColor: 'var(--ed-active-line, color-mix(in srgb, var(--accent) 6%, transparent))', outline: '1px solid var(--ed-active-line-border, transparent)', outlineOffset: '-1px' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--ed-active-line, color-mix(in srgb, var(--accent) 10%, transparent))', color: 'var(--ed-line-number-active, var(--muted))' },
+  '.cm-content': { caretColor: 'var(--ed-cursor, var(--fg))' },
+  '.cm-cursor': { borderLeftColor: 'var(--ed-cursor, var(--fg))' },
+  '.cm-tooltip': { backgroundColor: 'var(--ed-tooltip, var(--bg-pane))', color: 'var(--ed-tooltip-fg, var(--fg))', border: '1px solid var(--ed-tooltip-border, var(--line))', borderRadius: '5px' },
 });
 
 export class SnippetsPage {
@@ -283,6 +283,9 @@ export class SnippetsPage {
     const text = this.#drafts.get(`${f.source}:${f.name}`) ?? f.text;
     const readOnly = f.source === 'builtin';
     const ext: Extension[] = [
+      // first: dark when the window is, as the main editor (the file's colours for dark, the dark
+      // selection), and a colour theme's colours over CodeMirror's own
+      followAppearance(),
       lineNumbers(),
       history(),
       drawSelection(),
@@ -299,8 +302,6 @@ export class SnippetsPage {
         this.#trySoon();
       }),
       PAGE_THEME,
-      // dark when the window is, as the main editor: the file's colours for dark, the dark selection
-      followAppearance(),
     ];
     const state = EditorState.create({ doc: text, extensions: ext });
     if (this.#view) this.#view.setState(state);

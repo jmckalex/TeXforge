@@ -58,6 +58,13 @@ describe('the kept view: its shape and its checks', () => {
     });
   });
 
+  it('keeps the AI side bar’s APA 7th switch only while it is on', () => {
+    expect(sanitizeSessionView({ tabs: [], active: null, ai: { style: 'apa7', other: 1 } })).toEqual({ tabs: [], active: null, ai: { style: 'apa7' } });
+    for (const ai of [{ style: null }, { style: 'chicago' }, 'apa7', null, undefined]) {
+      expect(sanitizeSessionView({ tabs: [], active: null, ai }), JSON.stringify(ai)).toEqual({ tabs: [], active: null });
+    }
+  });
+
   it('keeps at most so many tabs and folders', () => {
     const many = Array.from({ length: SESSION_VIEW_LIMITS.tabs + 10 }, (_, i) => tab(`f${i}.tex`));
     expect(sanitizeSessionView({ tabs: many, active: null })!.tabs).toHaveLength(SESSION_VIEW_LIMITS.tabs);
@@ -129,6 +136,7 @@ describe('the tabs of files that are gone, or outside the project', () => {
     const view: SessionView = { tabs: [tab('main.tex'), tab('gone.tex'), tab('sub/b.tex'), tab('sub')], active: 'gone.tex', folders: ['sub', 'old'] };
     expect(await existingSessionView(root, view)).toEqual({ tabs: [tab('main.tex'), tab('sub/b.tex')], active: null, folders: ['sub'] });
     expect(await existingSessionView(root, null)).toBeNull();
+    expect(await existingSessionView(root, { tabs: [], active: null, ai: { style: 'apa7' } })).toEqual({ tabs: [], active: null, ai: { style: 'apa7' } });
   });
 
   it('keeps a file reached through a link out of the project while links may be followed, not while projects are confined', async () => {

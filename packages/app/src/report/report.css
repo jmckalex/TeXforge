@@ -12,6 +12,8 @@
   --ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   color-scheme: light dark;
+  /* ticked checkboxes: a colour theme's accent, else the system's */
+  accent-color: var(--check-accent, auto);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -133,7 +135,7 @@ button {
 }
 /* the light appearance's blue in both: white text on the dark appearance's lighter blue is faint */
 button.primary {
-  background: #2f6fde;
-  border-color: #2f6fde;
-  color: #ffffff;
+  background: var(--accent-button, #2f6fde);
+  border-color: var(--accent-button, #2f6fde);
+  color: var(--accent-button-fg, #ffffff);
 }

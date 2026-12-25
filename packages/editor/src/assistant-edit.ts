@@ -53,6 +53,12 @@ export function resolveReplacements(b: BufferNow, version: number, edits: readon
   const changes: OutsideChange[] = [];
   for (const [i, e] of edits.entries()) {
     const which = edits.length > 1 ? `Replacement ${i + 1}: ` : '';
+    // an empty old: the first text of a file that has none, all of what stands there now
+    if (e.old === '') {
+      if (text.trim() !== '') return { ok: false, reason: `${which}old is empty, which is only for a file that has no text yet. Give the exact text to replace.` };
+      if (edits.length > 1) return { ok: false, reason: 'An empty old stands for the whole file, so give that one replacement only.' };
+      return { ok: true, changes: [{ from: 0, to: text.length, insert: e.new, expect: text }] };
+    }
     const all = occurrences(text, e.old);
     let at: number;
     if (e.line !== undefined) {

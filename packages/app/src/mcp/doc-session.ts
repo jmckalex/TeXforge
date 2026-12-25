@@ -3,10 +3,11 @@
  * folder, without a window, and what a client keeps of its messages: the pages and their shared
  * objects, the sync records, the diagnostics, the status, the structure. The session reads the
  * project from disk; the server tells it which files to look at again before each answer
- * (`Session.diskChanged`), so that an answer is about the files as they are now.
+ * (`Session.diskChanged`; a snippet's session looks again at what it read, `lookAgain`), so that
+ * an answer is about the files as they are now.
  */
 
-import { createSession, sync as syncSearch, type Session, type SessionResources } from '@texforge/core';
+import { createSession, PaperSession, sync as syncSearch, type Session, type SessionResources, type vfs } from '@texforge/core';
 import { assemblePage, MissingObjectError, ResourceStore, type PdfObjectsOutput } from '@texforge/preview';
 import type { BuildSettings, Diagnostic, DocumentEngine, FileId, Page, PdfObject, SessionMessage, Status, Structure } from '@texforge/protocol';
 
@@ -18,6 +19,8 @@ export interface DocOptions {
   resources: SessionResources;
   /** The session's cache folder: TeXforge's own (never the project). */
   cacheDir: string;
+  /** What this session may read, when it is more than the build settings say (own-reading.ts). */
+  outsideAccess?: typeof vfs.OutsideAccess;
   log?: (line: string) => void;
 }
 
@@ -29,14 +32,21 @@ interface SyncPage {
   files: FileId[];
 }
 
-const abortable = (signal: AbortSignal): Promise<'cancelled'> => new Promise((r) => (signal.aborted ? r('cancelled') : signal.addEventListener('abort', () => r('cancelled'), { once: true })));
+export const abortable = (signal: AbortSignal): Promise<'cancelled'> => new Promise((r) => (signal.aborted ? r('cancelled') : signal.addEventListener('abort', () => r('cancelled'), { once: true })));
 
 /** How long a run's end is watched for another run beginning at once (ms). */
 export const REST_GRACE_MS = 250;
 
+/** A status after which no run comes: the session could not be opened, or its loop failed (core session.ts `#fail`, `#crash`). */
+const noMore = (s: Status): boolean => s.phase === 'failed' && (s.epoch === 0 || s.detail === 'internal error');
+
+/** What LaTeX, its packages and the tools write under the job's name, and write anew in each run. */
+const JOB_FILE = /^(\.(aux|toc|lof|lot|lol|loa|loe|out|log|nav|snm|vrb|tdo|idx|ilg|ind|glo|glg|gls|ist|acn|acr|alg|nlo|nls|bcf|run\.xml|blg|bbl|brf|synctex|synctex\.gz|fls|fdb_latexmk|pdf|dvi|xdv|ps)|-blx\.bib|-figure\d+\.\w+)$/;
+
 export class DocSession {
   readonly options: DocOptions;
-  readonly session: Session;
+  /** The session; for a document in a subfolder of the project, rooted there (core session/paper-folder.ts). */
+  readonly session: PaperSession<Session>;
   readonly pages = new Map<number, Page>();
   readonly syncs = new Map<number, SyncPage>();
   readonly #objects = new ResourceStore();
@@ -54,10 +64,10 @@ export class DocSession {
 
   constructor(o: DocOptions) {
     this.options = o;
-    this.session = createSession(
+    this.session = new PaperSession<Session>(
       { emit: (m) => this.#receive(m), cacheDir: o.cacheDir },
       // TikZ's figures are made before the run goes on, as `tf` does: a settled page has its pictures.
-      { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 } },
+      (context, paper) => createSession(context, { resources: o.resources, figureMode: 'wait', diskGather: { quietMs: 10, waitMs: 100 }, ...(paper ? { paper } : {}), ...(o.outsideAccess ? { outsideAccess: o.outsideAccess } : {}) }),
     );
     this.session.receive({ type: 'open', root: o.root, main: o.main, engine: o.engine, settings: o.build });
   }
@@ -121,33 +131,65 @@ export class DocSession {
     }
   }
 
+  /** A change the session has received and not taken up: its status is of a run without it. */
+  get #queued(): boolean {
+    return !this.broken && (this.session.session?.conductor?.pendingChanges ?? 0) > 0;
+  }
+
   /** The phase now: still working, or at rest after a run. */
   get busy(): boolean {
     const p = this.status?.phase;
-    return !this.ended || p === undefined || p === 'booting' || p === 'typesetting' || p === 'settling' || p === 'installing';
+    return this.#queued || !this.ended || p === undefined || p === 'booting' || p === 'typesetting' || p === 'settling' || p === 'installing';
+  }
+
+  /** Nothing more will come from it: it could not be opened, or its loop failed. */
+  get broken(): boolean {
+    return this.#disposed || (this.status !== null && noMore(this.status));
   }
 
   /**
    * Waits until a run has ended: the next `settled` or `failed` when `changed` (a change was just
    * made) or the session is busy, else at once.
+   *
+   * `since`, with `changed`: the epoch the session was at when the change was made. Only the end of
+   * a run of a later one counts then, and one that came before this was asked counts too: a warm
+   * session typesets a change in less time than a look at the disk can take, and an end that was
+   * not listened for does not come again.
    */
-  async rest(changed: boolean, timeoutMs: number, signal: AbortSignal): Promise<Outcome> {
+  async rest(changed: boolean, timeoutMs: number, signal: AbortSignal, since?: number): Promise<Outcome> {
     if (!changed && !this.busy) return this.status?.phase === 'failed' ? 'failed' : 'settled';
+    const after = changed ? since : undefined;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let grace: ReturnType<typeof setTimeout> | null = null;
+    // the end that the grace waits on
+    let over: Outcome | null = null;
     let waiter: ((s: Status) => void) | null = null;
     const ended = new Promise<Outcome>((resolve) => {
       // A run that ends may be one begun before the change reached the session (a change sent
       // while the session was still preparing): if another run starts at once, wait for it too.
-      waiter = (s: Status) => {
+      const heard = (s: Status): void => {
         if (grace) clearTimeout(grace);
         grace = null;
+        over = null;
+        if ((s.phase !== 'settled' && s.phase !== 'failed') || (after !== undefined && s.epoch <= after && !noMore(s))) return;
+        const end = s.phase;
+        over = end;
+        // (not the end while a change is still queued: a new session's first run can be over
+        // before it has taken up the text it was sent, and the next begins when it has)
+        const settle = (): void => {
+          if (this.#queued) grace = setTimeout(settle, REST_GRACE_MS);
+          else resolve(end);
+        };
+        grace = setTimeout(settle, REST_GRACE_MS);
+      };
+      waiter = (s: Status) => {
         this.#statusWaiters.push(waiter!);
-        if (s.phase === 'settled' || s.phase === 'failed') grace = setTimeout(() => resolve(s.phase as Outcome), REST_GRACE_MS);
+        heard(s);
       };
       this.#statusWaiters.push(waiter);
+      if (after !== undefined && this.status) heard(this.status);
     });
-    const timeout = new Promise<Outcome>((r) => (timer = setTimeout(() => r('timeout'), timeoutMs)));
+    const timeout = new Promise<Outcome>((r) => (timer = setTimeout(() => r(this.#queued ? 'timeout' : (over ?? 'timeout')), timeoutMs)));
     try {
       return await Promise.race([ended, timeout, abortable(signal)]);
     } finally {
@@ -155,6 +197,51 @@ export class DocSession {
       if (grace) clearTimeout(grace);
       this.#statusWaiters = this.#statusWaiters.filter((w) => w !== waiter);
     }
+  }
+
+  /**
+   * Looks again at everything the runs have read of the opened folder, and has the session take
+   * what differs now: for a session that no listing of the project tells of the disk
+   * (render_snippet's). It costs what the document read, not what the folder holds, and sees the
+   * files a listing leaves out too (past its limit, hidden ones). How many differed.
+   */
+  lookAgain(): number {
+    const session = this.session.session;
+    const host = session?.host;
+    if (this.#disposed || !session || !host) return 0;
+    try {
+      // the files of the folder it is typeset in, then those outside it (in the opened folder, a
+      // paper's, core session/paper-folder.ts; or beyond it)
+      const paths = new Set(host.vfs.diskPaths([...host.vfs.project.disk.lookedPaths()]));
+      for (const w of host.vfs.watched()) paths.add(w.path);
+      return session.outsideChanged([...paths]);
+    } catch (e) {
+      this.options.log?.(`lookAgain: ${(e as Error).message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * Whether its runs have written files of their own, which a later run would find there: LaTeX
+   * does not write a `filecontents` file a second time, so a session that holds one is not one for
+   * another text.
+   */
+  get holdsWrittenFiles(): boolean {
+    const host = this.session.session?.host;
+    if (!host) return false;
+    const job = `/p/${host.jobname}`;
+    return [...host.vfs.generation.heldPaths()].some((p) => !(p.startsWith(job) && JOB_FILE.test(p.slice(job.length))));
+  }
+
+  /**
+   * How many of the pages held are of the text the session was given after epoch `after` (-1: the
+   * text it has): all of a settled run's, those a run that failed or still goes has reached. The
+   * others are what an earlier text left. null: no run has told of that text yet.
+   */
+  madeSince(after: number): number | null {
+    const s = this.status;
+    if (!s || (s.epoch <= after && !noMore(s))) return null;
+    return s.phase === 'settled' ? this.pageCount : s.current;
   }
 
   /** The page count now: the session's total, else the pages held. */

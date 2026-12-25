@@ -46,6 +46,8 @@ export interface DistributionOptions {
   shellEscape?: 'off' | 'restricted' | 'full';
   /** BuildSettings.indexStyle: the project's style for the main index, for makeindex and the shell-escape runner. */
   indexStyle?: string;
+  /** Added to the environment of the tools' wasm programs (search paths: session/paper-folder.ts). */
+  toolEnv?: Readonly<Record<string, string>>;
   /**
    * BuildSettings.nativePrograms: the user allowed this project to run programs installed on the
    * computer (biber). Default false: none is ever started (docs/03, "Programs outside the sandbox").
@@ -370,7 +372,7 @@ export async function openDistribution(o: DistributionOptions = {}): Promise<Dis
   const tree = texTree(ts);
   if (ts !== atDefault) tree.formatBase = texTree(atDefault);
   const grant = texdist.nativeProgramsGrant({ nativePrograms: o.nativePrograms === true });
-  const wasm = resources.toolDir ? new texdist.WasmTools(resources.toolDir, { env: ts.env }) : null;
+  const wasm = resources.toolDir ? new texdist.WasmTools(resources.toolDir, { env: { ...ts.env, ...o.toolEnv } }) : null;
   const indexStyle = o.indexStyle ? { indexStyle: o.indexStyle } : {};
   const { tools, notes } = texdist.sessionTools({
     trees: ts,

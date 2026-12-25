@@ -7,9 +7,13 @@ import { statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { app, session, type Session } from 'electron';
+import { app, safeStorage, session, type Session } from 'electron';
 
 import { APP_ORIGIN } from '../shared/api.ts';
+import { AI_SECTION } from '../shared/settings-window-api.ts';
+import { createKeyStore } from './ai/key-store.ts';
+import { readOmlx } from './ai/omlx.ts';
+import { registerAi } from './ai/service.ts';
 import { handleAppScheme, registerAppScheme } from './app-protocol.ts';
 import { CoreHost } from './core-host.ts';
 import { holdQuit } from './quit-hold.ts';
@@ -50,6 +54,9 @@ import { isMcpLaunch, startMcpMode } from './mcp-mode.ts';
 import { AssistantGrants } from './assistant/grants.ts';
 import { AssistantServer } from './assistant/server.ts';
 import { openRequestOf } from './open-request.ts';
+import { applyColorThemes } from './themes/apply.ts';
+import { createMarketplace } from './themes/marketplace.ts';
+import { ThemeStore } from './themes/store.ts';
 
 // A release build exposes no debugging endpoint: --remote-debugging-port/-pipe quit it at once (release-guard.ts).
 if (app.isPackaged && refuseDebugging((s) => app.commandLine.hasSwitch(s), process.execPath)) process.exit(1);
@@ -73,6 +80,8 @@ let core: CoreHost | null = null;
 let assistant: AssistantServer | null = null;
 /** How long quitting waits for the core's sessions to save their typesetting. */
 const CORE_FLUSH_MS = 5000;
+/** How long quitting waits for settings.json to be written. */
+const SETTINGS_WRITE_MS = 2000;
 
 /** The renderer may load nothing from the network or the disk: everything comes from texforge://. */
 function lockDown(ses: Session): void {
@@ -155,7 +164,19 @@ if (isMcpLaunch(process.env)) {
     // the per-user tree the session reads, for what a preamble's packages need (engine-scan.ts)
     engineScanner.configure({ dataDir });
     const settings = await UserSettingsStore.load(userData);
+    // A quit waits for a write of the settings: what is being typed in Settings… is handed over as
+    // its window closes, and the process would end before settings.json is written.
+    holdQuit(app, { busy: () => settings.isWriting(), idle: () => settings.writesEnded(), maxMs: SETTINGS_WRITE_MS });
     for (const p of settings.loadProblems) console.warn(`texforge settings: ${p}`);
+
+    // VS Code colour themes (main/themes/): those installed are in themes/ beside settings.json, and
+    // the one in use goes into every window: set up before the first window, whose light or dark it decides
+    const marketplace = createMarketplace({ version: app.getVersion(), headless: launch.headless });
+    const themes = await ThemeStore.load(path.join(path.dirname(settings.file), 'themes'), marketplace).catch((err: Error) => {
+      console.warn(`texforge themes: ${err.message}`);
+      return null;
+    });
+    applyColorThemes({ settings, themes });
 
     const coreHost = new CoreHost({
       modulePath: path.join(__dirname, 'core.cjs'),
@@ -173,6 +194,7 @@ if (isMcpLaunch(process.env)) {
       settings,
       core: coreHost,
       devTools: !app.isPackaged,
+      themes,
     });
     windows = wm;
     wm.onQuitRequest(() => app.quit());
@@ -181,6 +203,17 @@ if (isMcpLaunch(process.env)) {
       requestTrust(wm, settings, record, kind);
     let helpWindow: HelpWindow | null = null;
     registerIpc({ windows: wm, settings, core: coreHost, requestTrust: trust, openHelp: (anchor) => helpWindow?.open(anchor) });
+    // An AI assistant connected to a project's window (docs/23 §8): a user-only socket (a named pipe on
+    // Windows) and a key in the data folder, while the setting is on. The AI side bar works through it too.
+    const assistantGrants = new AssistantGrants(path.dirname(settings.file));
+    const assistantServer = new AssistantServer({ windows: wm, settings, grants: assistantGrants, dataDir, userData, headless: launch.headless, log: (line) => console.log(`texforge: ${line}`) });
+    assistant = assistantServer;
+    // tests (e2e:mcp-live): where the socket and the endpoint file are, whether it listens, and a
+    // ticket for the AI side bar's server of the window with a project (docs/23 §9)
+    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status, ticket: (root: string) => assistantServer.ticketFor(wm.all().find((r) => r.project?.root === root)!) };
+    // the AI side bar (docs/27-ai-side-bar.md): the models' side; server keys, encrypted, beside settings.json
+    const keys = createKeyStore({ file: path.join(path.dirname(settings.file), 'ai-keys.json'), headless: launch.headless, safeStorage });
+    const ai = registerAi({ windows: wm, settings, keys, version: app.getVersion(), assistant: assistantServer, openSettings: (part) => settingsWindow.open(part ?? AI_SECTION), modelsChanged: () => settingsWindow.aiChanged() });
     // editing assistance: bibliographies for completion, dropped and pasted images, spelling (handover/editor-assist.md)
     const assist = registerAssist({
       windows: wm, settings, headless: launch.headless, workerFile: path.join(__dirname, 'bib-worker.cjs'), dataDir,
@@ -227,13 +260,6 @@ if (isMcpLaunch(process.env)) {
     new TexFilesManager({ windows: wm });
     const report = new ReportWindow({ windows: wm, core: coreHost, preload: path.join(__dirname, 'report-preload.cjs'), headless: launch.headless, devTools: !app.isPackaged, version: app.getVersion() });
     // TeXforge → Settings… and Project → Project Settings…: the settings as forms (settings-window.ts, project-settings-window.ts)
-    // An AI assistant connected to a project's window (docs/23 §8): a user-only socket (a named pipe on
-    // Windows) and a key in the data folder, while the setting is on
-    const assistantGrants = new AssistantGrants(path.dirname(settings.file));
-    const assistantServer = new AssistantServer({ windows: wm, settings, grants: assistantGrants, dataDir, userData, headless: launch.headless, log: (line) => console.log(`texforge: ${line}`) });
-    assistant = assistantServer;
-    // tests (e2e:mcp-live): where the socket and the endpoint file are, and whether it listens
-    if (launch.headless) (globalThis as { texforgeAssistant?: unknown }).texforgeAssistant = { socket: assistantServer.socketPath, endpointFile: assistantServer.endpointFile, status: () => assistantServer.status };
     const settingsWindow = new SettingsWindow({
       settings,
       preload: path.join(__dirname, 'settings-preload.cjs'),
@@ -241,6 +267,8 @@ if (isMcpLaunch(process.env)) {
       devTools: !app.isPackaged,
       help,
       savedTypesetting: { size: () => savedTypesettingSize(savedTypesettingDir(dataDir)), clear: () => coreHost.clearSavedTypesetting() },
+      themes: { store: themes, marketplace },
+      ai: { state: ai.state, hasKey: (address) => keys.has(address), setKey: (address, key) => (keys.set(address, key), ai.keyChanged(address)), omlx: () => readOmlx(), look: ai.look },
       assistant: { words: () => assistantServer.words(), onChange: (f) => assistantServer.onStatus(f) },
     });
     const projectSettings = new ProjectSettingsManager({
@@ -280,7 +308,7 @@ if (isMcpLaunch(process.env)) {
     });
     // Check for Updates… and the automatic check (updates.ts): GitHub's latest release, nothing else
     const updates = registerUpdates({ windows: wm, settings, dir: userData, version: app.getVersion(), headless: launch.headless, automatic: app.isPackaged });
-    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: () => settingsWindow.open(), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id), windowMenu: {
+    installMenu({ windows: wm, core: coreHost, dev: !app.isPackaged, requestTrust: trust, settings, checkForUpdates: (win) => void updates.checkNow(win), openSettings: (section) => settingsWindow.open(section), openProjectSettings: (r, focus) => void projectSettings.open(r, focus), docsCommand: (win, id) => docs.command(win, id), themes, windowMenu: {
         focused: () => pictures.focusedMenu() ?? tables.focusedMenu(),
         onChange: (fn) => {
           pictures.onMenuChange(fn);

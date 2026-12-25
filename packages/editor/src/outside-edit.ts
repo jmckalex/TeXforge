@@ -82,7 +82,8 @@ export const outsideFlash = StateField.define<DecorationSet>({
 export interface Suggestion {
   /** The pane's number for it. */
   id: number;
-  changes: ReadonlyArray<{ from: number; to: number; insert: string }>;
+  /** `before`: an insertion that stays in front of what is typed at it, as the side bar's held cursor does (ai-place.ts). */
+  changes: ReadonlyArray<{ from: number; to: number; insert: string; before?: true }>;
 }
 
 /** Show a suggestion (one per buffer: a new one replaces the old), or none. */
@@ -116,7 +117,15 @@ export const outsideSuggestion = StateField.define<Suggestion | null>({
   create: () => null,
   update(s, tr) {
     let out = s;
-    if (out && tr.docChanged) out = { id: out.id, changes: out.changes.map((c) => ({ from: tr.changes.mapPos(c.from, 1), to: Math.max(tr.changes.mapPos(c.from, 1), tr.changes.mapPos(c.to, -1)), insert: c.insert })) };
+    if (out && tr.docChanged) {
+      out = {
+        id: out.id,
+        changes: out.changes.map((c) => {
+          const from = tr.changes.mapPos(c.from, c.before ? -1 : 1);
+          return { ...c, from, to: Math.max(from, tr.changes.mapPos(c.to, -1)) };
+        }),
+      };
+    }
     for (const e of tr.effects) if (e.is(suggestOutside)) out = e.value;
     return out;
   },
@@ -132,12 +141,14 @@ export const outsideSuggestion = StateField.define<Suggestion | null>({
     }),
 });
 
+// with a colour theme, the colour of its search matches, as the AI side bar's edits, and of its
+// compare editor (app shared/color-theme.ts)
 export const outsideEditTheme = EditorView.baseTheme({
-  '.cm-tf-outside-edit': { backgroundColor: 'rgba(255, 196, 0, 0.28)', transition: 'background-color 0.6s' },
-  '&dark .cm-tf-outside-edit': { backgroundColor: 'rgba(255, 196, 0, 0.22)' },
-  '.cm-tf-suggest-del': { textDecoration: 'line-through', backgroundColor: 'rgba(220, 60, 60, 0.14)' },
-  '.cm-tf-suggest-ins': { whiteSpace: 'pre-wrap', backgroundColor: 'rgba(40, 160, 80, 0.16)', outline: '1px dashed rgba(40, 160, 80, 0.6)' },
-  '&dark .cm-tf-suggest-ins': { backgroundColor: 'rgba(80, 200, 120, 0.16)' },
+  '.cm-tf-outside-edit': { backgroundColor: 'var(--ed-search-match, rgba(255, 196, 0, 0.28))', transition: 'background-color 0.6s' },
+  '&dark .cm-tf-outside-edit': { backgroundColor: 'var(--ed-search-match, rgba(255, 196, 0, 0.22))' },
+  '.cm-tf-suggest-del': { textDecoration: 'line-through', backgroundColor: 'var(--ed-suggest-del, rgba(220, 60, 60, 0.14))' },
+  '.cm-tf-suggest-ins': { whiteSpace: 'pre-wrap', backgroundColor: 'var(--ed-suggest-ins, rgba(40, 160, 80, 0.16))', outline: '1px dashed var(--added, rgba(40, 160, 80, 0.6))' },
+  '&dark .cm-tf-suggest-ins': { backgroundColor: 'var(--ed-suggest-ins, rgba(80, 200, 120, 0.16))' },
 });
 
 /** The extensions every buffer has for outside edits (an assistant may edit any open file). */

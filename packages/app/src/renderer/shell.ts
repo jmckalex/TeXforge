@@ -14,7 +14,7 @@
 import type { ClientMessage, Definition, Diagnostic, FileChange, FileId, Reply, SessionMessage, Status, Structure, View } from '@texforge/protocol';
 import {
   packageFileOf,
-  SIDEBAR_WIDTH,
+  type AiSettings,
   type CoreState,
   type EditorMenuTarget,
   type FileEntry,
@@ -53,6 +53,7 @@ import { currentProjectTools } from './project-tools/controller.ts';
 import { AssistantLink, type AssistantEditor } from './assistant-link.ts';
 import { currentSection, effectiveWrap, headingText, type CursorHit } from './outline.ts';
 import type { PeekRequest } from '@texforge/preview/pane';
+import { fileOfPageText, type PageText } from '@texforge/editor';
 import type { EditorPane, EditorPaneFactory, PreviewPane, PreviewPaneFactory, ReferencePreviewAnswer, ReferencePreviewRequest } from './panes.ts';
 import type { SessionLink } from './session-link.ts';
 import { restoreView, SessionViewKeeper, type RestoreHost } from './session-view.ts';
@@ -60,6 +61,10 @@ import { ShellExtras } from './extras.ts';
 import { firstError, PreviewProgress } from './preview-progress.ts';
 import { GRAPHICS_DRAWN_BY, graphicsFileKind } from '../shared/graphics.ts';
 import { Sidebar } from './sidebar.ts';
+import { SideBars } from './side-bars.ts';
+import { panelSeen, toggleAi, type PanelId, type Place } from '../shared/panels.ts';
+import { sectionAbove } from './ai/context.ts';
+import { AiDock, type AiEditor } from './ai/dock.ts';
 import { StatusBar } from './statusbar.ts';
 import { describeStatus, StatusPresenter, type StatusWords } from './status-words.ts';
 import { downloadNotice, offerNotice, progressWords } from './update-notices.ts';
@@ -132,8 +137,11 @@ export class Shell {
   #previewEl!: HTMLElement;
   #welcome!: HTMLElement;
   #sidebar!: Sidebar;
-  /** The side bar's right edge, dragged to change its width (`ui.sidebarWidth`). */
-  #sidebarEdge!: HTMLElement;
+  /** The two side bars, where the panels are (side-bars.ts). */
+  #sides!: SideBars;
+  /** The AI side bar's panel (ai/dock.ts, docs/27), and the project's APA 7th switch (kept with the view). */
+  #ai: AiDock | null = null;
+  #apa7 = false;
   #status!: StatusBar;
   #notices!: Notices;
   #presenter!: StatusPresenter;
@@ -158,7 +166,12 @@ export class Shell {
   #readOnlyTold = false;
   /** File → Open TeX Installation File…'s field (tex-file-picker.ts). */
   #texFilePicker: TexFilePicker | null = null;
-  #settingsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** This window's saves of `ui` still on their way to main (#setUi). */
+  #uiWrites = 0;
+  /** `ui` changed here and not yet saved: an edge or a divider being dragged. */
+  #uiUnsaved: Partial<RendererSettings['ui']> = {};
+  /** This window's saves of the AI side bar's favorites still on their way to main (#setFavorites). */
+  #favoriteWrites = 0;
   #nextId = FIRST_SHELL_ID;
   #exports = new Map<number, { to: string; started: number }>();
   /** The session's diagnostics, and what is shown of them while a run is in progress (held-diagnostics.ts). */
@@ -184,6 +197,8 @@ export class Shell {
   #followAt: string | null = null;
   /** When the editor last revealed a place the preview pointed at (inverse search). */
   #revealedAt = -Infinity;
+  /** What the status bar was last told of a drag over the pages. */
+  #dragSaid = '';
   /** The top of each outline heading on its page, found by its text (measured for the cursor's page when the cursor rests). */
   #headingTops: Array<number | null> = [];
   #topsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -351,8 +366,15 @@ export class Shell {
       nextId: () => this.#nextId++,
       changeEpoch: () => this.#epochAtChange,
       readFile: (file) => this.#api.fs.read(file),
+      sideBar: () => this.#ai?.own() ?? null,
     });
     this.#api.on('settings', (s) => this.#applySettings(s));
+    // Claude Code has listed its models: their names with the versions; nothing else changes
+    this.#api.on('claude-models', (models) => {
+      const { ai } = this.#settings;
+      this.#settings = { ...this.#settings, ai: { ...ai, backends: ai.backends.map((b) => (b.kind === 'claude-code' ? { ...b, models } : b)) } };
+      this.#ai?.settingsChanged();
+    });
     this.#api.on('files-changed', (c) => void this.#filesChanged(c.paths, c.listing));
     this.#api.on('open-file', (file) => void this.#projectReady.then(() => this.#openFile(file)));
     this.#api.on('reveal-file', ({ file, line }) => void this.#projectReady.then(() => this.#reveal(file, line)));
@@ -390,14 +412,12 @@ export class Shell {
       bibEntry: (row) => void this.#reveal(this.#bibFile ?? '', row.line, row.column),
       problem: (d) => void this.#problemChosen(d),
       lineOf: (d) => (d.file && d.line !== undefined ? this.#editor.lineNow(d.file, d.line, d.version) : d.line),
-      tabChanged: (tab) => this.#saveSettings({ ui: { ...this.#settings.ui, sidebarTab: tab } }),
       problemExtra: (d) => this.#extras?.problemExtra(d) ?? null,
       fileMenu: (t) => void this.#fileMenu(t),
       rename: (path, name) => this.#renameEntry(path, name),
       trash: (t) => void this.#trashEntry(t.path),
       foldersChanged: () => this.#viewKeeper.changed(),
     });
-    this.#sidebar.select(this.#settings.ui.sidebarTab, false);
     this.#status = new StatusBar();
     this.#notices = new Notices();
     this.#presenter = new StatusPresenter((w) => this.#showWords(w));
@@ -418,13 +438,26 @@ export class Shell {
     // only it is open: main/updates.ts), which stay when a project opens in the window
     this.#welcome = h('div', { class: 'welcome', 'data-testid': 'welcome', hidden: true });
     this.#column = h('div', { class: 'column' }, this.#notices.element, this.#panes, this.#welcome);
-    this.#sidebarEdge = h('div', { class: 'sidebar-edge', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Side bar width', tabindex: 0, 'data-testid': 'sidebar-edge' });
-    this.#workspace = h('div', { class: 'workspace' }, this.#sidebar.element, this.#sidebarEdge, this.#column);
+    this.#workspace = h('div', { class: 'workspace' }, this.#column);
     this.#app = h('div', { class: 'app', 'data-testid': 'app' }, this.#workspace, this.#status.element);
+    this.#sides = new SideBars(
+      {
+        workspace: this.#workspace,
+        app: this.#app,
+        ui: () => this.#settings.ui,
+        setUi: (patch, save) => this.#setUi(patch, save),
+        hasProject: () => this.#project !== null,
+        parts: (tab) => this.#sidebar.parts(tab),
+        keeping: (change) => this.#sidebar.keeping(change),
+        aiMoved: () => this.#ai?.closeMenu(),
+        menu: (target) => this.#api.window.panelMenu(target).catch(() => null),
+        say: (words) => this.#status.flash(words),
+      },
+      this.#column,
+    );
     root.append(this.#app);
     this.#applyLayout();
     this.#wireSplitter(splitter);
-    this.#wireSidebarEdge(this.#sidebarEdge);
 
     this.#editor = this.#factories.editor({
       send: (m) => {
@@ -448,8 +481,12 @@ export class Shell {
         this.#followAt = this.#cursorPlace() ?? `${file}:${line}`;
         this.#updateCurrentSection();
         this.#followCursorQuietly();
+        this.#ai?.placeChanged();
       },
-      moved: (file, line) => this.#followCursor(file, line),
+      moved: (file, line) => {
+        this.#followCursor(file, line);
+        this.#ai?.placeChanged();
+      },
       heldChanged: () => this.#showDiagnostics(this.#diagnosticsEpoch),
       referencePreview: (r) => this.#referencePreview(r),
       definition: (name) => this.#definition(name),
@@ -479,6 +516,7 @@ export class Shell {
         } else this.#send(m);
       },
       reveal: (file, line, column) => this.#revealFromPreview(file, line, column),
+      select: (page) => this.#selectFromPage(page),
       openExternal: (url) => void this.#openExternal(url),
       mapLine: (file, line, from, to) => this.#editor.mapLine(file, line, from, to),
       pagesShown: (state) => this.#progress.pages(state),
@@ -493,6 +531,7 @@ export class Shell {
     this.#editor.mount(this.#editorEl);
     this.#preview.mount(this.#previewEl);
     this.#previewEl.append(this.#lastSession.element);
+    this.#ai = this.#aiDock();
     // a scroll in either pane (no event crosses the editor's shadow root but these): the view is kept
     for (const type of ['wheel', 'pointerup', 'keyup'] as const) this.#panes.addEventListener(type, () => this.#viewKeeper.changed(), { passive: true, capture: true });
     this.#extras = new ShellExtras({
@@ -514,6 +553,7 @@ export class Shell {
       newDiagram: (template) => void this.#pictures?.newAtCursor(template),
       newPlot: () => void this.#pictures?.newPlotAtCursor(),
       openTexFile: () => this.#texFilePicker?.show(),
+      fitEditor: () => this.#fitEditor(),
     });
     this.#texFilePicker = new TexFilePicker({
       complete: (prefix) => this.#api.texFiles.complete(prefix),
@@ -530,11 +570,89 @@ export class Shell {
     this.#status.set('core', '', '', { 'data-state': 'starting' });
   }
 
+  /** The AI side bar, made when it is first opened, and what it asks of the window. */
+  #aiDock(): AiDock {
+    return new AiDock({
+      api: this.#api,
+      editor: this.#editor as EditorPane & AiEditor,
+      mount: this.#sides.aiPanel,
+      settings: () => this.#settings,
+      setAi: (patch) => this.#chooseModel(patch),
+      setFavorites: (favorites) => this.#setFavorites(favorites),
+      project: () => this.#project,
+      files: () => this.#listing,
+      mainFile: () => this.#mainMark(),
+      section: (file, line) => sectionAbove(this.#outline, file, line),
+      problems: () => this.#diagnostics.shown,
+      opened: (file) => void this.#closedTexts.delete(file),
+      reveal: (file, line, version) => void this.#reveal(file, line, 1, version),
+      show: (file) => void this.#openFile(file),
+      apa7: () => this.#apa7,
+      setApa7: (on) => {
+        this.#apa7 = on;
+        this.#viewKeeper.changed();
+      },
+      withdraw: (turn) => this.#assistant?.withdraw(turn),
+    });
+  }
+
+  /** The AI side bar's choice of model or effort: in force at once, and saved. */
+  #chooseModel(ai: Pick<AiSettings, 'backend'> & Partial<Pick<AiSettings, 'models' | 'efforts'>>): void {
+    const was = this.#settings.ai;
+    this.#settings = { ...this.#settings, ai: { ...was, backend: ai.backend, models: { ...was.models, ...ai.models }, efforts: { ...was.efforts, ...ai.efforts } } };
+    void this.#api.settings.set({ ai });
+  }
+
+  /**
+   * The AI side bar's favorite models: in force at once, and saved. Until main has answered the
+   * last of these writes, the window's list is the newest (`#applySettings`): a list that main sends
+   * before then may be older, and the next star would save it again without the last one.
+   */
+  #setFavorites(favorites: AiSettings['favorites']): void {
+    this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, favorites } };
+    this.#favoriteWrites++;
+    const done = (s?: RendererSettings): void => {
+      if (--this.#favoriteWrites > 0 || !s) return;
+      this.#settings = { ...this.#settings, ai: { ...this.#settings.ai, favorites: s.ai.favorites } };
+      this.#ai?.settingsChanged();
+    };
+    void this.#api.settings.set({ ai: { favorites } }).then(done, () => done());
+  }
+
+  /** View → AI Side Bar: switched on and shown, the cursor in its input; or off, when it is in front. */
+  #toggleAiBar(): void {
+    if (!this.#project) return;
+    const inside = this.#ai?.hasFocus ?? false;
+    this.#setUi(toggleAi(this.#settings.ui), true);
+    if (panelSeen(this.#settings.ui, 'ai')) this.#ai?.focus();
+    else if (inside) this.#editor.focus();
+  }
+
+  /**
+   * A change of `ui` made in the window: applied at once, and saved unless more of a drag is coming.
+   * Only what changed is sent, so that a change made elsewhere is not undone. (Saved at once: what
+   * main sends before a delayed save would undo it.)
+   */
+  #setUi(patch: Partial<RendererSettings['ui']>, save: boolean): void {
+    this.#settings.ui = { ...this.#settings.ui, ...patch };
+    this.#uiUnsaved = { ...this.#uiUnsaved, ...patch };
+    this.#applyLayout();
+    const changed = this.#uiUnsaved;
+    if (!save || Object.keys(changed).length === 0) return;
+    this.#uiUnsaved = {};
+    this.#uiWrites++;
+    const done = (s?: RendererSettings): void => {
+      if (--this.#uiWrites > 0 || !s) return;
+      this.#settings = { ...this.#settings, ui: { ...s.ui, ...this.#uiUnsaved } };
+      this.#applyLayout();
+    };
+    void this.#api.settings.set({ ui: changed }).then(done, () => done());
+  }
+
   #applyLayout(): void {
     const ui = this.#settings.ui;
-    this.#sidebar.element.hidden = !ui.sidebar || this.#project === null;
-    this.#sidebarEdge.hidden = this.#sidebar.element.hidden;
-    this.#sidebar.element.style.flexBasis = `${ui.sidebarWidth ?? SIDEBAR_WIDTH.default}px`;
+    this.#sides.layout();
+    this.#ai?.layout();
     this.#panes.classList.toggle('swapped', ui.swapped);
     this.#editorEl.style.flexBasis = `${(ui.split * 100).toFixed(2)}%`;
     this.#app.classList.toggle('night', ui.previewTheme === 'night');
@@ -549,7 +667,9 @@ export class Shell {
   /** Settings apply at once (docs/11 §4): at start, from another window, or settings.json edited by hand. */
   #applySettings(s: RendererSettings): void {
     const before = this.#settings;
-    this.#settings = s;
+    // (main's `ui` may be older than a change of this window's: one on its way, or a drag not yet saved;
+    // and so may its favorites, while a write of them is on its way)
+    this.#settings = { ...s, ui: this.#uiWrites > 0 ? before.ui : { ...s.ui, ...this.#uiUnsaved }, ai: this.#favoriteWrites > 0 ? { ...s.ai, favorites: before.ai.favorites } : s.ai };
     this.#extras?.applySettings(s);
     this.#editor.setFontSize(s.editor.fontSize);
     this.#editor.setFontFamily(s.editor.fontFamily);
@@ -557,6 +677,11 @@ export class Shell {
     this.#editor.setUserWrap(s.editor.wrap, s.editor.wrapChoice);
     this.#editor.setReferencePreviews(s.editor.referencePreviews !== false);
     this.#editor.setTabReindents(s.editor.tabReindents !== false);
+    this.#editor.setWrapToWindow?.(s.editor.wrapToWindow === true);
+    this.#editor.setScaleText?.(s.editor.scaleText === true);
+    // switched on over a file that hard wrap breaks: say why nothing moves there
+    const hard = s.editor.wrapToWindow && !before.editor.wrapToWindow ? this.#editor.hardWrapShown?.() : null;
+    if (hard) this.#status.flash(`Hard wrap breaks the lines in the file ${hard.mode === 'sentence' ? 'after each sentence' : `at column ${hard.column}`}. Choose soft wrap in the editor’s header to let the text follow the window.`);
     this.#editor.setBibChecks?.(s.bib?.checks !== false, s.bib?.hints !== false);
     this.#editor.setLint?.(s.lint?.chktex !== false, s.lint?.warnings ?? '');
     if (before.editor.autosave !== s.editor.autosave || before.editor.autosaveDelayMs !== s.editor.autosaveDelayMs) {
@@ -564,8 +689,8 @@ export class Shell {
       this.#autosaveTimer = null;
       if (s.editor.autosave === 'delay' && this.#dirty) this.#scheduleAutosave();
     }
-    this.#sidebar.select(s.ui.sidebarTab, false);
     this.#applyLayout();
+    this.#ai?.settingsChanged();
     this.#showWrap();
     this.#status.attrs('app', {
       'data-font-size': String(s.editor.fontSize),
@@ -573,6 +698,36 @@ export class Shell {
       'data-autosave': s.editor.autosave,
       'data-theme': s.ui.theme,
     });
+  }
+
+  /**
+   * View → Fit Editor to Fill Column: the divider moves so that the column stands at the editor's
+   * right edge, and the PDF gets the rest. The window grows where the PDF would have less than
+   * it can have by hand (15% of the panes); with no PDF beside the editor, the window takes the width.
+   */
+  async #fitEditor(): Promise<void> {
+    const first = this.#editor.fit?.();
+    if (!first) return;
+    const e = this.#settings.editor;
+    // the two switches that would undo it (Wrap to Window Width only where there is soft wrap)
+    const off = { ...(e.scaleText ? { scaleText: false } : {}), ...(e.wrapToWindow && first.soft ? { wrapToWindow: false } : {}) };
+    if (Object.keys(off).length > 0) {
+      await this.#api.settings.set({ editor: off });
+      await frames(3);
+    }
+    const found = this.#editor.fit?.();
+    if (!found) return;
+    const need = this.#editorEl.getBoundingClientRect().width + found.delta;
+    const panes = (): number => this.#panes.getBoundingClientRect().width;
+    const beside = this.#previewEl.offsetWidth > 0;
+    const change = beside ? Math.max(0, need / 0.85 - panes()) : need - panes();
+    if (change !== 0) {
+      await this.#api.window.changeWidth(change);
+      await frames(3);
+    }
+    if (beside) this.#setUi({ split: Math.min(0.85, Math.max(0.15, need / panes())) }, true);
+    await frames(2);
+    if ((this.#editor.fit?.()?.delta ?? 0) > 4) this.#status.flash(`The window is too narrow for ${found.column} columns at this text size.`);
   }
 
   #showWrap(): void {
@@ -587,6 +742,7 @@ export class Shell {
 
   #wireSplitter(splitter: HTMLElement): void {
     let dragging = false;
+    const split = (f: number): number => Math.min(0.85, Math.max(0.15, f));
     splitter.addEventListener('pointerdown', (ev) => {
       dragging = true;
       splitter.setPointerCapture(ev.pointerId);
@@ -595,16 +751,14 @@ export class Shell {
     splitter.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
       const r = this.#panes.getBoundingClientRect();
-      let f = (ev.clientX - r.left) / r.width;
-      if (this.#settings.ui.swapped) f = 1 - f;
-      this.#settings.ui.split = Math.min(0.85, Math.max(0.15, f));
-      this.#applyLayout();
+      const f = (ev.clientX - r.left) / r.width;
+      this.#setUi({ split: split(this.#settings.ui.swapped ? 1 - f : f) }, false);
     });
     const end = (): void => {
       if (!dragging) return;
       dragging = false;
       this.#app.classList.remove('resizing');
-      this.#saveSettings({ ui: this.#settings.ui });
+      this.#setUi({}, true);
     };
     splitter.addEventListener('pointerup', end);
     splitter.addEventListener('pointercancel', end);
@@ -612,65 +766,15 @@ export class Shell {
       const step = ev.key === 'ArrowLeft' ? -0.02 : ev.key === 'ArrowRight' ? 0.02 : 0;
       if (!step) return;
       const dir = this.#settings.ui.swapped ? -1 : 1;
-      this.#settings.ui.split = Math.min(0.85, Math.max(0.15, this.#settings.ui.split + step * dir));
-      this.#applyLayout();
-      this.#saveSettings({ ui: this.#settings.ui });
+      this.#setUi({ split: split(this.#settings.ui.split + step * dir) }, true);
     });
-  }
-
-  /** The side bar's edge: drag it, or the arrow keys when it has the focus; a double click gives the default width back. */
-  #wireSidebarEdge(edge: HTMLElement): void {
-    const clamp = (w: number): number => {
-      // never more than half the window, so that the panes keep their room
-      const most = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, this.#workspace.clientWidth / 2));
-      return Math.round(Math.min(most, Math.max(SIDEBAR_WIDTH.min, w)));
-    };
-    const set = (w: number, save: boolean): void => {
-      this.#settings.ui = { ...this.#settings.ui, sidebarWidth: clamp(w) };
-      this.#applyLayout();
-      if (save) this.#saveSettings({ ui: this.#settings.ui });
-    };
-    let dragging = false;
-    edge.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0) return;
-      dragging = true;
-      edge.setPointerCapture(ev.pointerId);
-      this.#app.classList.add('resizing');
-    });
-    edge.addEventListener('pointermove', (ev) => {
-      if (dragging) set(ev.clientX - this.#sidebar.element.getBoundingClientRect().left, false);
-    });
-    const end = (): void => {
-      if (!dragging) return;
-      dragging = false;
-      this.#app.classList.remove('resizing');
-      this.#saveSettings({ ui: this.#settings.ui });
-    };
-    edge.addEventListener('pointerup', end);
-    edge.addEventListener('pointercancel', end);
-    edge.addEventListener('dblclick', () => set(SIDEBAR_WIDTH.default, true));
-    edge.addEventListener('keydown', (ev) => {
-      const step = ev.key === 'ArrowLeft' ? -10 : ev.key === 'ArrowRight' ? 10 : 0;
-      if (!step) return;
-      ev.preventDefault();
-      set(this.#sidebar.element.getBoundingClientRect().width + step, true);
-    });
-  }
-
-  #saveSettings(patch: Partial<RendererSettings>): void {
-    this.#settings = { ...this.#settings, ...patch };
-    if (this.#settingsTimer) clearTimeout(this.#settingsTimer);
-    this.#settingsTimer = setTimeout(() => {
-      this.#settingsTimer = null;
-      void this.#api.settings.set({ ui: this.#settings.ui });
-    }, 300);
   }
 
   async #showWelcome(): Promise<void> {
     // only the notices and the welcome show in the column (styles.css), not the panes nor the Log
     this.#column.classList.add('welcoming');
-    this.#sidebar.element.hidden = true;
-    this.#sidebarEdge.hidden = true;
+    this.#sides.hide();
+    this.#ai?.layout();
     this.#welcome.hidden = false;
     clear(this.#welcome);
     const recent = await this.#api.project.recent();
@@ -945,6 +1049,7 @@ export class Shell {
     this.#preview.setDoubleClickToSource?.(graphics !== null);
     if (graphics) this.#status.set('engine', GRAPHICS_DRAWN_BY[graphics], `${info.main}: drawn by ${GRAPHICS_DRAWN_BY[graphics]} (docs: Help → Graphics files)`, { 'data-engine': graphics, 'data-document': info.main ?? '' });
     else this.#status.set('engine', ENGINE_NAMES[info.engine], `${info.main ?? 'No document'}: ${ENGINE_NAMES[info.engine]} (from ${engineFrom}); shell escape ${info.build.shellEscape}`, { 'data-engine': info.engine, 'data-document': info.main ?? '' });
+    this.#editor.setDocument?.(info.main);
     this.#editor.setTexLanguage?.(info.engine === 'context' ? 'context' : 'latex');
     void this.#tellEngine(info);
     this.#showWrap();
@@ -955,6 +1060,9 @@ export class Shell {
       if (before) {
         this.#diagnostics.reset();
         this.#showDiagnostics(-1);
+        // another project: the AI side bar's conversation and switch are its own
+        this.#apa7 = false;
+        this.#ai?.projectChanged();
       }
     }
     if (info.wantsPrograms && (!same || before?.wantsPrograms !== info.wantsPrograms)) this.#askPrograms(`This project wants to run programs on your computer: ${info.wantsPrograms}`);
@@ -987,6 +1095,8 @@ export class Shell {
       const view = await kept;
       if (this.#project?.root !== root) return;
       this.#restoredPreview = view?.preview ?? null;
+      this.#apa7 = view?.ai?.style === 'apa7';
+      this.#ai?.settingsChanged();
       const restored = await restoreView(view, this.#restoreHost(root));
       if (this.#project?.root !== root) return;
       this.#viewRestored = true;
@@ -1008,6 +1118,8 @@ export class Shell {
     const preloaded = pages.then((p) => this.#preloadLastPages(root, p));
     await Promise.race([preloaded, new Promise((r) => setTimeout(r, LAST_PAGES_WAIT_MS))]);
     this.#typeset();
+    // only now may the AI side bar start Claude Code for its models' names: the start is not slower
+    this.#ai?.ready();
   }
 
   /** What the window needs to open the kept tabs again (session-view.ts `restoreView`). */
@@ -1034,7 +1146,7 @@ export class Shell {
     const folders = this.#sidebar.openFolders();
     // which tabs have unsaved text: for an AI assistant's list_tabs (docs/23-mcp.md), which reads the disk
     const unsaved = this.#editor.buffers().filter((b) => b.dirty && tabs.some((t) => t.file === b.file)).map((b) => b.file);
-    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}), ...(unsaved.length > 0 ? { unsaved } : {}) };
+    return { tabs, active: this.#editor.active, ...(preview ? { preview } : {}), ...(folders.length > 0 ? { folders } : {}), ...(unsaved.length > 0 ? { unsaved } : {}), ...(this.#apa7 ? { ai: { style: 'apa7' as const } } : {}) };
   }
 
   /**
@@ -1785,7 +1897,10 @@ export class Shell {
     const action = await this.#api.project.fileMenu(t).catch(() => null);
     this.#sidebar.menuClosed();
     if (action === 'open' && t.path !== '') await this.#openFile(t.path);
-    else if (action === 'rename' && t.path !== '') this.#sidebar.startRename(t.path);
+    else if (action === 'reveal') {
+      const shown = await this.#api.project.reveal(t.path).catch((err: unknown) => ({ ok: false as const, message: errorText(err) }));
+      if (!shown.ok && shown.message) this.#status.set('message', shown.message);
+    } else if (action === 'rename' && t.path !== '') this.#sidebar.startRename(t.path);
     else if (action === 'trash' && t.path !== '') await this.#trashEntry(t.path);
     else if (action === 'new-folder' && t.folder) await this.#newFolder(t.path);
     else if (action === 'new-file' && t.folder) {
@@ -1922,8 +2037,8 @@ export class Shell {
     this.#status.set('message', `moved ${path} to the Trash`, '', { 'data-trashed': path });
   }
 
-  async #reveal(file: FileId, line: number, column?: number): Promise<void> {
-    if (await this.#openFile(file)) this.#editor.reveal(file, line, column);
+  async #reveal(file: FileId, line: number, column?: number, version?: number): Promise<void> {
+    if (await this.#openFile(file)) this.#editor.reveal(file, line, column, version);
   }
 
   /** A place the preview pointed at (inverse search): the preview is there already, so the cursor's move there is not followed. */
@@ -1933,7 +2048,36 @@ export class Shell {
     this.#revealedAt = performance.now();
   }
 
+  /**
+   * A drag over the pages with the modifier (docs/08 §6): the same words selected in the editor,
+   * in the file where it began, the preview left where it is. False: the text there has no place of
+   * its own in the project's files (the preview then does what a click there does).
+   */
+  async #selectFromPage(page: PageText): Promise<boolean> {
+    // (what was said of the drag before is not about this one)
+    this.#status.unflash(this.#dragSaid);
+    const at = fileOfPageText(page);
+    if (!at) return false;
+    this.#revealedAt = performance.now();
+    if (!(await this.#openFile(at.file))) return true; // the status bar says why not
+    const found = this.#editor.selectFromPage?.(at.file, page) ?? null;
+    this.#revealedAt = performance.now();
+    if (!found) return false;
+    const lines = found.kind === 'lines';
+    const said: string[] = [];
+    if (found.moved) said.push('Changed since the page was typeset: the selection may be at another place.');
+    if (at.other) said.push(`${lines ? 'Whole lines' : 'Selected'} in ${at.file} only: the highlight goes on into ${at.other}.${lines ? ' The words were not found in the source.' : ''}`);
+    else if (lines) said.push('Whole lines selected: the words were not found in the source.');
+    else if (found.kind === 'part') said.push('Part of the highlight selected: the rest is elsewhere in the source.');
+    if (found.kind === 'start') said.push('Only the lines where the drag began: the rest reaches far beyond the highlight.');
+    if (found.cutsNote) said.unshift('One end is inside a footnote: typing here would take it apart.');
+    if (said.length > 0) this.#status.flash((this.#dragSaid = said.join(' ')));
+    return true;
+  }
+
   #editorChanged(): void {
+    this.#ai?.placeChanged();
+    this.#assistant?.tabsChanged();
     const buffers = this.#editor.buffers();
     const dirty = buffers.some((b) => b.dirty);
     if (dirty !== this.#dirty) {
@@ -2316,22 +2460,25 @@ export class Shell {
         this.#status.set('message', 'typesetting from scratch');
         break;
       case 'toggle-sidebar':
-        this.#saveSettings({ ui: { ...this.#settings.ui, sidebar: !this.#settings.ui.sidebar } });
-        this.#applyLayout();
+        this.#sides.toggle('left');
+        break;
+      case 'toggle-right-sidebar':
+        this.#sides.toggle('right');
+        break;
+      case 'toggle-ai-bar':
+        this.#toggleAiBar();
         break;
       case 'swap-panes':
-        this.#saveSettings({ ui: { ...this.#settings.ui, swapped: !this.#settings.ui.swapped } });
-        this.#applyLayout();
+        this.#setUi({ swapped: !this.#settings.ui.swapped }, true);
         break;
       case 'show-files':
       case 'show-outline':
-      case 'show-problems': {
-        const tab = cmd === 'show-files' ? 'files' : cmd === 'show-outline' ? 'outline' : 'problems';
-        if (!this.#settings.ui.sidebar) this.#saveSettings({ ui: { ...this.#settings.ui, sidebar: true } });
-        this.#sidebar.select(tab, true);
-        this.#applyLayout();
+      case 'show-problems':
+        this.#sides.show(cmd === 'show-files' ? 'files' : cmd === 'show-outline' ? 'outline' : 'problems');
         break;
-      }
+      case 'panels-back':
+        this.#sides.putBack();
+        break;
       case 'focus-editor':
         this.#editor.focus();
         break;
@@ -2370,9 +2517,25 @@ export class Shell {
       case 'go-forward':
         this.#preview.command(cmd);
         break;
+      default:
+        // View → Move Panel (`move-panel:<panel>:<place>`)
+        if (cmd.startsWith('move-panel:')) {
+          const [, panel, place] = cmd.split(':') as [string, PanelId, Place];
+          this.#sides.move(panel, place);
+        }
     }
   }
 }
+
+/** After this many painted frames (or 100 ms each, where none is painted): what was changed has been laid out. */
+const frames = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) {
+    await new Promise<void>((done) => {
+      requestAnimationFrame(() => done());
+      setTimeout(done, 100);
+    });
+  }
+};
 
 function basename(p: string): string {
   return p.split(/[\\/]/).pop() ?? p;

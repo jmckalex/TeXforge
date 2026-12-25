@@ -23,6 +23,8 @@ import { icon } from './toolbar-icons.ts';
 export interface LogPanelHost {
   source: LogSource;
   projectRoot(): string | undefined;
+  /** The folder of the document typeset, from the root ('' for the root): the log names files from it. */
+  folder?(): string;
   reveal(file: FileId, line: number): void;
   saveLog(name: string, text: string): Promise<boolean>;
   copy(text: string): Promise<void>;
@@ -212,7 +214,7 @@ export class LogPanel {
     const aiming = this.#pendingLine !== null && this.#host.source.current(num) === text;
     const same = this.#shown && this.#shown.num === num && this.#shown.text === text && this.#shown.filter === this.#filter && this.#shown.query === this.#query;
     if (same && !aiming) return;
-    if (!this.#parsed || this.#parsed.text !== text) this.#parsed = { text, lines: parseLog(text, this.#host.projectRoot()) };
+    if (!this.#parsed || this.#parsed.text !== text) this.#parsed = { text, lines: parseLog(text, this.#host.projectRoot(), this.#host.folder?.()) };
     const atBottom = this.#body.scrollTop + this.#body.clientHeight >= this.#body.scrollHeight - 4;
     const keepTop = this.#shown?.num === num ? this.#body.scrollTop : null;
     const q = this.#query.toLowerCase();

@@ -22,6 +22,7 @@ import {
   formatChanges, formatParagraph, formatRange, KEPT_BREAK, resolveSettings, unwrap, WrapIndex, type Change, type EditInfo, type TextEdit,
   type UnwrapResult, type WrapSettings,
 } from '@texforge/wrap';
+import { columnMeasured, columnPx } from './column-width.ts';
 
 // ---------------------------------------------------------------- settings
 
@@ -39,6 +40,12 @@ export const wrapPaused = Facet.define<string, string | null>({ combine: (v) => 
 
 /** Show the ruler at the fill column (in every mode: hard wrap's column, or soft wrap's bound). */
 export const wrapRuler = Facet.define<boolean, boolean>({ combine: (v) => v.length === 0 || v[v.length - 1]! });
+
+/** Wrap to Window Width (`editor.wrapToWindow`): soft-wrapped rows break at the editor's edge, not at the column (soft-wrap.ts). */
+export const wrapToWindow = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
+/** Whether the ruler is drawn: not where soft wrap runs to the editor's edge. Hard wrap's stays. */
+export const rulerShown = (state: EditorState): boolean => state.facet(wrapRuler) && !(state.facet(wrapToWindow) && state.facet(wrapSettings).mode === 'soft');
 
 // ---------------------------------------------------------------- the index
 
@@ -153,6 +160,9 @@ export function wrapChangesFor(tr: Transaction): { changes: Change[]; index: Wra
  */
 export const hardWrapBroke = Annotation.define<number>();
 
+/** The user's own changes of a transaction the hard wrap added changes to (`beforeHardWrap`). */
+const userChanges = Annotation.define<ChangeDesc>();
+
 /** Where the first line break among the wrap's changes ends, in the document after them; -1 for none. */
 function brokeAt(set: ChangeSet): number {
   let at = -1;
@@ -172,9 +182,17 @@ const wrapFilter = EditorState.transactionFilter.of((tr) => {
   const at = r.kind === 'type' ? brokeAt(set) : -1;
   return [tr, {
     changes: set, sequential: true, effects: setIndex.of({ index: r.index, pending: set.desc }),
-    ...(at >= 0 ? { annotations: hardWrapBroke.of(at) } : {}),
+    annotations: [userChanges.of(tr.changes.desc), ...(at >= 0 ? [hardWrapBroke.of(at)] : [])],
   }];
 });
+
+/**
+ * If the hard wrap made changes of its own in this transaction: what the user alone changed,
+ * without them; else null.
+ */
+export function beforeHardWrap(tr: Transaction): ChangeDesc | null {
+  return tr.annotation(userChanges) ?? null;
+}
 
 /**
  * A transaction that repairs a selection range whose start lies after its end, or null.
@@ -619,16 +637,16 @@ const rulerLayer = layer({
   class: 'cm-tf-rulerLayer',
   update(u: ViewUpdate): boolean {
     return u.geometryChanged || u.viewportChanged || u.docChanged ||
-      u.startState.facet(wrapSettings) !== u.state.facet(wrapSettings) || u.startState.facet(wrapRuler) !== u.state.facet(wrapRuler);
+      u.startState.facet(wrapSettings) !== u.state.facet(wrapSettings) || u.startState.facet(wrapRuler) !== u.state.facet(wrapRuler) ||
+      u.startState.facet(wrapToWindow) !== u.state.facet(wrapToWindow) || u.transactions.some((t) => t.effects.some((e) => e.is(columnMeasured)));
   },
   markers(view: EditorView) {
-    const s = view.state.facet(wrapSettings);
-    if (!view.state.facet(wrapRuler)) return [];
+    if (!rulerShown(view.state)) return [];
     const base = view.scrollDOM.getBoundingClientRect();
     const first = view.coordsAtPos(view.viewport.from, 1);
     const content = view.contentDOM.getBoundingClientRect();
     const lineLeft = first ? first.left : content.left;
-    const left = lineLeft - base.left + view.scrollDOM.scrollLeft + s.column * view.defaultCharacterWidth;
+    const left = lineLeft - base.left + view.scrollDOM.scrollLeft + columnPx(view);
     // a pane narrower than the column: lines are drawn wrapped at its edge, and a ruler past it
     // would only widen the scroller
     if (left > content.right - base.left + view.scrollDOM.scrollLeft) return [];
@@ -637,7 +655,7 @@ const rulerLayer = layer({
 });
 
 const rulerTheme = EditorView.baseTheme({
-  '.cm-tf-ruler': { borderLeft: '1px dashed rgba(127, 127, 127, 0.35)', pointerEvents: 'none' },
+  '.cm-tf-ruler': { borderLeft: '1px dashed var(--ed-ruler, rgba(127, 127, 127, 0.35))', pointerEvents: 'none' },
 });
 
 // ---------------------------------------------------------------- the extension

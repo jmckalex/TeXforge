@@ -65,6 +65,8 @@ export interface ExtrasHost {
   newPlot?(): void;
   /** File → Open TeX Installation File…: its field. */
   openTexFile(): void;
+  /** View → Fit Editor to Fill Column (shell.ts). */
+  fitEditor(): Promise<void>;
 }
 
 /** How long a new error count must hold before the toolbar shows it (no blinking, docs/08 §4). */
@@ -140,6 +142,10 @@ export class ShellExtras {
     this.logPanel = new LogPanel({
       source: this.logs,
       projectRoot: () => host.project()?.root,
+      folder: () => {
+        const main = host.project()?.main ?? '';
+        return main.slice(0, Math.max(0, main.lastIndexOf('/')));
+      },
       reveal: (file, line) => host.reveal(file, line),
       saveLog: (name, text) => host.api.commands.saveLog(name, text),
       copy: (text) => copyText(text),
@@ -507,6 +513,7 @@ export class ShellExtras {
         cycleTab: (step) => this.#host.cycleTab(step),
         menuItem: (id) => void this.#host.api.commands.menuCommand(id),
         openTexFile: () => this.#host.openTexFile(),
+        fitEditor: () => this.#host.fitEditor(),
         notice: (text, tone = 'info') => this.#host.notices.show({ id: 'command', tone, text, timeoutMs: 6000 }),
         editPicture: () => this.#host.editPicture?.(),
         editTable: () => this.#host.editTable?.(),

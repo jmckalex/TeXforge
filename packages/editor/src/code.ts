@@ -11,6 +11,7 @@
 import { Prec, type Extension, type Range, type Text } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { languageForListings, languageForPygments, pygmentsStyle, tokenize, ttypeName, type Language, type Token } from '@texforge/codehl';
+import { syn, type SyntaxRole } from './theme-colors.ts';
 
 /** How far above the visible text a listing's beginning is looked for. */
 const LOOK_BACK = 60_000;
@@ -187,6 +188,30 @@ export function codeRegions(doc: Text, from: number, to: number, minted: Map<str
 const LIGHT = 'default';
 const DARK = 'github-dark';
 
+/** The token classes that take each of a colour theme's syntax colours (theme-colors.ts); the others, `code`'s. */
+const ROLES: Partial<Record<SyntaxRole, string>> = {
+  comment: 'c c1 ch cm cs go gp',
+  meta: 'cp cpf nd',
+  keyword: 'k kd kn kp kr ow',
+  constant: 'kc no',
+  type: 'kt nc ne nn nt',
+  command: 'nb bp nf fm',
+  variable: 'n nv nx vc vg vi vm',
+  property: 'na py',
+  label: 'nl',
+  escape: 'ni esc',
+  string: 's s1 s2 sa sb sc sd sh dl',
+  'string-special': 'se si sr ss sx',
+  number: 'm mb mf mh mi mo il',
+  operator: 'o',
+  punctuation: 'p pm',
+  heading: 'gh gu',
+  inserted: 'gi',
+  deleted: 'gd',
+  invalid: 'err gr gt',
+};
+const roleOf = new Map(Object.entries(ROLES).flatMap(([role, names]) => names.split(' ').map((name) => [name, role as SyntaxRole] as const)));
+
 function colours(style: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const [name, , colour] of pygmentsStyle(style)?.entries ?? []) if (colour) out.set(name, `#${colour}`);
@@ -196,17 +221,18 @@ function colours(style: string): Map<string, string> {
 /**
  * `.cm-tf-c`, every token of code, in the style's own text colour (not the verbatim grey around
  * it), then one rule a token class, `.cm-tf-c-<short name>`, coloured light-dark(default,
- * github-dark). Same specificity: the later rule wins.
+ * github-dark). Same specificity: the later rule wins. A colour theme's colour, italics and
+ * weight for the class come before them.
  */
 function codeThemeSpec(): Record<string, Record<string, string>> {
   const light = colours(LIGHT);
   const dark = colours(DARK);
   const lightText = light.get('') ?? 'var(--fg, #1c1c1e)';
   const darkText = dark.get('') ?? 'var(--fg, #e6e6e6)';
-  const spec: Record<string, Record<string, string>> = { '.cm-tf-c': { color: `light-dark(${lightText}, ${darkText})` } };
-  for (const name of new Set([...light.keys(), ...dark.keys()])) {
+  const spec: Record<string, Record<string, string>> = { '.cm-tf-c': syn('code', `light-dark(${lightText}, ${darkText})`) };
+  for (const name of new Set([...light.keys(), ...dark.keys(), ...roleOf.keys()])) {
     if (name === '') continue;
-    spec[`.cm-tf-c-${name}`] = { color: `light-dark(${light.get(name) ?? lightText}, ${dark.get(name) ?? darkText})` };
+    spec[`.cm-tf-c-${name}`] = syn(roleOf.get(name) ?? 'code', `light-dark(${light.get(name) ?? lightText}, ${dark.get(name) ?? darkText})`);
   }
   return spec;
 }

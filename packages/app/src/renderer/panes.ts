@@ -14,6 +14,7 @@
 
 import type { Definition, Diagnostic, FileId, FilesChanged, Request, SessionMessage, Version, View } from '@texforge/protocol';
 import type { PagesShown, PeekAnswer, PeekRequest, ProgressView, SourcePoint } from '@texforge/preview/pane';
+import type { Found, PageText } from '@texforge/editor';
 import type { EditorMenuTarget, FileRead, FileStamp, WrapChoice, WrapMode } from '../shared/api.ts';
 import type { PreviewPlace, TabView } from '../shared/project-tools-api.ts';
 import type { TextFormat } from '../shared/text-format.ts';
@@ -165,6 +166,16 @@ export interface EditorPane {
    */
   reveal(file: FileId, line: number, column?: number, version?: Version): void;
   focus(): void;
+  /**
+   * Select in an open file the source of what a drag over the pages highlighted (editor
+   * from-page.ts). `kind`: the words, the part of them the source holds in the pages' order, whole
+   * lines when they were not found, or only the lines where the drag began when all of them reach
+   * far beyond the highlight. `cutsNote`: one end is inside a footnote and the other is not.
+   * `moved`: the text has changed since the page was typeset, and this is not where the words on
+   * the page are now. Null: the drag began on text that has no place of its own in this file, and
+   * nothing is selected.
+   */
+  selectFromPage?(file: FileId, page: PageText): { kind: Found['kind']; cutsNote: boolean; moved: boolean } | null;
   dispose(): void;
 
   /**
@@ -208,10 +219,17 @@ export interface EditorPane {
   setReferencePreviews(on: boolean): void;
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit. */
   setTabReindents(on: boolean): void;
+  /** Wrap to Window Width and Scale Text to Editor Width; where hard wrap breaks the file on screen; and how far the editor is from the fill column (pane.ts). */
+  setWrapToWindow?(on: boolean): void;
+  setScaleText?(on: boolean): void;
+  hardWrapShown?(): { mode: WrapMode; column: number } | null;
+  fit?(): { delta: number; column: number; soft: boolean } | null;
   /** The checks of `.bib` files (`bib.checks`) and their hints (`bib.hints`). */
   setBibChecks?(on: boolean, hints: boolean): void;
   /** The lint (`lint.chktex`), and what else decides its warnings (`lint.warnings`: a change checks again). */
   setLint?(on: boolean, key?: string): void;
+  /** The document the window typesets: file names are completed from its folder. */
+  setDocument?(main: FileId | null): void;
   /** The language of the TeX files: ConTeXt's for a document typeset with ConTeXt, else LaTeX's. */
   setTexLanguage?(language: 'latex' | 'context'): void;
   /** The fixes of a `.bib` file's problem listed in Problems, against the text now (editor bib/watch.ts); empty when it is gone. */
@@ -228,6 +246,19 @@ export interface EditorPane {
   readOnlyShown?(): { key: string; name: string; shown: string } | null;
   /** The read-only tabs' keys, in tab order (`close` closes one). */
   readOnlyTabs?(): string[];
+  /** Change an open file for the AI side bar, as one undo step (pane.ts `applyEdit`; `fills`: the held place the changes fill): the first and last line of the new texts, or null if nothing was changed. */
+  applyEdit?(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null;
+  /** Remember the selection of the file on screen under `name`; later edits carry it along. */
+  holdPlace?(name: string): { file: FileId; from: number; to: number } | null;
+  /** Hold from..to of an open file under `name` until `dropPlaces`: what a waiting suggestion is about. */
+  holdStretch?(name: string, file: FileId, from: number, to: number): void;
+  dropPlaces?(names: readonly string[]): void;
+  /** Where a held place is now, what was selected there, who changed that since, and what insert_at_cursor has put in front of it; null if its file was closed. */
+  heldPlace?(name: string): { file: FileId; from: number; to: number; selected: string; changedBy?: 'own' | 'user'; filled?: { from: number; to: number } } | null;
+  /** What keeps the AI side bar from changing a file now: an input method composing in it, or a group of steps open. */
+  busyWith?(file: FileId): 'composing' | 'command' | null;
+  /** Undo or redo in the file on screen, as with the keyboard in the editor. */
+  undoOrRedo?(step: 'undo' | 'redo'): boolean;
   /** A read-only tab's text (for File → Save As…'s copy), or null if no tab has `key`. */
   readOnlyText?(key: string): string | null;
 }
@@ -244,6 +275,11 @@ export interface PreviewHost {
   send(message: View | Request): void;
   /** Put the editor at a source position (done when the file is open and the cursor there). */
   reveal(file: FileId, line: number, column?: number): void | Promise<void>;
+  /**
+   * Select in the editor the source of what a drag over the pages highlighted (preview
+   * drag-select.ts). False: the text where it began has no place of its own in the project's files.
+   */
+  select?(page: PageText): Promise<boolean>;
   /** Open a link in the system browser; main asks the user first (http, https, mailto only). */
   openExternal?(url: string): void;
   /** Carry a source line between file versions (scroll anchoring on stale pages). */

@@ -14,29 +14,31 @@ export type WrapSource = 'user' | 'project' | 'session';
 /** The help's section on wrapping (docs/help 04-hard-wrap.md), for the notices' "About Wrapping". */
 export const WRAP_HELP_ANCHOR = 'wrap-modes';
 
-/** A mode in a few words: "Hard wrap at 80", "Hard wrap: one sentence per line", "Soft wrap at 80". */
-export function wrapLabel(mode: WrapMode, column: number): string {
-  if (mode === 'soft') return `Soft wrap at ${column}`;
+/** A mode in a few words: "Hard wrap at 80", "Hard wrap: one sentence per line", "Soft wrap at 80", "Soft wrap at window width". */
+export function wrapLabel(mode: WrapMode, column: number, toWindow = false): string {
+  if (mode === 'soft') return toWindow ? 'Soft wrap at window width' : `Soft wrap at ${column}`;
   if (mode === 'sentence') return 'Hard wrap: one sentence per line';
   return `Hard wrap at ${column}`;
 }
 
 /** The header menu's choices: the mode as set (by the user's settings or the project), then this session's. */
-export function headerChoices(setMode: WrapMode, column: number, project: boolean): Array<{ value: 'project' | WrapMode; label: string; group: string }> {
+export function headerChoices(setMode: WrapMode, column: number, project: boolean, toWindow = false): Array<{ value: 'project' | WrapMode; label: string; group: string }> {
   const set = project ? 'As the project sets it (.texforge.toml)' : 'As in Settings';
   const session = 'For this session only';
   return [
-    { value: 'project', label: `${wrapLabel(setMode, column)}${project ? ' (project)' : ''}`, group: set },
+    { value: 'project', label: `${wrapLabel(setMode, column, toWindow)}${project ? ' (project)' : ''}`, group: set },
     { value: 'fill', label: `${wrapLabel('fill', column)} (this session)`, group: session },
     { value: 'sentence', label: `${wrapLabel('sentence', column)} (this session)`, group: session },
-    { value: 'soft', label: `${wrapLabel('soft', column)} (this session)`, group: session },
+    { value: 'soft', label: `${wrapLabel('soft', column, toWindow)} (this session)`, group: session },
   ];
 }
 
 /** The header menu's tooltip: what the two ways of wrapping do, and where the mode comes from. */
-export function headerTitle(mode: WrapMode, column: number, source: WrapSource): string {
+export function headerTitle(mode: WrapMode, column: number, source: WrapSource, toWindow = false): string {
   const what = mode === 'soft'
-    ? `Soft wrap: TeXforge puts no line breaks into the file; a line longer than ${column} characters (or the pane) is shown on several rows.`
+    ? toWindow
+      ? 'Soft wrap at window width: TeXforge puts no line breaks into the file; a line longer than the window is shown on several rows.'
+      : `Soft wrap: TeXforge puts no line breaks into the file; a line longer than ${column} characters (or the pane) is shown on several rows.`
     : mode === 'sentence'
       ? 'Hard wrap: TeXforge puts a line break into the file after each sentence as you type.'
       : `Hard wrap: TeXforge puts line breaks into the file as you type, so that lines end before column ${column}.`;

@@ -13,7 +13,7 @@ import { openSearchPanel } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { isolateHistory, redo, undo } from '@codemirror/commands';
 import { lineChanges, LinkedUndo } from './linked-undo.ts';
-import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, Transaction, type ChangeDesc, type Extension, type SelectionRange, type StateEffect, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { Definition, Diagnostic, FileChange, FileId, FilesChanged, SessionMessage, Structure, View } from '@texforge/protocol';
 import { settingsFromWrapTable, unwrap, type UnwrapResult, type WrapSettings } from '@texforge/wrap';
@@ -22,16 +22,18 @@ import { describeFormat, type TextFormat } from './bytes.ts';
 import type { CompletionData } from './completion.ts';
 import { DiagnosticStore, lintSpec, type DiagnosticAction } from './diagnostics.ts';
 import { FieldHolds } from './field-hold.ts';
+import { findSince, type Found, type PageText, type Since } from './from-page.ts';
 import { offsetOf, placeOf, topLine, type TabPlace } from './places.ts';
 import {
-  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, languageCompartment, languageOfFile, readOnlyExtensions, texLanguage, themeCompartment, wrapCompartment, wrapExtension,
+  baseKeymap, baseKeymapCompartment, editorExtensions, fontTheme, keymapCompartment, keymapExtension, languageCompartment, languageOfFile, readOnlyExtensions, texLanguage, themeCompartment, wrapCompartment, wrapExtension, wrapToWindowCompartment, scaleTextCompartment,
   type EditorLanguage, type KeymapName,
 } from './setup.ts';
 import {
   hardWrapBroke, primeWrapIndex, repairSelection, rewrapFile, rewrapParagraph, setWrapMark, unwrapAt, unwrapDocument, unwrapReport, wrapMarkField,
-  wrapSettings as wrapSettingsFacet, wrapStatus,
+  wrapSettings as wrapSettingsFacet, wrapStatus, wrapToWindow,
 } from './wrap.ts';
 import { headerChoices, headerTitle, questionText, softSwitchText, unwrapOutcome, WRAP_HELP_ANCHOR, type WrapSource } from './wrap-choice.ts';
+import { fitDelta, keepingPlace, scaleText, textScaled, unscale } from './column-width.ts';
 import { EDITOR_COMMANDS } from './commands.ts';
 import { INSERT_EVENT, insertConstruct, type InsertSpec } from './insert.ts';
 import { editorContextMenu, type ContextTarget } from './context-menu.ts';
@@ -41,6 +43,7 @@ import { EditorAssist, insertTable, packagePlan, tableCommand, type AssistApi, t
 import { stepFrom, TabStrip, neighbourOf } from './tabs.ts';
 import { insertSnippet, snippetConfig, type SnippetConfig } from './snippets/editor.ts';
 import { SnippetLibrary, type Snippet } from './snippets/library.ts';
+import { inOneStep } from './snippets/one-step.ts';
 import { labelBlock, labelOffset, referencePreviewCompartment, referencePreviews, referencePreviewSource, type ReferenceAt, type ReferencePreview } from './ref-preview.ts';
 import { commandDefinitionSource, commandHovers } from './assist/engine-names.ts';
 import { detailsOf, rowOf, type PackedBib } from './assist/bib.ts';
@@ -49,6 +52,7 @@ import { BIB_FILE } from './key-sites.ts';
 import { citationsOf, citedMarks } from './bib/marks.ts';
 import { BibWatch } from './bib/watch.ts';
 import { LINTED_FILE, LintWatch } from './lint/watch.ts';
+import { AI_EVENT, AI_PLACES, AI_TINT_MS, aiAhead, aiEditStart, aiFills, aiLines, aiPlaceIn, aiSupport, dropAiPlace, holdAiPlace, keepAiEdit, tintAiLines, untintAiLines, type AiPlace } from './ai-place.ts';
 import type { LintWarning } from './lint/chktex.ts';
 import type { BibProblem } from './bib/check.ts';
 import type { QuickFix } from './fixes/plan.ts';
@@ -272,8 +276,8 @@ export interface PaneApi {
     /** Change the user's settings (the first-wrap question's answer, Switch to Soft Wrap). */
     set?(patch: { editor: { wrap?: { mode: WrapSettings['mode'] }; wrapChoice?: WrapChoice } }): Promise<unknown>;
   };
-  /** Open the help at a section (a notice's About Wrapping). */
-  window?: { openHelp?(anchor: string): void };
+  /** Open the help at a section (a notice's About Wrapping); say what size Scale Text shows (Larger and Smaller go on from it). */
+  window?: { openHelp?(anchor: string): void; shownTextSize?(px: number | null): void };
   on?(event: 'project', listener: (payload: ProjectLike) => void): () => void;
   /** A project file's text (a label's source, for a reference's preview, when its file is not open). */
   fs?: { read(path: string): Promise<{ text: string }> };
@@ -372,6 +376,19 @@ interface ReadOnlyEntry {
   scroll?: StateEffect<unknown>;
 }
 
+/**
+ * A range of the user's selection through an edit of the side bar's (`applyEdit`). CodeMirror
+ * leaves a cursor in front of what is put in at it; behind goes one marked `ahead`, and one at
+ * the empty `place` being filled, as if the text had been typed there. A selection that takes in
+ * all of the range being filled takes in all of the new text, what is added at its ends too.
+ */
+function carried(r: SelectionRange, changes: ChangeDesc, ahead: ReadonlySet<number>, place: AiPlace | null): SelectionRange {
+  if (r.empty) return ahead.has(r.from) || (place && place.from === r.from && place.to === r.from) ? EditorSelection.cursor(changes.mapPos(r.from, 1)) : r.map(changes);
+  if (!place || place.from === place.to || r.from > place.from || r.to < place.to) return r.map(changes);
+  const [from, to] = [changes.mapPos(r.from, -1), changes.mapPos(r.to, 1)];
+  return r.anchor < r.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from);
+}
+
 export function createEditorPane(host: EditorHost, api?: PaneApi): TexEditorPane {
   return new TexEditorPane(host, api);
 }
@@ -421,6 +438,10 @@ export class TexEditorPane {
   /** The language of the project's TeX files: LaTeX's, or ConTeXt's when the document is typeset with ConTeXt. */
   #texLanguage: 'latex' | 'context' = 'latex';
   #tabReindents = true;
+  #wrapToWindow = false;
+  #scaleText = false;
+  /** The size Scale Text shows, as the app was told it (Larger and Smaller go on from it). */
+  #textSize: number | null = null;
   #viewTimer: ReturnType<typeof setTimeout> | null = null;
   #inverse: { file: FileId; line: number; version: number } | null = null;
   #unsubscribe: Array<() => void> = [];
@@ -453,6 +474,11 @@ export class TexEditorPane {
   #order: string[] = [];
   #roEl: HTMLElement | null = null;
   #wrapBox: HTMLElement | null = null;
+  /** The names of the places held for the AI side bar, oldest first (ai-place.ts). */
+  #aiPlaces: string[] = [];
+  /** Numbers the tints of the side bar's edits, and the timers that take them away. */
+  #aiTints = 0;
+  readonly #aiTimers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(host: EditorHost, api?: PaneApi) {
     this.#host = host;
@@ -462,6 +488,8 @@ export class TexEditorPane {
       citations: () => this.#structure?.citations ?? [],
       files: () => this.#projectFiles(),
       current: () => this.#active,
+      // file names are written from the folder of the document typeset
+      folder: () => this.#main?.slice(0, Math.max(0, this.#main.lastIndexOf('/'))) ?? '',
     };
     this.#assist = new EditorAssist(api as AssistApi | undefined, {
       buffers: () => [...this.#entries].map(([file, e]) => ({ file, doc: file === this.#active && this.#view ? this.#view.state.doc : e.state.doc })),
@@ -811,6 +839,11 @@ export class TexEditorPane {
         if (mapped !== null) pos = e.buffer.pending ? e.buffer.pending.mapPos(mapped, 1) : mapped;
       }
     }
+    if (pos === null && from !== undefined) {
+      // a version the log has forgotten, but made by an edit of the side bar's, which kept its place
+      const kept = aiEditStart(state, from, line);
+      if (kept !== null) pos = kept + Math.max(0, column - 1);
+    }
     if (pos === null) {
       const l = state.doc.line(Math.min(Math.max(1, line), state.doc.lines));
       pos = Math.min(l.to, l.from + Math.max(0, column - 1));
@@ -822,6 +855,47 @@ export class TexEditorPane {
 
   focus(): void {
     this.#view?.focus();
+  }
+
+  /**
+   * Select in a file that is open the source of what a drag over the typeset pages highlighted
+   * (from-page.ts): the words, carried through what was typed since the pages were typeset, or
+   * found in the text as it is now, or whole lines when they are not found there. The cursor where
+   * the drag ended, brought into view, and the keyboard here. What to say of it: how it was found,
+   * whether one end is inside a footnote, and whether it is another place than the page shows.
+   * Null: the drag began on text that has no place of its own in this file, and nothing is selected.
+   */
+  selectFromPage(file: FileId, page: PageText): { kind: Found['kind']; cutsNote: boolean; moved: boolean } | null {
+    if (!this.show(file) || !this.#view) return null;
+    const doc = this.#view.state.doc;
+    const at = findSince(doc.toString(), page, file, (line, version) => this.lineNow(file, line, version), this.#since(file, doc, page));
+    if (!at) return null;
+    const { found, moved } = at;
+    const range = page.backward ? EditorSelection.range(found.to, found.from) : EditorSelection.range(found.from, found.to);
+    this.#view.dispatch({ selection: EditorSelection.create([range]), effects: EditorView.scrollIntoView(range, { y: 'center' }) });
+    this.#view.focus();
+    return { kind: found.kind, cutsNote: found.cutsNote === true, moved };
+  }
+
+  /** What was edited since the highlighted pages were typeset; null: nothing, or the history no longer says. */
+  #since(file: FileId, doc: Text, page: PageText): Since | null {
+    const e = this.#entries.get(file);
+    const versions = page.places.filter((p) => p.file === file && p.line > 0 && p.to > page.from && p.from < page.to).map((p) => p.version);
+    const version = versions[0];
+    if (!e || version === undefined) return null;
+    this.#stash();
+    const { log, pending } = e.buffer;
+    const then = log.docAt(version);
+    if (!then || then.eq(doc)) return null;
+    return {
+      then: then.toString(),
+      lineThen: (line, v) => this.mapLine(file, line, v, version),
+      carry: (pos, side) => {
+        const sent = log.mapPos(version, pos, side);
+        return sent !== null && pending ? pending.mapPos(sent, side) : sent;
+      },
+      whole: versions.every((v) => v === version),
+    };
   }
 
   /**
@@ -1304,12 +1378,12 @@ export class TexEditorPane {
     return true;
   }
 
-  /** Show a suggestion in an open file (null: none), and that file, scrolled to it. False if the file is not open. */
-  suggest(file: FileId, s: Suggestion | null): boolean {
+  /** Show a suggestion in an open file (null: none), and that file, scrolled to it; `quietly`: the file on screen stays. False if the file is not open. */
+  suggest(file: FileId, s: Suggestion | null, quietly = false): boolean {
     this.#stash();
     const e = this.#entries.get(file);
     if (!e) return false;
-    if (s && file !== this.#active) this.show(file);
+    if (s && file !== this.#active && !quietly) this.show(file);
     const now = this.#entries.get(file)!;
     const scroll = s && file === this.#active && this.#view && s.changes[0] ? [EditorView.scrollIntoView(s.changes[0].from, { y: 'nearest', yMargin: 40 })] : [];
     this.#apply(file, now, { effects: [suggestOutside.of(s), ...scroll] });
@@ -1596,6 +1670,136 @@ export class TexEditorPane {
     return true;
   }
 
+  // ---------------------------------------------------------------- the AI side bar (docs/27-ai-side-bar.md, ai-place.ts)
+
+  /**
+   * The side bar's changes of an open file, on screen or not: one undo step of that file, sent to
+   * the session like any edit, with a user event that is not typing (the hard wrap refills
+   * nothing). `expect` is the text at each change's from..to now; the changes ascend and are
+   * apart. A cursor at an insertion marked `ahead` goes behind it: it stood in front of what
+   * follows there. `fills` names the held place whose range the changes replace
+   * (insert_at_cursor): it is left empty behind the new text, a cursor of the user's at that
+   * empty place goes behind it, and a selection around it takes in all of it. The lines of each
+   * new text are tinted for a while. The first and the last of them, and the version of the text
+   * they are lines of (for `reveal`; none while the text cannot be sent); null if the file is not
+   * open, a change's text is not there, or a group of steps is open in it (a macro's, a script's),
+   * which the change would join.
+   */
+  applyEdit(file: FileId, changes: ReadonlyArray<{ from: number; to: number; insert: string; expect: string; ahead?: true }>, fills?: string): { fromLine: number; toLine: number; version?: number } | null {
+    this.#stash();
+    const e = this.#entries.get(file);
+    if (!e || inOneStep(e.state) || changes.length === 0) return null;
+    let end = 0;
+    for (const { from, to, expect } of changes) {
+      if (from < end || from > to || to > e.state.doc.length || e.state.doc.sliceString(from, to) !== expect) return null;
+      end = to;
+    }
+    // the editor's line ends, so that each new text is as long as it says
+    const made = changes.map(({ from, to, insert }) => ({ from, to, insert: insert.replace(/\r\n?/g, '\n') }));
+    // where each new text stands once all are made
+    let shift = 0;
+    const now = made.map(({ from, to, insert }) => {
+      const at = { from: from + shift, to: from + shift + insert.length };
+      shift += insert.length - (to - from);
+      return at;
+    });
+    const tint = ++this.#aiTints;
+    const ahead = new Set(changes.filter((c) => c.ahead).map((c) => c.from));
+    const moved = e.state.changes(made);
+    const place = fills === undefined ? null : aiPlaceIn(e.state, fills);
+    const { ranges, mainIndex } = e.state.selection;
+    this.#apply(file, e, {
+      changes: made,
+      selection: EditorSelection.create(ranges.map((r) => carried(r, moved, ahead, place)), mainIndex),
+      effects: now.map((at) => tintAiLines.of({ id: tint, ...at })),
+      annotations: [Transaction.userEvent.of(AI_EVENT), aiAhead.of(ahead), ...(fills === undefined ? [] : [aiFills.of(fills)]), isolateHistory.of('full')],
+    });
+    const doc = e.state.doc;
+    // (clamped: another extension of the state may add its own changes to a transaction)
+    const linesOf = ({ from, to }: { from: number; to: number }): { fromLine: number; toLine: number } => aiLines(doc, Math.min(from, doc.length), Math.min(to, doc.length));
+    const lines = { fromLine: linesOf(now[0]!).fromLine, toLine: linesOf(now[now.length - 1]!).toLine };
+    const version = e.buffer.pending === null ? e.buffer.version : undefined;
+    // Show's: the version log forgets versions, this place does not
+    if (version !== undefined) this.dispatchTo(file, { effects: keepAiEdit.of({ version, line: lines.fromLine, at: doc.line(lines.fromLine).from }) });
+    const timer = setTimeout(() => {
+      this.#aiTimers.delete(timer);
+      // the tab the file is in now (it may have been renamed; a closed one is gone)
+      for (const [now, entry] of this.#entries) if (entry === e) this.dispatchTo(now, { effects: untintAiLines.of(tint) });
+    }, AI_TINT_MS);
+    this.#aiTimers.add(timer);
+    this.#render();
+    this.#host.changed();
+    return { ...lines, ...(version === undefined ? {} : { version }) };
+  }
+
+  /**
+   * Remember the selection of the file on screen under `name`, or with `end` the cursor at its end
+   * (where insert_at_cursor puts its text); edits of that file carry it along, while another is on
+   * screen too. The newest places are kept (`AI_PLACES`). Null with no project file on screen.
+   */
+  holdPlace(name: string, end = false): { file: FileId; from: number; to: number } | null {
+    this.#stash();
+    const file = this.#active;
+    const e = file === null ? undefined : this.#entries.get(file);
+    if (file === null || !e) return null;
+    const { to } = e.state.selection.main;
+    const from = end ? to : e.state.selection.main.from;
+    this.#aiPlaces = [...this.#aiPlaces.filter((n) => n !== name), name];
+    const old = this.#aiPlaces.splice(0, Math.max(0, this.#aiPlaces.length - AI_PLACES));
+    // the oldest go, and a name is held in one file only
+    for (const [other, entry] of this.#entries) {
+      const gone = (entry === e ? old : [...old, name]).filter((n) => aiPlaceIn(entry.state, n) !== null);
+      if (gone.length > 0) this.dispatchTo(other, { effects: gone.map((n) => dropAiPlace.of(n)) });
+    }
+    this.dispatchTo(file, { effects: holdAiPlace.of({ name, from, to }) });
+    return { file, from, to };
+  }
+
+  /**
+   * Hold from..to of an open file under `name`, on screen or not, until `dropPlaces`: what an edit
+   * of the side bar's that waits for the user is about. Not one of the newest places.
+   */
+  holdStretch(name: string, file: FileId, from: number, to: number): void {
+    this.#stash();
+    if (this.#entries.has(file)) this.dispatchTo(file, { effects: holdAiPlace.of({ name, from, to }) });
+  }
+
+  dropPlaces(names: readonly string[]): void {
+    this.#stash();
+    for (const [file, e] of this.#entries) {
+      const held = names.filter((n) => aiPlaceIn(e.state, n) !== null);
+      if (held.length > 0) this.dispatchTo(file, { effects: held.map((n) => dropAiPlace.of(n)) });
+    }
+  }
+
+  /** Where a held place is now, what was selected there ('' for a cursor) and who changed that since; null if its file was closed (or newer places have taken its turn). */
+  heldPlace(name: string): ({ file: FileId } & AiPlace) | null {
+    this.#stash();
+    for (const [file, e] of this.#entries) {
+      const at = aiPlaceIn(e.state, name);
+      if (at) return { file, ...at };
+    }
+    return null;
+  }
+
+  /**
+   * What keeps the side bar from changing a file now: an input method composing in it, on screen
+   * (a change of its line would break the syllable), or a group of steps held open (a macro's, a
+   * script's: a change would join its undo step). Null if nothing does.
+   */
+  busyWith(file: FileId): 'composing' | 'command' | null {
+    const shown = file === this.#active ? this.#view : null;
+    if (shown?.compositionStarted) return 'composing';
+    const state = shown?.state ?? this.#entries.get(file)?.state;
+    return state && inOneStep(state) ? 'command' : null;
+  }
+
+  /** ⌘Z or ⇧⌘Z passed on from elsewhere in the window (the side bar): as with the keyboard in the editor. */
+  undoOrRedo(step: 'undo' | 'redo'): boolean {
+    const view = this.view;
+    return view !== null && (step === 'undo' ? undo : redo)(view);
+  }
+
   /**
    * The session has version `version` of a file that is not open (the app sent it a new text):
    * when the file is opened, its buffer continues from there, so the next edit is newer.
@@ -1611,6 +1815,8 @@ export class TexEditorPane {
 
   dispose(): void {
     if (this.#viewTimer) clearTimeout(this.#viewTimer);
+    for (const t of this.#aiTimers) clearTimeout(t);
+    this.#aiTimers.clear();
     for (const u of this.#unsubscribe) u();
     this.#assist.dispose();
     this.#bib.dispose();
@@ -1677,11 +1883,59 @@ export class TexEditorPane {
     this.#reconfigure(referencePreviewCompartment.reconfigure([referencePreviews(on), commandHovers(on)]));
   }
 
+  /** Soft-wrapped rows at the editor's edge, not at the fill column (`editor.wrapToWindow`), in every open file and every file opened later. */
+  setWrapToWindow(on: boolean): void {
+    if (on === this.#wrapToWindow) return;
+    this.#wrapToWindow = on;
+    this.#rebreak(() => this.#reconfigure(wrapToWindowCompartment.reconfigure(wrapToWindow.of(on))));
+    this.#fillWrapSelect();
+  }
+
+  /** The text's size follows the editor's width (`editor.scaleText`; column-width.ts `textFit`), or is the settings' again. */
+  setScaleText(on: boolean): void {
+    if (on === this.#scaleText) return;
+    this.#scaleText = on;
+    this.#rebreak(() => {
+      this.#reconfigure(scaleTextCompartment.reconfigure(scaleText.of(on)));
+      if (!on && this.#view) unscale(this.#view);
+    });
+    if (!on) this.#api?.window?.shownTextSize?.((this.#textSize = null));
+  }
+
+  /** Change where the rows break: the place on screen is kept, and a tab behind keeps its first line. */
+  #rebreak(change: () => void): void {
+    for (const e of this.#entries.values()) {
+      const at = (e.scroll?.value as { range?: { head: number } } | undefined)?.range?.head;
+      if (at !== undefined) e.scroll = EditorView.scrollIntoView(at, { y: 'start' });
+    }
+    if (this.#view && this.#view.state !== this.#empty) keepingPlace(this.#view, change);
+    else change();
+  }
+
+  /** Where hard wrap breaks the lines of the file on screen: its mode and column; else null. */
+  hardWrapShown(): { mode: WrapSettings['mode']; column: number } | null {
+    if (!this.#view || this.#view.state === this.#empty || this.#roShown !== null) return null;
+    const s = wrapStatus(this.#view.state);
+    return s.mode !== 'soft' && s.active ? { mode: s.mode, column: s.column } : null;
+  }
+
+  /** For Fit Editor: how many px the editor lacks (below 0: has to spare) with the fill column at its edge; null with no file on screen. */
+  fit(): { delta: number; column: number; soft: boolean } | null {
+    if (!this.#view || this.#view.state === this.#empty || this.#roShown !== null) return null;
+    const s = this.#view.state.facet(wrapSettingsFacet);
+    return { delta: fitDelta(this.#view), column: s.column, soft: s.mode === 'soft' };
+  }
+
   /** Tab re-indents the line as AUCTeX's does (`editor.tabReindents`), or indents by a unit; in every open file and every file opened later. */
   setTabReindents(on: boolean): void {
     if (on === this.#tabReindents) return;
     this.#tabReindents = on;
     this.#reconfigure(baseKeymapCompartment.reconfigure(baseKeymap(this.#released, on)));
+  }
+
+  /** The document the window typesets (the shell, at a change of tab: the project's event does not tell it). */
+  setDocument(main: FileId | null): void {
+    this.#main = main;
   }
 
   /**
@@ -1786,7 +2040,7 @@ export class TexEditorPane {
     const column = this.#wrapSettings().column ?? 80;
     const setMode = this.#projectWrap.mode ?? 'fill';
     const groups = new Map<string, HTMLOptGroupElement>();
-    for (const c of headerChoices(setMode, column, this.#projectTable.mode !== undefined)) {
+    for (const c of headerChoices(setMode, column, this.#projectTable.mode !== undefined, this.#wrapToWindow)) {
       let g = groups.get(c.group);
       if (!g) groups.set(c.group, (g = doc.createElement('optgroup'))).get(c.group)!.label = c.group;
       const o = doc.createElement('option');
@@ -1796,7 +2050,7 @@ export class TexEditorPane {
     }
     select.replaceChildren(...groups.values());
     select.value = this.#override;
-    select.title = headerTitle(this.#mode, column, this.#wrapSource());
+    select.title = headerTitle(this.#mode, column, this.#wrapSource(), this.#wrapToWindow);
   }
 
   /** Open the help at its section on wrapping. */
@@ -1903,6 +2157,11 @@ export class TexEditorPane {
         language: this.#languageOf(file),
         referencePreviews: this.#referencePreviews,
         assist: { data: this.#assist.data(), typewriter: this.#assist.typewriterOn() },
+        wrapToWindow: this.#wrapToWindow,
+        scaleText: this.#scaleText,
+      }),
+      textScaled.of((px) => {
+        if (px !== this.#textSize) this.#api?.window?.shownTextSize?.((this.#textSize = px));
       }),
       this.#assist.extensions(),
       referencePreviewSource.of((ref) => this.#referencePreview(ref)),
@@ -1911,6 +2170,8 @@ export class TexEditorPane {
       commandKeysCompartment.of(this.#commandKeys),
       toolsCompartment.of(this.#tools),
       snippetsCompartment.of(snippetConfig.of(this.#snippets)),
+      // the AI side bar's held places and the tint of its edits
+      aiSupport(),
       BIB_FILE.test(file) ? citedMarks((f, line) => this.#host.openAt?.(f, line)) : [],
       this.#host.contextMenu ? editorContextMenu(() => this.#active, (target, place) => this.#host.contextMenu?.(target, place)) : [],
       pictureMarkClick.of((id) => this.#host.pictureMark?.(id)),

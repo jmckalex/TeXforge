@@ -15,6 +15,7 @@ import {
   type CorePortMessage,
   type TexforgeApi,
 } from '../shared/api.ts';
+import { AI_INVOKE, AI_SEND } from '../shared/ai-api.ts';
 import { COMMANDS_INVOKE, COMMANDS_SEND } from '../shared/commands-api.ts';
 import { DOCS_INVOKE } from '../shared/docs-api.ts';
 import { PICTURE_INVOKE, PICTURE_SEND } from '../shared/picture-api.ts';
@@ -62,6 +63,7 @@ const api: TexforgeApi = {
     listing: () => ipcRenderer.invoke(INVOKE.projectListing),
     fileMenu: (target) => ipcRenderer.invoke(INVOKE.projectFileMenu, target),
     rename: (path, name) => ipcRenderer.invoke(INVOKE.projectRename, path, name),
+    reveal: (path) => ipcRenderer.invoke(INVOKE.projectReveal, path),
     trash: (path, unsaved) => ipcRenderer.invoke(INVOKE.projectTrash, path, unsaved),
     newFolder: (parent) => ipcRenderer.invoke(INVOKE.projectNewFolder, parent),
     newFile: (folder) => ipcRenderer.invoke(INVOKE.projectNewFile, folder),
@@ -101,8 +103,11 @@ const api: TexforgeApi = {
     closeAfterSave: () => ipcRenderer.send(SEND.windowCloseAfterSave),
     close: () => ipcRenderer.send(SEND.windowClose),
     openHelp: (anchor) => ipcRenderer.send(SEND.windowOpenHelp, anchor),
+    shownTextSize: (px) => ipcRenderer.send(SEND.windowTextSize, px),
+    changeWidth: (dx) => ipcRenderer.invoke(INVOKE.windowChangeWidth, dx),
     editorMenu: (target) => ipcRenderer.invoke(INVOKE.editorMenu, target),
     previewMenu: (lines) => ipcRenderer.invoke(INVOKE.previewMenu, lines),
+    panelMenu: (target) => ipcRenderer.invoke(INVOKE.panelMenu, target),
   },
   commands: {
     run: (id) => ipcRenderer.invoke(COMMANDS_INVOKE.run, id),
@@ -140,6 +145,16 @@ const api: TexforgeApi = {
   },
   spelling: spellingApi,
   bibTools: bibToolsApi,
+  ai: {
+    state: (backend) => ipcRenderer.invoke(AI_INVOKE.state, backend),
+    send: (message) => ipcRenderer.invoke(AI_INVOKE.send, message),
+    stop: (turn) => ipcRenderer.send(AI_SEND.stop, turn),
+    forget: (conversation) => ipcRenderer.send(AI_SEND.forget, conversation),
+    access: () => ipcRenderer.invoke(AI_INVOKE.access),
+    allow: () => ipcRenderer.invoke(AI_INVOKE.allow),
+    openSettings: (part) => ipcRenderer.send(AI_SEND.openSettings, part === 'assistant' ? part : undefined),
+    look: () => ipcRenderer.send(AI_SEND.look),
+  },
   scripts: {
     load: () => ipcRenderer.invoke(SCRIPTS_INVOKE.load),
     menu: (state) => ipcRenderer.send(SCRIPTS_SEND.menu, state),
