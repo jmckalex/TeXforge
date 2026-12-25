@@ -121,7 +121,7 @@ export function consentQuestion(project: string, client: string, review: boolean
   return {
     message: sideBar ? `Allow the AI side bar to work in “${project}”?` : `Allow an AI assistant to work in “${project}”?`,
     detail: sideBar
-      ? `If you allow it, the AI side bar can read the files of this project and those open in this window, including changes you have not saved, see where the cursor and the selection are, ` +
+      ? `If you allow it, the AI side bar can read the files of this project and those open in this window, including changes you have not saved, and what its documents read when they are typeset, see where the cursor and the selection are, ` +
         `typeset the project and look at its pages, and edit the text in the editor. What it reads goes to the model chosen in the side bar, and with it to whoever runs that model.\n\n` +
         rest +
         `TeXforge remembers your answer for this project folder, and it also counts for other AI assistants that connect to this window. You can withdraw it in Project Settings.`

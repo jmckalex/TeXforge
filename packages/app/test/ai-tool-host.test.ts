@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createToolHost, serverCommand, type ToolHost } from '../src/main/ai/tool-host.ts';
+import { takeSideBarOwn } from '../src/mcp/index.ts';
 
 const TICKET = 'a1'.repeat(32);
 
@@ -173,6 +174,19 @@ describe('what starts the side bar’s server', () => {
       TEXFORGE_USER_DATA: '/u', TEXFORGE_DATA_DIR: '/d', TEXFORGE_RESOURCES_DIR: '/r', TEXFORGE_HEADLESS: '1',
       TEXFORGE_MCP: '1', TEXFORGE_SIDE_BAR: TICKET,
     });
+  });
+
+  it('says that the side bar’s own reading rules hold only when they do, whatever TeXforge’s environment says', () => {
+    const app = { command: '/x/TeXforge', args: [] };
+    const before = { HOME: '/Users/ann', TEXFORGE_SIDE_BAR_OWN: '1' };
+    expect(serverCommand({ app, root: tmp, ticket: TICKET, env: before }).env.TEXFORGE_SIDE_BAR_OWN).toBeUndefined();
+    expect(serverCommand({ app, root: tmp, ticket: TICKET, env: before, own: false }).env.TEXFORGE_SIDE_BAR_OWN).toBeUndefined();
+    const own = serverCommand({ app, root: tmp, ticket: TICKET, env: { HOME: '/Users/ann' }, own: true }).env;
+    expect(own.TEXFORGE_SIDE_BAR_OWN).toBe('1');
+    // the server reads it once and takes it out of its environment, as the ticket
+    expect(takeSideBarOwn(own)).toBe(true);
+    expect([own.TEXFORGE_SIDE_BAR_OWN, takeSideBarOwn(own)]).toEqual([undefined, false]);
+    expect(takeSideBarOwn({})).toBe(false);
   });
 
   it('in development is the app’s folder before the project, and no folder of PATH that is relative or in the project', () => {

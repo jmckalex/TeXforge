@@ -100,6 +100,8 @@ export const LIVE_OUT_HIGH = 1 << 20;
 export const LIVE_MAX_QUEUED = 2 * LIVE_MAX_OUT;
 /** How long answers may wait for an assistant to read them, once over `LIVE_OUT_HIGH`, before it is closed (ms). */
 export const LIVE_STALL_MS = 30_000;
+/** The side bar's button has the project's question asked this often in a minute, at most, for one window. */
+const ALLOW_PER_MINUTE = 3;
 
 export interface AssistantServerOptions {
   windows: WindowManager;
@@ -180,6 +182,8 @@ export class AssistantServer {
   readonly #conns = new Map<number, Conn>();
   /** One question at a time per project (by its key). */
   readonly #asking = new Map<string, Promise<AssistantAnswer | null>>();
+  /** When the side bar's button had the question asked in the last minute, for each window (`allow`). */
+  readonly #pressed = new WeakMap<WindowRecord, number[]>();
   /** The side bar's tickets that have made no connection yet (docs/23 §9). */
   readonly #tickets = new Map<string, Ticket>();
   readonly #disconnected = new Set<(record: WindowRecord | null, root: string | undefined) => void>();
@@ -300,11 +304,19 @@ export class AssistantServer {
 
   /**
    * The button in the side bar's line: the project's question, also after a Don't Allow, which is
-   * taken back first. While the side bar cannot connect for another reason, nothing changes.
+   * taken back first. While the side bar cannot connect for another reason, nothing changes. A
+   * window may not have it asked over and over: past `ALLOW_PER_MINUTE` nothing is asked or
+   * changed. (A question that is up is joined, not asked again.)
    */
   async allow(record: WindowRecord): Promise<SideBarAccess> {
     const a = this.access(record);
     if (a.ok || (a.why !== 'denied' && a.why !== 'not-asked')) return a;
+    if (!this.#asking.has(projectKey(record.project!.root))) {
+      const now = Date.now();
+      const recent = (this.#pressed.get(record) ?? []).filter((t) => now - t < 60_000);
+      if (recent.length >= ALLOW_PER_MINUTE) return a;
+      this.#pressed.set(record, [...recent, now]);
+    }
     if (a.why === 'denied') this.#o.grants.forget(record.project!.root);
     await this.consent(record);
     return this.access(record);

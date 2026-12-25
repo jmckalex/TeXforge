@@ -14,7 +14,7 @@ import { LineReader, MAX_LINE_BYTES } from '../../mcp/jsonrpc.ts';
 import { checkSchema, type Schema } from '../../mcp/schema.ts';
 import { MAX_RESPONSE_BYTES } from '../../mcp/server.ts';
 import type { AiToolAnswer, AiToolContent, AiToolSpec } from '../../shared/ai-tool-set.ts';
-import { SIDE_BAR_TICKET_ENV } from '../../shared/assistant-api.ts';
+import { SIDE_BAR_OWN_ENV, SIDE_BAR_TICKET_ENV } from '../../shared/assistant-api.ts';
 import { isWithin } from '../paths.ts';
 
 // ---------------------------------------------------------------- what starts the server
@@ -52,8 +52,11 @@ function safePath(value: string, root: string): string {
   return value.split(path.delimiter).filter((d) => path.isAbsolute(d) && !isWithin(project, real(d))).join(path.delimiter);
 }
 
-/** What starts the app's own MCP server on a project: the packaged app, or in development the app's folder. */
-export function serverCommand(o: { app: { command: string; args: string[] }; root: string; ticket: string; env: NodeJS.ProcessEnv }): { command: string; args: string[]; env: Record<string, string> } {
+/**
+ * What starts the app's own MCP server on a project: the packaged app, or in development the app's
+ * folder. `own`: the side bar's own reading rules hold, which the server keeps for a snippet.
+ */
+export function serverCommand(o: { app: { command: string; args: string[] }; root: string; ticket: string; env: NodeJS.ProcessEnv; own?: boolean }): { command: string; args: string[]; env: Record<string, string> } {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(o.env)) {
     const upper = name.toUpperCase();
@@ -62,6 +65,7 @@ export function serverCommand(o: { app: { command: string; args: string[] }; roo
   }
   env.TEXFORGE_MCP = '1';
   env[SIDE_BAR_TICKET_ENV] = o.ticket;
+  if (o.own) env[SIDE_BAR_OWN_ENV] = '1';
   return { command: o.app.command, args: [...o.app.args, '--project', o.root], env };
 }
 

@@ -436,7 +436,7 @@ describe('the history', () => {
   test('above 400 000 characters loses whole turns, the oldest first, never the current one', async () => {
     answers = [says('one'), says('two'), says('three'), says('four')];
     const b = backend();
-    const long = (c: string, n = 150_000) => c.repeat(n);
+    const long = (c: string, n = 140_000) => c.repeat(n);
     await b.run(turn({ text: long('a') }).t);
     await b.run(turn({ text: long('b') }).t);
     await b.run(turn({ text: long('c') }).t);
@@ -450,7 +450,7 @@ describe('the history', () => {
   test('after a cut the line about it stays at the start, once', async () => {
     answers = [says('one'), says('two'), says('three'), says('four')];
     const b = backend();
-    const long = (c: string) => c.repeat(150_000);
+    const long = (c: string) => c.repeat(140_000);
     for (const c of ['a', 'b', 'c']) await b.run(turn({ text: long(c) }).t);
     await b.run(turn({ text: 'short' }).t);
     expect(received[3]?.body.messages).toEqual([system, user(`${LEFT_OUT}\n\n${long('b')}`), assistant('two'), user(long('c')), assistant('three'), user('short')]);

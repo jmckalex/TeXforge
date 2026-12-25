@@ -16,6 +16,11 @@ export const MAX_ROUNDS = 25;
 export const MAX_TOKENS = 16_384;
 /** Above this many characters the oldest turns of a conversation are dropped. */
 export const MAX_HISTORY = 400_000;
+/**
+ * Then they are dropped down to this many, not just to the limit: what stays in front then does not
+ * move again for some messages, and a server keeps what it has read only while the front is the same.
+ */
+const TRIMMED = (MAX_HISTORY / 4) * 3;
 /** For the list of models. An answer has no limit: a local model can take minutes to begin. */
 export const LIST_TIMEOUT_MS = 5000;
 /** The most of a server's own error message that is shown. */
@@ -136,12 +141,13 @@ export async function callTool(call: { name: string; args: string }, turn: AiTur
   }
 }
 
-/** Drop whole turns, the oldest first, while the conversation is too long; never the current one. Says whether any went. */
+/** Drop whole turns, the oldest first, once the conversation is too long (down to `TRIMMED`); never the current one. Says whether any went. */
 export function trim<T>(turns: T[][], chars: (message: T) => number): boolean {
   const size = (turn: T[]): number => turn.reduce((n, m) => n + chars(m), 0);
   let total = turns.reduce((n, turn) => n + size(turn), 0);
+  if (total <= MAX_HISTORY) return false;
   const had = turns.length;
-  while (turns.length > 1 && total > MAX_HISTORY) total -= size(turns.shift()!);
+  while (turns.length > 1 && total > TRIMMED) total -= size(turns.shift()!);
   return turns.length < had;
 }
 

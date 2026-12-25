@@ -133,6 +133,12 @@ export interface SessionOptions {
    * ('../…') in what the session says of them, and the opened folder is searched too.
    */
   paper?: PaperFolder;
+  /**
+   * What stands for `BuildSettings.outside` (vfs/outside.ts), for a session that keeps more back
+   * than the setting does: the MCP server's snippet while the AI side bar's own rules hold (app
+   * mcp/own-reading.ts). Default: `OutsideAccess`.
+   */
+  outsideAccess?: typeof OutsideAccess;
   /** Preview mode: pages as `pdf-objects`, SyncTeX by page. Default true. */
   preview?: boolean;
   costs?: CostModel;
@@ -1306,7 +1312,8 @@ export class Session implements SessionHost {
     if (!nodePath.isAbsolute(m.root) || !fs.existsSync(m.root)) return null;
     // TeX Live's font caches are read by host path whatever the setting (texdist font-caches.ts).
     const disk = new NodeDisk('/', { onFetched: (rel) => this.#fetched(`/${rel}`) });
-    return new OutsideAccess(m.root, m.settings.outside ?? [], disk, undefined, tree.fontCaches ?? []);
+    const Access = this.options.outsideAccess ?? OutsideAccess;
+    return new Access(m.root, m.settings.outside ?? [], disk, undefined, tree.fontCaches ?? []);
   }
 
   /**

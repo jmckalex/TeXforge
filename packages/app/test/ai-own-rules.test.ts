@@ -32,7 +32,8 @@ beforeAll(() => {
   file('library/notbib.txt', 'not a bibliography\n');
   file('library/outside.tex', 'outside\n');
   file('library/bytes.bib', '@a{x,\0}\n');
-  for (const name of ['main.tex', '.env', '.latexmkrc', '.git/config', 'sections/방법.tex', 'sections/.notes.tex', '.hidden/secret.tex', '.hidden/refs.bib', 'a..b.tex']) file(`논문 초안/${name}`);
+  for (const name of ['main.tex', '.env', '.latexmkrc', '.git/config', 'sections/방법.tex', 'sections/.notes.tex', '.hidden/secret.tex', '.hidden/refs.bib', 'a..b.tex', 'chap/real.tex']) file(`논문 초안/${name}`);
+  link('link.tex', path.join('chap', 'real.tex'));
   link('refs.bib', path.join(library, 'refs.bib'));
   link('REFS2.BIB', path.join(library, 'refs.bib'));
   link('bytes.bib', path.join(library, 'bytes.bib'));
@@ -125,6 +126,23 @@ describe('what is refused', () => {
       expect(await refusal(tool, { file: 'refs.bib' })).toBe('refs.bib is reached through a link, so do not change it; tell the user what to change there.');
       expect(await check(tool, { file: 'main.tex' })).toBeNull();
     }
+  });
+
+  it('no change through a link, also one that stays in the project; reading it stays', async () => {
+    // (the server follows the link before the window sees the name, so the edit would land in a
+    // second buffer beside the link's own tab)
+    const ways = ['link.tex', './link.tex', 'ok-link.tex', 'inner/방법.tex', 'inner/방법.tex'.normalize('NFD'), 'inner/new.tex'];
+    // a file system that does not tell the case apart finds the same link under capitals
+    if (fs.existsSync(path.join(proj, 'LINK.TEX'))) ways.push('LINK.TEX');
+    for (const p of ways) {
+      for (const tool of ['edit_buffer', 'insert_at_cursor', 'replace_selection']) {
+        expect(await refusal(tool, { file: p })).toBe(`${p} is reached through a link, so do not change it; tell the user what to change there.`);
+      }
+      expect(await check('read_file', { path: p }), p).toBeNull();
+      expect(await check('read_buffer', { file: p }), p).toBeNull();
+    }
+    // by its own name the file is changed
+    for (const p of ['chap/real.tex', 'sections/방법.tex', 'main.tex', 'chap/new.tex']) expect(await check('edit_buffer', { file: p }), p).toBeNull();
   });
 
   it('a long name cut in the words', async () => {

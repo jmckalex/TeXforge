@@ -432,6 +432,12 @@ export class AssistantLink {
     if (status?.phase === 'settled' && status.total !== undefined) total = status.total;
     const ed = this.#editor();
     const diagnostics = this.#h.diagnostics().slice(0, MAX_DIAGNOSTICS).map((d) => (d.file && d.line !== undefined && ed ? { ...d, line: ed.lineNow(d.file, d.line, d.version) } : d));
+    // A paper in a subfolder: the typesetting takes no unsaved change of a file outside its folder
+    // but reads that one as saved (core session/paper-folder.ts); which of those it read have one.
+    // (A name the document writes is in composed letters, the file list's may be in pieces.)
+    const folder = snap.doc.main.slice(0, snap.doc.main.lastIndexOf('/') + 1).normalize('NFC');
+    const read = new Set(structure?.inputs.map((f) => f.normalize('NFC')));
+    const asSaved = folder ? (ed?.buffers() ?? []).filter((b) => b.dirty && read.has(b.file.normalize('NFC')) && !b.file.normalize('NFC').startsWith(folder)).map((b) => b.file) : [];
     return ok({
       document: snap.doc.main,
       engine: snap.doc.engine,
@@ -443,6 +449,7 @@ export class AssistantLink {
       diagnostics,
       ...(this.#h.diagnostics().length > MAX_DIAGNOSTICS ? { diagnostics_left_out: this.#h.diagnostics().length - MAX_DIAGNOSTICS } : {}),
       structure: structure ? { outline: structure.outline.slice(0, 1000), labels: structure.labels.slice(0, 3000), citations: structure.citations.slice(0, 3000), inputs: structure.inputs.slice(0, 1000) } : null,
+      ...(asSaved.length > 0 ? { as_saved: asSaved } : {}),
     });
   }
 
